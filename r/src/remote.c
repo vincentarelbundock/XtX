@@ -207,7 +207,7 @@ SEXP xtx_remote_na_gsum(SEXP sums, SEXP cols, SEXP gna, SEXP naw)
     return out;
 }
 
-/* ---- y0cf: the design of compressed cells and their column sums ---- */
+/* ---- y0cf: the design of the cells of a grouped scan ---- */
 
 /* The values of a column of cells as ints (a missing value INT_MIN) or doubles, converted if need be. */
 static const int *as_ints(SEXP x)
@@ -242,40 +242,15 @@ SEXP xtx_group_values(SEXP groups, SEXP p, SEXP q)
 
 SEXP xtx_core_defaults(void)
 {
-    SEXP out = PROTECT(allocVector(REALSXP, 7));
+    SEXP out = PROTECT(allocVector(REALSXP, 6));
     REAL(out)[0] = XTX_TABLE_CAP;
     REAL(out)[1] = XTX_COMPRESS_MAX;
-    REAL(out)[2] = XTX_SAMPLE_RATIO;
-    REAL(out)[3] = XTX_QR_STEPS;
-    REAL(out)[4] = XTX_QR_REFINE;
-    REAL(out)[5] = XTX_QR_CENTER;
-    REAL(out)[6] = XTX_GROUP_MAX;
+    REAL(out)[2] = XTX_QR_STEPS;
+    REAL(out)[3] = XTX_QR_REFINE;
+    REAL(out)[4] = XTX_QR_CENTER;
+    REAL(out)[5] = XTX_GROUP_MAX;
     UNPROTECT(1);
     return out;
-}
-
-SEXP xtx_compress_plan(SEXP op, SEXP n, SEXP ratio, SEXP max_cells)
-{
-    xtx_compression plan;
-    int ok = xtx_core_compress_plan(CHAR(asChar(op)), asReal(n), asReal(ratio), asReal(max_cells), &plan);
-    if (ok < 0) error("unknown compression operation");
-    if (!ok) return R_NilValue;
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SET_VECTOR_ELT(out, 0, ScalarInteger(plan.numeric));
-    SET_VECTOR_ELT(out, 1, ScalarReal(plan.ratio));
-    SET_VECTOR_ELT(out, 2, ScalarReal(plan.cap));
-    UNPROTECT(1);
-    return out;
-}
-
-SEXP xtx_compress_ok(SEXP est, SEXP n, SEXP ratio, SEXP max_cells)
-{
-    return ScalarLogical(xtx_core_compress_ok(asReal(est), asReal(n), asReal(ratio), asReal(max_cells)));
-}
-
-SEXP xtx_scan_limit(SEXP n, SEXP cap)
-{
-    return ScalarReal(xtx_core_scan_limit(asReal(n), asReal(cap)));
 }
 
 /* The design of the cells of a scan: parts = list per part of list(col (1-based design columns),
@@ -317,16 +292,6 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
     xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));
     UNPROTECT(2);
-    return out;
-}
-
-/* The column sums of w X (w: the weights of the cells) overall (grp NULL: a vector of p) or within `ng` groups. */
-SEXP xtx_remote_cell_colsums(SEXP X, SEXP w, SEXP ng_, SEXP grp)
-{
-    int G = nrows(X), p = ncols(X), ng = isNull(grp) ? 0 : asInteger(ng_);
-    SEXP out = PROTECT(isNull(grp) ? allocVector(REALSXP, p) : allocMatrix(REALSXP, ng, p));
-    xtx_core_cell_colsums(G, p, REAL(X), isNull(w) ? NULL : REAL(w), ng, isNull(grp) ? NULL : INTEGER(grp), REAL(out));
-    UNPROTECT(1);
     return out;
 }
 

@@ -23,7 +23,7 @@ def test_sparse_grouping_sets():
     local = design_matrix(formula, complete)
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute("CREATE TABLE d AS SELECT * FROM data")
-        remote = design_matrix(formula, con, table="d", compress=False)
+        remote = design_matrix(formula, con, table="d")
         for weighted in (False, True):
             actual = remote.crossprod(weights="w" if weighted else None)
             expected = local.crossprod(weights=complete["w"].to_numpy() if weighted else None)
@@ -37,6 +37,6 @@ def test_sparse_grouping_sets():
         np.testing.assert_allclose(out["sums"], local.sum(), atol=1e-10)
         assert all("UNION ALL BY NAME" not in s for s in remote._log[start:])
 
-        narrow = design_matrix("~ g0 + g1 + g2 + g3 + g4 + x0", con, table="d", compress=False)
+        narrow = design_matrix("~ g0 + g1 + g2 + g3 + g4 + x0", con, table="d")
         narrow.crossprod()
         assert "GROUP BY GROUPING SETS" in narrow._log[-1]

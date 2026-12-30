@@ -135,7 +135,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
 
 
 def _remote_gram_diag(D: Any, w: Any, scale: Any = None) -> np.ndarray:
-    """The column sums (not compressed) of the "squared" design, whose parts have their numeric products squared
+    """The column sums of the "squared" design, whose parts have their numeric products squared
     and their contrasts squared entry by entry. Two parts of a term never share a column (each writes the columns of
     its own numeric product), so the square of a column is the square of its one part: no cross terms."""
     from ._remote_columns import RemoteColumn

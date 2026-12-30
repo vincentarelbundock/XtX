@@ -181,8 +181,6 @@
 #' What differs from DuckDB:
 #' * A variable that SQL does not compute, such as [stats::poly()], is an
 #'   error: R evaluates it only for DuckDB data.
-#' * Rows are not compressed before the products, unless the option
-#'   `xtx.remote_compress` is `TRUE`.
 #' * SQLite, MySQL, MariaDB and SQL Server have no `NaN`, and all but SQLite
 #'   no infinity: a column of a design that is infinite is an error there.
 #' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.

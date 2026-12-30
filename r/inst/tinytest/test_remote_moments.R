@@ -1,4 +1,4 @@
-## Compressed remote products: agreement with the uncompressed computation
+## Remote products with missing values
 ## (the fits on remote data are tested in xtx.fit).
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -11,11 +11,6 @@ library(XtX)
 
 con <- test_con()
 same <- function(a, b, tol = 1e-7) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
-no_compress <- function(expr) {
-    op <- options(xtx.remote_compress = FALSE)
-    on.exit(options(op))
-    expr
-}
 
 set.seed(42)
 n <- 3000
@@ -41,64 +36,28 @@ d$w[11] <- 0
 DBI::dbWriteTable(con, "d", d)
 dd <- DBI::dbReadTable(con, "d")
 
-## compressed products agree with the uncompressed ones
-for (engine in "auto") {
-    D <- suppressMessages(design_matrix(y ~ poly(xd, 2) * f2 + f1, con, table = "d", engine = engine))
-    m1 <- XtX:::xtx_remote_moments(D, ys = "s.y", w = "s.w")
-    m0 <- no_compress(XtX:::xtx_remote_moments(D, ys = "s.y", w = "s.w"))
-    expect_true(same(m1$xtx, m0$xtx) && same(m1$xty, m0$xty) && same(m1$yty, m0$yty), info = engine)
-    expect_equal(m1$n, m0$n, info = engine)
-    expect_true(same(m1$sumw, m0$sumw), info = engine)
-    expect_true(same(crossprod(D, "w" * D), no_compress(crossprod(D, "w" * D))), info = engine)
-    expect_true(same(crossprod(D), no_compress(crossprod(D))), info = engine)
-    expect_true(same(crossprod(D, "xc"), no_compress(crossprod(D, "xc"))), info = engine)
-    expect_true(
-        same(design_statistic("w" * D, "sum", by = "cl"), no_compress(design_statistic("w" * D, "sum", by = "cl"))),
-        info = engine
-    )
-    expect_true(
-        same(design_statistic(D, "mean", by = "cl"), no_compress(design_statistic(D, "mean", by = "cl"))),
-        info = engine
-    )
-    expect_true(same(colMeans(D), no_compress(colMeans(D))), info = engine)
-}
-## a response or weights column with missing values: no compression, NA
+## a response or weights column with missing values: NA
 D <- design_matrix(y ~ xd + f1, con, table = "d")
 expect_true(all(is.na(crossprod(D, "xc"))))
-## na.pass designs are not compressed (NA where the dense computation has it)
+## na.pass (NA where the dense computation has it)
 spec <- design_matrix(~ xd + f1, dd[1:100, ])
 Dp <- design_matrix(spec, con, table = "d")
 M <- design_matrix(spec, dd)
 expect_true(same(crossprod(Dp), crossprod(M)))
 expect_identical(is.na(crossprod(Dp)), is.na(crossprod(M)))
 
-## X'Y needs no quadratic set of Y'Y sums. Check both scans, including
-## the retry after an unsuccessful compression trial.
+## X'Y needs no quadratic set of Y'Y sums.
 D <- design_matrix(~ 0 + xd, con, table = "d")
-for (mode in c(FALSE, TRUE)) {
-    log <- new.env()
-    op <- options(xtx.sql_log = log, xtx.remote_compress = mode)
-    xy <- crossprod(D, c("w", "id"))
-    options(op)
-    expect_equal(unname(xy), unname(crossprod(d$xd, as.matrix(d[c("w", "id")]))))
-    sql <- grep("^WITH b AS", log$sql, value = TRUE)
-    expect_equal(length(sql), 1L)
-    expect_identical(grepl("AS MATERIALIZED", sql, fixed = TRUE), mode)
-    expect_false(grepl("__xtx_y[0-9]+ \\* __xtx_y", sql))
-}
-ys <- c("s.w", "s.id")
-for (cap in list(NULL, n)) {
-    yy <- XtX:::xtx_sql_moments(D, ys, gram = FALSE, transpose = FALSE, cap = cap)
-    expect_null(yy$xty)
-    expect_equal(yy$yty, unname(crossprod(as.matrix(d[c("w", "id")]))))
-}
 log <- new.env()
-op <- options(xtx.sql_log = log, xtx.remote_compress = TRUE)
-xy <- crossprod(design_matrix(~ 0 + id, con, table = "d"), c("w", "xd"))
+op <- options(xtx.sql_log = log)
+xy <- crossprod(D, c("w", "id"))
 options(op)
-expect_equal(unname(xy), unname(crossprod(d$id, as.matrix(d[c("w", "xd")]))))
+expect_equal(unname(xy), unname(crossprod(d$xd, as.matrix(d[c("w", "id")]))))
 sql <- grep("^WITH b AS", log$sql, value = TRUE)
-expect_equal(length(sql), 2L)
-expect_false(any(grepl("__xtx_y[0-9]+ \\* __xtx_y", sql)))
+expect_equal(length(sql), 1L)
+expect_false(grepl("__xtx_y[0-9]+ \\* __xtx_y", sql))
+yy <- XtX:::xtx_sql_moments(D, c("s.w", "s.id"), gram = FALSE, transpose = FALSE)
+expect_null(yy$xty)
+expect_equal(yy$yty, unname(crossprod(as.matrix(d[c("w", "id")]))))
 
 test_con_done(con)

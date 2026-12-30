@@ -303,10 +303,6 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     keep <- d$z > 1
     as_route(crossprod(Rf, weights = "w"), crossprod(Rf, "w" * Rf), crossprod(X[keep, ], w[keep] * X[keep, ]))
     as_route(crossprod(weights = "w", x = R), crossprod(R, "w" * R), crossprod(X, w * X))
-    ## compressed, as the route
-    op <- options(xtx.remote_compress = TRUE)
-    as_route(crossprod(R, weights = "w"), crossprod(R, "w" * R), crossprod(X, w * X))
-    options(op)
     ## the weights: a column name, SQL or a column of the design, not values
     expect_error(crossprod(R, weights = w), "must be a column name")
     expect_error(crossprod(R, weights = 2), "must be a column name")

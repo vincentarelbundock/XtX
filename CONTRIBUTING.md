@@ -44,7 +44,7 @@ Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact S
 
 Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). The `databases` job of `python.yml` runs PostgreSQL, MySQL and MariaDB. No SQL Server or BigQuery is tested.
 
-Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately. If a compressed plan needs multiple statements, fall back to the ordinary plan because independent result sets have no common row order.
+Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
 `design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python). The sparse DuckDB grouping plan uses `UNION ALL BY NAME` only outside fusion.
 
@@ -96,8 +96,8 @@ Public functions, in both packages:
 
 The public options are the same in both packages, under the same names: the R option `xtx.<name>` is `<name>` in Python's `XtX.options()` (`python/src/XtX/_options.py`), with the same default, for the options that Python implements. Python checks a value when it is set; R, when an operation reads the option.
 
-- R: `xtx.threads`, `xtx.dedup`, `xtx.structured`, `xtx.chunk_size`, `xtx.remote_max_rows`, `xtx.remote_compress`, `xtx.remote_compress_ratio`, `xtx.remote_compress_max`. The section Options of `?XtX` (`r/R/xtx-package.R`) is the one place that gives the default and the meaning of each; the other help pages point to it.
-- Python: `threads`, `remote_compress`, `remote_compress_ratio`, `remote_compress_max`. The others have nothing to set there (no grouping of repeated rows in the products, no switch for the structured kernels, no variable evaluated in Python and no rows collected for a remote design).
+- R: `xtx.threads`, `xtx.dedup`, `xtx.structured`, `xtx.chunk_size`, `xtx.remote_max_rows`, `xtx.remote_compress_max`. The section Options of `?XtX` (`r/R/xtx-package.R`) is the one place that gives the default and the meaning of each; the other help pages point to it.
+- Python: `threads`, `remote_compress_max`. The others have nothing to set there (no grouping of repeated rows in the products, no switch for the structured kernels, no variable evaluated in Python and no rows collected for a remote design).
 
 A new public option goes in that section, in `XtX.options()` when Python implements it, and in the table of the Operations page of the website. `r/inst/tinytest/test_options.R` fails when the R code reads an option that is neither in that section nor in the list below, and `python/tests/test_options.py` when a Python option is not an R option with the same default.
 

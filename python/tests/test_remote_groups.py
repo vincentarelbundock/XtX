@@ -75,13 +75,12 @@ def test_levels_counts_and_one_query(con):
         assert D._log[before:] == one
 
 
-@pytest.mark.parametrize("compress", [False, True, "auto"])
 @pytest.mark.parametrize("formula", ["y ~ f + x", "y ~ f * C(k)", "y ~ C(k) + f"])
-def test_one_shot_and_local_agree(con, formula, compress):
+def test_one_shot_and_local_agree(con, formula):
     d = _frame()
     d.loc[[3, 40, 41], "w"] = np.nan  # (C2: a missing weight makes its group missing)
     df = _load(con, d)
-    D = design_matrix(formula, con, table="d", compress=compress)
+    D = design_matrix(formula, con, table="d")
     L = design_matrix(formula, df)
     keep = np.ones(len(df), dtype=bool) if "x" not in formula else df["x"].notna().to_numpy()
     for key in ("g", "s", "k"):
@@ -99,8 +98,6 @@ def test_one_shot_and_local_agree(con, formula, compress):
                     _same(a.to_numpy(), e.to_numpy())
                     assert list(a.index) == list(e.index)
         _same(g.T @ D, lg.T @ L)
-    if compress != "auto":  # (the compressed scan, or its trial for a continuous x)
-        assert any("AS MATERIALIZED" in q for q in D._log) == compress
 
 
 def test_sums_of_columns_and_crosstab(con):
@@ -207,14 +204,13 @@ def test_grouping_with_scaled_or_filtered_design():
     con.close()
 
 
-@pytest.mark.parametrize("compress", [False, True])
 @pytest.mark.parametrize("ty", ["DECIMAL(20,0)", "HUGEINT", "UHUGEINT", "DECIMAL(38,3)", "BIGINT", "UBIGINT"])
-def test_wide_integer_keys_stay_distinct(con, ty, compress):
+def test_wide_integer_keys_stay_distinct(con, ty):
     # 2^53 and 2^53 + 1 are one float64: keys of types a frame holds as floats (or not at all) must not merge
     con.execute(f"""CREATE TABLE d AS SELECT y, w, f, CAST(k AS {ty}) AS k FROM (VALUES
         (1.0, 1.0, 'a', 9007199254740992), (2.0, 2.0, 'b', 9007199254740993), (4.0, 1.0, 'a', 9007199254740993),
         (8.0, 3.0, 'b', 3)) t(y, w, f, k)""")
-    D = design_matrix("y ~ f", con, table="d", compress=compress)
+    D = design_matrix("y ~ f", con, table="d")
     g = XtX.design_groups(D, "k")
     assert g.G == 3 and g.counts.tolist() == [1, 1, 2]
     assert [int(v) for v in g.levels["k"]] == [3, 2**53, 2**53 + 1]

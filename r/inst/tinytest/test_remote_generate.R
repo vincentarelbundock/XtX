@@ -72,10 +72,10 @@ expect_identical(
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within
 ## the larger one; one statement with GROUPING SETS; the owner is the smallest set that has the factors
-scan <- function(items, cells = c(3L, 4L, 5L, 2L), by = character(), limit = NA_real_, n = 100) {
+scan <- function(items, cells = c(3L, 4L, 5L, 2L), by = character()) {
     U <- lapply(items, function(i) as.integer(i[[1L]]))
     e <- vapply(items, function(i) i[[2L]], "")
-    .Call(XtX:::C_xtx_c_sql_scan, "SELECT 1", cells, by, limit, n, U, e, rep(TRUE, length(e)))
+    .Call(XtX:::C_xtx_c_sql_scan, "SELECT 1", cells, by, U, e)
 }
 p <- scan(list(list(c(1, 2), "x"), list(1, "x"), list(3, "y")))
 expect_equal(length(p$sql), 1L)
@@ -102,15 +102,6 @@ expect_equal(length(big$sql), 1L)
 big <- scan(list(list(c(1, 2), "x"), list(c(2, 3), "x")), cells = c(4000L, 4000L, 4000L))
 expect_equal(length(big$sql), 2L)
 expect_identical(unname(big$items[, 1L]), c(0L, 1L))
-## the trial of compressed products: LIMIT, and only the one set
-tr <- scan(list(list(1, "x")), by = "__xtx_v2", limit = 1e6, n = 50)
-expect_true(grepl(
-    "MATERIALIZED (SELECT __xtx_v2, __xtx_c1, COALESCE(SUM(x), 0) AS __xtx_m1 FROM b GROUP BY ALL LIMIT 50)",
-    tr$sql,
-    fixed = TRUE
-))
-expect_true(grepl("<= 49$", tr$sql))
-
 ## Predictions of remote designs through the core SQL generator (Kata h7xr,
 ## was test_remote_h7xr.R; xtx_sqlpred_*() in core/sql.c): the three ways a
 ## term's values are read (a list by the code, a test of each level for
@@ -230,7 +221,7 @@ expect_error(
 
 ## Statements of remote designs written by the core (Kata wby8, was
 ## test_remote_wby8.R): the na.pass conditions and queries, DISTINCT/count
-## queries, the levels query and the compression estimate. The text is what
+## queries and the levels query. The text is what
 ## the R engine sent before the generator wrote it (kept here as sprintf()
 ## templates), so that every host sends the same bytes; the statements also
 ## run, and the request of a na.pass design gives the statements the engine
@@ -301,27 +292,6 @@ expect_identical(
     "hex(create_sort_key(s.a, 'ASC NULLS LAST', s.b, 'ASC NULLS LAST'))"
 )
 
-## the compression estimate
-expect_identical(
-    txt(D0, "est_sample", "SELECT 1", NULL, 100, c("x", "y z"), "TRUE"),
-    paste0(
-        "SELECT COUNT(*) AS n, approx_count_distinct(s.x) AS d1, approx_count_distinct(s.\"y z\") AS d2 ",
-        "FROM (SELECT 1) AS s TABLESAMPLE 10000 ROWS WHERE TRUE"
-    )
-)
-expect_identical(
-    txt(D0, "est_sample", "SELECT 1", "tbl", 2e6, "x", "f"),
-    "SELECT COUNT(*) AS n, approx_count_distinct(s.x) AS d1 FROM tbl AS s TABLESAMPLE 0.1% (system) WHERE f"
-)
-expect_identical(
-    txt(D0, "est_patterns", "SELECT 1", "TRUE", c("x", "g"), c("z + 1")),
-    "SELECT COUNT(*) AS n, approx_count_distinct(hash(s.x, s.g, (z + 1))) AS est FROM (SELECT 1) AS s WHERE TRUE"
-)
-expect_identical(
-    txt(D0, "est_patterns", "SELECT 1", "TRUE", character(), "z"),
-    "SELECT COUNT(*) AS n, approx_count_distinct(hash((z))) AS est FROM (SELECT 1) AS s WHERE TRUE"
-)
-
 ## on a design: the statements run, and the na.pass request leaves out the terms with a missing value
 set.seed(1)
 n <- 200
@@ -358,10 +328,4 @@ expect_equal(colSums(Dp)[!is.na(colSums(M))], colSums(M)[!is.na(colSums(M))])
 Do <- design_matrix(y ~ x + f, con, table = "sd")
 expect_identical(nrow(Do), as.numeric(sum(complete.cases(dd[c("y", "x", "f")]))))
 expect_identical(XtX:::xtx_remote_distinct(Do, "g")[[1L]][order(XtX:::xtx_remote_distinct(Do, "g")[[1L]])], c("u", "v"))
-est <- XtX:::xtx_compress_estimate(Do, c("f", "g"), nrow(Do))
-expect_equal(unname(est[["rows"]]), nrow(Do))
-expect_true(est[["est"]] >= 1 && est[["est"]] <= 12)
-est <- XtX:::xtx_compress_estimate(Do, "z", nrow(Do))
-expect_true(is.finite(est[["est"]]) || is.infinite(est[["est"]]))
-
 test_con_done(con)

@@ -186,7 +186,7 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             M <- predictors[kinds[predictors] == "numeric"]
             cells <- list(S = S, by = if (length(M)) xtx_sql_vnames(M, 1L, 1L))
         } else {
-            cells <- xtx_sql_cells(D, Inf)
+            cells <- xtx_sql_cells(D)
         }
         gn <- if (length(groups)) paste0("g", seq_along(groups)) else character()
         vn <- if (length(inputs)) paste0("v", seq_along(inputs)) else character()
@@ -263,7 +263,7 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
         }
         if (plan) {
             df <- scan()
-            X <- xtx_sql_cell_design(D, df, NULL)
+            X <- xtx_sql_cell_design(D, df)
             if (any(!is.finite(X))) fail("non-finite predictors")
         }
     }
@@ -273,4 +273,32 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
         nodes[[i]]$done <- TRUE
     }
     xtx_graph_value(result)
+}
+
+## The keys of the cells of a grouped scan: S, the factors of the design, and
+## `by`, the numeric columns of the base query (xtx_sql_base()).
+xtx_sql_cells <- function(D) {
+    st <- Filter(function(t) length(t$cols) > 0L, D$sql_terms)
+    list(
+        S = sort(unique(as.integer(unlist(lapply(st, function(t) t$S))))),
+        by = unique(unlist(lapply(st, function(t) t$M)))
+    )
+}
+
+## The design of the cells (the rows of `res`, a result of the scan).
+xtx_sql_cell_design <- function(D, res) {
+    ## (each part's contrasts; the numeric columns multiplied in the locale's order, as ever)
+    parts <- lapply(Filter(function(t) length(t$cols) > 0L, D$sql_terms), function(Tt) {
+        list(
+            as.integer(Tt$cols),
+            as.integer(Tt$S),
+            as.numeric(Tt$strides),
+            sort(Tt$M),
+            if (is.double(Tt$C)) Tt$C else matrix(as.double(Tt$C), nrow(Tt$C))
+        )
+    })
+    X <- .Call(C_xtx_remote_cell_design, res, parts, D$p)
+    dimnames(X) <- list(NULL, D$colnames)
+    attr(X, "assign") <- D$assign
+    X
 }

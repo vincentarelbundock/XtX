@@ -2774,14 +2774,13 @@ done:
 }
 
 /* The description of a design for the generator, as plain arrays:
-   (select, filter, n, kinds, cols, coltypes, nlevels, sql, S, M, strides,
+   (select, filter, kinds, cols, coltypes, nlevels, sql, S, M, strides,
    ncols): per variable its kind, source column (None for a numeric
    variable), type of the column, number of levels and SQL expressions;
    per part its factors S (variable ids), numeric columns M, strides and
    number of design columns. */
 typedef struct {
     const char *select, *filter;
-    double n;
     int nvar, npart;
     int *kind, *coltype, *nlev, *nsql, *pnS, *pnM, *pcols;
     const char **col;
@@ -2796,18 +2795,16 @@ static int sqldesc_parse(sqldesc *d, pool *P, PyObject *keepl, PyObject *o)
 {
     PyObject *a = seq_of(o, keepl, "invalid design description");
     if (!a) return -1;
-    if (PySequence_Fast_GET_SIZE(a) != 12) { PyErr_SetString(PyExc_ValueError, "invalid design description"); return -1; }
+    if (PySequence_Fast_GET_SIZE(a) != 11) { PyErr_SetString(PyExc_ValueError, "invalid design description"); return -1; }
 #define ITEM(i) PySequence_Fast_GET_ITEM(a, i)
     if (!(d->select = str_of(ITEM(0))) || !(d->filter = str_of(ITEM(1)))) return -1;
-    d->n = PyFloat_AsDouble(ITEM(2));
-    if (d->n == -1.0 && PyErr_Occurred()) return -1;
     Py_ssize_t nv, t;
-    int *kind = ints_of(P, keepl, ITEM(3), &nv);
+    int *kind = ints_of(P, keepl, ITEM(2), &nv);
     if (!kind) return -1;
-    PyObject *cols = seq_of(ITEM(4), keepl, "invalid columns");
-    int *coltype = cols ? ints_of(P, keepl, ITEM(5), &t) : NULL;
-    int *nlev = coltype ? ints_of(P, keepl, ITEM(6), &t) : NULL;
-    PyObject *vsql = nlev ? seq_of(ITEM(7), keepl, "invalid expressions") : NULL;
+    PyObject *cols = seq_of(ITEM(3), keepl, "invalid columns");
+    int *coltype = cols ? ints_of(P, keepl, ITEM(4), &t) : NULL;
+    int *nlev = coltype ? ints_of(P, keepl, ITEM(5), &t) : NULL;
+    PyObject *vsql = nlev ? seq_of(ITEM(6), keepl, "invalid expressions") : NULL;
     if (!vsql) return -1;
     if (PySequence_Fast_GET_SIZE(cols) != nv || PySequence_Fast_GET_SIZE(vsql) != nv) {
 	PyErr_SetString(PyExc_ValueError, "invalid design description");
@@ -2830,10 +2827,10 @@ static int sqldesc_parse(sqldesc *d, pool *P, PyObject *keepl, PyObject *o)
 	if (e != Py_None && !d->sql[i]) return -1;
 	d->nsql[i] = (int) ne;
     }
-    PyObject *pS = seq_of(ITEM(8), keepl, "invalid parts"), *pM = pS ? seq_of(ITEM(9), keepl, "invalid parts") : NULL,
-	     *pst = pM ? seq_of(ITEM(10), keepl, "invalid parts") : NULL;
+    PyObject *pS = seq_of(ITEM(7), keepl, "invalid parts"), *pM = pS ? seq_of(ITEM(8), keepl, "invalid parts") : NULL,
+	     *pst = pM ? seq_of(ITEM(9), keepl, "invalid parts") : NULL;
     if (!pst) return -1;
-    int *pcols = ints_of(P, keepl, ITEM(11), &t);
+    int *pcols = ints_of(P, keepl, ITEM(10), &t);
     if (!pcols) return -1;
     Py_ssize_t np = PySequence_Fast_GET_SIZE(pS);
     if (PySequence_Fast_GET_SIZE(pM) != np || PySequence_Fast_GET_SIZE(pst) != np || t != np) {
@@ -2868,7 +2865,7 @@ static int sqldesc_parse(sqldesc *d, pool *P, PyObject *keepl, PyObject *o)
 /* The generator from a description (in the job: it malloc()s, and xtx_error() may be raised later); NULL on failure. */
 static xtx_sql *sqldesc_make(const sqldesc *d, const xtx_sql_kw *kw)
 {
-    xtx_sql *g = xtx_sql_new(kw, d->select, d->filter, d->n);
+    xtx_sql *g = xtx_sql_new(kw, d->select, d->filter);
     if (!g) return NULL;
     for (int i = 0; i < d->nvar; i++)
 	if (!xtx_sql_add_var(g, d->kind[i], d->col[i], d->coltype[i], d->nlev[i], d->nsql[i], d->sql[i])) {
@@ -2890,7 +2887,6 @@ typedef struct {
     const char *dialect;
     xtx_sql_moments_req q;
     const char *group, *w;
-    double cap;
     /* out: freed by the caller, whatever happened */
     xtx_sql *g;
     xtx_sqlscan *sc;
@@ -2903,7 +2899,7 @@ static void do_sql_request(void *v)
     if (!kwset_make(a->K)) return;
     a->g = sqldesc_make(a->d, a->K->kw);
     if (!a->g) return;
-    a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w, a->cap);
+    a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w);
     if (!a->sc) return;
     xtx_sqlscan_configure(a->sc, a->dialect, a->independent);
     a->nst = xtx_sqlscan_plan(a->sc);
@@ -2963,8 +2959,8 @@ done:
 
 /* sql_request(keywords, description, op, request): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
-   sum_y, cap[, response_gram, scale, diagonal]); "colsums": (group, w, cap).  w, wy and group may be None;
-   cap None: not compressed.  See scan_plan() for the result. */
+   sum_y[, response_gram, scale, diagonal]); "colsums": (group, w).  w, wy and group may be None.
+   See scan_plan() for the result. */
 static PyObject *py_sql_request(PyObject *self, PyObject *args)
 {
     PyObject *kw_o, *desc_o, *req_o, *keepl = PyList_New(0), *out = NULL;
@@ -2985,17 +2981,16 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
 	if (!r) goto done;
 	if (job.moments) {
 	    Py_ssize_t K_;
-	    PyObject *w = NULL, *wy = NULL, *cap = NULL;
+	    PyObject *w = NULL, *wy = NULL;
 	    int gram, sum_y;
 	    PyObject *ys;
 	    Py_ssize_t nr = PySequence_Fast_GET_SIZE(r);
-	    if (nr < 6 || nr > 9) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    if (nr < 5 || nr > 8) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
 	    ys = PySequence_Fast_GET_ITEM(r, 0);
 	    w = PySequence_Fast_GET_ITEM(r, 1);
 	    wy = PySequence_Fast_GET_ITEM(r, 2);
 	    gram = PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 3));
 	    sum_y = PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 4));
-	    cap = PySequence_Fast_GET_ITEM(r, 5);
 	    if (gram < 0 || sum_y < 0) goto done;
 	    job.q.ys = strings_of(&P, keepl, ys, &K_);
 	    if (!job.q.ys) goto done;
@@ -3006,33 +3001,22 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
 	    job.q.gram = gram;
 	    job.q.sum_y = sum_y;
 	    job.q.transpose = 1;
-	    job.q.response_gram = nr >= 7 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 6)) : wy == Py_None;
+	    job.q.response_gram = nr >= 6 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 5)) : wy == Py_None;
 	    if (job.q.response_gram < 0) goto done;
-            if (nr >= 8 && PySequence_Fast_GET_ITEM(r, 7) != Py_None) {
-                job.q.left = job.q.right = str_of(PySequence_Fast_GET_ITEM(r, 7));
+            if (nr >= 7 && PySequence_Fast_GET_ITEM(r, 6) != Py_None) {
+                job.q.left = job.q.right = str_of(PySequence_Fast_GET_ITEM(r, 6));
                 if (!job.q.left) goto done;
             }
-            job.q.diagonal = nr == 9 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 8)) : 0;
+            job.q.diagonal = nr == 8 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 7)) : 0;
             if (job.q.diagonal < 0) goto done;
-	    job.q.cap = -1.0;
-	    if (cap != Py_None) {
-		job.q.cap = PyFloat_AsDouble(cap);
-		if (job.q.cap == -1.0 && PyErr_Occurred()) goto done;
-	    }
 	} else {
-	    PyObject *g, *w, *cap;
-	    if (PySequence_Fast_GET_SIZE(r) != 3) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    PyObject *g, *w;
+	    if (PySequence_Fast_GET_SIZE(r) != 2) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
 	    g = PySequence_Fast_GET_ITEM(r, 0);
 	    w = PySequence_Fast_GET_ITEM(r, 1);
-	    cap = PySequence_Fast_GET_ITEM(r, 2);
 	    job.group = g == Py_None ? NULL : str_of(g);
 	    job.w = w == Py_None ? NULL : str_of(w);
 	    if ((g != Py_None && !job.group) || (w != Py_None && !job.w)) goto done;
-	    job.cap = -1.0;
-	    if (cap != Py_None) {
-		job.cap = PyFloat_AsDouble(cap);
-		if (job.cap == -1.0 && PyErr_Occurred()) goto done;
-	    }
 	}
     }
     {
@@ -3395,65 +3379,6 @@ done:
     return out;
 }
 
-/* ---- 0hc1: compressed queries (cells, estimate) ---- */
-
-typedef struct { kwset *K; const char *select, *base_table, *filter; double n; int ndbl, nkeys, ngroup;
-		 const char *const *dbl, *const *keys, *const *group; char *sample, *patterns; int ok; } est_job;
-static void do_est(void *v)
-{
-    est_job *a = v;
-    char *s;
-    if (!kwset_make(a->K)) return;
-    if (a->ndbl) {
-	s = xtx_sql_est_sample(a->K->kw, a->select, a->base_table, a->n, a->ndbl, a->dbl, a->filter);
-	if (!s || !(a->sample = strdup(s))) return;
-    }
-    s = xtx_sql_est_patterns(a->K->kw, a->select, a->filter, a->nkeys, a->keys, a->ngroup, a->group);
-    if (!s || !(a->patterns = strdup(s))) return;
-    a->ok = 1;
-}
-
-/* sql_estimate(keywords, select, base_table, n, dbl, filter, keys, group) -> (sample or None, patterns): the
-   statements of the estimate of compressed products (the sample of the DOUBLE key columns `dbl`, if any, and
-   the number of patterns).  base_table may be None. */
-static PyObject *py_sql_estimate(PyObject *self, PyObject *args)
-{
-    PyObject *kw_o, *dbl_o, *keys_o, *group_o, *bt_o, *keepl = PyList_New(0), *out = NULL;
-    const char *select, *filter;
-    pool P = {0};
-    kwset K = {0};
-    est_job job = {0};
-    Py_ssize_t nd, nk, ng;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OsOdOsOO", &kw_o, &select, &bt_o, &job.n, &dbl_o, &filter, &keys_o, &group_o)) goto done;
-    if (kwset_parse(&K, &P, keepl, kw_o) < 0) goto done;
-    job.select = select;
-    job.filter = filter;
-    job.base_table = bt_o == Py_None ? NULL : str_of(bt_o);
-    if (bt_o != Py_None && !job.base_table) goto done;
-    job.dbl = strings_of(&P, keepl, dbl_o, &nd);
-    job.keys = job.dbl ? strings_of(&P, keepl, keys_o, &nk) : NULL;
-    job.group = job.keys ? strings_of(&P, keepl, group_o, &ng) : NULL;
-    if (!job.group) goto done;
-    job.ndbl = (int) nd;
-    job.nkeys = (int) nk;
-    job.ngroup = (int) ng;
-    job.K = &K;
-    {
-	int rc = run_core(do_est, &job);
-	if (rc < 0) goto done;
-	if (!job.ok) { PyErr_NoMemory(); goto done; }
-	out = Py_BuildValue("(zs)", job.sample, job.patterns);
-    }
-done:
-    free(job.sample);
-    free(job.patterns);
-    if (K.kw) xtx_sql_kw_free(K.kw);
-    pool_free(&P);
-    Py_DECREF(keepl);
-    return out;
-}
-
 /* ---- 6099: predictions of a remote design (X B as SQL) ---- */
 
 typedef struct {
@@ -3667,35 +3592,6 @@ static PyObject *py_group_size(PyObject *self, PyObject *args)
     return PyFloat_FromDouble(xtx_group_size(groups, p, q));
 }
 
-static PyObject *py_compress_plan(PyObject *self, PyObject *args)
-{
-    const char *op;
-    double n, ratio, max_cells;
-    xtx_compression plan;
-    if (!PyArg_ParseTuple(args, "sddd", &op, &n, &ratio, &max_cells)) return NULL;
-    int ok = xtx_core_compress_plan(op, n, ratio, max_cells, &plan);
-    if (ok < 0) {
-        PyErr_SetString(PyExc_ValueError, "unknown compression operation");
-        return NULL;
-    }
-    if (!ok) Py_RETURN_NONE;
-    return Py_BuildValue("(idd)", plan.numeric, plan.ratio, plan.cap);
-}
-
-static PyObject *py_compress_ok(PyObject *self, PyObject *args)
-{
-    double est, n, ratio, max_cells;
-    if (!PyArg_ParseTuple(args, "dddd", &est, &n, &ratio, &max_cells)) return NULL;
-    return PyBool_FromLong(xtx_core_compress_ok(est, n, ratio, max_cells));
-}
-
-static PyObject *py_scan_limit(PyObject *self, PyObject *args)
-{
-    double n, cap;
-    if (!PyArg_ParseTuple(args, "dd", &n, &cap)) return NULL;
-    return PyFloat_FromDouble(xtx_core_scan_limit(n, cap));
-}
-
 /* cell_design(G, p, parts) -> X (G x p, Fortran order): the design of G cells.  A part is
    (cols (0-based design columns), codes (int32 arrays, 1-based levels, 0: missing), strides, ms (float64 arrays,
    the numeric columns multiplied in), C (levels x len(cols), float64)). */
@@ -3795,50 +3691,6 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
 done:
     pool_free(&P);
     Py_DECREF(keepl);
-    return out;
-}
-
-typedef struct { int G, p, ng; const double *X, *w; const int *grp; double *out; } ccjob;
-static void do_cell_colsums(void *v) { ccjob *a = v; xtx_core_cell_colsums(a->G, a->p, a->X, a->w, a->ng, a->grp, a->out); }
-
-/* cell_colsums(X, w, ng, grp) -> the column sums of w X (X: G x p; w: the weights of the cells or None): a vector
-   of p for ng = 0, else ng x p sums within the groups grp (0-based, per cell). */
-static PyObject *py_cell_colsums(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *w_o, *grp_o, *out = NULL;
-    PyArrayObject *X = NULL, *w = NULL, *g = NULL;
-    int ng;
-    if (!PyArg_ParseTuple(args, "OOiO", &X_o, &w_o, &ng, &grp_o)) return NULL;
-    X = as_array(X_o, NPY_FLOAT64, 1, 2);
-    if (!X) return NULL;
-    if (PyArray_NDIM(X) != 2) { PyErr_SetString(PyExc_ValueError, "X must be a matrix"); goto done; }
-    int G = (int) PyArray_DIM(X, 0), p = (int) PyArray_DIM(X, 1);
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != G) { PyErr_SetString(PyExc_ValueError, "one weight per cell"); goto done; }
-    }
-    if (ng > 0) {
-	if (grp_o == Py_None) { PyErr_SetString(PyExc_ValueError, "the groups are missing"); goto done; }
-	g = as_array(grp_o, NPY_INT32, 0, 1);
-	if (!g) goto done;
-	if (PyArray_SIZE(g) != G) { PyErr_SetString(PyExc_ValueError, "one group per cell"); goto done; }
-	const int *gp = (const int *) PyArray_DATA(g);
-	for (int i = 0; i < G; i++)
-	    if (gp[i] < 0 || gp[i] >= ng) { PyErr_SetString(PyExc_ValueError, "group out of range"); goto done; }
-    }
-    {
-	npy_intp dims[2] = {ng > 0 ? ng : p, p};
-	out = ng > 0 ? PyArray_EMPTY(2, dims, NPY_FLOAT64, 1) : PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
-	if (!out) goto done;
-	ccjob job = {G, p, ng, (const double *) PyArray_DATA(X), w ? (const double *) PyArray_DATA(w) : NULL,
-		     g ? (const int *) PyArray_DATA(g) : NULL, (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cell_colsums, &job) < 0) Py_CLEAR(out);
-    }
-done:
-    Py_XDECREF(X);
-    Py_XDECREF(w);
-    Py_XDECREF(g);
     return out;
 }
 
@@ -4522,15 +4374,10 @@ static PyMethodDef methods[] = {
     /* 6099 */
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
-    {"sql_estimate", py_sql_estimate, METH_VARARGS, "The statements of the estimate of compressed products."},
     {"graph_stages", py_graph_stages, METH_VARARGS, "Schedule a scoped graph."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
-    {"compress_plan", py_compress_plan, METH_VARARGS, "Automatic compression rule and cell cap."},
-    {"compress_ok", py_compress_ok, METH_VARARGS, "Does the estimated cell count justify compression?"},
-    {"scan_limit", py_scan_limit, METH_VARARGS, "Maximum cells for a compressed trial."},
-    {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a compressed scan."},
-    {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
+    {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},
     /* e711 */
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
     {"sql_within", py_sql_within, METH_VARARGS, "Grouped covariance plan for a within Gram."},
@@ -4562,18 +4409,15 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *m = PyModule_Create(&module);
     if (!m) return NULL;
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
-    PyObject *fraction = PyFloat_FromDouble(XTX_SAMPLE_RATIO);
-    if (!max_cells || !fraction || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
+    if (!max_cells || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
         PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
         PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddIntConstant(m, "QR_STEPS", XTX_QR_STEPS) < 0 ||
         PyModule_AddIntConstant(m, "QR_REFINE", XTX_QR_REFINE) < 0 ||
         PyModule_AddIntConstant(m, "QR_CENTER", XTX_QR_CENTER) < 0 ||
-        PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0 ||
-        PyModule_AddObjectRef(m, "SAMPLE_RATIO", fraction) < 0) {
+        PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {
         Py_CLEAR(m);
     }
     Py_XDECREF(max_cells);
-    Py_XDECREF(fraction);
     return m;
 }

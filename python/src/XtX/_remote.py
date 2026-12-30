@@ -49,7 +49,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import _core, _explain, _fuse, _remote_compress
+from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics
 from ._numpy import unwrap
@@ -73,6 +73,13 @@ def is_connection(x: Any) -> bool:
 
 def _quote(kw: list | None, names: list[str]) -> list[str]:
     return _core.sql_quote(kw, names)
+
+
+def _group_sums(ug: Any, df: Any, m: np.ndarray) -> np.ndarray:
+    """The sums of `m` within the groups `ug`, by the __xtx_g column of `df`."""
+    out = np.zeros(len(ug))
+    np.add.at(out, ug.get_indexer(df["__xtx_g"]), m)
+    return out
 
 
 def _no_nul(s: Any, what: str) -> Any:
@@ -459,7 +466,7 @@ class RemoteDesign(_RemoteRows):
             parts.append((Sv, Mv, strides, t.count))
         vs = self._vars
         return terms, (
-            self._source, self._filter, float(self._n or 0),
+            self._source, self._filter,
             [1 if v.kind == "factor" else 3 for v in vs],
             [v.col for v in vs], [self._sql_var_type(v) for v in vs], [len(v.levels) for v in vs],
             [[v.sql] if v.kind == "numeric" else None for v in vs],
@@ -467,11 +474,9 @@ class RemoteDesign(_RemoteRows):
 
     # -- the database ------------------------------------------------------------
     def _remember_n(self, count: int) -> None:
-        """The core only needs n for compressed scans. Reuse counts from ordinary products."""
+        """Reuse the count of an ordinary product."""
         if self._n is None:
             self._n = int(count)
-            if "_desc" in self.__dict__:
-                self._desc = self._desc[:2] + (float(self._n),) + self._desc[3:]
 
     def _row_count(self) -> int:
         if self._n is None:
@@ -565,15 +570,12 @@ class RemoteDesign(_RemoteRows):
             df[col] = pd.Series([conv(v) for v in df[col]], index=df.index, dtype=object)
         return df
 
-    def _scan(self, op: str, req: tuple, *, compressed: bool = False):
+    def _scan(self, op: str, req: tuple):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         independent = _fuse._state.todo is None and not _explain.previewing.get()
         base, sqls, masks, items, roles, sets = _core.sql_request(
             self._kw, self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent)
-        if compressed and len(sqls) != 1:
-            # Different result frames have no guaranteed common row order.
-            return None
-        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls, None if compressed else base)]
+        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls, base)]
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):
@@ -618,10 +620,7 @@ class RemoteDesign(_RemoteRows):
         w = None if w is None else self._expr(w, "w")
         scale = None if scale is None else self._expr(scale, "scale")
         K = len(ys)
-        out = _remote_compress.moments(self, ys, w, gram, response_gram, scale)
-        if out is not None:
-            return out
-        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None, response_gram, scale))
+        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, response_gram, scale))
         gitems, xitems = [], []
         n = sw = 0.0
         yty = np.zeros((K, K)) if response_gram and K else None
@@ -691,12 +690,9 @@ class RemoteDesign(_RemoteRows):
         grouped = g is not None
         w = None if w is None else self._expr(w, "w")
         if diagonal:
-            base, roles, sets, get = self._scan("moments", ([], w, None, True, False, None, False, scale, True))
+            base, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True))
         else:
-            out = _remote_compress.colsums(self, g, w, mean)
-            if out is not None:
-                return out
-            base, roles, sets, get = self._scan("colsums", (g, w, None))
+            base, roles, sets, get = self._scan("colsums", (g, w))
         titems, wna, nrows, ntot = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
@@ -732,7 +728,7 @@ class RemoteDesign(_RemoteRows):
         out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)
         self._paths = (nd, ni)
         if wna is not None:  # (a missing weight makes the sums of its group missing)
-            out[_remote_compress.group_sums(ug, *wna) > 0] = np.nan
+            out[_group_sums(ug, *wna) > 0] = np.nan
         if mean:
             if w is None:
                 den = np.zeros(G)
@@ -810,7 +806,7 @@ class RemoteDesign(_RemoteRows):
         only: remote rows have no order, so there is no selection by position.
 
         The filtered design keeps the columns, levels and contrasts of this one (a level with no row left gives a
-        column of zeros: the columns of a design do not depend on its rows) and its ``compress`` mode.  Its row
+        column of zeros: the columns of a design do not depend on its rows).  Its row
         count ``n`` is deferred until needed.  It is another design: columns of
         this one do not combine with it (make them again on the filtered design), and it can be filtered or scaled
         again.  A predicate that no row satisfies gives a design of 0 rows, whose products are zeros.
@@ -846,11 +842,8 @@ class RemoteDesign(_RemoteRows):
         src = _render_nodes(self._source, nodes)
         filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
         # A filtered design has the original levels, even if some disappear.
-        out = RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._kw, self._log,
-                           self._pending_levels)
-        # (the rowid sample of the estimate reads the table itself, without the nodes)
-        _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", None))
-        return out
+        return RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._kw, self._log,
+                            self._pending_levels)
 
     @record
     def __matmul__(self, B: Any):
@@ -1043,7 +1036,7 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
 _duckdb_keywords: list[str] | None = None
 
 
-def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None, compress: Any = None,
+def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None,
                   include: Any = None, _select: str | None = None, _lhs: bool = False) -> tuple[RemoteDesign, Any]:
     """The design of a formulaic ``ModelSpec`` on the rows of a table, and the column of the formula `response` (or
     None).  ``_select``: the statement of rows that are not a table (Parquet paths).  ``_lhs``: describe the response
@@ -1087,7 +1080,6 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         return _layout(spec, variables, ys, _lhs, types, kw, select, filt, run)
 
     D = RemoteDesign(con, select, types, load, filt, kw, log, any(v.kind == "factor" for v in variables))
-    _remote_compress.attach(D, table, compress)
     if response is None:
         return D, None
     from ._remote_columns import RemoteColumn

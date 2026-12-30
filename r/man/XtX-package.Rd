@@ -51,16 +51,8 @@ of a remote design are evaluated in R; the default of the argument
 \item \code{xtx.remote_max_rows} (default \code{1e5}): the most rows of a remote design
 that \code{as.matrix()} and the conversion to a sparse matrix collect in
 memory without \code{force = TRUE}.
-\item \code{xtx.remote_compress} (default \code{FALSE}): whether the products of a
-remote design are computed from its distinct rows: \code{"auto"} (by the
-rule of each operation), \code{TRUE} (always) or \code{FALSE} (never); another
-value is an error. See the section Compression of remote designs of
-\link{design_methods}.
-\item \code{xtx.remote_compress_ratio} (unset by default): when set, \code{"auto"}
-compresses only when the distinct rows are also at most that fraction
-of the rows.
 \item \code{xtx.remote_compress_max} (default \code{1e6}): the most distinct rows that
-a compressed product may have.
+\code{design_fuse(compress = TRUE)} and \code{design_reduce(compress = TRUE)} may have.
 }
 
 The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do

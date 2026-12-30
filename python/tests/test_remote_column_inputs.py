@@ -19,9 +19,9 @@ def con():
     c.close()
 
 
-def _pair(con, formula, compress, na=False):
+def _pair(con, formula, na=False):
     df = _load(con, _frame(na=na))
-    D = design_matrix(formula, con, table="d", compress=compress)
+    D = design_matrix(formula, con, table="d")
     E = design_matrix(formula, df)
     b = np.random.default_rng(7).normal(size=D.p) * 0.3
     return D, E, b
@@ -35,14 +35,11 @@ def _weights(D, E, b):
     return w, 1.0 / (1.0 + np.abs(re)), r, re
 
 
-@pytest.mark.parametrize("compress", [False, True])
 @pytest.mark.parametrize("formula", FORMULAS)
-def test_weights_and_responses(con, formula, compress):
-    D, E, b = _pair(con, formula, compress)
+def test_weights_and_responses(con, formula):
+    D, E, b = _pair(con, formula)
     w, we, r, re = _weights(D, E, b)
     _same(D.crossprod(weights=w), E.crossprod(weights=we))
-    if compress and formula == "y ~ f + k + h":
-        assert D._paths == (0, 0)  # (the compressed scan ran, with the column as the weights)
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
     _same(D.T @ r, E.T @ re)
     _same(D.T @ [r, D.column("y")], E.T @ np.column_stack([re, E.column("y")]))
@@ -53,9 +50,8 @@ def test_weights_and_responses(con, formula, compress):
     _same(s, XtX.design_statistic(E, "mean", weights=we))
 
 
-@pytest.mark.parametrize("compress", [False, True])
-def test_by_and_moments(con, compress):
-    D, E, b = _pair(con, "y ~ f + x", compress)
+def test_by_and_moments(con):
+    D, E, b = _pair(con, "y ~ f + x")
     w, we, r, re = _weights(D, E, b)
     g = D.column("g") + 1
     got = XtX.design_statistic(D, "sum", by=g, weights=w)
@@ -69,18 +65,16 @@ def test_by_and_moments(con, compress):
     _same(moments(D, "y", weights=w)["xty"], moments(E, E.column("y"), weights=we)["xty"])
 
 
-@pytest.mark.parametrize("compress", [False, True])
-def test_missing_values(con, compress):
-    D, E, b = _pair(con, "y ~ f + x", compress, na=True)
+def test_missing_values(con):
+    D, E, b = _pair(con, "y ~ f + x", na=True)
     w, we, r, re = _weights(D, E, b)
     _same(D.crossprod(weights=w), E.crossprod(weights=we))
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
 
 
-@pytest.mark.parametrize("compress", [False, True])
-def test_huber_irls(con, compress):
+def test_huber_irls(con):
     """Three iterations of Huber-weighted least squares: the same on DuckDB and in memory."""
-    D, E, _ = _pair(con, "y ~ f * x + lg", compress)
+    D, E, _ = _pair(con, "y ~ f * x + lg")
     b = np.linalg.lstsq(E.crossprod(), E.T @ E.column("y"), rcond=None)[0]
     be = b.copy()
     k = 0.5

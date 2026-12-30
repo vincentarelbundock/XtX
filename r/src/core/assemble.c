@@ -26,25 +26,6 @@
 #include <string.h>
 #include <limits.h>
 
-/* See bench/compression/ANALYSIS.md. Column sums save no products.
-   Cross-products save quadratic work in the number of numeric columns.
-   The cutoffs are provisional. */
-int xtx_core_compress_plan(const char *op, double rows, double user_ratio, double max_cells,
-                           xtx_compression *plan)
-{
-    if (!strcmp(op, "colsums") || rows < 2) return 0;
-    if (strcmp(op, "products")) return -1;
-    plan->numeric = 8;
-    plan->ratio = fmin(user_ratio, 1e-2);
-    plan->cap = fmin(rows / 2, max_cells);
-    return 1;
-}
-
-int xtx_core_compress_ok(double cells, double rows, double ratio, double max_cells)
-{
-    return cells <= ratio * rows && cells <= max_cells;
-}
-
 static inline size_t at_least_one(xtx_len n)
 {
     return n > 0 ? (size_t) n : 1;
@@ -579,7 +560,7 @@ void xtx_core_remote_na_gsum(int G, int p, const int *nacol, int nna, const int 
     }
 }
 
-/* ---- y0cf: the design of compressed cells and their column sums ---- */
+/* ---- y0cf: the design of the cells of a grouped scan ---- */
 
 void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X)
 {
@@ -601,22 +582,4 @@ void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double
 	    }
 	}
     }
-}
-
-void xtx_core_cell_colsums(int G, int p, const double *X, const double *w, int ng, const int *grp, double *out)
-{
-    if (ng <= 0) {
-	for (int j = 0; j < p; j++) {
-	    long double s = 0.0;
-	    for (int i = 0; i < G; i++) s += w ? w[i] * X[i + (xtx_len) G * j] : X[i + (xtx_len) G * j];
-	    out[j] = (double) s;
-	}
-	return;
-    }
-    for (xtx_len e = 0; e < (xtx_len) ng * p; e++) out[e] = 0.0;
-    for (int j = 0; j < p; j++)
-	for (int i = 0; i < G; i++) {
-	    double v = w ? w[i] * X[i + (xtx_len) G * j] : X[i + (xtx_len) G * j];
-	    out[grp[i] + (xtx_len) ng * j] += v;
-	}
 }

@@ -230,7 +230,7 @@ The two packages have the same settings, under the same names: the R option `xtx
 ```r
 options(xtx.threads = 4)     # an integer, 0 for all, or a fraction
                              #   of them; the default is half
-old <- options(xtx.remote_compress = FALSE)
+old <- options(xtx.threads = 1)
 options(old)                 # the previous values
 ```
 ]
@@ -242,7 +242,7 @@ options(old)                 # the previous values
 XtX.options(threads=4)       # an integer, 0 for all, or a fraction
                              #   of them; the default is half
 XtX.options()                # every option; "threads" is the number in use
-old = XtX.options(remote_compress=False)
+old = XtX.options(threads=1)
 XtX.options(**old)           # the previous values
 ```
 ]
@@ -258,9 +258,7 @@ XtX.options(**old)           # the previous values
   [`xtx.structured`], [--], [`TRUE`], [`FALSE` turns off the kernels that use the structure of the columns: the products are then computed row by row.],
   [`xtx.chunk_size`], [--], [`250000`], [Out of core: the rows per batch when a variable is evaluated in R.],
   [`xtx.remote_max_rows`], [--], [`1e5`], [Out of core: the most rows that `as.matrix()` collects without `force = TRUE`.],
-  [`xtx.remote_compress`], [`remote_compress`], [`"auto"`], [Out of core: whether products are computed from the distinct rows of the design: `"auto"`, `TRUE` or `FALSE`. See #link("architecture.html#compression")[Compression]. In Python, `materializer_params={"compress": ...}` sets it for one design.],
-  [`xtx.remote_compress_ratio`], [`remote_compress_ratio`], [unset], [With `"auto"`, compress only when the distinct rows are also at most that fraction of the rows.],
-  [`xtx.remote_compress_max`], [`remote_compress_max`], [`1e6`], [The most distinct rows that a compressed product may have.],
+  [`xtx.remote_compress_max`], [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
 )
 
 A dash means that the Python package has no such setting: its kernels do not group repeated rows, it has no switch for the structured kernels, and its remote designs neither evaluate variables in Python nor collect their rows.
@@ -517,11 +515,11 @@ The two packages compute products with the same C kernels, and split the work th
   [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
-  [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
+  [Options], [`options(xtx.threads = )` and five others], [`XtX.options(threads=)` and one other, with the names of R's; see #link("#options")[Options]],
   [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables, views and queries (`con.table(name)`, `con.sql(query)`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_fuse()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_fuse()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, `cbind()`, `crossprod()`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
-  [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design: `"auto"`, `True`, `False`],
+  [Out of core: compression], [`design_fuse(compress = TRUE)`], [`design_fuse(compress=True)`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
   [Out of core: transformations], [`poly()`, splines evaluated by R], [--],

@@ -784,42 +784,7 @@ beyond the session, store them in a permanent table (\code{compute = "name"})
 or read them with \code{as.data.frame()}.
 }
 
-\section{Compression of remote designs}{
-
-When the rows have few distinct \emph{design patterns} (the same factor levels
-and the same values of the numeric variables of the design, as with
-factors and discrete numeric variables), \code{crossprod()}, \code{colSums()},
-and \code{colMeans()} can compress: the one scan
-of the rows also groups by the numeric variables, which returns each
-pattern with its number of rows and the sums of the weights and
-responses, and the result is computed from the design of the patterns,
-in memory. The option \code{xtx.remote_compress} controls it (the three
-options of this section are listed, with their defaults, in the section
-Options of \link{XtX-package}).
-\code{TRUE} always compresses (unless every row is distinct); \code{FALSE} never
-does. With \code{"auto"}, the choice depends on the operation:
-\itemize{
-\item \code{colSums()} and \code{colMeans()} are never compressed (grouping by the
-numeric variables costs more than it saves);
-\item \code{crossprod()} is compressed only for designs with many numeric columns
-(currently at least 8 distinct products of numeric variables; the
-threshold is provisional), where compression saves many per-row
-products, and when the patterns are at most 1\% of the rows. Other
-designs skip the decision entirely.
-}
-
-These thresholds are provisional. The option
-\code{xtx.remote_compress_ratio}, when set, caps
-every one of these ratios: under \code{"auto"}, the patterns must then also be
-at most that fraction of the rows.
-
-In every case the number of patterns must also be at most
-the option \code{xtx.remote_compress_max}. To decide, a design
-with a continuous numeric column (a \code{DOUBLE} column with many distinct
-values in a sample of the rows) is not compressed, at almost no cost;
-otherwise the number of patterns is estimated over all the rows
-(\code{approx_count_distinct()}). Designs that keep rows with missing values
-(\code{na.action = na.pass}) are not compressed.
+\section{Precision of remote designs}{
 
 Remote designs keep only the \emph{Algebra} promise of the package: results
 agree with the in-memory computation up to floating point rounding. With

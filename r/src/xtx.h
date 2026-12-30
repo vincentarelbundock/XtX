@@ -129,11 +129,7 @@ SEXP xtx_graph_stages(SEXP, SEXP);
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
-SEXP xtx_compress_plan(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_compress_ok(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_scan_limit(SEXP, SEXP);
 SEXP xtx_remote_cell_design(SEXP, SEXP, SEXP);
-SEXP xtx_remote_cell_colsums(SEXP, SEXP, SEXP, SEXP);
 /* m6nd */
 SEXP xtx_c_sql_kw(SEXP);
 SEXP xtx_c_sql_quote(SEXP, SEXP);
@@ -144,7 +140,7 @@ SEXP xtx_c_sql_fuse(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 

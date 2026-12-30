@@ -166,20 +166,18 @@ def test_filter_matches_memory(con):
         D.filter(F.column("x") > 0)
 
 
-def test_filter_keeps_levels_and_compression(con):
-    """A filter that leaves a level without rows keeps its columns (zeros); compressed products agree."""
-    for compress in ("auto", True, False):
-        r, D, E = _setup(con, formula="y ~ C(k) * x + f", compress=compress)
-        F = D.filter(D.column("k") < 4)
-        keep = r.k.to_numpy() < 4
-        G = E[np.flatnonzero(keep)]
-        assert F.columns == D.columns
-        j = D.columns.index("C(k)[T.4]")
-        A = F.crossprod()
-        assert A[j, j] == 0
-        _close(A, G.crossprod())
-        _close(F.T @ "y", G.T @ r.y.to_numpy()[keep])
-        assert F.compress == D.compress
+def test_filter_keeps_levels(con):
+    """A filter that leaves a level without rows keeps its columns (zeros)."""
+    r, D, E = _setup(con, formula="y ~ C(k) * x + f")
+    F = D.filter(D.column("k") < 4)
+    keep = r.k.to_numpy() < 4
+    G = E[np.flatnonzero(keep)]
+    assert F.columns == D.columns
+    j = D.columns.index("C(k)[T.4]")
+    A = F.crossprod()
+    assert A[j, j] == 0
+    _close(A, G.crossprod())
+    _close(F.T @ "y", G.T @ r.y.to_numpy()[keep])
 
 
 def test_filter_to_no_rows(con):

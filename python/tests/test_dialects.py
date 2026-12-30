@@ -147,16 +147,11 @@ def test_products(con, formula):
     np.testing.assert_allclose(R.crossprod(weights=e**2), D.crossprod(weights=u**2))
 
 
-@pytest.mark.parametrize("compress", [True, False, "auto"])
-def test_compression(con, compress):
-    old = XtX.options(remote_compress=compress)
-    try:
-        r, m = _pair(con, "y ~ f * g + C(i)")
-        np.testing.assert_allclose(r.rhs.crossprod(), m.rhs.crossprod())
-        y = _data().loc[m.rhs.index, "y"].to_numpy()
-        np.testing.assert_allclose(np.ravel(r.rhs.T @ r.lhs), m.rhs.T @ y, atol=1e-9)
-    finally:
-        XtX.options(**old)
+def test_factor_products(con):
+    r, m = _pair(con, "y ~ f * g + C(i)")
+    np.testing.assert_allclose(r.rhs.crossprod(), m.rhs.crossprod())
+    y = _data().loc[m.rhs.index, "y"].to_numpy()
+    np.testing.assert_allclose(np.ravel(r.rhs.T @ r.lhs), m.rhs.T @ y, atol=1e-9)
 
 
 def test_columns_filters_and_batches(con):

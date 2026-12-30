@@ -13,8 +13,7 @@ from typing import Any
 from . import _core
 
 # (None: no value set, the default applies)
-_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress": False, "remote_compress_max": _core.COMPRESS_MAX,
-                             "remote_compress_ratio": None}
+_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress_max": _core.COMPRESS_MAX}
 _STATE = dict(_DEFAULTS)
 
 
@@ -51,30 +50,16 @@ def n_threads() -> int:
     return _resolve_threads(0.5 if cur is None else cur)
 
 
-def compress_mode(mode: Any, what: str = "compress") -> Any:
-    """A compression mode as "auto", True or False (R's xtx_compress_mode(); "always" and "never" are
-    Python's)."""
-    if mode is True or mode is False or mode == "auto":
-        return mode
-    if mode == "always":
-        return True
-    if mode == "never":
-        return False
-    raise ValueError(f'`{what}` must be "auto", True ("always") or False ("never").')
-
-
-def _non_negative(x: Any, what: str, unset: str = "") -> int | float:
+def _non_negative(x: Any, what: str) -> int | float:
     if not (_is_number(x) and x >= 0):  # (NaN fails the comparison)
-        raise ValueError(f"`{what}` must be {unset}a non-negative number.")
+        raise ValueError(f"`{what}` must be a non-negative number.")
     return float(x) if isinstance(x, float) else int(x)
 
 
 # name: the value to store for a value given (not None), or an error
 _CHECKS = {
     "threads": _resolve_threads,
-    "remote_compress": lambda x: compress_mode(x, "remote_compress"),
     "remote_compress_max": lambda x: _non_negative(x, "remote_compress_max"),
-    "remote_compress_ratio": lambda x: _non_negative(x, "remote_compress_ratio", "None or "),
 }
 
 
@@ -121,19 +106,9 @@ def options(**kwargs: Any) -> dict[str, Any]:
         wide designs. To run
         everything on one thread with OpenBLAS, also set the environment
         variable ``OPENBLAS_NUM_THREADS=1``.
-    remote_compress : {"auto", True, False}
-        Whether the products of remote designs are computed from the
-        distinct rows of the design: ``"auto"``, ``True``
-        (or ``"always"``), ``False`` (default, or ``"never"``). See the argument
-        `compress` in ``materializer_params``, which sets it for one design (see
-        :data:`FormulaicMaterializer`).
     remote_compress_max : float
-        The most distinct rows that a compressed product may have (default
-        1e6).
-    remote_compress_ratio : float or None
-        When set, ``"auto"`` compresses only when the distinct rows are
-        also at most that fraction of the rows (default None: the rule of
-        each operation applies alone).
+        The most distinct rows that ``design_fuse(compress=True)`` and
+        ``design_reduce(compress=True)`` may have (default 1e6).
 
     Returns
     -------
@@ -157,10 +132,10 @@ def options(**kwargs: Any) -> dict[str, Any]:
     Examples
     --------
     >>> import XtX
-    >>> old = XtX.options(threads=1, remote_compress=False)
+    >>> old = XtX.options(threads=1)
     >>> XtX.options()
-    {'threads': 1, 'remote_compress': False, 'remote_compress_max': 1000000.0, 'remote_compress_ratio': None}
-    >>> XtX.options(**old) == {"threads": 1, "remote_compress": False}
+    {'threads': 1, 'remote_compress_max': 1000000.0}
+    >>> XtX.options(**old) == {"threads": 1}
     True
     """
     unknown = [f"'{k}'" for k in kwargs if k not in _CHECKS]

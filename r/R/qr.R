@@ -189,9 +189,7 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     mc <- xs <- NULL
     if (!is.null(ctr)) {
         xs <- xtx_shifted(x, ctr$shift)
-        ## (not compressed: the design of the patterns would not be shifted)
-        op <- options(xtx.remote_compress = FALSE)
-        mc <- tryCatch(xtx_remote_gram_xty(xs, Y), finally = options(op))
+        mc <- xtx_remote_gram_xty(xs, Y)
         if (!all(is.finite(mc$xtx))) mc <- NULL
     }
     if (is.null(mc)) {
@@ -1114,8 +1112,6 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
         ## X~'Y on the shifted design, solved with its well-conditioned
         ## factor, and mapped back (beta = T beta~)
         cc <- qr$centered
-        op <- options(xtx.remote_compress = FALSE)
-        on.exit(options(op))
         ht <- xtx_qr_xty(cc, cc$design, Y)[keep, , drop = FALSE]
         bt <- backsolve(cc$Rt, backsolve(cc$Rt, ht, transpose = TRUE))
         if (is.null(qr$G)) {

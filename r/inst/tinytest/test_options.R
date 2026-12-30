@@ -9,9 +9,7 @@ library(XtX)
 public <- c(
     "xtx.chunk_size",
     "xtx.dedup",
-    "xtx.remote_compress",
     "xtx.remote_compress_max",
-    "xtx.remote_compress_ratio",
     "xtx.remote_max_rows",
     "xtx.structured",
     "xtx.threads"
@@ -57,11 +55,7 @@ expect_error(XtX:::design_threads(), "number of threads")
 options(xtx.threads = "2")
 expect_error(XtX:::design_threads(), "number of threads")
 options(op)
-op <- options(xtx.remote_compress = "always")
-expect_error(XtX:::xtx_compress_mode(), "xtx.remote_compress")
-options(op)
 
 ## The defaults are read once when the shared library is loaded.
 expect_identical(XtX:::the$table_cap, 2^23)
 expect_identical(XtX:::the$compress_max, 1e6)
-expect_identical(XtX:::xtx_compress_rule("products", 1000), list(numeric = 8L, ratio = 0.01, cap = 500))

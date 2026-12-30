@@ -75,13 +75,9 @@ for (db in names(cons)) {
         expect_equal(c(crossprod(R, e^2 * R)), c(crossprod(D, u^2 * D)), info = info)
         expect_equal(sum(e^2), sum(u^2), info = info)
     }
-    for (mode in list(TRUE, FALSE, "auto")) {
-        op <- options(xtx.remote_compress = mode)
-        R <- design_matrix(y ~ f * g + factor(i), con, table = "xtx_r", na.action = na.omit)
-        D <- design_matrix(y ~ f * g + factor(i), m, na.action = na.omit)
-        expect_equal(crossprod(R), crossprod(D), info = paste(db, mode))
-        options(op)
-    }
+    R <- design_matrix(y ~ f * g + factor(i), con, table = "xtx_r", na.action = na.omit)
+    D <- design_matrix(y ~ f * g + factor(i), m, na.action = na.omit)
+    expect_equal(crossprod(R), crossprod(D), info = db)
     R <- design_matrix(~ x + f, con, table = "xtx_r", na.action = na.omit)
     k <- m[complete.cases(m[c("x", "f")]), ]
     D <- design_matrix(~ x + f, k)

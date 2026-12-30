@@ -46,7 +46,6 @@ terms <- Lf + Lg + Lh
 pairs <- Lf * Lg + Lf * Lh + Lg * Lh
 expect_true(joint > 15000 && joint > 5 * pairs && pairs > 25 * terms)
 
-op <- options(xtx.remote_compress = FALSE)
 
 ## Construction reads the schema. Requesting the layout fetches just
 ## the levels of the factors, without a sample or a second validation.
@@ -149,5 +148,4 @@ expect_identical(colnames(D3), colnames(M3))
 r <- budget(crossprod(D3, "y"), Lf * Lg, 8L, 1L, crossprod(M3, d$y), "X'y, nested terms")
 expect_false(grepl("GROUPING SETS", r$log$sql, fixed = TRUE))
 
-options(op)
 test_con_done(con)

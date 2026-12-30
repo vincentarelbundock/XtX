@@ -9,7 +9,7 @@ The QR factorization of a design is :func:`qr`; products with it (``D @ B``, ``D
 column sums, :func:`design_statistic`, :func:`gram_operator`)
 are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX. The settings
-(the number of threads, the compression of remote designs) are those of
+(the number of threads, the limit of explicit compression) are those of
 :func:`options`.
 """
 

@@ -42,8 +42,8 @@ golden_table <- function(con, dir) {
 }
 
 ## name, formula, operation, arguments. Operations: "moments"
-## (xtx_sql_moments(): ys, w, wy, compress) and "colsums" (xtx_sql_colsums():
-## group, w, mean, compress). compress = TRUE asks for the compressed scan.
+## (xtx_sql_moments(): ys, w, wy) and "colsums" (xtx_sql_colsums():
+## group, w, mean).
 golden_cases <- list(
     list(name = "numeric", formula = y ~ x1 + x2, op = "moments", ys = "s.y"),
     list(name = "one_factor", formula = y ~ f1 + x1, op = "moments", ys = "s.y"),
@@ -56,15 +56,6 @@ golden_cases <- list(
     list(name = "weights", formula = y ~ f1 + x1, op = "moments", ys = "s.y", w = "s.w"),
     list(name = "two_responses", formula = y ~ f1 + x1, op = "moments", ys = c("s.y", "s.y2")),
     list(name = "wy", formula = y ~ f1 * x1, op = "moments", ys = "s.y", w = "s.w", wy = "s.w"),
-    list(name = "compressed", formula = y ~ f1 + x1, op = "moments", ys = "s.y", compress = TRUE),
-    list(
-        name = "compressed_w",
-        formula = y ~ f1 * f2 + x1,
-        op = "moments",
-        ys = c("s.y", "s.y2"),
-        w = "s.w",
-        compress = TRUE
-    ),
     list(name = "colsums_group", formula = y ~ f1 + x1, op = "colsums", group = "s.g"),
     list(name = "colsums_mean_w", formula = y ~ f1 * x1, op = "colsums", w = "s.w", mean = TRUE)
 )
@@ -74,23 +65,18 @@ golden_cases <- list(
 ## the product (`scan`), and the products (`values`: a list of matrices).
 golden_run <- function(case, con) {
     log <- new.env()
-    op <- options(xtx.sql_log = log, xtx.remote_compress = FALSE, xtx.threads = 1L)
+    op <- options(xtx.sql_log = log, xtx.threads = 1L)
     on.exit(options(op))
     D <- suppressMessages(design_matrix(case$formula, con, table = "d", engine = "sql"))
-    ## Separate deferred level discovery and forced compression sizing
-    ## from the scans of the product.
+    ## Separate deferred level discovery from the scans of the product.
     colnames(D)
-    if (isTRUE(case$compress)) nrow(D)
     setup <- as.character(log$sql)
     log$sql <- character()
-    compress <- isTRUE(case$compress)
-    options(xtx.remote_compress = if (compress) TRUE else FALSE)
-    cap <- if (compress) XtX:::xtx_compress_cap(D, op = "products")
     if (case$op == "moments") {
-        m <- XtX:::xtx_remote_moments(D, case$ys, case$w, wy = case$wy)
+        m <- XtX:::xtx_sql_moments(D, case$ys, case$w, wy = case$wy)
         values <- list(xtx = m$xtx, xty = m$xty, yty = m$yty, n = m$n, sumw = m$sumw)
     } else {
-        s <- XtX:::xtx_sql_colsums(D, case$group, case$w, isTRUE(case$mean), cap = cap)
+        s <- XtX:::xtx_sql_colsums(D, case$group, case$w, isTRUE(case$mean))
         values <- if (is.list(s)) list(sums = s$sums, keys = s$keys) else list(sums = s)
     }
     list(setup = setup, scan = log$sql, values = values, D = D)

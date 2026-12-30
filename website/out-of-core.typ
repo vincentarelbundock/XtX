@@ -167,7 +167,6 @@ Tested means that the results are those of the same rows in memory. For the last
 Some things differ from DuckDB:
 
 - Functions that SQL does not compute, such as `poly()`, are an error. From DuckDB, R evaluates them.
-- Rows are not grouped into distinct patterns before the products, because that is often slower there. The option `remote_compress` (`xtx.remote_compress` in R) set to true does it.
 - MySQL, MariaDB and SQL Server have no infinity: a term that is infinite is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
 - SQL expressions that you write are read as DuckDB's, then translated.
@@ -358,7 +357,7 @@ When the data fit comfortably in memory, a data frame is faster: an in-memory co
 
 = Differences
 
-- Remote compression is off by default. Request it for a block with `compress = TRUE` in R or `compress=True` in Python, or set the standalone policy (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Remote compression is off by default. Request it for a block with `compress = TRUE` in R or `compress=True` in Python (see #link("architecture.html#compression")[Compression]); the results are the same either way.
 - A string where a column is expected: in R it is always the name of a column, and SQL is marked with `DBI::SQL()`; in Python it is a column if one has exactly that name, and SQL otherwise. Names are quoted, whatever characters they hold. Formulas, `with()` expressions and SQL expressions are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
 - `within()` in R and `D.model_spec.get_model_matrix(data)` in Python, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
 - In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows (the option `xtx.remote_max_rows`) unless `force = TRUE`.

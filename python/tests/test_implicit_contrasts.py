@@ -142,10 +142,9 @@ def con():
 
 
 @pytest.mark.parametrize("formula", [f for f in FORMULAS if "C(" not in f])
-@pytest.mark.parametrize("compress", [False, True])
-def test_remote_products_match_dense_tables(monkeypatch, con, formula, compress):
-    A = _build(monkeypatch, True, formula, con, table="d", compress=compress)
-    B = _build(monkeypatch, False, formula, con, table="d", compress=compress)
+def test_remote_products_match_dense_tables(monkeypatch, con, formula):
+    A = _build(monkeypatch, True, formula, con, table="d")
+    B = _build(monkeypatch, False, formula, con, table="d")
     assert _has_map(A) and not _has_map(B)
     _same(A.crossprod(), B.crossprod())
     _same(A.crossprod(weights="w"), B.crossprod(weights="w"))

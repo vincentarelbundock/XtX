@@ -69,9 +69,8 @@ def test_sqlite_source_in_ctes(name):
             con.execute(f"CREATE TABLE {ref}(x REAL)")
             con.executemany(f"INSERT INTO {ref} VALUES (?)", [(x,), (x,)])
             # Unqualified names prefer temp, then main, then attached databases.
-            for mode in (False, True):
-                D = design_matrix("~ 0 + x", con, table=name, compress=mode)
-                np.testing.assert_array_equal(D.crossprod(), [[2 * x**2]])
+            D = design_matrix("~ 0 + x", con, table=name)
+            np.testing.assert_array_equal(D.crossprod(), [[2 * x**2]])
         Q = design_matrix("~ 0 + x", con, table=f"A Db.{name}")
         np.testing.assert_array_equal(Q.crossprod(), [[8]])
 

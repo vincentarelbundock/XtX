@@ -10,8 +10,7 @@ the statements, for both packages.
 - `cases.R`: the cases (formula, operation, arguments) and `golden_run()`.
 - `statements.txt`: `@ <case> setup <k>` or `@ <case> scan <k>`, then k
   statements, one per line. The `setup` section records queries for the
-  layout and any count needed to size forced compression. It can be empty
-  when the schema suffices. The `scan` section records the product queries.
+  layout. It can be empty when the schema suffices. The `scan` section records the product queries.
 - `products.txt`: `@ <case> <key> <nrow> <ncol>`, then the values
   column-major as hex floats (`sprintf("%a")`): `xtx`, `xty`, `yty`, `n`,
   `sumw` of `xtx_sql_moments()`, or `sums` (and `keys`) of

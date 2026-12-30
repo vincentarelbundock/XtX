@@ -41,46 +41,36 @@ w <- d[["__xtx_w"]]
 g <- d[["__xtx_g"]]
 
 for (tb in tabs) {
-    for (mode in c(FALSE, TRUE)) {
-        info <- paste(tb, mode)
-        op <- options(xtx.remote_compress = mode)
-        D <- design_matrix(fo, con, table = tb)
-        expect_identical(colnames(D), colnames(M), info = info)
-        expect_true(same(crossprod(D), crossprod(M)), info = paste(info, "X'X"))
-        expect_true(same(crossprod(D, "__xtx_w" * D), crossprod(M, w * X)), info = paste(info, "X'WX"))
-        expect_true(same(crossprod(D, '__xtx_y1'), crossprod(M, d[["__xtx_y1"]])), info = paste(info, "X'y"))
-        expect_true(same(colSums("__xtx_w" * D), colSums(w * X)), info = paste(info, "colSums"))
-        expect_true(
-            same(
-                design_statistic(D, "mean", by = "__xtx_g", weights = "__xtx_w"),
-                rowsum(w * X, g) / as.vector(rowsum(w, g))
-            ),
-            info = paste(info, "by")
-        )
-        expect_true(
-            same(design_statistic(D, "sum", by = 'f"ac'), rowsum(X, d[['f"ac']])),
-            info = paste(info, "by text")
-        )
-        ## (each response name once with the odd table name: the names are quoted apart)
-        for (z in if (tb == tabs[1]) {
-            c("x;DROP TABLE t;--", 'a"b')
-        } else if (mode) {
-            'a"b'
-        } else {
-            "x;DROP TABLE t;--"
-        }) {
-            a <- XtX:::xtx_augmented_gram(D, design_column(D, z), weights = design_column(D, "__xtx_w"))
-            b <- XtX:::xtx_augmented_gram(M, d[[z]], weights = w)
-            expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
-        }
-        r <- with(D, `my col` - `a"b`)
-        expect_true(same(sort(as.vector(r)), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))
-        b <- seq(-1, 1, length.out = ncol(D))
-        fr <- as.data.frame(D %*% b, keep = c("x;DROP TABLE t;--", "a`b"), nm = "fit")
-        o <- order(d[["x;DROP TABLE t;--"]])
-        expect_true(same(fr$fit[order(fr[["x;DROP TABLE t;--"]])], (X %*% b)[o]), info = paste(info, "keep"))
-        options(op)
+    info <- tb
+    D <- design_matrix(fo, con, table = tb)
+    expect_identical(colnames(D), colnames(M), info = info)
+    expect_true(same(crossprod(D), crossprod(M)), info = paste(info, "X'X"))
+    expect_true(same(crossprod(D, "__xtx_w" * D), crossprod(M, w * X)), info = paste(info, "X'WX"))
+    expect_true(same(crossprod(D, '__xtx_y1'), crossprod(M, d[["__xtx_y1"]])), info = paste(info, "X'y"))
+    expect_true(same(colSums("__xtx_w" * D), colSums(w * X)), info = paste(info, "colSums"))
+    expect_true(
+        same(
+            design_statistic(D, "mean", by = "__xtx_g", weights = "__xtx_w"),
+            rowsum(w * X, g) / as.vector(rowsum(w, g))
+        ),
+        info = paste(info, "by")
+    )
+    expect_true(
+        same(design_statistic(D, "sum", by = 'f"ac'), rowsum(X, d[['f"ac']])),
+        info = paste(info, "by text")
+    )
+    ## (each response name once with the odd table name: the names are quoted apart)
+    for (z in if (tb == tabs[1]) c("x;DROP TABLE t;--", 'a"b') else 'a"b') {
+        a <- XtX:::xtx_augmented_gram(D, design_column(D, z), weights = design_column(D, "__xtx_w"))
+        b <- XtX:::xtx_augmented_gram(M, d[[z]], weights = w)
+        expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
     }
+    r <- with(D, `my col` - `a"b`)
+    expect_true(same(sort(as.vector(r)), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))
+    b <- seq(-1, 1, length.out = ncol(D))
+    fr <- as.data.frame(D %*% b, keep = c("x;DROP TABLE t;--", "a`b"), nm = "fit")
+    o <- order(d[["x;DROP TABLE t;--"]])
+    expect_true(same(fr$fit[order(fr[["x;DROP TABLE t;--"]])], (X %*% b)[o]), info = paste(info, "keep"))
 }
 ## no name was run as SQL
 expect_true(all(tabs %in% DBI::dbListTables(con)))

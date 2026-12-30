@@ -32,7 +32,7 @@ Three choices follow:
   [Fused operations], [Graph evaluation, row losses and tiled reductions], [`r/R/graph.R`, `r/R/graph_tiles.R`, `r/R/reduce.R`, `r/R/gram_operator.R`, `r/src/tiles.c`, `c/src/tiles.c`, `c/src/cells.c`; Python: `python/src/XtX/_graph.py`, `_tile_plan.py`, `_reduce.py`, `_gram_operator.py`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
+  [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
@@ -171,13 +171,7 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 == Compression
 
-When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`r/R/remote_compress.R`).
-
-Remote compression is off by default. With the opt-in `options(xtx.remote_compress = "auto")` (`XtX.options(remote_compress="auto")` in Python), each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
-
-#site-diagram("remote-compress")
-
-A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: the option `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns (`remote_compress_ratio` and `remote_compress_max` in Python). In memory the rule is that of repeated rows above (option `xtx.dedup`).
+When the data have few patterns, a block can also group by the numeric variables of the design: `design_fuse(compress = TRUE)` in R, `design_fuse(compress=True)` in Python. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells. The option `xtx.remote_compress_max` (`remote_compress_max` in Python) sets the limit of one million cells. In memory the rule is that of repeated rows above (option `xtx.dedup`).
 
 == Trusted input
 
@@ -212,7 +206,7 @@ The cost is a few passes over the rows, and memory of order $p^2$. The result wo
 
 = Operations and representations
 
-A design can be built in several ways. It can be dense (wrapping a numeric matrix, or a term the structure does not describe), or structured (made from a formula). In memory it can also be one of these: rows scaled by a vector (`s * D`), a subset of rows (`D[i, ]`), a subset of columns (`D[, j]`), or a combination of two designs (`D1 - D0`). On a remote design, the scan can be compressed, and the rows can be scaled or filtered. The two tables below list, for each operation and each representation, the path the code takes in R and in Python. They were derived from the source (`r/R/algebra.R`, `r/R/primitives.R`, `r/R/subcols.R`, `r/R/remote.R`, `r/R/remote_compress.R`; `python/src/XtX/_design.py`, `_algebra.py`, `_qr.py`, `_remote*.py`), not from the documentation. When the packages differ, the cell gives R, then Python.
+A design can be built in several ways. It can be dense (wrapping a numeric matrix, or a term the structure does not describe), or structured (made from a formula). In memory it can also be one of these: rows scaled by a vector (`s * D`), a subset of rows (`D[i, ]`), a subset of columns (`D[, j]`), or a combination of two designs (`D1 - D0`). On a remote design, the rows can be scaled or filtered. The two tables below list, for each operation and each representation, the path the code takes in R and in Python. They were derived from the source (`r/R/algebra.R`, `r/R/primitives.R`, `r/R/subcols.R`, `r/R/remote.R`; `python/src/XtX/_design.py`, `_algebra.py`, `_qr.py`, `_remote*.py`), not from the documentation. When the packages differ, the cell gives R, then Python.
 
 Abbreviations:
 - S: the structured kernels. They run only when every variable is finite and far from overflow (`xtx_struct_ok()`, `Design.structured`), when the operand (coefficients, response, weights, $V$) is finite and within about $10^(plus.minus 100)$, and, in R, when no term has more than 32 factors.
@@ -247,28 +241,27 @@ Abbreviations:
 == Remote
 
 #table(
-  columns: (auto, 1fr, 1fr, 1fr, 1fr),
-  [*Operation*], [*Plain*], [*Compressed*], [*Scaled*], [*Filtered*],
-  [$X b$], [a lazy SQL column], [never compressed], [the column times the scale], [as plain],
-  [$X' y$], [SQL `GROUP BY` on the cells of the terms], [cells grouped by the numeric variables too], [the scale as a weight], [as plain],
-  [$X' W X$], [SQL `GROUP BY`], [`"auto"`: at least 8 numeric columns and an estimate of few patterns. `TRUE`: always], [weights $s_x s_y w$], [as plain],
-  [sums, means], [SQL], [only with compression `TRUE`, never under `"auto"`], [the scale as a weight], [as plain],
-  [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [never compressed], [the scale before squaring], [as plain],
-  [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [never compressed], [weights $s^2 w$], [as plain],
-  [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [only with compression `TRUE`], [R: yes. Py: —], [as plain],
-  [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [Python can compress the scan], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
-  [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
-  [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [], [R: scale applied after reading], [as plain],
-  [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [the mode is kept], [R: keeps the scale. Py: —], [composes],
-  [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [], [],
-  [$X' W Z$ of two designs, `crossprod(by =)`], [—], [], [], [],
-  [`D1 - D0`], [—], [], [], [],
-  [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [], [],
+  columns: (auto, 1fr, 1fr, 1fr),
+  [*Operation*], [*Plain*], [*Scaled*], [*Filtered*],
+  [$X b$], [a lazy SQL column], [the column times the scale], [as plain],
+  [$X' y$], [SQL `GROUP BY` on the cells of the terms], [the scale as a weight], [as plain],
+  [$X' W X$], [SQL `GROUP BY`], [weights $s_x s_y w$], [as plain],
+  [sums, means], [SQL], [the scale as a weight], [as plain],
+  [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [the scale before squaring], [as plain],
+  [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
+  [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [R: yes. Py: —], [as plain],
+  [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
+  [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
+  [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [R: scale applied after reading], [as plain],
+  [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [R: keeps the scale. Py: —], [composes],
+  [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [],
+  [$X' W Z$ of two designs, `crossprod(by =)`], [—], [], [],
+  [`D1 - D0`], [—], [], [],
+  [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. Cells with no such test:
 
-- compression under `"auto"`;
 - the remote dense and sparse conversions (R);
 - remote column subsets (R);
 - `finite_rows()`;

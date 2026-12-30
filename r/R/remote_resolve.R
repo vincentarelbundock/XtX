@@ -469,7 +469,7 @@ xtx_remote_fit_na <- function(D, res, na, args, offt) {
 ## evaluated in R, batch by batch, and written with all the columns of the
 ## source to a temporary table, whose new columns the fit then reads like
 ## any other. One pass over the data; the rows, levels, missing values and
-## compressed sums are then exact, as for translated expressions.
+## sums are then exact, as for translated expressions.
 ##   exprs: named list of R expressions (the names of the new columns);
 ##   logical: names of the expressions to keep as logical (subset);
 ##   model: for the expressions that are model variables (named as in

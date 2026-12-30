@@ -10,8 +10,7 @@
 # At home (quick iterations, CI) the suite runs a fast tier by default:
 # every feature in memory and on a DuckDB table (the SQL
 # backend). XTX_TESTS=full runs the full tier: also on Parquet
-# files, every case of the parity loops remotely (both compression modes,
-# all fixed-effect cases), the random-formula sweeps at full length and the
+# files, every case of the parity loops remotely (all fixed-effect cases), the random-formula sweeps at full length and the
 # slow regression tests. Run it before every merge, the files in parallel
 # (4 worker processes, each limited to a share of the threads):
 #   XTX_TESTS=full Rscript -e 'cl <- parallel::makeCluster(4); invisible(parallel::clusterEvalQ(cl, { library(XtX); options(xtx.threads = max(1L, parallel::detectCores() %/% 4L)) })); tinytest::run_test_dir(normalizePath("inst/tinytest"), cluster = cl)'

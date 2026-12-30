@@ -64,7 +64,7 @@ def test_interaction_gram_respects_term_boundaries(exponent):
     duckdb = pytest.importorskip("duckdb")
     with duckdb.connect() as con:
         con.execute(f"CREATE TABLE d AS SELECT pow(2,{exponent}) AS x, pow(2,{-exponent}) AS z, 1 AS w")
-        d = design_matrix("~ 0 + x:z", con, table="d", compress=False)
+        d = design_matrix("~ 0 + x:z", con, table="d")
         np.testing.assert_array_equal(d.crossprod(), [[1.]])
         out = XtX.design_fuse(gram=lambda: d.crossprod(), weighted=lambda: d.crossprod(weights="w"))
         for result in out.values():

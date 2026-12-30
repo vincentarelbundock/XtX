@@ -5,7 +5,6 @@ if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quie
 library(XtX)
 source("helpers.R")
 con <- test_con()
-old <- options(xtx.remote_compress = FALSE)
 for (e in c(600, -600)) {
     DBI::dbWriteTable(con, "interact", data.frame(x = 2^e, z = 2^(-e)), overwrite = TRUE)
     d <- design_matrix(~ 0 + x:z, con, table = "interact")
@@ -37,5 +36,4 @@ expect_true(any(grepl("UNION ALL BY NAME", gram$log$sql, fixed = TRUE)))
 expect_true(any(grepl("UNION ALL BY NAME", weighted$log$sql, fixed = TRUE)))
 expect_equal(gram$value, crossprod(M), tolerance = 1e-10)
 expect_equal(weighted$value, crossprod(M, dat$w[-1L] * M), tolerance = 1e-10)
-options(old)
 test_con_done(con)

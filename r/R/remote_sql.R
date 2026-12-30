@@ -409,14 +409,6 @@ xtx_sql_decode <- function(D, res) {
     res
 }
 
-## The largest number of cells a trial of compressed products may have
-## (`cap`: xtx_compress_cap()): at most the cap, and fewer than the rows
-## (when every row is its own cell there is nothing to compress).
-xtx_sql_limit <- function(D, cap) {
-    n <- xtx_remote_rows(D)
-    .Call(C_xtx_scan_limit, n, cap)
-}
-
 ## Sums of x within the 0-based levels `a` (of L levels).
 xtx_sql_fold <- function(a, x, L) {
     out <- numeric(L)
@@ -466,30 +458,11 @@ xtx_sql_na_cols <- function(D) {
     unique(unlist(lapply(D$sql_terms[xtx_sql_na_parts(D)], function(t) t$na_cols %||% t$cols)))
 }
 
-## Can a row's product overflow where its cell's sum does not (opposite
-## infinities cancel in no sum; a cell's sum of weights can be finite where
-## w x is not)? A bound per cell from its largest |w| (`mw`) and largest
-## |weighted response| (columns of `mcy`), with the largest entry of the
-## cell's row of X: w x x (gram) or w x (column sums), and w y x. A NaN
-## bound (a NaN in the data) leaves the result to the cells, which carry it.
-xtx_sql_row_overflow <- function(X, mw, mcy, gram = TRUE) {
-    if (!nrow(X) || (is.null(mw) && is.null(mcy))) {
-        return(FALSE)
-    }
-    mx <- if (ncol(X)) apply(abs(X), 1L, max) else numeric(nrow(X))
-    if (!is.null(mw) && any(is.infinite(if (gram) (mw * mx) * mx else mw * mx))) {
-        return(TRUE)
-    }
-    !is.null(mcy) && any(is.infinite(mcy * mx))
-}
-
 ## X'WX, X'WY, Y'WY, the number of rows and the sum of the weights, in one
 ## scan (xtx_sql_request()). Columns are SQL expressions over the source `s`
 ## (see xtx_remote_cols()): `ys` the columns Y (a sum with a missing value is
 ## NA), `w` the weights, `wy` other weights for the sums with Y (X'[wy]Y;
-## Y'Y is then not computed). With sql_only, the queries instead. With
-## `cap`, compressed (xtx_sql_cells(), not with `wy`): NULL when there are
-## more cells than that.
+## Y'Y is then not computed). With sql_only, the queries instead.
 xtx_sql_moments <- function(
     D,
     ys = character(),
@@ -497,7 +470,6 @@ xtx_sql_moments <- function(
     gram = TRUE,
     sql_only = FALSE,
     wy = NULL,
-    cap = NULL,
     sum_y = FALSE,
     transpose = TRUE,
     response_gram = is.null(wy),
@@ -506,53 +478,19 @@ xtx_sql_moments <- function(
     K <- length(ys)
     hasw <- !is.null(w) || !is.null(scales)
     plan <- xtx_sql_request(D, "moments", list(
-        ys = ys, w = w, wy = wy, gram = gram, sum_y = sum_y, cap = cap,
+        ys = ys, w = w, wy = wy, gram = gram, sum_y = sum_y,
         bad = xtx_sql_na_parts(D), transpose = transpose, response_gram = response_gram, scales = scales
     ))
     if (sql_only) {
         return(plan$sql)
     }
-    ## Compressed products share the cell order of one result.
-    if (!is.null(cap) && length(plan$sql) != 1L) return(NULL)
-    sc <- xtx_sql_run(D, plan, cap)
+    sc <- xtx_sql_run(D, plan)
     roles <- plan$roles
     ## Group item ids once. Per-response roles are emitted in response order.
     id <- split(seq_len(nrow(roles)), factor(roles[, 1L], levels = xtx_sql_roles, labels = names(xtx_sql_roles)))
     xtx <- xty <- yty <- NULL
-    if (!is.null(cap)) {
-        X <- xtx_sql_cell_design(D, sc$get(id$N)$res, cap)
-        if (is.null(X)) {
-            return(NULL)
-        }
-        swc <- sc$get(id$SW)$m
-        mwid <- id$MAXW
-        mcy <- id$MAXCY
-        cym <- if (K) matrix(vapply(id$CY, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
-        ## (a cell's sum of weights, or of weighted responses, that overflows
-        ## where the rows' products need not: the ordinary scan)
-        if ((gram && any(is.infinite(swc))) || any(is.infinite(cym))) {
-            return(NULL)
-        }
-        mcym <- if (K) matrix(vapply(mcy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
-        if (xtx_sql_row_overflow(X, if (gram && hasw) sc$get(mwid)$m, mcym)) {
-            return(NULL)
-        }
-        if (gram) {
-            ## A tiny weighted entry can still contribute to its product
-            ## with a large column. Let the ordinary scan handle these.
-            WX <- swc * X
-            if (hasw && (any(is.infinite(WX)) || any(abs(WX) < .Machine$double.xmin & swc != 0 & X != 0, na.rm = TRUE))) {
-                return(NULL)
-            }
-            xtx <- crossprod(X, WX)
-            xtx[lower.tri(xtx)] <- t(xtx)[lower.tri(xtx)]
-        }
-        if (transpose && K) {
-            xty <- crossprod(X, cym)
-        }
-    }
     ## The role indices identify a pair of parts, or a part and response.
-    if (is.null(cap)) {
+    if (gram || (transpose && K)) {
         U <- xtx_sql_units(D)
         if (gram) {
             items <- lapply(id$GRAM, function(i) xtx_sql_item(U, roles[i, 2L], roles[i, 3L], sc$get(i)))
@@ -595,9 +533,8 @@ xtx_sql_moments <- function(
 
 ## Column sums (or means) of the design, within the values of `group` if
 ## given, with the weights `w` (SQL expressions over the source `s`): one
-## scan (xtx_sql_colsums_plan()). With `cap`, compressed (xtx_sql_cells()): NULL
-## when there are more cells than that.
-xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, diagonal = FALSE) {
+## scan (xtx_sql_colsums_plan()).
+xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = FALSE) {
     st <- D$sql_terms
     hasw <- !is.null(w) || (diagonal && !is.null(D$scale))
     grouped <- !is.null(group)
@@ -608,10 +545,9 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, 
     p <- if (diagonal) {
         xtx_sql_request(D, "moments", list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
     } else {
-        xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad, cap)
+        xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad)
     }
-    if (!is.null(cap) && length(p$sql) != 1L) return(NULL)
-    r <- xtx_sql_run(D, p, cap)
+    r <- xtx_sql_run(D, p)
     item <- function(role, a = 0L) xtx_sql_item_of(p, role, a)
     total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
     null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
@@ -620,30 +556,14 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, 
     idb <- vapply(bad, function(k) item("BAD", k), 1L)
     use <- which(vapply(st, function(t) length(t$cols) > 0L, NA) & (grouped | !pbad))
     idt <- integer(length(st))
-    if (is.null(cap)) {
-        for (t in use) {
-            idt[t] <- item("TERM", t)
-        }
-    } else {
-        ## (compressed: the cells' sums of the weights)
-        ids <- item("TERM")
-        res <- r$get(idn)$res
-        X <- xtx_sql_cell_design(D, res, cap)
-        if (is.null(X)) {
-            return(NULL)
-        }
-        if (any(is.infinite(r$get(ids)$m))) {
-            return(NULL)
-        } # (as in xtx_sql_moments())
-        if (hasw && xtx_sql_row_overflow(X, r$get(item("MAXW"))$m, NULL, gram = FALSE)) return(NULL)
+    for (t in use) {
+        idt[t] <- item("TERM", t)
     }
     xtx_remote_set_n(D, r$total(idn))
     U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
-        if (!is.null(cap)) {
-            out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, 0L, NULL)
-        } else if (length(use)) {
+        if (length(use)) {
             items <- lapply(use, function(t) {
                 g <- r$get(idt[t])
                 xtx_sql_item(U, t, NA, g, grp = integer(length(g$m)))
@@ -667,9 +587,6 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, 
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
     out <- matrix(0, G, D$p, dimnames = list(as.character(ug), D$colnames))
-    if (!is.null(cap)) {
-        out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, G, as.integer(match(res$`__xtx_g`, ug) - 1L))
-    }
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.
     ## Every sum comes from the same result rows, one per output group.

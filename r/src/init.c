@@ -168,11 +168,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_repair_rows", (DL_FUNC) &xtx_repair_rows, 1},
     {"xtx_group_values", (DL_FUNC) &xtx_group_values, 3},
     {"xtx_core_defaults", (DL_FUNC) &xtx_core_defaults, 0},
-    {"xtx_compress_plan", (DL_FUNC) &xtx_compress_plan, 4},
-    {"xtx_compress_ok", (DL_FUNC) &xtx_compress_ok, 4},
-    {"xtx_scan_limit", (DL_FUNC) &xtx_scan_limit, 2},
     {"xtx_remote_cell_design", (DL_FUNC) &xtx_remote_cell_design, 3},
-    {"xtx_remote_cell_colsums", (DL_FUNC) &xtx_remote_cell_colsums, 4},
     /* m6nd */
     {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
     {"xtx_c_sql_translate", (DL_FUNC) &xtx_c_sql_translate, 4},
@@ -183,7 +179,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_sql_vnames", (DL_FUNC) &xtx_c_sql_vnames, 3},
     {"xtx_c_sql_prod", (DL_FUNC) &xtx_c_sql_prod, 4},
     {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
-    {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 8},
+    {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 5},
     {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},
     {"xtx_c_sql_predict", (DL_FUNC) &xtx_c_sql_predict, 10},
 

@@ -388,7 +388,7 @@ def _products():
 
 # case: (formula, operation, response/group, weights, mean).  Cases Python cannot express: `logical`
 # (R reads a logical column as a factor with the levels FALSE and TRUE; formulaic reads it as 0/1, or
-# as a factor of the levels present with C()), `wy` (response weights), `compressed*` (not supported).
+# as a factor of the levels present with C()), `wy` (response weights).
 CORPUS = {
     "numeric": ("y ~ x1 + x2", "moments", ["y"], None),
     "one_factor": ("y ~ f1 + x1", "moments", ["y"], None),

@@ -3,7 +3,7 @@
 Each seed draws a data set and a formula (dtypes int8/int32/bool/float32/float64, factors with an unused or a single
 level, missing values, magnitudes from 1e-150 to 1e150, repeated rows, rank deficiency, transforms and
 interactions), then compares the products of each representation (structured, dense, scaled rows, row subset,
-column subset, combination D1 - D0, remote plain, compressed, scaled and filtered) with numpy on formulaic's dense
+column subset, combination D1 - D0, remote plain, scaled and filtered) with numpy on formulaic's dense
 matrix.  The fast tier runs a few seeds; ``XTX_TESTS=full`` runs many more, as in the R package.
 
 Tolerances.  A product is a sum; its rounding error is bounded by a multiple of eps times the same sum of absolute
@@ -472,7 +472,7 @@ def test_memory_full(seed):
 
 
 # ---------------------------------------------------------------------------
-# Remote designs (DuckDB): plain, compressed, scaled, filtered
+# Remote designs (DuckDB): plain, scaled, filtered
 # ---------------------------------------------------------------------------
 
 def remote_check(seed):
@@ -494,9 +494,8 @@ def remote_check(seed):
         Xfull = np.asarray(Rf.to_numpy(), float)
         r = df.loc[E.index].reset_index(drop=True)
         failures = []
-        for mode in ("plain", "compressed", "scaled", "filtered"):
-            D = design_matrix(case.formula, con, table="d", ensure_full_rank=case.full_rank,
-                                  compress=(mode == "compressed"))
+        for mode in ("plain", "scaled", "filtered"):
+            D = design_matrix(case.formula, con, table="d", ensure_full_rank=case.full_rank)
             assert D.columns == list(Rf.columns)
             X, rr = Xfull, r
             if mode == "scaled":
@@ -512,10 +511,6 @@ def remote_check(seed):
                 remote_ops(case, mode, obj, X, rr)
             except AssertionError as e:
                 failures.append(f"[remote {mode}] {e}")
-            if mode == "compressed" and case.info["m"] < len(case.data) // 2:
-                # few distinct rows: compress=True must have used the cells
-                if not any("AS MATERIALIZED" in q for q in D._log):
-                    failures.append("[remote compressed] compress=True did not compress")
         if failures:
             pytest.fail(f"{case.describe()}\n" + "\n".join(failures))
     finally:

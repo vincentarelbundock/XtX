@@ -38,7 +38,7 @@ def moments(D, y, *, weights=None):
     return out
 
 
-def design_matrix(formula, data, *, context=None, table=None, compress=None, **kw):
+def design_matrix(formula, data, *, context=None, table=None, **kw):
     """The design of the right-hand side of a formula, of a model spec, or of another design's formula on new data,
     from formulaic with XtX's materializer."""
     if hasattr(formula, "model_spec"):
@@ -46,7 +46,7 @@ def design_matrix(formula, data, *, context=None, table=None, compress=None, **k
     elif not isinstance(formula, ModelSpec):
         formula = Formula(formula)
         formula = getattr(formula, "rhs", formula)
-    params = {k: v for k, v in (("table", table), ("compress", compress)) if v is not None}
+    params = {k: v for k, v in (("table", table),) if v is not None}
     if params or not isinstance(formula, ModelSpec):
         kw["materializer_params"] = params
     return ModelSpec.from_spec(formula, output="XtX", materializer=XtX.FormulaicMaterializer, **kw).get_model_matrix(

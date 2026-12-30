@@ -998,22 +998,6 @@ xtx_remote_extend <- function(D, exprs, what = "expression") {
     D
 }
 
-## X'WX, X'WY, Y'WY, the number of rows and the sum of the weights of an
-## unscaled remote design: from its patterns when that pays (see
-## *Compression*; not with `wy`, or with compress = FALSE), else one scan.
-## `ys`, `w`, `wy`: SQL expressions over the source (xtx_remote_cols(),
-## xtx_sql_moments()).
-xtx_remote_moments <- function(
-    x, ys = character(), w = NULL, gram = TRUE, wy = NULL, compress = TRUE, response_gram = is.null(wy), scales = NULL
-) {
-    cap <- if (compress && is.null(wy)) xtx_compress_cap(x, op = "products")
-    out <- if (!is.null(cap)) xtx_sql_moments(x, ys, w, gram, cap = cap, response_gram = response_gram, scales = scales)
-    if (is.null(out)) {
-        out <- xtx_sql_moments(x, ys, w, gram, wy = wy, response_gram = response_gram, scales = scales)
-    }
-    out
-}
-
 ## The product of row scales (SQL expressions, or NULL), or NULL.
 xtx_sql_times <- function(...) {
     w <- c(...)
@@ -1029,8 +1013,8 @@ xtx_remote_gram_xty <- function(x, Y = NULL) {
     }
     yc <- xtx_remote_cols(x, Y, "y")
     sc <- yc$D$scale
-    xtx_remote_moments(
-        xtx_remote_unscaled(yc$D), yc$sql, wy = sc, compress = FALSE, response_gram = FALSE, scales = c(sc, sc)
+    xtx_sql_moments(
+        xtx_remote_unscaled(yc$D), yc$sql, wy = sc, response_gram = FALSE, scales = c(sc, sc)
     )[c("xtx", "xty")]
 }
 
@@ -1222,15 +1206,15 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
         }
         operands <- attr(right, "operands")
         if (!is.null(left) && !is.null(operands) && !identical(left, right)) {
-            return(xtx_remote_moments(
+            return(xtx_sql_moments(
                 xtx_remote_unscaled(x), w = operands[2L], scales = c(left, operands[1L])
             )$xtx)
         }
         scales <- c(left, right)
         ## One scale is an ordinary weight. With two, scale each column
         ## separately so their product need not be representable.
-        if (length(scales) == 2L) return(xtx_remote_moments(xtx_remote_unscaled(x), scales = scales)$xtx)
-        return(xtx_remote_moments(xtx_remote_unscaled(x), w = xtx_sql_times(scales))$xtx)
+        if (length(scales) == 2L) return(xtx_sql_moments(xtx_remote_unscaled(x), scales = scales)$xtx)
+        return(xtx_sql_moments(xtx_remote_unscaled(x), w = xtx_sql_times(scales))$xtx)
     }
     ## X' diag(s_x) Y for columns: names, a DBI::SQL() expression, or the
     ## remote columns of the fitting core (primitives.R)
@@ -1241,7 +1225,7 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
         )
     }
     yc <- xtx_remote_cols(x, y, "y", several = TRUE)
-    out <- xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE, response_gram = FALSE)$xty
+    out <- xtx_sql_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE, response_gram = FALSE)$xty
     colnames(out) <- yc$names %||% colnames(y)
     out
 }
@@ -1258,9 +1242,7 @@ xtx_remote_colsums <- function(x, group, reorder, mean) {
     }
     w <- x$scale
     x <- xtx_remote_unscaled(x)
-    cap <- xtx_compress_cap(x, group = g, op = "colsums")
-    out <- if (!is.null(cap)) xtx_sql_colsums(x, g, w, mean, cap = cap)
-    out %||% xtx_sql_colsums(x, g, w, mean)
+    xtx_sql_colsums(x, g, w, mean)
 }
 
 setOldClass(c("xtx_pending_remote", "xtx_remote"))

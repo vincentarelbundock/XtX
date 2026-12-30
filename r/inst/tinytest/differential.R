@@ -6,7 +6,7 @@
 ## values, magnitudes from 1e-150 to 1e150, repeated rows, rank deficiency,
 ## transformations and interactions), then compares the products of each
 ## representation (structured, dense, scaled rows, row subset, column subset,
-## combination D1 - D0, remote plain, compressed, scaled and filtered) with
+## combination D1 - D0, remote plain, scaled and filtered) with
 ## base R on model.matrix(). The fast tier runs a few seeds, XTX_TESTS=full
 ## many more.
 ##
@@ -694,7 +694,7 @@ if (is.na(shard) || shard == 1L) {
 }
 
 ## ---------------------------------------------------------------------------
-## Remote designs (DuckDB): plain, compressed, scaled, filtered
+## Remote designs (DuckDB): plain, scaled, filtered
 ## ---------------------------------------------------------------------------
 
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
@@ -824,8 +824,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         ref <- suppressWarnings(reference(case$formula, df, "na.omit"))
         rr0 <- df[ref$rows, ]
         fails <- character()
-        for (mode in c("plain", "compressed", "scaled", "filtered")) {
-            op <- options(xtx.remote_compress = mode == "compressed")
+        for (mode in c("plain", "scaled", "filtered")) {
             res <- safely(function() {
                 D <- design_matrix(case$formula, con, table = "d", xlev = list(f = levels(d$f)))
                 if (!identical(colnames(D), colnames(ref$X))) {
@@ -844,20 +843,8 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                 } else {
                     obj <- D
                 }
-                r <- remote_ops(case, mode, obj, X, rr)
-                if (
-                    isTRUE(r) &&
-                        mode == "compressed" &&
-                        grepl("distinct rows", case$info) &&
-                        as.integer(sub(".*, ([0-9]+) distinct rows", "\\1", case$info)) < nrow(d) %/% 2
-                ) {
-                    ## few distinct rows: compression on must group the scan by the numeric variables
-                    q <- queries(crossprod(obj, "w" * obj))
-                    if (!any(grepl("GROUP BY ALL", q$sql, fixed = TRUE))) r <- "compression on did not compress"
-                }
-                r
+                remote_ops(case, mode, obj, X, rr)
             })
-            options(op)
             if (!isTRUE(res)) fails <- c(fails, sprintf("[remote %s] %s", mode, res))
         }
         expect_true(!length(fails), info = paste(c(describe(case, d[0, ]), fails), collapse = "\n"))

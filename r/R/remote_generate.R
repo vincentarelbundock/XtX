@@ -1,9 +1,9 @@
 ## The statements of remote designs are written by the SQL generator of the C
 ## core (core/sql.c, Kata m6nd), which Python calls too: this file turns a
 ## design D into the description it takes (plain vectors) and runs what comes
-## back. The generator knows the text of the base statement, the scan, the
-## cell cap and GROUPING SETS, and (Kata wby8) the na.pass conditions,
-## DISTINCT/count queries and the compression estimate; the translation of
+## back. The generator knows the text of the base statement, the scan,
+## GROUPING SETS, and (Kata wby8) the na.pass conditions and
+## DISTINCT/count queries; the translation of
 ## expressions and the filter's variables stay in R (predictions are the core's
 ## too, Kata h7xr: xtx_sql_predict()).
 
@@ -79,7 +79,6 @@ xtx_sql_args <- function(D, parts = TRUE) {
     list(
         D$src$select,
         D$filter,
-        as.numeric(D$cache$n %||% D$n %||% 0),
         vapply(vars, function(v) xtx_sql_kind(v$kind), 1L, USE.NAMES = FALSE),
         vapply(vars, function(v) as.character(v$col %||% NA_character_), "", USE.NAMES = FALSE),
         vapply(vars, function(v) xtx_sql_var_type(D, v), 1L, USE.NAMES = FALSE),
@@ -127,7 +126,6 @@ xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) {
 ## when they fit in one query. Each item has an address (statement, column,
 ## owner set) and a role (which product and its part or response indices).
 xtx_sql_request <- function(D, op, req) {
-    cap <- if (is.null(req$cap)) NA_real_ else as.numeric(req$cap)
     r <- if (op == "moments") {
         list(
             as.character(req$ys %||% character()),
@@ -135,7 +133,6 @@ xtx_sql_request <- function(D, op, req) {
             req$wy,
             isTRUE(req$gram %||% TRUE),
             isTRUE(req$sum_y),
-            cap,
             if (!is.null(req$bad)) as.logical(req$bad),
             isTRUE(req$transpose %||% TRUE),
             isTRUE(req$response_gram %||% is.null(req$wy)),
@@ -143,7 +140,7 @@ xtx_sql_request <- function(D, op, req) {
             isTRUE(req$diagonal)
         )
     } else {
-        list(req$group, req$w, cap)
+        list(req$group, req$w)
     }
     .Call(C_xtx_c_sql_request, xtx_sql_args(D), xtx_sql_kw(D), op, r)
 }
@@ -206,9 +203,9 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
 }
 
 
-## The statements about missing values, DISTINCT/count queries and the
-## compression estimate, written by the core (Kata wby8): `op` names the
-## builder of c/src/sql.c, `...` its arguments (see xtx_core.h).
+## The statements about missing values and DISTINCT/count queries, written by
+## the core (Kata wby8): `op` names the builder of c/src/sql.c, `...` its
+## arguments (see xtx_core.h).
 xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, xtx_sql_kw(D), list(...))
 
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
@@ -240,8 +237,6 @@ xtx_sql_roles <- c(
     XTY = 8L,
     YTY = 9L,
     TERM = 10L,
-    MAXW = 11L,
-    MAXCY = 12L,
     TOTAL = 20L,
     TOTALNULL = 21L,
     BAD = 22L
@@ -252,9 +247,9 @@ xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_role
 
 ## Run the statements and split their rows by grouping set (__xtx_gs).
 ## get(id) gives the cells and sums of an item and total(id) sums its cells.
-xtx_sql_run <- function(D, p, cap = NULL) {
+xtx_sql_run <- function(D, p) {
     out <- vector("list", nrow(p$items))
-    results <- xtx_queries(D, p$sql, if (is.null(cap)) p$base)
+    results <- xtx_queries(D, p$sql, p$base)
     for (k in seq_along(p$sql)) {
         res <- xtx_sql_decode(D, results[[k]])
         masks <- p$masks[[k]]
@@ -275,8 +270,8 @@ xtx_sql_run <- function(D, p, cap = NULL) {
 
 ## The plan of xtx_sql_colsums(): the group, weights, SQL of the group totals, the terms
 ## (numbers) with missing values and the SQL that is true where all of each is present,
-## which parts to sum (a logical per part), the cell cap (NULL: not compressed).
-xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
+## which parts to sum (a logical per part).
+xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
     ok <- vapply(bad, function(k) xtx_sql_part_ok(D, k), "")
     .Call(
         C_xtx_c_sql_colsums_ex,
@@ -288,8 +283,7 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
             as.character(unname(totals)),
             as.integer(bad),
             as.character(ok),
-            as.logical(use),
-            if (is.null(cap)) NA_real_ else as.numeric(cap)
+            as.logical(use)
         )
     )
 }

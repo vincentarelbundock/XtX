@@ -218,8 +218,6 @@ What differs from DuckDB:
 \itemize{
 \item A variable that SQL does not compute, such as \code{\link[stats:poly]{stats::poly()}}, is an
 error: R evaluates it only for DuckDB data.
-\item Rows are not compressed before the products, unless the option
-\code{xtx.remote_compress} is \code{TRUE}.
 \item SQLite, MySQL, MariaDB and SQL Server have no \code{NaN}, and all but SQLite
 no infinity: a column of a design that is infinite is an error there.
 \item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.

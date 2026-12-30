@@ -64,15 +64,14 @@ FORMULA = ("y ~ " + " + ".join(_bq(v) for v in HOSTILE.values()) + ' + C(`f"ac`)
            "I(`my col` * 2) : `__xtx_n`")
 
 
-@pytest.mark.parametrize("compress", ["auto", "always", "never"])
 @pytest.mark.parametrize("table", ["t", 'we"ird;tab'])
-def test_hostile_names_compute(con, compress, table):
+def test_hostile_names_compute(con, table):
     d = _hostile()
     con.register("d", d)
     con.execute('CREATE TABLE t AS SELECT * FROM d')
     con.execute('CREATE TABLE "we""ird;tab" AS SELECT * FROM d')
     M = design_matrix(FORMULA, d)
-    D = design_matrix(FORMULA, con, table=table, compress=compress)
+    D = design_matrix(FORMULA, con, table=table)
     assert D.columns == M.columns
     w, g, f = d["__xtx_w"].to_numpy(), d["__xtx_g"].to_numpy(), d['f"ac'].to_numpy()
     np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
@@ -151,20 +150,3 @@ def test_lookup_on_one_side_only(con):
     D = design_matrix("y ~ `log(x)`", con, table="ty")
     X = np.column_stack([np.ones(20), d["log(x)"]])
     np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
-
-
-def test_compression_keys_are_the_columns_read(con):
-    # a backticked column named "x + 1" was reparsed as Python: the compression keys were x
-    from XtX import _remote_compress
-
-    rng = np.random.default_rng(4)
-    d = pd.DataFrame({"y": rng.normal(size=200), "x": rng.integers(0, 3, size=200).astype(float),
-                      "x + 1": rng.integers(0, 4, size=200).astype(float), "f": rng.choice(["a", "b"], size=200)})
-    con.register("d", d)
-    con.execute("CREATE TABLE t AS SELECT * FROM d")
-    fo = "y ~ `x + 1` * f + np.log(`x + 1` + x + 1)"
-    D = design_matrix(fo, con, table="t", compress="always")
-    assert _remote_compress._keys(D) == ["x + 1", "f", "x"]
-    M = design_matrix(fo, d)
-    np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
-    np.testing.assert_allclose(D.T @ "y", M.T @ d["y"].to_numpy(), rtol=1e-10)

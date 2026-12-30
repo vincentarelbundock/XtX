@@ -80,16 +80,8 @@
 #' * `xtx.remote_max_rows` (default `1e5`): the most rows of a remote design
 #'   that `as.matrix()` and the conversion to a sparse matrix collect in
 #'   memory without `force = TRUE`.
-#' * `xtx.remote_compress` (default `FALSE`): whether the products of a
-#'   remote design are computed from its distinct rows: `"auto"` (by the
-#'   rule of each operation), `TRUE` (always) or `FALSE` (never); another
-#'   value is an error. See the section Compression of remote designs of
-#'   [design_methods].
-#' * `xtx.remote_compress_ratio` (unset by default): when set, `"auto"`
-#'   compresses only when the distinct rows are also at most that fraction
-#'   of the rows.
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
-#'   a compressed product may have.
+#'   `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.
 #'
 #' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()]) compute each row independently, so their results do
 #' not depend on the number of threads. One exception: the dense columns of

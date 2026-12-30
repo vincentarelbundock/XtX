@@ -1,5 +1,9 @@
 # XtX 0.0.1.8
 
+* The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
+  default, are gone. Compress a block explicitly with
+  `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the
+  number of distinct rows there and in `design_reduce(compress = TRUE)`.
 * Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
   queries respect database column limits and `design_fuse()` checks the
   combined group size before merging scans.
