@@ -12,6 +12,9 @@
   on a table of 2,000 rows or more stopped with "promise already under
   evaluation", and a warning, a block or contrasts of one expression could
   reach another.
+* When the database stops a query of `design_fuse()` (an interrupt, a timeout, a
+  lost connection), the operations that share it are no longer sent again one by
+  one.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

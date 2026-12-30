@@ -364,3 +364,42 @@ local({
     expect_false(XtX:::xtx_fusing$running)
 })
 
+## A query that was stopped, or that lost its connection, is not sent again.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    DBI::dbExecute(con, "CREATE TABLE nine AS SELECT i AS x, i % 3 AS g, 'cancelled' AS timeout FROM range(9) AS r(i)")
+    D <- design_matrix(~x, con, table = "nine")
+    y <- design_column(D, "g")
+    stopped <- XtX:::xtx_fuse_stopped
+    old <- XtX:::xtx_query_now
+    on.exit(utils::assignInNamespace("xtx_query_now", old, "XtX"), add = TRUE, after = FALSE)
+    sent <- 0L
+    say <- NULL
+    utils::assignInNamespace("xtx_query_now", function(D, sql) {
+        sent <<- sent + 1L
+        stop(say)
+    }, "XtX")
+    for (say in c("ERROR: canceling statement due to statement timeout", "Query execution was interrupted")) {
+        sent <- 0L
+        expect_error(design_fuse(a = crossprod(D), b = crossprod(D, y), c = sum(y)), say)
+        expect_identical(sent, 1L)
+        sent <- 0L
+        expect_error(design_fuse({ list(crossprod(D), crossprod(D, y), sum(y)) }), say)
+        expect_identical(sent, 1L)
+    }
+    ## Another error is that of each operation, sent alone
+    say <- "division by zero"
+    sent <- 0L
+    expect_error(design_fuse(a = crossprod(D), b = crossprod(D, y), c = sum(y)), say)
+    expect_identical(sent, 4L)
+    ## The names and values in a message do not count
+    failure <- function(sql) tryCatch(DBI::dbGetQuery(con, sql), error = identity)
+    expect_false(stopped(failure("SELECT CAST(timeout AS DOUBLE) FROM nine")))
+    expect_false(stopped(failure("SELECT timeout FROM range(3)")))
+    expect_false(stopped(simpleError("no such column: timeout")))
+    expect_false(stopped(simpleError("column \"timeout\" does not exist\nLINE 1: SELECT timeout FROM connection")))
+    expect_true(stopped(simpleError("server closed the connection unexpectedly")))
+    expect_true(stopped(simpleError("reached elapsed time limit")))
+    expect_true(stopped(structure(class = c("duckdb_error", "error", "condition"), list(message = "Interrupted!", error_type = "INTERRUPT"))))
+})

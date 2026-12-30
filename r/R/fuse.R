@@ -438,6 +438,19 @@ xtx_fuse_levels <- function(cell) {
     vapply(cell$D$vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE)
 }
 
+## Was a query stopped (an interrupt, a timeout), or its connection lost? It
+## must not be sent again. Names and values of the data in a message are not
+## read.
+xtx_fuse_stopped <- function(e) {
+    type <- if (inherits(e, "duckdb_error")) e$error_type
+    text <- if (is.null(type)) {
+        gsub("\"[^\"]*\"|'[^']*'|`[^`]*`|(LINE [0-9]+|no such [a-z]+): [^\n]*", "", conditionMessage(e))
+    } else {
+        type
+    }
+    grepl("interrupt|cancel|timeout|timed out|time limit|connection|shutdown", text, ignore.case = TRUE)
+}
+
 xtx_fuse_send <- function(cells) {
     first <- NULL # the error of the first shared statement that fails
     alone <- function(cell) {
@@ -455,9 +468,15 @@ xtx_fuse_send <- function(cells) {
         plan <- .Call(C_xtx_c_sql_fuse, sql, levels, if (xtx_is_db(con)) con$dialect)
         for (k in which(!is.na(plan[[1L]]))) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
-            ## (if the shared statement fails, each runs alone and reports its own error)
+            ## (if the shared statement fails, each runs alone and reports its own error, unless the query was stopped)
             res <- tryCatch(xtx_query_now(cells[[own[1L]]]$D, plan[[1L]][k]), error = function(e) {
                 if (is.null(first)) first <<- e
+                if (xtx_fuse_stopped(e)) {
+                    for (cell in cells[own]) {
+                        cell$error <- e
+                        cell$done <- TRUE
+                    }
+                }
                 NULL
             })
             trace <- xtx_graph_context$inspect
