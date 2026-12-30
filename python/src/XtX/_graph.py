@@ -76,6 +76,23 @@ def _map(x, visit):
     return x
 
 
+def collect(value, read=lambda node: node.value):
+    """`value` with the results of its nodes, each in an array of its own. A block computes a repeated expression once,
+    and a transpose is a view of its operand: without a copy, a change of one result would change the other."""
+    owners = set()
+
+    def visit(node):
+        x = read(node)
+        if type(x) is np.ndarray:
+            owner = id(x if x.base is None else x.base)
+            if owner in owners:
+                return x.copy(order="K")
+            owners.add(owner)
+        return x
+
+    return _map(value, visit)
+
+
 def _result(x, scores):
     from ._groups import GroupStatistics
     from ._remote_groups import _Grouped, _Counts
@@ -570,11 +587,11 @@ class Scope(dict):
                 for n in counts:
                     n.run()
 
-            def collect(n):
+            def read(n):
                 n.value = _result(n.value, scores)
                 return n.value
 
-            return _map(value, collect)
+            return collect(value, read)
         finally:
             requested_counts.reset(requested)
             executing.reset(running)

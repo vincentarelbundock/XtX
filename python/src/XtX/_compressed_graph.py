@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import _core, _options
-from ._graph import _map, _missing
+from ._graph import _map, _missing, collect
 from ._numpy import unwrap
 from ._remote import RemoteDesign, RemoteTransposed, _quote
 from ._remote_columns import RemoteColumn, RemoteColumnT
@@ -300,7 +300,7 @@ def compute(graph, value, stages, roots):
     cells = _Cells()
     live = [n for n, s in zip(graph.nodes, stages) if s >= 0 and n.value is _missing]
     if not live:
-        return _map(value, lambda n: n.value)
+        return collect(value)
     for plan in (True, False):
         values = {}
 
@@ -317,4 +317,4 @@ def compute(graph, value, stages, roots):
     for n in live:
         if not isinstance(values[n.number], (_Poly, _Columns)):
             n.value = values[n.number]
-    return _map(value, lambda n: n.value)
+    return collect(value)

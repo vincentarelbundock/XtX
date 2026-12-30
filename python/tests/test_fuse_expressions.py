@@ -161,3 +161,20 @@ def test_copy_of_an_operation(names):
     np.testing.assert_allclose(out["b"], expected)
     np.testing.assert_allclose(out["second"], expected)
     np.testing.assert_allclose(out["first"], np.r_[0, expected[1:]])
+
+
+@pytest.mark.parametrize("compress", [False, True])
+def test_results_do_not_share_an_array(names, compress):
+    D = names["M"]
+    if compress:
+        duckdb = pytest.importorskip("duckdb")
+        con = duckdb.connect()
+        con.register("d", names["d"])
+        D = model_matrix("~ f", con.table("d"), materializer=XtX.FormulaicMaterializer)
+    with XtX.design_fuse(compress=compress) as out:
+        a = D.T @ D
+        out.output(twice=a * 2.0, again=a * 2.0, transpose=(a * 2.0).T, list=[a, a])
+    results = [out["twice"], out["again"], out["transpose"], *out["list"]]
+    for i, x in enumerate(results):
+        assert not any(np.shares_memory(x, y) for y in results[:i])
+    np.testing.assert_allclose(out["transpose"], out["twice"].T)
