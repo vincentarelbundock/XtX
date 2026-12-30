@@ -17,7 +17,7 @@ SEXP xtx_cell_solve(SEXP, SEXP);
 SEXP xtx_cell_map(SEXP, SEXP);
 SEXP xtx_cell_moments(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -73,7 +73,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_cell_map", (DL_FUNC) &xtx_cell_map, 2},
     {"xtx_cell_moments", (DL_FUNC) &xtx_cell_moments, 6},
     {"xtx_cell_mult", (DL_FUNC) &xtx_cell_mult, 4},
-    {"xtx_products", (DL_FUNC) &xtx_products, 7},
+    {"xtx_products", (DL_FUNC) &xtx_products, 5},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},

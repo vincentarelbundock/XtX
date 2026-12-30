@@ -158,11 +158,6 @@ void xtx_tiles_workspace(xtx_tiles *a, xtx_tile_buffer buffer, void *owner)
     a->owner = owner;
 }
 
-int xtx_tiles_grouped(const xtx_tiles *a)
-{
-    return a->group != NULL;
-}
-
 static int group_index(const sterm *, xtx_len);
 
 /* A column can be dense, all ones, or selected by one factor code.
@@ -362,23 +357,20 @@ static double group_tile(const plan *a, xtx_len first, int m, double *buf, doubl
         }
         e[i] = z;
     }
-    const xtx_reductions *z = a->extra;
-    int compact = z && z->cross;
-    double value = compact ? 0 : evaluate(a,first,m,e,g,h,NULL);
+    double value = evaluate(a,first,m,e,g,h,NULL);
     if (!isfinite(value)) return value;
-    const double *score = b ? g : compact && z->rhs ? z->rhs+first : NULL;
-    const double *weight = compact ? z->weights+first : h;
+    const double *score = b ? g : NULL;
     if (g) for (int i = 0; i < m; i++) {
         xtx_len r = first+i;
         int k = group_index(f,r);
         if (k < 0 || k >= a->groups) return NAN;
         double *u = mom + 5*(xtx_len)k;
         if (score) u[0] += score[i];
-        if (weight) u[2] += weight[i];
+        if (h) u[2] += h[i];
         if (a->slope) {
             double x = a->slope[r];
             if (score) u[1] += x*score[i];
-            if (weight) { u[3] += x*weight[i]; u[4] += x*(x*weight[i]); }
+            if (h) { u[3] += x*h[i]; u[4] += x*(x*h[i]); }
         }
     }
     return value;
@@ -386,7 +378,6 @@ static double group_tile(const plan *a, xtx_len first, int m, double *buf, doubl
 
 static void expand(const plan *a, const double *mom, double *grad, double *H)
 {
-    const xtx_reductions *z = a->extra;
     xtx_zero(grad,a->p);
     if (H) xtx_zero(H,(xtx_len)a->p*a->p);
     int d = a->slope ? 2 : 1;
@@ -399,10 +390,6 @@ static void expand(const plan *a, const double *mom, double *grad, double *H)
         int count = k ? 2*d : d;
         for (int j = 0; j < count; j++) {
             grad[ix[j]] += mom[j%d];
-            if (z && z->cross) {
-                z->diagonal[ix[j]] += mom[2+2*(j%d)];
-                z->cross[ix[j]] += mom[3];
-            }
             if (H) for (int l = 0; l < count; l++)
                 H[ix[j]+(xtx_len)ix[l]*a->p] += mom[2+j%d+l%d];
         }
@@ -592,16 +579,11 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
                          int threads, xtx_tile_callback fn, const void *context,
                          double *eta, double *g, double *H, const xtx_reductions *z)
 {
-    int by_row = !z || !(z->transpose || z->scores || z->diagonal || z->cross);
+    int by_row = !z || !(z->transpose || z->scores || z->diagonal);
     if (z) {
         /* Extra accumulators are shared. Do not replicate potentially
            large groups x columns matrices per worker. */
         if (!by_row) threads = 1;
-        if (z->cross) {
-            if (beta || !tiles->group || tiles->order != 1 || !z->diagonal ||
-                !z->weights || z->nrhs > 1 || z->scores) xtx_error("invalid block moments");
-            xtx_zero(z->cross,tiles->p);
-        }
         if (z->transpose) xtx_zero(z->transpose,(xtx_len)tiles->p*z->nrhs);
         if (z->scores) xtx_zero(z->scores,(xtx_len)tiles->p*z->groups);
         if (z->diagonal) xtx_zero(z->diagonal,tiles->p);
@@ -632,7 +614,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (a.indexed && H) {
         if (!beta && !z->diagonal && !z->curvature) {
             a.direct_info = 1;
-            if (z->scores || z->nrhs > 1) a.fused = z;
+            if (z->nrhs > 1) a.fused = z;
         } else if (beta && z && z->scores && !z->diagonal && !z->transpose) {
             a.fused = z;
         }
@@ -690,7 +672,6 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (M) {
         xtx_combine(M,T,nm);
         expand(&a,M[0],g,H);
-        if (z && z->cross && z->transpose) memcpy(z->transpose,g,p*sizeof(double));
     }
     double value = 0;
     for (int t = 0; t < T; t++) value += (double)w[t].value;
@@ -749,15 +730,8 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
 /* Row expression programs are immutable after validation. Instructions
    borrow their input vectors. A zero stride in a broadcasts one scalar. */
 int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                  int inputs, const double *const *values, const xtx_len *lengths,
-                  int g, int h, int sum)
-{
-    return xtx_expr_init_mixed(p,n,nodes,ops,inputs,values,NULL,lengths,g,h,sum);
-}
-
-int xtx_expr_init_mixed(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                        int inputs, const double *const *values, const int *const *integers,
-                        const xtx_len *lengths, int g, int h, int sum)
+                  int inputs, const double *const *values, const int *const *integers,
+                  const xtx_len *lengths, int g, int h, int sum)
 {
     if (!p) return 0;
     p->nodes = 0;

@@ -3732,7 +3732,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         lengths[i] = PyArray_SIZE(a);
     }
     if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, values, lengths, g, h, sum) ||
+                       (int) count, values, NULL, lengths, g, h, sum) ||
         (job.program.uses_eta && b == Py_None)) goto done;
     if (matrix != Py_None) {
         if (doubles(&refs, matrix, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;

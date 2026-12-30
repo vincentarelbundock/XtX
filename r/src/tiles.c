@@ -134,7 +134,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     xtx_reductions z = {0};
     if (!isNull(by)) {
         if (!isInteger(by) || XLENGTH(by)!=a.n || groups < 1 || groups > a.n ||
-            (objective ? !order : isNull(rhs))) error("Invalid groups");
+            !objective || !order) error("Invalid groups");
         z.by = INTEGER_RO(by);
         z.groups = groups;
         for (int i = 0; i < a.n; i++)
@@ -150,15 +150,8 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         if (!isReal(weights) || XLENGTH(weights)!=a.n) error("Invalid weights");
         z.weights = REAL_RO(weights);
     }
-    /* With one or no right hand side, the existing grouped moment
-       kernel supplies the whole compact operator from a single scan. */
-    int compact = !objective && !order && diagonal && !z.by && z.nrhs <= 1 && xtx_tiles_grouped(tiles);
-    if (compact) {
-        order = 1;
-        tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
-    }
     R_xlen_t ng = order ? a.p : 0, nh = order == 2 ? (R_xlen_t)a.p*a.p : 0;
-    const char *labels[13] = {"value"};
+    const char *labels[10] = {"value"};
     int next = 1;
     if (ng) labels[next++] = "gradient";
     if (nh) labels[next++] = "info";
@@ -167,7 +160,6 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (curvature) labels[next++] = "curvature";
     if (z.by) labels[next++] = "scores";
     if (z.rhs) labels[next++] = "transpose";
-    if (compact) labels[next++] = "cross";
     if (keep_q) labels[next++] = "quadratic";
     labels[next] = "";
     SEXP out = PROTECT(Rf_mkNamed(VECSXP,labels)); np++;
@@ -180,7 +172,6 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (curvature) z.curvature = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n)));
     if (z.by) z.scores = REAL(SET_VECTOR_ELT(out,next++,allocMatrix(REALSXP,groups,a.p)));
     if (z.rhs) z.transpose = REAL(SET_VECTOR_ELT(out,next++,allocMatrix(REALSXP,a.p,z.nrhs)));
-    if (compact) z.cross = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.p)));
     if (!isNull(V)) {
         double *q = keep_q ? REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n))) : NULL;
         xtx_tiles_quadratic(tiles,REAL_RO(V),q);
@@ -204,11 +195,10 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                      diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q);
 }
 
-SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal,
-                  SEXP by, SEXP groups)
+SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,by,asInteger(groups),rhs,weights,R_NilValue,0);
+                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0);
 }
 
 /* The graph uses one-based instruction and input indices (zero for
@@ -244,8 +234,8 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
         lengths[i] = XLENGTH(v);
     }
     xtx_expr_program program;
-    if (!xtx_expr_init_mixed(&program,n,nodes,code,count,values,integers,lengths,
-                             r[1]-1,r[0]-1,r[2]-1))
+    if (!xtx_expr_init(&program,n,nodes,code,count,values,integers,lengths,
+                       r[1]-1,r[0]-1,r[2]-1))
         return R_NilValue;
     SEXP out = PROTECT(xtx_eval_v4(x,beta,R_NilValue,r[0] ? 2 : 1,0,asInteger(threads),
                                    xtx_tile_expr,&program,0,0,R_NilValue,0,R_NilValue,0));

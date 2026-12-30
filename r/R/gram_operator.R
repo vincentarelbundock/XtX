@@ -145,7 +145,7 @@ xtx_gram_build <- function(plan, weights, ridge, blocks, rhs) {
              transpose = if (!is.null(rhs)) crossprod(x, rhs))
     } else if (is.matrix(x) || !is.null(rhs)) {
         .Call(C_xtx_products, x, rhs,
-              if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE, NULL, 0L)
+              if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE)
     }
     if (!is.null(z) && !is.finite(z$value)) stop("Invalid design rows.")
     if (!is.null(rhs)) {

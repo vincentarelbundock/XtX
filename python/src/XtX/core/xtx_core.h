@@ -445,10 +445,8 @@ typedef struct {
     const double *rhs, *weights;
     const int *by;
     int nrhs, groups;
-    double *transpose, *scores, *diagonal, *curvature, *cross;
+    double *transpose, *scores, *diagonal, *curvature;
 } xtx_reductions;
-/* A factor block with an optional matching slope. */
-int xtx_tiles_grouped(const xtx_tiles *);
 double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
                          double *, const xtx_reductions *);
@@ -476,16 +474,13 @@ typedef struct {
     xtx_expr_step steps[XTX_EXPR_MAX];
 } xtx_expr_program;
 /* One on success, zero for malformed instructions or invalid dimensions.
-   The callback returns NaN on a domain error, a nonfinite value, or a
+   integers is NULL, or a parallel array that holds the pointers of integer
+   inputs (NULL in values), which convert in the worker's tile (INT_MIN
+   denotes missing data). The callback returns NaN on a domain error, a nonfinite value, or a
    multiplier outside the core product bounds. Recompute on the host. */
 int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                  int inputs, const double *const *values, const xtx_len *lengths,
-                  int g, int h, int sum);
-/* Pass parallel arrays with one non-NULL pointer per input. Integer
-   inputs convert in the worker's tile. INT_MIN denotes missing data. */
-int xtx_expr_init_mixed(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                        int inputs, const double *const *values, const int *const *integers,
-                        const xtx_len *lengths, int g, int h, int sum);
+                  int inputs, const double *const *values, const int *const *integers,
+                  const xtx_len *lengths, int g, int h, int sum);
 double xtx_tile_expr(const void *, xtx_len, int, const double *, const double *, double *, double *);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */

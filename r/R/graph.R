@@ -623,7 +623,7 @@ xtx_graph_pairs <- function(batch) {
                 if (is.null(pair)) next
             } else {
                 if (!xtx_struct_ok(D) || !xtx_can_fold(a$w, operand = y)) next
-                z <- .Call(C_xtx_products, D, y, a$w, TRUE, FALSE, NULL, 0L)
+                z <- .Call(C_xtx_products, D, y, a$w, TRUE, FALSE)
                 if (is.null(z) || !is.finite(z$value)) next
                 dimnames(z$info) <- list(colnames(D), colnames(D))
                 dimnames(z$transpose) <- list(colnames(D), colnames(y))
