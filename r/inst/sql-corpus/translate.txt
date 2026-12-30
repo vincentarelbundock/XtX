@@ -1,0 +1,23 @@
+# Statements in the SQL of DuckDB on table xtx_t: <what> | <statement>. The oracle has no text: DuckDB runs the statement, another
+# database its translation (xtx_sql_translate()) on the same rows, and both give the same rows. The statements with an infinity are
+# not for MySQL and MariaDB, which have none. No statement rounds a half: PostgreSQL and MariaDB round it to even.
+quoted names | SELECT SUM(s."q""x") AS a, SUM(s."order") AS "a b" FROM (SELECT * FROM xtx_t) AS s
+a name that starts another | SELECT SUM(CAST(s.b2 AS DOUBLE)) AS a, SUM(CAST(s.b AS INTEGER)) AS n, COUNT(s.f2) AS m FROM (SELECT * FROM xtx_t) AS s WHERE s.b
+the start of a Boolean column's name | SELECT SUM(CAST(s.fl AS DOUBLE)) AS a, SUM(CAST(s.flag AS DOUBLE)) AS b FROM (SELECT * FROM xtx_t) AS s
+a truth value as a number | SELECT SUM(CAST(isnan(s.z) AS DOUBLE)) AS a, SUM(CAST(isfinite(s.z) AS DOUBLE)) AS b, SUM(CAST(s.z > 3 AS INTEGER)) AS c FROM (SELECT * FROM xtx_t) AS s
+NaN is missing where there is none | SELECT MAX(CASE WHEN s.x IS NULL THEN CAST('NaN' AS DOUBLE) END) AS a, COUNT(*) AS n FROM (SELECT * FROM xtx_t) AS s
+text is compared by its bytes | SELECT s.f AS k, COUNT(*) AS n FROM (SELECT * FROM xtx_t) AS s WHERE s.f IS NOT NULL GROUP BY ALL
+a number whose name starts a text column's | SELECT s.f2 AS k, SUM(s.f2) AS a FROM (SELECT * FROM xtx_t) AS s GROUP BY ALL
+strings with quotes and backslashes | SELECT SUM(CASE WHEN CAST(s.f AS VARCHAR) = 'it''s' THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN CAST(s.f AS VARCHAR) = 'q\' THEN 1 ELSE 0 END) AS b FROM (SELECT * FROM xtx_t) AS s
+missing or not finite | SELECT SUM(CASE WHEN s.x IS NULL OR isnan(s.x) THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN isnan(s.z) THEN 1 ELSE 0 END) AS b, SUM(CASE WHEN isfinite(s.z) THEN 1 ELSE 0 END) AS c, SUM(CASE WHEN isinf(s.z) THEN 1 ELSE 0 END) AS d FROM (SELECT * FROM xtx_t) AS s
+functions | SELECT SUM(log2(s.z)) AS a, SUM(ln(s.z)) AS b, SUM(pow(s.z, 3)) AS c, SUM(greatest(s.z, 2.0)) AS d, SUM(least(s.z, 2.0)) AS e, SUM(round(s.z * 10 + 0.01)) AS f FROM (SELECT * FROM xtx_t) AS s
+numbers written as strings | SELECT SUM(s.z * CAST('0.10000000000000001' AS DOUBLE)) AS a, SUM(s.z * CAST('-2.5e-10' AS DOUBLE)) AS b, SUM(s.z + CAST('123456789.123' AS DOUBLE)) AS c FROM (SELECT * FROM xtx_t) AS s
+an integer division by a DOUBLE | SELECT SUM(CAST(s.i AS DOUBLE) / 2) AS a, SUM(CAST(s.i AS DOUBLE) * CAST(s.i AS DOUBLE)) AS b FROM (SELECT * FROM xtx_t) AS s
+grouping sets | WITH b AS (SELECT s.f AS __xtx_c1, CAST(s.i AS VARCHAR) AS __xtx_c10, s.z AS v FROM (SELECT * FROM xtx_t) AS s WHERE TRUE) SELECT __xtx_c1, __xtx_c10, CAST(GROUPING(__xtx_c1, __xtx_c10) AS INTEGER) AS __xtx_gs, COALESCE(SUM(v), 0) AS a, COUNT(*) AS n FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c10), (__xtx_c1), (__xtx_c10), ())
+grouping sets of three keys, in another order | WITH b AS (SELECT s.f AS c1, CAST(s.i AS VARCHAR) AS c2, s.b AS c3, s.z AS v FROM (SELECT * FROM xtx_t) AS s WHERE TRUE) SELECT CAST(GROUPING(c1, c2, c3) AS INTEGER) AS g, SUM(v) AS a, COUNT(*) AS n FROM b GROUP BY GROUPING SETS ((c3, c1), (c2), (c2, c3))
+a table of values | SELECT SUM(xtx_p1.v1) AS a, SUM(xtx_p1.v2) AS b, COUNT(*) AS n FROM (SELECT * FROM xtx_t) AS s LEFT JOIN (VALUES ('a', 1.5, 2), ('A', 10.25, 3), ('it''s', 100, 5)) AS xtx_p1(k1, v1, v2) ON CAST(s.f AS VARCHAR) = xtx_p1.k1
+a list read by position | SELECT SUM(list_extract([10.5, 20.25, 30], s.i + 1)) AS a FROM (SELECT * FROM xtx_t) AS s WHERE s.i < 3
+distinct rows | SELECT DISTINCT s.i AS k1, s.b2 AS k2 FROM ( SELECT * FROM xtx_t ) AS s WHERE TRUE
+a join of two named queries, with a missing key | WITH b AS (SELECT s.i AS k, s.z AS v FROM (SELECT * FROM xtx_t) AS s), p AS (SELECT k, AVG(v) AS m FROM b GROUP BY ALL) SELECT SUM(pow(b.v - p.m, 2)) AS a FROM b JOIN p ON b.k = p.k
+below and above every number | SELECT SUM(CASE WHEN s.z > CAST('-Infinity' AS DOUBLE) THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN s.z < CAST('Infinity' AS DOUBLE) THEN 1 ELSE 0 END) AS b FROM (SELECT * FROM xtx_t) AS s
+infinite products | SELECT SUM(CASE WHEN isfinite(s.z * CAST('Infinity' AS DOUBLE)) THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN isinf(s.z * CAST('-Infinity' AS DOUBLE)) THEN 1 ELSE 0 END) AS b, COUNT(*) AS n FROM (SELECT * FROM xtx_t) AS s WHERE s.z > 0

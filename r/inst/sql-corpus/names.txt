@@ -1,0 +1,13 @@
+# Names of columns: a design on them reads the column of that name. The tests add the keywords of DuckDB.
+a
+_z
+b
+s
+order
+Select
+1a
+a b
+a"b
+a.b
+é
+x'y

@@ -1,0 +1,41 @@
+# What the hosts compute, in calls that R and Python both parse:
+#     <what> | <table> | <formula> | <call> | <queries> [| <known differences>]
+# In a call, D is the design, and the other names are the functions of the tests (test_sql_corpus.R, test_sql_corpus.py) or the
+# columns of the table, in quotes as the key of a grouping. The oracle has no text: the same call on the same rows in memory.
+# <queries>: how many read the table at most, with those of the levels; `R/Python` where they differ.
+# <known differences>: the hosts (R, Python) whose result is wrong today, and why. The test fails when it is right: delete them.
+the Gram matrix | obs | ~ f + x | gram(D) | 2
+weights | obs | ~ f + x | gram(D, w) | 2
+weights of both signs | obs | ~ f + x | gram(D, signed) | 2
+missing weights | obs | ~ x | gram(D, gap) | 1
+weights that are integers: their products are past the type | obs | ~ x + k | gram(D, int) | 1
+X'y | obs | ~ f + x | dot(D, y) | 2
+a missing response | obs | ~ x | dot(D, gap) | 1
+a response that is an integer | obs | ~ x + f | dot(D, int) | 2
+y'y of integers past their type | obs | ~ x | dot(int, int) | 1
+a scaled design | obs | ~ f + x | gram(w * D) | 2
+a scaled design: a column named as those of a lookup | obs | ~ f | gram(v1 * D) | 2
+a scaled design and a response: the scale once | obs | ~ x + k | dot(w * D, y) | 1
+column sums | obs | ~ f + x | sums(D) | 2
+column sums of the rows of a filter | obs | ~ x | sums(filter(D, x > 3)) | 2/1
+sums by group | obs | ~ f + x | statistic(D, "sum", "g") | 2
+means by group | obs | ~ f + x | statistic(D, "mean", "g") | 2
+weighted means by group | obs | ~ f + x | statistic(D, "mean", "g", w) | 2/3
+standard deviations by group | obs | ~ x | statistic(D, "sd", "g") | 1
+the largest value by group | obs | ~ x | statistic(D, "max", "g") | 1
+the smallest value by group | obs | ~ x | statistic(D, "min", "g") | 1
+sums by the values of an ENUM, in its order | obs | ~ x | statistic(D, "sum", "en") | 1
+the largest value by an ENUM, in its order | obs | ~ x | statistic(D, "max", "en") | 1 | R, Python: the groups are in the order of the text
+sums by integers of 64 bits | obs | ~ x | statistic(D, "sum", "big") | 1 | R: keys that a double rounds to the same number are one group
+a grouping and a response | obs | ~ x | dot(groups(D, "g"), y) | 2
+a grouping by integers of 64 bits | obs | ~ x | dot(groups(D, "big"), y) | 2 | R: rows of such keys are counted twice
+a grouping by decimals | obs | ~ x | dot(groups(D, "dec"), y) | 2
+two groupings | obs | ~ x | cross(D, "g", "f") | 3
+a group mean subtracted in each row | obs | ~ x | rows(within(y, groups(D, "g"))) | 3/2
+the same, by integers of 64 bits | obs | ~ x | rows(within(y, groups(D, "big"))) | 3/2 | R: rows of such keys are repeated
+the same, by decimals | obs | ~ x | rows(within(y, groups(D, "dec"))) | 3/2
+the mean of no rows | empty | ~ x | mean(y) | 1 | R: an error
+predictions | obs | ~ f + x | rows(fitted(D)) | 2
+predictions of a scaled design | obs | ~ f + x | rows(fitted(w * D)) | 2
+variances of the predictions | obs | ~ f + x | rows(quad(D)) | 3/2
+the same: a column named as those of a lookup | obs | ~ f | rows(quad(v1 * D)) | 3/2
