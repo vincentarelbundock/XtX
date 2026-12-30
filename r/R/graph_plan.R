@@ -113,7 +113,7 @@ xtx_plan_shared <- function(graph, record) {
 }
 
 ## The stages and the steps of the block. `state` has one number for each
-## operation: requested 1, done 2, fresh 4, declined 8.
+## operation: requested 1, done 2, fresh 4, declined 8, dropped 16.
 xtx_plan_steps <- function(graph, state) {
     nodes <- graph$nodes
     value <- matrix(0, 6L, length(nodes))

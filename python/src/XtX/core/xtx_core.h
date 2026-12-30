@@ -1216,8 +1216,10 @@ enum {
     XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
 };
 /* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
-   request that is running began. Declined: a step with it was refused, plan it apart. */
-enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8 };
+   request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this
+   request, and a step dropped it. An operation that is needed again after that gets a plan without passes, which is the
+   last one, so that every other plan computes an operation for the first time or declines one: there are at most 2n + 1. */
+enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8, XTX_OP_DROPPED = 16 };
 /* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
    design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
 enum {

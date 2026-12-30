@@ -701,21 +701,24 @@ static void plan_requested(plan *P, int late)
     end(P, at);
 }
 
-static void plan_steps(plan *P)
+/* `plain`: each operation by itself, without passes, copies or another plan. */
+static void plan_steps(plan *P, int plain)
 {
-    plan_copies(P);
+    if (plain) for (int i = 0; i < P->n; i++) P->copy[i] = -1;
+    else plan_copies(P);
     count_uses(P);
     plan_constants(P);
     plan_counts(P);
     int again = 0;
     for (int s = 0; s <= P->max && !again; s += 2) {
-        if (s && asks_again(P, s + 1)) { again = 1; break; }
-        if (!s) {
+        if (s && !plain && asks_again(P, s + 1)) { again = 1; break; }
+        if (!s && !plain) {
             plan_row_programs(P);
             again = plan_pairs(P);
             sweep(P);
         }
-        plan_predictions(P);
+        if (plain) for (int i = 0; i < P->n; i++) P->partner[i] = -1;
+        else plan_predictions(P);
         plan_algebra(P, s);
         if (!again) plan_reductions(P, s + 1);
     }
@@ -749,6 +752,25 @@ static void schedule(plan *P)
     }
 }
 
+/* Must an operation run again whose value was dropped? */
+static int repeats(const plan *P)
+{
+    for (int i = 0; i < P->n; i++) if (P->stage[i] >= 0 && !has(P, i, XTX_OP_DONE) && has(P, i, XTX_OP_DROPPED)) return 1;
+    return 0;
+}
+
+/* Does the plan ask for another one without computing anything? */
+static int stalls(const plan *P)
+{
+    int again = 0;
+    for (int i = 1; i < P->out.n; i += P->out.x[i] + 1) switch (P->out.x[i + 1]) {
+        case XTX_STEP_AGAIN: again = 1; break;
+        case XTX_STEP_CONSTANT: case XTX_STEP_COUNTS: case XTX_STEP_DROP: case XTX_STEP_COLLECT: break;
+        default: return 0;
+    }
+    return again;
+}
+
 int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
               const xtx_value *value, int recycle, int *stage, int *size)
 {
@@ -762,11 +784,9 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
               .mark = mem + 7 * (size_t) n, .memo = mem + 8 * (size_t) n, .hold = mem + 9 * (size_t) n};
     for (int i = 0; i < n; i++) {
         if (m - pos < 3 || graph[pos + 1] < 0 || graph[pos + 1] > 1 || graph[pos + 2] < 0 || graph[pos + 2] > m - pos - 3 ||
-            state[i] < 0 || state[i] > 15) goto done;
+            state[i] < 0 || state[i] > 31) goto done;
         P.at[i] = pos;
-        P.mark[i] = P.hold[i] = 0;
         P.later |= state[i] & XTX_OP_FRESH;
-        P.over[i] = state[i] & XTX_OP_DONE ? 1 : 0;
         for (int j = 0; j < graph[pos + 2]; j++)
             if (graph[pos + 3 + j] >= i || graph[pos + 3 + j] < -outsides) goto done;
         pos += 3 + graph[pos + 2];
@@ -776,8 +796,16 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
          outside[-1 - outside[i].design].type == XTX_VALUE_SCALED)) goto done;
     if (pos != m) goto done;
     schedule(&P);
-    put(&P.out, 0); /* (never empty) */
-    plan_steps(&P);
+    for (int plain = repeats(&P); ; plain = 1) {
+        for (int i = 0; i < n; i++) {
+            P.mark[i] = P.hold[i] = 0;
+            P.over[i] = state[i] & XTX_OP_DONE ? 1 : 0;
+        }
+        P.out.n = 0;
+        put(&P.out, 0); /* (never empty) */
+        plan_steps(&P, plain);
+        if (plain || P.out.bad || !stalls(&P)) break;
+    }
     if (P.out.bad) free(P.out.x);
     else {
         out = P.out.x;

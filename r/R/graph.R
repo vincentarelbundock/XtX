@@ -376,7 +376,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
     kept <- done <- vapply(nodes, function(x) x$done, NA)
-    declined <- logical(length(nodes))
+    declined <- dropped <- logical(length(nodes))
     ## A requested score matrix must cross the wire anyway. Keep that copy
     ## for its Gram, but leave the SQL expression available for lookups.
     scores <- vector("list", length(nodes))
@@ -395,7 +395,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     repeat {
         ask <- FALSE
         ready <- integer()
-        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined
+        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined + 16L * dropped
         plan <- xtx_plan_steps(graph, state)$steps
         for (s in seq_along(plan)) {
             step <- names(plan)[s]
@@ -426,6 +426,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                     drop = {
                         for (x in nodes[at]) x$value <- NULL
                         done[at] <- FALSE
+                        dropped[at] <- TRUE
                     },
                     collect = for (i in at) {
                         x <- nodes[[i]]
