@@ -115,7 +115,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     """The column sums of the squared design weighted by s^2 w, by the structured kernels (cell sums, then the
     squared contrasts), or None when they decline: the squared variables, the scales or the weights out of their
     bounds (as for X'y), or a sum that is not finite."""
-    if x._structure is None or not x.structured:
+    if x._structure is None or not x._verdict():
         return None
     s = x._scale
     if not _core.can_fold(s, None, None, None, w):

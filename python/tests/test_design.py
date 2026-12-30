@@ -133,19 +133,24 @@ def test_indicator_fill(threads):
         XtX.options(threads=old)
 
 
-def test_threads_give_identical_results(data):
+def test_threads_change_only_the_rounding_of_sums(data):
+    """Rows have the same bits on any number of threads; sums over rows, up to the rounding of adding them in parts."""
     D = design_matrix("y ~ g * h * x + poly(z, 2)", data)
-    V = np.eye(D.p)
+    y, b, V = data.y.to_numpy(), np.linspace(-1, 1, D.p), np.eye(D.p)
     old = XtX.options()["threads"]
+    old_chunk = XtX._core.min_chunk_rows(64)  # (the data are too short for several threads otherwise)
     try:
         XtX.options(threads=1)
-        a = (D.crossprod(), D.T @ data.y.to_numpy(), quadratic_diagonal(D, V))
+        rows, sums = (D @ b, quadratic_diagonal(D, V)), (D.crossprod(), D.T @ y)
         XtX.options(threads=4)
-        b = (D.crossprod(), D.T @ data.y.to_numpy(), quadratic_diagonal(D, V))
+        rows4, sums4 = (D @ b, quadratic_diagonal(D, V)), (D.crossprod(), D.T @ y)
     finally:
         XtX.options(threads=old)
-    for u, v in zip(a, b):
+        XtX._core.min_chunk_rows(old_chunk)
+    for u, v in zip(rows, rows4):
         assert same_bits(u, v)
+    for u, v in zip(sums, sums4):
+        np.testing.assert_allclose(v, u, rtol=1e-12, atol=1e-10)
 
 
 def test_new_data_uses_training_state(data):
@@ -750,3 +755,23 @@ def test_contract_mult_rejects_invalid_selected_coefficient():
     terms = [(0, 2, [("f", 0, codes, (mapping, 2))])]
     with pytest.raises(ValueError, match="invalid contrast map"):
         _core.contract_mult(2, 2, terms, np.ones(2), 1)
+
+
+def test_two_factors_with_many_levels_keep_their_tables(monkeypatch):
+    """Above the bound on the tables of X'X, products with vectors, sums and diagonals use those of each term."""
+    monkeypatch.setattr(XtX._core, "TABLE_CAP", 1000)
+    rng = np.random.default_rng(9)
+    n = 3000
+    d = pd.DataFrame({"x": rng.normal(size=n), "f": pd.Categorical(rng.integers(0, 60, n)),
+                      "g": pd.Categorical(rng.integers(0, 50, n))})
+    D = design_matrix("~ x + f + g", d)
+    X, y, w = np.asarray(D), rng.normal(size=n), rng.uniform(size=n)
+    assert not D.structured
+    assert D._verdict() == 2
+    assert design_matrix("~ f:g", d)._verdict() == 0
+    assert close(D.T @ y, X.T @ y)
+    assert close((w * D).T @ y, X.T @ (w * y))
+    assert close(D @ np.ones(D.p), X.sum(1))
+    assert close(XtX.gram_diagonal(D, weights=w), (X * X * w[:, None]).sum(0))
+    assert close(D.crossprod(), X.T @ X)
+    assert close(quadratic_diagonal(D, np.eye(D.p)), (X * X).sum(1))

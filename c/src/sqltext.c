@@ -94,7 +94,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"pcauchy_upper", 3, "CASE WHEN $3 > 0 THEN xtx_pcauchy(-" Z ") ELSE " Z " * " NAN_SQL " END"},
     /* statements about a source: a table (its name in SQL), or the SELECT that reads it */
     {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
-    {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
+    {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"transaction", 0, "SELECT txid_current() AS id"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
     {"binary_text", 1, "(CAST($1 AS VARCHAR) COLLATE \"binary\")"},
 };

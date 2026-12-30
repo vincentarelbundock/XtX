@@ -211,7 +211,7 @@ xtx_column_products <- function(x, y = NULL) {
         text("id"), text("count_cte"), text("count_sql")
     ))
     if (is.null(xtx_nrows(fr))) xtx_remote_set_n(fr, row$n)
-    for (i in seq_along(counts)) counts[[i]]$count_cache$G <- as.integer(row[[paste0("g", i)]])
+    for (i in seq_along(counts)) xtx_group_learn(counts[[i]]$count_cache, row[[paste0("g", i)]])
     out <- xtx_row_gram(row, k, m = m)
     if (!is.null(left) || !is.null(right)) {
         out <- out[left$index %||% seq_len(k), right$index %||% seq_len(ncol(out)), drop = FALSE]

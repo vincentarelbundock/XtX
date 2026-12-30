@@ -339,6 +339,8 @@ design_matrix <- function(
         return(xtx_stream(object, data, n_chunks, prototype, contrasts.arg, dots$chunk_size))
     }
     checkmate::assert_flag(fallback)
+    if (!missing(data)) xtx_refuse_lazy_table(data)
+    xtx_refuse_lazy_table(newdata, "newdata")
     ## `table` goes with remote data only (xtx_source() checks it there)
     if (
         !is.null(table) &&
@@ -748,6 +750,7 @@ as.matrix.xtx_matrix <- function(x, ...) {
         return(xtx_comb_dense(x))
     }
     if (identical(x$path, "dense")) {
+        design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
         return(x$dense)
     }
     ans <- .Call(C_xtx_fill, x$setup, x$vars, design_threads())

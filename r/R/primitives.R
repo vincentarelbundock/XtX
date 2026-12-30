@@ -1299,7 +1299,8 @@ xtx_p_output <- function(x, cols, memory) {
 ## when w - 1 rounds to -1, exp(x) when it is large (and for NaN, which
 ## DuckDB orders above every number).
 xtx_sql_macro_expm1 <- function(D) {
-    if (isTRUE(D$src$holder$xtx_macro_expm1)) {
+    id <- xtx_macros_missing(D, "expm1")
+    if (is.null(id)) {
         return(invisible())
     }
     xtx_execute(
@@ -1310,12 +1311,31 @@ xtx_sql_macro_expm1 <- function(D) {
             "ELSE (exp(x) - 1) * x / ln(exp(x)) END)"
         )
     )
-    D$src$holder$xtx_macro_expm1 <- TRUE
+    xtx_macros_made(D, "expm1", id)
+}
+
+## A rollback takes back the macros made in its transaction, so that they are
+## known for the rest of the connection only if they were made outside of
+## one, where each statement has its own number. NULL: the macros of the
+## family `name` exist; otherwise the number for xtx_macros_made().
+xtx_macros_missing <- function(D, name) {
+    xtx_db_only(xtx_con(D), "This function of a remote column")
+    made <- D$src$holder$macros[[name]]
+    if (isTRUE(made)) return(NULL)
+    id <- xtx_transaction(D)
+    if (!identical(made, id)) id
+}
+
+xtx_macros_made <- function(D, name, id) {
+    D$src$holder$macros[[name]] <- if (identical(xtx_transaction(D), id)) id else TRUE
     invisible()
 }
 
+xtx_transaction <- function(D) xtx_db_get(xtx_con(D), xtx_sql_text(NULL, "fn", "transaction", NULL))$id
+
 xtx_sql_macros <- function(D) {
-    if (isTRUE(D$src$holder$xtx_macros)) {
+    id <- xtx_macros_missing(D, "distributions")
+    if (is.null(id)) {
         return(invisible())
     }
     horner <- function(x, co) {
@@ -1502,8 +1522,7 @@ xtx_sql_macros <- function(D) {
     )) {
         xtx_execute(D, sprintf("CREATE OR REPLACE TEMP MACRO %s(%s) AS (%s)", m[1L], m[2L], m[3L]))
     }
-    D$src$holder$xtx_macros <- TRUE
-    invisible()
+    xtx_macros_made(D, "distributions", id)
 }
 
 
@@ -1856,6 +1875,7 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE) {
     xtx_execute(x, sprintf("%s %s AS SELECT * FROM (%s) AS s WHERE %s", create, tn, x$src$select, x$filter))
     x$src$select <- xtx_sql_fn("table", tn)
     x$src$base_table <- tn
+    x$src$rowid <- TRUE
     x
 }
 
@@ -2012,11 +2032,9 @@ xtx_p_resolve <- function(x, exprs, env) {
     if (length(later)) {
         ## (a table of the data with the values: a relation stored from the
         ## source, which holds every column of it)
-        x$src <- xtx_root_child(
-            xtx_materialize(x$src, later, env, logical = NA, chunk_size = x$chunk_size, filter = x$filter),
-            x$src
-        )
-        logical <- sub(pre, "", attr(x$src, "logical"), fixed = TRUE)
+        src <- xtx_materialize(x$src, later, env, logical = NA, chunk_size = x$chunk_size, filter = x$filter)
+        logical <- sub(pre, "", attr(src, "logical"), fixed = TRUE)
+        x <- xtx_frame_set(x, xtx_root_child(src, xtx_frame_root(x), xtx_frame_nodes(x)))
         for (nm in names(items)) {
             col <- xtx_sql_fn("column", paste0(pre, nm))
             sqls[[nm]] <- if (nm %in% logical) col else xtx_sql_fn("double", col)

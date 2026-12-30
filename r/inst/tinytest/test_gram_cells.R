@@ -18,8 +18,8 @@ local({
     first <- gram_operator(D, w, rhs = y)
     expect_true(first$compact)
     expect_equal(first$cells, 15)
-    cache <- XtX:::xtx_execution_plan(D)$cells
-    expect_true(cache$ready)
+    plan <- D$cache$gram_plan2
+    expect_equal(plan[1:3], c(1L, 15L, ncol(D)))
     rows <- gram_operator(D, w, rhs = y, cells = FALSE)
     expect_false(rows$compact)
     expect_null(rows$cells)
@@ -27,15 +27,15 @@ local({
     expect_equal(rows$transpose, first$transpose)
     second <- gram_operator(D, 1 - w, rhs = y)
     expect_true(second$compact)
-    expect_identical(XtX:::xtx_execution_plan(D)$cells, cache)
+    expect_identical(D$cache$gram_plan2, plan)
     expect_equal(second$mult(v), drop(crossprod(M, (1 - w) * (M %*% v))))
     expect_equal(first$mult(v), drop(crossprod(M, w * (M %*% v))))
     # Subsets, row scales and data replacements have different layouts.
     for (Z in list(D[1:100, ], D[, 1:3], w * D, within(D, x <- x + 1))) {
-        mapping <- XtX:::xtx_execution_plan(Z)$cells
-        expect_false(identical(mapping, cache))
-        expect_identical(XtX:::xtx_execution_plan(Z)$cells, mapping)
-        expect_equal(gram_operator(Z)$diagonal, diag(crossprod(as.matrix(Z))))
+        op <- gram_operator(Z)
+        M <- as.matrix(Z)
+        expect_equal(op$diagonal, diag(crossprod(M)))
+        expect_equal(op$mult(v[seq_len(ncol(Z))]), drop(crossprod(M, M %*% v[seq_len(ncol(Z))])))
     }
     # An opt-out on the first call must not block later joint summaries.
     fresh <- design_matrix(~ a + b, d)
@@ -106,6 +106,7 @@ expect_error(gram_operator(D, cells = NA))
 d$z <- rnorm(n)
 d$s <- runif(n)
 d$t <- rnorm(n)
+d$flag <- seq_len(n) %% 11 < 4
 d$a <- relevel(d$a, "3")
 for (f in list(
     ~ a * (x + z) + s + t,
@@ -115,7 +116,9 @@ for (f in list(
     ~ a * b + x + z,
     ~ a * (x * z) + s,
     ~ a * b * g * (x + z),
-    ~ a * b * I(cbind(x, z)) + s
+    ~ a * b * I(cbind(x, z)) + s,
+    ~ a * (poly(x, 2) * poly(z, 3)),
+    ~ a * flag * x
 )) {
     D <- design_matrix(f, d)
     X <- as.matrix(D)
@@ -132,8 +135,11 @@ for (f in list(
     B <- gram_operator(D, w, ridge = pen)
     expect_equal(B$mult(v), drop(H %*% v) + pen * v)
     expect_true(sum(v * B$precondition(v)) > 0)
-    if (length(intersect(all.vars(f), c("a", "b", "g"))) == 1L) {
+    if (length(intersect(all.vars(f), c("a", "b", "g", "flag"))) == 1L) {
         expect_equal(B$precondition(v), solve(H + diag(pen), v))
+    } else {
+        ## (a penalty on crossed factors: the diagonal and the blocks)
+        expect_equal(B$precondition(v), gram_operator(D, w, pen, cells = FALSE)$precondition(v))
     }
 }
 # Partial interactions, zero information and dependencies in either

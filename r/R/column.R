@@ -283,7 +283,7 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL) {
         return(if (is.null(lab)) out else xtx_column_label(out, lab))
     }
     checkmate::assert_string(name, min.chars = 1L, .var.name = "name")
-    if (!overwrite && DBI::dbExistsTable(con, name)) {
+    if (!overwrite && DBI::dbExistsTable(xtx_db_raw(con), name)) {
         stop(
             sprintf(
                 "A table `%s` already exists on the connection: choose another `name`, or use `overwrite = TRUE`.",

@@ -146,9 +146,18 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (inherits(x, "xtx_groups")) {
         checkmate::assert_choice(stat, c("counts", "nested", "balanced", "singletons", "min_size",
                                          "max_size", "occupied", "components"))
-        return(xtx_group_diagnostic(x, stat, by, weights))
+        return(xtx_group_diagnostic(x, stat, by, weights %||% x$weights %||% if (is.list(by)) by$weights))
     }
     checkmate::assert_choice(stat, c("sum", "mean", "var", "sd", "min", "max", "nobs", "varying"))
+    ## The weights of a grouping `w * g` are those of the statistic.
+    if (inherits(by, "xtx_groups") && !is.null(by$weights)) {
+        if (!is.null(weights)) stop("Give the weights once: in `by` (`w * g`) or in `weights`.", call. = FALSE)
+        weights <- by$weights
+        by$weights <- NULL
+    }
+    if (is.list(by) && is.null(oldClass(by)) && any(vapply(by, function(g) is.list(g) && !is.null(g$weights), NA))) {
+        return(lapply(by, function(g) design_statistic(x, stat, g, weights)))
+    }
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
     if (inherits(by, "xtx_groups") && isTRUE(by$lazy)) {
         result <- xtx_lazy_stat(x, stat, by, weights)
@@ -444,7 +453,7 @@ xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
         stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
     }
     ugroup <- unique(group[!is.na(group)])
-    out <- design_statistic(x, "sum", by = match(group, ugroup)) # NA stays NA: an error there
+    out <- design_statistic(x, "sum", by = xtx_match_values(group, ugroup)) # NA stays NA: an error there
     rownames(out) <- as.character(ugroup)
     out
 }

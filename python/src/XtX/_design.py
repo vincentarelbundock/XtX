@@ -191,10 +191,14 @@ class Design(MatrixProtocol):
         (the row-entry kernels of the C core, shared with R), with the
         missing values and infinities of the dense matrix, and its products
         up to rounding."""
+        return self._verdict() == 1
+
+    def _verdict(self) -> int:
+        """1: the structured kernels apply; 2: only to products with vectors, sums and diagonals; 0: not at all."""
         if self._scale is not None:
-            return self._unscaled().structured
+            return self._unscaled()._verdict()
         if self._structure is None:
-            return False
+            return 0
         ok = self._cache.get("struct_ok")
         if ok is None:
             ok = _core.struct_ok(self.n, self.p, self._core_terms(), self._structure.nvar, _core.TABLE_CAP)
@@ -386,17 +390,17 @@ class Design(MatrixProtocol):
     # Products
     # ------------------------------------------------------------------
 
-    def _can_fold_scale(self, operand=None, *, weights=None):
+    def _can_fold_scale(self, operand=None, *, weights=None, sums=False):
         """Only regroup products when all factors are in the core's safe range."""
-        return self.structured and _core.can_fold(self._scale, None, None, weights, operand)
+        return (self._verdict() if sums else self.structured) and _core.can_fold(self._scale, None, None, weights, operand)
 
     @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
-        if self._scale is not None and self._can_fold_scale(b):
+        if self._scale is not None and self._can_fold_scale(b, sums=True):
             out = self._scale[:, None] * (self._unscaled() @ b)
-        elif self._scale is None and self.structured and np.all(np.isfinite(b)):
+        elif self._scale is None and self._verdict() and np.all(np.isfinite(b)):
             out = _ops.mult(self, np.asfortranarray(b))
         elif self._structure is not None:
             out = _rows.mult(self, b)
@@ -501,7 +505,7 @@ class Design(MatrixProtocol):
         if self._scale is not None:
             return self.T @ (np.ones(self.n) if w is None else w)
         if w is None:
-            if self.structured:
+            if self._verdict():
                 return _ops.xty(self, None)[:, 0]
             if self._structure is not None:
                 return _rows.crossprod(self, np.ones((self.n, 1)))[:, 0]
@@ -746,10 +750,10 @@ class Transposed(TransposedMatrix):
         if _in_memory(Y):  # (X'Y of two designs: without forming Y)
             return D.crossprod(Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
-        if D._scale is not None and D._can_fold_scale(y):
+        if D._scale is not None and D._can_fold_scale(y, sums=True):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)
             return out[:, 0] if vec else out
-        if D._scale is None and D.structured and _core.all_finite(y):
+        if D._scale is None and D._verdict() and _core.all_finite(y):
             out = _ops.xty(D, y)
         elif D._structure is not None:
             out = _rows.crossprod(D, y)

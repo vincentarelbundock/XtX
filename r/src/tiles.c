@@ -68,12 +68,8 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     sctx s;
     int np = 0;
     panel_cache cache = {R_NilValue,&np};
-    if (isNewList(x) && inherits(x,"xtx_execution")) {
-        cache.env = field(x,"cells");
-        x = field(x,"x");
-    }
     if (isNewList(x) && inherits(x,"xtx_matrix")) {
-        if (isNull(cache.env)) cache.env = field(x,"cache");
+        cache.env = field(x,"cache");
         SEXP dense = field(x,"dense");
         if (isReal(dense) && isMatrix(dense)) x = dense;
     }

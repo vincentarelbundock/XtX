@@ -200,9 +200,10 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
 	}
 	SET_VECTOR_ELT(res, i, r);
     }
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(out, 0, ScalarLogical(ok));
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SET_VECTOR_ELT(out, 0, ScalarLogical(ok == 1));
     SET_VECTOR_ELT(out, 1, res);
+    SET_VECTOR_ELT(out, 2, ScalarLogical(ok > 0));
     UNPROTECT(3);
     return out;
 }

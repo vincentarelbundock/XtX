@@ -724,7 +724,7 @@ static void var_scan(const sterm *T, int c, int factor, xtx_len n, xtx_scan *r)
 
 int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 {
-    double total = 0.0, previous = 0.0;
+    double total = 0.0, previous = 0.0, sums = 0.0;
     int ok = 1;
     size_t cap_cm = 0;
     for (int t = 0; t < S->nt; t++) {
@@ -734,14 +734,19 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
         /* Off-diagonal blocks have size (L*ns) times each preceding
            width. The diagonal shares one factor index. These integer
            sums are exact through 2^53, above every cap. */
-        double width = (double) T->L * T->ns;
+        double width = (double) T->L * T->ns, contrasts = 0.0;
         total += width * previous;
         total += width * T->ns;
-        total += (double) T->L * T->kc;
+        /* the matrix of contrasts (index maps need none) */
+        for (int c = 0; c < T->nf; c++)
+            if (T->cm[c]) contrasts = (double) T->L * T->kc;
+        total += contrasts;
         previous += width;
-        if (total > cap) return 0;
+        /* a product with a vector needs the cells of each term alone */
+        sums += width + contrasts;
+        if (sums > cap) return 0;
     }
-    if (total > cap) return 0; /* empty design and negative cap */
+    if (sums > cap) return 0; /* empty design and negative cap */
     /* the contrasts' ranges, once per matrix */
     int ncm = 0;
     const double **cmp = cap_cm ? (const double **) xtx_alloc(cap_cm, sizeof(double *)) : NULL;
@@ -775,7 +780,7 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 	if (!ok) break;
 	if (!(clo >= MAG_LO && chi <= MAG_HI && nlo >= MAG_LO && nhi <= MAG_HI)) ok = 0;
     }
-    return ok;
+    return !ok ? 0 : total > cap ? 2 : 1;
 }
 
 /* Term descriptions: colmap is the ns x kc matrix of 0-based column

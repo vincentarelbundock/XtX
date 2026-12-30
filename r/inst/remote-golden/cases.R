@@ -63,14 +63,17 @@ golden_cases <- list(
 ## Runs a case on `con` (the table d loaded): returns the spec and request
 ## (lists), the statements sent while building the design (`setup`) and by
 ## the product (`scan`), and the products (`values`: a list of matrices).
+## (the statements name the table with its database, which differs between runs)
 golden_run <- function(case, con) {
+    here <- sprintf('"%s"."main".', DBI::dbGetQuery(con, "SELECT current_database() AS db")$db)
+    short <- function(sql) gsub(here, "", as.character(sql), fixed = TRUE)
     log <- new.env()
     op <- options(xtx.sql_log = log, xtx.threads = 1L)
     on.exit(options(op))
     D <- suppressMessages(design_matrix(case$formula, con, table = "d", engine = "sql"))
     ## Separate deferred level discovery from the scans of the product.
     colnames(D)
-    setup <- as.character(log$sql)
+    setup <- short(log$sql)
     log$sql <- character()
     if (case$op == "moments") {
         m <- XtX:::xtx_sql_moments(D, case$ys, case$w, wy = case$wy)
@@ -80,5 +83,5 @@ golden_run <- function(case, con) {
         s <- XtX:::xtx_sql_colsums(D, group, case$w, isTRUE(case$mean))
         values <- if (is.list(s)) list(sums = s$sums, keys = s$keys) else list(sums = s)
     }
-    list(setup = setup, scan = log$sql, values = values, D = D)
+    list(setup = setup, scan = short(log$sql), values = values, D = D)
 }

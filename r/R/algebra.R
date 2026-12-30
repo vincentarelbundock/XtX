@@ -165,7 +165,7 @@ kernel_ok <- function(d) {
     s <- d$setup
     ## (a property of the set-up: cached where its designs share it)
     xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
-             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 32L)
+             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 31L)
 }
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
@@ -207,21 +207,6 @@ xtx_mult <- function(x, beta) {
         B <- matrix(B, ncol = 1L)
     }
     storage.mode(B) <- "double"
-    ## a design with folded variables (design_replace()): the product with
-    ## its reduced design; with scaled rows, scaled after
-    fd <- if (!xtx_is_comb(x)) {
-        x
-    } else if (is.null(x$design2)) {
-        x$design
-    }
-    fo <- if (!is.null(fd)) xtx_fold_of(fd)
-    if (!is.null(fo)) {
-        out <- xtx_mult(fo$red, xtx_fold_coef(fo, B))
-        if (xtx_is_comb(x) && !is.null(x$scale)) {
-            out <- x$scale * out
-        }
-        return(unname(out))
-    }
     J <- as_jac(x)
     ## Scale into a small BLAS buffer before multiplying, preserving the
     ## rounding of each scaled entry even for nearly cancelling columns.
@@ -323,11 +308,18 @@ xtx_vector_codes <- function(group) {
         }
     }
     ugroup <- sort(unique(group), na.last = TRUE, method = "quick")
-    list(codes = match(group, ugroup), levels = ugroup)
+    list(codes = xtx_match_values(group, ugroup), levels = ugroup)
+}
+
+## match() compares dates and times by their text, which loses the fraction
+## of a day (or a second): compare the numbers.
+xtx_match_values <- function(x, table) {
+    number <- function(v) if (inherits(v, c("Date", "POSIXct", "difftime"))) as.double(unclass(v)) else v
+    if (identical(class(x), class(table))) match(number(x), number(table)) else match(x, table)
 }
 
 ## The G x p sums of the columns of design x (an xtx_matrix: plain, scaled,
-## folded, or a combination of two) within the groups of codes 1..G (no
+## or a combination of two) within the groups of codes 1..G (no
 ## NA), without dimension names; groups without rows are zero.
 xtx_group_sums_codes <- function(x, codes, G) {
     n <- nrow(x)
@@ -352,13 +344,6 @@ xtx_group_sums_codes <- function(x, codes, G) {
         w <- J$scale
         J <- as_jac(J$design)
     }
-    ## a design with folded variables (design_replace()): the sums of its
-    ## reduced design, expanded by the map of its columns
-    fold <- if (is.null(J$design2) && is.null(J$scale)) xtx_fold_of(J$design)
-    if (!is.null(fold)) {
-        Sr <- xtx_group_sums_codes(if (identical(w, 1)) fold$red else w * fold$red, codes, G)
-        return(Sr[, fold$idx, drop = FALSE] * rep(fold$mult, each = nrow(Sr)))
-    }
     out <- NULL
     ## A plain design within the bounds of the structured kernels: the
     ## sums by column and group in one pass over the columns (the kernel
@@ -374,10 +359,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
     ## kernel when the part alone would take it.
     if (is.null(out) && !is.null(J$design2)) {
         tx <- xtx_terms(x)
-        part_ok <- function(t) {
-            is.null(xtx_fold_of(t$design)) &&
-                xtx_colsums_struct_ok(t$design, G)
-        }
+        part_ok <- function(t) xtx_colsums_struct_ok(t$design, G)
         if (all(vapply(tx, part_ok, NA)) && xtx_can_fold(J$scale, J$scale2)) {
             out <- Reduce(
                 `+`,
@@ -1112,7 +1094,7 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
     }
     n <- nrow(x)
     xw <- xtx_gram_weights(x, y, weights)
-    if (!is.null(xw$y) || !xtx_struct_ok(xw$x) || !is.null(xtx_fold_of(xw$x))) {
+    if (!is.null(xw$y) || !xtx_struct_ok(xw$x)) {
         return(NULL)
     }
     w <- xtx_row_vector(xw$w, n)
@@ -1625,7 +1607,7 @@ xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
 ## (moving the scale outside the product is safe), as list(design, scale),
 ## or NULL.
 xtx_struct_single <- function(J, operand = NULL) {
-    if (!is.null(J$design2) || !xtx_struct_ok(J$design)) {
+    if (!is.null(J$design2) || !xtx_struct_ok(J$design, sums = TRUE)) {
         return(NULL)
     }
     if (!xtx_can_fold(J$scale, operand = operand)) {

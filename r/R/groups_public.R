@@ -222,14 +222,17 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         if (!all(vapply(g, inherits, NA, "xtx_groups"))) {
             stop("A list `by` must hold groupings made by design_groups().", call. = FALSE)
         }
-        ## (remotely, each distinct grouping once: a grouping set twice in
-        ## one query would leave no row to either)
-        if (length(g) > 1L && all(vapply(g, function(gi) xtx_is_column(gi$codes), NA))) {
-            u <- !duplicated(g)
-            if (!all(u)) return(xtx_group_sums(x, g[u])[match(g, g[u])])
+        ## (each distinct grouping once: a grouping set twice in one query
+        ## would leave no row to either)
+        first <- vapply(g, function(gi) Position(function(gj) identical(gj, gi), g), 0L)
+        if (anyDuplicated(first)) {
+            u <- unique(first)
+            return(stats::setNames(xtx_group_sums(x, g[u])[match(first, u)], names(g)))
         }
         if (xtx_is_design(x)) {
-            if (inherits(x, "xtx_remote")) return(lapply(g, function(gi) xtx_group_sums(x, gi)))
+            if (inherits(x, "xtx_remote") || (xtx_is_comb(x) && !is.null(x$design2))) {
+                return(lapply(g, function(gi) xtx_group_sums(x, gi)))
+            }
             for (gi in g) xtx_groups_design(x, gi)
             S <- xtx_p_colsums_groups(x, lapply(g, xtx_group_codes))
             return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, colnames(x)), S, g))
@@ -546,10 +549,12 @@ xtx_groups_key_remote <- function(D, parts) {
     xtx_column(D, sqls)
 }
 
-## The key of a design in memory as a data frame (one column per part).
-xtx_groups_key_memory <- function(x, parts, nms) {
+## The key of a design in memory as a data frame (one column per part): the
+## one place that reads it. `matched`: to look up in the levels of another
+## grouping, where a missing key has no level and any vector will do.
+xtx_groups_key_memory <- function(x, parts, nms, matched = FALSE) {
     n <- nrow(x)
-    vars <- (if (xtx_is_comb(x)) x$design else x)$vars
+    if (xtx_is_comb(x)) x <- x$design
     cols <- lapply(seq_along(parts), function(j) {
         p <- parts[[j]]
         v <- p$v
@@ -562,29 +567,10 @@ xtx_groups_key_memory <- function(x, parts, nms) {
                 call. = FALSE
             )
         }
-        if (p$is_name) {
-            if (is.null(vars) || !v %in% names(vars)) {
-                stop(
-                    sprintf(
-                        paste(
-                            "`%s` is not a variable of the design: in memory, a design keeps only the",
-                            "variables of its model frame; pass the values instead (for instance",
-                            "`d[\"%s\"]`, one value per row of the design)."
-                        ),
-                        v,
-                        v
-                    ),
-                    call. = FALSE
-                )
-            }
-            cls <- unname(attr(attr(vars, "terms"), "dataClasses")[v])
-            v <- vars[[v]]
-            ## (a character variable of the data may be kept as a factor whose
-            ## levels are sorted in the locale: its key sorts as strings, as
-            ## the same values given as a vector, or a remote key)
-            if (is.factor(v) && identical(cls, "character")) v <- as.character(v)
-        }
-        if (!is.atomic(v) || !is.null(dim(v)) || !(is.numeric(v) || is.logical(v) || is.character(v) || is.factor(v))) {
+        if (p$is_name) v <- xtx_groups_variable(x, v)
+        if (inherits(v, "integer64")) v <- xtx_key_integer64(v)
+        if (!matched && (!is.atomic(v) || !is.null(dim(v)) ||
+            !(is.numeric(v) || is.logical(v) || is.character(v) || is.factor(v)))) {
             stop(
                 sprintf("`key`: variable `%s` must be a vector (numeric, logical, character or factor).", nms[j]),
                 call. = FALSE
@@ -601,6 +587,7 @@ xtx_groups_key_memory <- function(x, parts, nms) {
                 call. = FALSE
             )
         }
+        if (matched) return(if (is.factor(v)) as.character(v) else v)
         if (anyNA(v)) {
             stop(xtx_groups_na_msg(nms[j]), call. = FALSE)
         }
@@ -612,6 +599,31 @@ xtx_groups_key_memory <- function(x, parts, nms) {
     })
     names(cols) <- nms
     structure(cols, class = "data.frame", row.names = c(NA_integer_, -n))
+}
+
+## Variable `name` of the model frame of design x. A character variable of
+## the data may be kept as a factor whose levels are sorted in the locale:
+## as a key it is text again, sorted as the same values given as a vector or
+## read from a database. A design on new data has the classes of the first.
+xtx_groups_variable <- function(x, name) {
+    vars <- x$vars
+    if (is.null(vars) || !name %in% names(vars)) {
+        stop(
+            sprintf(
+                paste(
+                    "`%s` is not a variable of the design: in memory, a design keeps only the",
+                    "variables of its model frame; pass the values instead (for instance",
+                    "`d[\"%s\"]`, one value per row of the design)."
+                ),
+                name,
+                name
+            ),
+            call. = FALSE
+        )
+    }
+    classes <- c(x$plan$data_classes, attr(x$training_terms, "dataClasses"), attr(attr(vars, "terms"), "dataClasses"))
+    v <- vars[[name]]
+    if (is.factor(v) && identical(unname(classes[name]), "character")) as.character(v) else v
 }
 
 ## Stop unless g is a grouping whose codes can be used (in memory: integer
@@ -775,35 +787,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
             class = "xtx_groups"
         ))
     }
-    ## (the values as given, or the variables of the design's model frame)
-    vars <- (if (xtx_is_comb(x)) x$design else x)$vars
-    kd <- lapply(seq_along(parts), function(j) {
-        p <- parts[[j]]
-        if (xtx_is_column(p$v) || inherits(p$v, "SQL")) {
-            stop("`key`: in memory, give the values of the key (or names of variables of the design).", call. = FALSE)
-        }
-        v <- if (p$is_name) {
-            if (is.null(vars) || !p$v %in% names(vars)) {
-                stop(sprintf("No variable `%s` in the data.", p$v), call. = FALSE)
-            }
-            vars[[p$v]]
-        } else {
-            p$v
-        }
-        if (length(v) != nrow(x)) {
-            stop(
-                sprintf(
-                    "`key`: variable `%s` has %d values, not one per row of the design (%d).",
-                    nms[j],
-                    length(v),
-                    nrow(x)
-                ),
-                call. = FALSE
-            )
-        }
-        if (is.factor(v)) as.character(v) else v
-    })
-    kd <- as.data.frame(stats::setNames(kd, nms), stringsAsFactors = FALSE)
+    kd <- xtx_groups_key_memory(x, parts, nms, matched = TRUE)
     codes <- xtx_match_keys(kd, lv)
     structure(
         list(codes = as.integer(codes), G = as.integer(G), levels = lv, n = nrow(x), design = x, matched = TRUE),
@@ -968,11 +952,31 @@ xtx_group_info <- function(g) {
         keys <- unclass(cache$key)$sql
         fr <- xtx_frame_ready(unclass(cache$key)$frame, keys)
         r <- xtx_group_rows(fr, keys, cache, function(text) xtx_sql_reduce(fr, "sum", keys, NULL, text = text))
-        cache$G <- nrow(r$levels)
-        cache$levels <- r$levels
-        cache$counts <- as.numeric(r$rows$n)
+        xtx_group_learn(cache, nrow(r$levels), r$levels, r$rows$n)
     }
     cache
+}
+
+## The one place that keeps what a result tells of a remote grouping (G, the
+## levels and their counts), as xtx_remote_set_n() is for the rows. Other
+## groups than before are an error: the names of the groups, read once,
+## would be given to the values of others.
+xtx_group_learn <- function(cache, G, levels = NULL, counts = NULL) {
+    if (is.null(cache)) return(invisible())
+    if ((!is.null(cache$G) && cache$G != G) ||
+        (!is.null(levels) && !is.null(cache$levels) && !identical(cache$levels, levels))) {
+        stop(
+            "The remote data gave other groups than before: it changed, or its source gives other rows each time ",
+            "it is read. Build the design again, on a table.",
+            call. = FALSE
+        )
+    }
+    cache$G <- as.integer(G)
+    if (is.null(cache$levels) && !is.null(levels)) {
+        cache$levels <- levels
+        cache$counts <- as.numeric(counts)
+    }
+    invisible()
 }
 
 #' @export

@@ -6,7 +6,6 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX._gram_operator import _blocks
 
 N = 6000
 
@@ -19,14 +18,14 @@ def data():
         "a": pd.Categorical.from_codes(i // 10 % 5, list("pqrst")), "b": pd.Categorical.from_codes(i // 50 % 3, list("uvw")),
         "g": pd.Categorical.from_codes(i // 150 % 4, list("klmn")), "x": rng.normal(2, 1, N), "z": rng.normal(size=N),
         "s": rng.uniform(size=N), "t": rng.normal(size=N), "y": rng.normal(size=N),
-        "w": np.where(i % 7, rng.uniform(size=N), 0)})
+        "w": np.where(i % 7, rng.uniform(size=N), 0), "flag": i % 11 < 4})
 
 
 CELLS = ["~ a + b", "~ a + b + g", "~ a + b + x", "~ a*x + b", "~ a*b", "~ b*a*x", "~ x*(a + b)", "~ x*(b + g + a)",
          "~ g*b*a", "~ g*x*b*a", "~ a*b + g*x"]
 # designs whose preconditioner is the exact inverse: one factorial, with every numeric variable crossed or shared
 EXACT = ["~ a*(x + z) + s + t", "~ (x + z)*a*b + s", "~ b*poly(x, 2)*a", "~ a*b + x + z", "~ a*(x*z) + s", "~ a*b*g*(x + z)",
-         "~ a*b*poly(z, 3) + s"]
+         "~ a*b*poly(z, 3) + s", "~ a*(poly(x, 2)*poly(z, 3))", "~ a*C(flag)*x"]
 
 
 def _dense(D, w, ridge=0.0):
@@ -77,8 +76,23 @@ def test_exact_preconditioner(data, formula):
     B = XtX.gram_operator(D, weights=w, ridge=pen)
     np.testing.assert_allclose(B.mult(v), H @ v + pen * v, rtol=1e-8, atol=1e-7)
     _is_inner_product(B, rng)
-    if "b" not in formula:  # (one factor: a penalty keeps it exact)
+    if "b" not in formula and "flag" not in formula:  # (one factor: a penalty keeps it exact)
         np.testing.assert_allclose(B.precondition(v), np.linalg.solve(H + np.diag(pen), v), rtol=1e-7)
+    else:  # (a penalty on crossed factors: the diagonal and the blocks)
+        J = XtX.gram_operator(np.ones(N) * D, weights=w, ridge=pen)
+        assert not J.compact
+        np.testing.assert_allclose(B.precondition(v), J.precondition(v), rtol=1e-9)
+
+
+def test_contrasts_of_full_rank_only():
+    """Every factor needs its main effect and a reference level: otherwise, the rows."""
+    d = pd.DataFrame({"a": list("uvw") * 200, "b": list("kl") * 300, "x": np.arange(600.0) % 13})
+    v = np.arange(1.0, 13)
+    for f in ("~ x + x:a", "~ a + a:b", "~ b*x + a:x"):
+        D = design_matrix(f, d)
+        A = XtX.gram_operator(D)
+        assert not A.compact
+        np.testing.assert_allclose(A.mult(v[:D.p]), _dense(D, np.ones(600)) @ v[:D.p], rtol=1e-10)
 
 
 @pytest.mark.parametrize("change", ["missing cell", "constant", "collinear", "no information", "none"])
@@ -122,14 +136,23 @@ def test_rows(data):
                 _is_inner_product(A, rng)
 
 
+def test_sums_that_overflow():
+    """With signed weights, a sum by cell can overflow when the diagonal does not: the products read the rows."""
+    s = np.tile([1.0, -1.0], 200)
+    D = design_matrix("~ z * g", pd.DataFrame({"z": s, "g": np.repeat(["a", "b"], 200)}))
+    A = XtX.gram_operator(D, weights=1e307 * s)
+    assert not A.compact and np.all(A.diagonal == 0)
+    assert XtX.gram_operator(D, weights=1e300 * s).compact
+
+
 def test_weights_keep_the_layout(data):
     D, w = design_matrix("~ a*b*x", data), data["w"].to_numpy()
     A = XtX.gram_operator(D, weights=w)
     v = np.arange(float(D.p))
     before = A.mult(v)
-    layout = D._cache["gram_layout"]
+    plan = D._cache["gram_plan2"]
     B = XtX.gram_operator(D, weights=2 * w)
-    assert D._cache["gram_layout"] is layout
+    assert D._cache["gram_plan2"] is plan
     np.testing.assert_allclose(B.mult(v), 2 * before)
     np.testing.assert_array_equal(A.mult(v), before)
     # the operator has its own copy of the weights
@@ -197,13 +220,23 @@ def test_conjugate_gradients(data):
 
 
 def test_blocks(data):
-    D = design_matrix("~ x*a + b", data)
-    out = {base: list(cols) for base, cols in _blocks(D[:0]) if base != 0}
-    names = D.columns
-    x = names.index("x")
-    assert out == {x: [j for j, nm in enumerate(names) if nm.startswith("x:a[")]}
-    assert _blocks(design_matrix("~ C(a, contr.sum)", data)) == []
-    assert _blocks(design_matrix("~ 0 + a", data)) == []
+    """Without cells: the inverse for a variable and its products with the indicators of a factor."""
+    d = data[:60]
+    D = design_matrix("~ x*a + C(b, contr.sum)", d)
+    A = XtX.gram_operator(D, ridge=0.1)
+    assert not A.compact
+    H, P = _dense(D, np.ones(60), 0.1), A.precondition(np.eye(D.p))
+    j = [i for i, nm in enumerate(D.columns) if nm.startswith("x")]
+    k = H[np.ix_(j, j)]
+    k[1:, 1:] = np.diag(np.diag(k)[1:])
+    np.testing.assert_allclose(P[np.ix_(j, j)], np.linalg.inv(k), rtol=1e-10)
+    # row scales keep the blocks
+    s = d["w"].to_numpy() + 0.5
+    np.testing.assert_allclose(XtX.gram_operator(s * D, ridge=0.1).precondition(np.eye(D.p)),
+                               XtX.gram_operator(D, weights=s**2, ridge=0.1).precondition(np.eye(D.p)), atol=1e-12)
+    for f in ("~ C(a, contr.sum)", "~ 0 + a"):
+        A = XtX.gram_operator(design_matrix(f, d))
+        np.testing.assert_allclose(A.precondition(np.eye(A.shape[0])), np.diag(1 / A.diagonal))
 
 
 def test_arguments(data):
