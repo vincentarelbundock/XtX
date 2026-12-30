@@ -1314,6 +1314,7 @@ char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const
 char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
+char *xtx_sql_rename_table(const char *from, const char *to);
 char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);
@@ -1455,6 +1456,10 @@ char *xtx_sql_products(const char *select, const char *filter, int n, const char
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
    if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
+/* The sums v1, ... of the columns x by each of the `codes`, one grouping set each, g1, ... (never missing: the rows of set i
+   are those with g<i>), and vn1, ..., the missing values.  A database without grouping sets reads b once for each, and MySQL
+   refuses that where the source names a temporary table, unless b is in a WITH. */
+char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x);
 /* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
    products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
    values present in the columns `counted`. */

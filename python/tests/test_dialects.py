@@ -711,6 +711,19 @@ def test_grouping_sets_without_sets(dialect, end):
     assert _core.sql_translate(dialect, sql, [], "").startswith("SELECT f FROM t")
 
 
+# A UNION of one SELECT per set, but one SELECT where the statement names a temporary table of the R package: MySQL
+# refuses to read one twice.
+def test_grouping_sets_of_mysql_on_a_temporary_table():
+    sql = ('SELECT f, g, CAST(GROUPING(f, g) AS INTEGER) AS gid, SUM(w) AS s FROM (SELECT * FROM "%s") AS b WHERE w > 0 '
+           "GROUP BY GROUPING SETS ((f), (f, g)) ORDER BY gid")
+    assert _core.sql_translate("mysql", sql % "xtx_table", [], "").count("xtx_table") == 2
+    out = _core.sql_translate("mysql", sql % "xtx_mat_0000000a1b", [], "")
+    assert out.count("xtx_mat_") == 1
+    assert "WHEN 0 THEN 1 WHEN 1 THEN 0 END AS gid" in out
+    assert out.endswith("WHERE w > 0 GROUP BY xtx_set.i, CASE WHEN xtx_set.i IN (0, 1) THEN f END, "
+                        "CASE WHEN xtx_set.i IN (1) THEN g END ORDER BY gid")
+
+
 @pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "spark", "trino", "bigquery"])
 def test_strings_and_names_are_quoted(dialect):
     sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch"."Tab" AS s WHERE s.f = 'it''s \\'""", [], "")

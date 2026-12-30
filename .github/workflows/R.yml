@@ -6,6 +6,8 @@
 #   reference BLAS and OpenBLAS (the golden fixtures hold the BLAS
 #   quantities to the bound of r/inst/golden/README.md), the full tier
 #   (XTX_TESTS=full) and a build without OpenMP (XTX_OPENMP=no).
+# databases: remote designs on PostgreSQL, MySQL and MariaDB, the servers of
+#   the job of the same name in python.yml.
 name: R
 
 on:
@@ -132,3 +134,61 @@ jobs:
           fi
       - name: tinytest (${{ matrix.tests }} tier)
         run: Rscript tools/test-r.R 4
+
+  databases:
+    name: databases
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.0
+        env: { MYSQL_ALLOW_EMPTY_PASSWORD: "yes", MYSQL_DATABASE: test }
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping" --health-interval 5s --health-retries 30
+      mariadb:
+        image: mariadb:10.11
+        env: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes", MARIADB_DATABASE: test }
+        ports: ["3307:3306"]
+        options: --health-cmd "mariadb-admin ping" --health-interval 5s --health-retries 30
+    # the arguments of DBI::dbConnect() as R code (r/inst/tinytest/test_dialects.R)
+    env:
+      XTX_TEST_R_POSTGRES: 'host = "127.0.0.1", user = "postgres"'
+      XTX_TEST_R_MYSQL: 'host = "127.0.0.1", port = 3306L, user = "root", dbname = "test"'
+      XTX_TEST_R_MARIADB: 'host = "127.0.0.1", port = 3307L, user = "root", dbname = "test"'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: r
+          extra-packages: any::RPostgres, any::RMariaDB, any::RSQLite
+      # the tests skip a server that they cannot use: here each must answer
+      - name: Connect to the servers
+        shell: Rscript {0}
+        run: |
+          servers <- c(POSTGRES = "RPostgres::Postgres()", MYSQL = "RMariaDB::MariaDB()", MARIADB = "RMariaDB::MariaDB()")
+          for (s in names(servers)) {
+            args <- Sys.getenv(paste0("XTX_TEST_R_", s))
+            con <- eval(str2lang(sprintf("DBI::dbConnect(%s, %s)", servers[[s]], args)))
+            print(DBI::dbGetQuery(con, "SELECT version() AS version"))
+            DBI::dbDisconnect(con)
+          }
+      - name: Install from the tarball
+        run: |
+          R CMD build --no-manual r
+          R CMD INSTALL XtX_*.tar.gz
+      - name: tinytest
+        shell: Rscript {0}
+        run: |
+          files <- file.path("r/inst/tinytest", c("test_dialects.R", "test_sql_corpus.R"))
+          results <- lapply(files, tinytest::run_test_file, verbose = 0)
+          for (r in results) print(summary(r))
+          for (r in results) print(r, passes = FALSE)
+          if (any(vapply(results, tinytest::any_fail, NA))) stop("some tests failed")

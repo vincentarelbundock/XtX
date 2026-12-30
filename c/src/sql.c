@@ -1721,6 +1721,17 @@ char *xtx_sql_store(int kind, const char *name, const char *select, const char *
     return sb_take(&b);
 }
 
+char *xtx_sql_rename_table(const char *from, const char *to)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "ALTER TABLE ");
+    quote_into(&b, from);
+    sb_puts(&b, " RENAME TO ");
+    quote_into(&b, to);
+    return sb_take(&b);
+}
+
 char *xtx_sql_drop_table(const char *name)
 {
     sbuf b;

@@ -49,8 +49,12 @@
   accents is found. Products were 0, without a warning.
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
-* On databases other than DuckDB, `with(D, expr, compute = "name")` works and
-  temporary lookup tables are dropped once nothing uses them.
+* On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
+  with `overwrite = TRUE`, and temporary lookup tables are dropped once nothing
+  uses them.
+* On MySQL, products and sums by several groupings work on a design that reads a
+  temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
+  MySQL and MariaDB, `qr.fitted()` and `qr.resid()` work.
 * `design_matrix()` and `design_matrices()` stop when the data are a dplyr table
   in a database, and say what to do instead. They used to read all its rows into
   memory without a message.

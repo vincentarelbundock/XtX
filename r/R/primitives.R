@@ -1360,29 +1360,7 @@ xtx_c_groupsums <- function(col, groups) {
     vs <- unclass(col)$sql
     fr <- xtx_frame_ready(do.call(xtx_column_frame, c(list(col), lapply(groups, `[[`, "codes"))), c(gs, vs))
     k <- length(vs)
-    ## Dialects without grouping sets use one SELECT per set. Project
-    ## the expressions once so the translator can replace absent keys
-    ## by NULL using their names, even for a lookup or a computed key.
-    keys <- sprintf("g%d", seq_along(gs))
-    fields <- c(
-        sprintf("%s AS %s", gs, keys),
-        sprintf("CAST(%s AS DOUBLE) AS v%d", vs, seq_along(vs))
-    )
-    sums <- c(
-        sprintf("SUM(v%d) AS v%d", seq_len(k), seq_len(k)),
-        sprintf("SUM(CASE WHEN v%d IS NULL THEN 1 ELSE 0 END) AS vn%d", seq_len(k), seq_len(k))
-    )
-    res <- xtx_query(
-        fr,
-        sprintf(
-            "SELECT %s FROM (SELECT %s FROM (%s) AS s WHERE %s) AS b GROUP BY GROUPING SETS (%s)",
-            paste(c(keys, sums), collapse = ", "),
-            paste(fields, collapse = ", "),
-            fr$src$select,
-            fr$filter,
-            paste(sprintf("(%s)", keys), collapse = ", ")
-        )
-    )
+    res <- xtx_query(fr, xtx_sql_text(fr, "code_sums", fr$src$select, fr$filter, gs, vs))
     ## (codes are never missing: the rows of grouping j are those with g_j)
     gk <- lapply(seq_along(gs), function(j) !is.na(res[[paste0("g", j)]]))
     lapply(seq_along(groups), function(j) {
@@ -1653,9 +1631,19 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, k
         x$src$proto <- x$src$proto[keep]
         x$src$types <- xtx_col_types(x$src$proto)
     }
-    kind <- if (temporary) 0 else 1 + overwrite
+    name <- enc2utf8(name)
     cols <- if (!is.null(keep)) names(x$src$types)
-    xtx_execute(x, xtx_sql_text(x, "store", kind, enc2utf8(name), x$src$select, x$filter, cols))
+    write <- function(kind, name) xtx_execute(x, xtx_sql_text(x, "store", kind, name, x$src$select, x$filter, cols))
+    if (overwrite && xtx_is_db(xtx_con(x))) {
+        ## (most of these replace no table in one statement, and the rows can
+        ## come from the table to replace)
+        new <- xtx_tmp_name("xtx_new")
+        write(1, new)
+        if (DBI::dbExistsTable(xtx_db_raw(xtx_con(x)), name)) xtx_execute(x, xtx_sql_text(x, "drop_table", name))
+        xtx_execute(x, xtx_sql_text(x, "rename_table", new, name))
+    } else {
+        write(if (temporary) 0 else 1 + overwrite, name)
+    }
     tn <- xtx_qi(x, name)
     x$src$select <- xtx_sql_fn("table", tn)
     x$src$base_table <- tn

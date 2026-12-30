@@ -561,6 +561,69 @@ static long long mask_of(const trans *x, int a, int b, int lo, int hi)
     return m;
 }
 
+/* The key lo..hi in the grouping sets sets_lo..sets_hi that have it, NULL in the others, by the number xtx_set.i of the set
+   of the row. */
+static void put_key(trans *x, int lo, int hi, int sets_lo, int sets_hi)
+{
+    int s, i = 0, any = 0;
+    put(x, "CASE WHEN xtx_set.i IN (");
+    for (s = sets_lo; s < sets_hi; s = after(x, s) + 1, i++)
+	if (among(x, lo, s + 1, x->t[s].m)) sb_printf(&x->b, any++ ? ", %d" : "%d", i);
+    if (!any) put(x, "NULL");
+    wrap(x, ") THEN ", lo, hi, " END");
+}
+
+/* The items lo..hi of the SELECT of all the grouping sets sets_lo..sets_hi, as put_items() writes those of one. */
+static void put_all_items(trans *x, int lo, int hi, int sets_lo, int sets_hi)
+{
+    int a, b, s, i;
+    for (a = lo; a < hi; a = b + 1) {
+	b = find(x, a, hi, ",");
+	if (a > lo) put(x, ", ");
+	if (b == a + 1 && is_name(x, a)) {
+	    put_key(x, a, b, sets_lo, sets_hi);
+	    wrap(x, " AS ", a, b, NULL);
+	} else if (has_aggregate(x, a, b) && is(x, a, "cast") && is(x, a + 2, "grouping")) {
+	    put(x, "CASE xtx_set.i");
+	    for (s = sets_lo, i = 0; s < sets_hi; s = after(x, s) + 1, i++)
+		sb_printf(&x->b, " WHEN %d THEN %lld", i, (long long) mask_of(x, a + 4, x->t[a + 3].m, s + 1, x->t[s].m));
+	    wrap(x, " END ", find(x, a, b, "as"), b, NULL);
+	} else emit(x, a, b);
+    }
+}
+
+/* Does the statement name a table that the R package made, as "xtx_lookup_0000000a..."? */
+static int own_table(const trans *x)
+{
+    int i;
+    for (i = 0; i < x->n; i++) {
+	const char *s = x->sql + x->t[i].s + 5;
+	if (x->t[i].k != 'q' || strncmp(s - 5, "\"xtx_", 5)) continue;
+	s += strspn(s, "abcdefghijklmnopqrstuvwxyz");
+	if (*s == '_' && strspn(s + 1, "0123456789abcdef") >= 8) return 1;
+    }
+    return 0;
+}
+
+/* MySQL has no grouping sets, and refuses a statement that names a temporary table twice, also in a WITH, as a UNION of one
+   SELECT per set does.  Then each row is there once for each set, which takes 1.5 times as long as the UNION. */
+static void put_sets(trans *x, int items, int from, int group, int sets_lo, int sets_hi)
+{
+    int where = find(x, from, group, "where"), s, i;
+    put(x, "SELECT ");
+    put_all_items(x, items, from, sets_lo, sets_hi);
+    wrap(x, " ", from, where, " CROSS JOIN (VALUES ");
+    for (s = sets_lo, i = 0; s < sets_hi; s = after(x, s) + 1, i++) sb_printf(&x->b, i ? ", ROW(%d)" : "ROW(%d)", i);
+    put(x, ") AS xtx_set(i) ");
+    if (where < group) { emit(x, where, group); put(x, " "); }
+    put(x, "GROUP BY xtx_set.i");
+    for (i = sets_lo; i < sets_hi; i++) {		/* (each key once) */
+	if (!is_name(x, i) || among(x, i, sets_lo, i)) continue;
+	put(x, ", ");
+	put_key(x, i, i + 1, sets_lo, sets_hi);
+    }
+}
+
 /* One SELECT with the items lo..from of the clauses from..end; set (slo..shi) >= 0: one grouping set. */
 static void put_items(trans *x, int lo, int hi, int slo, int shi)
 {
@@ -756,7 +819,7 @@ static void put_select(trans *x, int lo, int hi)
     int distinct = is(x, items, "distinct"), sets = group + 4 < hi && is(x, group + 2, "grouping") &&
 	x->t[group + 4].k == '(' && x->t[group + 4].m > group + 5;
     int sets_lo = sets ? group + 5 : 0, sets_hi = sets ? x->t[group + 4].m : 0;
-    int count = 0, nested = 0;
+    int count = 0, nested = 0, all = 0;
     /* SQLite limits each compound SELECT to 500 terms by default. Keep
        the same masks and outer ORDER/LIMIT across nested compounds. */
     if (sets && x->d == SQLITE) {
@@ -765,7 +828,11 @@ static void put_select(trans *x, int lo, int hi)
 	count = 0;
     }
     if (distinct) items++;
-    for (s = sets_lo;; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
+    if (sets && x->d == MYSQL && !distinct && own_table(x)) {		/* (the total () has a row where the source has none) */
+	for (s = sets_lo; s < sets_hi && x->t[s].k == '(' && x->t[s].m > s + 1; s = after(x, s) + 1) {}
+	if ((all = s >= sets_hi)) put_sets(x, items, from, group, sets_lo, sets_hi);
+    }
+    for (s = sets_lo; !all; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
 	int split = sets && in(x, NO_SETS), slo = split ? s + 1 : -1, shi = split ? x->t[s].m : -1;
 	if (nested && count++ % 500 == 0) {
 	    put(x, first ? "SELECT * FROM (" : ") UNION ALL SELECT * FROM (");
@@ -936,6 +1003,7 @@ static void emit(trans *x, int lo, int hi)
 	    }
 	    if (is(x, i, "materialized") && is(x, i - 1, "as") &&
 		!(x->d == SQLITE && is(x, i - 2, "__xtx_values"))) { i++; continue; }
+	    if (is(x, i, "view") && is(x, i - 1, "temporary") && in(x, MYSQLS)) { put(x, "TABLE"); i++; continue; }
 	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i);
 	    else add(x, x->sql + t->s, (size_t) (t->e - t->s));
 	    i++;

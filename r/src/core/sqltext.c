@@ -1004,6 +1004,24 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
     return sb_take(&b);
 }
 
+char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x)
+{
+    int i;
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "WITH b AS (SELECT ");
+    for (i = 0; i < ng; i++) sb_printf(&b, "%s AS g%d, ", codes[i], i + 1);
+    for (i = 0; i < nx; i++) sb_printf(&b, "%sCAST(%s AS DOUBLE) AS v%d", i ? ", " : "", x[i], i + 1);
+    sb_printf(&b, " FROM (%s) AS s WHERE %s) SELECT ", select, filter);
+    for (i = 1; i <= ng; i++) sb_printf(&b, "g%d, ", i);
+    for (i = 1; i <= nx; i++) sb_printf(&b, "SUM(v%d) AS v%d, ", i, i);
+    for (i = 1; i <= nx; i++) sb_printf(&b, "%sSUM(CASE WHEN v%d IS NULL THEN 1 ELSE 0 END) AS vn%d", i > 1 ? ", " : "", i, i);
+    sb_puts(&b, " FROM b GROUP BY GROUPING SETS (");
+    for (i = 1; i <= ng; i++) sb_printf(&b, "%s(g%d)", i > 1 ? ", " : "", i);
+    sb_puts(&b, ")");
+    return sb_take(&b);
+}
+
 char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const char *const *keys,
                         const char *const *x, int nsums, const int *len, const int *factors,
                         int ncounted, const int *counted, double limit)
@@ -1038,7 +1056,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"cell_sums", "ssSS?N?N?Nn"},
-    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"}, {"macro", "s"}, {"round", "sN"}, {"signif", "sN"},
+    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"}, {"rename_table", "ss"}, {"code_sums", "ssSS"}, {"macro", "s"}, {"round", "sN"}, {"signif", "sN"},
 };
 enum { MAX_ARGS = 10 };
 
@@ -1162,11 +1180,16 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         if (num(a) < 0 || num(a) > 2) return -2;
         *out = xtx_sql_store(num(a), str(a + 1), str(a + 2), str(a + 3), a[4].n, a[4].s);
     }
+    else if (!strcmp(op, "code_sums")) {
+        if (!a[2].n || !a[3].n) return -2;
+        *out = xtx_sql_code_sums(str(a), str(a + 1), a[2].n, a[2].s, a[3].n, a[3].s);
+    }
     else if (!strcmp(op, "macro")) *out = xtx_sql_macro(str(a));
     else if (!strcmp(op, "round") || !strcmp(op, "signif")) {
         if (a[1].n != 1 || isnan(a[1].x[0])) return -2;
         *out = (op[0] == 'r' ? xtx_sql_round : xtx_sql_signif)(str(a), a[1].x[0]);
     }
+    else if (!strcmp(op, "rename_table")) *out = xtx_sql_rename_table(str(a), str(a + 1));
     else if (!strcmp(op, "drop_table")) *out = xtx_sql_drop_table(str(a));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;
