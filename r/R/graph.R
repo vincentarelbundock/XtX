@@ -1,30 +1,32 @@
-## Capture follows the dynamic extent of the block, including calls through
-## ordinary functions in other namespaces. Suspend it when running kernels.
+## The block that records (`current`), if any. It is suspended while the
+## kernels run, and while a block calls a function that needs ordinary
+## values (`paused`, see fuse_block.R).
 xtx_graph_context <- new.env(parent = emptyenv())
 xtx_graph_context$current <- NULL
+xtx_graph_context$paused <- NULL
 
 xtx_graph_block <- function(block, parent, compress = FALSE) {
-    if (!is.null(xtx_graph_context$current)) stop("Cannot nest design_fuse() blocks.", call. = FALSE)
-    graph <- new.env(parent = emptyenv())
+    entry <- xtx_block_code(block, parent)
+    graph <- new.env(hash = FALSE, parent = emptyenv())
     graph$nodes <- list()
     graph$compress <- compress
+    old <- list(xtx_graph_context$current, xtx_graph_context$paused)
     xtx_graph_context$current <- graph
+    xtx_graph_context$paused <- NULL
     on.exit({
-        xtx_graph_context$current <- NULL
+        xtx_graph_context$current <- old[[1L]]
+        xtx_graph_context$paused <- old[[2L]]
         for (node in graph$nodes) {
             node$args <- node$value <- node$users <- node$inverse <- NULL
         }
         graph$nodes <- NULL
     })
-    scope <- new.env(parent = parent)
-    ## stats::plogis is a .Call wrapper with no object dispatch. Only
-    ## intercept a reference to that exact function inside the block.
-    ## Delay lookup to leave unused arguments and user bindings alone.
-    delayedAssign("plogis", {
-        f <- get("plogis", envir = parent, inherits = TRUE)
-        if (identical(f, stats::plogis)) xtx_plogis else f
-    }, assign.env = scope)
-    result <- eval(block, scope)
+    scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
+    result <- eval(entry$made, scope)
+    ## A function outlives the block, with the variables that it sees.
+    if (entry$functions && (is.function(result) || is.list(result) && !is.object(result) && any(vapply(result, is.function, NA)))) {
+        xtx_block_settle(ls(scope, all.names = TRUE), scope)
+    }
     xtx_graph_run(graph, result)
 }
 
@@ -59,8 +61,9 @@ design_compute <- function(x) {
     force(x)
     graph <- xtx_graph_context$current
     if (is.null(graph)) {
-        if (xtx_graph_node(x)) stop("Use the returned value of design_fuse().", call. = FALSE)
-        return(x)
+        if (!xtx_graph_node(x)) return(x)
+        graph <- xtx_graph_context$paused
+        if (is.null(graph)) stop("Use the returned value of design_fuse().", call. = FALSE)
     }
     xtx_graph_run(graph, x)
 }
@@ -87,7 +90,15 @@ design_explain <- function(x, details = FALSE, analyze = FALSE) {
 xtx_defer <- function(op, args, scan = FALSE) {
     force(args)
     graph <- xtx_graph_context$current
-    if (is.null(graph)) stop("Use a block's returned values outside design_fuse().", call. = FALSE)
+    if (is.null(graph)) {
+        ## A function of the block that another function calls: at once.
+        graph <- xtx_graph_context$paused
+        if (is.null(graph)) stop("Use a block's returned values outside design_fuse().", call. = FALSE)
+        xtx_graph_context$current <- graph
+        on.exit(xtx_graph_context$current <- NULL)
+        node <- xtx_defer(op, args, scan)
+        return(xtx_graph_run(graph, node))
+    }
     if (op == "%*%" && inherits(args[[1L]], "xtx_t")) scan <- TRUE
     xtx_graph_add(graph, op, get(op, mode = "function"), args, scan)
 }
@@ -307,6 +318,8 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
     node
 }
 
+xtx_graph_grouped <- c("crossprod", "[", "/", "within_gram", "cell_gram", "cell_sum", "group_standardize", "sparse_product")
+
 xtx_graph_call <- function(node) {
     args <- xtx_graph_value(node$args)
     if (node$op == "/" && length(args) == 2L && xtx_graph_node(node$args[[2L]]) &&
@@ -323,6 +336,13 @@ xtx_graph_call <- function(node) {
             args[[1L]] <- xtx_design_columns(args[[1L]])
         } else if (is.matrix(args[[2L]]) && !xtx_is_column(args[[2L]])) {
             args[[2L]] <- drop(args[[2L]])
+        }
+    }
+    ## Statistics by group stay in the database for the operations that read
+    ## them there. The others need the numbers.
+    if (!node$op %in% xtx_graph_grouped && !(length(args) && inherits(args[[1L]], "xtx_groups"))) {
+        for (i in seq_along(args)) {
+            if (inherits(args[[i]], "xtx_group_stat")) args[[i]] <- as.matrix(args[[i]])
         }
     }
     ## Use the grouped SQL Gram for crossprod(S, S) as for crossprod(S).
@@ -406,12 +426,21 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     uses <- tabulate(c(roots, deps), length(nodes))
     ## A requested group count can travel with a grouped reduction. Resolve
     ## terminal counts last, after the SQL results have populated the cache.
-    counts <- live[vapply(nodes[live], function(x) x$op == "group_count" && !x$id %in% deps, NA)]
+    ## So can `c(g$G, h$G)`.
+    is_count <- vapply(nodes[live], function(x) x$op == "group_count", NA)
+    late <- if (any(is_count)) {
+        joins <- vapply(nodes[live], function(x) x$op == "c" && !x$id %in% deps && any(x$deps %in% live[is_count]), NA)
+        deps <- unlist(lapply(nodes[live[!joins]], function(x) x$deps))
+        live[joins]
+    }
+    counts <- live[is_count & !live %in% deps]
     if (length(counts)) {
         previous_counts <- xtx_graph_context$counts
         on.exit(xtx_graph_context$counts <- previous_counts, add = TRUE)
         xtx_graph_context$counts <- lapply(nodes[counts], function(x) attr(x$args[[1L]], "group_cache"))
-        live <- setdiff(live, counts)
+        live <- setdiff(live, c(counts, late))
+    } else {
+        late <- NULL
     }
     release <- function(x) {
         for (j in x$deps) {
@@ -473,13 +502,13 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             }
         }
     }
-    for (x in nodes[setdiff(roots, counts)]) {
+    for (x in nodes[setdiff(roots, c(counts, late))]) {
         if (inherits(x$value, "xtx_group_stat")) {
             x$value <- if (is.null(scores[[x$id]])) as.matrix(x$value) else scores[[x$id]]
         }
         x$done <- TRUE
     }
-    for (x in nodes[counts]) {
+    for (x in nodes[c(counts, late)]) {
         x$value <- xtx_graph_call(x)
         x$done <- TRUE
     }
@@ -619,10 +648,20 @@ print.xtx_graph_node <- function(x, ...) {
 
 #' @export
 `[.xtx_graph_node` <- function(x, ...) {
-    ## Keep missing indices (x[, 1]) as missing in the deferred call.
-    call <- as.list(substitute(list(...)))[-1L]
+    ## Keep missing indices (x[, 1]) as missing in the deferred call. The
+    ## others may come through the `...` of another function: ask for the
+    ## values of the arguments, not for those of their names here.
+    args <- as.list(substitute(list(...)))[-1L]
     env <- parent.frame()
-    args <- lapply(call, function(a) if (identical(a, quote(expr = ))) a else eval(a, env))
+    for (i in seq_along(args)) {
+        if (identical(args[[i]], quote(expr = ))) next
+        a <- args[[i]]
+        v <- if (is.name(a)) tryCatch(...elt(i), error = function(e) {
+            ## (an argument of a function, itself missing)
+            if (isTRUE(tryCatch(eval(call("missing", a), env), error = function(e) FALSE))) quote(expr = ) else stop(e)
+        }) else ...elt(i)
+        args[i] <- list(v)
+    }
     ## Base ncol() uses dim(x)[2L]. The schema already gives that value.
     if (x$op == "remote_dim" && identical(args, list(2L))) return(as.double(x$args[[1L]]$p))
     xtx_defer("[", c(list(x), args))
@@ -636,7 +675,7 @@ as.vector.xtx_graph_node <- function(x, mode = "any") as.vector(design_compute(x
 
 #' @export
 length.xtx_graph_node <- function(x) {
-    if (!is.null(x$axes)) prod(x$axes$n) else length(design_compute(x))
+    if (!is.null(x$axes)) prod(dim(x)) else length(design_compute(x))
 }
 
 #' @export

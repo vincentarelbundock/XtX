@@ -1,5 +1,12 @@
 # XtX 0.0.1.8
 
+* An expression in a `design_fuse({ })` block has the same value as outside of
+  it. `s[["x"]] <- 0` was ignored, `names(s)`, `is.na(s)`, `is.numeric(s)`,
+  `isTRUE(sum(z) > 0)`, `identical()` and `c()` answered about an internal
+  object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
+  others stopped. A function that XtX does not know now gets ordinary values.
+  Functions of other packages no longer defer their operations: their results
+  are the same, with more queries. A block can contain another block.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

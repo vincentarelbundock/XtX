@@ -3,7 +3,7 @@
 #' Pass a block in braces or name the operations individually. A block
 #' returns its last expression, often a list. While the block runs, XtX
 #' records operations on designs, groupings, remote columns and their
-#' results, including calls inside ordinary helper functions. Only the
+#' results, including calls inside your helper functions. Only the
 #' operations required for the returned values run. Assignments are local
 #' to the block. Operations on plain R values run as usual.
 #'
@@ -30,18 +30,27 @@
 #'   grouping and the same factors. The others are separate queries.
 #'
 #' @section Blocks:
-#' In a block, products, grouped means and sums, arithmetic, solves,
-#' transposes, common reductions and indexing can all be deferred.
-#' Use `design_compute(x)` to evaluate and cache a result before using it
-#' in control flow or a function that needs ordinary values. Printing,
-#' coercion and requests for unknown dimensions can also force evaluation.
+#' An expression has the same value in a block as outside of it. Products,
+#' grouped means and sums, arithmetic, mathematical functions, reductions
+#' such as `sum()`, `colSums()` and `mean()`, `solve()`, `chol()`, `t()`,
+#' `diag()`, `drop()`, `c()`, `cbind()` and indexing are deferred, also in
+#' lists, in `lapply()` and inside helper functions: those that you define,
+#' or those of the package that wrote the block.
+#'
+#' Any other function gets ordinary values. The results that a call names
+#' are computed when it runs, and the operations written in the call do not
+#' share their work with the rest of the block. So do `if`, `while`, an
+#' assignment to a part of a result (`A[1, 1] <- 0`), the functions of other
+#' packages, and functions that read the code of their call, with
+#' `substitute()` for example. `design_compute(x)` computes and keeps a
+#' result explicitly.
 #' `design_explain(x)` reports the operations needed for `x` without running
 #' them. A negative stage is unused, an odd stage contains reductions
 #' that can share work, and an even stage contains the intervening algebra.
 #'
 #' Keep inputs and database tables unchanged until the block finishes.
 #' Use one block per iteration when later iterations depend on the values
-#' of earlier ones. Blocks cannot be nested. In memory a block can share
+#' of earlier ones. A block inside of another one runs on its own. In memory a block can share
 #' a Gram and a response product and form the cross-product of demeaned
 #' rows in bounded blocks. On remote designs, grouped statistics can
 #' remain in SQL even when the grouping was made before the block.
@@ -77,13 +86,9 @@
 #' the block to check for `tiled row expressions`.
 #'
 #' Supported expressions include arithmetic, `exp()`, `log()`, `expm1()`,
-#' `log1p()`, `sqrt()`, `abs()`, `sign()`, `<` and the default inverse logit.
-#' Since
-#' `stats::plogis()` does not dispatch on its input, use `plogis(eta)`
-#' directly in the block. For a helper defined outside the block, pass
-#' `plogis` as a function argument or use `stats::plogis(design_compute(eta))`
-#' to evaluate the prediction first. With remote data, the database computes
-#' `plogis(eta)`; outside a block, write `with(D, plogis(eta))`.
+#' `log1p()`, `sqrt()`, `abs()`, `sign()`, `<` and `plogis()`, the inverse
+#' logit. With remote data, the database computes `plogis(eta)`; outside a
+#' block, write `with(D, plogis(eta))`.
 #'
 #' @param compress Use one grouped scan for polynomial reductions over a
 #'   single DuckDB design in a braced block. Defaults to `FALSE`.
