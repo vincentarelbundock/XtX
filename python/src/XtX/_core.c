@@ -635,7 +635,6 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 			    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
 			    return -1;
 			}
-		    PyArray_CLEARFLAGS(map, NPY_ARRAY_WRITEABLE);
 		    if (keep(D, map) < 0 ||
 			put(kept, c, Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) map, fnc)) < 0) return -1;
 		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
@@ -702,6 +701,17 @@ static PyObject *design_new(PyTypeObject *type, PyObject *args, PyObject *kwargs
     return (PyObject *) self;
 }
 
+/* A component for others: an index map is a copy, since a caller can make the
+   design's own writeable again and the kernels write where it says. */
+static PyObject *component_out(PyObject *comp)
+{
+    PyObject *cm = PyTuple_GET_SIZE(comp) > 3 ? PyTuple_GET_ITEM(comp, 3) : NULL;
+    if (!cm || !PyTuple_Check(cm)) return Py_NewRef(comp);
+    PyObject *map = PyArray_NewCopy((PyArrayObject *) PyTuple_GET_ITEM(cm, 0), NPY_CORDER);
+    return map ? Py_BuildValue("OOO(NO)", PyTuple_GET_ITEM(comp, 0), PyTuple_GET_ITEM(comp, 1), PyTuple_GET_ITEM(comp, 2), map,
+			       PyTuple_GET_ITEM(cm, 1)) : NULL;
+}
+
 /* The terms as Design() takes them, in lists of their own. */
 static PyObject *design_terms(PyObject *self, void *closure)
 {
@@ -709,6 +719,11 @@ static PyObject *design_terms(PyObject *self, void *closure)
     (void) closure;
     for (Py_ssize_t k = 0; terms && k < PyList_GET_SIZE(terms); k++) {
 	PyObject *term = PyList_GET_ITEM(terms, k), *comps = PySequence_List(PyTuple_GET_ITEM(term, 2));
+	for (Py_ssize_t c = 0; comps && c < PyList_GET_SIZE(comps); c++) {
+	    PyObject *comp = component_out(PyList_GET_ITEM(comps, c));
+	    if (comp) PyList_SetItem(comps, c, comp);
+	    else Py_CLEAR(comps);
+	}
 	PyObject *copy = comps ? Py_BuildValue("OON", PyTuple_GET_ITEM(term, 0), PyTuple_GET_ITEM(term, 1), comps) : NULL;
 	if (copy) PyList_SetItem(terms, k, copy);
 	else Py_CLEAR(terms);
