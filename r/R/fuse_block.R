@@ -549,7 +549,8 @@ xtx_block_code <- function(code, env, formals = NULL) {
         is.primitive(f) || is.function(f) && (isNamespace(environment(f)) || identical(environment(f), globalenv()))
     }, NA)
     if (all(lasting)) keep$funs <- funs
-    xtx_block_cache$entries <- c(list(keep), utils::head(entries, 63L))
+    ## (code made by another function can have data in it)
+    if (utils::object.size(code) < 1e6) xtx_block_cache$entries <- c(list(keep), utils::head(entries, 63L))
     entry$funs <- funs
     entry
 }

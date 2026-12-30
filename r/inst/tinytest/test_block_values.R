@@ -441,6 +441,16 @@ sum_of <- function(M, k) {
 }
 expect_equal(c(sum_of(M, 1), sum_of(M, 2), sum_of(M[, 1:2], 3)), sum(colSums(M)) * c(1, 2, 0) + c(0, 0, 3 * sum(colSums(M)[1:2])))
 
+## A loop rewrites its block once. Code with data in it is not kept
+cache <- XtX:::xtx_block_cache
+kept <- function(expr) {
+    cache$entries <- list()
+    force(expr)
+    length(cache$entries)
+}
+expect_identical(kept(for (k in 1:3) design_fuse({ list(k, sum(M %*% beta)) })), 1L)
+expect_identical(kept(eval(bquote(design_fuse({ sum(.(numeric(2e5)) * 2) })))), 0L)
+
 ## An argument that nothing has used yet is evaluated as outside of the block, and stays an ordinary value
 late <- function(q, A, never = stop("not used")) {
     r <- design_fuse({ list(q$rank, solve(A), if (FALSE) never) })
