@@ -234,3 +234,15 @@ def test_remote_quadratic_extreme_diagonal(con):
     np.testing.assert_array_equal(np.asarray(q), [0.])
     q = quadratic_diagonal(D, 1e308 * np.array([[1., -1.], [-1., 1.]]))
     np.testing.assert_allclose(np.asarray(q), [0.], atol=1e-12)
+
+
+def test_powers_of_the_infinities():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT i, v::DOUBLE AS v FROM (VALUES (0, '-inf'), (1, '-4'), (2, '0'), (3, '9'), "
+                "(4, 'inf')) AS t(i, v)")
+    D = design_matrix("~ 1", con, table="d")
+    v = np.array([-np.inf, -4, 0, 9, np.inf])
+    for p in (0.5, 0, 2, 3, -1):
+        got = (D.column("v") ** p).to_frame(keep="i").sort_values("i").iloc[:, -1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            np.testing.assert_array_equal(got, v ** p, err_msg=str(p))

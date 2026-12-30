@@ -95,6 +95,7 @@ static const char *simple_power(int r, const char *const *a)
     if ((number && y == 0) || (literal(a[0], &x) && x == 1)) return "CAST(1 AS DOUBLE)";
     if (!number) return NULL;
     if (y == 2 && xtx_sql_is_column(a[0])) return "($1 * $1)";  /* (any other expression may be volatile) */
+    if (!r && y == 0.5) return "(CASE WHEN $1 < 0 THEN " NAN_SQL " ELSE sqrt($1) END)";  /* (as NumPy's **: not of -Inf) */
     return !r || (isfinite(y) && y == floor(y)) ? "pow($1, $2)" : NULL;
 }
 
