@@ -418,7 +418,7 @@ static void do_sparse(void *v)
     sparse_job *a = v;
     xtx_len n = a->S->n;
     int p = a->S->p;
-    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
     xtx_jrows J;
     xtx_jrows_init(&J, R, NULL, n, NULL, NULL, n);
     xtx_sparse *P = xtx_rows_sparse_count(&J, a->T, a->cp);
@@ -860,8 +860,8 @@ typedef struct {
 static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
-    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
-    xtx_rows *R2 = a->S2 ? xtx_rows_new(a->S2, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
+    xtx_rows *R2 = a->S2 ? xtx_rows_new(a->S2, XTX_ROWS_FORMULAIC, NAN) : NULL;
     xtx_jrows J;
     xtx_jrows_init(&J, R, a->scale, a->S->n, R2, a->scale2, a->S->n);
     switch (a->op) {
@@ -1118,8 +1118,8 @@ typedef struct {
 /* Build the row representation within the current core allocation arena. */
 static void jspec_rows(jspec *A, Py_ssize_t n, xtx_jrows *J)
 {
-    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
-    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN);
+    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN) : NULL;
     xtx_jrows_init(J, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, n,
                    R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, n);
 }

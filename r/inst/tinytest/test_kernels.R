@@ -140,8 +140,7 @@ for (nt in c(1, 4)) {
 }
 design_threads(1)
 
-# A plan can be saved after its contrast rows have been populated and reused
-# with a data set whose level codes differ. Older setups lack that cache.
+# A plan can be saved after use and reused with a data set whose level codes differ.
 d <- data.frame(f = factor(rep(letters[1:3], 4)), x = seq_len(12))
 plan <- design_matrix(~ f * x, d, contrasts.arg = list(f = "contr.sum"))
 D <- design_matrix(plan, d)
@@ -152,13 +151,9 @@ nd <- transform(d, f = rev(f))
 D <- design_matrix(restored, nd)
 ref <- unname(stats::model.matrix(~ f * x, nd, contrasts.arg = list(f = "contr.sum")) %*% beta)
 expect_identical(D %*% beta, ref)
-D$setup$contrast_rows <- NULL
-expect_identical(D %*% beta, ref)
 
-# Two Jacobians, each with two old setups. The coerced integer columns
-# and all four temporary contrast caches must survive the grouped product.
+# Two Jacobians. The coerced integer columns must survive the grouped product.
 E <- design_matrix(restored, d)
-E$setup$contrast_rows <- NULL
 group <- rep(1:2, 6)
 xy <- XtX:::xtx_gram_sel(2 * D - E, 2 * E - D, codes = group, G = 2L)
 X <- as.matrix(D)

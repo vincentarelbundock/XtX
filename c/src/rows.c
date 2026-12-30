@@ -153,8 +153,7 @@ struct xtx_rows {
     rterm *term;
 };
 
-/* The sparse rows of a contrast matrix (nrc x nc, column-major), built
-   when the host has none cached. */
+/* The sparse rows of a contrast matrix (nrc x nc, column-major). */
 static const xtx_crows *build_crows(const double *cm, int nrc, int nc)
 {
     xtx_len len = (xtx_len) nrc * nc, nnz = 0;
@@ -210,7 +209,7 @@ static const xtx_crows *build_crows_map(const int *map, int nrc)
     return cr;
 }
 
-xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg)
+xtx_rows *xtx_rows_new(const sctx *S, int order, double na)
 {
     xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
     K->design = *S;
@@ -241,8 +240,7 @@ xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup loo
 		C->cmap = T->cmap[j];
 		C->nrc = T->nrc[j];
 		C->nc = T->fnc[j];
-		C->cr = lookup ? lookup(arg, T->fvar[j], T->fsel[j]) : NULL;
-		if (!C->cr) C->cr = C->cm ? build_crows(C->cm, C->nrc, C->nc) : build_crows_map(C->cmap, C->nrc);
+		C->cr = C->cm ? build_crows(C->cm, C->nrc, C->nc) : build_crows_map(C->cmap, C->nrc);
 	    } else {
 		C->num = T->num[j];
 		C->nc = T->nnc[j];

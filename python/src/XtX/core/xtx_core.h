@@ -605,11 +605,6 @@ typedef struct {
     const int *rowbad;
 } xtx_crows;
 
-/* Cached sparse rows of the contrast `sel` of variable `var` (the fields
-   fvar and fsel of the sterm), or NULL: the core then builds them.  Lets a
-   host keep them across calls. */
-typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
-
 /* The order of the multiplications that give a dense entry, which differs
    by host: SEQUENTIAL multiplies the components one after the other, each
    new value times the running product (R's model.matrix()); FORMULAIC
@@ -620,11 +615,10 @@ typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
 #define XTX_ROWS_FORMULAIC 1
 
 /* The rows of an sctx.  `na`: the value of a column whose factor code is
-   missing or out of range (NA_real_ in R, NaN in Python); `lookup` may be
-   NULL.  Allocated with xtx_alloc(); S and what it points to must outlive
+   missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
 typedef struct xtx_rows xtx_rows;
-xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg);
+xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
 
 /* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
    the same dimensions (d2 and the scales optional; a scale of length 1 is

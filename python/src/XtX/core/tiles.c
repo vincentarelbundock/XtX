@@ -127,7 +127,7 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
     a->V = V;
     a->quadratic = out;
     if (a->group || a->indexed)
-        a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN,NULL,NULL);
+        a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
 }
 

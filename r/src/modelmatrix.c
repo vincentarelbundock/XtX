@@ -172,7 +172,7 @@ static const char *setup_names[XTX_SETUP_LEN + 1] = {
     [XTX_SETUP_RHS_RESPONSE] = "rhs_response", [XTX_SETUP_INTERCEPT] = "intercept",
     [XTX_SETUP_XNAMES] = "xnames", [XTX_SETUP_ASSIGN] = "assign",
     [XTX_SETUP_NVAR] = "nVar", [XTX_SETUP_NTERMS] = "nterms",
-    [XTX_SETUP_CONTRAST_ROWS] = "contrast_rows", [XTX_SETUP_LEN] = ""
+    [XTX_SETUP_LEN] = ""
 };
 
 /* .Call(C_xtx_setup, terms, vars, rho)
@@ -474,9 +474,6 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     SET_VECTOR_ELT(out, XTX_SETUP_ASSIGN, assign);
     SET_VECTOR_ELT(out, XTX_SETUP_NVAR, ScalarInteger(nVar));
     SET_VECTOR_ELT(out, XTX_SETUP_NTERMS, ScalarInteger(nterms));
-    /* One lazy row index per variable and contrast coding, shared by plans. */
-    SET_VECTOR_ELT(out, XTX_SETUP_CONTRAST_ROWS,
-		   allocVector(VECSXP, 2 * (R_xlen_t) nVar));
     UNPROTECT(13);
     return out;
 }

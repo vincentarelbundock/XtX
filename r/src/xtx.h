@@ -8,9 +8,7 @@
    same work the same way. */
 #include "xtx_core.h"
 
-/* Slots of the list returned by xtx_setup(), in order.  Designs saved
-   before the contrast cache was introduced stop at XTX_SETUP_NTERMS: check
-   XLENGTH(setup) > XTX_SETUP_CONTRAST_ROWS before reading that slot. */
+/* Slots of the list returned by xtx_setup(), in order. */
 enum {
     XTX_SETUP_FACTORS = 0,
     XTX_SETUP_CONTR1,
@@ -24,7 +22,6 @@ enum {
     XTX_SETUP_ASSIGN,
     XTX_SETUP_NVAR,
     XTX_SETUP_NTERMS,
-    XTX_SETUP_CONTRAST_ROWS,
     XTX_SETUP_LEN
 };
 
