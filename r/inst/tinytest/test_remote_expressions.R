@@ -99,3 +99,33 @@ for (table in c("exprs", "expr_view")) {
 expect_null(log$sql)
 options(old)
 test_con_done(con)
+
+## A constant of R in `subset` is sent with the condition: the data are not
+## read. The value is that of R when the design is made.
+if (requireNamespace("duckdb", quietly = TRUE)) local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(y = 1:8, x = c(1, 2, 3, NaN, 5, 6, 7, NA), g = rep(c("a", "b", "c", NA), 2), day = as.Date("2020-01-01") + 0:7, x0 = 3)
+    DBI::dbWriteTable(con, "d", d)
+    x0 <- 100
+    cut0 <- c("50%" = 2)
+    keep <- c(2, 5, 6)
+    names <- c("a", "c")
+    one <- "b"
+    when <- "2020-01-03"
+    from <- as.Date("2020-01-03")
+    minus <- function(x) -x
+    count <- function(condition, ...) nrow(eval(bquote(design_matrices(y ~ 1, con, table = "d", subset = .(condition), ...)))$x)
+    for (condition in expression(x > cut0, x > cut0 & g == one, !(x <= cut0), x %in% keep, !(x %in% keep), g %in% names, g != one,
+        x > x0, x > -cut0 + 4, cut0 < x, day >= when, day >= from, is.na(x) | x > cut0)) {
+        expect_equal(count(condition, engine = "sql"), sum(eval(condition, d), na.rm = TRUE), info = deparse(condition))
+    }
+    ## others go to R as before: a function, a vector, a missing value, a long vector
+    none <- NA_real_
+    f <- factor("b")
+    many <- c(keep, 1e4 + 1:2000)
+    for (condition in expression(minus(x) < -cut0, x > none | x == 2, g == f, x %in% many)) {
+        expect_equal(suppressMessages(count(condition)), sum(eval(condition, d), na.rm = TRUE), info = deparse(condition))
+    }
+    expect_error(count(quote(x > keep)))
+})

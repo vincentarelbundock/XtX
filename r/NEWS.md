@@ -36,6 +36,10 @@
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
+* On a database, `design_matrices(subset = x > cut0)`, where `cut0` is a number or
+  a string of R, sends its value with the condition, as does `x %in% ids` for up
+  to 1000 values. The whole table was read and written back (18 times slower with
+  500,000 rows and 35 columns).
 * On DuckDB, `design_fuse()` computes `crossprod(N, N / d)`, with `N` the sums
   of weights by pair of groups, in R from `N`, instead of by a join in the
   database: up to 20 times faster with many groups, but 2 times slower with 200
