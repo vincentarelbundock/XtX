@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _options
-from ._design import Design, _data_column, _in_memory, _vector
+from ._design import Design, _data_column, _vector, from_array
 from ._numpy import unwrap
 from ._optional import F, pd
 
@@ -253,7 +253,7 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
     elif isinstance(x, _RemoteRows):
         yield from _remote_batches(x, inputs)
     else:
-        x = _in_memory(x)
+        x = from_array(x)
         values = [v if v is None else np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v) for v in inputs]
         if any(v is not None and (v.ndim not in (1, 2) or len(v) != x.n) for v in values):
             raise ValueError(f"The inputs must have one value or row per row of the design ({x.n}).")

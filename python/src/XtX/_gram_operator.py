@@ -17,7 +17,7 @@ import scipy.sparse
 from ._numpy import floats, unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
-from ._design import Design, design_finite, _in_memory, _vector
+from ._design import Design, design_finite, from_array, _vector
 from ._diagonals import gram_diagonal
 from ._graph import eager
 from ._options import n_threads
@@ -87,7 +87,7 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
         raise NotImplementedError("gram_operator() needs a design in memory.")
     if not isinstance(blocks, (bool, np.bool_)):
         raise TypeError("`blocks` must be True or False.")
-    x = _in_memory(x)
+    x = from_array(x)
     if not (x.n and x.p and design_finite(x)):
         raise ValueError("`x` must be a finite design with rows and columns.")
     if weights is not None:

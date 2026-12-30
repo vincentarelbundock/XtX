@@ -74,7 +74,7 @@ np.asarray(D_new)
 
 If the formula calls functions of your own, pass them again: `get_model_matrix(new, context={"f": f})`.
 
-*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] makes a design from a numeric matrix, which has the same operations but saves nothing. #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] makes one from the codes of factors and numeric columns:
+*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] makes a design from a numeric matrix, which has the same operations but saves nothing. It returns a design as it is, so a function can call it on any input. #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] makes one from the codes of factors and numeric columns:
 
 ```python
 levels, codes = np.unique(d["educ"].to_numpy(dtype=str), return_inverse=True)

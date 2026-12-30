@@ -26,14 +26,6 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
     return a
 
 
-def _in_memory(x: Any) -> Any:
-    """A design in memory, or a numeric matrix as a design."""
-    from ._algebra import _Algebra
-
-    x = unwrap(x)
-    return x if isinstance(x, (Design, _Algebra)) else from_array(x)
-
-
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     """y as an n x K float64 Fortran matrix, and whether it was a vector."""
     a = floats(y, f"`{what}`")
@@ -834,17 +826,28 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
     return res.astype(np.float64)
 
 
-def from_array(X: Any, *, names: Any = None) -> Design:
+def _is_design(x: Any) -> bool:
+    """A design, a combination of designs or columns of one, in memory or in a database."""
+    from ._remote import _RemoteRows
+
+    return isinstance(x, _RemoteRows) or isinstance(x, MatrixProtocol) and not isinstance(x, TransposedMatrix)
+
+
+def from_array(X: Any, *, names: Any = None) -> Any:
     """A numeric matrix as a design, with the operations of designs.
 
     It stays dense: the savings in time and memory come from factors, which a formula
     (:data:`FormulaicMaterializer`) or :func:`from_blocks` describes.
 
+    A design is returned as it is, so that a function can call ``X = XtX.from_array(X)`` on its input, whether that
+    is an array, a data frame, a model matrix of formulaic or a design.
+
     Parameters
     ----------
     X
         A 2-d numeric array, or a data frame of numeric columns. A float64 array is not copied: leave it unchanged
-        while the design is in use.
+        while the design is in use. Or a design of any kind: a :class:`Design`, also scaled (``s * D``), a difference
+        ``D1 - D0``, columns ``D[:, j]``, or a :class:`RemoteDesign`.
     names
         The names of the columns. By default those of a data frame, or ``x0``, ``x1``, ...
 
@@ -861,6 +864,10 @@ def from_array(X: Any, *, names: Any = None) -> Design:
     if isinstance(X, str):
         raise TypeError("`X` must be a numeric matrix. For a formula, use formulaic's functions with "
                         "`materializer=XtX.FormulaicMaterializer`.")
+    if _is_design(D := unwrap(X)):
+        if names is not None:
+            raise TypeError("`names` is for a numeric matrix: a design has names.")
+        return D
     A = floats(np.asanyarray(X), "`X`")
     if A.ndim != 2:
         raise ValueError("`X` must be a matrix, with two dimensions.")
@@ -1023,8 +1030,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
         return x._statistic(stat, by, weights)
-    if not isinstance(x, Design) and not hasattr(x, "_group_sums"):
-        x = from_array(x)
+    x = from_array(x)
     wv = _as_weights(weights, x.n)
     if by is None:
         s = x.sum(weights=wv)

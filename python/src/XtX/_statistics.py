@@ -42,12 +42,10 @@ def _logical(a):
 
 
 def _local(x, stat, by, weights):
-    from ._design import Design, _as_weights, from_array
+    from ._design import _as_weights, from_array
     from ._remote_groups import RemoteGroups
 
-    if not isinstance(x, Design) and not hasattr(x, "_group_sums"):
-        a = np.asarray(x)
-        x = from_array(a[:, None] if a.ndim == 1 else x)
+    x = from_array(np.asarray(x)[:, None] if np.ndim(x) == 1 else x)
     w = _as_weights(weights, x.n)
     if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):
         raise ValueError(_FREQUENCY_ERROR)

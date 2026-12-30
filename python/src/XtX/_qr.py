@@ -779,8 +779,10 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     if y is not None and not remote:
         raise TypeError("`y` is for remote designs: give the response of a design in memory to the methods, as in "
                         "`qr(x).coef(y)`.")
-    if not (remote or isinstance(x, Design)):
+    if not remote:
         x = from_array(x)
+        if not isinstance(x, Design):  # (a combination of designs or a column subset: its dense matrix)
+            x = from_array(x.to_numpy(), names=x.columns)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
