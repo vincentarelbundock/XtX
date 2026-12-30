@@ -231,7 +231,7 @@ xtx_sql_prepare <- function(D, setup = NULL) {
 ## Nothing here reads the values of the prototype's variables: the layout
 ## does not depend on whether the in-memory kernels would accept them.
 ## NULL when there is no set-up (a prototype built by stats::model.matrix()
-## because this version of R is not recognised: xtx_prepare()), or when it
+## because this version of R is not understood: xtx_prepare()), or when it
 ## does not describe the terms as the design does (not expected).
 xtx_sql_layout <- function(D, setup, parts, vi, nk) {
     if (is.null(setup)) {

@@ -550,8 +550,13 @@ design_matrix <- function(
         xtx_prepare(object, data, contrasts.arg, xlev, missing(data))
     }
     if (is.null(prep)) {
-        ## This version of R's model.matrix.default() is not recognised:
-        ## use it directly.
+        ## This version of R's model.matrix.default() is not understood: use
+        ## it directly.
+        if (has_na) {
+            supplied$data <- xtx_frame_na(object, data, xlev, missing(data), na.action)
+            supplied$xlev <- NULL
+            object <- attr(supplied$data, "terms")
+        }
         return(xtx_dense_design(xtx_call_stats(object, supplied, list(...), parent.frame())))
     }
     design <- xtx_new_design(prep$t, prep$data, prep$contrasts, rho = prep$rho)

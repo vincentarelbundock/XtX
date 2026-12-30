@@ -27,6 +27,9 @@
   a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
 * A factor made by hand with codes outside its levels gives missing values in
   `as.matrix()` of a design, as in its products; memory beside the contrasts was read.
+* A rewording of `model.matrix.default()` in a new version of R no longer turns
+  designs into dense matrices without a word: XtX runs the function of R whatever
+  its text, and warns if it cannot.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
