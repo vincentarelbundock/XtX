@@ -1345,6 +1345,8 @@ typedef struct {
     const char *const *bad_ok;
     const int *use;           /* per part (parts 1, 2, ...): nonzero to sum it, 0 to leave it out of a
                                  scan with no group; NULL: all (a part with no columns never is) */
+    int sumw;                 /* include the sum of the projected weights (SW) after NAW */
+    const char *scale;        /* extra row scale, kept separate from w in weighted products */
 } xtx_sql_colsums_req;
 /* The scan of xtx_sql_colsums_scan(), in the order of the client of R: the
    totals (role TOTAL, then TOTALNULL, for each), the rows, missing weights,

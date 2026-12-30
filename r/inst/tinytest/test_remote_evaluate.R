@@ -74,6 +74,9 @@ local({
     }
     expect_error(design_matrix(design_matrix(~ I(y * w), a), con, table = "av"), order)
     expect_error(design_matrices(y * w ~ x, con, table = "av"), order)
+    expect_error(design_matrices(cbind(round(y + w), round(y)) ~ x, con, table = "av"), order)
+    expect_error(design_matrices(cbind(round(y), round(y + w)) ~ x, con, table = "av"), order)
+    expect_error(design_matrices(y ~ x + offset(round(x + w)) + offset(round(x)), con, table = "av"), order)
     expect_error(design_matrices(y ~ x + offset(x * w), con, table = "av"), order)
     expect_error(design_matrices(y ~ x, con, weights = w * x, table = "av"), order)
     expect_error(design_matrices(y ~ x, con, offset = w + x, table = "av"), order)

@@ -44,10 +44,12 @@ def test_nested_log_guards_do_not_repeat_the_inner_sql():
         con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (20.), (100.), (1000.)) t(x)")
         design = design_matrix("~ x", con, table="d")
         arg = "x"
+        z = design.column(arg)
         expected = np.array([20., 100., 1000.])
         for _ in range(7):
+            z = np.log(1 + z)
             arg = f"log(1 + {arg})"
             expected = np.log(1 + expected)
-        column = design.column(arg)
-        assert len(column._sql[0]) < 3000
-        np.testing.assert_allclose(np.sort(np.asarray(column)), expected)
+        for column in (design.column(arg), z):
+            assert len(column._sql[0]) < 3000
+            np.testing.assert_allclose(np.sort(np.asarray(column)), expected)

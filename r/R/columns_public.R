@@ -39,7 +39,7 @@ xtx_column_aggregates <- function(x, what) {
     known <- ask$what == "null" & rep_len(unclass(x)$notnull %||% FALSE, k)[ask$j]
     row <- xtx_query(
         fr,
-        xtx_sql_text(fr, "aggregates", fr$src$select, fr$filter, ask$what[!known], sql[ask$j[!known]])
+        xtx_sql_text(fr, "aggregates", fr$src$select, fr$filter, ask$what[!known], sql, ask$j[!known])
     )
     if (is.null(xtx_nrows(fr))) xtx_remote_set_n(fr, row$n)
     out <- matrix(0, k, length(what), dimnames = list(NULL, what))

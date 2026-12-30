@@ -2769,7 +2769,7 @@ typedef struct {
     int moments;
     const char *dialect;
     xtx_sql_moments_req q;
-    const char *group, *w;
+    xtx_sql_colsums_req cols;
     /* out: freed by the caller, whatever happened */
     xtx_sql *g;
     xtx_sqlscan *sc;
@@ -2781,7 +2781,7 @@ static void do_sql_request(void *v)
     sql_job *a = v;
     a->g = sqldesc_make(a->d);
     if (!a->g) return;
-    a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w);
+    a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan_ex(a->g, &a->cols);
     if (!a->sc) return;
     xtx_sqlscan_configure(a->sc, a->dialect);
     a->nst = xtx_sqlscan_plan(a->sc);
@@ -2841,7 +2841,7 @@ done:
 
 /* sql_request(description, op, request[, dialect, guard]): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
-   sum_y[, response_gram, scale, diagonal]); "colsums": (group, w).  w, wy and group may be None.
+   sum_y[, response_gram, scale, diagonal]); "colsums": (group, w[, sumw]).  w, wy and group may be None.
    See scan_plan() for the result. */
 static PyObject *py_sql_request(PyObject *self, PyObject *args)
 {
@@ -2891,12 +2891,14 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
             if (job.q.diagonal < 0) goto done;
 	} else {
 	    PyObject *g, *w;
-	    if (PySequence_Fast_GET_SIZE(r) != 2) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    Py_ssize_t nr = PySequence_Fast_GET_SIZE(r);
+	    if (nr < 2 || nr > 3) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
 	    g = PySequence_Fast_GET_ITEM(r, 0);
 	    w = PySequence_Fast_GET_ITEM(r, 1);
-	    job.group = g == Py_None ? NULL : str_of(g);
-	    job.w = w == Py_None ? NULL : str_of(w);
-	    if ((g != Py_None && !job.group) || (w != Py_None && !job.w)) goto done;
+	    job.cols.group = g == Py_None ? NULL : str_of(g);
+	    job.cols.w = w == Py_None ? NULL : str_of(w);
+	    job.cols.sumw = nr == 3 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 2)) : 0;
+	    if ((g != Py_None && !job.cols.group) || (w != Py_None && !job.cols.w) || job.cols.sumw < 0) goto done;
 	}
     }
     {

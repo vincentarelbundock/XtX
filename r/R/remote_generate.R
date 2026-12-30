@@ -101,12 +101,21 @@ xtx_sql_base <- function(D, extra = character(), asis = character()) {
 
 ## A function of SQL expressions (character vectors, one per column), as the
 ## core writes it (xtx_sql_fn() in core/sqltext.c).
-xtx_sql_fn <- function(fn, ...) {
+xtx_sql_fn <- function(fn, ..., .once = FALSE) {
     args <- list(...)
     n <- if (all(lengths(args))) max(lengths(args)) else 0L
     args <- vapply(args, function(a) rep_len(as.character(a), n), character(n))
     dim(args) <- c(n, ...length())
-    vapply(seq_len(n), function(i) .Call(C_xtx_c_sql_text, "fn", list(fn, args[i, ])), "")
+    op <- if (.once) "fn_once" else "fn"
+    vapply(seq_len(n), function(i) .Call(C_xtx_c_sql_text, op, list(fn, args[i, ])), "")
+}
+
+## Guarded logs can bind their argument once in DuckDB.
+xtx_sql_log <- function(con, fn, ...) xtx_sql_fn(fn, ..., .once = !xtx_is_db(con))
+
+## R compares text by value even when a DuckDB column ignores case.
+xtx_sql_string <- function(con, x) {
+    xtx_sql_fn(if (xtx_is_db(con)) "text" else "binary_text", x)
 }
 
 ## Columns of the source `s`, by their names, as numbers.
@@ -252,7 +261,11 @@ xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_role
 
 ## Run the statements and split their rows by grouping set (__xtx_gs).
 ## get(id) gives the cells and sums of an item and total(id) sums its cells.
-xtx_sql_run <- function(D, p) {
+xtx_sql_run <- function(D, p, retry = FALSE) {
+    if ((length(p$sql) > 1L || retry) && .Call(C_xtx_c_sql_volatile, enc2utf8(p$base), character(), character())) {
+        stop("This operation needs several scans and a SQL expression can change between them. ",
+             "Store its values in a column first.", call. = FALSE)
+    }
     out <- vector("list", nrow(p$items))
     results <- xtx_queries(D, p$sql, p$base)
     for (k in seq_along(p$sql)) {
@@ -276,7 +289,7 @@ xtx_sql_run <- function(D, p) {
 ## The plan of xtx_sql_colsums(): the group, weights, SQL of the group totals, the terms
 ## (numbers) with missing values and the SQL that is true where all of each is present,
 ## which parts to sum (a logical per part).
-xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
+xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, sumw = FALSE, scale = NULL) {
     ok <- vapply(bad, function(k) xtx_sql_part_ok(D, k), "")
     .Call(
         C_xtx_c_sql_colsums_ex,
@@ -287,7 +300,9 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
             as.character(unname(totals)),
             as.integer(bad),
             as.character(ok),
-            as.logical(use)
+            as.logical(use),
+            sumw,
+            scale
         )
     )
 }
@@ -298,7 +313,7 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
 xtx_sql_products <- function(D, req) {
     for (guard in c(FALSE, TRUE)) {
         p <- xtx_sql_request(D, req, guard)
-        sc <- xtx_sql_run(D, p)
+        sc <- xtx_sql_run(D, p, retry = guard)
         range <- xtx_sql_item_of(p, "RANGE")
         if (!length(range) || sc$total(range) == 0) {
             break

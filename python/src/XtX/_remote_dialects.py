@@ -250,9 +250,9 @@ class DialectConnection:
         if len(parts) > 2:
             raise ValueError("SQLite expects a table name or schema.table.")
         name = parts[-1]
-        where = f" WHERE d.name = {_text(parts[0])} COLLATE NOCASE" if len(parts) == 2 else ""
+        where = f" AND d.name = {_text(parts[0])} COLLATE NOCASE" if len(parts) == 2 else ""
         rows = self._run("SELECT d.name, p.name, p.type FROM pragma_database_list AS d "
-                         f"CROSS JOIN pragma_table_info({_text(name)}, d.name) AS p{where} "
+                         f"CROSS JOIN pragma_table_xinfo({_text(name)}, d.name) AS p WHERE p.hidden <> 1{where} "
                          "ORDER BY d.seq = 1 DESC, d.seq, p.cid").fetchall()
         if not rows:
             return "", []

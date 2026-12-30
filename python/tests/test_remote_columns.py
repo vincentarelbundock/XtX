@@ -246,3 +246,16 @@ def test_powers_of_the_infinities():
         got = (D.column("v") ** p).to_frame(keep="i").sort_values("i").iloc[:, -1]
         with np.errstate(invalid="ignore", divide="ignore"):
             np.testing.assert_array_equal(got, v ** p, err_msg=str(p))
+
+
+def test_prediction_and_selector_own_their_values(con):
+    df, D, E = _setup(con, "y ~ f * x")
+    ids = df.loc[E.index, "id"]
+    B = np.asfortranarray(np.arange(D.p * 2, dtype=float).reshape(D.p, 2))
+    expected = E @ B
+    predictions = D @ B
+    B[:] = 0
+    got = predictions.to_frame(keep="id", nm=["a", "b"]).set_index("id").loc[ids].to_numpy()
+    np.testing.assert_allclose(got, expected)
+    selected = XtX.column_stack([D]).to_frame(keep="id", nm=list(D.columns))
+    np.testing.assert_allclose(selected.set_index("id").loc[ids].to_numpy(), E @ np.eye(D.p))

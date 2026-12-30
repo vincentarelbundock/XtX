@@ -644,7 +644,7 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
     }
     src <- D$src
     sample <- if (D$schema_only) src$proto else xtx_remote_sample(D)
-    xlevels <- list()
+    xlevels <- learned <- list()
     for (v in D$vars) {
         if (v$kind != "factor") next
         lv <- if (src$types[[v$col]] == "factor" && !isTRUE(v$text)) levels(src$proto[[v$col]]) else v$levels
@@ -652,8 +652,8 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
             ## (as.character(x): a character variable, whose levels are the
             ## values that occur, sorted as text)
             ## (factor(x) or as.factor(x) in the formula: also the values only in
-            ## rows left out, as in model.frame())
-            every <- isTRUE(v$used) && !identical(D$filter, "TRUE")
+            ## rows left out, unless the fit drops unused levels)
+            every <- !drop_unused && isTRUE(v$used) && !identical(D$filter, "TRUE")
             rows <- if (every) list(src = D$src, filter = "TRUE") else D
             x <- if (xtx_is_number(D, v)) {
                 labels <- if (!moved && !every) v$found
@@ -663,6 +663,7 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
                 (if (!every) D$cache$cell_levels[[match(v$name, names(D$vars))]]) %||% xtx_remote_distinct(rows, v$col)[[1L]]
             }
             used <- levels(droplevels(as.factor(if (isTRUE(v$text)) as.character(x) else x)))
+            if (!every) learned[[v$name]] <- used
             if (!is.null(v$contrasts) && length(used) < length(lv)) {
                 warning(sprintf("contrasts dropped from factor %s due to missing levels", v$name), call. = FALSE)
                 if (identical(contrasts.arg[[v$name]], v$contrasts)) contrasts.arg[[v$name]] <- NULL
@@ -688,7 +689,7 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
     }
     D$plan <- plan
     D$prototype_rows <- sample
-    xtx_remote_finish(D, engine)
+    xtx_remote_finish(D, engine, learned)
 }
 
 xtx_no_rows <- function() {
@@ -853,7 +854,7 @@ xtx_evaluated_expr <- function(f) {
 xtx_evaluated_matrix <- function(names, ...) matrix(c(...), ncol = ...length(), dimnames = list(NULL, names))
 
 ## Levels, columns, term structures.
-xtx_remote_finish <- function(D, engine) {
+xtx_remote_finish <- function(D, engine, learned = list()) {
     sample <- D$prototype_rows
     D$prototype_rows <- NULL
     source <- D$src$select
@@ -872,8 +873,11 @@ xtx_remote_finish <- function(D, engine) {
         }
         lv <- xl[[v$name]]
         D$vars[[j]]$levels <- lv
-        ## Learned from these same complete rows, or declared by ENUM.
+        ## No second DISTINCT when the plan kept exactly the levels just
+        ## read from these complete rows. Scoring new data still validates.
         if (isTRUE(D$schema_only)) next
+        if (!is.null(lv) && identical(learned[[v$name]], lv) &&
+            identical(source, D$src$select) && identical(filter, D$filter)) next
         x <- if (xtx_is_number(D, v)) {
             xtx_number_labels(xtx_remote_numbers(D, v$col))
         } else {
@@ -1375,10 +1379,14 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     out
 }
 
-xtx_remote_colsums <- function(x, by, mean) {
+xtx_remote_colsums <- function(x, by, mean, weights = NULL) {
+    if (!is.null(weights)) {
+        x <- xtx_design_with(x, weights)
+        weights <- xtx_column_arith(weights)
+    }
     g <- if (!is.null(by)) xtx_remote_group(x, by)
     if (!is.null(g)) x <- g$D
-    xtx_sql_colsums(xtx_remote_unscaled(x), g, x$scale, mean)
+    xtx_sql_colsums(xtx_remote_unscaled(x), g, x$scale, mean, weights = weights)
 }
 
 ## The groups of a grouping for xtx_sql_colsums(): list(D = the design with

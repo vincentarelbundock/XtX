@@ -632,3 +632,12 @@ def test_fuse(con):
     assert len([q for q in D._log[n:] if "__xtx_a" in q]) >= 1
     for k, f in ops.items():
         np.testing.assert_allclose(np.asarray(z[k], dtype=float), np.asarray(f(), dtype=float), rtol=1e-9, atol=1e-9)
+
+
+def test_comments_do_not_hide_sql_or_change_parentheses():
+    with sqlite3.connect(":memory:") as con:
+        for comment in ("-- ) /(\n", "/* ) / ( ( */"):
+            sql = f"SELECT 1 {comment} + greatest(2) + 1 / 2"
+            assert con.execute(_core.sql_translate("sqlite", sql, [], "")).fetchone() == (3.5,)
+            assert not _core.sql_fusible(f"SELECT 1 AS x {comment} FROM t", True)
+            assert _core.sql_volatile(f'SELECT "nextval" {comment} (\'seq\')', [])

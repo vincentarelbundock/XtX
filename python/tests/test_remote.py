@@ -439,10 +439,9 @@ def test_statements_equal_r(golden, case):
         out = D._moments(arg, w, True)
     else:
         out = D._colsums(arg, w, case.startswith("colsums_mean"))
-    # (the mean within weights adds a query of its own for the sum of the weights)
     want_sql = _statements()[case]["scan"]
     scans = [q for q in D._log if q.startswith("WITH b AS")]
-    assert scans[:len(want_sql)] == want_sql
+    assert scans == want_sql
     want = _products()[case]
     if op == "moments":
         for key in ("xtx", "xty", "yty"):

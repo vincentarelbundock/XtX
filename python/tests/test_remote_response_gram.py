@@ -44,3 +44,20 @@ def test_transpose_and_full_moments(column):
             assert not any(re.search(r"__xtx_y\d+ \* __xtx_y", q) for q in scans)
         full = D._moments(names, "w", True)
         np.testing.assert_array_equal(full["yty"], y.T @ (d.w.to_numpy()[:, None] * y))
+
+
+def test_repeatable_responses_share_a_projection():
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute("CREATE TABLE d(x REAL)")
+        con.execute("INSERT INTO d VALUES (1), (2)")
+        D = design_matrix("~ 0 + x", con, table="d")
+        start = len(D._log)
+        np.testing.assert_array_equal(D.T @ (["x"] * 2000), np.full((1, 2000), 5.))
+        assert len(D._log) == start + 1
+        assert D._log[-1].count(" AS __xtx_y") == 1
+
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as con:
+        con.execute("CREATE SEQUENCE seq START 1")
+        D = design_matrix("~ 1", con.sql("SELECT 1 AS x"))
+        np.testing.assert_array_equal(D.T @ (["nextval('seq')"] * 2), [[1, 2]])

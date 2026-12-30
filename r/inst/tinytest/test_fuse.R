@@ -264,3 +264,29 @@ expect_true(all(is.na(q)))
 
 options(op)
 DBI::dbDisconnect(con2, shutdown = TRUE)
+
+## Two column summaries over a pending factor do not need its levels.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    DBI::dbExecute(con, "CREATE TABLE empty AS SELECT NULL::VARCHAR AS k, 1 AS x")
+    E <- design_matrix(~ k, con, table = "empty", na.action = na.omit)
+    x <- design_column(E, "x")
+    expect_equal(design_fuse(a = sum(x), b = sum(x * x)), list(a = 0, b = 0))
+    result <- design_fuse({
+        out <- list(sum(x), sum(x * x))
+        list(plan = design_explain(out, details = TRUE), sums = out)
+    })
+    expect_equal(result$sums, list(0, 0))
+    expect_true(!is.null(result$plan))
+    expect_true(!is.null(XtX:::xtx_pending_schema(E)))
+
+    ## A failure in the planner after removal from the queue reaches both callers.
+    failed <- list(src = E$src, vars = list(1L))
+    f <- function() tryCatch({
+        XtX:::xtx_queries(failed, "SELECT SUM(s.x) AS a FROM (SELECT * FROM empty) AS s WHERE TRUE")
+        FALSE
+    }, error = function(e) TRUE)
+    expect_identical(XtX:::xtx_fuse(list(f, f)), list(TRUE, TRUE))
+    expect_equal(design_fuse(a = sum(x), b = sum(x * x)), list(a = 0, b = 0))
+})

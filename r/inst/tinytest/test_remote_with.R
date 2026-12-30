@@ -181,3 +181,41 @@ local({
     })
     expect_equal(out, crossprod(r * as.matrix(D)), check.attributes = FALSE)
 })
+
+## A fit drops levels lost to response omission. A standalone design keeps them.
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(i = 1:3, y = c(1, 2, NA), g = letters[1:3], e = factor(letters[1:3]),
+                    z = c(FALSE, TRUE, NA), x = c(1e-20, 1, 1e308))
+    DBI::dbWriteTable(con, "d", d)
+    for (f in list(y ~ factor(g), y ~ factor(i), y ~ factor(e))) {
+        expect_identical(colnames(design_matrices(f, con, table = "d")$x), colnames(design_matrices(f, d)$x))
+        expect_identical(colnames(design_matrix(f, con, table = "d", na.action = na.omit)),
+                         colnames(design_matrix(f, d, na.action = na.omit)))
+    }
+
+    D <- design_matrix(~ i, con, table = "d")
+    read <- function(col) {
+        a <- as.data.frame(col, keep = "i")
+        a[order(a$i), 2L]
+    }
+    expect_equal(as.logical(read(with(D, z | NaN))), d$z | NaN)
+    expect_equal(as.logical(read(with(D, NaN & z))), NaN & d$z)
+    expect_equal(read(with(D, log1p(x))), log1p(d$x))
+    v <- with(D, x)
+    want <- d$x
+    for (i in 1:6) {
+        v <- log1p(v)
+        want <- log1p(want)
+    }
+    expect_true(nchar(unclass(v)$sql) < 3000L)
+    expect_equal(read(v), want)
+    for (fn in c("pmin", "pmax")) {
+        col <- do.call(XtX:::xtx_with_functions()[[fn]], rep(list(with(D, y)), 12))
+        expect_true(nchar(unclass(col)$sql) < 3000L)
+        expect_equal(read(col), d$y)
+    }
+    expect_equal(read(with(D, pmin(y, 0, x))), with(d, pmin(y, 0, x)))
+    expect_equal(read(with(D, pmax(0, z, y))), with(d, pmax(0, z, y)))
+})

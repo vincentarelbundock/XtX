@@ -68,7 +68,19 @@ int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
 	int s = i;
 	if (blank(c)) { i++; continue; }
 	t->m = -1;
-	if (c == '\'' || c == '"') {
+	if (c == '-' && z[i + 1] == '-') {
+	    /* Keep the newline with the comment so it cannot hide the next clause. */
+	    i += 2;
+	    while (i < len && z[i] != '\n' && z[i] != '\r') i++;
+	    if (i < len) i++;
+	    t->k = 'c';
+	} else if (c == '/' && z[i + 1] == '*') {
+	    i += 2;
+	    while (i < len && !(z[i] == '*' && z[i + 1] == '/')) i++;
+	    if (i == len) return -1;
+	    i += 2;
+	    t->k = 'c';
+	} else if (c == '\'' || c == '"') {
 	    for (i++; i < len; i++)
 		if (z[i] == (char) c) {
 		    if (z[i + 1] != (char) c) break;
@@ -446,8 +458,11 @@ static int put_function(trans *x, int i, int lo, int hi)
 	put(x, ")");
 	return 1;
     }
-    if (is(x, i, "greatest") && d == SQLITE) { wrap(x, "max(", lo, hi, ")"); return 1; }
-    if (is(x, i, "least") && d == SQLITE) { wrap(x, "min(", lo, hi, ")"); return 1; }
+    if (d == SQLITE && (is(x, i, "greatest") || is(x, i, "least"))) {
+	/* With one argument max/min would aggregate all the rows. */
+	wrap(x, c == hi ? "(" : is(x, i, "greatest") ? "max(" : "min(", lo, hi, ")");
+	return 1;
+    }
     if (is(x, i, "nullif") && c < hi && in(x, BIT(TRINO) | BIT(BIGQUERY)) && is_nan_cast(x, c + 1, hi)) {
 	wrap(x, d == TRINO ? "(CASE WHEN is_nan(" : "(CASE WHEN IS_NAN(", lo, c, ") THEN NULL ELSE ");
 	wrap(x, "", lo, c, " END)");			/* (NaN is not equal to NaN there) */
@@ -556,9 +571,21 @@ static void put_select(trans *x, int lo, int hi)
     int distinct = is(x, items, "distinct"), sets = group + 4 < hi && is(x, group + 2, "grouping") &&
 	x->t[group + 4].k == '(' && x->t[group + 4].m > group + 5;
     int sets_lo = sets ? group + 5 : 0, sets_hi = sets ? x->t[group + 4].m : 0;
+    int count = 0, nested = 0;
+    /* SQLite limits each compound SELECT to 500 terms by default. Keep
+       the same masks and outer ORDER/LIMIT across nested compounds. */
+    if (sets && x->d == SQLITE) {
+	for (s = sets_lo; s < sets_hi && count <= 500; s = after(x, s) + 1) count++;
+	nested = count > 500;
+	count = 0;
+    }
     if (distinct) items++;
     for (s = sets_lo;; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
 	int split = sets && in(x, NO_SETS), slo = split ? s + 1 : -1, shi = split ? x->t[s].m : -1;
+	if (nested && count++ % 500 == 0) {
+	    put(x, first ? "SELECT * FROM (" : ") UNION ALL SELECT * FROM (");
+	    first = 1;
+	}
 	put(x, first ? "SELECT " : " UNION ALL SELECT ");
 	first = 0;
 	if (distinct) put(x, "DISTINCT ");
@@ -576,6 +603,7 @@ static void put_select(trans *x, int lo, int hi)
 	} else if (group < hi) { put(x, " "); emit(x, group, end); }
 	if (!split || after(x, s) >= sets_hi) break;
     }
+    if (nested) put(x, ")");
     if (order < hi) { put(x, " "); emit(x, order, min2(limit, hi)); }
     if (limit < hi) { put(x, " "); emit(x, limit, hi); }
 }
@@ -639,7 +667,7 @@ static int primary(const trans *x, int i)
 /* The operand of a division at i: the token after its sign, its expression and its casts; hi + 1 if there is none. */
 static int divisor(const trans *x, int i, int hi)
 {
-    while (i < hi && (x->t[i].k == '-' || x->t[i].k == '+')) i++;
+    while (i < hi && (x->t[i].k == '-' || x->t[i].k == '+' || x->t[i].k == 'c')) i++;
     if (i >= hi) return hi + 1;
     i = is(x, i, "case") ? find(x, i + 1, hi, "end") + 1 : primary(x, i);
     while (i + 1 < hi && (is(x, i, "over") || is(x, i, "filter"))) i = after(x, i + 1);
@@ -714,7 +742,8 @@ static void emit(trans *x, int lo, int hi)
 		i = x->t[i + 1].m + 1;
 		continue;
 	    }
-	    if (is(x, i, "materialized") && is(x, i - 1, "as")) { i++; continue; }
+	    if (is(x, i, "materialized") && is(x, i - 1, "as") &&
+		!(x->d == SQLITE && is(x, i - 2, "__xtx_values"))) { i++; continue; }
 	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i);
 	    else add(x, x->sql + t->s, (size_t) (t->e - t->s));
 	    i++;

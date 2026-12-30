@@ -586,6 +586,15 @@ class RemoteDesign(_RemoteRows):
         values (_exact_key()): the statements group by the key, and return and join its text."""
         sql = self._expr(x, "by")
         ty = self._types.get(x, "") if isinstance(x, str) else ""
+        if self._duckdb and not ty and (isinstance(x, str) or x._key is not None):
+            # Bind raw SQL as a lazy relation. Its type is known before fetching any rows.
+            from ._remote_source import RelationConnection
+
+            query = _core.sql_text("rows", self._source, "TRUE", [sql], None, 0)
+            bind = self._con.execute if isinstance(self._con, RelationConnection) else self._con.sql
+            ty = str(bind(query).types[0])
+            if ty == "VARCHAR":
+                return _sql_fn("binary_text", sql), None
         if _binary_key(self._duckdb, ty):
             return f'{sql} COLLATE "binary"', None
         return sql, _exact_key(ty)
@@ -601,6 +610,9 @@ class RemoteDesign(_RemoteRows):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         base, sqls, masks, items, roles, sets = _core.sql_request(
             self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), guard)
+        if (len(sqls) > 1 or guard) and _core.sql_volatile(base, []):
+            raise ValueError("This operation needs several scans and a SQL expression can change between them. "
+                             "Store its values in a column first.")
         results = []
         for df in _fuse.queries(self, sqls, base):
             # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)
@@ -728,14 +740,16 @@ class RemoteDesign(_RemoteRows):
         grouped = g is not None
         w = None if w is None else self._expr(w, "w")
         if diagonal:
-            base, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True))
+            _, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True))
         else:
-            base, roles, sets, get = self._scan("colsums", (g, w))
-        titems, wna, nrows, ntot = [], None, None, None
+            _, roles, sets, get = self._scan("colsums", (g, w, mean))
+        titems, wna, nrows, sw = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
                 nrows = get(i)
                 self._remember_n(nrows[1].sum())
+            elif role == 2:
+                sw = get(i)
             elif role == 3:
                 wna = get(i)
             elif role == 10:
@@ -750,10 +764,10 @@ class RemoteDesign(_RemoteRows):
             self._paths = (nd, ni)
             out = _core.remote_na_gsum(out, [], None, wna is not None and wna[1].sum() > 0)[0]
             if mean:
-                den = (self._weight_total(base, w) if w is not None else float(self.n))
-                out = out / den
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    out = out / (sw[1].sum() if sw is not None else self.n)
             return out
-        g, nm = nrows[0].keys["__xtx_g"], nrows[1]
+        g = nrows[0].keys["__xtx_g"]
         if g.isna().any():
             raise ValueError(_na_msg(name))
         ug = pd.Index(sorted(g.unique()))
@@ -768,21 +782,11 @@ class RemoteDesign(_RemoteRows):
         if wna is not None:  # (a missing weight makes the sums of its group missing)
             out[_group_sums(ug, wna[0].keys["__xtx_g"], wna[1]) > 0] = np.nan
         if mean:
-            if w is None:
-                den = _group_sums(ug, g, nm)
-            else:
-                den = self._weight_total(base, w, ug)
-            out = out / den[:, None]
+            cells, m = sw if sw is not None else nrows
+            den = _group_sums(ug, cells.keys["__xtx_g"], m)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                out = out / den[:, None]
         return ug, out
-
-    def _weight_total(self, base: str, w: str, ug: pd.Index | None = None):
-        """The sum of the weights, in all rows or within each group of `ug`."""
-        if ug is None:
-            return float(self._query(_sql_fn("total", base))["t"].iloc[0])
-        df = self._keys_exact(self._query(_sql_fn("totals", base)))
-        out = np.zeros(len(ug))
-        out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
-        return out
 
     @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:

@@ -411,19 +411,26 @@ static int cmp_strpos(const void *a, const void *b)
     return c ? c : (x->i > y->i) - (x->i < y->i);
 }
 
-/* A first-use expression number for each item. */
-static int scan_exprs(const xtx_sqlscan *sc, int *indices)
+/* The first occurrence of each expression, in the original order. */
+static int first_use(int count, const char *const *exprs, int *indices)
 {
-    strpos *order = malloc((size_t) sc->ni * sizeof *order);
-    int i, first = 0, n = 0;
-    if (!order) return -1;
-    for (i = 0; i < sc->ni; i++) { order[i].s = sc->e[i]; order[i].i = i; }
-    qsort(order, (size_t) sc->ni, sizeof *order, cmp_strpos);
-    for (i = 0; i < sc->ni; i++) {
+    strpos *order = malloc((size_t) count * sizeof *order);
+    int i, first = 0;
+    if (!order) return 0;
+    for (i = 0; i < count; i++) { order[i].s = exprs[i]; order[i].i = i; }
+    qsort(order, (size_t) count, sizeof *order, cmp_strpos);
+    for (i = 0; i < count; i++) {
         if (!i || strcmp(order[i].s, order[i - 1].s) != 0) first = order[i].i;
         indices[order[i].i] = first;
     }
     free(order);
+    return 1;
+}
+
+static int scan_exprs(const xtx_sqlscan *sc, int *indices)
+{
+    int i, n = 0;
+    if (!first_use(sc->ni, (const char *const *) sc->e, indices)) return -1;
     for (i = 0; i < sc->ni; i++)
         indices[i] = indices[i] == i ? ++n : indices[indices[i]];
     return n;
@@ -437,7 +444,7 @@ static int scan_exprs(const xtx_sqlscan *sc, int *indices)
 static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge)
 {
     double slots = (double) nsets * nge;
-    return sc->prune_sets && !sc->nby && nsets > 1 && nsets <= 32 &&
+    return sc->prune_sets && !sc->nby && nsets > 1 && nsets <= 55 &&
         slots >= 512 && 4.0 * ni <= slots;
 }
 
@@ -833,6 +840,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
     xtx_sqlscan *sc = NULL;
     const char **names = NULL, **exprs = NULL;
     char **ye = NULL;
+    int *first = NULL;
     int nx = 0, K = q->nys, hasw = q->w != NULL, hasy = q->wy != NULL;
     int k, l, s, t, *live = NULL, nlive = 0, i, j, top = 0;
     int scaled = q->left && q->right;
@@ -848,8 +856,18 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
     ye = (char **) calloc((size_t) (K > 0 ? K : 1), sizeof(char *));
     if (!live || !names || !exprs || !ye) goto fail;
     for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0 && !(bad && bad[t])) live[nlive++] = t;
+    /* Keep every response role, but project repeated source columns only
+       once. Arbitrary calls may yield a different value each time. */
+    if (K > 1) {
+	first = (int *) xtx_alloc((size_t) K, sizeof(int));
+	if (!first_use(K, q->ys, first)) goto fail;
+    }
     for (k = 0; k < K; k++) {
 	char nm[32];
+	if (first && first[k] != k && xtx_sql_repeatable(q->ys[k]) > 0) {
+	    if (!(ye[k] = dupstr(ye[first[k]]))) goto fail;
+	    continue;
+	}
 	snprintf(nm, sizeof nm, "__xtx_y%d", k + 1);
 	if (!(ye[k] = dupstr(nm))) goto fail;
 	names[nx] = ye[k]; exprs[nx++] = q->ys[k];
@@ -1803,7 +1821,8 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
     int hasw = q->w != NULL, grouped = q->group != NULL;
     int nx = 0, nb = grouped ? q->nbad : 0, i, t;
     void *mark = xtx_mark();
-    int ncap = 2 + q->ntotals + nb;
+    const char *scale = "__xtx_scale";
+    int ncap = 3 + q->ntotals + nb;
     names = (const char **) calloc((size_t) ncap, sizeof(char *));
     exprs = (const char **) calloc((size_t) ncap, sizeof(char *));
     asis = (int *) calloc((size_t) ncap, sizeof(int));
@@ -1813,6 +1832,7 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
     if (!names || !exprs || !asis || !tn || !bn || !be) goto fail;
     if (grouped) { names[nx] = "__xtx_g"; exprs[nx] = q->group; asis[nx++] = 1; }
     if (hasw) { names[nx] = "__xtx_w"; exprs[nx] = q->w; asis[nx++] = 0; }
+    if (q->scale) { names[nx] = scale; exprs[nx++] = q->scale; }
     for (i = 0; i < q->ntotals; i++) {
 	char nm[48];
 	snprintf(nm, sizeof nm, "__xtx_total%d", i + 1);
@@ -1842,12 +1862,20 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
 	ADD(0, NULL, buf, XTX_SQL_ROLE_TOTALNULL, i + 1, 0);
     }
     ADD(0, NULL, "1", XTX_SQL_ROLE_N, 0, 0);
-    if (hasw) ADD(0, NULL, missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+    if (hasw && q->scale) {
+        ADD(0, NULL, "CASE WHEN __xtx_w IS NULL OR isnan(__xtx_w) OR __xtx_scale IS NULL OR isnan(__xtx_scale) "
+            "THEN 1 ELSE 0 END", XTX_SQL_ROLE_NAW, 0, 0);
+    } else if (hasw || q->scale) ADD(0, NULL, missing(hasw ? "__xtx_w" : scale), XTX_SQL_ROLE_NAW, 0, 0);
+    if (hasw && q->sumw) ADD(0, NULL, "__xtx_w", XTX_SQL_ROLE_SW, 0, 0);
     for (i = 0; i < nb; i++) ADD(0, NULL, bn[i], XTX_SQL_ROLE_BAD, q->bad[i], 0);
     for (t = 0; t < g->npart; t++) {
         const sqlpart *p = &g->part[t];
-        if (p->ncols > 0 && (!q->use || q->use[t]))
-            ADD(p->nS, p->S, product(p->nM, (const char *const *) p->M, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_TERM, t + 1, 0);
+        if (p->ncols > 0 && (!q->use || q->use[t])) {
+            const char *const *m = (const char *const *) p->M;
+            const char *w = hasw ? "__xtx_w" : NULL;
+            char *value = q->scale ? pair_product(p->nM, m, 1, &scale, w, 1) : product(p->nM, m, w);
+            ADD(p->nS, p->S, value, XTX_SQL_ROLE_TERM, t + 1, 0);
+        }
     }
     xtx_release(mark);
     free(names); free(exprs); free(asis);

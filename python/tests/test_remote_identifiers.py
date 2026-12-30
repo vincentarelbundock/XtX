@@ -107,7 +107,7 @@ def test_a_formula_without_a_dot_reads_the_columns_once():
         con.set_trace_callback(statements.append)
         D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
         assert D.columns == ["Intercept", "x"]
-        assert sum("pragma_table_info(" in sql for sql in statements) == 1
+        assert sum("pragma_table_xinfo(" in sql for sql in statements) == 1
 
 
 def test_a_dot_takes_one_connection_of_an_engine(tmp_path):
@@ -134,3 +134,39 @@ def test_postgres_metadata_and_execution_agree(monkeypatch):
     assert types == {"x": "DOUBLE"}
     assert con.translate(select) == 'SELECT * FROM "MySchema"."MyTable"'
     assert '''CAST('"MySchema"."MyTable"' AS regclass)''' in queries[0]
+
+
+@pytest.mark.parametrize("ty", ["BIGINT", "UBIGINT", "HUGEINT", "UHUGEINT", "DECIMAL(38, 3)"])
+def test_exact_expression_and_retained_keys(ty):
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as con:
+        con.execute(f"""CREATE TABLE d AS SELECT (9007199254740992 + i % 2)::{ty} AS k,
+                        i % 2 + 1 AS x, i + 1 AS w, (i // 2)::VARCHAR AS f FROM range(4) t(i)""")
+        for D in (design_matrix("~ 0 + x + f", con, table="d"), design_matrix("~ 0 + x + f", con.table("d"))):
+            ids = D.column("x").to_frame(keep="k").k
+            assert set(ids) == {2**53, 2**53 + 1}
+            for key in ("k", "s.k", "(k)", D.column("k")):
+                for stat, weights in (("sum", None), ("mean", "w")):
+                    before = len(D._log)
+                    out = XtX.design_statistic(D, stat, by=key, weights=weights)
+                    assert list(out.index) == [2**53, 2**53 + 1]
+                    expected = [[2, 1, 1], [4, 1, 1]] if weights is None else [[1, .25, .75], [2, 1/3, 2/3]]
+                    np.testing.assert_allclose(out.values, expected)
+                    assert len(D._log) - before <= 2
+
+
+def test_sqlite_generated_columns_and_row_extrema():
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute("CREATE TABLE d(x REAL, u REAL AS (x+1) VIRTUAL, v REAL AS (x*x) STORED)")
+        con.executemany("INSERT INTO d(x) VALUES (?)", [(4,), (2,), (1,), (9,)])
+        D = model_matrix("~ .", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
+        assert list(D.columns) == ["Intercept", "x", "u", "v"]
+        np.testing.assert_array_equal(D.sum(), [4, 16, 20, 102])
+        X = design_matrix("~ 1", con, table="d")
+        x = X.column("x")[:, None]
+        for op in (x.max, x.min):
+            np.testing.assert_array_equal(np.sort(op(axis=1).to_numpy()), [1, 2, 4, 9])
+        for fn in ("greatest", "least"):
+            np.testing.assert_array_equal(X.T @ f"{fn}(x)", [16])
+        assert X.n == 4
+        assert np.isnan(X.mean(weights="(NULL)")).all()

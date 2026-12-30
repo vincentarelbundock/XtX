@@ -345,7 +345,8 @@ xtx_remote_frame <- function(
             next
         }
         col <- paste0(pre, length(exprs) + 1L)
-        items[[label(nm)]] <- a
+        ## Multiple responses and offsets can share a diagnostic label.
+        items <- c(items, stats::setNames(list(a), label(nm)))
         exprs[[col]] <- a$expr
         ## (`a` alone: cbind() of one factor column, a one-column matrix)
         if (nm %in% c("y", "offset", "weights") || nm %in% names(offt) || (nm == "a" && is.null(all[["b"]]))) {

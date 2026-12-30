@@ -158,7 +158,9 @@ class RemoteScaled(_RemoteRows):
         if _reduction_axis(axis, weights) == 1:
             return self._label(self._s * self._base.sum(axis=1), ".rowsum")
         w = self._weights(weights)
-        return self._base._colsums(None, self._s if w is None else self._s * w, False)
+        if w is None:
+            return self._base._colsums(None, self._s, False)
+        return self._base._moments([self._s], w, False, response_gram=False)["xty"][:, 0]
 
     @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> Any:
@@ -166,11 +168,11 @@ class RemoteScaled(_RemoteRows):
         means (axis=1): a lazy column."""
         if _reduction_axis(axis, weights) == 1:
             return self._label(self._s * self._base.mean(axis=1), ".rowmean")
-        out = self.sum(weights=weights)
         if weights is None:
-            return out / self.n
+            return self.sum() / self.n
+        m = self._base._moments([self._s], self._weights(weights), False, response_gram=False)
         with np.errstate(invalid="ignore", divide="ignore"):
-            return out / float(self._weights(weights).sum())
+            return m["xty"][:, 0] / m["sumw"]
 
     @staticmethod
     def _label(col: RemoteColumn, label: str) -> RemoteColumn:

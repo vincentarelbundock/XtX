@@ -33,7 +33,7 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
     ## (the operand of a guarded function is computed once, in DuckDB)
-    log_sql <- function(f, ...) xtx_sql_text(NULL, if (xtx_is_db(con)) "fn" else "fn_once", f, c(...))
+    log_sql <- function(f, ...) xtx_sql_log(con, f, ...)
     ## a constant base of log(): a number, its negation, Inf or NaN (where no
     ## column has that name, as model.frame() finds them), NA
     const <- function(e) {
@@ -525,9 +525,9 @@ xtx_sql_moments <- function(
 ## given (a list: its `sql`, and the `name` of the key for the row names and
 ## the errors), with the weights `w` (an SQL expression over the source
 ## `s`): one scan (xtx_sql_colsums_plan()).
-xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = FALSE) {
+xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = FALSE, weights = NULL) {
     st <- D$sql_terms
-    hasw <- !is.null(w) || (diagonal && !is.null(D$scale))
+    hasw <- !is.null(weights) || !is.null(w) || (diagonal && !is.null(D$scale))
     grouped <- !is.null(group)
     pbad <- xtx_sql_na_parts(D)
     bad <- if (grouped) which(pbad) else integer()
@@ -536,13 +536,16 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
     r <- if (diagonal) {
         xtx_sql_products(D, list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
     } else {
-        p <- xtx_sql_colsums_plan(D, group$sql, w, group_totals, bad, grouped | !pbad)
+        ## A row scale multiplies X. Only the weights enter the divisor.
+        p <- xtx_sql_colsums_plan(D, group$sql, weights %||% w, group_totals, bad, grouped | !pbad,
+                                  sumw = mean && !is.null(weights), scale = if (!is.null(weights)) w)
         c(p, xtx_sql_run(D, p))
     }
     item <- function(role, a = 0L) xtx_sql_item_of(r, role, a)
     total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
     null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
     idn <- item("N")
+    denominator <- if (mean && !is.null(weights)) item("SW") else idn
     idw <- if (hasw) item("NAW")
     idb <- vapply(bad, function(k) item("BAD", k), 1L)
     use <- which(vapply(st, function(t) length(t$cols) > 0L, NA) & (grouped | !pbad))
@@ -564,7 +567,7 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
         naw <- hasw && r$total(idw) > 0
         out <- xtx_assemble_na_gsum(matrix(out, 1L), xtx_sql_na_cols(D), NULL, naw)[1L, ]
         names(out) <- D$colnames
-        return(if (mean) out / xtx_remote_rows(D) else out)
+        return(if (mean) out / r$total(denominator) else out)
     }
     ## the values of the key, in the order of the groups in memory
     ug <- unique(r$get(idn)$res$`__xtx_g`)
@@ -572,7 +575,7 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
     text <- isTRUE(group$text)
     if (!text && xtx_key_rounded(D, group$sql, list(ug))) {
         group[c("sql", "text")] <- list(xtx_sql_fn("text", group$sql), TRUE)
-        return(xtx_sql_colsums(D, group, w, mean, group_totals, diagonal))
+        return(xtx_sql_colsums(D, group, w, mean, group_totals, diagonal, weights))
     }
     ug <- ug[xtx_key_order(list(ug), text)]
     G <- length(ug)
@@ -620,7 +623,7 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
     }
     dimnames(out) <- nadim
     if (mean) {
-        out <- out / by_group(idn)
+        out <- out / by_group(denominator)
     }
     if (!ntot) {
         return(out)
@@ -662,7 +665,7 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
             return(list(sql = xtx_sql_list(e), nan = FALSE))
         }
         if (is.name(e) && isTRUE(types[as.character(e)] %in% c("character", "factor"))) {
-            return(list(sql = xtx_sql_fn("text", col(as.character(e))), nan = FALSE))
+            return(list(sql = xtx_sql_string(con, col(as.character(e))), nan = FALSE))
         }
         tr <- xtx_sql_num(e, types, con, env)
         if (is.null(tr$sql)) {

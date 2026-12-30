@@ -33,7 +33,7 @@ xtx_preview_flush <- function(trace) {
             cells <- cells[!same]
             sql <- enc2utf8(vapply(group, `[[`, "", "sql"))
             if (length(group) > 1L) {
-                lev <- lapply(group, function(c) vapply(c$D$vars, function(v) length(v$levels), 0L))
+                lev <- lapply(group, xtx_fuse_levels)
                 plan <- .Call(C_xtx_c_sql_fuse, sql, lev, if (xtx_is_db(con)) con$dialect)
                 sql <- c(plan[[1L]][!is.na(plan[[1L]])], sql[vapply(plan[[2L]], is.null, NA)])
                 if (length(sql) < length(group)) trace$fused <- TRUE

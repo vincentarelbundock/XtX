@@ -230,3 +230,72 @@ def test_null_and_nan_sums():
         assert folds and not sets
         res = duckdb.sql(sql[k]).df()
         pd.testing.assert_frame_equal(_fuse._part(res, folds, columns, sets), duckdb.sql(one).df(), check_dtype=False)
+
+
+@pytest.mark.parametrize("k,total", [("NULL", 0), ("'a'", 1)])
+def test_column_sums_do_not_need_factor_levels(k, total):
+    with duckdb.connect() as con:
+        con.execute(f"CREATE TABLE d AS SELECT {k}::VARCHAR AS k, 1 AS x")
+        D = model_matrix("~ k", con, materializer=M, materializer_params={"table": "d"})
+        x = D.column("x")
+        start = len(D._log)
+        expected = {"a": total, "b": total}
+        assert XtX.design_fuse(a=x.sum, b=lambda: (x * x).sum()) == expected
+        with XtX.design_fuse() as z:
+            z.output(a=x.sum(), b=(x * x).sum())
+        assert z["a"] == z["b"] == total
+        assert D._pending_levels and len(D._log) == start + 2
+
+
+@pytest.mark.parametrize("target,method", [(_core, "sql_fuse"), (_fuse, "_part")])
+def test_fusion_failure_resumes_all_callers(ops, monkeypatch, target, method):
+    _, y, _ = ops
+
+    def fail(*args):
+        raise ValueError("injected failure")
+
+    def run():
+        return XtX.design_fuse(a=y.sum, b=lambda: (y * y).sum())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, method, fail)
+        with pytest.raises(ValueError, match="injected failure"):
+            run()
+    assert _fuse._state.todo is None and not _fuse._state.pending
+    assert run()["a"] == pytest.approx(y.sum())
+
+
+def test_quoted_nextval_is_not_shared():
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d AS SELECT i AS x FROM range(1,4) t(i)")
+        con.execute("CREATE SEQUENCE seq START 1")
+        D = model_matrix("~ x", con.table("d"), materializer=M)
+
+        def draw():
+            return D.T @ "\"nextval\"('seq')"
+
+        out = XtX.design_fuse(a=draw, b=draw)
+        assert [out["a"][0], out["b"][0]] == [6, 15]
+
+
+def test_bare_sum_of_one_on_empty_input():
+    with duckdb.connect() as con:
+        D = model_matrix("~ x", con.sql("SELECT 1 AS x"), materializer=M)
+        sql = "SELECT SUM(1) AS n FROM (SELECT 1 AS x) AS s WHERE FALSE"
+        start = len(D._log)
+        out = XtX.design_fuse(a=lambda: D._query(sql), b=lambda: D._query(sql))
+        assert len(D._log) == start + 1
+        assert all(pd.isna(df.iloc[0, 0]) for df in out.values())
+
+
+def test_volatile_column_summary_draws_once_per_row():
+    with duckdb.connect() as con:
+        con.execute("CREATE SEQUENCE seq START 1")
+        D = model_matrix("~ x", con.sql("SELECT i AS x FROM range(3) t(i)"), materializer=M)
+        z = D.column("nextval('seq')")
+        start = len(D._log)
+        assert z.sum() == 6
+        assert len(D._log) == start + 1
+        assert con.execute("SELECT currval('seq')").fetchall()[0][0] == 3
+        assert XtX.column_stack([z, z]).sum() == sum(range(4, 10))
+        assert con.execute("SELECT currval('seq')").fetchall()[0][0] == 9

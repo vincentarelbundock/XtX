@@ -67,10 +67,9 @@ xtx_with_functions <- function() {
         d <- function(v) xtx_sql_fn("double", xtx_column_arith(v))
         xtx_column(f, xtx_sql_once(function(...) xtx_sql_fn(name, ...), d(x), d(m), d(s)))
     }
-    pext <- function(fun, two, fast) {
+    pext <- function(fun, fn) {
         force(fun)
-        force(two)
-        force(fast)
+        force(fn)
         function(..., na.rm = FALSE) {
             args <- list(...)
             if (!any(vapply(args, xtx_is_column, NA))) {
@@ -79,16 +78,17 @@ xtx_with_functions <- function() {
             if (!isFALSE(na.rm)) {
                 stop("pmin() and pmax() of remote columns: only `na.rm = FALSE`.", call. = FALSE)
             }
-            if (!length(args)) {
-                stop("No arguments.", call. = FALSE)
+            if (length(args) == 1L) return(args[[1L]])
+            if (length(args) == 2L && fn == "greatest" && all(xtx_operand_notnull(args[[1L]])) &&
+                all(xtx_operand_notnull(args[[2L]]))) return(xtx_fast_pmax(args[[1L]], args[[2L]]))
+            ## A binary reduction repeats every earlier guard three times at each step.
+            args <- unname(args)
+            frame <- do.call(xtx_column_frame, args)
+            sql <- lapply(args, xtx_column_arith)
+            if (any(!lengths(sql) %in% c(1L, max(lengths(sql))))) {
+                stop("Remote columns with different numbers of columns.", call. = FALSE)
             }
-            Reduce(
-                function(a, b) {
-                    nn <- all(xtx_operand_notnull(a)) && all(xtx_operand_notnull(b))
-                    if (nn && !is.null(fast)) fast(a, b) else two(a, b)
-                },
-                args
-            )
+            xtx_column(frame, do.call(xtx_sql_fn, c(list(fn), sql)))
         }
     }
     ## Functions with no SQL translation. Without a method, some would take
@@ -116,8 +116,8 @@ xtx_with_functions <- function() {
         ## (greatest() is pmax wherever no input is NULL: it orders NaN
         ## above every number, as pmax gives NaN; least() skips NaN, so pmin
         ## keeps its guards)
-        pmax = pext(base::pmax, xtx_c_pmax, xtx_fast_pmax),
-        pmin = pext(base::pmin, xtx_c_pmin, NULL),
+        pmax = pext(base::pmax, "greatest"),
+        pmin = pext(base::pmin, "least"),
         pnorm = function(q, mean = 0, sd = 1, lower.tail = TRUE, log.p = FALSE) {
             if (!any_col(q, mean, sd)) {
                 return(stats::pnorm(q, mean, sd, lower.tail, log.p))
@@ -171,7 +171,9 @@ xtx_with_functions <- function() {
             vals <- table[!is.na(table) | is.nan(table)]
             missing <- length(vals) < length(table)
             vals <- xtx_sql_list(vals)
-            sql <- xtx_sql_text(fr, "condition", "%in%", xtx_column_arith(x), FALSE, vals, missing, FALSE)
+            lhs <- xtx_column_arith(x)
+            if (text) lhs <- xtx_sql_string(xtx_con(fr), lhs)
+            sql <- xtx_sql_text(fr, "condition", "%in%", lhs, FALSE, vals, missing, FALSE)
             xtx_column(fr, sql, notnull = TRUE, lgl = TRUE)
         },
         pcauchy = function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {

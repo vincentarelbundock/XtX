@@ -90,4 +90,12 @@ xy <- crossprod(w6 * D6, design_column(D6, "y"))
 expect_identical(as.vector(xy), 0)
 expect_true(all(is.nan(colSums(d5$w * design_matrix(y ~ 0 + x, d5)))))
 
+## Scale and weight overflow as a pair, but each weighted column is finite.
+DBI::dbExecute(con, "CREATE TABLE triple AS SELECT 1e-200 AS x, 1e200 AS s, 1e200 AS w, 1 AS g")
+E <- design_matrix(~ 0 + x, con, table = "triple")
+S <- design_column(E, "s") * E
+for (by in list(NULL, "g")) {
+    expect_equal(as.vector(design_statistic(S, "sum", by = by, weights = "w")), 1e200)
+    expect_equal(as.vector(design_statistic(S, "mean", by = by, weights = "w")), 1)
+}
 test_con_done(con)

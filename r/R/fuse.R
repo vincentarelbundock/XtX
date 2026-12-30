@@ -349,12 +349,27 @@ xtx_fuse_flush <- function() {
     F <- xtx_fusing
     cells <- F$pending
     F$pending <- list()
-    while (length(cells)) {
-        con <- xtx_con(cells[[1L]]$D)
-        same <- vapply(cells, function(cell) identical(xtx_con(cell$D), con), NA)
-        xtx_fuse_send(cells[same])
-        cells <- cells[!same]
-    }
+    if (!length(cells)) stop("Fusion is waiting for a query that is no longer pending.")
+    tryCatch({
+        while (length(cells)) {
+            con <- xtx_con(cells[[1L]]$D)
+            same <- vapply(cells, function(cell) identical(xtx_con(cell$D), con), NA)
+            xtx_fuse_send(cells[same])
+            cells <- cells[!same]
+        }
+    }, error = function(e) {
+        ## Resume every caller, even when planning or splitting failed.
+        for (cell in cells) if (!cell$done) {
+            cell$error <- e
+            cell$done <- TRUE
+        }
+    })
+}
+
+## Estimates must not trigger layout discovery, even during a preview.
+xtx_fuse_levels <- function(cell) {
+    if (!is.null(xtx_pending_schema(cell$D))) return(integer())
+    vapply(cell$D$vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE)
 }
 
 xtx_fuse_send <- function(cells) {
@@ -363,12 +378,10 @@ xtx_fuse_send <- function(cells) {
         cell$done <- TRUE
     }
     if (length(cells) > 1L) {
-        levels <- lapply(cells, function(cell) {
-            vapply(cell$D$vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE)
-        })
+        levels <- lapply(cells, xtx_fuse_levels)
         sql <- enc2utf8(vapply(cells, function(cell) cell$sql, ""))
         con <- xtx_con(cells[[1L]]$D)
-        plan <- .Call(C_xtx_c_sql_fuse, sql, lapply(levels, as.integer), if (xtx_is_db(con)) con$dialect)
+        plan <- .Call(C_xtx_c_sql_fuse, sql, levels, if (xtx_is_db(con)) con$dialect)
         for (k in which(!is.na(plan[[1L]]))) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
             ## (if the shared statement fails, each runs alone and reports its own error)

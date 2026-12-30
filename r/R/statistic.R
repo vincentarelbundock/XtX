@@ -305,8 +305,8 @@ xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
     if (xtx_is_design(x)) {
         w <- xtx_stat_design_weights(x, w)
-        if (stat == "mean" && inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
-            return(xtx_remote_wmeans(x, by, w))
+        if (inherits(x, "xtx_remote") && (is.null(by) || inherits(by, "xtx_groups"))) {
+            return(xtx_remote_colsums(x, by, stat == "mean", weights = w))
         }
         xw <- xtx_p_scale(x, w)
     } else {
@@ -415,16 +415,6 @@ xtx_stat_memory_weights <- function(w, n) {
         stop(sprintf("`weights` must have one value per row of `x`: %d, not %d.", n, length(w)), call. = FALSE)
     }
     w
-}
-
-## Weighted means of a remote design within groups: the sums of the scaled
-## design and the sums of w (the group totals of xtx_sql_colsums()) from one
-## GROUP BY, so that both are over the same groups in the same order. (w is
-## part of the scale's SQL, so it reads the same source.)
-xtx_remote_wmeans <- function(x, by, w) {
-    g <- xtx_remote_group(xtx_p_scale(x, w), by)
-    cs <- xtx_sql_colsums(xtx_remote_unscaled(g$D), g, g$D$scale, FALSE, group_totals = xtx_column_arith(w))
-    cs$sums / cs$totals[, 1L]
 }
 
 ## rowsum(): base R's grouped column sums, for a design. A thin wrapper of

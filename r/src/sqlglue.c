@@ -487,7 +487,7 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP req)
 {
     xtx_sql *g = gen_from(a);
     xtx_sqlscan *sc;
-    xtx_sql_colsums_req q;
+    xtx_sql_colsums_req q = {0};
     SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), tot = VECTOR_ELT(req, 2), bad = VECTOR_ELT(req, 3),
 	 ok = VECTOR_ELT(req, 4), use = VECTOR_ELT(req, 5);
     int nt = LENGTH(tot), nb = LENGTH(bad), np = use == R_NilValue ? 0 : LENGTH(use), i;
@@ -502,6 +502,8 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP req)
     q.w = w == R_NilValue ? NULL : cstr(w, 0);
     q.ntotals = nt; q.totals = t; q.nbad = nb; q.bad = INTEGER(bad); q.bad_ok = o;
     q.use = np ? u : NULL;
+    q.sumw = asLogical(VECTOR_ELT(req, 6)) == TRUE;
+    q.scale = VECTOR_ELT(req, 7) == R_NilValue ? NULL : cstr(VECTOR_ELT(req, 7), 0);
     sc = xtx_sql_colsums_scan_ex(g, &q);
     xtx_sql_free(g);
     if (!sc) core_error("out of memory");

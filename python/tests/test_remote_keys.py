@@ -35,6 +35,8 @@ def test_text_keys_compare_by_value(backend, collation):
         np.testing.assert_array_equal(result["gram"], np.diag(counts))
         np.testing.assert_array_equal(result["rhs"], [1, 6, 3, 5, 6])
         if backend == "duckdb":
+            compound = XtX.design_statistic(d, "sum", by="s.f || ''")
+            np.testing.assert_array_equal(compound.values, np.diag(counts))
             with XtX.design_fuse(compress=True) as out:
                 out.output(gram=d.crossprod())
             np.testing.assert_array_equal(out["gram"], np.diag(counts))

@@ -234,3 +234,22 @@ def test_scaled_by_and_weighted_by_sql_predicates(con):
         _close(S.T @ "y", Es.T @ r.y.to_numpy())
         _close(_by_id(quadratic_diagonal(S, V), r), quadratic_diagonal(Es, V))
         _close(_by_id(S @ b, r), Es @ b)
+
+
+def test_weighted_means_use_the_projected_weight(con):
+    con.execute("CREATE TABLE d AS SELECT 2.0 AS x, 3.0 AS s")
+    con.execute("CREATE SEQUENCE seq START 1")
+    for formula, expected in [("~ x", [1, 2]), ("~ 0 + x", [2])]:
+        D = design_matrix(formula, con, table="d")
+        for design, scale in [(D, 1), (D.column("s") * D, 3)]:
+            start = len(D._log)
+            np.testing.assert_allclose(design.mean(weights="nextval('seq')"), np.array(expected) * scale)
+            assert len(D._log) == start + 1
+
+
+def test_scaled_sums_avoid_intermediate_overflow(con):
+    con.execute("CREATE TABLE d AS SELECT 1e-200 AS x, 1e200 AS s, 1e200 AS w")
+    D = design_matrix("~ 0 + x", con, table="d")
+    scaled = D.column("s") * D
+    np.testing.assert_allclose(scaled.sum(weights="w"), [1e200])
+    np.testing.assert_allclose(scaled.mean(weights="w"), [1])

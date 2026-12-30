@@ -60,7 +60,8 @@ typedef struct {			/* a statement */
     int fixed;				/* has values that cannot be summed again: no other keys */
     int sets;				/* a request (from 1) whose grouping sets the statement has; 0: none */
     int *key, *raw;			/* the expressions of the keys, and those they are grouped by */
-    double *cell, cells;
+    double *cell;
+    size_t items;                  /* upper bound on the number of sums before sharing */
     int *aggid;
     int *read;				/* of each level of the source: 1 if the statement needs it */
     int *pool;				/* the expressions of the rows, and their SQL */
@@ -324,19 +325,41 @@ static int aggregate(const source *q, int lo, int hi)
     return fn;
 }
 
+static int named(const source *q, int i, const char *w)	/* is token i the name w, quoted or not, in any case? */
+{
+    int k = q->t[i].s, e = q->t[i].e, quoted = q->t[i].k == 'q';
+    if (!is_name(q, i)) return 0;
+    if (quoted) { k++; e--; }
+    for (; k < e && *w; k++, w++) {
+	if (xtx_sql_lower((unsigned char) q->sql[k]) != xtx_sql_lower((unsigned char) *w)) return 0;
+	if (quoted && q->sql[k] == '"') k++;
+    }
+    return k == e && !*w;
+}
+
+/* A function call or sampling clause that can give a different result on each read. */
+static int redraw(const source *q, int i)
+{
+    static const char *const fn[] = {"random", "rand", "uuid", "uuidv4", "uuidv7", "gen_random_uuid", "nextval"};
+    size_t j;
+    int next = i + 1;
+    while (next < q->n && q->t[next].k == 'c') next++;
+    if (is(q, i, "tablesample") || (is(q, i, "using") && is(q, next, "sample"))) return 1;
+    if (is(q, next, "("))
+        for (j = 0; j < sizeof fn / sizeof fn[0]; j++) if (named(q, i, fn[j])) return 1;
+    return 0;
+}
+
 /* Not: text that the normal form would change (comments, strings with a prefix), and functions with another value
    each time. */
 static int plain(const source *q)
 {
     int i;
-    for (i = 0; i + 1 < q->n; i++) {
-	const char *a = q->sql + q->t[i].s, *b = q->sql + q->t[i + 1].s;
-	int next = q->t[i].e == q->t[i + 1].s;
-	if (next && ((*a == '-' && *b == '-') || (*a == '/' && *b == '*'))) return 0;
-	if (next && q->t[i].k == 'i' && q->t[i + 1].k == 's') return 0;
-	if (*a == '$' || *a == '{') return 0;
-	if (is(q, i, "random") || is(q, i, "uuid") || is(q, i, "gen_random_uuid") || is(q, i, "nextval") ||
-	    is(q, i, "tablesample") || is(q, i, "rand")) return 0;
+    for (i = 0; i < q->n; i++) {
+	const char *a = q->sql + q->t[i].s;
+	if (q->t[i].k == 'c' || *a == '$' || *a == '{') return 0;
+	if (i + 1 < q->n && q->t[i].e == q->t[i + 1].s && q->t[i].k == 'i' && q->t[i + 1].k == 's') return 0;
+	if (redraw(q, i)) return 0;
     }
     return !strchr(q->sql, REF) && !strchr(q->sql, ARG) && !strchr(q->sql, END);
 }
@@ -631,7 +654,7 @@ static int normal_aggregate(fusion *f, const scope *c, int lo, int hi)
     s = f->intern[in];
     if (strncmp(s, "sum\003", 4)) return id;
     args = atoi(s + 4);
-    if (one(f, args)) {
+    if (in != id && one(f, args)) {	/* only COALESCE(SUM(1), 0) is zero on no rows */
 	sbuf star = {0};
 	put(f, &star, "*");
 	x = intern(f, finish(f, &star));
@@ -1039,13 +1062,20 @@ static double joint_cells(const group *g, const group *other)
     return c;
 }
 
-static int same_keys(const group *g, const request *r)
+static int has_keys(const group *g, const request *r)
 {
-    int i, k, n = 0;
+    int i, k;
     for (k = 0; k < g->nkey; k++) {
 	for (i = 0; i < r->nitem && !(r->key[i] && r->id[i] == g->key[k]); i++) { }
 	if (i == r->nitem) return 0;
     }
+    return 1;
+}
+
+static int same_keys(const group *g, const request *r)
+{
+    int i, k, n = 0;
+    if (!has_keys(g, r)) return 0;
     for (i = 0; i < r->nitem; i++) if (r->key[i]) {
 	for (k = 0; k < g->nkey && g->key[k] != r->id[i]; k++) { }
 	if (k == g->nkey) return 0;
@@ -1093,6 +1123,37 @@ static void join_group(fusion *f, group *g, request *r)
     }
     for (i = 0; i < r->nitem; i++) if (r->fn[i] == XTX_FUSE_VALUE) g->fixed = 1;
     g->members++;
+    g->items += r->nitem;
+}
+
+static int null_flag(int fn)
+{
+    return fn == XTX_FUSE_SUM || fn == XTX_FUSE_MIN || fn == XTX_FUSE_MAX;
+}
+
+/* A merge across keys must fit before moving either group, so sharing
+   between members of the same group survives a refused merge. Most
+   candidates fit even with a NULL flag for every item. */
+static int fits_merge(fusion *f, int a, int b, double cells)
+{
+    int i, j, columns = 0;
+    unsigned char *seen;
+    if (2 * (f->g[a].items + f->g[b].items) * cells <= XTX_TABLE_CAP) return 1;
+    seen = (unsigned char *) calloc((size_t) f->nintern, 1);
+    if (!seen) { f->bad = 1; return 0; }
+    for (i = 0; i < f->n; i++) {
+	const request *r = &f->r[i];
+	int fold;
+	if (r->group != a && r->group != b) continue;
+	fold = r->nset || !has_keys(&f->g[a], r) || !has_keys(&f->g[b], r);
+	for (j = 0; j < r->nitem; j++) if (!r->key[j] && r->fn[j] != XTX_FUSE_MASK) {
+	    unsigned char *flags = &seen[r->id[j]];
+	    if (!(*flags & 1)) { *flags |= 1; columns++; }
+	    if (fold && null_flag(r->fn[j]) && !(*flags & 2)) { *flags |= 2; columns++; }
+	}
+    }
+    free(seen);
+    return cells * columns <= XTX_TABLE_CAP;
 }
 
 /* The column of the statement that the aggregate `id` is (0-based, after the keys), added if it is new. */
@@ -1217,27 +1278,13 @@ int xtx_sql_repeatable(const char *sql)
     return ok;
 }
 
-static int named(const source *q, int i, const char *w)	/* is token i the name w, quoted or not, in any case? */
-{
-    int k = q->t[i].s, e = q->t[i].e, quoted = q->t[i].k == 'q';
-    if (!is_name(q, i)) return 0;
-    if (quoted) { k++; e--; }
-    for (; k < e && *w; k++, w++) {
-	if (xtx_sql_lower((unsigned char) q->sql[k]) != xtx_sql_lower((unsigned char) *w)) return 0;
-	if (quoted && q->sql[k] == '"') k++;
-    }
-    return k == e && !*w;
-}
-
 static int redraws(const char *sql, int n, const char *const *names, const char *const *texts, char *seen)
 {
-    static const char *const fn[] = {"random", "uuid", "uuidv4", "uuidv7", "gen_random_uuid", "nextval"};
     source q = {sql, NULL, 0};
     int i, j, ok = xtx_sql_tokenize(sql, &q.t, &q.n), out = ok ? 0 : -1;	/* (-1: no memory) */
     if (ok <= 0) q.n = 0;
     for (i = 0; !out && i < q.n; i++) {
-	out = is(&q, i, "tablesample") || (is(&q, i, "using") && is(&q, i + 1, "sample"));
-	for (j = 0; !out && j < (int) (sizeof fn / sizeof fn[0]); j++) out = is(&q, i, fn[j]) && is(&q, i + 1, "(");
+	out = redraw(&q, i);
 	for (j = 0; !out && j < n; j++) if (!seen[j] && named(&q, i, names[j])) {
 	    seen[j] = 1;
 	    out = redraws(texts[j], n, names, texts, seen);
@@ -1318,7 +1365,7 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 	    for (k = 0; k < f->ng; k++) if (k != r->group && f->g[k].members && !f->g[k].fixed &&
 							f->g[k].rows == r->rows) {
 		double u = joint_cells(&f->g[k], &f->g[r->group]);
-		if (u >= 0 && (to < 0 || u < best)) { best = u; to = k; }
+		if (u >= 0 && (to < 0 || u < best) && fits_merge(f, k, r->group, u)) { best = u; to = k; }
 	    }
 	    if (to < 0) continue;
 	    {					/* the whole group moves */
@@ -1347,8 +1394,7 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 		r->col[j] = -1;
 	    } else {
 		r->col[j] = output(f, g, r->id[j]);
-		if ((r->fn[j] == XTX_FUSE_SUM || r->fn[j] == XTX_FUSE_MIN || r->fn[j] == XTX_FUSE_MAX) &&
-		    !same_rows(f, g, r)) {	/* (a frame may have one value for NULL and NaN) */
+		if (null_flag(r->fn[j]) && !same_rows(f, g, r)) {	/* (a frame may have one value for NULL and NaN) */
 		    sbuf t = {0};
 		    put(f, &t, "CASE WHEN ");
 		    putref(f, &t, REF, r->id[j]);

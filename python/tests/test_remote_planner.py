@@ -81,3 +81,28 @@ def test_dense_enum_offsets_are_wide_enough():
             d = design_matrix("~ 0 + f:h", con, table="d")
             y = np.asarray(d @ np.arange(1., n*n + 1))
             np.testing.assert_array_equal(np.sort(y.ravel()), 1 + (n + 1) * np.arange(n))
+
+
+def test_table_cap_after_a_merge_across_keys():
+    # 8192 rows including the possible missing key. 1024 sums reach the cap.
+    source = " FROM (SELECT * FROM t) AS s WHERE TRUE"
+    groups = "SELECT s.f AS __xtx_c1, COUNT(*) AS n" + source + " GROUP BY ALL"
+    for n in (1023, 1024):
+        sums = "SELECT " + ", ".join(f"COALESCE(SUM(s.x{i}), 0) AS a{i}" for i in range(n)) + source
+        for queries in ([sums, groups, groups], [groups, groups, sums]):
+            shared, parts = _core.sql_fuse(queries, [[8191]] * 3)
+            assert sum(q is not None for q in shared) == 1
+            assert parts.count(None) == (n == 1024)
+    # Folding bare sums requires one NULL flag per distinct sum.
+    bare = ", ".join(f"SUM(s.x{i}) AS a{i}" for i in range(512))
+    _, parts = _core.sql_fuse(["SELECT " + bare + source, groups], [[8191], [8191]])
+    assert parts == [None, None]
+
+
+def test_volatile_inputs_are_not_replayed_on_a_split():
+    names = [f"x{i}" for i in range(62)]
+    with closing(sqlite3.connect(":memory:")) as con:
+        pd.DataFrame(np.ones((2, len(names))), columns=names).to_sql("wide", con, index=False)
+        D = design_matrix("~ " + " + ".join(names), con, table="wide")
+        with pytest.raises(ValueError, match="several scans"):
+            D.crossprod(weights="random()")

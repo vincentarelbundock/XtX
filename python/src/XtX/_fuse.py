@@ -325,8 +325,16 @@ def _set_aside(D: RemoteDesign) -> Iterator[None]:
 def _flush() -> None:
     """Send the pending queries, by connection."""
     cells, _state.pending = _state.pending, []
-    for group in _by_connection(cells):
-        _send(group)
+    if not cells:
+        raise RuntimeError("Fusion is waiting for a query that is no longer pending.")
+    try:
+        for group in _by_connection(cells):
+            _send(group)
+    except Exception as e:
+        # Planning and splitting can fail too. Resume every suspended caller.
+        for c in cells:
+            if not c.done:
+                c.error, c.done = e, True
 
 
 def _by_connection(cells):
@@ -339,8 +347,9 @@ def _by_connection(cells):
 
 def _shared(cells: list[_Cell]):
     if len(cells) > 1:
-        sql, parts = _core.sql_fuse([c.sql for c in cells], [[len(v.levels) for v in c.design._vars] for c in cells],
-                                    getattr(cells[0].design._con, "dialect", None))
+        # Estimating a merge must never trigger level discovery.
+        levels = [[] if c.design._pending_levels else [len(v.levels) for v in c.design._vars] for c in cells]
+        sql, parts = _core.sql_fuse([c.sql for c in cells], levels, getattr(cells[0].design._con, "dialect", None))
         for k, statement in enumerate(sql):
             if statement is None:
                 continue

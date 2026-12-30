@@ -56,7 +56,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
                 LOG("ln", "$1") " / " LOG("ln", "$2") " END)"},
     /* ln(u) v / (u - 1), u = 1 + v (Goldberg 1991, Theorem 4); v itself where u rounds to 1 */
     {"log1p", 1, "(CASE WHEN $1 = -1 THEN CAST('-Infinity' AS DOUBLE) WHEN $1 < -1 THEN " NAN_SQL
-                 " WHEN 1 + $1 = 1 OR isinf($1) THEN $1 ELSE ln(1 + $1) * $1 / ((1 + $1) - 1) END)"},
+                 " WHEN 1 + $1 = 1 OR isinf($1) THEN $1 ELSE ln(1 + $1) * ($1 / ((1 + $1) - 1)) END)"},
     /* x^0 and 1^y are 1, for NULL and NaN too.  In pow, which is R's R_pow() (power is NumPy's), a negative base with an
        infinite power, or -Inf with one that is not an integer, gives NaN. */
     {"power", 2, "(CASE WHEN $2 = 0 OR $1 = 1 THEN CAST(1 AS DOUBLE) ELSE pow($1, $2) END)"},
@@ -99,9 +99,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
     {"connection", 0, "SELECT current_connection_id() AS id"},
-    /* the sum of the weights of the rows $1, in all or by group */
-    {"total", 1, "WITH b AS ($1) SELECT SUM(__xtx_w) AS t FROM b"},
-    {"totals", 1, "WITH b AS ($1) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g"},
+    {"binary_text", 1, "(CAST($1 AS VARCHAR) COLLATE \"binary\")"},
 };
 
 /* The largest (or smallest) of n values: NULL or NaN where one is (that of the last missing one, as pmax()). */
@@ -109,6 +107,7 @@ static void extreme_into(sbuf *b, const char *fn, int n, const char *const *a)
 {
     double x;
     int i, c = n == 2 ? (literal(a[0], &x) && isfinite(x) ? 0 : literal(a[1], &x) && isfinite(x) ? 1 : -1) : -1;
+    if (n == 1) { sb_printf(b, "(%s)", a[0]); return; }
     if (c >= 0) {               /* a number: it is named twice, the other operand too */
         const char *v = a[1 - c];
         sb_printf(b, "CASE WHEN NULLIF(%s, " NAN_SQL ") %s %s THEN %s ELSE %s END", v, fn[0] == 'g' ? "<=" : ">=",
@@ -706,12 +705,22 @@ static const struct { const char *name, *sql; } aggregates[] = {
     {"max_finite", "MAX(CASE WHEN isfinite(" X1 ") THEN " X1 " END)"},
 };
 
-char *xtx_sql_aggregates(const char *select, const char *filter, int n, const char *const *what, const char *const *x)
+/* The value and missing-value checks of a column must see the same
+   draw. Use column positions, since two inputs can have identical SQL. */
+static char *column_aggregates(const char *select, const char *filter, int n, const char *const *what,
+                               int k, const char *const *x, const int *col)
 {
-    int i;
+    int i, bind = 0;
     size_t j;
     sbuf b;
     sb_init(&b);
+    for (i = 0; i < k && !bind; i++) bind = xtx_sql_volatile(x[i], 0, NULL, NULL);
+    if (bind < 0) return NULL;
+    if (bind) {
+        sb_puts(&b, "WITH __xtx_values AS MATERIALIZED (SELECT ");
+        for (i = 0; i < k; i++) sb_printf(&b, "%s%s AS v%d", i ? ", " : "", x[i], i + 1);
+        sb_printf(&b, " FROM (%s) AS s WHERE %s) ", select, filter);
+    }
     sb_puts(&b, "SELECT ");
     for (i = 0; i < n; i++) {
         const char *sql = NULL;
@@ -721,11 +730,23 @@ char *xtx_sql_aggregates(const char *select, const char *filter, int n, const ch
             sb_free(&b);
             return NULL;
         }
-        fill(&b, sql, x + i);
+        {
+            int p = col ? col[i] : i + 1;
+            char name[32];
+            const char *arg = x[p - 1];
+            if (bind) { snprintf(name, sizeof name, "v%d", p); arg = name; }
+            fill(&b, sql, &arg);
+        }
         sb_printf(&b, " AS a%d, ", i + 1);
     }
-    sb_printf(&b, "COUNT(*) AS n FROM (%s) AS s WHERE %s", select, filter);
+    if (bind) sb_puts(&b, "COUNT(*) AS n FROM __xtx_values");
+    else sb_printf(&b, "COUNT(*) AS n FROM (%s) AS s WHERE %s", select, filter);
     return sb_take(&b);
+}
+
+char *xtx_sql_aggregates(const char *select, const char *filter, int n, const char *const *what, const char *const *x)
+{
+    return column_aggregates(select, filter, n, what, n, x, NULL);
 }
 
 char *xtx_sql_products(const char *select, const char *filter, int n, const char *const *x, const int *kind, int k,
@@ -854,7 +875,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", ""}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
-    {"aggregates", "ssSS"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
+    {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
     {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
 };
@@ -941,8 +962,13 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_cells(xtx_sql_dialect(str(a)), str(a + 1), str(a + 2), a[3].n, a[3].s, a[4].n, a[4].s, num(a + 5));
     }
     else if (!strcmp(op, "aggregates")) {
-        if (a[2].n != a[3].n) return -2;
-        *out = xtx_sql_aggregates(str(a), str(a + 1), a[2].n, a[2].s, a[3].s);
+        if (na == 5) {
+            if (a[2].n != a[4].n || !in_range(a + 4, a[3].n)) return -2;
+            *out = column_aggregates(str(a), str(a + 1), a[2].n, a[2].s, a[3].n, a[3].s, ints(a + 4));
+        } else {
+            if (a[2].n != a[3].n) return -2;
+            *out = xtx_sql_aggregates(str(a), str(a + 1), a[2].n, a[2].s, a[3].s);
+        }
     }
     else if (!strcmp(op, "products")) {
         if (a[3].n != a[2].n || num(a + 4) < 0 || num(a + 4) > a[2].n || (a[6].n && a[6].n != a[5].n) || a[7].n != a[6].n)

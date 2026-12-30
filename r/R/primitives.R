@@ -622,6 +622,7 @@ Ops.xtx_column <- function(e1, e2) {
             stop("A remote column compares with one string.", call. = FALSE)
         }
         col <- unclass(if (is.character(e1)) e2 else e1)$sql
+        col <- xtx_sql_string(xtx_con(frame), col)
         return(xtx_column(
             frame,
             xtx_sql_compare(op, col, xtx_db_string(xtx_con(frame), str)),
@@ -659,7 +660,7 @@ Ops.xtx_column <- function(e1, e2) {
         ## (a number is TRUE where it is not 0, as in R)
         tr <- function(v, e) {
             if (!xtx_is_column(e)) {
-                return(if (is.numeric(e) && !is.na(e)) xtx_column_operand(e != 0) else v)
+                return(if (is.numeric(e)) xtx_column_operand(as.logical(e)) else v)
             }
             ifelse(rep_len(xtx_column_lgl(e), k), v, xtx_sql_compare("!=", v, "0", nan_a = TRUE))
         }
@@ -777,7 +778,7 @@ Math.xtx_column <- function(x, ...) {
         ceiling = ,
         sign = ,
         trunc = xtx_sql_fn(.Generic, a),
-        log1p = xtx_sql_fn("log1p", xtx_sql_fn("double", a)),
+        log1p = xtx_sql_log(xtx_con(unclass(x)$frame), "log1p", xtx_sql_fn("double", a)),
         expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
             xtx_sql_macro_expm1(unclass(x)$frame)
@@ -800,8 +801,9 @@ Math.xtx_column <- function(x, ...) {
 ## (one column, or as many as x).
 xtx_column_log <- function(x, base) {
     xv <- xtx_sql_fn("double", unclass(x)$sql)
+    con <- xtx_con(unclass(x)$frame)
     if (missing(base)) {
-        return(xtx_column(unclass(x)$frame, xtx_sql_fn("log", xv)))
+        return(xtx_column(unclass(x)$frame, xtx_sql_log(con, "log", xv)))
     }
     if (xtx_is_column(base)) {
         f <- xtx_column_frame(x, base)
@@ -810,12 +812,12 @@ xtx_column_log <- function(x, base) {
         if (!(length(xv) %in% c(1L, k)) || !(length(bv) %in% c(1L, k))) {
             stop("log() of remote columns with different numbers of columns.", call. = FALSE)
         }
-        return(xtx_column(f, xtx_sql_fn("logb", xv, bv)))
+        return(xtx_column(f, xtx_sql_log(con, "logb", xv, bv)))
     }
     if (!(is.numeric(base) || is.logical(base)) || length(base) != 1L || !is.null(dim(base))) {
         stop("log() of a remote column: `base` must be one number or a column of the same design.", call. = FALSE)
     }
-    xtx_column(unclass(x)$frame, xtx_sql_fn("logb", xv, xtx_column_operand(as.double(base))))
+    xtx_column(unclass(x)$frame, xtx_sql_log(con, "logb", xv, xtx_column_operand(as.double(base))))
 }
 
 ## pmax/pmin with R's missing values: DuckDB's greatest() and least() skip

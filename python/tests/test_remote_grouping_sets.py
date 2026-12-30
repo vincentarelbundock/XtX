@@ -71,3 +71,36 @@ def test_scans_of_a_database_without_grouping_sets(levels, scans):
         assert sum(sql.count(" FROM b") for sql in sent) == scans
         np.testing.assert_allclose(gram, local.crossprod(), atol=1e-10)
         np.testing.assert_allclose(remote.sum(), local.sum(), atol=1e-10)
+
+
+@pytest.mark.parametrize("factors", [9, 11, 12])
+def test_sparse_grouping_sets_at_the_limit(factors):
+    rng = np.random.default_rng(47)
+    data = pd.DataFrame({f"f{i}": rng.integers(0, 8, 300).astype(str) for i in range(factors)})
+    for i in range(10):
+        data[f"x{i}"] = rng.normal(size=len(data))
+    formula = "~ " + " + ".join(data.columns)
+    data["w"] = rng.uniform(.1, 3, len(data))
+    local = design_matrix(formula, data)
+    with duckdb.connect(config={"threads": 1}) as con:
+        con.execute("CREATE TABLE d AS SELECT * FROM data")
+        D = design_matrix(formula, con, table="d")
+        assert D.p == local.p
+        start = len(D._log)
+        np.testing.assert_allclose(D.crossprod(weights="w"), local.crossprod(weights=data.w.to_numpy()), atol=1e-10)
+        assert len(D._log) == start + 1
+        assert ("UNION ALL BY NAME" in D._log[-1]) == (factors <= 11)
+
+
+def test_sqlite_compound_grouping_limit():
+    # Fourteen factors with pairwise interactions need 1001 sets of four.
+    data = pd.DataFrame({f"f{i}": list("ab") for i in range(14)})
+    formula = "~ (" + " + ".join(data.columns) + ")**2"
+    with closing(sqlite3.connect(":memory:")) as con:
+        data.to_sql("d", con, index=False)
+        D = design_matrix(formula, con, table="d")
+        local = design_matrix(formula, data)
+        assert D.p == local.p
+        start = len(D._log)
+        np.testing.assert_array_equal(D.crossprod(), local.crossprod())
+        assert len(D._log) == start + 1

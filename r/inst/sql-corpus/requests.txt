@@ -22,7 +22,7 @@ column sums | obs | ~ f + x | sums(D) | 2
 column sums of the rows of a filter | obs | ~ x | sums(filter(D, x > 3)) | 2/1
 sums by group | obs | ~ f + x | statistic(D, "sum", "g") | 2
 means by group | obs | ~ f + x | statistic(D, "mean", "g") | 2
-weighted means by group | obs | ~ f + x | statistic(D, "mean", "g", w) | 2/3
+weighted means by group | obs | ~ f + x | statistic(D, "mean", "g", w) | 2
 standard deviations by group | obs | ~ x | statistic(D, "sd", "g") | 1
 the largest value by group | obs | ~ x | statistic(D, "max", "g") | 1
 the smallest value by group | obs | ~ x | statistic(D, "min", "g") | 1

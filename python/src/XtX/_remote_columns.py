@@ -24,7 +24,7 @@ import numpy as np
 from . import _core
 from ._optional import pd
 from ._structure import kron_contrasts
-from ._remote import _sql_column, _sql_compare, _sql_double, _sql_fn
+from ._remote import _exact_key, _sql_column, _sql_compare, _sql_double, _sql_fn
 
 _counter = itertools.count(1)
 
@@ -177,7 +177,7 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
                         "per-row values (remote rows have no order).")
     if b.ndim not in (1, 2):
         raise ValueError("`B` must be a vector of p coefficients or a p x K matrix.")
-    b = b.astype(np.float64)
+    b = b.astype(np.float64, copy=False)
     vec = b.ndim == 1
     M = b.reshape(-1, 1) if vec else b
     if M.shape[0] != D.p:
@@ -201,7 +201,7 @@ def design_columns(D: Any) -> "RemoteColumn":
         exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
         return RemoteColumn(base, exprs, vec=False)
-    X = design_mult(base, np.eye(base.p), None, select=True)
+    X = design_mult(base, np.eye(base.p, order="F"), None, select=True)
     return X if base is D else D._s * X
 
 
@@ -388,14 +388,21 @@ class RemoteColumn:
             if c in nm:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
         value = "true" if self._lgl else "double"
-        return D._query(self._rows([_sql_column(x) for x in keep] + [_sql_fn(value, e) for e in self._sql], keep + nm))
+        # DuckDB's frame conversion rounds large integers and fixed-point keys to doubles.
+        convert = [_exact_key(D._types[x]) for x in keep]
+        keys = [_sql_fn("text", _sql_column(x)) if conv else _sql_column(x) for x, conv in zip(keep, convert)]
+        df = D._query(self._rows(keys + [_sql_fn(value, e) for e in self._sql], keep + nm))
+        for j, conv in enumerate(convert):
+            if conv:
+                df.isetitem(j, pd.Series([conv(v) for v in df.iloc[:, j]], index=df.index, dtype=object))
+        return df
 
     # -- summaries ----------------------------------------------------------
     def _aggregates(self, *what: str) -> tuple:
         """The aggregates `what` (names of xtx_sql_aggregates() in core/xtx_core.h) of each column, and the number of
         rows, from one query."""
         sql = _core.sql_text("aggregates", self._relation(" ".join(self._sql)), self._design._filter,
-                             [w for w in what for _ in self._sql], self._sql * len(what))
+                             [w for w in what for _ in self._sql], self._sql, list(range(1, self.k + 1)) * len(what))
         *v, n = self._design._query(sql).to_numpy(dtype=np.float64, na_value=np.nan)[0]
         self._design._remember_n(n)
         return (*np.reshape(v, (len(what), self.k)), int(n))
@@ -720,6 +727,8 @@ class RemoteColumn:
             if ufunc in (np.logical_not, np.invert):
                 return ~self
             if ufunc in (np.exp, np.sqrt, np.log):  # (R's log: -Inf at 0, NaN below, where DuckDB's ln() raises)
+                if ufunc is np.log and self._design._duckdb:
+                    return self._unary(lambda s: _core.sql_text("fn_once", "log", [s]))
                 return self._unary(lambda s: _sql_fn(ufunc.__name__, s))
             if ufunc is np.absolute:
                 return abs(self)
@@ -995,7 +1004,9 @@ def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None
     if column in types:
         if types[column].split("(")[0] not in _NUMERIC:
             raise ValueError(f"column `{column}` is not numeric ({types[column]}).")
-        return _sql_fn("double", _sql_column(column)), [column], None
+        exact = types[column] in ("BIGINT", "UBIGINT") or _exact_key(types[column]) is not None
+        key = _sql_column(column) if exact else None
+        return _sql_fn("double", _sql_column(column)), [column], key
     try:
         return _Translator(types, duckdb)(column), None, None
     except (NotImplementedError, _NoColumn):  # (no translation, so SQL text)
