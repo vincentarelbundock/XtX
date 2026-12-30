@@ -395,13 +395,13 @@ typedef struct { const sctx *S; int Q; } rows_job;
 static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_rows(a->S); }
 
 typedef struct {
-    const sctx *S; int nk; const int *const *codes; const int *G; const double *w, *Y;
-    int K, T; double **mats;
+    const sctx *S; int nk; const int *const *codes; const int *G; const double *w;
+    int T; double **mats;
 } gsum_job;
 static void do_gsum(void *v)
 {
     gsum_job *a = v;
-    xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->Y, a->K, a->T, a->mats);
+    xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->T, a->mats);
 }
 
 /* ------------------------------------------------------------------------
@@ -732,20 +732,16 @@ fail:
 static PyObject *py_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
-    int p, nthreads, K;
-    PyObject *terms, *codes_o, *G_o, *w_o, *Y_o, *out = NULL;
-    PyArrayObject *w = NULL, *Y = NULL;
+    int p, nthreads;
+    PyObject *terms, *codes_o, *G_o, *w_o, *out = NULL;
+    PyArrayObject *w = NULL;
     design D = {0};
     const int **codes = NULL;
     int *G = NULL;
     double **mats = NULL;
-    if (!PyArg_ParseTuple(args, "niOO!O!OOi", &n, &p, &terms, &PyList_Type, &codes_o, &PyList_Type, &G_o,
-			  &w_o, &Y_o, &nthreads)) return NULL;
-    if (terms == Py_None) {
-	D.keep = PyList_New(0);
-	if (!D.keep) goto fail;
-	D.S.n = n; D.S.p = 0; D.S.nt = 0; D.S.t = NULL;
-    } else if (design_build(&D, n, p, terms) < 0) goto fail;
+    if (!PyArg_ParseTuple(args, "niOO!O!Oi", &n, &p, &terms, &PyList_Type, &codes_o, &PyList_Type, &G_o,
+			  &w_o, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
     Py_ssize_t nk = PyList_GET_SIZE(codes_o);
     if (PyList_GET_SIZE(G_o) != nk) { PyErr_SetString(PyExc_ValueError, "one G per grouping"); goto fail; }
     codes = (const int **) PyMem_Calloc(nk > 0 ? nk : 1, sizeof(int *));
@@ -771,10 +767,9 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
 	if (!w) goto fail;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
     rows_job rj = {&D.S, 0};
     if (run_core(do_rows, &rj) < 0) goto fail;
-    int Q = rj.Q + K;
+    int Q = rj.Q;
     out = PyList_New(nk);
     if (!out) goto fail;
     for (Py_ssize_t k = 0; k < nk; k++) {
@@ -786,17 +781,16 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
     }
     {
 	const double *wp = w ? (const double *) PyArray_DATA(w) : NULL;
-	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
-	gsum_job job = {&D.S, (int) nk, codes, G, wp, Yp, K, threads_of(nthreads), mats};
+	gsum_job job = {&D.S, (int) nk, codes, G, wp, threads_of(nthreads), mats};
 	if (run_core(do_gsum, &job) < 0) goto fail;
     }
     PyMem_Free(codes); PyMem_Free(G); PyMem_Free(mats);
-    Py_XDECREF(w); Py_XDECREF(Y);
+    Py_XDECREF(w);
     design_free(&D);
     return out;
 fail:
     PyMem_Free(codes); PyMem_Free(G); PyMem_Free(mats);
-    Py_XDECREF(w); Py_XDECREF(Y);
+    Py_XDECREF(w);
     Py_XDECREF(out);
     design_free(&D);
     return NULL;

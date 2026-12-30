@@ -142,11 +142,11 @@ expect_true(strict_identical(g4, .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 
 expect_equal(g4, g1, tolerance = 1e-12)
 for (wt in list(NULL, fd$w)) {
     design_threads(4)
-    a <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
-    b <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
+    a <- ns$xtx_gsums_memory(X, wt, cds)
+    b <- ns$xtx_gsums_memory(X, wt, cds)
     expect_true(strict_identical(a, b))
     design_threads(1)
-    c1 <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
+    c1 <- ns$xtx_gsums_memory(X, wt, cds)
     expect_equal(a, c1, tolerance = 1e-12)
 }
 design_threads(old_threads)

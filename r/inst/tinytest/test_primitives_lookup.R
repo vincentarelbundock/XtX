@@ -113,8 +113,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(is.integer(
         DBI::dbGetQuery(con, sprintf("SELECT %s AS v FROM (%s) AS s", unclass(ci)$sql, fr$src$select))$v
     ))
-    ## xtx_c_groupsums(): several coded groupings and a total in one query,
-    ## as xtx_p_groupsum() and xtx_colsum() (NA for a group with a missing value)
+    ## xtx_c_groupsums(): several coded groupings in one query, as
+    ## xtx_p_groupsum() (NA for a group with a missing value)
     xtx_c_codes <- XtX:::xtx_c_codes
     xtx_c_groupsums <- XtX:::xtx_c_groupsums
     g1 <- xtx_c_codes(rc("s.code + 1"), 7L)
@@ -122,16 +122,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     m1 <- xtx_c_codes(d$code + 1L, 7L)
     m2 <- xtx_c_codes(d$b, 4L)
     yy <- xtx_c_cbind(rc("s.y"), rc("s.x * s.y"))
-    r <- xtx_c_groupsums(yy, list(g1, g2), total = rc("s.x"))
-    m <- xtx_c_groupsums(cbind(d$y, d$x * d$y), list(m1, m2), total = d$x)
+    r <- xtx_c_groupsums(yy, list(g1, g2))
+    m <- xtx_c_groupsums(cbind(d$y, d$x * d$y), list(m1, m2))
     expect_equal(r, m)
-    expect_equal(m$groups[[2]], unname(rowsum(cbind(d$y, d$x * d$y), d$b)), check.attributes = FALSE)
-    expect_equal(m$total, sum(d$x))
-    ## without a total; missing values
+    expect_equal(m[[2]], unname(rowsum(cbind(d$y, d$x * d$y), d$b)), check.attributes = FALSE)
+    ## missing values
     r <- xtx_c_groupsums(xtx_c_lookup(vals, rc("s.code")), list(g1, g2))
     m <- xtx_c_groupsums(ref_codes, list(m1, m2))
     expect_equal(r, m)
-    expect_true(is.na(xtx_c_groupsums(lk, list(g1), total = lk)$total))
     ## coded crosstabs: the remote one as in memory
     xtx_p_crosstab <- XtX:::xtx_p_crosstab
     expect_equal(xtx_p_crosstab(g1, g2, rc("s.x")), xtx_p_crosstab(m1, m2, d$x))

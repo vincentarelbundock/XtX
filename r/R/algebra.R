@@ -388,7 +388,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
     ## several times more when rows are dense (numeric variables).
     if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) && xtx_safe_scale(w)) {
         ws <- if (!identical(w, 1)) xtx_row_vector(w, n)
-        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))[[1L]]$S
+        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))[[1L]]
     }
     ## A combination of two designs (D1 - D0, the Jacobian of a
     ## contrast): the sum of its scaled parts, each by the structured
@@ -403,7 +403,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
             out <- Reduce(
                 `+`,
                 lapply(tx, function(t) {
-                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))[[1L]]$S
+                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))[[1L]]
                 })
             )
         }

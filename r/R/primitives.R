@@ -105,15 +105,14 @@
 ##   xtx_c_codes(codes, G)      a grouping as integer codes 1..G: grouped sums
 ##                            then return all G groups in code order, without
 ##                            labels, from one-pass C kernels in memory
-##   xtx_p_colsums_groups(x, groups, extra)
-##                            several coded groupings at once: per grouping,
-##                            list(S = G x p, n = G sums of the scale, extra =
-##                            G x k sums of scale * extra); one pass of the
-##                            structured kernel in memory
-##   xtx_c_groupsums(col, groups, total)
-##                            sums of col within each coded grouping (a G x k
-##                            matrix each, as xtx_p_groupsum()) and of `total`
-##                            over all rows (as xtx_colsum()), in one query
+##   xtx_p_colsums_groups(x, groups)
+##                            the column sums of a design in memory within
+##                            several coded groupings at once: a G x p matrix
+##                            per grouping, in one pass of the structured
+##                            kernel
+##   xtx_c_groupsums(col, groups)
+##                            sums of col within each coded grouping: a G x k
+##                            matrix each, as xtx_p_groupsum(), in one query
 ##                            remotely
 ##   xtx_p_crosstab(a, b, w)    for two coded groupings, the sums of w (counts
 ##                            without w) for each pair of groups: a Ga x Gb
@@ -1751,23 +1750,18 @@ xtx_p_groupsum <- function(col, group) {
     out
 }
 
-## Sums of a column (k columns) within each of several coded groupings, and
-## of another column `total` (or NULL) over all rows: list(groups = one G x k
-## matrix per grouping, as xtx_p_groupsum(); total = xtx_colsum(total)). In
-## memory those calls; remotely one query (GROUP BY GROUPING SETS), whose
-## rows the frame computes once (the frame of residuals, with its joins).
-xtx_c_groupsums <- function(col, groups, total = NULL) {
+## Sums of a column (k columns) within each of several coded groupings: one
+## G x k matrix per grouping, as xtx_p_groupsum(). In memory those calls;
+## remotely one query (GROUP BY GROUPING SETS), whose rows the frame
+## computes once (the frame of residuals, with its joins).
+xtx_c_groupsums <- function(col, groups) {
     remote <- xtx_is_column(col) && all(vapply(groups, function(g) xtx_is_column(g$codes), NA))
-    if (!remote || length(groups) + (!is.null(total)) < 2L) {
-        return(list(
-            groups = lapply(groups, function(g) xtx_p_groupsum(col, g)),
-            total = if (!is.null(total)) xtx_colsum(total)
-        ))
+    if (!remote || length(groups) < 2L) {
+        return(lapply(groups, function(g) xtx_p_groupsum(col, g)))
     }
     gs <- vapply(groups, function(g) unclass(g$codes)$sql, "")
     vs <- unclass(col)$sql
-    ts <- if (!is.null(total)) unclass(total)$sql else character()
-    fr <- xtx_frame_ready(do.call(xtx_column_frame, c(list(col, total), lapply(groups, `[[`, "codes"))), c(gs, vs, ts))
+    fr <- xtx_frame_ready(do.call(xtx_column_frame, c(list(col), lapply(groups, `[[`, "codes"))), c(gs, vs))
     k <- length(vs)
     ## Dialects without grouping sets use one SELECT per set. Project
     ## the expressions once so the translator can replace absent keys
@@ -1775,31 +1769,26 @@ xtx_c_groupsums <- function(col, groups, total = NULL) {
     keys <- sprintf("g%d", seq_along(gs))
     fields <- c(
         sprintf("%s AS %s", gs, keys),
-        sprintf("CAST(%s AS DOUBLE) AS v%d", vs, seq_along(vs)),
-        sprintf("CAST(%s AS DOUBLE) AS t%d", ts, seq_along(ts))
+        sprintf("CAST(%s AS DOUBLE) AS v%d", vs, seq_along(vs))
     )
-    sums <- function(e, p) {
-        i <- seq_along(e)
-        c(
-            sprintf("SUM(%s%d) AS %s%d", p, i, p, i),
-            sprintf("SUM(CASE WHEN %s%d IS NULL THEN 1 ELSE 0 END) AS %sn%d", p, i, p, i)
-        )
-    }
-    sets <- c(sprintf("(%s)", keys), if (length(ts)) "()")
+    sums <- c(
+        sprintf("SUM(v%d) AS v%d", seq_len(k), seq_len(k)),
+        sprintf("SUM(CASE WHEN v%d IS NULL THEN 1 ELSE 0 END) AS vn%d", seq_len(k), seq_len(k))
+    )
     res <- xtx_query(
         fr,
         sprintf(
             "SELECT %s FROM (SELECT %s FROM (%s) AS s WHERE %s) AS b GROUP BY GROUPING SETS (%s)",
-            paste(c(keys, sums(vs, "v"), sums(ts, "t")), collapse = ", "),
+            paste(c(keys, sums), collapse = ", "),
             paste(fields, collapse = ", "),
             fr$src$select,
             fr$filter,
-            paste(sets, collapse = ", ")
+            paste(sprintf("(%s)", keys), collapse = ", ")
         )
     )
     ## (codes are never missing: the rows of grouping j are those with g_j)
     gk <- lapply(seq_along(gs), function(j) !is.na(res[[paste0("g", j)]]))
-    out <- lapply(seq_along(groups), function(j) {
+    lapply(seq_along(groups), function(j) {
         r <- gk[[j]]
         for (l in seq_along(gs)[-j]) {
             r <- r & !gk[[l]]
@@ -1813,25 +1802,6 @@ xtx_c_groupsums <- function(col, groups, total = NULL) {
         }
         m
     })
-    tot <- NULL
-    if (length(ts)) {
-        r <- Reduce(`&`, lapply(gk, `!`))
-        tot <- vapply(
-            seq_along(ts),
-            function(u) {
-                if (!any(r)) {
-                    return(0)
-                }
-                if (as.numeric(res[[paste0("tn", u)]][r][1L]) > 0) {
-                    return(NA_real_)
-                }
-                v <- as.double(res[[paste0("t", u)]][r][1L])
-                if (is.na(v)) 0 else v
-            },
-            0
-        )
-    }
-    list(groups = out, total = tot)
 }
 
 ## weighted counts by pair of coded groups: Ga x Gb dgCMatrix
@@ -1883,31 +1853,10 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## Column sums of a design within several coded groups at once:
-## xtx_p_colsums_groups(x, groups, extra = NULL), x possibly scaled (s * x),
-## groups a list of xtx_c_codes(), extra a column (k columns) or NULL. Returns
-## one list(S = G x p sums of the scaled design, n = G sums of the scale (the
-## counts without one), extra = G x k sums of scale * extra) per grouping.
-## In memory: one pass of the structured kernel for all groupings when it
-## applies (xtx_fe_struct_gsum), else the row kernels; remotely, one GROUP BY
-## per grouping combines the design, scale, and extra column sums.
-xtx_p_colsums_groups <- function(x, groups, extra = NULL) {
-    if (inherits(x, "xtx_remote")) {
-        s <- x$scale
-        one <- xtx_column(xtx_remote_unscaled(x), s %||% "CAST(1 AS DOUBLE)")
-        totals <- if (is.null(extra)) one else xtx_c_cbind(one, one * extra)
-        x <- xtx_design_with(x, list(totals, groups))
-        return(lapply(groups, function(g) {
-            cs <- xtx_sql_colsums(x, list(sql = unclass(g$codes)$sql), s, FALSE, group_totals = unclass(totals)$sql)
-            i <- as.integer(cs$keys)
-            S <- matrix(0, g$G, ncol(x))
-            S[i, ] <- cs$sums
-            ns <- matrix(0, g$G, ncol(cs$totals))
-            ns[i, ] <- cs$totals
-            list(S = S, n = ns[, 1L], extra = if (!is.null(extra)) ns[, -1L, drop = FALSE])
-        }))
-    }
-    ## in memory: the plain design and its row scale
+## Column sums of a design in memory, x, possibly scaled (s * x), within the
+## coded groups of a list of xtx_c_codes(): one G x p matrix per grouping.
+xtx_p_colsums_groups <- function(x, groups) {
+    ## the plain design and its row scale
     w <- NULL
     D <- x
     if (xtx_is_comb(x)) {
@@ -1924,44 +1873,28 @@ xtx_p_colsums_groups <- function(x, groups, extra = NULL) {
             rep_len(as.double(s), nrow(D))
         }
     }
-    xtx_gsums_memory(D, w, groups, extra)
+    xtx_gsums_memory(D, w, groups)
 }
 
-## In memory: xtx_p_colsums_groups() of design D scaled by w (NULL for 1).
-xtx_gsums_memory <- function(D, w, groups, extra = NULL) {
+## xtx_p_colsums_groups() of a plain design D scaled by w (NULL for 1): one
+## pass of the structured kernel for all groupings when it applies
+## (xtx_fe_struct_gsum), else the row kernels.
+xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
-    ## (the kernels take a vector as one column: no copy of a double)
-    Y <- extra
-    if (!is.null(Y) && !is.double(Y)) {
-        storage.mode(Y) <- "double"
-    }
     if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), Y, TRUE, design_threads())
-        ## the rows of the cells before the K extra columns
-        q <- nrow(M[[1L]]) - (if (is.null(Y)) 0L else NCOL(Y))
+        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), design_threads())
         plan <- xtx_gsum_plan(D)
-        return(lapply(seq_along(groups), function(k) {
-            m <- M[[k]]
-            list(
-                S = .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan),
-                n = m[1L, ],
-                extra = if (is.null(Y)) NULL else t(m[q + seq_len(NCOL(Y)), , drop = FALSE])
-            )
-        }))
+        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan)))
     }
     one <- w %||% rep(1, nrow(D))
-    nt <- design_threads()
+    J <- as_jac(D)
     lapply(seq_along(groups), function(k) {
-        J <- as_jac(D)
-        W <- matrix(one, ncol = 1L)
-        S <- if (jac_kernel_ok(J)) {
-            t(xtx_crossprod_kernel(J, W, codes[[k]], G[k]))
+        if (jac_kernel_ok(J)) {
+            t(xtx_crossprod_kernel(J, matrix(one, ncol = 1L), codes[[k]], G[k]))
         } else {
-            .Call(C_xtx_fe_gsum, codes[[k]], G[k], one * as.matrix(D), nt)
+            .Call(C_xtx_fe_gsum, codes[[k]], G[k], one * as.matrix(D), design_threads())
         }
-        ns <- .Call(C_xtx_fe_gsum, codes[[k]], G[k], cbind(one, if (!is.null(Y)) one * Y), nt)
-        list(S = S, n = ns[, 1L], extra = if (!is.null(Y)) ns[, -1L, drop = FALSE])
     })
 }
 

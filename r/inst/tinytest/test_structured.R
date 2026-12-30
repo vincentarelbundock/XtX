@@ -231,7 +231,7 @@ for (n in c(30, 400)) {
             expect_true(close_to(D %*% B, X %*% B), info = paste(info, "mult"))
             expect_true(close_to(design_statistic(D, "sum", by = g), rowsum(X, g)), info = paste(info, "group sums"))
             gs <- XtX:::xtx_p_colsums_groups(w * D, list(XtX:::xtx_c_codes(g, 5L)))[[1L]]
-            expect_true(close_to(gs$S, rowsum(w * X, g)), info = paste(info, "structured group sums"))
+            expect_true(close_to(gs, rowsum(w * X, g)), info = paste(info, "structured group sums"))
             expect_true(close_to(quadratic_diagonal(D, diag(ncol(X))), rowSums(X^2)), info = paste(info, "quad"))
         }
     }

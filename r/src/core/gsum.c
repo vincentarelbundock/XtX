@@ -13,19 +13,18 @@
 #endif
 
 /* ------------------------------------------------------------------------
-   Structured grouped sums (see R/absorb.R of xtx.fit, xf_fe_moments()).
+   Structured grouped sums.
 
-   For each fixed effect k with codes c_k (1..G_k), a Q x G_k matrix whose
+   For each grouping k with codes c_k (1..G_k), a Q x G_k matrix whose
    column g holds, over the rows i with c_k(i) = g:
      row 0:                 sum w_i
      rows off_t + F + L_t u: sum w_i N_t(i)[u] over rows with F_t(i) = F
                             (term t of the design, its combined level F and
                             numeric product u; see structured.c), for every
-                            term but the intercept (row 0 covers it);
-     rows offY + j:         sum w_i Y_ij.
-   One pass over the rows for all fixed effects: the Q sums of a row for
-   effect k are contiguous, so that each row touches one or two cache lines
-   per effect.  `terms = FALSE` skips the design (row 0 and Y only).
+                            term but the intercept (row 0 covers it).
+   One pass over the rows for all groupings: the Q sums of a row for
+   grouping k are contiguous, so that each row touches one or two cache
+   lines per grouping.
 
    On several threads: fixed row chunks (whole blocks of BLOCK rows), each
    with its own sums, added in chunk order (xtx_reduce_threads()); one
@@ -58,10 +57,10 @@ typedef struct {
     int nbc;
     const int *rterm;    /* the terms of the row loop, nrt of them */
     int nrt, nsimple; /* first nsimple use input codes and values directly */
-    int nk, Q, K, offY;
+    int nk, Q;
     int ncount;          /* 1: the sums of the weights by column too (no row loop) */
     const int *const *codes;
-    const double *w, *Y;
+    const double *w;
     const int *G;
     const double *const *columns;
 } gsum_ctx;
@@ -130,9 +129,9 @@ typedef struct {
     double ***N;
 } gsum_job;
 
-/* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed before the row pass), in
+/* dacc: per grouping k, nbc accumulators of G[k] doubles (zeroed before the row pass), in
    blocks of GSUM_COLS columns (see gsum_cols()), then ncount more for the
-   sums of the weights.  With no term left to the row loop and no Y
+   sums of the weights.  With no term left to the row loop
    (ncount), those sums are made by column too: the row loop would visit
    a line of the Q x G matrix per row for them alone. */
 static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int first, int last)
@@ -145,7 +144,7 @@ static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int
     (void) first; (void) last;
     const sctx *S = C->S;
     xtx_len n = S->n;
-    int Q = C->Q, K = C->K, offY = C->offY, nbc = C->nbc, nd = nbc + C->ncount;
+    int Q = C->Q, nbc = C->nbc, nd = nbc + C->ncount;
     /* the terms summed by column, each over all the rows of the chunk, so
        that its accumulator stays in cache (codes are 1..G[k]) */
     for (int k = 0; k < C->nk && nd > 0; k++) {
@@ -205,8 +204,6 @@ static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int
 		    for (int u = 0; u < Tt->ns; u++)
 			base[o + f + L * u] += wi * Nt[(size_t) u * BLOCK];
 		}
-		for (int j = 0; j < K; j++)
-		    base[offY + j] += wi * C->Y[i0 + r + (xtx_len) j * n];
 	    }
 	}
     }
@@ -276,7 +273,7 @@ int xtx_core_gsum_rows(const sctx *S)
 }
 
 void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const int *G,
-			  const double *w, const double *Y, int K, int nthreads, double **mats)
+			  const double *w, int nthreads, double **mats)
 {
     const sctx S = *Sp;
     xtx_len n = S.n;
@@ -284,8 +281,6 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     int *toff = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int));
     double work;
     int Q = gsum_offsets(&S, toff, &work);
-    int offY = Q;
-    Q += K;
     const double *columns[GSUM_DIRECT_MAX];
     int direct_cols = nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX;
     for (int t = 0; direct_cols && t < S.nt; t++) {
@@ -295,8 +290,6 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
         if (direct_cols)
             for (int j = 0; j < term->ns; j++) columns[toff[t] + j] = term->num[0] + (xtx_len) j * n;
     }
-    if (direct_cols)
-        for (int j = 0; j < K; j++) columns[offY + j] = Y + (xtx_len) j * n;
     int *bycol = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nbc = 0;
     int *rterm = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nrt = 0;
     for (int t = 0; !direct_cols && t < S.nt; t++) {
@@ -311,13 +304,13 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
             rterm[nsimple++] = t;
         }
     }
-    int ncount = !direct_cols && nrt == 0 && K == 0;
+    int ncount = !direct_cols && nrt == 0;
     /* one accumulator: the nk matrices */
     xtx_len *off = (xtx_len *) xtx_alloc((size_t) nk + 1, sizeof(xtx_len));
     off[0] = 0;
     for (int k = 0; k < nk; k++) off[k + 1] = off[k] + (xtx_len) Q * G[k];
     xtx_len len = off[nk];
-    work = nk * (work + K);
+    work = nk * work;
     int T = xtx_reduce_threads(nthreads, n, n * work, (double) len);
     /* one thread: the sums go to the matrices; otherwise each chunk sums
        into a contiguous buffer (chunk 0's: buf0), and the buffers are added
@@ -356,8 +349,8 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	for (int k = 0; k < nk; k++)
 	    dacc[t][k] = nbc + ncount > 0 ? (double *) xtx_alloc((size_t) (nbc + ncount) * G[k], sizeof(double)) : NULL;
     }
-    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, K, offY, ncount, codes, w, Y,
-                   G, direct_cols ? columns : NULL };
+    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, ncount, codes, w, G,
+                   direct_cols ? columns : NULL };
     gsum_job job = { &C, acc, dacc, wb, F, N };
     for (int t = 0; t < T; t++) {
         if (t) xtx_clear_output(bufs[t], len);

@@ -231,12 +231,12 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         if (xtx_is_design(x)) {
             if (inherits(x, "xtx_remote")) return(lapply(g, function(gi) xtx_group_sums(x, gi)))
             for (gi in g) xtx_groups_design(x, gi)
-            S <- lapply(xtx_p_colsums_groups(x, lapply(g, xtx_group_codes)), `[[`, "S")
+            S <- xtx_p_colsums_groups(x, lapply(g, xtx_group_codes))
             return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, colnames(x)), S, g))
         }
         cn <- xtx_groups_colnames(x)
         x <- xtx_groups_col(x, g[[1L]], "x")
-        S <- xtx_c_groupsums(x, lapply(g, xtx_group_codes))$groups
+        S <- xtx_c_groupsums(x, lapply(g, xtx_group_codes))
         return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, cn), S, g))
     }
     if (inherits(g, "xtx_groups")) {

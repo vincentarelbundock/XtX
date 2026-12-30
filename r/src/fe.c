@@ -7,9 +7,9 @@
  *  xtx_fe_crosstabs():  weighted crosstabs of a code vector with others, as
  *                      the compressed rows of G_a x G_b sparse matrices
  *                      with sorted, unique column indices;
- *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments,
- *                      the weights and other columns, for every grouping
- *                      at once, in one pass;
+ *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments
+ *                      and of the weights, for every grouping at once, in
+ *                      one pass;
  *  xtx_fe_code():       codes of a grouping variable and rows per level.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
@@ -175,50 +175,19 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
     return out;
 }
 
-/* ------------------------------------------------------------------------
-   Structured grouped sums (see R/absorb.R of xtx.fit, xf_fe_moments()).
-
-   For each fixed effect k with codes c_k (1..G_k), a Q x G_k matrix whose
-   column g holds, over the rows i with c_k(i) = g:
-     row 0:                 sum w_i
-     rows off_t + F + L_t u: sum w_i N_t(i)[u] over rows with F_t(i) = F
-                            (term t of the design, its combined level F and
-                            numeric product u; see structured.c), for every
-                            term but the intercept (row 0 covers it);
-     rows offY + j:         sum w_i Y_ij.
-   One pass over the rows for all fixed effects: the Q sums of a row for
-   effect k are contiguous, so that each row touches one or two cache lines
-   per effect.  `terms = FALSE` skips the design (row 0 and Y only).
-
-   On several threads: fixed row chunks (whole blocks of BLOCK rows), each
-   with its own sums, added in chunk order (xtx_reduce_threads()); one
-   thread is the single-threaded pass.  Returns the nk matrices.
-   ------------------------------------------------------------------------ */
-
-/* (the kernel is xtx_core_struct_gsum(), core/gsum.c) */
-SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP Y_, SEXP terms_,
-		       SEXP nthreads_)
+/* Structured grouped sums (the kernel is xtx_core_struct_gsum(),
+   core/gsum.c): one Q x G matrix per code vector. */
+SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
 {
     sctx S;
-    int use_terms = asLogical(terms_);
-    if (use_terms) {
-	PROTECT(build_sctx(&S, setup, vars));
-    } else {
-	PROTECT(R_NilValue);
-	S.nt = 0;
-	S.t = NULL;
-	S.n = XLENGTH(VECTOR_ELT(codes_, 0));
-    }
+    PROTECT(build_sctx(&S, setup, vars));
     R_xlen_t n = S.n;
     int nk = LENGTH(codes_);
     if (LENGTH(G_) != nk) error("internal error: one G per code vector");
     const int *G = INTEGER(G_);
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    int K = isNull(Y_) ? 0 : ncols(Y_);
-    const double *Y = K ? REAL_RO(Y_) : NULL;
-    if (K && nrows(Y_) != n) error("internal error: one row of Y per row");
-    int Q = xtx_core_gsum_rows(&S) + K;
+    int Q = xtx_core_gsum_rows(&S);
     const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
     for (int k = 0; k < nk; k++) {
 	SEXP ck = VECTOR_ELT(codes_, k);
@@ -233,7 +202,7 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	mats[k] = REAL(m);
 	xtx_clear_output(mats[k], (xtx_len) Q * G[k]);
     }
-    xtx_core_struct_gsum(&S, nk, codes, G, w, Y, K, asInteger(nthreads_), mats);
+    xtx_core_struct_gsum(&S, nk, codes, G, w, asInteger(nthreads_), mats);
     UNPROTECT(2);
     return out;
 }

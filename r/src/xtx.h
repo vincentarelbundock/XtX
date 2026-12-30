@@ -100,7 +100,7 @@ SEXP xtx_pair_values(SEXP, SEXP, SEXP, SEXP, SEXP);
 const double **xtx_basis_columns(SEXP basis, int n);
 SEXP xtx_fe_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_code(SEXP, SEXP);
 SEXP xtx_fe_recode(SEXP, SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
