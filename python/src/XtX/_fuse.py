@@ -90,8 +90,10 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     including calls through ordinary helper functions. Only dependencies of requested outputs run.
     Use ``out.input(array)`` to include an ordinary array before its first operation. Other operations on
     ordinary arrays run as usual. Keep the inputs unchanged until the block finishes. Use ``out.compute(x)``
-    to evaluate and cache a value for control flow or a function that requires concrete values. Printing
-    or converting to an array also evaluates a result. A deferred variable belongs to its block only.
+    to evaluate and cache a value for control flow or a function that requires concrete values. Printing,
+    converting to an array, and methods and attributes of an array such as ``x.std()`` or ``x.dtype`` also
+    evaluate a result. Only questions about its type have another answer than outside of a block:
+    ``isinstance(x, np.ndarray)`` is False. A deferred variable belongs to its block only.
     Use a separate block per iteration and do not nest contexts.
 
     ``out.explain(x)`` returns triples of node number, operation and stage. A negative stage is unused, odd

@@ -155,6 +155,10 @@ def _mean(x, *args, **kw):
     return x.mean(*args, **kw)
 
 
+# Methods that change an array in place. Operations recorded before the call would read the changed value.
+_MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
+
+
 class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
@@ -246,10 +250,30 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     def __float__(self):
         return float(self.graph.compute(self))
 
+    def __int__(self):
+        return int(self.graph.compute(self))
+
+    def __round__(self, ndigits=None):
+        return round(self.graph.compute(self), ndigits)
+
     def __repr__(self):
         if self.graph.closed:
             return "<finished design_fuse() operation>"
         return repr(self.graph.compute(self))
+
+    def __str__(self):
+        return repr(self) if self.graph.closed else str(self.graph.compute(self))
+
+    def __format__(self, spec):
+        return format(self.graph.compute(self), spec)
+
+    def __getattr__(self, name):
+        """Any other attribute or method is that of the value, computed now: x.std(), x.dtype, x.tolist()."""
+        if name.startswith("_"):  # (what Python and NumPy look for to learn what an object can do)
+            raise AttributeError(f"A design_fuse() operation has no attribute {name!r}.")
+        if name in _MUTATORS:
+            raise TypeError("Use compute() before mutating an array.")
+        return getattr(self.graph.compute(self), name)
 
     def __bool__(self):
         return bool(self.graph.compute(self))

@@ -496,6 +496,11 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     def to_numpy(self):
         return np.asarray(self)
 
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(np.asarray(self), name)
+
     def __repr__(self):
         return repr(np.asarray(self))
 
