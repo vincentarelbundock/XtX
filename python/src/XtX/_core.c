@@ -399,7 +399,7 @@ static int run_core(void (*job)(void *), void *arg)
 
 /* The calls into the core, as jobs for run_core(). */
 typedef struct { const sctx *S; int T; double *X; } fill_job;
-static void do_fill(void *v) { fill_job *a = v; xtx_core_fill(a->S, a->T, a->X); }
+static void do_fill(void *v) { fill_job *a = v; xtx_core_fill(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, a->S->p, a->T, a->X); }
 
 /* The compressed sparse columns of the dense matrix, from the row entries
    (xtx_rows_sparse_count() and _fill(): the values of xtx_core_fill(), bit

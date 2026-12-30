@@ -849,7 +849,7 @@ as.matrix.xtx_matrix <- function(x, ...) {
         x <- list(setup = x$setup, vars = x$vars)
         attr(x$vars, "row.names") <- xtx_row_names(x$vars)
     }
-    ans <- .Call(C_xtx_fill, x, design_threads())
+    ans <- .Call(C_xtx_fill, x, NULL, design_threads())
     if (!is.null(contrasts)) {
         attr(ans, "contrasts") <- contrasts
     }

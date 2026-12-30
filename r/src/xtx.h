@@ -36,14 +36,13 @@ typedef struct {
     int n, p, nvar, nterms, intercept;
     const int *factors, *nlevs, *columns, *count, *assign;
     SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
-    const char *used;               /* 0 for a variable of no term */
+    const char *used;               /* 0 for a variable of no term that is read */
 } xtx_design;
 void xtx_read_design(xtx_design *D, SEXP x);
 /* The variables, numbers as doubles: protect them while they are in use. */
 SEXP xtx_design_vars(const xtx_design *D);
 SEXP xtx_field(SEXP x, const char *name);
-SEXP xtx_fill(SEXP x, SEXP nthreads);
-SEXP xtx_fill_columns(SEXP, SEXP);
+SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
 SEXP xtx_cross(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);

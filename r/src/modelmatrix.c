@@ -9,10 +9,10 @@
  *
  *  The port splits R's single function in two.  xtx_setup() performs every
  *  check, contrast evaluation, warning and column-name computation in the
- *  same order as R.  xtx_fill() allocates and fills the matrix.  The fill
- *  performs exactly the same floating point operations, cell by cell, as
- *  R does; only the order in which rows are visited changes (row chunks,
- *  optionally on several threads), so the result is bitwise identical.
+ *  same order as R.  xtx_fill() allocates the matrix, and xtx_core_fill()
+ *  fills it with the floating point operations of R, cell by cell: only the
+ *  order in which cells are visited changes (blocks of rows, optionally on
+ *  several threads), so the result is bitwise identical.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -23,13 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#ifdef _OPENMP
-/* Rinternals.h defines match, which breaks LLVM's OpenMP pragmas. */
-#include <omp.h>
-#endif
 #include <R.h>
 #include <Rinternals.h>
 #include "xtx.h"
+#include "structured.h"
 
 /* Use stats' own message catalogue so messages are identical to stats.
    macOS builds of R define ENABLE_NLS, but the SDK lacks <libintl.h> unless
@@ -502,7 +499,7 @@ static const int *setup_ints(SEXP setup, int slot, R_xlen_t len)
 /* The one place where a design of R, a list with its set-up (xtx_setup()) and
    its variables, is read and checked: the fill and the kernels then read as
    many cells as the set-up says, without looking.  The codes of the factors
-   are not checked: a code without a level gives NA (LEVEL() below, level_of()
+   are not checked: a code without a level gives NA (xtx_core_fill(), level_of()
    in core/rows.c). */
 void xtx_read_design(xtx_design *D, SEXP x)
 {
@@ -584,371 +581,41 @@ SEXP xtx_design_vars(const xtx_design *D)
     return variable;
 }
 
-/* Unrolling the inner loops lets GCC at -O2 match the speed of R's own
-   routine (as compiled by R's build); it does not change any operation. */
-#if defined(__GNUC__) && !defined(__clang__)
-# define XTX_UNROLL _Pragma("GCC unroll 4")
-#else
-# define XTX_UNROLL
-#endif
-
-/* ---- Fill kernels: R's firstfactor/addfactor/firstvar/addvar, with a
-   leading dimension so that they can work on a block of rows.  Each cell
-   gets the same operations as in R. */
-
-/* The 0-based level of a code. NA and the codes outside the levels, which only
-   a malformed factor has, wrap to values above any level: one comparison finds
-   both, and the cell is NA, as in the row kernels (level_of() in core/rows.c). */
-#define LEVEL(code, adj) ((unsigned) (code) - 1u + (unsigned) (adj))
-
-static void firstfactor(double *x, R_xlen_t ldx, int nr, int ncx,
-			const double *c, int nrc, int ncc, const int *v, int adj)
+/* .Call(C_xtx_fill, x, cols, nthreads)
+   The columns `cols` (1-based) of the dense matrix, or (NULL) all of them with
+   the attributes of model.matrix(). The variables of x, the list given to R's
+   C routine, carry the row names. */
+SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads)
 {
-    for (int j = 0; j < ncc; j++) {
-	double *xj = &x[j * ldx];
-	const double *cj = &c[j * (R_xlen_t)nrc];
-	XTX_UNROLL
-	for (int i = 0; i < nr; i++)
-	    xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? cj[LEVEL(v[i], adj)] : NA_REAL;
-    }
-}
-
-static void addfactor(double *x, R_xlen_t ldx, int nr, int ncx,
-		      const double *c, int nrc, int ncc, const int *v, int adj)
-{
-    for (int k = ncc - 1; k >= 0; k--) {
-	for (int j = 0; j < ncx; j++) {
-	    double *xj = &x[j * ldx];
-	    double *yj = &x[(k * (R_xlen_t)ncx + j) * ldx];
-	    const double *ck = &c[k * (R_xlen_t)nrc];
-	    XTX_UNROLL
-	    for (int i = 0; i < nr; i++)
-		yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? ck[LEVEL(v[i], adj)] * xj[i] : NA_REAL;
-	}
-    }
-}
-
-/* firstfactor() and addfactor() of an index map of nrc levels (columns
-   j0 .. j0 + ncc - 1 of its matrix): the entry of a level is 1 in its column
-   and 0 elsewhere, with the same operations as on the matrix.
-
-   A column of the map is first written as a table over the levels (nrc
-   doubles), and the cells read the table, as firstfactor() and addfactor()
-   read a column of the matrix: comparing the map for each cell takes about
-   twice as long. The cells compare the map when there is no table: in a
-   block with fewer rows than the map has levels, where writing a table for
-   each column would cost more than the cells, or without memory. */
-static double *map_table(int nrc, int nr)
-{
-    return nrc <= nr ? (double *) malloc((size_t) nrc * sizeof(double)) : NULL;
-}
-
-static void map_column(double *tab, const int *map, int nrc, int col)
-{
-    for (int a = 0; a < nrc; a++)
-	tab[a] = map[a] == col ? 1.0 : 0.0;
-}
-
-static void firstfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
-			    const int *map, int nrc, int j0, int ncc, const int *v, int adj)
-{
-    double *tab = map_table(nrc, nr);
-    for (int j = 0; j < ncc; j++) {
-	double *xj = &x[j * ldx];
-	if (tab) {
-	    map_column(tab, map, nrc, j0 + j);
-	    XTX_UNROLL
-	    for (int i = 0; i < nr; i++)
-		xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? tab[LEVEL(v[i], adj)] : NA_REAL;
-	} else {
-	    for (int i = 0; i < nr; i++)
-		xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? (map[LEVEL(v[i], adj)] == j0 + j ? 1.0 : 0.0) : NA_REAL;
-	}
-    }
-    free(tab);
-}
-
-static void addfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
-			  const int *map, int nrc, int j0, int ncc, const int *v, int adj)
-{
-    double *tab = map_table(nrc, nr);
-    for (int k = ncc - 1; k >= 0; k--) {
-	if (tab) map_column(tab, map, nrc, j0 + k);
-	for (int j = 0; j < ncx; j++) {
-	    double *xj = &x[j * ldx];
-	    double *yj = &x[(k * (R_xlen_t)ncx + j) * ldx];
-	    if (tab) {
-		XTX_UNROLL
-		for (int i = 0; i < nr; i++)
-		    yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? tab[LEVEL(v[i], adj)] * xj[i] : NA_REAL;
-	    } else {
-		for (int i = 0; i < nr; i++)
-		    yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? (map[LEVEL(v[i], adj)] == j0 + k ? 1.0 : 0.0) * xj[i] : NA_REAL;
-	    }
-	}
-    }
-    free(tab);
-}
-
-static void firstvar(double *x, R_xlen_t ldx, int nr, int ncx,
-		     const double *c, R_xlen_t ldc, int ncc)
-{
-    for (int j = 0; j < ncc; j++) {
-	double *xj = &x[j * ldx];
-	const double *cj = &c[j * ldc];
-	XTX_UNROLL
-	for (int i = 0; i < nr; i++)
-	    xj[i] = cj[i];
-    }
-}
-
-static void addvar(double *x, R_xlen_t ldx, int nr, int ncx,
-		   const double *c, R_xlen_t ldc, int ncc)
-{
-    for (int k = ncc - 1; k >= 0; k--) {
-	for (int j = 0; j < ncx; j++) {
-	    double *xj = &x[j * ldx];
-	    double *yj = &x[(k * (R_xlen_t)ncx + j) * ldx];
-	    const double *ck = &c[k * ldc];
-	    XTX_UNROLL
-	    for (int i = 0; i < nr; i++)
-		yj[i] = ck[i] * xj[i];
-	}
-    }
-}
-
-/* One row range of a dense column into dst, with the operations
-   of the dense fill in the same order (including their handling of missing
-   codes). Within a term the first variable's column varies fastest; start
-   holds the first column of each term. converted is scratch for integer
-   numeric variables (allocated for the first, largest range). */
-typedef struct {
     xtx_design D;
-    int *start;
-    double *converted;
-} colfill;
-
-static void colfill_init(colfill *F, SEXP x)
-{
-    const xtx_design *D = &F->D;
-    xtx_read_design(&F->D, x);
-    F->start = (int *) R_alloc((size_t) D->nterms + 1, sizeof(int));
-    F->start[0] = D->intercept;
-    for (int t = 0; t < D->nterms; t++) F->start[t + 1] = F->start[t] + D->count[t];
-    F->converted = NULL;
-}
-
-static void colfill_column(colfill *F, int col, int r0, int rows, double *dst)
-{
-    const xtx_design *D = &F->D;
-    int n = D->n, nv = D->nvar;
-    if (col < 0 || col >= D->p) error("column index out of bounds");
-    int t = D->assign[col] - 1;
-    if (t < 0) {
-        for (int r = 0; r < rows; r++) dst[r] = 1.0;
-        return;
+    sctx S;
+    xtx_read_design(&D, x);
+    if (!isNull(cols)) {   /* only the variables of these columns */
+	char *used = (char *) R_alloc((size_t) D.nvar + 1, 1);
+	memset(used, 0, (size_t) D.nvar + 1);
+	const int *c = INTEGER_RO(cols);
+	for (int j = 0, last = 0; j < LENGTH(cols); j++) {
+	    if (c[j] < 1 || c[j] > D.p) error("column index out of bounds");
+	    int t = D.assign[c[j] - 1];
+	    if (t < 0 || t > D.nterms) error("internal error: a design that is not valid");
+	    if (!t || t == last) continue;
+	    for (int i = 0; i < D.nvar; i++) if (D.factors[(R_xlen_t) (t - 1) * D.nvar + i]) used[i] = 1;
+	    last = t;
+	}
+	D.used = used;
     }
-    int rem = col - F->start[t], first = 1;
-    for (int i = 0; i < nv; i++) {
-        int f = D->factors[i + (R_xlen_t) t * nv];
-        if (!f) continue;
-        SEXP v = VECTOR_ELT(D->vars, i);
-        if (D->nlevs[i]) {
-            SEXP cm = VECTOR_ELT(D->contr[f], i);
-            int nr = xtx_cm_nrow(cm), nc = xtx_cm_ncol(cm), adj = isLogical(v);
-            const int *codes = (adj ? LOGICAL(v) : INTEGER(v)) + r0;
-            if (xtx_is_cmap(cm)) {
-                if (first) firstfactor_map(dst, n, rows, 0, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
-                else addfactor_map(dst, n, rows, 1, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
-            } else {
-                const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
-                if (first) firstfactor(dst, n, rows, 0, c, nr, 1, codes, adj);
-                else addfactor(dst, n, rows, 1, c, nr, 1, codes, adj);
-            }
-            rem /= nc;
-        } else {
-            int nc = D->columns[i];
-            R_xlen_t offset = (R_xlen_t) (rem % nc) * n + r0;
-            const double *c;
-            if (TYPEOF(v) == INTSXP) {
-                if (!F->converted) F->converted = (double *) R_alloc(rows, sizeof(double));
-                const int *iv = INTEGER(v) + offset;
-                for (int r = 0; r < rows; r++)
-                    F->converted[r] = iv[r] == NA_INTEGER ? NA_REAL : (double) iv[r];
-                c = F->converted;
-            } else {
-                c = REAL(v) + offset;
-            }
-            if (first) firstvar(dst, n, rows, 0, c, n, 1);
-            else addvar(dst, n, rows, 1, c, n, 1);
-            rem /= nc;
-        }
-        first = 0;
+    PROTECT(design_terms(&S, &D));
+    int k = isNull(cols) ? S.p : LENGTH(cols);
+    SEXP out = PROTECT(allocMatrix(REALSXP, S.n, k));
+    xtx_core_fill(&S, XTX_ROWS_SEQUENTIAL, NA_REAL, isNull(cols) ? NULL : INTEGER_RO(cols), k, asInteger(nthreads), REAL(out));
+    if (isNull(cols)) {
+	SEXP names = PROTECT(allocVector(VECSXP, 2));
+	SET_VECTOR_ELT(names, 0, getAttrib(D.vars, R_RowNamesSymbol));
+	SET_VECTOR_ELT(names, 1, VECTOR_ELT(D.setup, XTX_SETUP_XNAMES));
+	setAttrib(out, R_DimNamesSymbol, names);
+	setAttrib(out, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
+	UNPROTECT(1);
     }
-}
-
-/* Check for interrupts after about 4M output cells per worker. Tests
-   lower the chunk size to exercise batch boundaries on small matrices. */
-#define FILL_CHUNK (XTX_RED_MIN_ROWS > 1 ? XTX_RED_MIN_ROWS / 2 : 1)
-#define FILL_CELLS ((FILL_CHUNK < 4096 ? FILL_CHUNK : 4096) * 1024)
-
-/* Fill only the requested columns. */
-SEXP xtx_fill_columns(SEXP x, SEXP cols)
-{
-    colfill F;
-    colfill_init(&F, x);
-    int k = LENGTH(cols), n = F.D.n;
-    SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
-    int cells = (int) FILL_CELLS;
-    int batch = (int) xtx_block_count(cells, n > 0 ? n : 1);
-    for (int j = 0; j < k; j++) {
-        int col = INTEGER(cols)[j] - 1;
-        double *dst = REAL(out) + (R_xlen_t) j * n;
-        int r0 = 0;
-        do {
-            int rows = n - r0 < cells ? n - r0 : cells;
-            colfill_column(&F, col, r0, rows, dst + r0);
-            r0 += rows;
-            if (r0 < n || (j + 1) % batch == 0) R_CheckUserInterrupt();
-        } while (r0 < n);
-    }
-    UNPROTECT(1);
+    UNPROTECT(2);
     return out;
-}
-
-/* Plain-C view of the variables, built on the main thread so the threaded
-   fill never calls the R API (REAL()/INTEGER() can allocate for ALTREP). */
-typedef struct {
-    const int *code;      /* factor or logical codes, or NULL */
-    const double *num;    /* numeric values, or NULL */
-    int adj, ncol;
-    const double *c[3];   /* contrast matrices for fik = 1, 2 */
-    const int *m[3];      /* or their index maps */
-    int nrc[3], ncc[3];
-} fillvar;
-
-static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
-		      int nVar, int nterms, int rhs_response, const int *factors,
-		      const int *nlevs, const int *columns, const int *count,
-		      const fillvar *fv)
-{
-    int jstart, jnext;
-    if ((jnext = jstart = intrcept) != 0)
-	for (int i = 0; i < nr; i++)
-	    rx[r0 + i] = 1.0;
-
-    for (int k = 0; k < nterms; k++) {
-	if (k == rhs_response) continue;
-	/* A term with no columns (e.g. an interaction with a zero-column
-	   matrix) writes nothing.  R's own routine still writes the other
-	   variables' columns here, past the end of the matrix. */
-	if (count[k] == 0) continue;
-	for (int i = 0; i < nVar; i++) {
-	    if (columns[i] == 0)
-		continue;
-	    int fik = factors[i + k * nVar];
-	    if (!fik) continue;
-	    const fillvar *v = &fv[i];
-	    double *base = &rx[jstart * n + r0];
-	    if (jnext == jstart) {
-		if (nlevs[i] > 0) {
-		    if (v->m[fik])
-			firstfactor_map(base, n, nr, jnext - jstart, v->m[fik], v->nrc[fik], 0, v->ncc[fik], v->code + r0, v->adj);
-		    else
-			firstfactor(base, n, nr, jnext - jstart, v->c[fik],
-				    v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
-		    jnext = jnext + v->ncc[fik];
-		}
-		else {
-		    firstvar(base, n, nr, jnext - jstart, v->num + r0, n, v->ncol);
-		    jnext = jnext + v->ncol;
-		}
-	    }
-	    else {
-		if (nlevs[i] > 0) {
-		    if (v->m[fik])
-			addfactor_map(base, n, nr, jnext - jstart, v->m[fik], v->nrc[fik], 0, v->ncc[fik], v->code + r0, v->adj);
-		    else
-			addfactor(base, n, nr, jnext - jstart, v->c[fik],
-				  v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
-		    jnext = jnext + (jnext - jstart) * (v->ncc[fik] - 1);
-		}
-		else {
-		    addvar(base, n, nr, jnext - jstart, v->num + r0, n, v->ncol);
-		    jnext = jnext + (jnext - jstart) * (v->ncol - 1);
-		}
-	    }
-	}
-	jstart = jnext;
-    }
-}
-
-/* .Call(C_xtx_fill, x, nthreads)
- * The variables of x, the list given to R's C routine, carry the row names. */
-SEXP xtx_fill(SEXP design, SEXP nthreads_)
-{
-    xtx_design D;
-    xtx_read_design(&D, design);
-    const int *nlevs = D.nlevs, *columns = D.columns, *count = D.count, *fac = D.factors;
-    int rhs_response = asInteger(VECTOR_ELT(D.setup, XTX_SETUP_RHS_RESPONSE)), intrcept = D.intercept,
-	nVar = D.nvar, nterms = D.nterms, nthreads = asInteger(nthreads_), nc = D.p, n = D.n;
-    SEXP rnames = PROTECT(getAttrib(D.vars, R_RowNamesSymbol));
-    SEXP variable = PROTECT(xtx_design_vars(&D));
-
-    fillvar *fv = (fillvar *) R_alloc(nVar > 0 ? nVar : 1, sizeof(fillvar));
-    for (int i = 0; i < nVar; i++) {
-	fillvar *v = &fv[i];
-	memset(v, 0, sizeof(fillvar));
-	if (!D.used[i]) continue;
-	SEXP var_i = VECTOR_ELT(variable, i);
-	v->ncol = ncols(var_i);
-	if (nlevs[i] > 0) {
-	    v->code = INTEGER(var_i);
-	    v->adj = isLogical(var_i) ? 1 : 0;
-	    for (int f = 1; f <= 2; f++) {
-		if (!(D.used[i] & f)) continue;
-		SEXP cm = VECTOR_ELT(D.contr[f], i);
-		if (xtx_is_cmap(cm)) v->m[f] = INTEGER(cm);
-		else v->c[f] = REAL(cm);
-		v->nrc[f] = xtx_cm_nrow(cm);
-		v->ncc[f] = xtx_cm_ncol(cm);
-	    }
-	} else {
-	    v->num = REAL(var_i);
-	}
-    }
-
-    SEXP x = PROTECT(allocMatrix(REALSXP, n, nc));
-    double *rx = REAL(x);
-    /* Each batch joins its workers before the main thread calls R.
-       Even a very wide matrix must fit at least one row per worker. */
-    nthreads = xtx_worker_count(nthreads, xtx_block_count(n, FILL_CHUNK));
-    R_xlen_t batch = xtx_block_count(FILL_CELLS, nc > 0 ? nc : 1) * nthreads;
-    for (R_xlen_t start = 0; start < n && nc > 0; start += batch) {
-	int rows = (int) (n - start < batch ? n - start : batch);
-	if (nthreads == 1) {
-	    fill_rows(rx, n, (int) start, rows, intrcept, nVar, nterms, rhs_response,
-		      fac, nlevs, columns, count, fv);
-	} else {
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(nthreads) schedule(static)
-#endif
-	    for (int t = 0; t < nthreads; t++) {
-		int lo = (int) xtx_chunk_start(rows, nthreads, t, 1);
-		int hi = (int) xtx_chunk_start(rows, nthreads, t + 1, 1);
-		if (hi > lo)
-		    fill_rows(rx, n, (int) start + lo, hi - lo, intrcept, nVar, nterms,
-			      rhs_response, fac, nlevs, columns, count, fv);
-	    }
-	}
-	if (XLENGTH(x) >= FILL_CELLS) R_CheckUserInterrupt();
-    }
-
-    SEXP tnames = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(tnames, 0, rnames);
-    SET_VECTOR_ELT(tnames, 1, VECTOR_ELT(D.setup, XTX_SETUP_XNAMES));
-    setAttrib(x, R_DimNamesSymbol, tnames);
-    setAttrib(x, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
-    UNPROTECT(4);
-    return x;
 }

@@ -14,8 +14,8 @@ codes <- rep(1:2, 6)
 plan <- .Call(ns$C_xtx_gop_plan, D, p, 0L)
 
 kernels <- list(
-    fill = function(x) .Call(ns$C_xtx_fill, x, 1L),
-    fill_columns = function(x) .Call(ns$C_xtx_fill_columns, x, 1:2),
+    fill = function(x) .Call(ns$C_xtx_fill, x, NULL, 1L),
+    fill_columns = function(x) .Call(ns$C_xtx_fill, x, 1:2, 1L),
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
@@ -93,3 +93,5 @@ for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.
 expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, NULL, 1L, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_jac_predict, D, p + 1L, NULL, matrix(1), NULL, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_contract_gsum, small, kernels$fe_gsum(D)[[1L]]), "another design")
+expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
+expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")

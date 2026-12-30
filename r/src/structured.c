@@ -81,43 +81,41 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
 
 /* Terms of a plain design (the intercept is a term with no component).
    Protect the returned variables for as long as S is in use. */
-SEXP build_sctx(sctx *S, SEXP x)
+SEXP design_terms(sctx *S, const xtx_design *D)
 {
-    xtx_design D;
-    xtx_read_design(&D, x);
-    SEXP variable = PROTECT(xtx_design_vars(&D));
-    S->n = D.n;
-    S->p = D.p;
-    S->t = (sterm *) R_alloc((size_t) D.nterms + 1, sizeof(sterm));
+    SEXP variable = PROTECT(xtx_design_vars(D));
+    S->n = D->n;
+    S->p = D->p;
+    S->t = (sterm *) R_alloc((size_t) D->nterms + 1, sizeof(sterm));
     S->nt = 0;
     /* one block for the components of all terms, each term's part sized
        to its components (xtx_core_term_store()) */
-    int *nc = (int *) R_alloc((size_t) D.nterms + 1, sizeof(int));
+    int *nc = (int *) R_alloc((size_t) D->nterms + 1, sizeof(int));
     size_t total = 0;
-    for (int k = 0; k < D.nterms; k++) {
+    for (int k = 0; k < D->nterms; k++) {
 	nc[k] = 0;
-	if (D.count[k] <= 0) continue;
-	for (int i = 0; i < D.nvar; i++) nc[k] += D.factors[i + (R_xlen_t) k * D.nvar] != 0;
+	if (D->count[k] <= 0) continue;
+	for (int i = 0; i < D->nvar; i++) nc[k] += D->factors[i + (R_xlen_t) k * D->nvar] != 0;
 	total += xtx_core_term_store(nc[k]);
     }
     char *store = (char *) R_alloc(total > 0 ? total : 1, 1);
     int off = 0;
-    if (D.intercept) {
+    if (D->intercept) {
 	xtx_core_term_intercept(&S->t[S->nt++], 0);
 	off = 1;
     }
-    for (int k = 0; k < D.nterms; k++) {
-	if (D.count[k] <= 0) continue;
+    for (int k = 0; k < D->nterms; k++) {
+	if (D->count[k] <= 0) continue;
 	sterm *T = &S->t[S->nt++];
-	xtx_core_term_begin(T, off, D.count[k], nc[k], store);
+	xtx_core_term_begin(T, off, D->count[k], nc[k], store);
 	store += xtx_core_term_store(nc[k]);
-	off += D.count[k];
-	for (int i = 0; i < D.nvar; i++) {
-	    int fik = D.factors[i + (R_xlen_t) k * D.nvar];
+	off += D->count[k];
+	for (int i = 0; i < D->nvar; i++) {
+	    int fik = D->factors[i + (R_xlen_t) k * D->nvar];
 	    if (!fik) continue;
 	    SEXP var_i = VECTOR_ELT(variable, i);
-	    if (D.nlevs[i] > 0) {
-		SEXP cm = VECTOR_ELT(D.contr[fik], i);
+	    if (D->nlevs[i] > 0) {
+		SEXP cm = VECTOR_ELT(D->contr[fik], i);
 		if (xtx_is_cmap(cm))
 		    xtx_core_term_factor_map(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
 					     INTEGER_RO(cm), LENGTH(cm), xtx_cm_ncol(cm));
@@ -125,12 +123,22 @@ SEXP build_sctx(sctx *S, SEXP x)
 		    xtx_core_term_factor(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
 					 REAL_RO(cm), nrows(cm), ncols(cm));
 	    } else {
-		xtx_core_term_numeric(T, i, REAL_RO(var_i), D.columns[i]);
+		xtx_core_term_numeric(T, i, D->used[i] ? REAL_RO(var_i) : NULL, D->columns[i]);
 	    }
 	}
 	xtx_core_term_end(T);
     }
     UNPROTECT(1);
+    return variable;
+}
+
+SEXP build_sctx(sctx *S, SEXP x)
+{
+    xtx_design D;
+    xtx_read_design(&D, x);
+    SEXP variable = design_terms(S, &D);
+    for (int t = 0; t < S->nt; t++)
+	if (S->t[t].nf + S->t[t].nn >= SMAXC) error("internal error: term with too many variables");
     return variable;
 }
 

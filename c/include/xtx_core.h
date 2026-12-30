@@ -262,7 +262,7 @@ typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int f
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
 
 /* The per-component arrays of a term have ncap entries (its number of
-   components, at most SMAXC - 1), in storage the host provides
+   components; more than SMAXC - 1 for xtx_core_fill() alone), in storage the host provides
    (xtx_core_term_store()), so that a term takes the memory of the
    components it has rather than of SMAXC. */
 typedef struct {
@@ -292,8 +292,9 @@ typedef struct {
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts
    (or marks the term too large for the structured kernels: L = -1).
-   `store` holds the arrays of the term's `ncomp` components (at most
-   SMAXC - 1): xtx_core_term_store(ncomp) bytes, aligned for a pointer,
+   `store` holds the arrays of the term's `ncomp` components (the host
+   checks that there are fewer than SMAXC, except for xtx_core_fill()):
+   xtx_core_term_store(ncomp) bytes, aligned for a pointer,
    that must outlive the term (a multiple of 16 bytes, so that the stores
    of several terms can follow one another in one block). */
 size_t xtx_core_term_store(int ncomp);
@@ -550,15 +551,13 @@ int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, 
 void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int *col,
 			     const double *val, double *o);
 
-/* The dense model matrix X (n x p, column-major; every entry is written):
+/* The dense model matrix X (n x k, column-major; every entry is written): the
+   columns `cols` (k of them, 1-based), or all of them (NULL, k = p).
    X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
    the product of its components' values (numeric values and contrast
-   entries) in the order formulaic multiplies them: the product of the
-   components with several columns, in the order they were added, times
-   the product of the components with one column, in that order:
-   ((m_1 m_2) ...) ((s_1 s_2) ...). (The R package has its own fill, in
-   the order of R's model.matrix().) */
-void xtx_core_fill(const sctx *S, int nthreads, double *X);
+   entries) in the order of the host (XTX_ROWS_SEQUENTIAL or
+   XTX_ROWS_FORMULAIC, below).  na: the value of a code without a level. */
+void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted

@@ -1159,15 +1159,7 @@ xtx_p_columns <- function(x, cols) {
         dimnames(out) <- dn
         return(out)
     }
-    out <- .Call(C_xtx_fill_columns, x, cols)
-    ## Two NaN operands can propagate different payloads in the full
-    ## interaction fill, which expands successive columns in place.
-    if (anyNA(out)) {
-        terms <- unique(x$setup$assign[cols])
-        if (any(base::colSums(x$setup$factors[, terms[terms > 0L], drop = FALSE] != 0L) > 1L)) {
-            return(as.matrix(x)[, cols, drop = FALSE])
-        }
-    }
+    out <- .Call(C_xtx_fill, x, cols, 1L)
     dimnames(out) <- list(rownames(x), colnames(x)[cols])
     out
 }
