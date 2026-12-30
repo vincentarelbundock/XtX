@@ -166,9 +166,11 @@ See #link("operations.html#groups")[Groups].
 
 == SQL engine
 
-For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns as stored, with the levels as integer codes. All of them come from one statement (`GROUP BY GROUPING SETS`), or a few under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
+For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns. All of them come from one statement (`GROUP BY GROUPING SETS`), or a few under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
 
 What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
+
+The scan also counts the rows with a value too large or too small for a plain product of doubles. When there are any, the statement runs again with slower products that keep these values.
 
 A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, into a column of a temporary table. It is then a column like any other. Only the R package does this, and only with DuckDB.
 
