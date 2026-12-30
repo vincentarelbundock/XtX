@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import _core, _options
-from ._graph import _map, _missing, _Node
+from ._graph import _map, _missing
 from ._numpy import unwrap
 from ._remote import RemoteDesign, RemoteTransposed, _quote
 from ._remote_columns import RemoteColumn, RemoteColumnT
@@ -291,20 +291,6 @@ class _Cells:
         if any(isinstance(x, (RemoteTransposed, RemoteColumnT, RemoteGroupsT)) for x in args):
             _fail(op)
         if not self.plan:
-            # A plain Cholesky factor already gives the triangular system.
-            # Do not run a second LU factorization on it.
-            if node.fun is np.linalg.solve and len(args) == 2 and not kw:
-                factor = node.args[0]
-                transposed = isinstance(factor, _Node) and factor.name == "transpose"
-                if transposed:
-                    factor = factor.args[0]
-                if (isinstance(factor, _Node) and factor.fun is np.linalg.cholesky
-                        and not factor.kw and a.ndim == 2 and a.dtype == np.float64
-                        and isinstance(b, np.ndarray) and b.ndim in (1, 2)
-                        and np.array_equal(a, np.triu(a) if transposed else np.tril(a))):
-                    from scipy.linalg import solve_triangular
-
-                    return solve_triangular(a, b, lower=not transposed)
             return node.fun(*args, **kw)
         return None
 

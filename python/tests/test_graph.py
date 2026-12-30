@@ -47,14 +47,18 @@ def test_blocked(monkeypatch):
     d = XtX.from_array(x)
     g = XtX.design_groups(d, np.arange(len(x)) % 100)
     expected = _within(x, g)
-    # Neither the grouping lookup nor a full dense copy should be needed.
-    def forbidden(*args, **kw):
-        raise AssertionError("unexpected dense intermediate")
+    # The means are looked up for a block of rows at a time.
+    rows, lookup = [], _core.group_lookup
 
-    monkeypatch.setattr(_core, "group_lookup", forbidden)
+    def spy(values, codes):
+        rows.append(len(codes))
+        return lookup(values, codes)
+
+    monkeypatch.setattr(_core, "group_lookup", spy)
     with XtX.design_fuse() as out:
         out.output(gram=_within(x, g), design=_within(d, g))
         assert sum(name == "within_gram" for _, name, _ in out.explain(out.outputs)) == 2
+    assert max(rows) < len(x) and sum(rows) == 2 * len(x)
     for value in out.values():
         np.testing.assert_allclose(value, expected, atol=1e-8)
 

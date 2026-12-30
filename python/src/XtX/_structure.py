@@ -154,9 +154,6 @@ class Builder:
         return c
 
     def numeric(self, key, columns, *, variant=None, names=None, expr=None, dtypes=None, copy=False):
-        cached = self.get(key, variant)
-        if cached is not None:
-            return cached
         if names is None:
             names = [""] * len(columns)
         if len(columns) != len(names) or any(a.shape != (self.n,) for a in columns):
@@ -171,9 +168,6 @@ class Builder:
 
     def factor(self, key, codes, names, *, variant=None, expr=None, dtypes=None, levels=None,
                cmap=None, contrast=None):
-        cached = self.get(key, variant)
-        if cached is not None:
-            return cached
         if codes.shape != (self.n,) or (cmap is None) == (contrast is None):
             raise ValueError("Expected one code per row and one contrast encoding.")
         if cmap is not None:

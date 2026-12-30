@@ -95,7 +95,7 @@ def _within(x, g, means):
     subtraction of two Gram matrices, even with a large common offset."""
     from ._design import Design
 
-    m = np.asarray(means, dtype=float)
+    m = np.asfortranarray(means, dtype=float)
     if m.shape != (g.G, x.shape[1]) or x.shape[0] != g.n:
         z = np.asarray(x) - g @ m
         return z.T @ z
@@ -105,46 +105,9 @@ def _within(x, g, means):
     for start in range(0, g.n, step):
         stop = min(start + step, g.n)
         block = x._fill_rows(start, stop) if isinstance(x, Design) else x[start:stop]
-        codes = g.codes[start:stop]
-        z = block - m[codes - 1]
-        z[codes == 0] = np.nan
+        z = block - _core.group_lookup(m, g.codes[start:stop])
         out += z.T @ z
     return out
-
-
-def _shared_solves(nodes):
-    """Use one factorization for ready, plain double-precision solves with the same matrix."""
-    groups = {}
-    for n in nodes:
-        if n.kw or n.fun not in (np.linalg.solve, np.linalg.inv) or not n.args or not isinstance(n.args[0], _Node):
-            continue
-        a = n.args[0].value
-        if type(a) is not np.ndarray or a.ndim != 2 or a.shape[0] != a.shape[1] or a.dtype != np.float64:
-            continue
-        if n.fun is np.linalg.solve:
-            b = n.args[1]
-            if isinstance(b, _Node):
-                b = b.value
-            if type(b) is not np.ndarray or b.ndim not in (1, 2) or b.shape[0] != len(a) or b.dtype != np.float64:
-                continue
-        else:
-            b = None
-        groups.setdefault(n.args[0].number, []).append((n, b))
-    for pairs in groups.values():
-        if len(pairs) < 2:
-            continue
-        a = pairs[0][0].args[0].value
-        rhs = np.column_stack([np.eye(len(a)) if b is None else b for n, b in pairs])
-        solutions = np.linalg.solve(a, rhs)
-        offset = 0
-        for n, b in pairs:
-            if b is not None and b.ndim == 1:
-                n.value = solutions[:, offset].copy()
-                offset += 1
-            else:
-                width = len(a) if b is None else b.shape[1]
-                n.value = solutions[:, offset:offset + width].copy()
-                offset += width
 
 
 def _constant_group(name, fun, args, kw):
@@ -557,7 +520,6 @@ class Scope(dict):
                 else:
                     from ._paired import prediction_pairs
 
-                    _shared_solves(nodes)
                     prediction_pairs(nodes)
                 for n in nodes:
                     if n.value is _missing:
