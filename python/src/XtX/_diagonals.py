@@ -153,9 +153,9 @@ def _remote_gram_diag(D: Any, w: Any, scale: Any = None) -> np.ndarray:
     if scale is not None:
         scale = copy(scale)
         scale._design = squared
-    with squared._using(w, scale):
-        s = None if scale is None else squared._expr(scale, "scale")
-        out = np.asarray(squared._colsums_by(None, w, False, diagonal=True, scale=s), dtype=np.float64)
+    s = None if scale is None else squared._expr(scale, "scale")
+    out = np.asarray(squared._colsums_by(None, w, False, squared._nodes(w, scale), diagonal=True, scale=s),
+                     dtype=np.float64)
     if squared._n is not None:
         D._remember_n(squared._n)
     return out

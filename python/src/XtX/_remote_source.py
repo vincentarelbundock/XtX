@@ -6,11 +6,12 @@ Kata e711.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
+import threading
 import uuid
 import weakref
 from collections import deque
-from functools import cached_property
 from typing import Any
 
 from . import _core
@@ -67,42 +68,56 @@ def is_relation(x: Any) -> bool:
 
 
 class RelationConnection:
-    """The part of a connection that a remote design uses, for the connection of a relation, which duckdb does not
-    give: each statement reads the relation by the name NAME, that duckdb defines for that statement alone."""
+    """The part of a connection that a remote design uses, for the connection of a relation: each statement reads the
+    relation by a name that duckdb defines for that statement alone. For that time it is a view of the connection, which
+    a statement of another thread can see too: each object has its own name, so that none reads another relation."""
 
-    NAME = "xtx_relation"
+    _numbers = itertools.count(1)
 
     def __init__(self, relation: Any):
-        self._relation = relation
+        self._relation, self.name = relation, f"xtx_relation_{next(self._numbers)}"
+        # (The object that the user has, or None: duckdb does not document it. Then two relations of one connection do
+        # not take turns, and duckdb refuses the second statement.)
+        self.connection = getattr(relation, "_con", None)
 
     def types(self) -> dict[str, str]:
         return dict(zip(self._relation.columns, map(str, self._relation.types)))
 
     def execute(self, sql: str) -> Any:
-        return self._relation.query(self.NAME, sql)
-
-    @cached_property
-    def id(self) -> int:
-        """The number of the connection, which other relations of it have too."""
-        return self.execute(_core.sql_text("fn", "connection", [])).fetchall()[0][0]
+        return self._relation.query(self.name, sql)
 
     def write(self, name: str, frame: Any) -> None:
         """Copy a data frame to the temporary table `name`. A relation has no register(): duckdb finds a frame by the
         name of a Python variable, but reads a table of that name first. So the variable has a random name."""
         variable = f"{name}_{uuid.uuid4().hex}"
-        eval("query(NAME, sql)", {variable: frame, "query": self._relation.query, "NAME": self.NAME,
+        eval("query(name, sql)", {variable: frame, "query": self._relation.query, "name": self.name,
                                   "sql": _core.sql_text("copy", name, variable)})
 
 
-# The temporary tables that nothing refers to, with their connections: a weak reference, or the number of that of a relation.
+def _connection(con: Any) -> Any:
+    """The connection of the user under `con`: the same object for its tables and for all its relations."""
+    return con.connection if isinstance(con, RelationConnection) and con.connection is not None else con
+
+
+_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_locks_guard = threading.Lock()
+
+
+def in_turn(con: Any) -> Any:
+    """The lock of a connection, from a statement to its rows: DuckDB refuses two statements at a time, and keeps the
+    result of execute() on the connection, where a thread could read the rows of another thread's statement."""
+    with _locks_guard:
+        return _locks.setdefault(_connection(con), threading.RLock())
+
+
+# The temporary tables that nothing refers to, with weak references to their connections.
 _unused: deque = deque()
 
 
 def _drop_later(owner: Any, con: Any, name: str) -> None:
     """Drop temporary table `name` once `owner` is gone.  That can be at any time, also while a result is read from the
     connection: the table is only listed here, and the next statement of XtX on the connection drops it."""
-    where = con.id if isinstance(con, RelationConnection) else weakref.ref(con)
-    weakref.finalize(owner, _unused.append, (where, name)).atexit = False
+    weakref.finalize(owner, _unused.append, (weakref.ref(_connection(con)), name)).atexit = False
 
 
 def _drop_unused(con: Any) -> None:
@@ -111,14 +126,10 @@ def _drop_unused(con: Any) -> None:
             where, name = _unused.popleft()
         except IndexError:  # (another thread)
             return
-        if isinstance(where, int):
-            here, alive = isinstance(con, RelationConnection) and con.id == where, True
-        else:
-            here, alive = where() is con, where() is not None
-        if here:
+        if where() is _connection(con):
             with contextlib.suppress(Exception):
                 con.execute(_core.sql_text("drop_table", name))
-        elif alive:
+        elif where() is not None:
             _unused.append((where, name))
 
 
@@ -126,7 +137,9 @@ def check_stable(con: Any, select: str, table: str | None) -> None:
     """Refuse a source that each query draws again: a sample, or a random function, in its text or in that of a view
     that it reads. Each product reads the source, and X'X and X'y would come from different rows."""
     text = con._relation.sql_query() if isinstance(con, RelationConnection) else select
-    if _core.sql_volatile(text, con.execute(_core.sql_text("definitions")).fetchall()):
+    with in_turn(con):
+        definitions = con.execute(_core.sql_text("definitions")).fetchall()
+    if _core.sql_volatile(text, definitions):
         raise ValueError(
             f"{'The relation' if table is None else table} gives other rows or values each time it is read (a sample, or "
             "a random function), and each product of a remote design reads it again. Store its rows in a table first.")
@@ -138,8 +151,8 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
 
     if table is not None:
         raise ValueError("Give `table` only with a connection.")
-    return remote_design(spec, RelationConnection(relation), _select=_core.sql_text("fn", "table", [RelationConnection.NAME]),
-                         **kw)
+    con = RelationConnection(relation)
+    return remote_design(spec, con, _select=_core.sql_text("fn", "table", [con.name]), **kw)
 
 
 def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):

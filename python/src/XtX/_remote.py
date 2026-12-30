@@ -40,7 +40,6 @@ from __future__ import annotations
 from ._graph import active, record
 
 import ast
-import contextlib
 import itertools
 import re
 from dataclasses import dataclass, field
@@ -52,7 +51,7 @@ import numpy as np
 from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
-from ._remote_source import _drop_unused
+from ._remote_source import _drop_unused, in_turn
 from ._numpy import unwrap
 from ._optional import F, pd
 from ._structure import Structure
@@ -385,7 +384,6 @@ class RemoteDesign(_RemoteRows):
 
     def __init__(self, con: Any, source: str, types: dict[str, str], layout: Callable,
                  filt: str, log: list, pending_levels: bool):
-        self._extra: tuple = ()
         self._held: tuple = ()  # what has the temporary tables that the source reads
         self._con, self._source, self._types = con, source, types
         self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
@@ -397,12 +395,16 @@ class RemoteDesign(_RemoteRows):
     @cached_property
     def _layout(self):
         """Resolve levels only when a product or the column layout needs them."""
-        structure, variables, ids, count = self._load_layout()
-        if count is not None:
-            self._remember_n(count)
-        del self._load_layout
-        self._pending_levels = False
-        return structure, variables, ids
+        with in_turn(self._con):
+            if "_layout" in self.__dict__:  # (another thread asked first)
+                return self.__dict__["_layout"]
+            structure, variables, ids, count = self._load_layout()
+            if count is not None:
+                self._remember_n(count)
+            self.__dict__["_layout"] = out = structure, variables, ids
+            del self._load_layout  # (it can refer to the design)
+            self._pending_levels = False
+            return out
 
     @property
     def _structure(self) -> Structure:
@@ -520,9 +522,10 @@ class RemoteDesign(_RemoteRows):
         if _explain.previewing.get():
             raise _explain.Pending()
         self._log.append(sql)
-        _drop_unused(self._con)
         try:
-            frame = self._con.execute(sql).df()
+            with in_turn(self._con):
+                _drop_unused(self._con)
+                frame = self._con.execute(sql).df()
         except Exception as e:
             # The database refuses a missing group key that only it reads, in a join or a product.
             key = re.search("the grouping variable `(.*)` has missing values", str(e), re.DOTALL)
@@ -532,10 +535,9 @@ class RemoteDesign(_RemoteRows):
         _explain.observe(self._con, self._source, sql, frame)
         return frame
 
-    @contextlib.contextmanager
-    def _using(self, *xs: Any):
-        """The scans inside the block read the nodes (the products and joins) that the lazy columns among `xs` name,
-        on top of the source of the design."""
+    def _nodes(self, *xs: Any) -> tuple:
+        """The nodes (the products and joins) that the lazy columns among `xs` name, which a scan reads on top of the
+        source of the design."""
         from ._remote_columns import RemoteColumn, _merge_nodes
 
         nodes: tuple = ()
@@ -545,19 +547,15 @@ class RemoteDesign(_RemoteRows):
                     raise ValueError("A column of another remote design cannot be used here (a subset or a design made "
                                      "again from the same data is another design: make the column again on this one).")
                 nodes = _merge_nodes(nodes, x._nodes)
-        old, self._extra = self._extra, nodes
-        try:
-            yield
-        finally:
-            self._extra = old
+        return nodes
 
-    def _desc_for(self, sql: str) -> tuple:
+    def _desc_for(self, sql: str, nodes: tuple) -> tuple:
         """The description with the source extended by the nodes of the lazy columns in use that `sql` names."""
-        if not self._extra:
+        if not nodes:
             return self._desc
         from ._remote_columns import _nodes_used, _render_nodes
 
-        src = _render_nodes(self._source, _nodes_used(self._extra, sql))
+        src = _render_nodes(self._source, _nodes_used(nodes, sql))
         return (src,) + tuple(self._desc[1:])
 
     def _expr(self, x: Any, what: str) -> str:
@@ -592,24 +590,25 @@ class RemoteDesign(_RemoteRows):
 
             query = _core.sql_text("rows", self._source, "TRUE", [sql], None, 0)
             bind = self._con.execute if isinstance(self._con, RelationConnection) else self._con.sql
-            ty = str(bind(query).types[0])
+            with in_turn(self._con):
+                ty = str(bind(query).types[0])
             if ty == "VARCHAR":
                 return _sql_fn("binary_text", sql), None
         if _binary_key(self._duckdb, ty):
             return f'{sql} COLLATE "binary"', None
         return sql, _exact_key(ty)
 
-    def _keys_exact(self, df: pd.DataFrame) -> pd.DataFrame:
-        """The group keys of a result as exact values, when the key is grouped by its text."""
-        conv = getattr(self, "_gconv", None)
+    @staticmethod
+    def _keys_exact(df: pd.DataFrame, conv: Any) -> pd.DataFrame:
+        """The group keys of a result as exact values, when the key is grouped by its text (_exact_key())."""
         if conv is not None and "__xtx_g" in df.columns:
             df["__xtx_g"] = pd.Series([conv(v) for v in df["__xtx_g"]], index=df.index, dtype=object)
         return df
 
-    def _scan(self, op: str, req: tuple, guard: bool = False):
+    def _scan(self, op: str, req: tuple, nodes: tuple = (), conv: Any = None, guard: bool = False):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         base, sqls, masks, items, roles, sets = _core.sql_request(
-            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), guard)
+            self._desc_for(repr(req), nodes), op, req, getattr(self._con, "dialect", "duckdb"), guard)
         if (len(sqls) > 1 or guard) and _core.sql_volatile(base, []):
             raise ValueError("This operation needs several scans and a SQL expression can change between them. "
                              "Store its values in a column first.")
@@ -618,7 +617,7 @@ class RemoteDesign(_RemoteRows):
             # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)
             keys = [nm for nm in df.columns if not nm.startswith("__xtx_m")]
             sums = df.iloc[:, len(keys):].to_numpy(dtype=np.float64, na_value=np.nan)
-            results.append((self._keys_exact(df[keys]), sums.T))
+            results.append((self._keys_exact(df[keys], conv), sums.T))
         cache: dict[tuple[int, int], _Cells] = {}
 
         def get(i: int):
@@ -632,7 +631,7 @@ class RemoteDesign(_RemoteRows):
 
         for i, (role, _, _) in enumerate(roles):
             if role == 11 and get(i)[1].sum() > 0:  # (a value too large or too small for plain products)
-                return self._scan(op, req, guard=True)
+                return self._scan(op, req, nodes, conv, guard=True)
         return base, roles, sets, get
 
     def _codes(self, j: int, keys: pd.Series) -> np.ndarray:
@@ -654,16 +653,13 @@ class RemoteDesign(_RemoteRows):
 
     # -- products ---------------------------------------------------------------
     def _moments(self, ys: list, w: Any, gram: bool, *, response_gram: bool = True, scale: Any = None, wy: Any = None):
-        with self._using(*ys, w, scale, wy):
-            return self._moments_in(ys, w, gram, response_gram, scale, wy)
-
-    def _moments_in(self, ys: list, w: Any, gram: bool, response_gram: bool, scale: Any, wy: Any):
+        nodes = self._nodes(*ys, w, scale, wy)
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         scale = None if scale is None else self._expr(scale, "scale")
         wy = None if wy is None else self._expr(wy, "scale")
         K = len(ys)
-        _, roles, sets, get = self._scan("moments", (ys, w, wy, gram, False, response_gram, scale))
+        _, roles, sets, get = self._scan("moments", (ys, w, wy, gram, False, response_gram, scale), nodes)
         gitems, xitems = [], []
         n = sw = 0.0
         yty = np.zeros((K, K)) if response_gram and K else None
@@ -721,28 +717,21 @@ class RemoteDesign(_RemoteRows):
         return RemoteTransposed(self)
 
     def _colsums(self, group: Any, w: Any, mean: bool):
-        with self._using(group, w):
-            return self._colsums_in(group, w, mean)
-
-    def _colsums_in(self, group: Any, w: Any, mean: bool):
+        nodes = self._nodes(group, w)
         grouped = group is not None
         g, conv = self._group_key(group) if grouped else (None, None)
         if conv is not None:  # (a scan returns what it groups by)
             g = _core.sql_text("fn", "text", [g])
-        old, self._gconv = getattr(self, "_gconv", None), conv
-        try:
-            return self._colsums_by(g, w, mean, name=group if isinstance(group, str) else "by")
-        finally:
-            self._gconv = old
+        return self._colsums_by(g, w, mean, nodes, conv, name=group if isinstance(group, str) else "by")
 
-    def _colsums_by(self, g: str | None, w: Any, mean: bool, *, diagonal: bool = False, scale: str | None = None,
+    def _colsums_by(self, g: str | None, w: Any, mean: bool, nodes: tuple, conv: Any = None, *, diagonal: bool = False, scale: str | None = None,
                     name: str = "by"):
         grouped = g is not None
         w = None if w is None else self._expr(w, "w")
         if diagonal:
-            _, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True))
+            _, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True), nodes)
         else:
-            _, roles, sets, get = self._scan("colsums", (g, w, mean))
+            _, roles, sets, get = self._scan("colsums", (g, w, mean), nodes, conv)
         titems, wna, nrows, sw = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
@@ -1080,9 +1069,10 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         if _explain.previewing.get():
             raise _explain.Pending()
         log.append(q)
-        result = con.execute(q)
+        with in_turn(con):
+            rows = con.execute(q).fetchall()
         _explain.observe(con, None, q)
-        return result
+        return rows
 
     duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
     from ._remote_source import RelationConnection, check_stable
@@ -1094,9 +1084,10 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         if table is not None or isinstance(con, RelationConnection):
             check_stable(con, select, table)
         if isinstance(con, RelationConnection):
-            types = con.types()
+            with in_turn(con):
+                types = con.types()
         else:
-            types = {r[0]: r[1] for r in run(_sql_fn("describe", select)).fetchall()}
+            types = {r[0]: r[1] for r in run(_sql_fn("describe", select))}
 
     variables = [_classify(e, types, duckdb, lk) for e, lk in _factors(spec.formula)]
     ys = [] if response is None else _response(response, types, duckdb)
@@ -1141,14 +1132,14 @@ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
             continue
         q = _sql_column(v.col)
         if types[v.col].startswith("ENUM"):
-            rng = run(_sql_fn("enum", q, select)).fetchall()
+            rng = run(_sql_fn("enum", q, select))
             cats = [str(x) for x in rng[0][0]] if rng else []
             proto[v.col] = pd.Categorical(cats, categories=cats)
             texts[v.col] = (cats, cats)
             continue
         key = f'{q} COLLATE "binary"' if _binary_key(duckdb, types[v.col]) else q
         rows = run(_core.sql_text("reduce", "sum", f"({select})", filt, [key, key], [], None, "duckdb", False, False,
-                                  [False, True])).fetchall()
+                                  [False, True]))
         if n is None:  # (the first scan of levels gives the number of complete rows too)
             n = sum(int(r[2]) for r in rows)
         if not rows:

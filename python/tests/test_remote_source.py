@@ -1,10 +1,13 @@
 """Remote designs on Parquet files, and the products of a weighted regression on a remote design."""
 
+import threading
+
 import numpy as np
 import pandas as pd
 import pytest
 
 import XtX
+from XtX import _reduce, _remote, _remote_source
 from _frames import design_matrix, moments
 
 duckdb = pytest.importorskip("duckdb")
@@ -345,3 +348,120 @@ def test_rows_that_change_between_queries_are_refused():
     with pytest.raises(RuntimeError, match="gave 101 rows, and 100 before"):
         D.crossprod()
     assert design_matrix("~ x", c, table="d").n == 101
+
+
+def test_threads_share_a_connection_and_a_design():
+    con = duckdb.connect()
+    con.register("frame", _frame())
+    con.execute("CREATE TABLE d AS SELECT * FROM frame")
+
+    def design():
+        return design_matrix("x + f", con, table="d")
+
+    shared, errors = design(), []
+    expected = [f(design()) for f in (lambda D: D.crossprod(), lambda D: D.T @ D.column("y"), lambda D: D.sum())]
+    start = threading.Barrier(4)
+
+    def work(D):
+        start.wait()
+        try:
+            for _ in range(8):
+                for f, e in zip((lambda: D.crossprod(), lambda: D.T @ D.column("y"), lambda: D.sum()), expected):
+                    _close(f(), e, 1e-9)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(D,)) for D in (shared, shared, design(), design())]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+
+
+def _designs(con, source):
+    """A design of each of two tables, whose X'X differ, on the connection `con`."""
+    for k in (1, 2):
+        con.execute(f"CREATE TABLE t{k} AS SELECT range * {k} AS x FROM range(5)")
+    if source == "name":
+        return [design_matrix("x", con, table=f"t{k}") for k in (1, 2)]
+    make = con.table if source == "table" else lambda t: con.sql(f"SELECT * FROM {t}")
+    return [design_matrix("x", make(f"t{k}")) for k in (1, 2)]
+
+
+@pytest.mark.parametrize("source", ["name", "table", "sql"])
+def test_no_statement_between_a_statement_and_its_rows(source, monkeypatch):
+    """The second design asks for its product when the first has sent its statement and has not read its rows."""
+    con = duckdb.connect()
+    first, second = _designs(con, source)
+    for D in (first, second):
+        assert D.crossprod().shape == (2, 2)  # (what a design reads once)
+    sent, held, overlap = threading.Event(), threading.Event(), []
+
+    class Slow:
+        """The connection of a design, that stops the first design between its statement and its rows."""
+
+        def __init__(self, con):
+            self.con = con
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+
+        def execute(self, sql):
+            result = self.con.execute(sql)
+            if threading.current_thread().name == "second":
+                sent.set()
+            else:
+                held.set()
+                overlap.append(sent.wait(1))  # (in turn, the second statement waits for these rows)
+            return result
+
+    lock = _remote_source.in_turn
+    monkeypatch.setattr(_remote, "in_turn", lambda c: lock(c.con if isinstance(c, Slow) else c))
+    monkeypatch.setattr(_remote, "_drop_unused", lambda c: None)
+    out = {}
+    for D in (first, second):
+        monkeypatch.setattr(D.__wrapped__, "_con", Slow(D._con))
+
+    def ask():
+        assert held.wait(30)
+        out["second"] = second.crossprod()
+
+    other = threading.Thread(target=ask, name="second")
+    other.start()
+    out["first"] = first.crossprod()
+    other.join(60)
+    np.testing.assert_allclose(out["first"], [[5, 10], [10, 30]])
+    np.testing.assert_allclose(out["second"], [[5, 20], [20, 120]])
+    assert overlap == [False]
+
+
+def test_what_takes_turns():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT 1 AS x")
+    relations = [_remote_source.RelationConnection(r) for r in (con.table("d"), con.sql("SELECT * FROM d"))]
+    assert all(_remote_source.in_turn(r) is _remote_source.in_turn(con) for r in relations)
+    # Two relations do not share the name that duckdb defines on the connection while it runs a statement.
+    assert relations[0].name != relations[1].name
+    cursor = con.cursor()
+    for own in (cursor, _remote_source.RelationConnection(cursor.table("d"))):
+        assert _remote_source.in_turn(own) is not _remote_source.in_turn(con)
+
+
+@pytest.mark.parametrize("source", ["name", "table"])
+def test_reduce_refuses_the_rows_of_another_statement(source, monkeypatch):
+    monkeypatch.setattr(_reduce, "_BATCH_ROWS", 2048)
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT range AS x FROM range(300000)")
+    D = design_matrix("x", con, table="d") if source == "name" else design_matrix("x", con.table("d"))
+
+    seen = []
+
+    def f(X):
+        if not seen:
+            con.execute("SELECT 1.0 AS v0, 2.0 AS v1 FROM range(9)")
+        seen.append(len(X))
+        return {"n": float(X.shape[0])}
+
+    with pytest.raises((RuntimeError, duckdb.Error), match="Another statement ran|open result"):
+        XtX.design_reduce(D, f)

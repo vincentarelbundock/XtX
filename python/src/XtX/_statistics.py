@@ -141,9 +141,9 @@ def _remote(x, stat, by, weights, constant):
     else:
         key = None if by is None else D._group_key(by)
     name = by if isinstance(by, str) else getattr(group, "key", "by")
-    with D._using(z, by, weights):
-        w = None if weights is None else D._expr(weights, "weights")
-        nodes = _nodes_used(D._extra, " ".join([*z._sql, key[0] if key else "", w or ""]))
+    nodes = D._nodes(z, by, weights)
+    w = None if weights is None else D._expr(weights, "weights")
+    nodes = _nodes_used(nodes, " ".join([*z._sql, key[0] if key else "", w or ""]))
     lazy = (group is not None and stat != "varying" and weights is None and
             (group.lazy or executing.get() is not None))
     if lazy:

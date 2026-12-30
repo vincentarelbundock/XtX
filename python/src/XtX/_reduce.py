@@ -263,8 +263,9 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
 def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
     """One query for the variables of the design and the inputs: two would not have the same order of the rows."""
     from ._remote import _sql_column, _sql_fn
-    from ._remote_columns import RemoteColumn
+    from ._remote_columns import RemoteColumn, _stem
     from ._remote_scaled import RemoteScaled
+    from ._remote_source import in_turn
 
     D = x._base if isinstance(x, RemoteScaled) else x
     lazy = [x._s] if D is not x else []
@@ -278,20 +279,23 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
             parts.append((list(v), False))
         else:
             parts.append(([] if v is None else [v], True))
-    with D._using(*lazy):
-        exprs = [_sql_fn("text", _sql_column(v.col)) if v.kind == "factor" else v.sql for v in D._vars]
-        nv = len(exprs)
-        exprs += [D._expr(c, "input") for cols, _ in parts for c in cols]
-        if D is not x:
-            exprs.append(D._expr(x._s, "scale"))
-        source = D._desc_for(" ".join(exprs))[0]
+    nodes = D._nodes(*lazy)
+    exprs = [_sql_fn("text", _sql_column(v.col)) if v.kind == "factor" else v.sql for v in D._vars]
+    nv = len(exprs)
+    exprs += [D._expr(c, "input") for cols, _ in parts for c in cols]
+    if D is not x:
+        exprs.append(D._expr(x._s, "scale"))
+    source = D._desc_for(" ".join(exprs), nodes)[0]
     exprs = exprs or ["1"]
-    sql = _core.sql_text("rows", source, D._filter, exprs, [f"v{i}" for i in range(len(exprs))])
+    stem = _stem("r")  # (names of this statement alone: see _frames())
+    names = [f"{stem}_{i}" for i in range(len(exprs))]
+    sql = _core.sql_text("rows", source, D._filter, exprs, names)
     D._log.append(sql)
-    result = D._con.execute(sql)
-    for frame in _frames(result):
+    with in_turn(D._con):
+        result = D._con.execute(sql)
+    for frame in _frames(result, D._con, names):
         n = len(frame)
-        column = [frame[f"v{i}"] for i in range(len(exprs))]
+        column = [frame[nm] for nm in names]
         arrays = {}
         for var, i in D._ids.items():
             v, a = D._vars[i - 1], column[i - 1]
@@ -310,10 +314,20 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
         yield design, values
 
 
-def _frames(result: Any) -> Iterator[pd.DataFrame]:
-    """The rows of a result of DuckDB, in data frames of about _BATCH_ROWS rows."""
+def _frames(result: Any, con: Any, names: list[str]) -> Iterator[pd.DataFrame]:
+    """The rows of a result of DuckDB, in data frames of about _BATCH_ROWS rows. Between two of them, another statement
+    can take the place of the result on the connection: its columns do not have these names."""
+    from ._remote_source import in_turn
+
     if hasattr(result, "fetch_df_chunk"):
-        while len(frame := result.fetch_df_chunk(-(-_BATCH_ROWS // 2048))):  # (in vectors of 2048 rows)
+        while True:
+            with in_turn(con):
+                frame = result.fetch_df_chunk(-(-_BATCH_ROWS // 2048))  # (in vectors of 2048 rows)
+            if frame is None or list(frame.columns) != names:
+                raise RuntimeError("Another statement ran on the connection while its rows were read in batches. Give "
+                                   "the function, or the other thread, a connection of its own: con.cursor().")
+            if not len(frame):
+                return
             yield frame
     else:  # (the result of a relation)
         for batch in result.to_arrow_reader(_BATCH_ROWS):

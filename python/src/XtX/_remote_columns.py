@@ -25,6 +25,7 @@ from . import _core
 from ._optional import pd
 from ._structure import kron_contrasts
 from ._remote import _exact_key, _sql_column, _sql_compare, _sql_double, _sql_fn
+from ._remote_source import in_turn
 
 _counter = itertools.count(1)
 
@@ -124,7 +125,8 @@ def _enum_dict(D: Any, col: str) -> list | None:
     """The values of the ENUM type of column `col` (whose position is the code of a level), read once."""
     cache = D.__dict__.setdefault("_enum_dicts", {})
     if col not in cache:
-        rows = D._con.execute(_sql_fn("enum", _sql_column(col), D._source)).fetchall()
+        with in_turn(D._con):
+            rows = D._con.execute(_sql_fn("enum", _sql_column(col), D._source)).fetchall()
         cache[col] = [str(x) for x in rows[0][0]] if rows else None
     return cache[col]
 

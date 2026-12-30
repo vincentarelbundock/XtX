@@ -265,9 +265,8 @@ class RemoteGroupsT:
             lazy = _grouped(g, ys, vec, "sum", None)
             if lazy is not None:
                 return lazy
-        with D._using(*ys):
-            exprs = [D._expr(y, "y") for y in ys]
-            src = D._desc_for(" ".join(exprs))[0]
+        exprs = [D._expr(y, "y") for y in ys]
+        src = D._desc_for(" ".join(exprs), D._nodes(*ys))[0]
         k, conv = g._sql_key()
         df = D._query(_reduce(D, "sum", f"({src})", [(k, conv)], exprs))
         pos = g._positions(df["k1"].to_numpy(), conv)
@@ -295,7 +294,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     from ._remote import _sql_column
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
-    from ._remote_source import RelationConnection, _drop_later, _drop_unused
+    from ._remote_source import RelationConnection, _drop_later, _drop_unused, in_turn
 
     D = g.design
     levels = g._index
@@ -307,16 +306,17 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     if isinstance(D._con, DialectConnection):
         join = _core.sql_text("join_values", [_literal(x) for x in levels], v.ravel(), key, conv is not None)
     else:
-        _drop_unused(D._con)
         frame = pd.DataFrame({"k1": levels, **dict(zip(names, v.T))})
-        if isinstance(D._con, RelationConnection):
-            D._con.write(stem, frame)
-        else:
-            D._con.register(stem + "_r", frame)
-            try:
-                D._con.execute(_core.sql_text("copy", stem, stem + "_r"))
-            finally:
-                D._con.unregister(stem + "_r")
+        with in_turn(D._con):
+            _drop_unused(D._con)
+            if isinstance(D._con, RelationConnection):
+                D._con.write(stem, frame)
+            else:
+                D._con.register(stem + "_r", frame)
+                try:
+                    D._con.execute(_core.sql_text("copy", stem, stem + "_r"))
+                finally:
+                    D._con.unregister(stem + "_r")
         join = _core.sql_text("join", stem, key, conv is not None)
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
     node = _Node(stem, _core.sql_text("joined", out), join, columns=tuple(out))
@@ -397,11 +397,11 @@ def _grouped(g, ys, vec, stat, weights):
     D = g.design
     if weights is not None and stat == "mean" and isinstance(D._con, DialectConnection):
         return None  # division by zero differs across engines
-    with D._using(*ys, weights):
-        from ._remote_columns import _nodes_used
-        exprs = [D._expr(y, "y") for y in ys]
-        w = None if weights is None else D._expr(weights, "weights")
-        nodes = _nodes_used(D._extra, " ".join([*exprs, w or ""]))
+    from ._remote_columns import _nodes_used
+    nodes = D._nodes(*ys, weights)
+    exprs = [D._expr(y, "y") for y in ys]
+    w = None if weights is None else D._expr(weights, "weights")
+    nodes = _nodes_used(nodes, " ".join([*exprs, w or ""]))
     if w is not None and stat == "sum":
         exprs, w = [_core.sql_text("fn", "*", [e, w]) for e in exprs], None
     if isinstance(D._con, DialectConnection):

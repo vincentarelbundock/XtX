@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import inspect
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextvars import copy_context
 from typing import TYPE_CHECKING, Any
 
@@ -302,24 +301,12 @@ def queries(D: RemoteDesign, sql: list[str], base: str | None = None) -> list[pd
     for c, s in zip(cells, share):
         if not s:
             c.value, c.done = D._query_now(c.sql), True
-    with _set_aside(D):
-        while not all(c.done for c in cells):
-            if _state.todo and len(_state.pending) < _DEPTH:
-                _state.todo.pop(0).evaluate()
-            else:
-                _flush()
+    while not all(c.done for c in cells):
+        if _state.todo and len(_state.pending) < _DEPTH:
+            _state.todo.pop(0).evaluate()
+        else:
+            _flush()
     return _values(cells)
-
-
-@contextlib.contextmanager
-def _set_aside(D: RemoteDesign) -> Iterator[None]:
-    """What a design keeps during an operation, away while others run on it."""
-    kept = D._extra, getattr(D, "_gconv", None)
-    D._extra, D._gconv = (), None
-    try:
-        yield
-    finally:
-        D._extra, D._gconv = kept
 
 
 def _flush() -> None:
