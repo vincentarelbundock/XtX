@@ -42,6 +42,9 @@
 \alias{print.xtx_column}
 \alias{cbind.xtx_matrix}
 \alias{cbind.xtx_column}
+\alias{rbind.xtx_matrix}
+\alias{is.na.xtx_matrix}
+\alias{anyNA.xtx_matrix}
 \alias{crossprod.xtx_column}
 \alias{\%*\%.xtx_column}
 \alias{t.xtx_column}
@@ -117,6 +120,12 @@
 \method{cbind}{xtx_matrix}(..., deparse.level = 1)
 
 \method{cbind}{xtx_column}(..., deparse.level = 1)
+
+\method{rbind}{xtx_matrix}(..., deparse.level = 1)
+
+\method{is.na}{xtx_matrix}(x)
+
+\method{anyNA}{xtx_matrix}(x, recursive = FALSE)
 
 \method{crossprod}{xtx_column}(x, y = NULL, ...)
 
@@ -243,6 +252,8 @@ columns.}
 one row or column.}
 
 \item{deparse.level}{Not used.}
+
+\item{recursive}{Not used.}
 
 \item{trim}{Only \code{0} is supported for a remote column.}
 
@@ -418,7 +429,8 @@ Row \code{i} of the result is \code{s1[i] * x1_i + s2[i] * x2_i}, for at most tw
 designs with the same rows and columns:
 \itemize{
 \item \code{s * D}, \code{D * s}, \code{D / s} and \code{-D}: scale the rows of \code{D} by \code{s}, a
-number or a vector with one value per row.
+number, or a vector or a matrix of one column with one value per row,
+such as \code{exp(D \%*\% b) * D}.
 \item \code{D1 + D2} and \code{D1 - D2}: add or subtract two designs.
 }
 
@@ -621,9 +633,11 @@ square: the coefficients keep few digits, fewer on more rows. Use
 \code{DBI::SQL()} expression or a remote column. \code{qr(D, y = "wage")} computes
 \verb{X'y} in the query of \verb{X'X}, for one or more column names, so that
 \code{qr.coef(q, "wage")} sends no other. \code{qr.coef()} and \code{qr.qty()} return their values. \code{qr.fitted()}, \code{qr.resid()},
-\code{qr.qy()} and \code{qr.Q()} write a temporary table, with the columns of the
-remote data: read it with \code{as.data.frame()}. For residuals that stay an
-expression, use \code{with(D, y - D \%*\% b)}.
+\code{qr.qy()} and \code{qr.Q()} make a temporary view (a temporary table on MySQL
+and MariaDB), with the columns of the remote data: read it with
+\code{as.data.frame()}. The view is not dropped: it stays until the connection
+closes, and until then PostgreSQL refuses to drop the table that it reads.
+For residuals without a view, use \code{with(D, y - D \%*\% b)}.
 \item Scaled rows: \code{"w" * D} (a column name), \code{DBI::SQL("1 / v") * D} (an
 expression over the columns), \code{2 * D}, \code{D / "w"} and \code{-D} scale each
 row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and
@@ -719,7 +733,8 @@ groups and weighted, in one query.
 is a column with several columns, and no query is run. A design enters by
 its columns, one per factor level (in memory, by its dense matrix), so
 \code{crossprod(D)} remains the faster product for a design with many levels.
-\code{cbind()} of a grouping is an error.
+\code{cbind()} of a grouping is an error. \code{rbind()} of designs in memory is the
+matrix of their rows; it is an error for remote ones.
 
 A remote \code{Z} has the algebra of the matrix in memory, with the same names:
 \itemize{
@@ -799,13 +814,17 @@ the table instead of recomputing the expression and the products under
 it. \code{compute = "preds"} stores it in a permanent table \code{preds} of the
 connection instead (\verb{CREATE TABLE ... AS}; an error if the table exists,
 unless \code{overwrite = TRUE}), for use outside the package: the table holds
-the rows of the design, each with the columns of the data, the values
-(named \code{nm}) and internal columns of the
-package (names starting with \verb{__xtx_}), which can be ignored. Join on a
-key column of the data to match the values with other data. Two columns
+the rows of the design, each with the columns of the data and the values
+(named \code{nm}). Join on a key column of the data to match the values with other data. Two columns
 each stored separately do not combine (the database has no key to align
 the rows of two tables): store one column made from both. In memory,
 \code{compute} is ignored.
+
+With \code{overwrite = TRUE}, DuckDB, PostgreSQL, SQLite, MySQL and MariaDB
+replace the table in one step: other sessions see the old table or the new
+one. Spark, Trino and BigQuery do not. The new table is written under
+another name, then the two are renamed: for a moment no table has the
+name, and a query of another session can fail.
 }
 
 \section{Lifetime of a remote column}{

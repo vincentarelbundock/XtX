@@ -56,7 +56,7 @@
 ## NULL, and NaN when a value is NaN. Comparisons with NULL are NULL (R:
 ## NA).
 ##
-## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_c_dense_codes)
+## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_key_groups)
 ## and projections (xtx_c_freeze) are *nodes*
 ## of the frame of their column: immutable values (the SQL of a product
 ## over the rows of its design; the join of a lookup table, already
@@ -781,7 +781,7 @@ Math.xtx_column <- function(x, ...) {
         log1p = xtx_sql_log(xtx_con(unclass(x)$frame), "log1p", xtx_sql_fn("double", a)),
         expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
-            xtx_sql_macro_expm1(unclass(x)$frame)
+            xtx_sql_macros(unclass(x)$frame, "expm1")
             xtx_sql_once(function(v) sprintf("xtx_expm1(%s)", v), xtx_sql_fn("double", a))
         },
         ## (round, signif, gamma, lgamma and the errors: R/columns_public.R)
@@ -991,7 +991,7 @@ xtx_c_macro <- function(x, fun, macro) {
     if (!xtx_is_column(x)) {
         return(fun(x))
     }
-    xtx_sql_macros(unclass(x)$frame)
+    xtx_sql_macros(unclass(x)$frame, "distributions")
     xtx_column(unclass(x)$frame, xtx_sql_once(function(a) sprintf("%s(%s)", macro, a), xtx_column_arith(x)))
 }
 xtx_c_pnorm <- function(x) xtx_c_macro(x, stats::pnorm, "xtx_pnorm")
@@ -1159,15 +1159,7 @@ xtx_p_columns <- function(x, cols) {
         dimnames(out) <- dn
         return(out)
     }
-    out <- .Call(C_xtx_fill_columns, x$setup, x$vars, cols)
-    ## Two NaN operands can propagate different payloads in the full
-    ## interaction fill, which expands successive columns in place.
-    if (anyNA(out)) {
-        terms <- unique(x$setup$assign[cols])
-        if (any(base::colSums(x$setup$factors[, terms[terms > 0L], drop = FALSE] != 0L) > 1L)) {
-            return(as.matrix(x)[, cols, drop = FALSE])
-        }
-    }
+    out <- .Call(C_xtx_fill, x, cols, 1L)
     dimnames(out) <- list(rownames(x), colnames(x)[cols])
     out
 }
@@ -1180,8 +1172,7 @@ xtx_p_quad <- function(x, V) {
         J <- as_jac(x)
         storage.mode(V) <- "double"
         if (!jac_kernel_ok(J)) {
-            X <- as.matrix(J)
-            return(unname(rowSums((X %*% V) * X)))
+            return(xtx_dense_quad(xtx_jac_matrix(J), V))
         }
         ## A plain design within the bounds of the structured kernels: its
         ## dense columns through a triangular matrix product by blocks of
@@ -1205,10 +1196,7 @@ xtx_p_quad <- function(x, V) {
             }
         }
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
-        q <- do.call(
-            .Call,
-            c(list(C_xtx_jac_quad), jac_args(J), list(V, if (is.null(g)) NULL else g$first, design_threads()))
-        )
+        q <- .Call(C_xtx_jac_predict, J, NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads())$diag_xvxt
         return(if (is.null(g)) q else q[g$map])
     }
     xtx_remote_quad(x, V)
@@ -1282,243 +1270,27 @@ xtx_p_output <- function(x, cols, memory) {
               holder = list(fr$src$holder, fr$src$stored, xtx_frame_nodes(fr)))
 }
 
-## DuckDB macros for the distribution functions of remote columns, as R
-## computes them (from the GLM work, kata/402b-glm): xtx_pnorm, xtx_qnorm
-## (one ulp), xtx_dnorm and xtx_pcauchy. Created once per connection. They
-## give NULL for NULL and NaN
-## for NaN, as R gives NA and NaN (DuckDB orders NaN above every number:
-## x > 0 holds for it).
-## The macro of expm1() of a remote column, created at its first use on a
-## connection (apart from the macros of the GLM links, so that fits that
-## never call expm1() send no statement for it): Kahan's trick for either
-## sign, (w - 1) x / ln(w) with w = exp(x); x itself when w rounds to 1, -1
-## when w - 1 rounds to -1, exp(x) when it is large (and for NaN, which
-## DuckDB orders above every number).
-xtx_sql_macro_expm1 <- function(D) {
-    id <- xtx_macros_missing(D, "expm1")
-    if (is.null(id)) {
-        return(invisible())
-    }
-    xtx_execute(
-        D,
-        paste(
-            "CREATE OR REPLACE TEMP MACRO xtx_expm1(x) AS (CASE WHEN x > 40 THEN exp(x)",
-            "WHEN exp(x) = 1 THEN x WHEN exp(x) - 1 = -1 THEN -1.0",
-            "ELSE (exp(x) - 1) * x / ln(exp(x)) END)"
-        )
-    )
-    xtx_macros_made(D, "expm1", id)
-}
-
-## A rollback takes back the macros made in its transaction, so that they are
-## known for the rest of the connection only if they were made outside of
-## one, where each statement has its own number. NULL: the macros of the
-## family `name` exist; otherwise the number for xtx_macros_made().
-xtx_macros_missing <- function(D, name) {
+## Create the DuckDB macros of a family (their text: xtx_sql_macro() in
+## core/sqltext.c) at its first use on a connection, so that a session that
+## never calls one sends no statement for it. A rollback takes back the
+## macros made in its transaction, so that they are known for the rest of the
+## connection only if they were made outside of one, where each statement has
+## its own number.
+xtx_sql_macros <- function(D, family) {
     xtx_db_only(xtx_con(D), "This function of a remote column")
-    made <- D$src$holder$macros[[name]]
-    if (isTRUE(made)) return(NULL)
-    id <- xtx_transaction(D)
-    if (!identical(made, id)) id
-}
-
-xtx_macros_made <- function(D, name, id) {
-    D$src$holder$macros[[name]] <- if (identical(xtx_transaction(D), id)) id else TRUE
+    made <- D$src$holder$macros[[family]]
+    if (isTRUE(made)) return(invisible())
+    transaction <- function() xtx_db_get(xtx_con(D), xtx_sql_text(D, "fn", "transaction", NULL))$id
+    id <- transaction()
+    if (identical(made, id)) return(invisible())
+    names <- switch(family,
+        distributions = c("xtx_pnorm", "xtx_qnorm", "xtx_dnorm", "xtx_pcauchy"),
+        expm1 = "xtx_expm1",
+        round = c("xtx_pow10", "xtx_round_digits", "xtx_signif")
+    )
+    for (name in names) xtx_execute(D, xtx_sql_text(D, "macro", name))
+    D$src$holder$macros[[family]] <- if (identical(transaction(), id)) id else TRUE
     invisible()
-}
-
-xtx_transaction <- function(D) xtx_db_get(xtx_con(D), xtx_sql_text(NULL, "fn", "transaction", NULL))$id
-
-xtx_sql_macros <- function(D) {
-    id <- xtx_macros_missing(D, "distributions")
-    if (is.null(id)) {
-        return(invisible())
-    }
-    horner <- function(x, co) {
-        s <- sprintf("%.17g", co[1L])
-        for (k in co[-1L]) {
-            s <- sprintf("(%s * %s + %.17g)", s, x, k)
-        }
-        s
-    }
-    a <- c(
-        2.2352520354606839287,
-        161.02823106855587881,
-        1067.6894854603709582,
-        18154.981253343561249,
-        0.065682337918207449113
-    )
-    b <- c(47.20258190468824187, 976.09855173777669322, 10260.932208618978205, 45507.789335026729956)
-    cc <- c(
-        0.39894151208813466764,
-        8.8831497943883759412,
-        93.506656132177855979,
-        597.27027639480026226,
-        2494.5375852903726711,
-        6848.1904505362823326,
-        11602.651437647350124,
-        9842.7148383839780218,
-        1.0765576773720192317e-8
-    )
-    d <- c(
-        22.266688044328115691,
-        235.38790178262499861,
-        1519.377599407554805,
-        6485.558298266760755,
-        18615.571640885098091,
-        34900.952721145977266,
-        38912.003286093271411,
-        19685.429676859990727
-    )
-    p <- c(
-        0.21589853405795699,
-        0.1274011611602473639,
-        0.022235277870649807,
-        0.001421619193227893466,
-        2.9112874951168792e-5,
-        0.02307344176494017303
-    )
-    q <- c(
-        1.28426009614491121,
-        0.468238212480865118,
-        0.0659881378689285515,
-        0.00378239633202758244,
-        7.29751555083966205e-5
-    )
-    num1 <- sprintf("(x * %s)", horner("x*x", c(a[5L], a[1:4])))
-    den1 <- horner("x*x", c(1, b[1:4]))
-    num2 <- horner("abs(x)", c(cc[9L], cc[1:8]))
-    den2 <- horner("abs(x)", c(1, d[1:8]))
-    ix <- "(1.0/(x*x))"
-    num3 <- sprintf("(%s * %s)", ix, horner(ix, c(p[6L], p[1:5])))
-    den3 <- horner(ix, c(1, q[1:5]))
-    xs <- "(trunc(abs(x)*16)/16)"
-    tail <- function(temp) {
-        sprintf("(exp(-%s*%s*0.5) * exp(-((abs(x) - %s)*(abs(x) + %s))*0.5) * %s)", xs, xs, xs, xs, temp)
-    }
-    t2 <- tail(sprintf("(%s / %s)", num2, den2))
-    t3 <- tail(sprintf("((0.398942280401432677939946059934 - %s / %s) / abs(x))", num3, den3))
-    pn <- sprintf(
-        paste(
-            "CASE WHEN abs(x) <= 0.67448975 THEN 0.5 + %s / %s",
-            "WHEN abs(x) <= 5.656854249492380195206754896838 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
-            "WHEN abs(x) < 50 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
-            "ELSE (CASE WHEN x < 0 THEN 0.0 WHEN NOT isnan(x) THEN 1.0 ELSE x END) END"
-        ),
-        num1,
-        den1,
-        t2,
-        t2,
-        t3,
-        t3
-    )
-    qa <- c(
-        2509.0809287301226727,
-        33430.575583588128105,
-        67265.770927008700853,
-        45921.953931549871457,
-        13731.693765509461125,
-        1971.5909503065514427,
-        133.14166789178437745,
-        3.387132872796366608
-    )
-    qb <- c(
-        5226.495278852545925,
-        28729.085735721942674,
-        39307.89580009271061,
-        21213.794301586595867,
-        5394.1960214247511077,
-        687.1870074920579083,
-        42.313330701600911252,
-        1
-    )
-    qc <- c(
-        7.7454501427834140764e-4,
-        0.0227238449892691845833,
-        0.24178072517745061177,
-        1.27045825245236838258,
-        3.64784832476320460504,
-        5.7694972214606914055,
-        4.6303378461565452959,
-        1.42343711074968357734
-    )
-    qd <- c(
-        1.05075007164441684324e-9,
-        5.475938084995344946e-4,
-        0.0151986665636164571966,
-        0.14810397642748007459,
-        0.68976733498510000455,
-        1.6763848301838038494,
-        2.05319162663775882187,
-        1
-    )
-    qe <- c(
-        2.01033439929228813265e-7,
-        2.71155556874348757815e-5,
-        0.0012426609473880784386,
-        0.026532189526576123093,
-        0.29656057182850489123,
-        1.7848265399172913358,
-        5.4637849111641143699,
-        6.6579046435011037772
-    )
-    qf <- c(
-        2.04426310338993978564e-15,
-        1.4215117583164458887e-7,
-        1.8463183175100546818e-5,
-        7.868691311456132591e-4,
-        0.0148753612908506148525,
-        0.13692988092273580531,
-        0.59983220655588793769,
-        1
-    )
-    r1 <- "(0.180625 - (p - 0.5)*(p - 0.5))"
-    rr <- "sqrt(-ln(least(p, 1 - p)))"
-    r2 <- sprintf("(%s - 1.6)", rr)
-    r3 <- sprintf("(%s - 5)", rr)
-    ## (-Inf at 0, Inf at 1, NaN outside [0, 1] and for NaN, NULL for NULL)
-    qn <- sprintf(
-        paste(
-            "CASE WHEN p > 0 AND p < 1 THEN (CASE WHEN abs(p - 0.5) <= 0.425 THEN (p - 0.5) * %s / %s",
-            "ELSE (CASE WHEN p < 0.5 THEN -1 ELSE 1 END) * (CASE WHEN %s <= 5 THEN %s / %s ELSE %s / %s END) END)",
-            "WHEN p = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN p = 1 THEN CAST('Infinity' AS DOUBLE)",
-            "ELSE p * CAST('NaN' AS DOUBLE) END"
-        ),
-        horner(r1, qa),
-        horner(r1, qb),
-        rr,
-        horner(r2, qc),
-        horner(r2, qd),
-        horner(r3, qe),
-        horner(r3, qf)
-    )
-    ## dnorm as dnorm.c: for |x| >= 5, exp() of a split square; 0 where it
-    ## underflows (sqrt(-2 ln 2 (DBL_MIN_EXP + 1 - DBL_MANT_DIG))) and at
-    ## +-Inf
-    x1 <- "(round(abs(x) * 65536) / 65536)"
-    dn <- sprintf(
-        paste(
-            "CASE WHEN abs(x) < 5 THEN 0.398942280401432677939946059934 * exp(-0.5 * x * x)",
-            "WHEN abs(x) <= %.17g THEN 0.398942280401432677939946059934 * exp(-0.5 * %s * %s) * exp((-0.5 * (abs(x) - %s) - %s) * (abs(x) - %s))",
-            "WHEN NOT isnan(x) THEN 0.0 ELSE x END"
-        ),
-        sqrt(-2 * log(2) * (-1021 + 1 - 53)),
-        x1,
-        x1,
-        x1,
-        x1,
-        x1
-    )
-    pc <- "CASE WHEN abs(x) > 1 THEN (CASE WHEN x > 0 THEN 1 - atan(1 / x) / pi() ELSE -atan(1 / x) / pi() END) ELSE 0.5 + atan(x) / pi() END"
-    for (m in list(
-        c("xtx_pnorm", "x", pn),
-        c("xtx_qnorm", "p", qn),
-        c("xtx_dnorm", "x", dn),
-        c("xtx_pcauchy", "x", pc)
-    )) {
-        xtx_execute(D, sprintf("CREATE OR REPLACE TEMP MACRO %s(%s) AS (%s)", m[1L], m[2L], m[3L]))
-    }
-    xtx_macros_made(D, "distributions", id)
 }
 
 
@@ -1576,29 +1348,7 @@ xtx_c_groupsums <- function(col, groups) {
     vs <- unclass(col)$sql
     fr <- xtx_frame_ready(do.call(xtx_column_frame, c(list(col), lapply(groups, `[[`, "codes"))), c(gs, vs))
     k <- length(vs)
-    ## Dialects without grouping sets use one SELECT per set. Project
-    ## the expressions once so the translator can replace absent keys
-    ## by NULL using their names, even for a lookup or a computed key.
-    keys <- sprintf("g%d", seq_along(gs))
-    fields <- c(
-        sprintf("%s AS %s", gs, keys),
-        sprintf("CAST(%s AS DOUBLE) AS v%d", vs, seq_along(vs))
-    )
-    sums <- c(
-        sprintf("SUM(v%d) AS v%d", seq_len(k), seq_len(k)),
-        sprintf("SUM(CASE WHEN v%d IS NULL THEN 1 ELSE 0 END) AS vn%d", seq_len(k), seq_len(k))
-    )
-    res <- xtx_query(
-        fr,
-        sprintf(
-            "SELECT %s FROM (SELECT %s FROM (%s) AS s WHERE %s) AS b GROUP BY GROUPING SETS (%s)",
-            paste(c(keys, sums), collapse = ", "),
-            paste(fields, collapse = ", "),
-            fr$src$select,
-            fr$filter,
-            paste(sprintf("(%s)", keys), collapse = ", ")
-        )
-    )
+    res <- xtx_query(fr, xtx_sql_text(fr, "code_sums", fr$src$select, fr$filter, gs, vs))
     ## (codes are never missing: the rows of grouping j are those with g_j)
     gk <- lapply(seq_along(gs), function(j) !is.na(res[[paste0("g", j)]]))
     lapply(seq_along(groups), function(j) {
@@ -1696,9 +1446,8 @@ xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
     if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), design_threads())
-        plan <- xtx_gsum_plan(D)
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan)))
+        M <- .Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads())
+        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D, m)))
     }
     one <- w %||% rep(1, nrow(D))
     J <- as_jac(D)
@@ -1712,20 +1461,7 @@ xtx_gsums_memory <- function(D, w, groups) {
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
-    if (!isTRUE(getOption("xtx.structured", TRUE))) {
-        return(FALSE)
-    }
-    if (!xtx_struct_ok(D)) {
-        return(FALSE)
-    }
-    Q <- xtx_struct_info(D)$rows
-    ## The accumulator holds Q x G doubles per grouping; every path returns
-    ## the G x p sums, and the other kernels are several times slower per
-    ## row (the fallback also forms the dense matrix). So the bound is
-    ## relative to the output: 2^25 doubles, or twice the sums, whichever is
-    ## larger. A fixed bound sent fits with millions of levels (a 5 million
-    ## level FE at 50 million rows) to a kernel five times slower.
-    all(Q * as.double(G) <= pmax(2^25, 2 * (ncol(D) + 1) * as.double(G)))
+    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D, as.integer(G))
 }
 
 ## ---- more column functions (requested by the GLM work) ----
@@ -1829,50 +1565,117 @@ xtx_c_freeze <- function(col, table = FALSE, barrier = FALSE) {
 }
 
 ## The values `exprs` (named SQL expressions of a column of frame `frame`)
-## stored with the rows of the frame: a table (temporary, or the permanent
-## table `name`, replaced if `overwrite`) of the rows used, with the columns
-## of the source of the frame, of the nodes that the expressions name, and
-## the values. Returns the frame on that table: a root that descends from
-## the frame's and carries those nodes, so that the columns of the design
-## evaluate on it. The expressions are checked (and the columns of the
-## table read) by a query without rows before the table is written; a
-## failed statement creates nothing and leaves a table of that name as it
-## was.
+## stored with the rows of the frame: a temporary table of the rows used,
+## with the columns of the source of the frame, of the nodes that the
+## expressions name, and the values. Returns the frame on that table: a root
+## that descends from the frame's and carries those nodes, so that the
+## columns of the design evaluate on it. The expressions are checked (and
+## the columns of the table read) by a query without rows before the table
+## is written; a failed statement creates nothing and leaves a table of that
+## name as it was.
+## `name`: a permanent table of the user instead, replaced if `overwrite`. It
+## has no column of the package: the frame computes its nodes over the table
+## again. Where the source itself has such columns, which nothing computes
+## again, the frame reads a temporary table.
 xtx_store <- function(frame, exprs, name = NULL, overwrite = FALSE) {
     fr <- xtx_frame_ready(xtx_remote_unscaled(frame), exprs)
     root <- xtx_frame_root(fr)
     nodes <- xtx_frame_nodes(fr)
-    ## (a temporary table goes once no frame has its `stored`)
-    if (is.null(name)) {
-        name <- xtx_tmp_name("xtx_mat")
-        stored <- list2env(list(con = xtx_con(fr)), parent = emptyenv())
-    } else {
-        stored <- NULL
+    wanted <- function(src) names(src$types) %in% c(src$data, names(exprs))
+    if (!is.null(name) && all(wanted(root))) {
+        tab <- xtx_remote_extend(fr, exprs, "column")
+        tab <- xtx_remote_to_table(tab, name, FALSE, overwrite, wanted(tab$src))
+        return(xtx_frame_set(fr, xtx_root_child(tab$src, root), nodes))
     }
-    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), name, !is.null(stored), overwrite)
-    if (!is.null(stored)) xtx_drop_later(stored, name)
+    ## (a temporary table goes once no frame has its `stored`)
+    temporary <- xtx_tmp_name("xtx_mat")
+    stored <- list2env(list(con = xtx_con(fr)), parent = emptyenv())
+    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), temporary, TRUE)
+    xtx_drop_later(stored, temporary)
     tab$src$stored <- stored
+    if (!is.null(name)) xtx_remote_to_table(tab, name, FALSE, overwrite, wanted(tab$src))
     xtx_frame_set(fr, xtx_root_child(tab$src, root, nodes))
 }
 
-## The frame of a remote design as a temporary table of its rows used (with
-## every column of the frame; the design's filter stays valid on them).
-## (`name`: a permanent table of that name instead, replaced if
-## `overwrite`, for the public col_compute())
-xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE) {
-    tn <- xtx_qi(x, name)
-    create <- if (temporary) {
-        "CREATE TEMPORARY TABLE"
-    } else if (overwrite) {
-        "CREATE OR REPLACE TABLE"
-    } else {
-        "CREATE TABLE"
+## The frame of a remote design as a table `name` of its rows used (the
+## design's filter stays valid on them), with every column of the frame or
+## those where `keep` is true.
+xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, keep = NULL) {
+    if (!is.null(keep)) {
+        x$src$proto <- x$src$proto[keep]
+        x$src$types <- xtx_col_types(x$src$proto)
     }
-    xtx_execute(x, sprintf("%s %s AS SELECT * FROM (%s) AS s WHERE %s", create, tn, x$src$select, x$filter))
+    name <- enc2utf8(name)
+    cols <- if (!is.null(keep)) names(x$src$types)
+    write <- function(kind, name) xtx_execute(x, xtx_sql_text(x, "store", kind, name, x$src$select, x$filter, cols))
+    if (overwrite && xtx_is_db(xtx_con(x))) {
+        xtx_replace_table(x, name, function(new) write(1, new))
+    } else {
+        write(if (temporary) 0 else 1 + overwrite, name)
+    }
+    tn <- xtx_qi(x, name)
     x$src$select <- xtx_sql_fn("table", tn)
     x$src$base_table <- tn
     x$src$rowid <- TRUE
     x
+}
+
+## Replace the table `name` of a database other than DuckDB, which has one
+## statement for that, by the one that `write` makes under another name (its
+## rows can come from the table replaced). After a failure or an interrupt at
+## any step the table is there as it was, and the new one is not. (Outside of
+## a transaction, a statement that the server ends after the interrupt can
+## leave the new one.)
+xtx_replace_table <- function(x, name, write) {
+    con <- xtx_con(x)
+    run <- function(...) xtx_execute(x, xtx_sql_text(x, ...))
+    step <- function(what) run("fn", what, NULL)
+    new <- xtx_tmp_name("xtx_new")
+    ## (first: an error if the user's transaction has failed)
+    exists <- DBI::dbExistsTable(xtx_db_raw(con), name)
+    done <- FALSE
+    if (con$dialect %in% c("postgres", "sqlite")) {
+        ## In a transaction of the user, a part of it. PostgreSQL has a
+        ## savepoint only there; in SQLite it starts a transaction elsewhere.
+        part <- tryCatch({step("savepoint"); TRUE}, error = function(e) FALSE)
+        if (!part) step("begin")
+        on.exit(if (!done) try(if (part) {step("rollback_to"); step("release")} else step("rollback"), silent = TRUE))
+        write(new)
+        if (exists) run("delete_table", name)
+        run("rename_table", new, name)
+        step(if (part) "release" else "commit")
+        done <- TRUE
+        return(invisible())
+    }
+    ## (each of these statements is a transaction there)
+    old <- xtx_tmp_name("xtx_old")
+    swaps <- con$dialect %in% c("mysql", "mariadb")
+    made <- moved <- FALSE
+    on.exit(if (!done) {
+        if (moved && swaps) {
+            try(run("swap_table", name, new, old), silent = TRUE)
+        } else if (moved) {
+            try(run("rename_table", name, new), silent = TRUE)
+            try(run("rename_table", old, name), silent = TRUE)
+        }
+        ## (a table of this name that the statement did not make is not ours)
+        if (made) try(run("drop_table", new), silent = TRUE)
+    })
+    write(new)
+    made <- TRUE
+    if (exists && swaps) {
+        run("swap_table", name, old, new)
+        moved <- TRUE
+    } else {
+        if (exists) {
+            run("rename_table", name, old)
+            moved <- TRUE
+        }
+        run("rename_table", new, name)
+    }
+    if (exists) run("delete_table", old)
+    done <- TRUE
+    invisible()
 }
 
 ## ---- inputs of the methods of a design ----
@@ -1895,7 +1698,7 @@ finite_rows <- function(x) {
     if (!jac_kernel_ok(J)) {
         return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
     }
-    do.call(.Call, c(list(C_xtx_jac_finite), jac_args(J), list(design_threads())))
+    .Call(C_xtx_jac_finite, J, design_threads())
 }
 
 ## The rows of a remote design where its columns `cols` are finite.
@@ -1917,7 +1720,7 @@ xtx_p_min_nonzero <- function(x) {
     for (t in terms) {
         d <- t$design
         b <- if (kernel_ok(d)) {
-            .Call(C_xtx_min_nonzero, d$setup, d$vars)
+            .Call(C_xtx_min_nonzero, d)
         } else {
             X <- as.matrix(d)
             a <- abs(X[X != 0 & is.finite(X)])
@@ -1945,7 +1748,7 @@ xtx_p_y <- function(x, y) {
     }
     D <- xtx_remote_unscaled(x)
     if (xtx_is_column(y)) {
-        return(list(Y = y, vec = xtx_ncols(y) == 1L, cols = NULL))
+        return(list(Y = y, vec = xtx_ncols(y) == 1L, cols = colnames(y)))
     }
     if (inherits(y, "SQL")) {
         return(list(Y = xtx_column(D, as.character(y)), vec = TRUE, cols = NULL))

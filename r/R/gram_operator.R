@@ -152,11 +152,11 @@ xtx_rhs_result <- function(z, v, cn) {
 ## level of a single factor, 2 also by combination or pair of levels.
 xtx_gram_plan <- function(x, moments) {
     terms <- inherits(x, "xtx_matrix") && !xtx_is_comb(x) && !is.null(x$setup) && kernel_ok(x)
-    if (!terms) return(.Call(C_xtx_gop_plan, NULL, NULL, ncol(x), 0L))
+    if (!terms) return(.Call(C_xtx_gop_plan, NULL, ncol(x), 0L))
     if (moments && !xtx_struct_ok(x, sums = TRUE)) moments <- 0L
     key <- paste0("gram_plan", moments)
     if (!is.null(x$cache[[key]])) return(x$cache[[key]])
-    plan <- .Call(C_xtx_gop_plan, x$setup, x$vars, ncol(x), moments)
+    plan <- .Call(C_xtx_gop_plan, x, ncol(x), moments)
     if (is.environment(x$cache)) x$cache[[key]] <- plan
     plan
 }
@@ -176,7 +176,7 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     }
     ridge <- rep_len(as.double(ridge), ncol(x))
     solver <- if (!is.null(weights) && min(weights) < 0) 0L else if (blocks) 2L else 1L
-    s <- .Call(C_xtx_gop_build, plan, if (!rows) x$setup, if (!rows) x$vars, solver, weights, ridge, rhs, d)
+    s <- .Call(C_xtx_gop_build, plan, if (!rows) x, solver, weights, ridge, rhs, d)
     if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L))
     if (!is.null(rhs)) {
         product <- z$transpose %||% s[[3L]] %||% crossprod(x, rhs)
@@ -189,9 +189,7 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
 ## The product from the rows.
 xtx_gram_rows <- function(x, v, weights) {
     if (inherits(x, "xtx_matrix") && jac_kernel_ok(J <- as_jac(x))) {
-        a <- jac_args(J)
-        return(.Call(C_xtx_jac_gram_mult, a[[1L]], a[[2L]], a[[3L]], a[[4L]], a[[5L]], a[[6L]],
-                     weights, v, design_threads()))
+        return(.Call(C_xtx_jac_gram_mult, J, weights, v, design_threads()))
     }
     if (is.matrix(x) && is.double(x)) {
         out <- .Call(C_xtx_eval_mult, x, v, weights, design_threads())

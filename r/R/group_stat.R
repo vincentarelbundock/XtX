@@ -149,7 +149,7 @@ xtx_group_join <- function(x) {
         }
     }
     nd$cte <- cte
-    xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols))
+    xtx_column_name(xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols)), x$cn)
 }
 
 #' @export
@@ -206,6 +206,9 @@ Ops.xtx_group_stat <- function(e1, e2) {
 
 #' @export
 length.xtx_group_stat <- function(x) prod(dim(x))
+
+#' @export
+mean.xtx_group_stat <- function(x, ...) mean(as.matrix(x), ...)
 
 #' @export
 t.xtx_group_stat <- function(x) t(as.matrix(x))

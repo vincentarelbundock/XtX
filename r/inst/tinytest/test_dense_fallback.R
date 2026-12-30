@@ -73,7 +73,7 @@ expect_equal(as.matrix(w * D - (2 * w) * S), w * M - 2 * w * M, check.attributes
 
 # plain matrices: quadratic_diagonal(), grouped design_statistic()
 J <- w * M
-expect_identical(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)))
+expect_equal(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)), tolerance = 1e-14)
 expect_identical(design_statistic(J, "sum", by = g), rowsum(J, g))
 expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table(g)), check.attributes = FALSE)
 expect_identical(colSums(J), base::colSums(J))
@@ -83,9 +83,8 @@ expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")
 # design_matrix(fallback = TRUE)
 # a design that can be built: unchanged
 expect_identical(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), as.matrix(S))
-# one that cannot (here a fitted class whose design_parts() method fails,
-# while stats can still build its matrix): the dense matrix of
-# predict.lm(), as a design
+# a model that is not supported, or whose method fails, stays an error:
+# nothing says that the matrix of stats is that of the model
 registerS3method(
     "design_parts",
     "xtx_test_broken",
@@ -94,16 +93,23 @@ registerS3method(
 )
 obj <- structure(list(terms = terms(m), xlevels = m$xlevels, contrasts = m$contrasts), class = "xtx_test_broken")
 nd <- d[c(3, 17, 40), ]
-expect_error(design_matrix(obj, newdata = nd), "cannot build")
-fb <- design_matrix(obj, newdata = nd, fallback = TRUE)
-expect_true(inherits(fb, "xtx_matrix"))
-expect_equal(as.matrix(fb), M[c(3, 17, 40), ], check.attributes = FALSE)
-expect_equal(drop(fb %*% coef(m)), unname(predict(m, nd)))
-expect_equal(quadratic_diagonal(fb, V), quadratic_diagonal(S[c(3, 17, 40), ], V))
+expect_error(design_matrix(obj, newdata = nd, fallback = TRUE), "cannot build")
+class(obj) <- "xtx_test_none"
+expect_error(design_matrix(obj, newdata = nd, fallback = TRUE), "not supported")
 # when stats fails too, the original error
-expect_error(design_matrix(obj, newdata = d[, c("y", "f")], fallback = TRUE), "cannot build")
-expect_error(design_matrix(structure(list(), class = "xtx_test_none"), newdata = d, fallback = TRUE), "terms")
+expect_error(design_matrix(y ~ x + nowhere, d, fallback = TRUE), "nowhere")
 expect_error(design_matrix(m, newdata = d, fallback = NA), "fallback")
+# a level that the plan does not know is an error, never a column of its own
+new <- transform(nd, f = factor(c("1", "z", "4")))
+for (obj in list(design_matrix(y ~ x * f, d, output = "plan"), design_matrix(m, output = "plan"), S)) {
+    expect_error(design_matrix(obj, new), "new level")
+    expect_error(design_matrix(obj, new, fallback = TRUE), "new level")
+}
+expect_error(design_matrix(m, newdata = new, fallback = TRUE), "new level")
+# the dense matrix of a plan has its columns
+plan <- design_matrix(m, output = "plan")
+dense <- XtX:::xtx_fallback_dense(plan, nd[nd$f != "4", ], NULL, NULL, na.pass, NULL, FALSE, list(), environment())
+expect_equal(dense, M[c(3, 17), ], check.attributes = FALSE)
 
 # grouped sums of dense-backed designs (the sparse indicator kernel) agree
 # with rowsum() on the dense matrix: plain, scaled, combined, means, NA
@@ -223,3 +229,17 @@ registerS3method("model.matrix", "xtx_null_formula", function(object, ...) NULL,
 fo5 <- structure(y ~ x1, class = c("xtx_null_formula", "formula"))
 expect_null(as.matrix(design_matrix(fo5)))
 expect_null(as.matrix(design_matrix(fo5)))
+
+## a request that is an error stays one with `fallback`
+local({
+    d <- data.frame(y = c(1, 3, 2, 5, 4, 6), h = gl(3, 2))
+    m <- lm(y ~ h, d)
+    contrasts <- list(h = "contr.sum")
+    for (fallback in c(FALSE, TRUE)) {
+        expect_error(design_matrix(m, d[1:3, ], newdata = d, fallback = fallback), "only one of `data` and `newdata`")
+        expect_error(design_matrix(m, newdata = d, contrasts.arg = contrasts, fallback = fallback), "has its own")
+        expect_error(design_matrix(m, xlev = list(h = levels(d$h)), fallback = fallback), "has its own")
+        expect_error(design_matrix(~h, d, contrasts.arg = "contr.sum", fallback = fallback), "list")
+    }
+    expect_equal(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), model.matrix(m), check.attributes = FALSE)
+})

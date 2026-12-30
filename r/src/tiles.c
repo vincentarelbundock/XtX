@@ -10,14 +10,6 @@
 #include "structured.h"
 #include "../inst/include/xtx_tiles.h"
 
-static SEXP field(SEXP x, const char *name)
-{
-    SEXP names = getAttrib(x, R_NamesSymbol);
-    for (int i = 0; i < length(names); i++)
-        if (!strcmp(CHAR(STRING_ELT(names,i)), name)) return VECTOR_ELT(x,i);
-    return R_NilValue;
-}
-
 /* A weak reference keeps scratch out of serialized plans. */
 typedef struct { SEXP env; int *np; } panel_cache;
 
@@ -69,8 +61,8 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     int np = 0;
     panel_cache cache = {R_NilValue,&np};
     if (isNewList(x) && inherits(x,"xtx_matrix")) {
-        cache.env = field(x,"cache");
-        SEXP dense = field(x,"dense");
+        cache.env = xtx_field(x,"cache");
+        SEXP dense = xtx_field(x,"dense");
         if (isReal(dense) && isMatrix(dense)) x = dense;
     }
     if (isMatrix(x) && isReal(x)) {
@@ -78,9 +70,9 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         a.n = nrows(x);
         a.p = ncols(x);
         a.matrix = REAL_RO(x);
-    } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(field(x,"design"))) {
-        SEXP setup = field(x,"setup"), vars = field(x,"vars");
-        if (isNull(setup) || !length(vars)) return R_NilValue;
+    } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design"))) {
+        SEXP setup = xtx_field(x,"setup");
+        if (isNull(setup) || !length(xtx_field(x,"vars"))) return R_NilValue;
         structured = fn && namespace_int("xtx_struct_ok",x) == 1;
         if (fn == xtx_tile_expr && !structured) return R_NilValue;
         /* Skip general interactions before constructing the term context.
@@ -95,7 +87,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                     if (codes[(R_xlen_t)j*nv+i] && ++components > 2) return R_NilValue;
             }
         }
-        PROTECT(build_sctx(&s,setup,vars)); np++;
+        PROTECT(build_sctx(&s,x)); np++;
         a.n = s.n; a.p = s.p;
         design = &s;
     } else return R_NilValue;
@@ -259,13 +251,16 @@ SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
     return result;
 }
 
-SEXP xtx_dense_predict(SEXP x, SEXP b, SEXP V, SEXP threads)
+/* list(xb = X b, diag_xvxt = diag(X V X')) of a double matrix, or NULL when the core declines. */
+SEXP xtx_dense_predict(SEXP X, SEXP b, SEXP V, SEXP threads)
 {
-    SEXP dense = isNewList(x) ? field(x,"dense") : R_NilValue;
-    if (!inherits(x,"xtx_matrix") || !isReal(dense) || !isMatrix(dense) ||
-        !isReal(b) || XLENGTH(b)!=ncols(dense) || !isReal(V) || !isMatrix(V) ||
-        nrows(V)!=ncols(dense) || ncols(V)!=ncols(dense))
-        error("Invalid prediction dimensions");
-    return tile_call(x,b,R_NilValue,0,1,asInteger(threads),NULL,NULL,
-                     0,0,R_NilValue,0,R_NilValue,R_NilValue,V,1);
+    if (!isReal(X) || !isMatrix(X) || !isReal(b) || XLENGTH(b) != ncols(X) || !isReal(V) ||
+        XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) error("Invalid prediction dimensions");
+    const char *labels[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP, labels));
+    double *xb = REAL(SET_VECTOR_ELT(out, 0, allocVector(REALSXP, nrows(X))));
+    double *q = REAL(SET_VECTOR_ELT(out, 1, allocVector(REALSXP, nrows(X))));
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), q, REAL_RO(b), xb);
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
 }

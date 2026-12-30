@@ -8,9 +8,7 @@
    same work the same way. */
 #include "xtx_core.h"
 
-/* Slots of the list returned by xtx_setup(), in order.  Designs saved
-   before the contrast cache was introduced stop at XTX_SETUP_NTERMS: check
-   XLENGTH(setup) > XTX_SETUP_CONTRAST_ROWS before reading that slot. */
+/* Slots of the list returned by xtx_setup(), in order. */
 enum {
     XTX_SETUP_FACTORS = 0,
     XTX_SETUP_CONTR1,
@@ -24,7 +22,6 @@ enum {
     XTX_SETUP_ASSIGN,
     XTX_SETUP_NVAR,
     XTX_SETUP_NTERMS,
-    XTX_SETUP_CONTRAST_ROWS,
     XTX_SETUP_LEN
 };
 
@@ -34,35 +31,43 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho);
 int xtx_is_cmap(SEXP m);
 int xtx_cm_nrow(SEXP m);
 int xtx_cm_ncol(SEXP m);
-SEXP xtx_vars(SEXP setup, SEXP vars);
-SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads);
-SEXP xtx_fill_columns(SEXP, SEXP, SEXP);
+/* A plain design of R, checked by xtx_read_design() (modelmatrix.c). */
+typedef struct {
+    int n, p, nvar, nterms, intercept;
+    const int *factors, *nlevs, *columns, *count;
+    SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
+    const char *used;               /* 0 for a variable of no term that is read */
+    const char *terms;              /* 0 for a term that is not read, or NULL (xtx_fill()) */
+} xtx_design;
+void xtx_read_design(xtx_design *D, SEXP x);
+/* The variables, numbers as doubles: protect them while they are in use. */
+SEXP xtx_design_vars(const xtx_design *D);
+SEXP xtx_field(SEXP x, const char *name);
+SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
-SEXP xtx_numeric_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_quad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_gram_mult(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_cross(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP prediction(R_xlen_t, SEXP);
+SEXP xtx_jac_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_symmetric(SEXP);
-SEXP xtx_jac_sparse(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_dense(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_sparse(SEXP, SEXP);
+SEXP xtx_jac_dense(SEXP, SEXP);
 SEXP xtx_c_patterns_new(void);
-SEXP xtx_c_patterns_add(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_patterns_add(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_patterns_totals(SEXP, SEXP);
 SEXP xtx_c_patterns_free(SEXP);
-SEXP xtx_row_groups(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_row_groups(SEXP);
 SEXP xtx_distinct_rows(SEXP, SEXP);
-SEXP xtx_jac_entries_mean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_finite(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_gram(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_entries_mean(SEXP, SEXP);
+SEXP xtx_jac_finite(SEXP, SEXP);
 SEXP xtx_gram_select_plan(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_large_groups(SEXP, SEXP);
 SEXP xtx_gram_partition(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_sub_collapse(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_quad_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_gram_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_center_rows(SEXP);
 SEXP xtx_call_center_shift(SEXP);
 SEXP xtx_call_center_check(SEXP, SEXP, SEXP);
@@ -70,19 +75,19 @@ SEXP xtx_call_center_closed(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_qr_factor(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
 /* xrtg */
-SEXP xtx_struct_ok(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_struct_info(SEXP, SEXP);
-SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_struct_ok(SEXP, SEXP, SEXP);
+SEXP xtx_struct_info(SEXP);
+SEXP xtx_gsum_fits(SEXP, SEXP);
+SEXP xtx_dense_quad(SEXP, SEXP, SEXP);
+SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP);
 /* 3fya */
-SEXP xtx_contract_xty(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_contract_mult(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_contract_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_contract_quad(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_contract_quad_sparse(SEXP, SEXP);
-SEXP xtx_contract_gsum(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_contract_gsum_plan(SEXP, SEXP);
-SEXP xtx_min_nonzero(SEXP, SEXP);
+SEXP xtx_contract_xty(SEXP, SEXP, SEXP);
+SEXP xtx_contract_mult(SEXP, SEXP, SEXP);
+SEXP xtx_contract_predict(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_contract_quad_sparse(SEXP);
+SEXP xtx_contract_gsum(SEXP, SEXP);
+SEXP xtx_min_nonzero(SEXP);
 SEXP xtx_all_finite(SEXP);
 SEXP xtx_col_norms(SEXP);
 SEXP xtx_safe_scale(SEXP);
@@ -94,14 +99,15 @@ SEXP xtx_response_restore(SEXP, SEXP);
 SEXP xtx_codes_ok(SEXP, SEXP);
 SEXP xtx_int_unique(SEXP);
 SEXP xtx_str_unique(SEXP);
+SEXP xtx_block_bindings(SEXP, SEXP, SEXP);
+SEXP xtx_block_given(SEXP);
 SEXP xtx_fe_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_fe_code(SEXP, SEXP);
-SEXP xtx_fe_recode(SEXP, SEXP);
+SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_key_groups(SEXP);
+SEXP xtx_c_key_match(SEXP, SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
 SEXP xtx_codes_valid(SEXP, SEXP, SEXP);
-SEXP xtx_fe_code_pair(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_lookup(SEXP, SEXP);
 /* a2yq */
 /* fused.c */
@@ -120,7 +126,8 @@ SEXP xtx_remote_xty(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_graph_stages(SEXP, SEXP);
+SEXP xtx_graph_names(void);
+SEXP xtx_graph_plan(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
@@ -133,7 +140,6 @@ SEXP xtx_c_sql_volatile(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_fusible(SEXP, SEXP);
 SEXP xtx_c_sql_fuse(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_is_column(SEXP);
 SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_request(SEXP, SEXP);

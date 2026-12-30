@@ -11,7 +11,9 @@
 #' offset on the same rows, and [design_fuse()] to compute several
 #' products of one design together.
 #'
-#' @param object A model formula or `terms` object, a reusable design, or a fitted model.
+#' @param object A model formula or `terms` object, a reusable design, or a
+#'   fitted model of a class that has a [design_parts()] method: any other
+#'   model is an error.
 #'   A numeric matrix (its column names, if any, unique) is wrapped as a
 #'   design backed by that dense matrix: every operation of a design works on
 #'   it, through the dense computation, so that code can hold a design in
@@ -27,9 +29,8 @@
 #'   [design_reduce()] (optionally set `chunk_size` in `...`), a replayable
 #'   reader function (see `n_chunks`), or a data frame as in
 #'   [stats::model.matrix()]. For a design or plan, the
-#'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
-#'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
-#'   as the model does are `newdata`. A database connection (with
+#'   new data to apply it to: `design_matrix(D, data)`. For a fitted model,
+#'   the same as `newdata`. A database connection (with
 #'   `table`) or Parquet paths give a remote design: see the section
 #'   *Remote data*.
 #' @param newdata For a fitted model only, a new batch of observations:
@@ -44,9 +45,11 @@
 #'   [DBI::Id()]), given by name. With Parquet paths, or data in memory, it
 #'   is an error. See the section *Remote data*.
 #' @param contrasts.arg,xlev As in [stats::model.matrix()].
-#' @param na.action Only used when reusing a design or plan: how the model frame
-#'   treats missing values. Defaults to [stats::na.pass()], so the output
-#'   has one row per row of `data`.
+#' @param na.action How the model frame treats missing values, as in
+#'   [stats::model.frame()]. For new data (a design, a plan or a fitted
+#'   model), the default is [stats::na.pass()], so the output has one row per
+#'   row of `data`. For a formula, the default is `getOption("na.action")`,
+#'   as in [stats::model.matrix()], usually [stats::na.omit()].
 #' @param output What to return: `"design"` (the default), a design matrix
 #'   object; `"plan"`, the compiled specification that builds the designs of
 #'   new data (see the section *Reusing a design or a fitted model on new
@@ -56,12 +59,11 @@
 #'   `output = "design"`), return the dense model matrix that stats builds
 #'   for the same request, wrapped as a design (as `design_matrix()` wraps a
 #'   numeric matrix), instead of an error. A
-#'   fitted model with `newdata` follows [stats::predict.lm()]. The error is
-#'   raised if stats fails as well.
-#' @param ... With a fitted model and `newdata`, arguments selecting the model
-#'   component, such as `component = "precision"` for a beta regression.
-#'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
-#'   otherwise ignored, as in `model.matrix.default()`. For remote data,
+#'   design, a plan or a fitted model with new data follows
+#'   [stats::predict.lm()]. The error is raised if stats fails as well. A new
+#'   level of a factor and an unsupported model remain errors.
+#' @param ... With a fitted model, arguments of its [design_parts()] method,
+#'   such as `component = "precision"` for a beta regression; otherwise ignored, as in `model.matrix.default()`. For remote data,
 #'   `engine` and `chunk_size` (see the section *Remote data*); any other argument
 #'   is then an error, unless `object` is a fitted model.
 #'
@@ -70,7 +72,9 @@
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
 #'   design gives its terms, with the `predvars` attribute that fixes the
 #'   parameters of transformations such as [stats::poly()] to the training
-#'   data.
+#'   data. A design holds the columns of the data without a copy, so that code
+#'   which changes values in place, such as `data.table::set()` or `:=` on
+#'   some rows, changes an existing design too.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
@@ -108,6 +112,11 @@
 #' give the data with `newdata`. The design keeps its plan, so that it can
 #' be reused on new data and given new values of its variables with
 #' `within()` (see [design_methods]).
+#'
+#' Only the models of the classes listed in [design_parts()] are supported. For
+#' any other model, such as a `gam` or a `fixest`, and for the variables whose
+#' levels a model does not store, start from the training data:
+#' `design_matrix(design_matrix(formula, train), batch)`.
 #'
 #' @details
 #' For a formula, `as.matrix(design_matrix(f, d))` is identical to
@@ -159,7 +168,8 @@
 #'
 #' Each product reads the rows again, so that they must stay the same. A
 #' DuckDB view that draws a sample or calls a random function is an error:
-#' store its rows in a table first. A product whose scan counts another
+#' store its rows in a table first. So is a DuckDB view when a temporary table
+#' or view made later hides a table that it reads. A product whose scan counts another
 #' number of rows than an earlier one is an error too. Other changes are not
 #' seen: rows modified in place, or a random view of another database.
 #'
@@ -196,6 +206,10 @@
 #'   is numeric or text according to its first value. Text in a numeric column,
 #'   such as `"NA"` or `""` from a CSV file, is an error: store `NULL` for a
 #'   missing value.
+#' * MySQL cannot read a temporary table twice in one statement. On a table
+#'   that you made with `CREATE TEMPORARY TABLE`, a product that groups by
+#'   several sets of factors can stop with "Can't reopen table": use an
+#'   ordinary table.
 #' * MySQL before 8.0.19 lacks a statement that XtX uses (`VALUES`).
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
@@ -221,7 +235,7 @@
 #'   Logical columns are factors with levels `FALSE` and `TRUE`.
 #' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
 #'   variable, response included, are dropped, as [stats::na.omit()] drops
-#'   them.
+#'   them, unless `na.action` or `getOption("na.action")` says otherwise.
 #' * Transformations whose parameters depend on the data, such as
 #'   [stats::poly()], [splines::ns()] or [scale()], are fitted as
 #'   [stats::model.frame()] fits them, on the whole of their input columns:
@@ -381,6 +395,15 @@ design_matrix <- function(
         out <- xtx_sub(eval(call, parent.frame()), xtx_sub_cols(object))
         return(if (identical(output, "matrix")) as.matrix(out) else out)
     }
+    ## (before `fallback`, whose dense matrix is that of a valid request)
+    checkmate::qassert(contrasts.arg, c("0", "l"))
+    checkmate::qassert(xlev, c("0", "l"))
+    if (!missing(data) && !is.null(newdata)) {
+        stop("Supply only one of `data` and `newdata`.", call. = FALSE)
+    }
+    if ((!is.null(contrasts.arg) || !is.null(xlev)) && !inherits(object, "xtx_remote") && xtx_is_fitted(object)) {
+        stop("`contrasts.arg` and `xlev` apply only to a formula: a fitted model has its own.", call. = FALSE)
+    }
     if (fallback && identical(output, "design")) {
         call <- match.call()
         call$fallback <- FALSE
@@ -393,32 +416,43 @@ design_matrix <- function(
             data,
             contrasts.arg,
             xlev,
-            na.action,
+            if (missing(na.action) && inherits(object, c("formula", "xtx_formula"))) "" else na.action,
             newdata,
             missing(data),
             list(...),
             parent.frame()
         )
-        if (is.null(dense)) {
+        if (inherits(dense, "error")) {
             stop(out)
         }
         return(as_design(dense))
     }
-    checkmate::qassert(contrasts.arg, c("0", "l"))
-    checkmate::qassert(xlev, c("0", "l"))
     has_data <- !missing(data)
     has_new <- !is.null(newdata)
-    if (has_data && has_new) {
-        stop("Supply only one of `data` and `newdata`.", call. = FALSE)
-    }
+    ## (the default, na.pass, is for new data: a formula alone follows
+    ## options("na.action"), as in model.frame())
+    has_na <- !missing(na.action)
     if (inherits(object, "xtx_remote")) {
         object <- object$plan
     }
-    fitted <- !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
+    fitted <- xtx_is_fitted(object)
+    if (fitted) {
+        ## its new rows, by either name
+        if (has_data) {
+            return(design_matrix(
+                object,
+                newdata = data,
+                na.action = na.action,
+                table = table,
+                output = output,
+                ...
+            ))
+        }
+    }
 
     if (identical(output, "plan")) {
         if (has_new) {
-            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, data).", call. = FALSE)
+            stop("A plan is applied to no rows: drop the new data, then use design_matrix(plan, data).", call. = FALSE)
         }
         if (inherits(object, c("xtx_plan", "xtx_formula"))) {
             return(object)
@@ -432,22 +466,23 @@ design_matrix <- function(
         if (!has_data) {
             return(structure(list(formula = object, contrasts = contrasts.arg, xlevels = xlev), class = "xtx_formula"))
         }
+        if (has_na) {
+            return(xtx_plan_formula(object, data, contrasts.arg, xlev, na.action))
+        }
         return(xtx_plan_formula(object, data, contrasts.arg, xlev))
     }
 
     if (identical(output, "matrix")) {
-        ## a fitted model alone: the matrix stats builds from what it stores
-        if (fitted && !has_data && !has_new) {
-            return(xtx_call_stats(object, list(), list(...), parent.frame()))
-        }
         args <- list(
             object,
             contrasts.arg = contrasts.arg,
             xlev = xlev,
-            na.action = na.action,
             newdata = newdata,
             table = table
         )
+        if (has_na) {
+            args["na.action"] <- list(na.action)
+        }
         if (has_data) {
             args$data <- data
         }
@@ -456,6 +491,11 @@ design_matrix <- function(
 
     ## remote data (see remote.R)
     if (has_data && xtx_is_remote_source(data)) {
+        if (inherits(object, c("formula", "xtx_formula"))) {
+            ## (without the option, as model.frame())
+            action <- if (has_na) na.action else getOption("na.action", stats::na.fail)
+            return(xtx_remote_na_formula(object, data, contrasts.arg, xlev, table, action, ...))
+        }
         return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, ...), na.action))
     }
     if (has_new && xtx_is_remote_source(newdata)) {
@@ -476,7 +516,11 @@ design_matrix <- function(
         if (missing(data)) {
             stop("Supply training data to apply a formula specification.", call. = FALSE)
         }
-        return(design_matrix(object$formula, data, contrasts.arg = object$contrasts, xlev = object$xlevels))
+        args <- list(object$formula, data, contrasts.arg = object$contrasts, xlev = object$xlevels)
+        if (has_na) {
+            args["na.action"] <- list(na.action)
+        }
+        return(do.call(design_matrix, args))
     }
     if (inherits(object, "xtx_matrix")) {
         if (missing(data)) {
@@ -494,9 +538,8 @@ design_matrix <- function(
         return(design)
     }
 
-    ## Objects that stats would not send to model.matrix.default() (fitted
-    ## models, formula subclasses with their own method) go to stats, with
-    ## exactly the arguments the caller supplied.
+    ## Formula subclasses with their own model.matrix() method go to stats,
+    ## with exactly the arguments the caller supplied.
     supplied <- list()
     if (!missing(data)) {
         supplied["data"] <- list(data)
@@ -511,10 +554,19 @@ design_matrix <- function(
         return(xtx_dense_design(xtx_call_stats(object, supplied, list(...), parent.frame())))
     }
 
-    prep <- xtx_prepare(object, data, contrasts.arg, xlev, missing(data))
+    prep <- if (has_na) {
+        xtx_prepare_na(object, data, contrasts.arg, xlev, missing(data), na.action)
+    } else {
+        xtx_prepare(object, data, contrasts.arg, xlev, missing(data))
+    }
     if (is.null(prep)) {
-        ## This version of R's model.matrix.default() is not recognised:
-        ## use it directly.
+        ## This version of R's model.matrix.default() is not understood: use
+        ## it directly.
+        if (has_na) {
+            supplied$data <- xtx_frame_na(object, data, xlev, missing(data), na.action)
+            supplied$xlev <- NULL
+            object <- attr(supplied$data, "terms")
+        }
         return(xtx_dense_design(xtx_call_stats(object, supplied, list(...), parent.frame())))
     }
     design <- xtx_new_design(prep$t, prep$data, prep$contrasts, rho = prep$rho)
@@ -554,23 +606,72 @@ xtx_term_inputs <- function(tt) {
     unique(c(all.vars(attr(tt, "variables")), all.vars(attr(tt, "predvars"))))
 }
 
-## The dense model matrix stats builds for the same request, or NULL: for
-## design_matrix(fallback = TRUE). A fitted model with new data follows
-## stats::predict.lm(); anything else goes to stats::model.matrix().
+## Is `object` a fitted model, or something that design_matrix() does not
+## know? design_parts() has the error for both.
+xtx_is_fitted <- function(object) {
+    !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
+}
+
+## A formula on remote data with an `na.action`. The design is learned from
+## the complete rows. With na.pass it is then that of every row, where a level
+## that only an incomplete row has is an error; with na.fail, every row must be
+## complete.
+xtx_remote_na_formula <- function(object, data, contrasts.arg, xlev, table, na.action, ...) {
+    ## (NULL: no action, as in model.frame())
+    kind <- if (is.null(na.action)) "pass" else xtx_frame_na_kind(na.action)
+    dots <- list(table = table, ...)
+    D <- xtx_remote(object, data, contrasts.arg, xlev, dots)
+    if (kind %in% c("omit", "exclude")) {
+        return(D)
+    }
+    if (kind == "pass") {
+        return(xtx_remote(D$plan, data, NULL, NULL, dots, stats::na.pass))
+    }
+    if (nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
+        stop("missing values in object", call. = FALSE)
+    }
+    D
+}
+
+## The dense model matrix stats builds for the same request, or the error it
+## raises: for design_matrix(fallback = TRUE). New data for a plan, a design
+## or a fitted model follow stats::predict.lm(), with the checks of
+## xtx_apply_general(); a formula goes to stats::model.matrix().
+## `na.action`: "" for a formula given without it.
 xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, newdata, no_data, dots, env) {
     tryCatch(
         {
-            if (!is.null(newdata) && !inherits(object, c("formula", "terms"))) {
-                tt <- stats::delete.response(stats::terms(object))
-                mf <- stats::model.frame(tt, newdata, na.action = na.action, xlev = object$xlevels)
-                stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
+            if (xtx_is_fitted(object)) {
+                if (!is.null(newdata)) data <- newdata
+                object <- do.call(xtx_plan_of, c(list(object), dots))
+            }
+            if (inherits(object, "xtx_matrix")) {
+                object <- xtx_plan_for_design(object)
+            }
+            if (inherits(object, "xtx_plan")) {
+                mf <- stats::model.frame(object$terms, data, na.action = na.action, xlev = object$xlevels)
+                if (!is.null(object$data_classes)) {
+                    stats::.checkMFClasses(object$data_classes, mf)
+                }
+                if (!is.null(object$model)) {
+                    xtx_check_levels(object, mf)
+                }
+                d <- as_design(stats::model.matrix(object$terms, mf, contrasts.arg = object$contrasts))
+                if (object$drop_intercept) {
+                    d <- xtx_drop_intercept(d)
+                }
+                xtx_check_columns(object, d)
+                d$dense
             } else {
                 supplied <- list()
+                if (inherits(object, "formula") && !identical(na.action, "")) {
+                    data <- xtx_frame_na(object, data, xlev, no_data, na.action)
+                    object <- attr(data, "terms")
+                    no_data <- FALSE
+                    xlev <- NULL
+                }
                 if (!no_data) {
                     supplied["data"] <- list(data)
-                }
-                if (!is.null(newdata)) {
-                    supplied["data"] <- list(newdata)
                 }
                 if (!is.null(contrasts.arg)) {
                     supplied["contrasts.arg"] <- list(contrasts.arg)
@@ -581,7 +682,7 @@ xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, new
                 xtx_call_stats(object, supplied, dots, env)
             }
         },
-        error = function(e) NULL
+        error = identity
     )
 }
 
@@ -589,8 +690,8 @@ xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, new
 ## stores: its variables are already evaluated (a spline basis, say), so the
 ## plan's predvars are not evaluated again.
 xtx_training_design <- function(object, ...) {
-    frame <- xtx_training_frame(object)
     plan <- xtx_plan_of(object, ...)
+    frame <- xtx_training_frame(object)
     vnames <- vapply(as.list(attr(plan$terms, "variables"))[-1L], deparse2, "")
     idx <- match(vnames, names(frame))
     if (anyNA(idx)) {
@@ -753,9 +854,14 @@ as.matrix.xtx_matrix <- function(x, ...) {
         design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
         return(x$dense)
     }
-    ans <- .Call(C_xtx_fill, x$setup, x$vars, design_threads())
-    if (!is.null(x$contrasts)) {
-        attr(ans, "contrasts") <- x$contrasts
+    contrasts <- x$contrasts
+    if (isTRUE(attr(x$vars, "xtx_repeated"))) {
+        x <- list(setup = x$setup, vars = x$vars)
+        attr(x$vars, "row.names") <- xtx_row_names(x$vars)
+    }
+    ans <- .Call(C_xtx_fill, x, NULL, design_threads())
+    if (!is.null(contrasts)) {
+        attr(ans, "contrasts") <- contrasts
     }
     ans
 }
@@ -779,8 +885,23 @@ dimnames.xtx_matrix <- function(x) {
     if (identical(x$path, "dense")) {
         return(dimnames(x$dense))
     }
-    rn <- attr(x$vars, "row.names")
-    list(if (is.null(rn)) NULL else as.character(rn), x$setup$xnames)
+    rn <- if (isTRUE(attr(x$vars, "xtx_repeated"))) xtx_row_names(x$vars) else attr(x$vars, "row.names")
+    list(if (length(rn)) as.character(rn), x$setup$xnames)
+}
+
+## colnames() in this package. That of base R asks a design for its row names
+## too, which are made only then and take far longer than a product.
+colnames <- function(x, ...) {
+    if (xtx_is_sub(x) && !xtx_is_remote(x)) {
+        return(colnames(xtx_sub_of(x))[xtx_sub_cols(x)])
+    }
+    if (!inherits(x, "xtx_matrix")) {
+        return(base::colnames(x, ...))
+    }
+    if (xtx_is_comb(x)) {
+        x <- x$design
+    }
+    if (identical(x$path, "dense")) base::colnames(x$dense) else x$setup$xnames
 }
 
 #' @export
@@ -790,7 +911,7 @@ print.xtx_matrix <- function(x, ...) {
     if (xtx_is_comb(x)) {
         cat(if (is.null(x$design2)) "scaled rows of one design\n" else "combination of two designs\n")
     }
-    xtx_print_columns(dimnames(x)[[2L]])
+    xtx_print_columns(colnames(x))
     invisible(x)
 }
 

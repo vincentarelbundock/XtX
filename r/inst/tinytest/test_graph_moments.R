@@ -14,7 +14,14 @@ got <- design_fuse({
          crossprod(D, D * w), crossprod(W, Y), crossprod(D, D), crossprod(x = D, y = Y))
 })
 expect_equal(got, c(ref, ref))
-paired <- function(...) XtX:::xtx_graph_pairs(list(...))
+paired <- function(...) {
+    x <- list(...)
+    graph <- XtX:::xtx_graph_context$current
+    steps <- XtX:::xtx_plan_request(graph, x)$steps
+    ids <- unlist(lapply(steps[names(steps) == "gram"], function(s) c(s[1L], s[-(1:3)][c(TRUE, FALSE, FALSE)])))
+    copies <- unlist(lapply(steps[names(steps) == "copy"], `[`, 1L))
+    (XtX:::xtx_graph_refs(x, graph) - 1L) %in% c(ids, copies)
+}
 expect_identical(design_fuse({
     paired(crossprod(D, W), crossprod(W, Y), crossprod(D, weights = w), crossprod(W, D),
            crossprod(D), crossprod(D, Y), crossprod(D, weights = -w))
@@ -48,9 +55,9 @@ expect_equal(design_fuse({list(crossprod(D, weights = w), crossprod(-w * D, Y))}
 expect_error(design_fuse({list(crossprod(D, weights = w), crossprod(D, Y, weights = w))}),
              "goes with the Gram")
 expect_error(design_fuse({list(crossprod(D), crossprod(D, Y[-1L, ]))}))
-expect_identical(design_fuse({
-    paired(crossprod(D), crossprod(D, Y * 1e100), crossprod(D, Y * NA_real_))
-}), rep(FALSE, 3L))
+## The kernel refuses values out of its range: the products run apart.
+expect_equal(design_fuse({list(crossprod(D), crossprod(D, Y * 1e100), crossprod(D, Y * NA_real_))}),
+             list(ref[[3L]], ref[[4L]] * 1e100, ref[[4L]] * NA_real_))
 expect_identical(design_fuse({
     paired(crossprod(D), crossprod(D, matrix(1, nrow(X), 1000L)))
 }), rep(FALSE, 2L))

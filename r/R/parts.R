@@ -1,70 +1,79 @@
-#' Terms, factor levels and contrasts of a fitted model
+#' Support the fitted models of a class
 #'
 #' `design_parts()` extracts from a fitted model the pieces that
-#' `design_matrix(model, newdata = )` needs to build the model matrix of new data: the terms, the
-#' levels of the factors and the contrasts. Each method reads the pieces that
-#' the model's own `predict()` method uses.
+#' [design_matrix()] needs to build the model matrix of new data as the fit
+#' did: the terms, the levels of the factors, the contrasts and the names of
+#' the columns. A package, or a user, supports a class of models with a method.
 #'
-#' Methods are provided for models from \pkg{stats} (`lm`, `glm`, and the
-#' classes that inherit from them, such as `MASS::rlm()`, `MASS::glm.nb()` and
-#' `survey::svyglm()`), \pkg{MASS} (`polr`; `glmmPQL` through `lme`),
-#' \pkg{nnet} (`multinom`), \pkg{nlme} (`lme`, `gls`), \pkg{lme4} (`merMod`),
-#' \pkg{glmmTMB}, \pkg{ordinal} (`clm`, `clmm`), \pkg{survival} (`coxph`,
-#' `survreg`, and the \pkg{survey} classes that inherit from them),
-#' \pkg{survey} (`svyolr`), \pkg{betareg}, \pkg{estimatr} (`lm_robust`,
-#' `iv_robust`), \pkg{ivreg} and \pkg{AER} (`ivreg`), \pkg{pscl} (`zeroinfl`,
-#' `hurdle`) and \pkg{afex} (`afex_aov`).
+#' `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept only a model
+#' whose class has a method, that is, the first element of `class(fit)`. A
+#' method for a class that the model inherits from does not count: a model of
+#' class `c("gam", "glm", "lm")` has other columns than a `glm`. Any other
+#' model is an error, also with `fallback = TRUE` and for remote data. Without a
+#' method, use the design of the training data:
+#' `design_matrix(design_matrix(formula, train), new)`.
 #'
-#' The default method, for other classes, takes the terms from
-#' [stats::terms()]; the levels from an `xlevels` element of the model, or else
-#' from [stats::.getXlevels()] on [stats::model.frame()]; and the contrasts
-#' from a `contrasts` element, or else from the `"contrasts"` attribute of
-#' [stats::model.matrix()].
+#' 'XtX' has methods for:
+#' * \pkg{stats}: `lm`, `mlm`, `aov`, `glm`;
+#' * \pkg{MASS}: `rlm`, `negbin` (`glm.nb()`), `polr`, `glmmPQL`; \pkg{nnet}: `multinom`;
+#' * \pkg{nlme}: `lme`, `gls`;
+#' * \pkg{lme4}: `lmerMod`, `glmerMod`; \pkg{lmerTest}: `lmerModLmerTest`; \pkg{glmmTMB}: `glmmTMB`;
+#' * \pkg{ordinal}: `clm`; \pkg{survival}: `coxph`, `survreg`;
+#' * \pkg{survey}: `svyglm`, `svyolr`, `svycoxph`, `svysurvreg`;
+#' * \pkg{betareg}: `betareg`; \pkg{pscl}: `zeroinfl`, `hurdle`;
+#' * \pkg{estimatr}: `lm_robust`, `iv_robust`; \pkg{ivreg} and \pkg{AER}: `ivreg`.
 #'
-#' Some models have several linear predictors. For these, `component` selects
-#' one: `"mean"` or `"precision"` for `betareg`; `"count"` or `"zero"` for
+#' Some fits of these classes are errors, because the model does not store what
+#' new data needs, or has columns that a formula does not give: character and
+#' logical variables with \pkg{nlme}, smooth terms with `glmmTMB`, scale or
+#' nominal effects with `clm`, `fixed_effects` with \pkg{estimatr}, `strata()` with
+#' `survreg`, and columns that \pkg{lme4}, \pkg{glmmTMB} or `polr()` dropped.
+#'
+#' Models with several linear predictors have an argument `component`:
+#' `"mean"` or `"precision"` for `betareg`; `"count"` or `"zero"` for
 #' `zeroinfl` and `hurdle`; `"cond"`, `"zi"` or `"disp"` for `glmmTMB`. For
 #' instrumental-variable models (`ivreg`, `iv_robust`), the parts are those of
-#' the regressors. For `coxph`, `strata()` and `cluster()` terms are removed
-#' and the intercept column is dropped, as in `model.matrix()` for these
-#' models.
+#' the regressors; for mixed models, those of the fixed effects. For `coxph`,
+#' `strata()` and `cluster()` terms are removed and the intercept column is
+#' dropped, as in `model.matrix()` for these models. An offset is not part of
+#' the design.
 #'
-#' @section Methods for other classes:
-#' `design_parts()` is an S3 generic: a package (or a user) adds support for
-#' its own model class by writing a method `design_parts.<class>()` and
-#' registering it (with `S3method(XtX::design_parts, <class>)` in
-#' the NAMESPACE of a package that only suggests \pkg{XtX}, or
-#' `S3method(design_parts, <class>)` when it imports it). [design_matrix()],
-#' and therefore `design_matrix(fit, newdata = ...)`, then work for that
-#' class. A method returns a list with elements:
+#' @section Writing a method:
+#' Register the method with `S3method(XtX::design_parts, <class>)` in the
+#' NAMESPACE of a package that suggests \pkg{XtX}, or with [.S3method()] in a
+#' script. It returns a list with elements:
 #' * `terms`: a `terms` object, with the response or without. Its
 #'   `"predvars"` attribute must keep the parameters of data-dependent
 #'   transformations such as [stats::poly()], [splines::ns()] or [scale()],
 #'   as the `terms` of a model frame do; its environment is where the
 #'   variables and functions of the formula are looked up.
-#' * `xlevels`: a named list of character vectors, the levels of the
-#'   factors (as in the `xlev` argument of [stats::model.frame()]), or
-#'   `NULL`. Levels of variables that are not in `terms` are ignored.
+#' * `xlevels`: a named list of character vectors, the levels of each factor
+#'   and character variable in the fit (as in the `xlev` argument of
+#'   [stats::model.frame()]). Levels of variables that are not in `terms` are
+#'   ignored.
 #' * `contrasts`: a named list as in the `contrasts.arg` argument of
-#'   [stats::model.matrix()] (contrast names or matrices), or `NULL`.
+#'   [stats::model.matrix()] (contrast names or matrices), with those of each
+#'   factor, character and logical variable in the fit.
+#' * `columns`: the names of the columns of the fit, in order, usually those of
+#'   its coefficients. Optional, but give it: a design with other names is
+#'   then an error.
 #' * `drop_intercept` (optional): `TRUE` removes the intercept column after
 #'   the matrix is built, so that the factors are still coded as in a model
 #'   with an intercept (as `model.matrix()` does for `coxph`).
 #'
-#' The method reads these pieces from the fitted object, as its `predict()`
-#' method does; it does not need the training data. Before writing one,
-#' check whether the default method already works: it does for most classes
-#' that store `terms`, `xlevels` and `contrasts`, or have
-#' [stats::terms()], [stats::model.frame()] and [stats::model.matrix()]
-#' methods.
+#' By returning them, the method guarantees that for each model of its class
+#' the design of any new data, times the coefficients, is the linear predictor
+#' of the model. It reads the pieces from the fitted object, never from new
+#' data, from `options("contrasts")`, or from a data set that may have changed since the
+#' fit, and it calls [stop()] for the models of the class for which it cannot.
+#' New data with a variable whose levels or contrasts are missing from the
+#' list is an error.
 #'
 #' @param model A fitted model.
 #' @param component For models with several linear predictors, which one.
-#'   See Details.
 #' @param ... Passed to methods.
 #' @return A list with elements `terms`, `xlevels` and `contrasts`, and
-#'   optionally `drop_intercept` (see the section *Methods for other
-#'   classes*).
+#'   optionally `columns` and `drop_intercept` (see *Writing a method*).
 #' @seealso [design_matrix()], which compiles these pieces into a reusable
 #'   plan.
 #' @examples
@@ -73,33 +82,92 @@
 #' names(parts)
 #' parts$xlevels
 #'
-#' # a method for a new class: a fit that stores its formula and levels
-#' toy <- structure(list(formula = mpg ~ wt + factor(gear),
-#'                       levels = list(`factor(gear)` = c("3", "4", "5"))),
-#'                  class = "toyfit")
-#' design_parts.toyfit <- function(model, ...) {
-#'     list(terms = terms(model$formula), xlevels = model$levels,
-#'          contrasts = list(`factor(gear)` = "contr.treatment"))
+#' # a method for a new class: a fit that stores its terms, levels and contrasts
+#' toy <- function(formula, data) {
+#'     frame <- model.frame(formula, data)
+#'     X <- model.matrix(terms(frame), frame)
+#'     structure(list(terms = terms(frame), levels = .getXlevels(terms(frame), frame),
+#'                    contrasts = attr(X, "contrasts"),
+#'                    beta = qr.coef(qr(X), model.response(frame))),
+#'               class = "toyfit")
 #' }
-#' # (in a package: S3method(XtX::design_parts, toyfit))
+#' design_parts.toyfit <- function(model, ...) {
+#'     list(terms = model$terms, xlevels = model$levels, contrasts = model$contrasts,
+#'          columns = names(model$beta))
+#' }
 #' .S3method("design_parts", "toyfit", design_parts.toyfit)
-#' p <- design_matrix(toy, output = "plan")
-#' as.matrix(design_matrix(p, head(mtcars)))
-#' @noRd
+#' fit <- toy(mpg ~ wt + factor(gear), mtcars)
+#' design_matrix(fit, newdata = head(mtcars)) %*% fit$beta
+#' @export
 design_parts <- function(model, ...) {
+    cl <- class(model)[1L]
+    ## (where UseMethod() looks, but for this class only)
+    name <- paste0("design_parts.", cl)
+    registered <- topenv()[[".__S3MethodsTable__."]]
+    if (is.null(get0(name, parent.frame(), mode = "function")) && is.null(registered[[name]])) {
+        stop(
+            sprintf("Models of class \"%s\" are not supported: XtX cannot be certain of the columns of their design. ", cl),
+            "Apply the design of the training data, design_matrix(design_matrix(formula, train), new), ",
+            sprintf("or write a method for the class, design_parts.%s() (see ?design_parts).", cl),
+            call. = FALSE
+        )
+    }
     UseMethod("design_parts")
 }
 
 ## The pieces a model stores, read with `[[` (no partial matching).
-xtx_parts <- function(terms, xlevels, contrasts, drop_intercept = NULL) {
+xtx_parts <- function(terms, xlevels, contrasts, columns, drop_intercept = FALSE) {
     if (!inherits(terms, "terms")) {
         stop("The model does not store a terms object.", call. = FALSE)
     }
-    out <- list(terms = terms, xlevels = xlevels, contrasts = contrasts)
-    if (!is.null(drop_intercept)) {
-        out$drop_intercept <- drop_intercept
+    list(terms = terms, xlevels = xlevels, contrasts = contrasts, columns = columns, drop_intercept = drop_intercept)
+}
+
+## New data can be coded as in the fit only with the levels and the contrasts
+## of the fit: those of the new data, or of options("contrasts"), would give
+## other columns, or the same ones with another meaning. `mf`: the model
+## frame of the new data, whose first columns are the variables of `plan`.
+xtx_check_levels <- function(plan, mf) {
+    fac <- attr(plan$terms, "factors")
+    if (!length(fac)) {
+        return(invisible())
     }
-    out
+    v <- names(mf)[which(rowSums(fac) > 0)]
+    coded <- vapply(v, function(nm) is.factor(mf[[nm]]) || is.character(mf[[nm]]), NA)
+    logical <- vapply(v, function(nm) is.logical(mf[[nm]]), NA)
+    lost <- v[coded & !v %in% names(plan$xlevels) | (coded | logical) & !v %in% names(plan$contrasts)]
+    if (length(lost)) {
+        xtx_stop_levels(lost)
+    }
+}
+
+xtx_stop_levels <- function(names) {
+    stop(
+        "The model does not store the levels and contrasts of ",
+        paste0("`", names, "`", collapse = ", "),
+        ", so new data cannot be coded as in the fit. Apply the design of the training data instead: ",
+        "design_matrix(design_matrix(formula, train), new).",
+        call. = FALSE
+    )
+}
+
+## The columns of a design `d` of the plan of a model are those of the fit.
+xtx_check_columns <- function(plan, d) {
+    expected <- plan$model$columns
+    if (is.null(expected)) {
+        return(invisible())
+    }
+    ## (not colnames(d), which makes the names of the rows too)
+    columns <- if (identical(d$path, "dense")) colnames(d$dense) else d$setup$xnames
+    if (!identical(as.character(columns), as.character(expected))) {
+        differ <- c(setdiff(columns, expected), setdiff(expected, columns))
+        stop(
+            "XtX cannot build the design of this model: its columns are not the coefficients of the fit",
+            if (length(differ)) paste0(" (", paste0("`", utils::head(differ, 5L), "`", collapse = ", "), ")"),
+            ". Apply the design of the training data instead: design_matrix(design_matrix(formula, train), new).",
+            call. = FALSE
+        )
+    }
 }
 
 ## Some models store the terms of a component without the "predvars" that
@@ -126,65 +194,75 @@ xtx_inherit_predvars <- function(tt, full) {
     tt
 }
 
-xtx_parts_stored <- function(model) {
-    xtx_parts(model[["terms"]], model[["xlevels"]], model[["contrasts"]])
-}
-
-#' @exportS3Method
-design_parts.default <- function(model, ...) {
-    tt <- tryCatch(stats::terms(model), error = function(e) NULL)
-    if (!inherits(tt, "terms")) {
-        stop("`object` must be a formula, a terms object, or a fitted model ", "with a terms() method.", call. = FALSE)
-    }
-    ## `[[` on lists only: no partial matching, and S4 models have no `$`
-    stored <- function(nm) if (is.list(model)) model[[nm]] else NULL
-    xlevels <- stored("xlevels")
-    if (is.null(xlevels)) {
-        xlevels <- stats::.getXlevels(tt, stats::model.frame(model))
-    }
-    contrasts <- stored("contrasts")
-    if (is.null(contrasts)) {
-        contrasts <- attr(stats::model.matrix(model), "contrasts")
-    }
-    xtx_parts(tt, xlevels, contrasts)
+## The names of the coefficients, one per column of the design.
+xtx_coef_names <- function(model, coefs = model[["coefficients"]]) {
+    if (is.matrix(coefs)) rownames(coefs) else names(coefs)
 }
 
 ## Models that store `terms`, `xlevels` and `contrasts`, which their
-## predict() methods use. (`contrasts` is absent when there are no factors.)
+## predict() methods use, and one coefficient per column. `intercept`: the
+## name of an intercept column that has no coefficient of its own (the cut
+## points take its place).
+xtx_parts_stored <- function(model, intercept = NULL, columns = c(intercept, xtx_coef_names(model))) {
+    xtx_parts(model[["terms"]], model[["xlevels"]], model[["contrasts"]], columns)
+}
+
+## One method for each class that test_parts.R checks against model.matrix()
+## and predict(): a class is never supported because it inherits from another.
 
 #' @exportS3Method
 design_parts.lm <- function(model, ...) xtx_parts_stored(model)
 
 #' @exportS3Method
-design_parts.glm <- function(model, ...) xtx_parts_stored(model)
+design_parts.mlm <- design_parts.lm
 
 #' @exportS3Method
-design_parts.polr <- function(model, ...) xtx_parts_stored(model)
+design_parts.aov <- design_parts.lm
 
 #' @exportS3Method
-design_parts.multinom <- function(model, ...) xtx_parts_stored(model)
+design_parts.glm <- design_parts.lm
 
 #' @exportS3Method
-design_parts.svyolr <- function(model, ...) xtx_parts_stored(model)
+design_parts.rlm <- design_parts.lm
 
 #' @exportS3Method
-design_parts.clm <- function(model, ...) xtx_parts_stored(model)
+design_parts.negbin <- design_parts.lm
 
 #' @exportS3Method
-design_parts.clmm <- function(model, ...) xtx_parts_stored(model)
+design_parts.svyglm <- design_parts.lm
 
 #' @exportS3Method
-design_parts.survreg <- function(model, ...) xtx_parts_stored(model)
+design_parts.survreg <- design_parts.lm
 
 #' @exportS3Method
-design_parts.lm_robust <- function(model, ...) xtx_parts_stored(model)
+design_parts.svysurvreg <- design_parts.lm
+
+#' @exportS3Method
+design_parts.lm_robust <- design_parts.lm
+
+#' @exportS3Method
+design_parts.polr <- function(model, ...) xtx_parts_stored(model, "(Intercept)")
+
+#' @exportS3Method
+design_parts.svyolr <- design_parts.polr
+
+#' @exportS3Method
+design_parts.multinom <- function(model, ...) xtx_parts_stored(model, columns = model[["vcoefnames"]])
+
+#' @exportS3Method
+design_parts.clm <- function(model, ...) {
+    if (!is.null(model[["S.terms"]]) || !is.null(model[["nom.terms"]])) {
+        stop("clm models with scale or nominal effects are not supported.", call. = FALSE)
+    }
+    xtx_parts_stored(model, columns = c("(Intercept)", names(model[["beta"]])))
+}
 
 #' @exportS3Method
 design_parts.iv_robust <- function(model, ...) {
     ## terms() folds the instruments into the formula; the regressors have
     ## their own terms, which predict.iv_robust() uses
     tt <- xtx_inherit_predvars(model[["terms_regressors"]], model[["terms"]])
-    xtx_parts(tt, model[["xlevels"]], model[["contrasts"]])
+    xtx_parts(tt, model[["xlevels"]], model[["contrasts"]], xtx_coef_names(model))
 }
 
 #' @exportS3Method
@@ -197,7 +275,7 @@ design_parts.ivreg <- function(model, ...) {
         full <- model[["terms"]][["full"]]
     }
     tt <- xtx_inherit_predvars(model[["terms"]][["regressors"]], full)
-    xtx_parts(tt, model[["levels"]], model[["contrasts"]][["regressors"]])
+    xtx_parts(tt, model[["levels"]], model[["contrasts"]][["regressors"]], xtx_coef_names(model))
 }
 
 #' @exportS3Method
@@ -228,30 +306,45 @@ design_parts.coxph <- function(model, ...) {
     if (length(drop)) {
         tt <- tt[-drop]
     }
-    xtx_parts(tt, model[["xlevels"]], model[["contrasts"]], drop_intercept = TRUE)
+    xtx_parts(tt, model[["xlevels"]], model[["contrasts"]], xtx_coef_names(model), drop_intercept = TRUE)
 }
 
 #' @exportS3Method
-design_parts.lme <- function(model, ...) {
+design_parts.svycoxph <- design_parts.coxph
+
+#' @exportS3Method
+design_parts.gls <- function(model, ...) {
     ## as nlme's predict.lme() and predict.gls(): the levels are the row
-    ## names of the stored contrast matrices (nlme stores no contrasts for
-    ## character variables, so new data cannot drop their levels)
+    ## names of the stored contrast matrices. nlme stores none for character
+    ## and logical variables: new data with these is an error.
     contrasts <- model[["contrasts"]]
-    xtx_parts(model[["terms"]], lapply(contrasts, rownames), contrasts)
+    coefs <- model[["coefficients"]]
+    columns <- names(if (is.list(coefs)) coefs[["fixed"]] else coefs)
+    xtx_parts(model[["terms"]], lapply(contrasts, rownames), contrasts, columns)
 }
 
 #' @exportS3Method
-design_parts.gls <- design_parts.lme
+design_parts.lme <- design_parts.gls
 
 #' @exportS3Method
-design_parts.merMod <- function(model, ...) {
-    ## lme4 stores neither levels nor contrasts in the model object: the
-    ## levels come from the model frame, the contrasts from the fixed-effects
-    ## model matrix
+design_parts.glmmPQL <- design_parts.gls
+
+#' @exportS3Method
+design_parts.lmerMod <- function(model, ...) {
+    ## lme4 stores the levels in the model frame, and the contrasts with the
+    ## matrix of the fixed effects
     tt <- stats::terms(model, fixed.only = TRUE)
-    xtx_parts(tt, stats::.getXlevels(tt, stats::model.frame(model)), attr(stats::model.matrix(model), "contrasts"))
+    X <- stats::model.matrix(model)
+    xtx_parts(tt, stats::.getXlevels(tt, stats::model.frame(model)), attr(X, "contrasts"), colnames(X))
 }
 
+#' @exportS3Method
+design_parts.glmerMod <- design_parts.lmerMod
+
+#' @exportS3Method
+design_parts.lmerModLmerTest <- design_parts.lmerMod
+
+#' @rdname design_parts
 #' @exportS3Method
 design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...) {
     component <- match.arg(component)
@@ -260,39 +353,44 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
     if (!inherits(tt, "terms")) {
         stop(sprintf("The model has no fixed effects for component \"%s\".", component), call. = FALSE)
     }
-    ## glmmTMB stores only the contrasts the user supplied; the others are
-    ## those model.matrix() chose when the model was fitted
-    mf <- stats::model.frame(model)
-    contrasts <- info[["contrasts"]]
-    for (v in vapply(as.list(attr(tt, "variables"))[-1L], deparse2, "")) {
-        x <- mf[[v]]
-        if (!is.null(contrasts[[v]]) || !(is.factor(x) || is.character(x) || is.logical(x))) {
-            next
-        }
-        contrasts[[v]] <- attr(x, "contrasts") %||% getOption("contrasts")[[if (is.ordered(x)) 2L else 1L]]
+    if (length(info[["reTrms"]][[component]][["smooth_info"]])) {
+        stop("glmmTMB models with smooth terms are not supported.", call. = FALSE)
     }
-    xtx_parts(tt, stats::.getXlevels(tt, mf), contrasts)
+    ## the matrix that the model was fit with has the contrasts
+    X <- model[["obj"]][["env"]][["data"]][[c(cond = "X", zi = "Xzi", disp = "Xdisp")[[component]]]]
+    if (is.null(X)) {
+        stop("The model does not store the matrix of its fixed effects.", call. = FALSE)
+    }
+    xtx_parts(tt, stats::.getXlevels(tt, model[["frame"]]), attr(X, "contrasts"), colnames(X))
 }
 
+#' @rdname design_parts
 #' @exportS3Method
 design_parts.betareg <- function(model, component = c("mean", "precision"), ...) {
     component <- match.arg(component)
-    xtx_parts(model[["terms"]][[component]], model[["levels"]][[component]], model[["contrasts"]][[component]])
+    xtx_parts(
+        model[["terms"]][[component]],
+        model[["levels"]][[component]],
+        model[["contrasts"]][[component]],
+        names(model[["coefficients"]][[component]])
+    )
 }
 
+#' @rdname design_parts
 #' @exportS3Method
 design_parts.zeroinfl <- function(model, component = c("count", "zero"), ...) {
     ## as predict.zeroinfl() and predict.hurdle(): one set of levels, for
     ## all the variables of the model
     component <- match.arg(component)
     tt <- xtx_inherit_predvars(model[["terms"]][[component]], model[["terms"]][["full"]])
-    xtx_parts(tt, model[["levels"]], model[["contrasts"]][[component]])
+    xtx_parts(
+        tt,
+        model[["levels"]],
+        model[["contrasts"]][[component]],
+        names(model[["coefficients"]][[component]])
+    )
 }
 
+#' @rdname design_parts
 #' @exportS3Method
 design_parts.hurdle <- design_parts.zeroinfl
-
-#' @exportS3Method
-design_parts.afex_aov <- function(model, ...) {
-    design_parts(model[["lm"]], ...)
-}

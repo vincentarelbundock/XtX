@@ -97,13 +97,7 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 	double *o = (double *) xtx_alloc(at_least_one(R * l), sizeof(double));
 	int *col = (int *) xtx_alloc(at_least_one(l), sizeof(int));
 	double *val = (double *) xtx_alloc(at_least_one(l), sizeof(double));
-	if (!T->cm[f]) {
-	    for (int a = 0; a < l; a++) {
-		col[a] = T->cmap[f][a] >= 0 ? T->cmap[f][a] : -1;
-		val[a] = T->cmap[f][a] >= 0 ? 1.0 : 0.0;
-	    }
-	    xtx_core_selection_mode(A, R, k, l, col, val, o);
-	} else if (xtx_core_selection(T->cm[f], l, k, col, val)) {
+	if (xtx_core_selection(T->cm[f], T->cmap[f], l, k, col, val)) {
 	    xtx_core_selection_mode(A, R, k, l, col, val, o);
 	} else {
 	    double *ct = (double *) xtx_alloc(at_least_one((xtx_len) l * k), sizeof(double));
@@ -186,11 +180,6 @@ static void matprod(int m, int n, int k, const double *A, int lda, const double 
     if (n == 1) xtx_dgemv("N", m, k, one, A, lda, B, 1, zero, C, 1);
     else if (m == 1) xtx_dgemv("T", k, n, one, B, ldb, A, 1, zero, C, 1);
     else xtx_dgemm("N", "N", m, n, k, one, A, lda, B, ldb, zero, C, m);
-}
-
-int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o)
-{
-    return xtx_core_predict(S,V,cap,nthreads,o,NULL,NULL);
 }
 
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
@@ -442,120 +431,25 @@ static void contrast_entries(const sterm *T, int **cp_, int **ci_, double **cx_)
     *cp_ = cp; *ci_ = ai; *cx_ = ax;
 }
 
-/* The part of the contraction that depends on the design only: per term
-   (the ones with columns) a header of one 8-byte unit holding the number
-   of contrast entries, then the global columns (ns x kc ints), the
-   column offsets cp (kc + 1 ints, terms with factors), the levels ci and
-   the values cx (one entry each), every array padded to 8 bytes; the
-   first unit of the plan holds its length in units (so that the apply
-   step can check it against the design without rebuilding anything).  The
-   plan is a buffer of doubles so that it is aligned. */
-typedef struct { int *cols, *cp, *ci; double *cx; xtx_len q0; } gplan_term;
-
-static inline xtx_len units_of_ints(xtx_len n)
-{
-    return (n + 1) / 2;
-}
-
-static xtx_len gplan_term_units(const sterm *T, xtx_len ne)
-{
-    xtx_len u = 1 + units_of_ints((xtx_len) T->ns * T->kc);
-    if (T->nf > 0) u += units_of_ints((xtx_len) T->kc + 1) + units_of_ints(ne) + ne;
-    return u;
-}
-
-size_t xtx_core_gsum_plan_size(const sctx *S)
-{
-    xtx_len u = 1;
-    for (int t = 0; t < S->nt; t++) {
-	const sterm *T = &S->t[t];
-	if (T->nf + T->nn == 0) continue;
-	xtx_len ne = 0;
-	if (T->nf > 0) {
-	    void *mark = xtx_mark();
-	    int *cp, *ci;
-	    double *cx;
-	    contrast_entries(T, &cp, &ci, &cx);
-	    ne = cp[T->kc];
-	    xtx_release(mark);
-	}
-	u += gplan_term_units(T, ne);
-    }
-    return (size_t) u * sizeof(double);
-}
-
-void xtx_core_gsum_plan(const sctx *S, double *plan)
-{
-    xtx_len u = 1;
-    for (int t = 0; t < S->nt; t++) {
-	const sterm *T = &S->t[t];
-	if (T->nf + T->nn == 0) continue;
-	void *mark = xtx_mark();
-	int *cp = NULL, *ci = NULL;
-	double *cx = NULL;
-	xtx_len ne = 0;
-	if (T->nf > 0) {
-	    contrast_entries(T, &cp, &ci, &cx);
-	    ne = cp[T->kc];
-	}
-	int *cols = term_columns(T);
-	double *h = plan + u;
-	memcpy(h, &ne, sizeof(xtx_len));
-	xtx_len v = u + 1;
-	xtx_len nc = (xtx_len) T->ns * T->kc;
-	memcpy(plan + v, cols, sizeof(int) * (size_t) nc);
-	v += units_of_ints(nc);
-	if (T->nf > 0) {
-	    memcpy(plan + v, cp, sizeof(int) * ((size_t) T->kc + 1));
-	    v += units_of_ints((xtx_len) T->kc + 1);
-	    if (ne > 0) memcpy(plan + v, ci, sizeof(int) * (size_t) ne);
-	    v += units_of_ints(ne);
-	    if (ne > 0) memcpy(plan + v, cx, sizeof(double) * (size_t) ne);
-	    v += ne;
-	}
-	u = v;
-	xtx_release(mark);
-    }
-    memcpy(plan, &u, sizeof(xtx_len));
-}
-
-void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const double *M, int ldm, int G, double *o)
+void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o)
 {
     int p = S->p, nt = S->nt;
     void *mark = xtx_mark();
-    int nta = nt > 0 ? nt : 1;
-    gplan_term *pl = (gplan_term *) xtx_alloc(nta, sizeof(gplan_term));
-    xtx_len q = 1, pos = 1, total;
-    if (nplan < 1) xtx_error("the plan does not fit the design");
-    memcpy(&total, plan, sizeof(xtx_len));
-    if (total > nplan) xtx_error("the plan does not fit the design");
+    /* the global columns, the contrasts' entries and the cells of each term */
+    struct { int *cols, *cp, *ci; double *cx; xtx_len q0; } *pl = xtx_alloc(nt > 0 ? nt : 1, sizeof(*pl));
     /* every column is written below when the terms cover all of them
        (the usual case, which saves a pass over the output) */
-    xtx_len covered = 0;
-    for (int t = 0; t < nt; t++)
-	covered += S->t[t].nf + S->t[t].nn == 0 ? 1 : (xtx_len) S->t[t].ns * S->t[t].kc;
-    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
+    xtx_len q = 1, covered = 0;
     for (int t = 0; t < nt; t++) {
 	const sterm *T = &S->t[t];
+	covered += T->nf + T->nn == 0 ? 1 : (xtx_len) T->ns * T->kc;
 	if (T->nf + T->nn == 0) continue;
-	if (pos >= total) xtx_error("the plan does not fit the design");
-	xtx_len ne;
-	memcpy(&ne, plan + pos, sizeof(xtx_len));
-	xtx_len v = pos + 1;
-	pl[t].cols = (int *) (plan + v);
-	v += units_of_ints((xtx_len) T->ns * T->kc);
-	if (T->nf > 0) {
-	    pl[t].cp = (int *) (plan + v);
-	    v += units_of_ints((xtx_len) T->kc + 1);
-	    pl[t].ci = (int *) (plan + v);
-	    v += units_of_ints(ne);
-	    pl[t].cx = (double *) (plan + v);
-	}
-	pos += gplan_term_units(T, ne);
+	if (T->nf > 0) contrast_entries(T, &pl[t].cp, &pl[t].ci, &pl[t].cx);
+	pl[t].cols = term_columns(T);
 	pl[t].q0 = q;
 	q += (xtx_len) T->L * T->ns;
     }
-    if (pos != total) xtx_error("the plan does not fit the design");
+    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
     if (q > ldm) xtx_error("internal error: contraction outside the cells");
     /* groups in blocks whose cells fit in a level 2 cache of 256 KB, so
        that each block of M is read from memory once while the p columns
@@ -600,12 +494,6 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 			for (int g = 0; g < nb; g++) oj[g] = 0.0;
 			continue;
 		    }
-		    if (k1 - k0 == 1 && tcx[k0] == 1.0) {
-			/* (the common case: one unit entry, a copy) */
-			const double *mq = Mu + tci[k0];
-			for (int g = 0; g < nb; g++) oj[g] = mq[(xtx_len) g * ldm];
-			continue;
-		    }
 		    for (int k = k0; k < k1; k++) {
 			const double *mq = Mu + tci[k];
 			double w = tcx[k];
@@ -623,21 +511,12 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
     xtx_release(mark);
 }
 
-void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o)
-{
-    void *mark = xtx_mark();
-    double *plan = (double *) xtx_alloc(xtx_core_gsum_plan_size(S) / sizeof(double), sizeof(double));
-    xtx_core_gsum_plan(S, plan);
-    xtx_core_gsum_apply(S, plan, (xtx_len) (xtx_core_gsum_plan_size(S) / sizeof(double)), M, ldm, G, o);
-    xtx_release(mark);
-}
-
 /* ------------------------------------------------------------------------
    diag(X'WX): the sums of w N^2 by level, with the squared contrasts.
    Each column of a term is one product of its components' values, so its
    square is the product of their squares.
    ------------------------------------------------------------------------ */
-typedef struct { const sctx *S; const double *w; double **acc; int **F; double **N; const xtx_len *at; xtx_len len; } gdiag_job;
+typedef struct { const sctx *S; const double *w; double **acc; int **F; double **N; const xtx_len *at; xtx_len len; xtx_sums *sums; } gdiag_job;
 
 static double sum_wxx(const double *w, const double *x, int nb)
 {
@@ -655,7 +534,6 @@ static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, 
     const sctx *S = J->S;
     double *acc = J->acc[t], *N = J->N[t];
     int *F = J->F[t];
-    (void) last;
     if (first) xtx_zero(acc, J->len);
     for (xtx_len i0 = start; i0 < end; i0 += BLOCK) {
 	int nb = (int) (end - i0 < BLOCK ? end - i0 : BLOCK);
@@ -673,7 +551,9 @@ static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, 
 		else for (int r = 0; r < nb; r++) Mu[F[r]] += w ? w[r] : 1.0;
 	    }
 	}
+	xtx_sums_add(&J->sums[t], nb);
     }
+    if (last) xtx_sums_end(&J->sums[t]);
 }
 
 void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out)
@@ -690,7 +570,8 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
     }
     int T = xtx_reduce_threads(nthreads, S->n, (double) S->n * work, (double) len);
     double *buf = (double *) xtx_alloc(at_least_one(len), sizeof(double));
-    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), (int **) xtx_alloc(T, sizeof(int *)), (double **) xtx_alloc(T, sizeof(double *)), at, len };
+    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), (int **) xtx_alloc(T, sizeof(int *)), (double **) xtx_alloc(T, sizeof(double *)), at, len, NULL };
+    J.sums = xtx_sums_new(S->n, T, work, J.acc, len);
     for (int t = 0; t < T; t++) {
 	J.F[t] = (int *) xtx_alloc(BLOCK, sizeof(int));
 	J.N[t] = (double *) xtx_alloc((size_t) BLOCK * ns, sizeof(double));
@@ -714,4 +595,21 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
 	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
     }
     xtx_release(mark);
+}
+
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+			const double *b, double *xb)
+{
+    if (n < 1 || p < 1 || !xtx_core_safe_product(V, (xtx_len) p * p)) return 0;
+    void *mark = xtx_mark();
+    xtx_tiles *a = xtx_tiles_new(NULL, X, n, p, 0, 0);
+    if (!b) { /* (the tiles always compute a predictor: that of zeros) */
+	double *zero = (double *) xtx_alloc(p, sizeof(double));
+	xtx_zero(zero, p);
+	b = zero;
+    }
+    xtx_tiles_quadratic(a, V, o);
+    xtx_tiles_run(a, b, NULL, nthreads, NULL, NULL, xb, NULL, NULL);
+    xtx_release(mark);
+    return xtx_core_all_finite(o, n) && (!xb || xtx_core_all_finite(xb, n));
 }

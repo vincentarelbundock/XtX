@@ -1,0 +1,281 @@
+# Blocks of design_fuse() in both languages, with the plan of each. test_plans.R and python/tests/test_plans.py record a
+# block, ask the planner of the C core (xtx_plan()) and compare the text of the plan, so that R and Python cannot
+# choose differently. D is structured (~ x + f), E is a dense matrix, S is D scaled by w. y, w and z are vectors of 40
+# numbers, Y has two columns, i is a vector of integers, b and V fit both designs. Under a block, one line for each
+# step, with the kinds of its operations.
+# "Rscript r/inst/golden/plans.R" writes the plans again from what R does.
+
+## gram
+R: crossprod(D)
+Python: D.crossprod()
+together gram
+collect gram
+
+## gram and response
+R: crossprod(D); crossprod(D, y)
+Python: D.crossprod(); D.T @ y
+gram gram cross 0
+collect gram cross
+
+## gram and response, dense
+R: crossprod(E); crossprod(E, y)
+Python: E.crossprod(); E.T @ y
+together gram cross
+collect gram cross
+
+## responses of the same Gram
+R: crossprod(D); crossprod(D, y); crossprod(D, Y); crossprod(D, i)
+Python: D.crossprod(); D.T @ y; D.T @ Y; D.T @ i
+gram gram cross 0 cross 0 cross 0
+collect gram cross cross cross
+
+## two forms of a Gram
+R: crossprod(D, weights = w); crossprod(D, w * D)
+Python: D.crossprod(weights=w); D.T @ (w * D)
+together gram
+copy cross gram
+collect gram cross
+
+## Gram and its diagonal
+R: crossprod(D, weights = w); gram_diagonal(D, weights = w); gram_diagonal(D)
+Python: D.crossprod(weights=w); gram_diagonal(D, weights=w); gram_diagonal(D)
+together gram gram_diagonal
+copy gram_diagonal gram
+collect gram gram_diagonal gram_diagonal
+
+## diagonal first
+R: gram_diagonal(E); crossprod(E)
+Python: gram_diagonal(E); E.crossprod()
+together gram
+copy gram_diagonal gram
+collect gram_diagonal gram
+
+## weighted and plain
+R: crossprod(D, weights = w); crossprod(D); crossprod(S, y); crossprod(D, y)
+Python: D.crossprod(weights=w); D.crossprod(); S.T @ y; D.T @ y
+rows gram cross none alone 1 0 -1 1 0 2 2 0 -1 2 1 -1
+together gram cross
+collect gram gram cross cross
+
+## weights of the other
+R: crossprod(D, weights = w); crossprod(D, z)
+Python: D.crossprod(weights=w); D.T @ z
+rows gram cross none alone 1 0 -1 1 0 2 2 0 -1 2 1 -1
+collect gram cross
+
+## logit step
+R: e = D %*% b; m = plogis(e); v = m * (1 - m); crossprod(D, weights = v); crossprod(D, y - m); sum(log1p(exp(e)) - y * e)
+Python: e = D @ b; m = expit(e); v = m * (1. - m); D.crossprod(weights=v); D.T @ (y - m); (np.log1p(np.exp(e)) - y * e).sum()
+rows gram cross sum predicts 6 4 10 1 0 2 1 -1 -1 15 0 -1 2 0 -1 4 2 1 5 1 3 2 1 -1 4 5 1 9 0 -1 11 7 -1 5 5 0 4 8 9
+collect gram cross sum
+
+## logit step, scaled design
+R: e = E %*% b; m = plogis(e); crossprod(E, (m * (1 - m)) * E); crossprod(E, y - m)
+Python: e = E @ b; m = expit(e); E.T @ ((m * (1. - m)) * E); E.T @ (y - m)
+rows cross cross none predicts 6 4 -1 1 0 2 1 -1 -1 15 0 -1 2 0 -1 4 2 1 5 1 3 2 1 -1 4 5 1
+collect cross cross
+
+## the caller gets the prediction
+R: e = D %*% b; m = exp(e); e; crossprod(D, weights = m); crossprod(D, y - m)
+Python: e = D @ b; m = np.exp(e); e; D.crossprod(weights=m); D.T @ (y - m)
+call product
+call exp
+call subtract
+together gram cross
+drop exp
+drop subtract
+collect product gram cross
+
+## a gradient alone
+R: crossprod(D, sign(D %*% b - y))
+Python: D.T @ np.sign(D @ b - y)
+rows none cross none predicts 3 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1 16 2 -1
+collect cross
+
+## a gradient and a loss
+R: e = E %*% b - y; crossprod(E, e); sum(e^2)
+Python: e = E @ b - y; E.T @ e; (e**2).sum()
+rows none cross sum predicts 2 -1 4 1 0 2 1 -1 -1 2 0 -1 4 0 1 2 1 -1 7 2 3
+collect cross sum
+
+## another loss
+R: e = D %*% b - y; crossprod(D, e); sum(exp(D %*% V))
+Python: e = D @ b - y; D.T @ e; np.exp(D @ V).sum()
+rows none cross none predicts 2 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1
+call product
+call exp
+drop product
+together sum
+drop exp
+collect cross sum
+
+## a loss that is a count
+R: e = D %*% b; crossprod(D, e); sum(e < 0)
+Python: e = D @ b; D.T @ e; (e < 0).sum()
+rows none cross sum predicts 0 -1 2 1 1 1 1 -1 -1 2 0 -1 17 0 1
+collect cross sum
+
+## integers in a program
+R: e = D %*% b; crossprod(D, e - i)
+Python: e = D @ b; D.T @ (e - i)
+rows none cross none predicts 2 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1
+collect cross
+
+## comparison as a response
+R: crossprod(D, (D %*% b) < 0)
+Python: D.T @ ((D @ b) < 0)
+call product
+call less
+drop product
+together cross
+drop less
+collect cross
+
+## unknown function
+R: e = D %*% b; crossprod(D, weights = cos(e)); crossprod(D, e)
+Python: e = D @ b; D.crossprod(weights=np.cos(e)); D.T @ e
+call product
+call host
+together gram cross
+drop host
+drop product
+collect gram cross
+
+## two coefficients
+R: crossprod(D, D %*% b - D %*% a)
+Python: D.T @ (D @ b - D @ a)
+call product
+call product
+call subtract
+drop product product
+together cross
+drop subtract
+collect cross
+
+## prediction and variance
+R: D %*% b; quadratic_diagonal(D, V)
+Python: D @ b; quadratic_diagonal(D, V)
+predict product quadratic
+collect product quadratic
+
+## prediction and variance, scaled
+R: S %*% b; quadratic_diagonal(S, V)
+Python: S @ b; quadratic_diagonal(S, V)
+predict product quadratic
+collect product quadratic
+
+## estimates, then variances
+R: A = solve(crossprod(D)); h = A %*% crossprod(D, y); D %*% h; quadratic_diagonal(D, A)
+Python: A = inv(D.crossprod()); h = A @ (D.T @ y); D @ h; quadratic_diagonal(D, A)
+gram gram cross 0
+call inverse
+drop gram
+call product
+drop cross
+predict product quadratic
+drop product
+drop inverse
+collect product quadratic
+
+## sandwich
+R: A = solve(crossprod(D)); h = A %*% crossprod(D, y); e = y - D %*% h; A %*% crossprod(D, weights = e^2) %*% A
+Python: A = inv(D.crossprod()); h = A @ (D.T @ y); e = y - D @ h; A @ D.crossprod(weights=e**2) @ A
+gram gram cross 0
+call inverse
+drop gram
+call product
+drop cross
+call product
+drop product
+call subtract
+drop product
+call power
+drop subtract
+together gram
+drop power
+call product
+drop gram
+call product
+drop product inverse
+collect product
+
+## a response made in the block
+R: u = D %*% V; crossprod(D); crossprod(D, u); t(u) %*% u
+Python: u = D @ V; D.crossprod(); D.T @ u; u.T @ u
+call product
+call transpose
+again
+
+## repeated expressions
+R: s = sum(D %*% b); exp(s) + 1; exp(s) + 1; exp(s) * 2
+Python: s = (D @ b).sum(); np.exp(s) + 1.; np.exp(s) + 1.; np.exp(s) * 2.
+call product
+together sum
+drop product
+call exp
+drop sum
+call add
+call multiply
+drop exp
+collect add multiply
+
+## standardized columns
+R: m = colMeans(D); u = design_sweep(D, m); t(u) %*% u
+Python: m = D.mean(); u = design_sweep(D, m); u.T @ u
+together host
+call sweep
+drop host
+call transpose
+together product
+drop transpose sweep
+collect product
+
+## the weights are a result
+R: u = as.vector(design_compute(exp(D %*% b))); crossprod(D, weights = u); crossprod(D, u * z)
+Python: u = block.compute(np.exp(D @ b)); D.crossprod(weights=u); D.T @ (u * z)
+rows gram cross none alone 1 0 -1 1 0 2 2 0 -1 2 1 -1
+collect gram cross
+
+## the prediction is needed twice
+R: e = D %*% b; m = exp(e); m; crossprod(D, weights = m); crossprod(D, m * z); crossprod(E, m * z)
+Python: e = D @ b; m = np.exp(e); m; D.crossprod(weights=m); D.T @ (m * z); E.T @ (m * z)
+call product
+call exp
+drop product
+call multiply
+again
+
+## a number as weights
+R: crossprod(D, D * 2); crossprod(D, weights = 2)
+Python: D.T @ (D * 2.); D.crossprod(weights=2.)
+together gram
+copy cross gram
+collect cross gram
+
+## a number as weights, first
+R: crossprod(D, weights = 2); crossprod(D, D * 2); gram_diagonal(D, weights = 2)
+Python: D.crossprod(weights=2.); D.T @ (D * 2.); gram_diagonal(D, weights=2.)
+together gram
+copy cross gram
+copy gram_diagonal gram
+collect gram cross gram_diagonal
+
+## sweeps of one result
+R: e = D %*% V; design_sweep(e, 1); design_sweep(e, 2); design_sweep(e, 2, "*")
+Python: e = D @ V; design_sweep(e, 1.); design_sweep(e, 2.); design_sweep(e, 2., "*")
+call product
+call sweep
+call sweep
+call sweep
+drop product
+collect sweep sweep sweep
+
+## nothing in common
+R: crossprod(D); crossprod(E, y); sum(y - E %*% b)
+Python: D.crossprod(); E.T @ y; (y - E @ b).sum()
+call product
+call subtract
+drop product
+together gram cross sum
+drop subtract
+collect gram cross sum

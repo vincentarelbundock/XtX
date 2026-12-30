@@ -206,11 +206,11 @@ expect_identical(D$sql_terms, ns$xtx_sql_prepare(D, NULL)$sql_terms)
 expect_equal(unname(crossprod(D)), unname(crossprod(model.matrix(fk, mk))))
 
 ## FALLBACK: when this version of R's model.matrix.default() is not
-## recognised (xtx_prepare() returns NULL), the prototype is a dense matrix
+## understood (xtx_prepare() returns NULL), the prototype is a dense matrix
 ## with no set-up, and the layout is read off the grid; same design
 the <- get("the", ns)
 prep <- the$prep
-the$prep <- NULL
+the$prep <- FALSE
 D <- tryCatch(remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum")), finally = the$prep <- prep)
 expect_identical(D$sql_layout, "grid")
 Dn <- remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum"))

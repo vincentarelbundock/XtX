@@ -79,7 +79,7 @@ xtx_sub_bad <- function(x) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
-    cand <- if (length(other)) which(!finite_rows(P)) else integer()
+    cand <- if (length(other) && !xtx_design_bounded(P)) which(!finite_rows(P)) else integer()
     hit <- logical(length(cand))
     xtx_sub_blocks(x, cand, function(r, Xc, pos) {
         hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
@@ -147,6 +147,7 @@ xtx_sub_bounded <- function(x, scales = FALSE) {
 ## xtx_sub_dense_only()).
 xtx_sub_mult <- function(x, B) {
     P <- xtx_sub_of(x)
+    B <- xtx_as_number(B)
     Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     if (xtx_is_remote(P)) {
         return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
@@ -160,7 +161,7 @@ xtx_sub_mult <- function(x, B) {
         beta <- Bm
         checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
         checkmate::assert_true(all(is.finite(beta)))
-        out <- matrix(0, nrow(P), ncol(Bm)) # (unnamed, as the product of the parent)
+        out <- matrix(0, nrow(P), ncol(Bm), dimnames = if (!is.null(colnames(Bm))) list(NULL, colnames(Bm)))
         rows <- seq_len(nrow(P))
     } else {
         out <- P %*% xtx_sub_pad(x, Bm)
@@ -193,7 +194,7 @@ xtx_sub_quad <- function(x, V) {
     }
     J <- as_jac(P)
     if (jac_kernel_ok(J)) {
-        return(do.call(.Call, c(list(C_xtx_jac_quad_sel), jac_args(J), list(cols, V, design_threads()))))
+        return(.Call(C_xtx_jac_predict, J, cols, NULL, V, NULL, design_threads())$diag_xvxt)
     }
     q <- numeric(nrow(P))
     xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {
@@ -231,7 +232,7 @@ print.xtx_sub <- function(x, ...) {
         ncol(xtx_sub_of(x)),
         if (xtx_is_remote(x)) "remote " else ""
     ))
-    xtx_print_columns(dimnames(x)[[2L]])
+    xtx_print_columns(colnames(x))
     invisible(x)
 }
 
@@ -291,7 +292,7 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
         if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab))) {
             lab <- paste0(".fitted", seq_len(k))
         }
-        out <- xtx_column_label(out, lab)
+        out <- xtx_column_label(xtx_column_name(out, colnames(y)), lab)
     }
     out
 }

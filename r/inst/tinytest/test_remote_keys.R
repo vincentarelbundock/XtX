@@ -116,3 +116,28 @@ for (stat in c("sum", "mean", "min", "max", "var", "sd", "nobs")) {
 expect_equal(design_statistic(D, "mean", by = "l", weights = "w"), design_statistic(M, "mean", by = d$l, weights = d$w))
 expect_identical(design_groups(D, "l")$levels, design_groups(M, d["l"])$levels)
 test_con_done(con)
+
+## The groups of a text key sort in the C locale and those of a logical key
+## are 0 and 1, by every route to a design and its key.
+local({
+    con <- test_con()
+    d <- data.frame(y = c(1, 2, 3, 4, 5, 6), s = c("b", "A", "a", "b", "A", "a"), on = c(TRUE, FALSE, TRUE, FALSE, TRUE, TRUE))
+    d$e <- factor(d$s, levels = c("b", "a", "A"))
+    DBI::dbWriteTable(con, "d", d)
+    fml <- y ~ s + on + e
+    D <- design_matrix(fml, d)
+    R <- design_matrix(fml, con, table = "d")
+    designs <- list(memory = D, database = R, `memory to memory` = design_matrix(D, d), `database to memory` = design_matrix(R, d),
+                    `memory to database` = design_matrix(D, con, table = "d"), subset = D[1:6, ])
+    for (nm in names(designs)) {
+        level <- function(key) design_groups(designs[[nm]], key)$levels[[1L]]
+        expect_identical(level("s"), c("A", "a", "b"), info = nm)
+        expect_identical(level("on"), 0:1, info = nm)
+        expect_identical(level("e"), c("b", "a", "A"), info = nm)
+    }
+    expect_identical(design_groups(D, d["on"])$levels[[1L]], 0:1)
+    expect_identical(design_groups(D, d["s"])$levels[[1L]], c("A", "a", "b"))
+    ## (new data of another type is still an error)
+    expect_error(suppressWarnings(design_matrix(R, transform(d, s = 1))), "different type|factor|fitted with type")
+    DBI::dbDisconnect(con, shutdown = TRUE)
+})

@@ -1,4 +1,4 @@
-"""Scoped algebra. Hosts hold operands, the shared core schedules live nodes."""
+"""Scoped algebra. The host records and runs the operations, the shared core plans them (_plan.py)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import threading
 from contextlib import suppress
 from contextvars import ContextVar
 from copy import copy, deepcopy
-from functools import wraps
+from functools import cache, wraps
 from typing import Any, Callable, TypeVar
 
 import numpy as np
@@ -94,6 +94,8 @@ def collect(value, read=lambda node: node.value):
 
 
 def _result(x, scores):
+    if type(x) is np.ndarray:
+        return x
     from ._groups import GroupStatistics
     from ._remote_groups import _Grouped, _Counts
 
@@ -144,41 +146,13 @@ def _divide_entries(x, s):
     return x / s
 
 
-def _constant_group(name, fun, args, kw):
-    """A broadcast is constant within its key, even when its value is missing."""
-    if name == "lookup":
-        from ._remote_groups import RemoteGroups
-
-        return args[0] if isinstance(args[0], RemoteGroups) else None
-    if name == "design_sweep":
-        x = args[0] if args else kw.get("x")
-        return x.constant_group if isinstance(x, _Node) else None
-    # Exclude reductions, accumulate, custom ufuncs and array broadcasting.
-    if kw or name not in ("add", "subtract", "multiply", "divide", "power", "negative", "absolute", "sqrt"):
-        return None
-    if fun not in (operator.add, operator.sub, operator.mul, operator.truediv, operator.pow, operator.neg,
-                   operator.abs, getattr(np, name).__call__):
-        return None
-    group = None
-    for x in args:
-        if isinstance(x, _Node):
-            if x.constant_group is None or (group is not None and group is not x.constant_group):
-                return None
-            group = x.constant_group
-        elif type(x) not in (int, float) and not isinstance(x, (np.integer, np.floating)):
-            return None
-    return group
-
-
-def _constant_varying(x, stat, by=None, *, weights=None):
-    from ._numpy import unwrap
-    from ._statistics import statistic
-
-    return statistic(unwrap(x), stat, by, weights, constant=True)
-
-
-# One function for each operation: nodes with the same name, function and arguments are one node (Scope.add()).
+# One function for each operation: _plan.py knows an operation by its function.
 _transpose = operator.attrgetter("T")
+_values = operator.attrgetter("values")
+
+
+def _same(x):
+    return x
 
 
 def _sum(x, *args, **kw):
@@ -189,26 +163,34 @@ def _mean(x, *args, **kw):
     return x.mean(*args, **kw)
 
 
+def _crossprod(x, *args, **kw):
+    return x.crossprod(*args, **kw)
+
+
 # Methods that change an array in place. Operations recorded before the call would read the changed value.
 _MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
+
+
+@cache
+def _operands():
+    """The classes of the operands of a product. (An import in a function takes time at each call.)"""
+    from ._design import Design
+    from ._groups import Groups
+    from ._numpy import TransposedMatrix
+    from ._remote import RemoteTransposed
+    from ._remote_columns import RemoteColumn, RemoteColumnT
+    from ._remote_groups import RemoteGroups
+
+    return Design, Groups, TransposedMatrix, RemoteTransposed, RemoteColumn, RemoteColumnT, RemoteGroups
 
 
 class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
-    def __init__(self, graph, name, fun, args, kw, scan):
+    def __init__(self, graph, name, fun, args, kw):
         self.graph, self.number = graph, len(graph.nodes)
-        self.name, self.fun, self.args, self.kw, self.scan = name, fun, args, kw, scan
+        self.name, self.fun, self.args, self.kw = name, fun, args, kw
         self.value = _missing
-        self.deps = graph.refs((args, kw))
-        self.constant_group = _constant_group(name, fun, args, kw)
-        if name == "design_statistic":
-            x = args[0] if args else kw.get("x")
-            stat = args[1] if len(args) > 1 else kw.get("stat")
-            by = args[2] if len(args) > 2 else kw.get("by")
-            if (type(stat) is str and stat == "varying" and by is not None and kw.get("weights") is None
-                    and isinstance(x, _Node) and x.constant_group is by):
-                self.fun = _constant_varying
 
     @property
     def T(self):
@@ -216,7 +198,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     @property
     def values(self):
-        return self.graph.add("values", operator.attrgetter("values"), (self,), {})
+        return self.graph.add("values", _values, (self,), {})
 
     @property
     def index(self):
@@ -340,7 +322,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         return self.graph.add("mean", _mean, (self, *args), kw, scan=True)
 
     def crossprod(self, *args, **kw):
-        return self.graph.add("crossprod", lambda x, *a, **k: x.crossprod(*a, **k), (self, *args), kw, scan=True)
+        return self.graph.add("crossprod", _crossprod, (self, *args), kw, scan=True)
 
     def run(self):
         def read(node):
@@ -365,9 +347,14 @@ class Scope(dict):
     """An empty design_fuse() is also a result dictionary and context manager."""
 
     def __init__(self, compress=False):
+        from . import _plan
+
+        self.planner = _plan
         self.compress = compress
         super().__init__()
         self.nodes = []
+        self.records = []  # the numbers of each operation, for the planner
+        self.outside = _plan.Values()
         self.outputs = {}
         self.shared = {}
         self.closed = False
@@ -390,6 +377,7 @@ class Scope(dict):
             self.closed = True
             self.outputs.clear()
             self.shared.clear()
+            self.outside = None
             for node in self.nodes:
                 node.args, node.kw, node.value = (), {}, _missing
             self.nodes.clear()
@@ -402,7 +390,7 @@ class Scope(dict):
 
     def input(self, value):
         """Include a plain array in the graph before its first operation."""
-        return self.add("input", lambda x: x, (value,), {})
+        return self.add("input", _same, (value,), {})
 
     def refs(self, values):
         refs = set()
@@ -424,20 +412,13 @@ class Scope(dict):
             result = total(self, args[0])
             if result is not None:
                 return result
-        # Repeated pure expressions with node inputs and scalar constants.
-        # Do not hash, compare or copy mutable data arrays.
-        key = None
-        if (not kw and name in ("power", "multiply", "subtract", "add", "transpose", "inv", "sum", "mean")
-                and args and isinstance(args[0], _Node) and
-                all(isinstance(a, _Node) or type(a) in (float, int) for a in args)):
-            key = name, fun, tuple(id(a) if isinstance(a, _Node) else (type(a), repr(a)) for a in args)
-        elif name == "lookup" and len(args) == 2 and isinstance(args[1], _Node):
-            # A repeated group lookup of the same result needs one join.
-            key = name, id(args[0]), id(args[1])
+        refs = self.refs((args, kw))
+        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
         if key is not None and key in self.shared:
             return self.shared[key]
-        node = _Node(self, name, fun, args, kw, scan)
+        node = _Node(self, name, fun, args, kw)
         self.nodes.append(node)
+        self.records.append(numbers)
         if key is not None:
             self.shared[key] = node
         return node
@@ -462,13 +443,7 @@ class Scope(dict):
         return self.add("divide", operator.truediv, (x, y), {})
 
     def product(self, a, b):
-        from ._design import Design
-        from ._groups import Groups
-        from ._numpy import TransposedMatrix
-        from ._remote import RemoteTransposed
-        from ._remote_columns import RemoteColumn, RemoteColumnT
-        from ._remote_groups import RemoteGroups
-
+        Design, Groups, TransposedMatrix, RemoteTransposed, RemoteColumn, RemoteColumnT, RemoteGroups = _operands()
         if (isinstance(a, _Node) and a.name == "transpose" and a.args[0] is b
                 and b.name == "divide" and a.graph is self and not self.closed):
             from ._cell_gram import gram
@@ -494,116 +469,59 @@ class Scope(dict):
         scan = scan or (isinstance(a, RemoteColumn) and a._vec) or (isinstance(a, _Node) and a.name == "transpose")
         return self.add("lookup" if lookup else "matmul", operator.matmul, (a, b), {}, scan=scan)
 
-    def _plan(self, roots):
-        records = []
-        for node in self.nodes:
-            pending = node.value is _missing
-            deps = node.deps if pending else []
-            records.extend([int(node.scan and pending) + 2 * (node.number in roots), len(deps), *deps])
-        return _core.graph_stages(len(self.nodes), np.asarray(records, dtype=np.intc))
+    def _plan(self, state):
+        """The stages and the steps of the block. `state` has the flags of each operation (XTX_OP_REQUESTED, ...)."""
+        if not self.nodes:
+            return (), []
+        about = self.outside.describe
+        values = [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
+        stages, steps = _core.plan([i for row in self.records for i in row], state, self.outside.about, values)
+        names = self.planner.STEP_NAMES
+        steps = [(names[which], ids) for which, *ids in steps]
+        if steps and steps[0][0] == "constant":
+            for i in steps[0][1]:
+                self.nodes[i].fun = self.planner._constant_varying
+        return stages, steps
+
+    def _state(self, value):
+        roots = set(self.refs(value))
+        return [(n.number in roots) + 2 * (n.value is not _missing) for n in self.nodes]
 
     def explain(self, value, *, details=False, analyze=False):
         """List operations and stages. Preview ready SQL with details, or run and cache with analyze."""
-        stages = self._plan(set(self.refs(value)))
-        operations = [(n.number, n.name, int(s)) for n, s in zip(self.nodes, stages)]
+        stages, steps = self._plan(self._state(value))
+        operations = [(n.number, n.name, s) for n, s in zip(self.nodes, stages)]
         if not (details or analyze):
             return operations
         from ._explain import explain
 
-        return explain(self, value, operations, analyze)
+        return explain(self, value, operations, analyze, any(step == "rows" for step, _ in steps))
 
     def compute(self, value):
         """Execute the dependencies of value now and cache the requested nodes."""
-        from ._fuse import fuse
-        from ._groups import GroupStatistics
-        from ._remote_groups import _Grouped, _GroupedTranspose
-
         if self.closed:
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
-        roots = set(self.refs(value))
-        stages = self._plan(roots)
+        state = self._state(value)
         if self.compress:
             from ._compressed_graph import compute
+
+            stages, roots = self._plan(state)[0], {i for i, s in enumerate(state) if s & 1}
             token = _active.set(None)
             try:
                 return compute(self, value, stages, roots)
             finally:
                 _active.reset(token)
-        tiled_products = ()
-        if len(self.nodes) > 1:
-            from ._tile_plan import fuse_tiles
-
-            if fuse_tiles(self.nodes, stages, roots):
-                from ._explain import tiled
-
-                tiled()
-                # Only the reductions just executed are safe to reuse. Earlier
-                # compute() results may have been modified by their caller.
-                tiled_products = tuple(n for n, stage in zip(self.nodes, stages)
-                                       if stage > 0 and stage % 2 and n.value is not _missing)
-                stages = self._plan(roots)
-        batches = {}
-        uses = [0] * len(self.nodes)
-        for n, stage in zip(self.nodes, stages):
-            if stage >= 0 and n.value is _missing:
-                batches.setdefault(int(stage), []).append(n)
-                for dep in n.deps:
-                    uses[dep] += 1
-            elif n.value is not _missing:
-                roots.add(n.number)
-        # Terminal counts can be supplied by a grouped Gram or a join.
-        counts = [n for batch in batches.values() for n in batch
-                  if n.name in ("group_count", "row_count") and not uses[n.number]]
-        if counts:
-            for stage, batch in batches.items():
-                batches[stage] = [n for n in batch if n.name not in ("group_count", "row_count") or uses[n.number]]
-        requested = requested_counts.set(tuple(n.args[0] for n in counts if n.name == "group_count"))
-        token = _active.set(None)
-        running = executing.set(True)
         # Only collect scores needed as outputs. Retain their SQL expressions
         # for lookups even after a Gram has used the downloaded array.
         scores = {}
+        token = _active.set(None)
+        running = executing.set(True)
+        requested = requested_counts.set(())
         try:
-            for stage, nodes in sorted(batches.items()):
-                if stage % 2:
-                    from ._paired import finish_grams, normal_pairs
-
-                    copies = normal_pairs(nodes, tiled_products)
-                    if scores:
-                        for n in nodes:
-                            if n.fun is not operator.matmul:
-                                continue
-                            a, b = n.args
-                            if (isinstance(a, _Node) and isinstance(a.value, _GroupedTranspose) and
-                                    isinstance(b, _Node) and a.value.x is b.value and id(b.value) in scores):
-                                s = _result(b.value, scores)
-                                n.value = s.T @ s
-                    # Run dependent row counts after their sibling reductions have supplied n.
-                    fuse([n.run for n in nodes
-                          if n.value is _missing and n.name != "row_count" and n.number not in copies])
-                    finish_grams(copies)
-                else:
-                    from ._paired import prediction_pairs
-
-                    prediction_pairs(nodes)
-                for n in nodes:
-                    if n.value is _missing:
-                        n.run()
-                    if n.number in roots:
-                        s = n.value.values if isinstance(n.value, GroupStatistics) else n.value
-                        if isinstance(s, _Grouped):
-                            scores.setdefault(id(s), None)
-                    for dep in n.deps:
-                        uses[dep] -= 1
-                        if not uses[dep] and dep not in roots:
-                            self.nodes[dep].value = _missing
-            if counts:
-                for i in roots:
-                    n = self.nodes[i]
-                    if n.value is not _missing:
-                        n.value = _result(n.value, scores)
-                for n in counts:
-                    n.run()
+            # What was computed before stays: the caller can ask for it again.
+            kept = [s | s >> 1 & 1 for s in state]
+            while self._run(kept, state, scores):
+                pass
 
             def read(n):
                 n.value = _result(n.value, scores)
@@ -614,3 +532,59 @@ class Scope(dict):
             requested_counts.reset(requested)
             executing.reset(running)
             _active.reset(token)
+
+    def _run(self, state, before, scores):
+        """Follow one plan. True when the rest needs another one, with the values computed since."""
+        from ._fuse import fuse
+        from ._groups import GroupStatistics
+        from ._remote_groups import _Grouped
+
+        nodes, outside, planner = self.nodes, self.outside, self.planner
+
+        def get(i):
+            return outside.values[-1 - i] if i < 0 else nodes[i].value
+
+        for i, n in enumerate(nodes):
+            done = n.value is not _missing
+            state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
+        ready = set()
+        for step, ids in self._plan(state)[1]:
+            if step in ("rows", "gram", "predict", "copy"):
+                if step == "predict":
+                    ans = planner.predict(ids, nodes)
+                elif step == "copy":
+                    ans = planner.copy(ids, get, nodes)
+                else:
+                    ans = getattr(planner, step)(ids, get)
+                if ans is None:
+                    # The rest of the plan needs these: run them apart.
+                    for i in ids[:{"rows": 3, "predict": 2}.get(step, 1)]:
+                        if i >= 0:
+                            state[i] |= 8
+                    return True
+                for i, x in ans.items():
+                    nodes[i].value = x
+            elif step == "again":
+                return True
+            elif step == "counts":
+                requested_counts.set(tuple(nodes[i].args[0] for i in ids if nodes[i].name == "group_count"))
+            elif step == "call":
+                nodes[ids[0]].run()
+            elif step == "scores":
+                for i, s in zip(ids[::2], ids[1::2]):
+                    S = nodes[s].value
+                    S = S.values if isinstance(S, GroupStatistics) else S
+                    if isinstance(S, _Grouped):
+                        S = _result(S, scores)
+                        nodes[i].value = S.T @ S
+                        ready.add(i)
+            elif step == "together":
+                fuse([nodes[i].run for i in ids if i not in ready])
+            elif step == "drop":
+                for i in ids:
+                    nodes[i].value = _missing
+                    state[i] |= 16
+            elif step == "collect":
+                for i in ids:
+                    nodes[i].value = _result(nodes[i].value, scores)
+        return False

@@ -12,8 +12,8 @@
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
 SEXP xtx_dense_predict(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_gop_plan(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_gop_build(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_gop_plan(SEXP, SEXP, SEXP);
+SEXP xtx_gop_build(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
@@ -42,6 +42,13 @@ SEXP xtx_loaded_in_fork(void)
     return R_NilValue;
 }
 
+/* The threads to use of the `most` available, n as in xtx_threads() of the
+   core (NA: by default). */
+SEXP xtx_threads_of(SEXP n, SEXP most)
+{
+    return ScalarInteger(xtx_threads(asReal(n), asInteger(most)));
+}
+
 /* The threads available: every kernel's number of threads is at most this
    (xtx_max_threads() in R/threads.R). One in a forked process. */
 SEXP xtx_omp_max_threads(void)
@@ -52,7 +59,7 @@ SEXP xtx_omp_max_threads(void)
         omp_set_num_threads(1);
         return ScalarInteger(1);
     }
-    return ScalarInteger(omp_get_max_threads());
+    return ScalarInteger(xtx_max_threads());
 #else
     return ScalarInteger(1);
 #endif
@@ -70,41 +77,37 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 5},
     {"xtx_dense_predict", (DL_FUNC) &xtx_dense_predict, 4},
-    {"xtx_gop_plan", (DL_FUNC) &xtx_gop_plan, 4},
-    {"xtx_gop_build", (DL_FUNC) &xtx_gop_build, 8},
+    {"xtx_gop_plan", (DL_FUNC) &xtx_gop_plan, 3},
+    {"xtx_gop_build", (DL_FUNC) &xtx_gop_build, 7},
     {"xtx_gop_apply", (DL_FUNC) &xtx_gop_apply, 4},
     {"xtx_products", (DL_FUNC) &xtx_products, 5},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
-    {"xtx_fill_columns", (DL_FUNC) &xtx_fill_columns, 3},
     {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
-    {"xtx_numeric_gram", (DL_FUNC) &xtx_numeric_gram, 5},
-    {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 9},
-    {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 11},
-    {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 9},
-    {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 10},
-    {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 9},
-    {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 9},
+    {"xtx_cross", (DL_FUNC) &xtx_cross, 5},
+    {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 4},
+    {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 6},
+    {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 6},
+    {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 4},
+    {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 4},
     {"xtx_symmetric", (DL_FUNC) &xtx_symmetric, 1},
-    {"xtx_jac_sparse", (DL_FUNC) &xtx_jac_sparse, 7},
-    {"xtx_jac_dense", (DL_FUNC) &xtx_jac_dense, 7},
+    {"xtx_jac_sparse", (DL_FUNC) &xtx_jac_sparse, 2},
+    {"xtx_jac_dense", (DL_FUNC) &xtx_jac_dense, 2},
     {"xtx_c_patterns_new", (DL_FUNC) &xtx_c_patterns_new, 0},
-    {"xtx_c_patterns_add", (DL_FUNC) &xtx_c_patterns_add, 8},
+    {"xtx_c_patterns_add", (DL_FUNC) &xtx_c_patterns_add, 7},
     {"xtx_c_patterns_totals", (DL_FUNC) &xtx_c_patterns_totals, 2},
     {"xtx_c_patterns_free", (DL_FUNC) &xtx_c_patterns_free, 1},
-    {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 6},
+    {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 1},
     {"xtx_distinct_rows", (DL_FUNC) &xtx_distinct_rows, 2},
-    {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
-    {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
-    {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},
+    {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 2},
+    {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 2},
     {"xtx_gram_select_plan", (DL_FUNC) &xtx_gram_select_plan, 5},
     {"xtx_large_groups", (DL_FUNC) &xtx_large_groups, 2},
     {"xtx_gram_partition", (DL_FUNC) &xtx_gram_partition, 6},
     {"xtx_sub_collapse", (DL_FUNC) &xtx_sub_collapse, 4},
-    {"xtx_jac_quad_sel", (DL_FUNC) &xtx_jac_quad_sel, 9},
-    {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 19},
+    {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 9},
     {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
     {"xtx_center_shift", (DL_FUNC) &xtx_call_center_shift, 1},
     {"xtx_center_check", (DL_FUNC) &xtx_call_center_check, 3},
@@ -112,19 +115,19 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_qr_factor", (DL_FUNC) &xtx_call_qr_factor, 4},
     {"xtx_qr_solve", (DL_FUNC) &xtx_call_qr_solve, 5},
     /* xrtg */
-    {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 4},
-    {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
-    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
-    {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 4},
+    {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 3},
+    {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
+    {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
+    {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 2},
+    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 4},
+    {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 3},
     /* 3fya */
-    {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 4},
-    {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 4},
-    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 6},
-    {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 5},
-    {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 2},
-    {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 4},
-    {"xtx_contract_gsum_plan", (DL_FUNC) &xtx_contract_gsum_plan, 2},
-    {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 2},
+    {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
+    {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
+    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 5},
+    {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 1},
+    {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 2},
+    {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 1},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
     {"xtx_col_norms", (DL_FUNC) &xtx_col_norms, 1},
     {"xtx_safe_scale", (DL_FUNC) &xtx_safe_scale, 1},
@@ -136,20 +139,22 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},
+    {"xtx_block_bindings", (DL_FUNC) &xtx_block_bindings, 3},
+    {"xtx_block_given", (DL_FUNC) &xtx_block_given, 1},
     {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
-    {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 6},
-    {"xtx_fe_code", (DL_FUNC) &xtx_fe_code, 2},
-    {"xtx_fe_recode", (DL_FUNC) &xtx_fe_recode, 2},
+    {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 5},
+    {"xtx_key_groups", (DL_FUNC) &xtx_c_key_groups, 1},
+    {"xtx_key_match", (DL_FUNC) &xtx_c_key_match, 2},
     {"xtx_fe_nested", (DL_FUNC) &xtx_fe_nested, 3},
     {"xtx_codes_valid", (DL_FUNC) &xtx_codes_valid, 3},
-    {"xtx_fe_code_pair", (DL_FUNC) &xtx_fe_code_pair, 4},
     {"xtx_fe_lookup", (DL_FUNC) &xtx_fe_lookup, 2},
     /* a2yq */
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
+    {"xtx_threads", (DL_FUNC) &xtx_threads_of, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
     {"xtx_blas_state", (DL_FUNC) &xtx_blas_state, 0},
     {"xtx_loaded_in_fork", (DL_FUNC) &xtx_loaded_in_fork, 0},
@@ -160,7 +165,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_remote_gsum", (DL_FUNC) &xtx_remote_gsum, 6},
     {"xtx_remote_na", (DL_FUNC) &xtx_remote_na, 8},
     {"xtx_remote_na_gsum", (DL_FUNC) &xtx_remote_na_gsum, 4},
-    {"xtx_graph_stages", (DL_FUNC) &xtx_graph_stages, 2},
+    {"xtx_graph_names", (DL_FUNC) &xtx_graph_names, 0},
+    {"xtx_graph_plan", (DL_FUNC) &xtx_graph_plan, 4},
     {"xtx_repair_rows", (DL_FUNC) &xtx_repair_rows, 1},
     {"xtx_group_values", (DL_FUNC) &xtx_group_values, 3},
     {"xtx_core_defaults", (DL_FUNC) &xtx_core_defaults, 0},
@@ -172,7 +178,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_sql_fusible", (DL_FUNC) &xtx_c_sql_fusible, 2},
     {"xtx_c_sql_fuse", (DL_FUNC) &xtx_c_sql_fuse, 3},
     {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 1},
-    {"xtx_c_sql_is_column", (DL_FUNC) &xtx_c_sql_is_column, 1},
     {"xtx_c_sql_vnames", (DL_FUNC) &xtx_c_sql_vnames, 3},
     {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 4},
     {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 5},

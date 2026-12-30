@@ -51,7 +51,7 @@ static int layout(plan *a, const sctx *s)
     int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (t->L < 0 || t->nf > 1 || t->nn > 1) return 0;
+        if (t->L < 1 || t->count < 1 || t->nf > 1 || t->nn > 1) return 0;
         if (t->nf) {
             if (t->count != t->fnc[0]) return 0;
             /* An explicit indicator matrix and its compact map must
@@ -62,7 +62,7 @@ static int layout(plan *a, const sctx *s)
                 int levels = t->nrc[0];
                 int *col = xtx_alloc(levels, sizeof(int));
                 double *val = xtx_alloc(levels, sizeof(double));
-                if (!xtx_core_selection(t->cm[0],levels,t->fnc[0],col,val)) return 0;
+                if (!xtx_core_selection(t->cm[0],NULL,levels,t->fnc[0],col,val)) return 0;
                 for (int k = 0; k < levels; k++)
                     if (col[k] >= 0 && val[k] != 1) return 0;
                 if (!mapped) {
@@ -127,7 +127,7 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
     a->V = V;
     a->quadratic = out;
     if (a->group || a->indexed)
-        a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN,NULL,NULL);
+        a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
 }
 
@@ -426,7 +426,7 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             }
         } else {
             const double *x = t->nn ? t->num[0]+first : NULL;
-            if (!grad && a->level) {
+            if (!grad) {
                 const double *v = a->level[j];
                 const int *code = t->code[0]+first;
                 unsigned lo = (unsigned) (1 - t->adj[0]), top = (unsigned) t->nrc[0], bad = 0;
@@ -447,11 +447,7 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             for (int r = 0; r < m; r++) {
                 int k = group_index(t,first+r);
                 if (k < 0 || (x && !isfinite(x[r]))) return 0;
-                if (k) {
-                    int col = t->off+k-1;
-                    if (grad) grad[col] += x ? e[r]*x[r] : e[r];
-                    else e[r] += x ? x[r]*a->beta[col] : a->beta[col];
-                }
+                if (k) grad[t->off+k-1] += x ? e[r]*x[r] : e[r];
             }
         }
     }
@@ -539,6 +535,7 @@ typedef struct {
     long double value;
     double *buf, *grad, *H, *mom;
     int *cols;
+    xtx_sums sums;
 } worker;
 
 typedef struct { const plan *a; worker *w; } job;
@@ -563,7 +560,9 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
                     a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
                     a->group ? group_tile(a,i,m,w->buf,w->mom)
                         : numeric_tile(a,i,m,w->buf,w->grad,w->H);
+        xtx_sums_add(&w->sums,m);
     }
+    if (last) xtx_sums_end(&w->sums);
 }
 
 double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
@@ -663,6 +662,19 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         if (G) xtx_zero(G[t],ng);
         if (B) xtx_zero(B[t],nh);
         if (M) xtx_zero(M[t],nm);
+        /* The sums that gather one row at a time; the others add the sums of a tile. */
+        double *part[6];
+        xtx_len len[6];
+        int m = 0;
+        if (M) { part[m] = M[t]; len[m++] = nm; }
+        if (G && a.indexed) { part[m] = G[t]; len[m++] = ng; }
+        if (B && a.indexed) { part[m] = B[t]; len[m++] = nh; }
+        if (z && z->scores) { part[m] = z->scores; len[m++] = p*z->groups; }
+        if (z && (a.indexed || a.group)) {
+            if (z->transpose && z->transpose != g) { part[m] = z->transpose; len[m++] = p*z->nrhs; }
+            if (z->diagonal) { part[m] = z->diagonal; len[m++] = p; }
+        }
+        xtx_sums_init(&w[t].sums,xtx_chunk_start(a.n,T,t+1,a.rows)-xtx_chunk_start(a.n,T,t,a.rows),32,m,part,len);
     }
     if (a.pass) xtx_row_pass_begin(a.pass,T);
     if (a.gram) xtx_gram_sum_begin(a.gram,T);

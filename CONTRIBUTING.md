@@ -10,12 +10,12 @@
 ## Working on the core
 
 ```bash
-make sync         # copy c/ into r/src/core and python/src/XtX/core
+make sync         # copy the files of c/ that changed into r/src/core and python/src/XtX/core
 make sync-check   # fail if a copy differs from c/
 make hooks        # once per clone: git refuses a commit whose staged core copies differ from c/
 ```
 
-After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. After a change to a header (`*.h`), delete the stale objects before reinstalling the R package: `find r/src -name '*.o' -delete -o -name '*.so' -delete`.
+After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. The next installation compiles only what changed, and everything after a change to a header (`*.h`).
 
 A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `python/src/XtX/_core.c`) provides scratch memory, errors and BLAS, and describes a design to the core as a list of terms. The files of the core and what they hold are listed on the architecture page of the website.
 
@@ -30,11 +30,13 @@ XTX_TESTS=full make py-test  # include all in-memory and remote differential see
 
 make test         # install the R package, run tinytest in parallel workers (tools/test-r.R, the fast tier)
 XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
+make databases    # the tests of both packages on PostgreSQL, MySQL and MariaDB, in containers that are removed after
+python tools/compare-languages.py 0:20   # the same random data and operations in R and Python
 R_NOT_CRAN=true R CMD check r    # with the fast tier
 env -u R_NOT_CRAN -u NOT_CRAN -u XTX_TESTS R CMD check r   # as CRAN: only r/inst/tinytest/test_cran.R, on one thread
 ```
 
-On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, in memory, on one thread. Every other test file starts with `if (!at_home()) exit_file("at home only: not run on CRAN")`, and a new test file must start with it too. `r/tests/tinytest.R` runs the files at home when `R_NOT_CRAN` (or `NOT_CRAN`) is `true` or `XTX_TESTS` is set. tinytest's `run_test_dir()` and `run_test_file()` are at home by default; `test_package()` is not: call `tinytest::test_package("XtX", at_home = TRUE)`. `make test` runs `tools/test-r.R`, which runs the files at home in load-balanced worker processes (tinytest's own `ncpu` gives each worker a fixed block of files); the differential tests are four files, `test_differential_1.R` to `_4.R`, each a quarter of the seeds of `differential.R`.
+On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, in memory, on one thread. `r/tests/tinytest.R` selects it by its name. Every other test file also starts with `if (!at_home()) exit_file("at home only: not run on CRAN")`, for a user who calls `tinytest::test_package("XtX")`, and a new test file must start with it too. A new exported function needs an example in `test_cran.R`: `test_exports.R` fails without one. `r/tests/tinytest.R` runs the files at home when `R_NOT_CRAN` (or `NOT_CRAN`) is `true` or `XTX_TESTS` is set. tinytest's `run_test_dir()` and `run_test_file()` are at home by default; `test_package()` is not: call `tinytest::test_package("XtX", at_home = TRUE)`. `make test` runs `tools/test-r.R`, which runs the files at home in load-balanced worker processes (tinytest's own `ncpu` gives each worker a fixed block of files); the differential tests are four files, `test_differential_1.R` to `_4.R`, each a quarter of the seeds of `differential.R`.
 
 Tests keep their data small: a size is only large when the size is what is tested (a memory bound above a block size, a sample threshold). The threaded reductions split the rows in chunks of at least 8192 rows (the core's `xtx_red_min_rows`; R's fill uses half of it), so that small data run on one thread. A test lowers it to run the threaded paths on a few hundred rows: `old <- XtX:::xtx_min_chunk_rows(64)` then `XtX:::xtx_min_chunk_rows(old)` in R, `old = XtX._core.min_chunk_rows(64)` then `XtX._core.min_chunk_rows(old)` in Python (each returns the previous value; restore it, also on failure: `on.exit()`, `finally`). The structured kernels still split the rows in blocks of 2048 rows (`BLOCK`): their threaded tests need a few blocks, 6500 rows for 4 threads. The packages never change it.
 
@@ -48,13 +50,17 @@ In R, a variable with no SQL translation is evaluated by `xtx_materialize()` (`r
 
 `r/inst/tinytest/test_routes.R` checks that every operation gives the same answer by every route: in memory, on DuckDB, inside a `design_fuse()` block, as a named argument of it, by another way to write the grouping or the weights, and on a design reused with new data. The oracle is base R on `model.matrix()`. A new operation is one line of `ops`. The list `known` holds the wrong answers of today, and `unsupported` the errors by design. The test fails when an entry is no longer true: remove the entry with the fix.
 
-Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). The `databases` job of `python.yml` runs PostgreSQL, MySQL and MariaDB. BigQuery is not tested.
+Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). `make databases` starts PostgreSQL, MySQL and MariaDB (`tools/databases.yml`, with docker compose), runs these tests in both languages and removes the servers; `make databases-up`, `test-databases`, `py-test-databases` and `databases-down` are its steps, which the `databases` jobs of CI use too. A server or a driver that is missing is a failure there, and a skip in an ordinary run. Spark, Trino and BigQuery are not in CI: `test_sql_corpus.py` has sqlglot translate the statements for them back to DuckDB and compares the results.
 
 Write SQL in the core, not in R or Python. `c/src/sqltext.c` has the functions, conditions and statistics of columns; both packages ask for a text by name (`xtx_sql_text()` in R, `_core.sql_text()` in Python), so a new one needs an entry in its table and no other C code. Where R and NumPy have different rules, such as for a power or a comparison with a missing value, the core has both and the package names the one it wants.
 
+In R, the code of a `design_fuse({ })` block is rewritten before it runs (`r/R/fuse_block.R`), so that only functions which record an operation get deferred results. These are the names in `xtx_block_table`: a new function that records goes there. Any other gets ordinary values, which is always correct but shares nothing. `r/inst/tinytest/test_block_values.R` compares expressions in a block with the same ones outside.
+
 Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
-`design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python). The sparse DuckDB grouping plan uses `UNION ALL BY NAME` only outside fusion.
+The C core plans a block for both languages (`xtx_plan()` in `c/src/plan.c`): the order of the operations, and the products that share a pass over the rows. The hosts describe each operation with a few numbers when it is recorded (`xtx_plan_kind()` in `r/R/graph_plan.R`, `_lower()` in `python/src/XtX/_plan.py`) and run the steps of the plan. An operation that the core does not know is `XTX_OP_HOST`, which is always correct but shares nothing. `r/inst/golden/plans.txt` has blocks in both languages with their plans, and both test suites compare them. `Rscript r/inst/golden/plans.R` writes the plans again: read the difference.
+
+`design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python).
 
 ### Checking R interrupts manually
 
@@ -83,12 +89,12 @@ After each interrupt, check that the session can still compute a small result wi
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows`) runs on every push and pull request:
+GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R.yml` every Monday too, for changes in R-devel and in the packages of CRAN:
 
 - `sync.yml`: `make sync-check`.
-- `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`).
-- `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2), and with the full tier on Python 3.13 on Linux; on Linux, the oldest version of every dependency that `pyproject.toml` allows, the latest without the optional backends (their tests skip), polars without pyarrow, and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`). On macOS, OpenMP is R's runtime, installed by `tools/install-libomp-macos.sh`; the other jobs check that the package runs on several threads.
-- `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
+- `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `make test-databases` on PostgreSQL, MySQL and MariaDB.
+- `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2), and with the full tier on Python 3.13 on Linux; on Linux, the oldest version of every dependency that `pyproject.toml` allows, the latest without the optional backends (their tests skip), polars without pyarrow, and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`); `make py-test-databases` on PostgreSQL, MySQL and MariaDB; `tools/compare-languages.py`, which compares the numbers of the two packages. On macOS, OpenMP is R's runtime, installed by `tools/install-libomp-macos.sh`; the other jobs check that the package runs on several threads.
+- `sanitizers.yml`: both packages built with ASan and UBSan, default tier, and `make fuzz-plan`, random graphs for the planner of `design_fuse()` (allowed to fail for now).
 - `wheels.yml` (on pull requests that touch `c/` or `python/`, on tags `py-v*` and by hand): the sdist and the PyPI wheels built with cibuildwheel, for CPython 3.11 to 3.14 on Linux (x86_64 and aarch64, manylinux and musllinux), macOS (x86_64 and arm64, for macOS 11 and later) and Windows (AMD64), all with OpenMP (bundled in the wheel), each tested in a fresh environment (3.11 and 3.14 only); publishes on PyPI on a tag (see Releasing the Python package).
 
 ## Naming
@@ -127,7 +133,8 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
 - Python: docstrings (numpydoc sections); examples in them run as doctests in `python/tests/test_docs.py`, with the examples of both READMEs.
 - `README.md` and `python/README.md`: update them in the same commit as a public change.
-- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
+- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings. These pages, in `website/reference`, are not committed. The build runs every example and stops at the first error. It uses typst-doc, calepin, and the R packages callr, DBI, duckdb, ggplot2, MASS, sandwich and scales.
+- calepin keeps the results of the examples in `website/.calepin`, and does not run an example again when only the package has changed: before a release, delete that folder, then run `make website`.
 
 ## Benchmarks
 

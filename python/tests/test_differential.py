@@ -701,7 +701,6 @@ def test_quad_column_subset_infinite_entry():
     np.testing.assert_array_equal(got, ref)
 
 
-@pytest.mark.xfail(raises=ValueError, strict=True, reason="a term has too many variables: R takes the dense matrix")
 def test_interaction_of_32_variables():
     d = pd.DataFrame(np.full((3, 32), 2.0), columns=[f"v{j}" for j in range(32)])
     D = design_matrix("~ 0 + " + ":".join(d), d)
@@ -910,7 +909,9 @@ def database(kind, data):
 
 def by_id(column, rows):
     """The values of a remote column in the order of `rows`."""
-    return column.to_frame(keep="id").set_index("id").loc[rows["id"]].to_numpy(dtype=float)[:, 0]
+    values = column.to_frame(keep="id").set_index("id")
+    assert sorted(values.index) == sorted(rows["id"]), f"the rows {sorted(values.index)}, and not {sorted(rows['id'])}"
+    return values.loc[rows["id"]].to_numpy(dtype=float)[:, 0]
 
 
 def requests(mode, D, X, rows):
@@ -1106,6 +1107,7 @@ def changed_check(case, kind):
             rows, X = kept(R, stored), dense(R)
             if what != "text":
                 refused = known and bool(re.search(r"\bg\b", case.formula)) and bool((rows["g"] == "new").any())
+            refusal = "has the text" if what == "text" else "the design again" if known and what != "nothing" else None
             for name, ask, check_value, _ in requests("plain", D, X, rows):
                 where = f"{kind}, {what} ({'a design that has read the table' if known else 'a new design'}) / {name}"
                 if only not in (None, where):
@@ -1113,10 +1115,10 @@ def changed_check(case, kind):
                 try:
                     value = ask()
                     if hasattr(value, "to_frame"):
-                        by_id(value, rows)
-                except Exception:  # (an error is always right: the design says that its table changed)
-                    if what == "nothing":
-                        raise
+                        value.to_frame(keep="id")
+                except Exception as e:  # (an error is right only when it says that the data changed, or that they are text)
+                    if refusal is None or refusal not in str(e):
+                        failures.append((where, f"{type(e).__name__}: {e}".splitlines()[0]))
                     continue
                 try:
                     assert not refused, f"{name}: a number, and not an error"

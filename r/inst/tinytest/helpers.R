@@ -25,6 +25,19 @@ full_tests <- identical(Sys.getenv("XTX_TESTS"), "full")
 # remote data sources a test runs on: a DuckDB table, plus Parquet in full
 remote_modes <- if (full_tests) c("sql", "parquet") else "sql"
 
+# The output of R code in a new process, with the packages of this one. `env`: environment variables, set here for the
+# call (the argument of system2() for them does nothing on Windows).
+new_process <- function(code, env = character()) {
+    env <- c(env, R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))
+    old <- Sys.getenv(names(env), NA)
+    on.exit(for (nm in names(old)) if (is.na(old[[nm]])) Sys.unsetenv(nm) else do.call(Sys.setenv, as.list(old[nm])))
+    do.call(Sys.setenv, as.list(env))
+    file <- tempfile(fileext = ".R")
+    on.exit(unlink(file), add = TRUE)
+    writeLines(code, file)
+    suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(file), stdout = TRUE, stderr = TRUE))
+}
+
 # Shared DuckDB fixture. test_con() returns the one in-memory DuckDB
 # connection of this R process (opened on first use, closed when the process
 # exits), switched to a new, empty database (ATTACH ':memory:'; USE), so the
@@ -79,6 +92,23 @@ test_con_done <- function(con) {
 
 strict_identical <- function(a, b) {
     identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+}
+
+# Which values of `got` are those of `want`: within `tol` times the larger of |want| and `least` for the finite ones, and
+# the same infinity or a missing value (NA or NaN) for the others. FALSE when the lengths differ. (A tolerance that is
+# a multiple of an infinite value would accept any number.)
+near_each <- function(got, want, tol, least = 0) {
+    got <- as.numeric(got)
+    want <- as.numeric(want)
+    if (length(got) != length(want)) {
+        return(FALSE)
+    }
+    ok <- abs(got - want) <= tol * pmax(least, abs(want))
+    infinite <- is.infinite(got) | is.infinite(want)
+    ok[infinite] <- (got == want)[infinite]
+    missing <- is.na(got) | is.na(want)
+    ok[missing] <- (is.na(got) & is.na(want))[missing]
+    ok
 }
 
 # Run f(), collecting warnings and the error message, if any.
@@ -352,4 +382,56 @@ rm(.xtx_nm)
 # Columns of the data of a remote design, of any type, side by side.
 key_columns <- function(D, vars) {
     XtX:::xtx_column(D, XtX:::xtx_sql_fn("column", vars), type = unname(D$src$types[vars]))
+}
+
+## The blocks of golden/plans.txt: a list with the code in both languages and
+## the expected steps.
+plan_blocks <- function(path) {
+    x <- readLines(path)
+    at <- which(startsWith(x, "## "))
+    out <- Map(function(i, j) {
+        part <- x[seq(i + 1L, j)]
+        part <- part[nzchar(part)]
+        list(R = sub("^R: ", "", part[1L]), Python = sub("^Python: ", "", part[2L]), steps = part[-(1:2)])
+    }, at, c(at[-1L] - 1L, length(x)))
+    names(out) <- sub("^## ", "", x[at])
+    out
+}
+
+## The plan of a block as text: a step on each line, with the kinds of its
+## operations, and the program of a pass over the rows.
+plan_text <- function(code) {
+    n <- 40
+    d <- data.frame(x = seq_len(n) / 10, f = factor(rep(c("a", "b"), n / 2)))
+    w <- 1 + seq_len(n) / n
+    z <- cos(seq_len(n))
+    at <- list(D = design_matrix(~ x + f, d), E = design_matrix(cbind(one = 1, x = d$x, z = z)), w = w, z = z, y = sin(seq_len(n)),
+               i = seq_len(n), b = c(0.1, 0.2, 0.3), a = c(1, 2, 3), V = diag(3) + 0.1)
+    at$S <- w * at$D
+    at$Y <- cbind(at$y, z)
+    lines <- strsplit(code, "; ", fixed = TRUE)[[1L]]
+    kept <- grepl("^[A-Za-z]+ = ", lines)
+    lines[!kept] <- paste0("out", seq_len(sum(!kept)), " = ", lines[!kept])
+    ask <- sprintf("list(plan = XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, list(%s)),
+                         records = XtX:::xtx_graph_context$current$records)",
+                   paste0("out", seq_len(sum(!kept)), collapse = ", "))
+    block <- parse(text = paste("design_fuse({", paste(c(lines, ask), collapse = "\n"), "})"))
+    ans <- eval(block, list2env(at, parent = environment(plan_text)))
+    kinds <- XtX:::the$plan$kind
+    kind <- names(kinds)[match(vapply(ans$records, `[[`, 1, 1L), kinds)]
+    steps <- ans$plan$steps
+    vapply(seq_along(steps), function(k) {
+        s <- steps[[k]]
+        step <- names(steps)[k]
+        name <- function(ids) ifelse(ids < 0L, "none", kind[pmax(ids, 0L) + 1L])
+        if (step == "rows") {
+            program <- c(s[6:11], s[-seq_len(11L + s[11L])])
+            return(paste(c(step, name(s[1:3]), if (is.na(s[5L])) "alone" else "predicts", program), collapse = " "))
+        }
+        if (step == "gram") {
+            parts <- matrix(s[-(1:3)], 3L)
+            return(paste(c(step, name(s[1L]), rbind(name(parts[1L, ]), parts[3L, ])), collapse = " "))
+        }
+        paste(c(step, if (step != "again") name(s)), collapse = " ")
+    }, "")
 }

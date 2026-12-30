@@ -17,9 +17,24 @@ files <- list.files(dir, "^test.*[.]R$", full.names = TRUE)
 slow <- grepl("routes|differential|test_remote[.]R|methods|hostile|golden", basename(files))
 files <- c(files[slow], files[!slow])
 
+# A file that changes the number of threads of the process (some packages set
+# OpenMP's for all) would take the threaded tests away from the next files of
+# this worker, without a failure: `lost` says so, and is a failure below.
 run <- function(f) {
     suppressPackageStartupMessages(library(XtX))
-    tinytest::run_test_file(f, at_home = TRUE, verbose = 0)
+    ## (the default number follows OpenMP's limit; a file may leave the option changed)
+    threads <- function() {
+        old <- options(xtx.threads = NULL)
+        on.exit(options(old))
+        XtX:::design_threads()
+    }
+    old <- options(xtx.threads = getOption("xtx.threads"))
+    on.exit(options(old))
+    before <- threads()
+    results <- as.data.frame(tinytest::run_test_file(f, at_home = TRUE, verbose = 0))
+    after <- threads()
+    lost <- if (after != before) sprintf("%s changed the default number of threads from %d to %d", basename(f), before, after)
+    list(results = results, lost = lost)
 }
 t0 <- Sys.time()
 if (ncpu > 1L) {
@@ -31,11 +46,15 @@ if (ncpu > 1L) {
 } else {
     res <- lapply(files, run)
 }
-d <- do.call(rbind, lapply(res, as.data.frame))
+d <- do.call(rbind, lapply(res, `[[`, "results"))
+lost <- unlist(lapply(res, `[[`, "lost"))
 fails <- d[!d$result, , drop = FALSE]
 cat(sprintf("%d results, %d failures, %d files, %d workers, %.0f s\n", nrow(d), nrow(fails),
             length(files), ncpu, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
 if (nrow(fails)) {
     print(fails[, intersect(c("file", "first", "call", "diff"), names(fails))])
+}
+writeLines(as.character(lost))
+if (nrow(fails) || length(lost)) {
     quit(status = 1L)
 }

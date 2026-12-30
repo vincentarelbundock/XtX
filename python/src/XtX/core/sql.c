@@ -1706,6 +1706,56 @@ char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int
     return sb_take(&b);
 }
 
+/* The rows of `select` that pass `filter`, with the columns `cols` (none: all), as a table: temporary (0), new (1), or in
+   place of another one (2). */
+char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols)
+{
+    static const char *const create[] = {"CREATE TEMPORARY TABLE ", "CREATE TABLE ", "CREATE OR REPLACE TABLE "};
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, create[kind]);
+    quote_into(&b, name);
+    sb_puts(&b, " AS SELECT ");
+    if (ncols) scols_into(&b, ncols, cols); else sb_puts(&b, "*");
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_rename_table(const char *from, const char *to)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "ALTER TABLE ");
+    quote_into(&b, from);
+    sb_puts(&b, " RENAME TO ");
+    quote_into(&b, to);
+    return sb_take(&b);
+}
+
+char *xtx_sql_swap_table(const char *name, const char *old, const char *with)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "RENAME TABLE ");
+    quote_into(&b, name);
+    sb_puts(&b, " TO ");
+    quote_into(&b, old);
+    sb_puts(&b, ", ");
+    quote_into(&b, with);
+    sb_puts(&b, " TO ");
+    quote_into(&b, name);
+    return sb_take(&b);
+}
+
+char *xtx_sql_delete_table(const char *name)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "DROP TABLE ");
+    quote_into(&b, name);
+    return sb_take(&b);
+}
+
 char *xtx_sql_drop_table(const char *name)
 {
     sbuf b;
@@ -1724,13 +1774,139 @@ char *xtx_sql_where(const char *select, const char *cond)
     return sb_take(&b);
 }
 
-/* The views whose text xtx_sql_volatile() reads: none when no view has one of its words, as in nearly every database. */
-char *xtx_sql_definitions(void)
+/* The tables and views that the text of a source may read, itself or through a view: name, text (that of a view, or
+   empty), is it a temporary one, and the current schema.  A name that occurs in the text is enough here; read_names() looks closer. */
+char *xtx_sql_definitions(const char *text)
 {
+    static const char *const in_text = "contains(lower(r.text), replace(lower(c.name), '\"', '\"\"'))";
     sbuf b;
     sb_init(&b);
-    sb_puts(&b, "SELECT view_name AS name, sql AS text FROM duckdb_views() WHERE NOT internal AND sql IS NOT NULL "
-		"QUALIFY bool_or(regexp_matches(sql, 'sample|random|uuid|nextval', 'i')) OVER ()");
+    sb_puts(&b, "WITH RECURSIVE c AS MATERIALIZED (SELECT table_name AS name, '' AS text, temporary FROM duckdb_tables() "
+                "UNION ALL SELECT view_name, coalesce(sql, ''), temporary FROM duckdb_views() WHERE NOT internal), "
+                "r AS (SELECT ");
+    string_into(&b, text);
+    sb_printf(&b, " AS text UNION SELECT c.text FROM r JOIN c ON c.text <> '' AND %s) "
+              "SELECT name, text, temporary, concat(current_database(), '.', current_schema()) AS place FROM c WHERE EXISTS (SELECT 1 FROM r WHERE %s)", in_text, in_text);
+    return sb_take(&b);
+}
+
+static int same_name(const char *a, const char *b)
+{
+    while (*a && xtx_sql_lower((unsigned char) *a) == xtx_sql_lower((unsigned char) *b)) { a++; b++; }
+    return !*a && !*b;
+}
+
+/* Is token t the name w, quoted or not, in any case? */
+static int names_it(const char *sql, const xtx_sql_token *t, const char *w)
+{
+    int i = t->s, end = t->e, q = t->k == 'q';
+    if (t->k != 'i' && !q) return 0;
+    if (q) { i++; end--; }
+    for (; i < end && *w; i++, w++) {
+        if (xtx_sql_lower((unsigned char) sql[i]) != xtx_sql_lower((unsigned char) *w)) return 0;
+        if (q && sql[i] == '"') i++;
+    }
+    return i == end && !*w;
+}
+
+/* Can the name at token i be that of a table?  Not after the word of another clause than FROM.  (A table can also come
+   after the condition of a join and a comma.) */
+static int table_place(const char *sql, const xtx_sql_token *t, int n, int i)
+{
+    static const char *const other[] = {"select", "where", "on", "by", "having", "using", "qualify", "limit", NULL};
+    int j, k;
+    for (k = i - 1; k >= 0; k--) {
+        if (t[k].k == ')' || t[k].k == ']') { k = t[k].m; continue; }
+        if (xtx_sql_is(sql, t, n, k, "from") || xtx_sql_is(sql, t, n, k, "join") || xtx_sql_is(sql, t, n, k, "table")) return 1;
+        for (j = 0; other[j]; j++)
+            if (xtx_sql_is(sql, t, n, k, other[j])) return (j == 2 || j == 5) && t[i - 1].k == ',';
+    }
+    return 1;
+}
+
+/* The objects that the text of a source or of a view names, and those that the views among them name (texts: NULL, not
+   these).  used: 1 for one
+   that is named, 2 for one whose place a temporary one can take: DuckDB looks for "t" and "main"."t" there first, but
+   not for "schema"."t" or a name of three parts.  Returns 0 when memory runs out. */
+static int read_names(const char *sql, int n, const char *const *names, const char *const *texts, char *used)
+{
+    xtx_sql_token *t = NULL;
+    int i = 0, j, nt = 0, ok = xtx_sql_tokenize(sql, &t, &nt);
+    if (ok <= 0) { free(t); return ok < 0; }		/* (not SQL: DuckDB says so) */
+    if (xtx_sql_is(sql, t, nt, 0, "create")) i = xtx_sql_find(sql, t, nt, 0, nt, "as");
+    for (ok = 1; ok && i < nt; i++) {
+        int hides = 1;
+        if ((t[i].k != 'i' && t[i].k != 'q') || (i + 1 < nt && (t[i + 1].k == '.' || t[i + 1].k == '('))) continue;
+        if (i > 1 && t[i - 1].k == '.')
+            hides = !(i > 2 && t[i - 3].k == '.') && (names_it(sql, &t[i - 2], "main") || names_it(sql, &t[i - 2], "temp"))
+                ? 2 : 0;
+        if (hides) hides = table_place(sql, t, nt, hides == 2 ? i - 2 : i);
+        for (j = 0; ok && j < n; j++) if (used[j] < 1 + hides && names_it(sql, &t[i], names[j])) {
+            int seen = used[j];
+            used[j] = (char) (1 + hides);
+            if (!seen && texts && *texts[j]) ok = read_names(texts[j], n, names, texts, used);
+        }
+    }
+    free(t);
+    return ok;
+}
+
+/* The rows of a view or a query: they come from the tables that it names, and DuckDB looks these names up again in each
+   statement.  A temporary table or view made after the design would take the place of one, without a word: so the rows
+   come with a condition that stops unless the temporary ones with these names are those of then.  USE does the same to
+   the names of a query, but not to those of a view.  The rows of a source without such a name come as they are.
+   (names, texts, temporary, place: the rows of xtx_sql_definitions().) */
+char *xtx_sql_source(const char *select, const char *text, int n, const char *const *names, const char *const *texts,
+                     const double *temporary, const char *place)
+{
+    char *used = (char *) calloc((size_t) n + 1, 1);
+    int i, j, k = 0, now = 0, query = 0, ok = used && read_names(text, n, names, NULL, used);
+    sbuf b, all, made;
+    for (i = 0; ok && i < n; i++) query |= used[i] == 2;
+    if (ok) memset(used, 0, (size_t) n);
+    if (!ok || !read_names(text, n, names, texts, used)) { free(used); return NULL; }
+    sb_init(&all);
+    sb_init(&b);
+    sb_init(&made);
+    for (i = 0; i < n; i++) if (used[i] == 2) {
+        if (temporary[i] != 0) {
+            sb_puts(&made, now++ ? ", lower(" : "lower(");
+            string_into(&made, names[i]);
+            sb_puts(&made, ")");
+        }
+        for (j = 0; j < i && !(used[j] == 2 && same_name(names[i], names[j])); j++) {}
+        if (j < i) continue;				/* (the table and the temporary one that hides it) */
+        sb_puts(&b, k ? ", lower(" : "lower(");
+        string_into(&b, names[i]);
+        sb_puts(&b, ")");
+        if (k++) sb_puts(&all, ", ");
+        sb_puts(&all, names[i]);
+    }
+    free(used);
+    if (k) {
+        char *in = sb_take(&b), *list = sb_take(&all), *then = now ? sb_take(&made) : NULL;
+        if (!in || !list || (now && !then)) return NULL;
+        sb_init(&all);
+        sb_printf(&all, "The design reads a view or a query that names these tables: %s. A temporary table or view of "
+                  "such a name was made or dropped after the design, or USE changed the schema: make the design again.", list);
+        list = sb_take(&all);
+        if (!list) return NULL;
+        sb_init(&b);
+        sb_printf(&b, "SELECT * FROM (%s) AS src WHERE (SELECT CASE WHEN COUNT(*) = %d", select, now);
+        if (now) sb_printf(&b, " AND COUNT(CASE WHEN lower(name) IN (%s) THEN 1 END) = %d", then, now);
+        if (query) {
+            sb_puts(&b, " AND concat(current_database(), '.', current_schema()) = ");
+            string_into(&b, place);
+        }
+        sb_puts(&b, " THEN TRUE ELSE error(");
+        string_into(&b, list);
+        sb_printf(&b, ") END FROM (SELECT table_name AS name FROM duckdb_tables() WHERE temporary UNION ALL SELECT "
+                  "view_name FROM duckdb_views() WHERE temporary) AS made WHERE lower(name) IN (%s))", in);
+    } else {
+        sb_free(&all);
+        sb_free(&made);
+        sb_puts(&b, select);
+    }
     return sb_take(&b);
 }
 
@@ -1860,7 +2036,7 @@ char *xtx_sql_first_type(const char *select, const char *name)
     return sb_take(&b);
 }
 
-char *xtx_sql_copy(const char *name, const char *from)
+char *xtx_sql_copy(const char *name, const char *from, const char *select, int n, const char *const *times)
 {
     sbuf b;
     sb_init(&b);
@@ -1868,6 +2044,9 @@ char *xtx_sql_copy(const char *name, const char *from)
     quote_into(&b, name);
     sb_puts(&b, " AS SELECT * FROM ");
     quote_into(&b, from);
+    for (int i = 0; i < n; i++)   /* (the type alone: no row is read) */
+	sb_printf(&b, "%s (SELECT typeof(any_value(k)) FROM (SELECT %s AS k FROM (%s) AS s LIMIT 0)) <> 'TIMESTAMP_NS'",
+		  i ? " AND" : " WHERE", times[i], select);
     return sb_take(&b);
 }
 

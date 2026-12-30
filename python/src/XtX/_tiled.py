@@ -18,20 +18,20 @@ def tiled(design, beta, ops, inputs, g=-1, h=-1, total=-1):
         return None
     if beta is not None and (type(beta) is not np.ndarray or beta.shape != (d.p,) or beta.dtype != np.float64):
         return None
-    for x in inputs:
-        if type(x) in (int, float, np.float64):
+    for v in inputs:
+        if type(v) in (int, float, np.float64):
             continue
-        if (type(x) is not np.ndarray or x.shape != (d.n,) or x.dtype != np.float64
-                or not x.flags.c_contiguous or not x.flags.aligned):
+        if (type(v) is not np.ndarray or v.shape != (d.n,) or v.dtype != np.float64
+                or not v.flags.c_contiguous or not v.flags.aligned):
             return None
     if d._dense is not None:
         if not d._dense.flags.f_contiguous:
             return None
-        terms = None
+        x = d._dense
     elif d.structured:
-        terms = d._core_terms()
+        x = d._core_design()
     else:
         return None
     instructions = np.asarray(ops, dtype=np.intc, order="C")
-    return _core.tile_expr(d.n, d.p, terms, d._dense, beta, instructions, tuple(inputs),
+    return _core.tile_expr(x, beta, instructions, tuple(inputs),
                            g, h, total, d._threads())

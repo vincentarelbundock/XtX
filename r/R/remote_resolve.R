@@ -584,7 +584,7 @@ xtx_materialize <- function(
     if (rows$n > 0) {
         step <- if (batched) chunk_size else rows$hi - rows$lo + 1
         for (a in seq(rows$lo, rows$hi, by = step)) {
-            chunk <- xtx_db_get(con, text("eval_rows", from, key, id, filter, a, min(rows$hi, a + step - 1), inputs))
+            chunk <- xtx_db_columns(xtx_db_get(con, text("eval_rows", from, key, id, filter, a, min(rows$hi, a + step - 1), inputs)))
             ## (evaluated before the write, so that its errors are not
             ## reported as errors of dbWriteTable())
             if (nrow(chunk)) {
@@ -602,6 +602,7 @@ xtx_materialize <- function(
     xtx_drop_later(new$holder, out)
     ## (the holder of the connection; an evaluated source is not needed)
     new$parent <- src$parent %||% src$holder
+    new$data <- src$data
     new$label <- paste(src$label, "(with columns computed in R)")
     attr(new, "model") <- info
     attr(new, "ncol") <- ncols

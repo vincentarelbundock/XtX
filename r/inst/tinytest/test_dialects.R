@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## Remote designs on databases other than DuckDB: the results are those of the
 ## same rows in memory. SQLite runs where RSQLite is installed. The others need
 ## a server, named by an environment variable with the arguments of
@@ -21,14 +22,23 @@ d <- data.frame(
     i = sample(0:3, n, TRUE),
     b = sample(c(TRUE, FALSE), n, TRUE),
     f = sample(c("a", "A", "it's", "q\"\\`"), n, TRUE),
-    g = sample(c("u", "v", "w", "z"), n, TRUE)
+    g = sample(c("u", "v", "w", "z"), n, TRUE),
+    j = rep_len(1:103, n),
+    l = rep_len(1:101, n)
 )
 d$x[1:5] <- NA
 d$f[11:13] <- NA
 
+## The names of the next tables that XtX makes
+next_names <- function(prefix, k) {
+    XtX:::xtx_tmp_name(prefix)
+    sprintf("%s_%08x%s", prefix, as.integer(XtX:::xtx_tmp$i + k), XtX:::xtx_tmp$token)
+}
+
 server <- function(package, driver, variable) {
     args <- Sys.getenv(variable)
-    if (nzchar(args) && requireNamespace(package, quietly = TRUE)) {
+    if (nzchar(args)) {
+        ## (a server that is named must be tested: without its driver, an error)
         eval(str2lang(sprintf("DBI::dbConnect(getExportedValue(\"%s\", \"%s\")(), %s)", package, driver, args)))
     }
 }
@@ -144,8 +154,117 @@ for (db in names(cons)) {
             info = paste(db, key)
         )
     }
+    ## groups by a time, to the microsecond
+    if (db != "sqlite") {
+        if (DBI::dbExistsTable(con, "xtx_t")) DBI::dbRemoveTable(con, "xtx_t")
+        DBI::dbExecute(con, sprintf(
+            "CREATE TABLE xtx_t (x INTEGER, s %s, d DATE, h TIME(6))", if (db == "postgres") "TIMESTAMP" else "DATETIME(6)"
+        ))
+        i <- 0:299
+        DBI::dbExecute(con, paste("INSERT INTO xtx_t VALUES", paste(sprintf(
+            "(%d, '2024-03-01 10:00:00.%06d', '2024-03-0%d', '10:00:00.%06d')", i %% 7L, i %% 150L, i %% 5L + 1L, i %% 3L
+        ), collapse = ", ")))
+        Rt <- design_matrix(~x, con, table = "xtx_t")
+        for (key in c("s", "d", "h")) {
+            g <- design_groups(Rt, key)
+            codes <- i %% c(s = 150L, d = 5L, h = 3L)[[key]] + 1
+            want <- c(crossprod(cbind(1, i %% 7), codes))
+            expect_equal(c(crossprod(Rt, g %*% seq_len(g$G))), want, info = paste(db, key))
+            expect_equal(c(crossprod(Rt, design_groups(Rt, key, levels = g$levels) %*% seq_len(g$G))), want, info = paste(db, key))
+        }
+        DBI::dbRemoveTable(con, "xtx_t")
+    }
     expect_true(is.na(crossprod(design_column(R, "w"), with(R, ifelse(y > 0, y, NA)))[1L]), info = db)
     expect_equal(crossprod(cbind(a = y > 0, b = y)), crossprod(cbind(a = k$y > 0, b = k$y)), info = db)
+    ## Tables that XtX makes: MySQL refuses a statement that names a temporary
+    ## one twice, as a UNION in place of GROUPING SETS would.
+    wide <- design_matrix(~ x + factor(i) + factor(j) + factor(l), con, table = "xtx_r", na.action = na.omit)
+    km <- m[!is.na(m$x), ]
+    Dw <- design_matrix(~ x + factor(i) + factor(j) + factor(l), km)
+    lookup <- design_groups(wide, "j") %*% (1:103 / 10)
+    log <- new.env()
+    op <- options(xtx.sql_log = log)
+    expect_equal(crossprod(wide, lookup * wide), crossprod(Dw, km$j / 10 * Dw), info = paste(db, "lookup"))
+    options(op)
+    expect_true(any(grepl("GROUPING SETS", unlist(log$sql))), info = paste(db, "lookup"))
+    stored <- with(wide, y^2, compute = TRUE)
+    expect_equal(crossprod(wide, stored * wide), crossprod(Dw, km$y^2 * Dw), info = paste(db, "stored"))
+    fitted_table <- qr.fitted(qr(R), y)
+    fitted <- as.data.frame(fitted_table)
+    ## (a view on the table, which PostgreSQL then does not drop)
+    DBI::dbExecute(con, sprintf("DROP %s %s", if (startsWith(db, "m")) "TABLE" else "VIEW", unclass(fitted_table)[1L]))
+    expect_equal(sort(fitted$.fitted), sort(unname(qr.fitted(qr(D), k$y))), info = paste(db, "qr.fitted"))
+    for (e in list(quote(y), quote(y * 2))) {
+        kept <- eval(bquote(with(R, .(e), compute = "xtx_kept", overwrite = TRUE, nm = "value")))
+        expect_equal(sum(kept), sum(eval(e, k)), info = paste(db, "overwrite"))
+        expect_identical(names(DBI::dbReadTable(con, "xtx_kept")), c(names(d), "value"), info = paste(db, "overwrite"))
+    }
+    expect_error(with(R, y, compute = "xtx_kept"), "already exists", info = db)
+    ## A replacement that fails at any step leaves the table, and nothing else.
+    ## A view on the table: SQLite does not rename the new one, PostgreSQL
+    ## does not drop the old one.
+    old <- DBI::dbReadTable(con, "xtx_kept")
+    tables <- sort(DBI::dbListTables(con))
+    again <- function(D, to = "xtx_kept") with(D, y * 3, compute = to, overwrite = TRUE, nm = "value")
+    same <- function(step) {
+        expect_equal(DBI::dbReadTable(con, "xtx_kept"), old, info = paste(db, step))
+        expect_identical(sort(DBI::dbListTables(con)), tables, info = paste(db, step))
+    }
+    transactions <- db %in% c("sqlite", "postgres")
+    DBI::dbExecute(con, "CREATE VIEW xtx_view AS SELECT * FROM xtx_kept")
+    tables <- sort(DBI::dbListTables(con))
+    if (transactions) {
+        expect_error(again(R), "xtx_view", info = db)
+        same("view")
+        DBI::dbExecute(con, "CREATE TABLE xtx_other (a INTEGER)")
+        DBI::dbExecute(con, "DROP TABLE xtx_other")
+        ## in a transaction of the user, which goes on
+        DBI::dbBegin(con)
+        DBI::dbExecute(con, "CREATE TABLE xtx_other (a INTEGER)")
+        expect_error(again(R), "xtx_view", info = db)
+        DBI::dbExecute(con, "INSERT INTO xtx_other VALUES (1)")
+        DBI::dbCommit(con)
+        expect_equal(DBI::dbReadTable(con, "xtx_other")$a, 1, info = db)
+        DBI::dbRemoveTable(con, "xtx_other")
+        same("view in a transaction")
+        DBI::dbExecute(con, "DROP VIEW xtx_view")
+        tables <- sort(DBI::dbListTables(con))
+        DBI::dbBegin(con)
+        expect_equal(sum(again(R)), 3 * sum(k$y), info = db)
+        DBI::dbRollback(con)
+        same("rollback of the user")
+    } else {
+        ## (a view is renamed like a table, and then not dropped as one)
+        expect_error(again(R, "xtx_view"), info = db)
+        expect_equal(DBI::dbReadTable(con, "xtx_view"), old, info = db)
+        same("view")
+        DBI::dbExecute(con, "DROP VIEW xtx_view")
+        tables <- sort(DBI::dbListTables(con))
+    }
+    ## each step, by the statement that starts with a text
+    steps <- if (transactions) c("CREATE TABLE", "DROP TABLE", "ALTER TABLE") else c("CREATE TABLE", "RENAME TABLE", "DROP TABLE")
+    execute <- XtX:::xtx_db_execute
+    fail <- function(con, sql) {
+        if (startsWith(sql, step) && !grepl("IF EXISTS", sql)) stop("stopped at ", step)
+        execute(con, sql)
+    }
+    for (step in steps) {
+        utils::assignInNamespace("xtx_db_execute", fail, "XtX")
+        tryCatch(expect_error(again(R), "stopped at", info = paste(db, step)),
+                 finally = utils::assignInNamespace("xtx_db_execute", execute, "XtX"))
+        same(step)
+    }
+    ## a table that has the name of the one to make is not ours to drop
+    taken <- next_names("xtx_new", 1:9)
+    for (nm in taken) DBI::dbWriteTable(con, nm, data.frame(a = 1L))
+    tables <- sort(DBI::dbListTables(con))
+    expect_error(again(R), "exists", info = db)
+    same("name taken")
+    for (nm in taken) DBI::dbRemoveTable(con, nm)
+    tables <- setdiff(tables, taken)
+    expect_equal(sum(again(R)), 3 * sum(k$y), info = db)
+    expect_identical(sort(DBI::dbListTables(con)), tables, info = db)
+    DBI::dbRemoveTable(con, "xtx_kept")
     ## the sum of no rows, and a sum that is not a number (an error without infinity)
     none <- R[with(R, y > 1e6), ]
     expect_equal(sum(design_column(none, "y")), 0, info = db)
@@ -158,6 +277,32 @@ for (db in names(cons)) {
     expect_error(design_matrix(~ cumsum(x), con, table = "xtx_r", na.action = na.omit), "DuckDB", info = db)
     DBI::dbRemoveTable(con, "xtx_r")
     DBI::dbDisconnect(con)
+}
+
+## The replacement of a table by statements that are not in one transaction, on
+## DuckDB: a table that has the name of one of the two that it makes stays.
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    db <- structure(list(con = con, dialect = "trino", state = list2env(list(cols = "a", kinds = "n"))), class = "xtx_db")
+    x <- list(src = list(holder = list(con = db)))
+    replace_table <- function() XtX:::xtx_replace_table(x, "kept", function(new) {
+        XtX:::xtx_execute(x, XtX:::xtx_sql_text(NULL, "store", 1, new, "SELECT 2 AS a", "TRUE", NULL))
+    })
+    DBI::dbWriteTable(con, "kept", data.frame(a = 1))
+    replace_table()
+    expect_identical(DBI::dbListTables(con), "kept")
+    expect_equal(DBI::dbReadTable(con, "kept")$a, 2)
+    DBI::dbWriteTable(con, "kept", data.frame(a = 1), overwrite = TRUE)
+    for (kind in c("xtx_new", "xtx_old")) {
+        nm <- next_names(kind, if (kind == "xtx_new") 1 else 2)
+        DBI::dbWriteTable(con, nm, data.frame(b = 7))
+        expect_error(replace_table(), "already exists")
+        expect_identical(sort(DBI::dbListTables(con)), sort(c("kept", nm)))
+        expect_equal(DBI::dbReadTable(con, nm)$b, 7)
+        expect_equal(DBI::dbReadTable(con, "kept")$a, 1)
+        DBI::dbRemoveTable(con, nm)
+    }
+    DBI::dbDisconnect(con, shutdown = TRUE)
 }
 
 expect_error(design_matrix(~x, structure(list(), class = "nothing"), table = "d"), info = "no connection")
@@ -238,4 +383,27 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
     D <- design_matrix(~x, con, table = "t")
     expect_equal(crossprod(D[with(D, w == 1), ])[1L, 1L], 5)
     expect_error(crossprod(D[with(D, w == 2), ]), "Column `x` has the text")
+    ## (but a text that decides which rows the design uses is an error)
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6)$x), "Column `x` has the text")
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6 & w == 2)$x), "Column `x` has the text")
+    expect_equal(nrow(design_matrices(~w, con, table = "t", subset = x > 6 & w == 1)$x), 3)
+
+    ## In the SQL of a user, the check is at the operands: a value that the
+    ## user compares with a text first is a number again.
+    D <- fill("y", "NA")
+    for (sql in c("y * 2", "w - Y", "-y", "(y) / 2", "exp(\"y\")", "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
+                  "CAST(y AS REAL)", "s.\"y\" * 2", "\"s\".\"Y\" + w", "abs(s.\"y\")", "s.\"y\" > 2",
+                  "CASE WHEN s.\"w\" > 0 THEN s.\"y\" ELSE 0 END * 2", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
+        expect_error(crossprod(D, DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+        expect_error(crossprod(D, weights = DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+    }
+    v <- replace(d$y, 5L, 0)
+    for (e in list(
+        list("coalesce(NULLIF(y, 'NA'), 0) * 2", 2 * v), list("CASE WHEN y <> 'NA' THEN y * 2 ELSE 0 END", 2 * v),
+        list("CASE typeof(y) WHEN 'text' THEN 0 ELSE y + 1 END", replace(v + 1, 5L, 0)),
+        list("length(f || y) * 0 + w", d$w), list("(y = 'NA') + 0", replace(0 * v, 5L, 1)), list("w * 2", 2 * d$w)
+    )) {
+        used <- stats::complete.cases(d[c("x", "k")])
+        expect_equal(crossprod(D, DBI::SQL(e[[1L]]))[1L], sum(e[[2L]][used]), info = e[[1L]])
+    }
 })

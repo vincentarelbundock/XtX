@@ -133,9 +133,10 @@ xtx_remote_na <- function(na.action) {
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (the name of the table or view), `rowid` (does it have row
 ## numbers, for reads in batches), `label`,
-## `proto` (a data frame with no rows and the columns of the data) and
+## `proto` (a data frame with no rows and the columns of the data),
 ## `types` (the kind of each column: "double", "integer", "logical",
-## "character", "factor" or "other").
+## "character", "factor" or "other") and `data` (the names of the columns of
+## the user: the package can add others later).
 ## Each query names the source again, so the names are complete: the path of
 ## a file from the root, and the database and schema of a DuckDB table.
 ## `own`: a temporary table that the package has just made.
@@ -174,7 +175,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
         }
         select <- xtx_sql_fn("table", qt)
         if (!xtx_is_db(con)) {
-            if (!own) xtx_check_stable(con, select, label)
+            if (!rowid) select <- xtx_source_views(con, select, label)
             base_table <- qt
         }
     }
@@ -194,11 +195,12 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
         if ("enable_external_file_cache" %in% settings)
             xtx_db_execute(con, "SET enable_external_file_cache = false")
     }
+    proto <- xtx_db_columns(proto)
     types <- xtx_col_types(proto)
     structure(
         list(
             holder = holder, select = select, base_table = base_table, rowid = rowid,
-            label = label, proto = proto, types = types
+            label = label, proto = proto, types = types, data = names(proto)
         ),
         class = "xtx_src"
     )
@@ -241,18 +243,24 @@ xtx_parquet_connect <- function(local) {
     con
 }
 
-## Each product reads the source again: a sample, or a random function,
-## would give other rows to X'X than to X'y. Refuse them, in the text of the
-## source or of a view that it reads.
-xtx_check_stable <- function(con, select, name) {
-    views <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list()))
-    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), enc2utf8(views$name), enc2utf8(views$text))) {
+## The rows of a view or a query, which each product reads again. A sample,
+## or a random function, would give other rows to X'X than to X'y: refuse
+## them, in the text of the source or of a view that it reads. And DuckDB
+## looks up the names in these texts again: the statement stops when a
+## temporary table made later hides one of the tables.
+xtx_source_views <- function(con, select, name) {
+    read <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list(enc2utf8(select))))
+    names <- enc2utf8(read$name)
+    texts <- enc2utf8(read$text)
+    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), names, texts)) {
         stop(
             sprintf("%s gives other rows or values each time it is read (a sample, or a random function), ", name),
             "and each product of a remote design reads it again. Store its rows in a table first.",
             call. = FALSE
         )
     }
+    place <- enc2utf8(read$place[seq_len(min(nrow(read), 1L))])
+    .Call(C_xtx_c_sql_text, "source", list(select, enc2utf8(select), names, texts, as.numeric(read$temporary), place))
 }
 
 xtx_con <- function(D) D$src$holder$con
@@ -619,7 +627,7 @@ xtx_pending_remote <- function(value, schema = NULL) {
         if (!ready) {
             old <- options(contrasts = contrasts)
             on.exit(options(old))
-            force(value)
+            xtx_fuse_apart(value)
             ready <<- TRUE
         }
         value
@@ -716,6 +724,12 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
     plan <- xtx_plan_formula(
         D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
     )
+    ## (the sample has factors for text: new data in memory must not take the
+    ## order of their levels for that of a key, see xtx_groups_variable())
+    text <- vapply(D$vars, function(v) {
+        v$kind == "factor" && !isTRUE(v$used) && (isTRUE(v$text) || src$types[[v$col]] == "character")
+    }, NA)
+    plan$data_classes[names(plan$data_classes) %in% names(D$vars)[text]] <- "character"
     if (!is.null(attr(D$terms_full, "predvars"))) {
         ## The variables of this design are columns; those of new data are
         ## computed again, with the parameters learned here.
@@ -907,6 +921,9 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
             next
         }
         lv <- xl[[v$name]]
+        if (is.null(lv) && !is.null(D$plan$model)) {
+            xtx_stop_levels(v$name)
+        }
         D$vars[[j]]$levels <- lv
         ## No second DISTINCT when the plan kept exactly the levels just
         ## read from these complete rows. Scoring new data still validates.
@@ -1033,7 +1050,7 @@ xtx_remote_inputs <- function(D) {
 
 XTX_SAMPLE_LIMIT <- 2000L
 xtx_remote_sample <- function(D) {
-    xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), XTX_SAMPLE_LIMIT))
+    xtx_db_columns(xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), XTX_SAMPLE_LIMIT)))
 }
 
 ## Terms of the design: their variables, and whether SQL computes them
@@ -1168,7 +1185,7 @@ xtx_remote_extend <- function(D, exprs, what = "expression") {
     con <- xtx_con(D)
     select <- xtx_sql_text(D, "items", D$src$select, sprintf("(%s)", exprs), names(exprs))
     schema <- xtx_sql_fn("schema", select)
-    proto <- tryCatch(xtx_db_get(con, schema), error = function(e) {
+    proto <- tryCatch(xtx_db_columns(xtx_db_get(con, schema)), error = function(e) {
         stop(sprintf("`%s`: invalid SQL expression: %s", what, conditionMessage(e)), call. = FALSE)
     })
     ## (the nodes of the design are in the select extended)
@@ -1231,7 +1248,7 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
     if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab))) {
         lab <- paste0(".fitted", seq_len(k))
     }
-    xtx_column_label(xtx_p_mult(x, y), lab)
+    xtx_column_label(xtx_column_name(xtx_p_mult(x, y), colnames(y)), lab)
 }
 
 ## Scaled rows, as `w * D` for a design in memory: the scale is a SQL
@@ -1518,7 +1535,7 @@ xtx_remote_collect <- function(x, force = FALSE) {
         x <- xtx_remote_extend(x, stats::setNames(sc, sn), "scale")
         cols <- c(cols, sn)
     }
-    chunk <- xtx_query(x, xtx_chunk_sql(x, cols))
+    chunk <- xtx_db_columns(xtx_query(x, xtx_chunk_sql(x, cols)))
     cd <- xtx_chunk_design(x, chunk)
     if (is.null(sc)) cd$design else chunk[[sn]][cd$keep] * cd$design
 }
@@ -1587,10 +1604,14 @@ xtx_chunk_design <- function(D, chunk) {
     if (!is.null(plan$data_classes)) {
         stats::.checkMFClasses(plan$data_classes, mf)
     }
+    if (!is.null(plan$model)) {
+        xtx_check_levels(plan, mf)
+    }
     design <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     if (isTRUE(plan$drop_intercept)) {
         design <- xtx_drop_intercept(design)
     }
+    xtx_check_columns(plan, design)
     omit <- attr(mf, "na.action")
     keep <- seq_len(nrow(chunk))
     if (length(omit)) {

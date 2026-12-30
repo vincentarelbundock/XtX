@@ -7,10 +7,7 @@ library(XtX)
 # The column-structured kernels (used for finite designs) agree with the
 # dense computation and with the row kernels, up to rounding.
 close_to <- function(a, b, tol = 1e-10) {
-    a <- unname(as.matrix(a))
-    b <- unname(as.matrix(b))
-    identical(dim(a), dim(b)) &&
-        isTRUE(all(abs(a - b) <= tol * pmax(1, abs(b))))
+    identical(dim(as.matrix(a)), dim(as.matrix(b))) && !anyNA(a) && all(near_each(a, b, tol, least = 1))
 }
 rows_only <- function(expr) {
     old <- options(xtx.structured = FALSE)

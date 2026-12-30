@@ -182,7 +182,7 @@ d6 <- data.frame(
     g = factor(sample(c("p", "q", "r"), n, TRUE))
 )
 fo6 <- y ~ x * f + x:z + u + g
-full_ok <- function(D) .Call(XtX:::C_xtx_struct_ok, D$setup, D$vars, 2^23, NULL)[[1L]]
+full_ok <- function(D) .Call(XtX:::C_xtx_struct_ok, D, 2^23, NULL)[[1L]]
 with_val <- function(v, pos, val) {
     v[pos] <- val
     v

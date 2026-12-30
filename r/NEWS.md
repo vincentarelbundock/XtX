@@ -1,5 +1,87 @@
 # XtX 0.0.1.8
 
+* **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
+  only the classes of models listed in `?design_parts`, each tested against its
+  own `model.matrix()` and `predict()`. Any other model is an error, also with
+  `fallback = TRUE` and on remote data, even if it inherits from `lm` or `glm`.
+  The matrix of new data could be wrong without a warning: `fixest::feols()` and
+  `rms::ols()` took the factor levels of the new data, which swaps categories
+  when their order differs, and a `gam` lost the columns of its smooth terms.
+  Use `design_matrix(design_matrix(formula, train), new)`, or write a method.
+* `design_parts()` is exported: a package, or a user, supports a class of models
+  with a method. A design whose columns are not the coefficients of the fit is an
+  error, and so is a variable whose levels or contrasts the fit does not store,
+  such as a character variable with `nlme::gls()`.
+* `design_matrix(fit, new)` is `design_matrix(fit, newdata = new)`. It went to
+  `model.matrix()`, which needs the response in the new data. `contrasts.arg` and
+  `xlev` with a fitted model are errors.
+* `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
+  factor level, as without `fallback`. It returned a matrix with other columns
+  than those of the plan.
+* `design_groups(D, key, levels = )` is an error when `levels` has a missing value
+  or two equal rows, as in Python. The first of the two was taken in memory, and
+  a database repeated the rows of `D`. Groups are now coded and matched by the
+  same C code as in Python; matching new rows to levels takes less time.
+* Times in `levels`, and in the lookups `g %*% v` of a design on a database, are
+  compared to the microsecond, not by their text, which has no fractions of a second:
+  the levels of a `TIMESTAMP` column gave an error, or missing values. Times of a
+  database that R cannot hold, such as nanoseconds, are an error.
+* `as.matrix()` of a design with a large factor or an interaction of factors, and of
+  some columns of a design, takes less time.
+* `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
+  a database. It was ignored: with `na.fail`, rows with missing values were
+  dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
+* `rbind()` of designs gives the matrix of their rows, as `cbind()` does of their
+  columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
+  missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
+  a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
+* A factor made by hand with codes outside its levels gives missing values in
+  `as.matrix()` of a design, as in its products; memory beside the contrasts was read.
+* A rewording of `model.matrix.default()` in a new version of R no longer turns
+  designs into dense matrices without a word: XtX runs the function of R whatever
+  its text, and warns if it cannot.
+* Loading the package takes a third of the time; the first design does that work.
+* Products of a design made from a matrix no longer copy it: `D %*% b` is several times
+  faster, and `quadratic_diagonal()` up to twice as fast.
+* A `design_fuse()` block takes less time in memory: the gradient of a loss alone, as
+  `crossprod(D, plogis(D %*% b) - y)`, half as much on 100,000 rows, and a block of
+  1,000 rows up to a third less. A repeated expression is computed once.
+* Sums of millions of rows lose fewer digits: the error of `X'X`, `X'y` and sums by
+  group of 1e7 rows was up to 9e-11, and is now 2e-14.
+* Products take a logical vector or matrix as 0 and 1, as in base R:
+  `crossprod(D, y > 0)`, `D %*% keep`, `keep * D`. They were errors.
+* `D %*% B`, `tcrossprod(D, B)` and `g %*% M` keep the column names of the matrix,
+  in memory and on a database.
+* `design_statistic(with(R, y), "sum", by = "g")`, on a database, accepts the name of a
+  column in `by` for sums and means too.
+* On a DuckDB connection with `bigint = "integer64"`, a BIGINT column is a number: it can be
+  a weight, a response or a variable of the formula in SQL.
+* A design whose connection is closed, or that comes from another session, says so.
+* Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
+  (`D[, j] %*% b`, 15 times) are faster on large data.
+* A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with
+  contrasts no longer makes the design copy every other variable of the data (#25).
+* An expression in a `design_fuse({ })` block has the same value as outside of
+  it. `s[["x"]] <- 0` was ignored, `names(s)`, `is.na(s)`, `is.numeric(s)`,
+  `isTRUE(sum(z) > 0)`, `identical()` and `c()` answered about an internal
+  object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
+  others stopped. A function that XtX does not know now gets ordinary values.
+  Functions of other packages no longer defer their operations: their results
+  are the same, with more queries. A block can contain another block. An argument
+  of a function that nothing uses is not evaluated, as elsewhere in R, and a
+  function that the block returns finds the values that it needs.
+* `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
+  (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
+* A matrix of one column with a value per row scales a design, `exp(D %*% b) * D`, also
+  outside a `design_fuse()` block. It was an error there, and only there.
+* In `design_fuse(a = , b = )`, an expression no longer depends on those beside
+  it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
+  on a table of 2,000 rows or more stopped with "promise already under
+  evaluation", and a warning, a block or contrasts of one expression could
+  reach another.
+* When the database stops a query of `design_fuse()` (an interrupt, a timeout, a
+  lost connection), the operations that share it are no longer sent again one by
+  one.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
@@ -21,19 +103,46 @@
   fit dropped, and for a matrix that is not a covariance matrix.
 * Groupings: `design_statistic()` and `rowsum()` use the weights of `w * g`; a
   grouping given twice in a list no longer takes the place of another; the levels
-  of a logical key code new rows; a text key has the same order on new data; and
-  dates with a fraction of a day stay apart. A DuckDB table whose groups change
+  of a logical key code new rows; a text key has the same order on new data,
+  also for a design made in a database; a logical key given by its name has the
+  levels 0 and 1, as one given by its values; and dates with a fraction of a day stay apart. A DuckDB table whose groups change
   under a design is an error.
 * A design on a DuckDB table keeps that table: a new temporary table of the
   same name, or `USE`, no longer changes the results. A relative Parquet path
   still means the same file after `setwd()`, and a file whose name has `[`,
   `*` or `?` is read as that file.
+* A design on a DuckDB view or query stops when a temporary table made later
+  hides a table that the view or query reads. It read the temporary table,
+  without a warning. Each statement on a view takes about 1 ms more.
 * A design on a DuckDB view no longer ends the user's open transaction, and
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
-* On databases other than DuckDB, `with(D, expr, compute = "name")` works and
-  temporary lookup tables are dropped once nothing uses them.
+* On a database, `design_matrices(subset = x > cut0)`, where `cut0` is a number or
+  a string of R, sends its value with the condition, as does `x %in% ids` for up
+  to 1000 values. The whole table was read and written back (18 times slower with
+  500,000 rows and 35 columns).
+* On DuckDB, `design_fuse()` computes `crossprod(N, N / d)`, with `N` the sums
+  of weights by pair of groups, in R from `N`, instead of by a join in the
+  database: up to 20 times faster with many groups, but 2 times slower with 200
+  by 50 groups and 2 million rows.
+* In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
+  in an expression on a database matches the rows, and a table whose name has
+  accents is found. Products were 0, without a warning.
+* A formula on remote data without `na.action` follows `getOption("na.action")`,
+  as one in memory. It dropped the rows with a missing value even with
+  `"na.fail"` or `"na.pass"`.
+* `design_matrix(fallback = TRUE)` no longer accepts a call that is an error
+  without it: `data` with `newdata`, or `contrasts.arg` or `xlev` with a fitted
+  model.
+* The table that `with(D, expr, compute = "name")` makes holds only the columns
+  of the data and the values. It also had internal columns, `__xtx_...`.
+* On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
+  with `overwrite = TRUE`, which leaves the old table if it fails (and drops no table that it did not make), and temporary lookup tables are dropped once nothing
+  uses them.
+* On MySQL, products and sums by several groupings work on a design that reads a
+  temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
+  MySQL and MariaDB, `qr.fitted()` and `qr.resid()` work.
 * `design_matrix()` and `design_matrices()` stop when the data are a dplyr table
   in a database, and say what to do instead. They used to read all its rows into
   memory without a message.
@@ -46,7 +155,8 @@
   lagged` and small, it could keep the three: standard errors were then
   millions of times too large, without a warning. In memory and in a database.
 * In SQLite, text in a numeric column, such as `"NA"` or `""` from a CSV file,
-  is an error that names the column. It counted as 0, without a warning.
+  is an error that names the column. It counted as 0, without a warning. The
+  same inside an expression, such as `DBI::SQL("y * 2")`, and in a `subset`.
 * `crossprod(D, y)`, `colSums(D)` and `gram_diagonal(D)` stay fast for factors
   with many levels. They were 10 to 100 times slower for one factor of more
   than about 2,900 levels, or for two, such as firms and workers, whose
@@ -228,6 +338,16 @@
   `row_kernel()` and product loss callback interfaces have been removed.
 * For differences of predictions, use `quadratic_diagonal(D1 - D0, V)`
   in place of `bilinear_diagonal()`.
+* `crossprod(D, weights = w)` is exactly symmetric for weights near `1e200`, and
+  an entry is no longer infinite where only `w * x` is too large.
+`crossprod(X, Y)` for two different designs, with or without weights or scales, sums by cell as `crossprod(X)` does: 3 to 10 times faster at 200,000 rows.
+`design_statistic()` computes `"var"` and `"sd"` in double arithmetic with compensated sums, the same on every platform and in Python, up to 1.7 times faster on sorted rows. `"sd"` no longer overflows or underflows when the squares of the values do.
+By default, XtX uses no more threads than the CPU limit of a container allows (Linux), unless `OMP_NUM_THREADS` is set: `crossprod()` took 1.7 times as long, and `X %*% b` 3 times, with a limit of 2 CPUs on 16 processors.
+`quadratic_diagonal()` of a matrix, or of a design made from one, is about 1.6 times faster.
+`crossprod()` is 3 to 6 times faster with many factors of two levels or logical variables, about 3 times faster on rows sorted by a factor, and 1.3 to 3 times faster for up to 32 numeric columns, alone or with factors, without weights.
+`design_statistic()` computes `"var"` and `"sd"` of values near the largest double in any order of the rows: `sd` of 0, 1e308 and 1e308 could be `Inf`.
+* `options(xtx.threads = )` keeps its number after a call that puts OpenMP on one thread for the
+  rest of the session, as `mgcv::gam()` does. The default still follows that limit.
 
 # XtX 0.0.1.7
 

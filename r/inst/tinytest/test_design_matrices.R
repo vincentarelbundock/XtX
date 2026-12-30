@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## design_matrices(): the design, response, weights and offset of the same
 ## rows, against model.frame() and model.matrix(), in memory and on DuckDB.
 library(XtX)

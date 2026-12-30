@@ -172,7 +172,7 @@ local({
     within <- D[, c(2, 2)] %*% b
     beyond <- D[, c(2, 2)] %*% (1e200 * b)
     expect_identical(attributes(within), attributes(beyond))
-    expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * unname(b)))
+    expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * b))
 })
 
 ## columns of a design without column names (a numeric matrix without
@@ -238,4 +238,37 @@ local({
     V <- matrix(0, 3, 3)
     V[, 1] <- c(1e110, -1e110, 1)
     expect_identical(quadratic_diagonal(D[, c(1, 3, 2)], V), 1)
+})
+
+# the row names of repeated rows are made when they are read: every reader
+# gets those of `[.data.frame`
+local({
+    d <- data.frame(y = rnorm(12), x = rnorm(12), f = gl(3, 4, labels = c("a", "b", "c")))
+    named <- d
+    rownames(named) <- paste0("r", 12:1)
+    sorted <- d[order(d$x), ]
+    for (dd in list(d, named, sorted)) {
+        D <- design_matrix(~ x * f, dd)
+        for (i in list(c(1L, 1L, 3L, 1L), rep(1:12, 2), c(5, 5, 2), 12:1, -1L, integer())) {
+            E <- D[i, ]
+            M <- model.matrix(~ x * f, dd[i, , drop = FALSE])
+            attr(M, "contrasts") <- NULL
+            same <- function(a, b) {
+                attr(a, "contrasts") <- NULL
+                expect_identical(a, b)
+            }
+            same(as.matrix(E), M)
+            expect_identical(dimnames(E), dimnames(M))
+            expect_identical(colnames(E[, 2:1]), colnames(M)[2:1])
+            expect_identical(names(rowSums(E)), names(rowSums(M)))
+            expect_identical(rownames(E[, 2]), rownames(M))
+            same(as.matrix(2 * E), 2 * M[, , drop = FALSE])
+            same(rbind(E, D), rbind(M, as.matrix(D)))
+            if (length(i) == 4L) {
+                again <- c(2L, 2L, 1L)
+                expect_identical(rownames(E[again, ]), rownames(dd[i, ][again, ]))
+                expect_identical(rownames(as.matrix(within(E, x <- 1))), rownames(M))
+            }
+        }
+    }
 })

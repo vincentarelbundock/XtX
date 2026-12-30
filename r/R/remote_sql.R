@@ -231,7 +231,7 @@ xtx_sql_prepare <- function(D, setup = NULL) {
 ## Nothing here reads the values of the prototype's variables: the layout
 ## does not depend on whether the in-memory kernels would accept them.
 ## NULL when there is no set-up (a prototype built by stats::model.matrix()
-## because this version of R is not recognised: xtx_prepare()), or when it
+## because this version of R is not understood: xtx_prepare()), or when it
 ## does not describe the terms as the design does (not expected).
 xtx_sql_layout <- function(D, setup, parts, vi, nk) {
     if (is.null(setup)) {
@@ -651,9 +651,24 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
 ## with NA is SQL's with NULL, and rows where the condition is NULL are
 ## dropped, as subset() drops rows where it is NA. With `filter`, the
 ## condition only selects rows and can be false where it is NA: the scan
-## then skips rows by the range of a column. Returns list(sql = ) or
-## list(reason = ).
+## then skips rows by the range of a column. A name that is no column stands
+## for its value in `env`, if that is one plain number or string, or after
+## %in% a vector of them. Returns list(sql = ) or list(reason = ).
 xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
+    constants <- function(e, several = FALSE) {
+        if (is.name(e) && !as.character(e) %in% c("", names(types))) {
+            v <- get0(as.character(e), envir = env)
+            plain <- (is.numeric(v) || is.character(v)) && !is.object(v) && is.null(dim(v))
+            ## (with 1e5 values DuckDB takes longer to read them than R to
+            ## evaluate the condition)
+            if (plain && length(v) >= 1L && length(v) <= (if (several) 1000L else 1L)) return(as.vector(unname(v)))
+        } else if (is.call(e)) {
+            within <- identical(e[[1L]], as.name("%in%"))
+            for (i in seq_along(e)[-1L]) e[[i]] <- constants(e[[i]], within && i == 3L)
+        }
+        e
+    }
+    if (!is.null(env)) expr <- constants(expr)
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }

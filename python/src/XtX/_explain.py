@@ -49,12 +49,13 @@ def tiled():
         report["optimizations"].append("tiled row expressions")
 
 
-def _ready(node):
+def _ready(scope, number):
     """Only intrinsic, independent reductions. Never run arbitrary graph callbacks."""
     from ._remote import RemoteDesign, RemoteTransposed
     from ._remote_columns import RemoteColumn, RemoteColumnT
 
-    if not node.scan or node.deps or not node.args:
+    node = scope.nodes[number]
+    if not scope.records[number][1] or scope.refs((node.args, node.kw)) or not node.args:
         return False
     x = node.args[0]
     if node.name == "matmul" and type(x) in (RemoteTransposed, RemoteColumnT):
@@ -83,7 +84,7 @@ def _preview(scope, operations, report):
     for node, (_, _, stage) in zip(scope.nodes, operations):
         if stage < 0 or node.value is not _missing:
             continue
-        if stage == 1 and _ready(node):
+        if stage == 1 and _ready(scope, node.number):
             try:
                 node.fun(*node.args, **node.kw)
             except Captured as capture:
@@ -119,8 +120,9 @@ def _preview(scope, operations, report):
             flush(group)
 
 
-def explain(scope, value, operations, analyze):
-    from ._graph import _active, _constant_varying
+def explain(scope, value, operations, analyze, rows):
+    from ._graph import _active
+    from ._plan import _constant_varying
 
     report = {"operations": operations, "statements": [], "optimizations": [], "pending": []}
     if scope.compress:
@@ -128,11 +130,8 @@ def explain(scope, value, operations, analyze):
         if not analyze:
             report["pending"] = [i for i, _, stage in operations if stage >= 0]
             return report
-    if not analyze:
-        from ._tile_plan import fuse_tiles
-
-        if fuse_tiles(scope.nodes, [stage for _, _, stage in operations], set(scope.refs(value)), preview=True):
-            report["optimizations"].append("tiled row expressions")
+    if rows and not analyze:
+        report["optimizations"].append("tiled row expressions")
     if any(scope.nodes[i].fun is _constant_varying for i, _, stage in operations if stage >= 0):
         report["optimizations"].append("within-group constancy")
     if any(name == "standardize" and stage >= 0 for _, name, stage in operations):

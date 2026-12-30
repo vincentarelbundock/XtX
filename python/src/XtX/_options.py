@@ -7,7 +7,6 @@ Python package implements (the others are listed in the section Options of R's `
 from __future__ import annotations
 
 import math
-import os
 from typing import Any
 
 from . import _core
@@ -22,32 +21,23 @@ def _is_number(x: Any) -> bool:
 
 
 def _max_threads() -> int:
-    """The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
-    m = _core.max_threads()
-    lim = os.environ.get("OMP_THREAD_LIMIT")
-    if lim and lim.isdigit() and int(lim) > 0:
-        m = min(m, int(lim))
-    return max(1, m)
+    """The available threads: the processors or OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
+    return _core.max_threads()
 
 
 def _resolve_threads(n: float) -> int:
-    """n (a count, 0 for all, or a fraction in (0, 1)) as a number of threads in 1 .. _max_threads(), as R's
-    xtx_resolve_threads()."""
+    """n (a count, 0 for all, or a fraction in (0, 1)) as a number of threads in 1 .. _max_threads()."""
     if not (_is_number(n) and (0 < n < 1 or (n >= 0 and (isinstance(n, int) or n.is_integer())))):
         raise ValueError("`threads` must be a number of threads (0 for all of them) or a fraction strictly "
                          "between 0 and 1.")
     m = _max_threads()
-    if n == 0:
-        return m
-    if n < 1:
-        return max(1, math.ceil(m * n))
-    return min(int(n), m)
+    return _core.threads(min(n, m), m)
 
 
 def n_threads() -> int:
-    """The number of threads in use (by default half of those available)."""
+    """The number of threads in use (by default, the core's choice)."""
     cur = _STATE["threads"]
-    return _resolve_threads(0.5 if cur is None else cur)
+    return _core.threads(math.nan, _max_threads()) if cur is None else _resolve_threads(cur)
 
 
 def _non_negative(x: Any, what: str) -> int | float:
@@ -90,8 +80,10 @@ def options(**kwargs: Any) -> dict[str, Any]:
         The number of threads of the dense fill and of the kernels: a
         count, 0 for all the available threads, or a fraction strictly
         between 0 and 1 of them (rounded up). The default is half of the
-        available threads, rounded up. The available threads are those
-        OpenMP reports, capped by the environment variable
+        available threads, rounded up, or fewer in a container with a smaller
+        CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. The available
+        threads are the processors, or ``OMP_NUM_THREADS`` when it is
+        set, capped by the environment variable
         ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
         the one that imported XtX, one. A larger count is capped.
         ``XtX.options()["threads"]`` is the number in use. Results are the

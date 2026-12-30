@@ -32,6 +32,8 @@
  */
 
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <float.h>
 #include <math.h>
@@ -53,6 +55,125 @@ xtx_len xtx_set_min_chunk_rows(xtx_len rows)
 }
 
 #define REDUCTION_BUDGET (1024.0 * XTX_RED_MIN_ROWS)
+
+int xtx_thread_id(void)
+{
+#ifdef _OPENMP
+    return omp_get_thread_num();
+#else
+    return 0;
+#endif
+}
+
+/* Not OpenMP's present maximum alone: a package that sets it to one for the
+   whole process (mgcv::gam() does) must not undo a number that the user gave.
+   The default of xtx_threads() follows it. */
+int xtx_max_threads(void)
+{
+    int most = 1;
+#ifdef _OPENMP
+    const char *set = getenv("OMP_NUM_THREADS");
+    long given = set ? strtol(set, NULL, 10) : 0; /* (the first of a list: the outer level) */
+    if (given < 1 || given > INT_MAX) given = omp_get_num_procs();
+    most = omp_get_max_threads();
+    if (given > most) most = (int) given;
+#endif
+    const char *limit = getenv("OMP_THREAD_LIMIT");
+    long m = limit ? strtol(limit, NULL, 10) : 0;
+    if (m > 0 && m < most) most = (int) m;
+    return most > 1 ? most : 1;
+}
+
+#ifdef __linux__
+#define GROUP_PATH 4096  /* (strict C has no PATH_MAX) */
+
+/* Up to two numbers of a file ("max", no limit, reads as none). */
+static int read_numbers(const char *file, double *a, double *b)
+{
+    FILE *f = fopen(file, "r");
+    if (!f) return 0;
+    int k = fscanf(f, "%lf %lf", a, b);
+    fclose(f);
+    return k > 0 ? k : 0;
+}
+
+/* The smallest quota of a group and of those that hold it.  In a container the
+   path may be the host's, whose directories do not exist: only the root does. */
+static double group_quota(const char *root, const char *controller, char *path, int v2)
+{
+    double least = INFINITY;
+    char file[2 * GROUP_PATH + 128];
+    for (;;) {
+	double quota = -1, period = 0;
+	int k;
+	if (v2) {
+	    snprintf(file, sizeof file, "%s%s/cpu.max", root, path);
+	    k = read_numbers(file, &quota, &period) == 2;
+	} else {
+	    double none;
+	    snprintf(file, sizeof file, "%s/%s%s/cpu.cfs_quota_us", root, controller, path);
+	    k = read_numbers(file, &quota, &none) == 1;
+	    snprintf(file, sizeof file, "%s/%s%s/cpu.cfs_period_us", root, controller, path);
+	    k = k && read_numbers(file, &period, &none) == 1;
+	}
+	if (k && quota > 0 && period > 0 && quota / period < least) least = quota / period;
+	char *up = strrchr(path, '/');
+	if (!up) return least;
+	*up = 0;
+    }
+}
+#endif
+
+double xtx_cpu_quota(const char *groups, const char *root)
+{
+    double least = INFINITY;
+#ifdef __linux__
+    FILE *f = fopen(groups, "r");
+    if (!f) return least;
+    char line[GROUP_PATH + 128];
+    while (fgets(line, sizeof line, f)) {  /* number:controllers:path */
+	line[strcspn(line, "\n")] = 0;
+	char *names = strchr(line, ':'), *path = names ? strchr(names + 1, ':') : NULL;
+	if (!path) continue;
+	*names++ = 0;
+	*path++ = 0;
+	if (!strcmp(path, "/")) *path = 0;
+	double q = INFINITY;
+	if (!*names) q = group_quota(root, "", path, 1);
+	else {
+	    int cpu = 0;
+	    char list[128];
+	    snprintf(list, sizeof list, "%s", names);
+	    for (char *s = strtok(list, ","); s; s = strtok(NULL, ",")) cpu |= !strcmp(s, "cpu");
+	    if (cpu) q = group_quota(root, "cpu", path, 0);  /* (a link to cpu,cpuacct when they go together) */
+	}
+	if (q < least) least = q;
+    }
+    fclose(f);
+#else
+    (void) groups; (void) root;
+#endif
+    return least;
+}
+
+int xtx_threads(double n, int most)
+{
+    double m = most;
+    if (isnan(n)) {
+	static double quota = 0;  /* (read once, by the host's main thread) */
+	const char *set = getenv("OMP_NUM_THREADS");
+#ifdef _OPENMP
+	if (omp_get_max_threads() < m) m = omp_get_max_threads();
+#endif
+	m = ceil(m / 2);
+	if (m > 1 && !(set && *set)) {
+	    if (quota == 0) quota = xtx_cpu_quota("/proc/self/cgroup", "/sys/fs/cgroup");
+	    if (quota < m) m = floor(quota);
+	}
+    } else if (n >= 1) m = n < m ? n : m;
+    else if (n > 0) m = ceil(m * n);
+    return m > 1 ? (int) m : 1;
+}
 
 /* The host's hook covers a BLAS with threads of its own. A BLAS with OpenMP
    threads stays on one inside a parallel region, but not in a loop that
@@ -125,6 +246,60 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
     }
 }
 
+void xtx_sums_init(xtx_sums *S, xtx_len rows, double work, int count, double *const *part, const xtx_len *len)
+{
+    double cells = 0;
+    memset(S, 0, sizeof *S);
+    for (int a = 0; a < count; a++) cells += (double) len[a];
+    double every = ceil(fmax(1.0, 128.0 * cells / fmax(1.0, work) / BLOCK)) * BLOCK;
+    if (!(cells > 0) || !(every < (double) rows)) return;
+    S->every = (xtx_len) every;
+    S->count = count;
+    S->part = (double **) xtx_alloc((size_t) count, sizeof(double *));
+    S->total = (double **) xtx_alloc((size_t) count, sizeof(double *));
+    S->len = (xtx_len *) xtx_alloc((size_t) count, sizeof(xtx_len));
+    double *buf = (double *) xtx_alloc((size_t) cells, sizeof(double));
+    for (int a = 0; a < count; a++) {
+	S->part[a] = part[a];
+	S->total[a] = buf;
+	S->len[a] = len[a];
+	buf += len[a];
+    }
+}
+
+static void sums_flush(xtx_sums *S)
+{
+    for (int a = 0; a < S->count; a++) {
+	double *restrict total = S->total[a], *restrict part = S->part[a];
+	xtx_len len = S->len[a], j;
+	if (!S->started) for (j = 0; j < len; j++) total[j] = 0.0;
+	for (j = 0; j < len; j++) total[j] += part[j];
+	for (j = 0; j < len; j++) part[j] = 0.0;
+    }
+    S->started = 1;
+    S->rows = 0;
+}
+
+void xtx_sums_add(xtx_sums *S, xtx_len rows)
+{
+    if (S->every && (S->rows += rows) >= S->every) sums_flush(S);
+}
+
+void xtx_sums_end(xtx_sums *S)
+{
+    if (!S->started) return;
+    sums_flush(S);
+    for (int a = 0; a < S->count; a++) memcpy(S->part[a], S->total[a], sizeof(double) * (size_t) S->len[a]);
+}
+
+xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len)
+{
+    xtx_sums *S = (xtx_sums *) xtx_alloc((size_t) T, sizeof(xtx_sums));
+    for (int t = 0; t < T; t++)
+	xtx_sums_init(&S[t], xtx_chunk_start(rows, T, t + 1, 1) - xtx_chunk_start(rows, T, t, 1), work, 1, &acc[t], &len);
+    return S;
+}
+
 #define DENSE_BLOCK 64
 
 typedef struct {
@@ -153,8 +328,7 @@ struct xtx_rows {
     rterm *term;
 };
 
-/* The sparse rows of a contrast matrix (nrc x nc, column-major), built
-   when the host has none cached. */
+/* The sparse rows of a contrast matrix (nrc x nc, column-major). */
 static const xtx_crows *build_crows(const double *cm, int nrc, int nc)
 {
     xtx_len len = (xtx_len) nrc * nc, nnz = 0;
@@ -210,7 +384,7 @@ static const xtx_crows *build_crows_map(const int *map, int nrc)
     return cr;
 }
 
-xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg)
+xtx_rows *xtx_rows_new(const sctx *S, int order, double na)
 {
     xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
     K->design = *S;
@@ -241,8 +415,7 @@ xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup loo
 		C->cmap = T->cmap[j];
 		C->nrc = T->nrc[j];
 		C->nc = T->fnc[j];
-		C->cr = lookup ? lookup(arg, T->fvar[j], T->fsel[j]) : NULL;
-		if (!C->cr) C->cr = C->cm ? build_crows(C->cm, C->nrc, C->nc) : build_crows_map(C->cmap, C->nrc);
+		C->cr = C->cm ? build_crows(C->cm, C->nrc, C->nc) : build_crows_map(C->cmap, C->nrc);
 	    } else {
 		C->num = T->num[j];
 		C->nc = T->nnc[j];
@@ -391,14 +564,6 @@ static int entries_range(const xtx_rows *K, xtx_len i, int force, int t0, int t1
     return m;
 }
 
-/* The columns of row i that can be non-zero, with their values, in
-   increasing order of column; returns how many.  With `force`, every
-   column.  cols and vals hold p entries. */
-static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
-{
-    return entries_range(K, i, force, 0, K->nterm, cols, vals);
-}
-
 /* The entries of row i of a term of one factor and one-column numeric
    variables when its zero contrast entries can be skipped, as
    entries_range() lists them (the same checks, bound and products, in the
@@ -473,6 +638,16 @@ static inline int term_entries(const xtx_rows *K, int t, xtx_len i, int force, i
     cols[0] = T->off;
     vals[0] = val;
     return 1;
+}
+
+/* The columns of row i that can be non-zero, with their values, in
+   increasing order of column; returns how many.  With `force`, every
+   column.  cols and vals hold p entries. */
+static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+{
+    int m = 0;
+    for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, force, cols + m, vals + m);
+    return m;
 }
 
 /* ------------------------------------------------------------------------
@@ -650,15 +825,6 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     }
     for (int u = 0; u < out; u++) where[cols[u]] = -1;
     return out;
-}
-
-static inline int thread_id(void)
-{
-#ifdef _OPENMP
-    return omp_get_thread_num();
-#else
-    return 0;
-#endif
 }
 
 static inline xtx_len row_at(const int *rows, xtx_len r)
@@ -900,7 +1066,7 @@ static void cancel_terms(const xtx_jrows *J, const int *rows, xtx_len n, double 
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int k = thread_id();
+	int k = xtx_thread_id();
 	xtx_len r0 = b * SCAN_ROWS;
 	int m = n - r0 < SCAN_ROWS ? (int) (n - r0) : SCAN_ROWS;
 	scan_terms(&scan, r0, m, flags + (size_t) k * nterm, &bounds[k]);
@@ -992,7 +1158,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
 	for (i = 0; i < n; i++) {
-	    scratch *St = &S[thread_id()];
+	    scratch *St = &S[xtx_thread_id()];
 	    int m = jac_entries(J, row_at(rows, i), force, St);
 	    double s = 0.0;
 	    for (int u = 0; u < m; u++) s += St->vals[u] * b[St->cols[u]];
@@ -1015,7 +1181,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (blk = 0; blk < nblocks; blk++) {
-	int t = thread_id();
+	int t = xtx_thread_id();
 	scratch *St = &S[t];
 	double *A = buf + (size_t) t * DENSE_BLOCK * K;
 	xtx_len i0 = blk * DENSE_BLOCK;
@@ -1068,34 +1234,31 @@ typedef xtx_len (*jac_batch_fn)(const void *ctx, int t, xtx_len start, xtx_len e
 static void jac_reduce(xtx_len n, int T, xtx_len len, double *o, jac_batch_fn run, const void *ctx)
 {
     double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
-    if (T == 1) {
-        xtx_len i = 0;
-        while (i < n) {
-            i = run(ctx, 0, i, n, budget, o);
-            if (i < n) xtx_check_interrupt();
-        }
-        return;
-    }
     double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
     xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
     for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
     int first = 1;
     for (;;) {
         int t, more = 0;
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static) reduction(|:more)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
 #endif
         for (t = 0; t < T; t++) {
             xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
             if (first && t > 0) xtx_zero(acc[t], len);
-            if (next[t] < end)
-                next[t] = run(ctx, t, next[t], end, budget, acc[t]);
+            if (next[t] < end) {
+                xtx_len from = next[t];
+                next[t] = run(ctx, t, from, from + xtx_sums_room(&sums[t], end - from), budget, acc[t]);
+                xtx_sums_add(&sums[t], next[t] - from);
+            }
             more |= next[t] < end;
         }
         if (!more) break;
-        xtx_check_interrupt();
+        if (xtx_check_interrupt) xtx_check_interrupt();
         first = 0;
     }
+    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
     xtx_combine(acc, T, len);
 }
 
@@ -1220,12 +1383,6 @@ static double entries_predict(const int *cols, const double *vals, int n, const 
     return quad_row(cols,vals,n,V,p);
 }
 
-void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
-		   int nthreads_req, double *o)
-{
-    xtx_rows_predict(J,rows,n,v,nthreads_req,o,NULL,NULL);
-}
-
 void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
                       int nthreads_req, double *o, const double *b, double *xb)
 {
@@ -1241,7 +1398,7 @@ void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const doub
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (i = 0; i < n; i++) {
-	scratch *St = &S[thread_id()];
+	scratch *St = &S[xtx_thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
 	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
@@ -1263,23 +1420,6 @@ struct xtx_sparse {
     int T;
     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
 };
-
-/* jac_entries() for the sparse form: a single design term by term, with
-   the fast paths of term_entries() (the same entries, in the same order,
-   with the same arithmetic). */
-static int sparse_entries(const xtx_jrows *J, xtx_len i, scratch *S)
-{
-    if (J->nd != 1) return jac_entries(J, i, 0, S);
-    const xtx_rows *K = J->d[0];
-    const double *s0 = J->s[0];
-    double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
-    int f0 = !isfinite(scale0), m = 0;
-    for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, f0, S->cols + m, S->vals + m);
-    if (s0) {
-	for (int u = 0; u < m; u++) S->vals[u] = scale0 * S->vals[u];
-    }
-    return m;
-}
 
 xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t *cp)
 {
@@ -1305,7 +1445,7 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
 	for (int j = 0; j < p; j++) c[j] = 0;
 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
-	    int m = sparse_entries(J, i, St);
+	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++)
 		if (!(St->vals[u] == 0.0)) c[St->cols[u]]++;
 	}
@@ -1347,7 +1487,7 @@ void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, 
 	scratch *St = &S[t];
 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
-	    int m = sparse_entries(J, i, St);
+	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++) {
 		double v = St->vals[u];
 		if (v == 0.0) continue;
@@ -1377,7 +1517,7 @@ int xtx_rows_dense(const xtx_jrows *J, int nthreads_req, double *o)
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int t = thread_id();
+	int t = xtx_thread_id();
 	scratch *St = &S[t];
 	double *B = buf + (size_t) t * DENSE_BLOCK * p;
 	xtx_len i0 = b * DENSE_BLOCK;
@@ -1424,7 +1564,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (i = 0; i < n; i++) {
-	scratch *St = &S[thread_id()];
+	scratch *St = &S[xtx_thread_id()];
 	int m = jac_entries(J, i, 0, St);
 	o[i] = !any_nonfinite(St->vals, m);
     }
@@ -1453,7 +1593,7 @@ static double weighted_entry(double w, double x, double y)
 /* Diagonal or matrix-vector reduction of the weighted Gram. Only a
    non-finite weight meets the zero entries (0 * Inf); w x x is formed
    without intermediate overflow or underflow when its magnitudes are
-   exceptional, as in jac_gram_rows(). */
+   exceptional, as in selgram_rows(). */
 static void jac_gram_reduce_rows(const xtx_jrows *J, const int *rows, const double *w, const double *beta, int nrhs,
 			       xtx_len r0, xtx_len r1, scratch *S, double *o)
 {
@@ -1514,19 +1654,21 @@ static void gram_reduce(const xtx_jrows *J, const int *rows, xtx_len n, const do
 	T = xtx_reduce_threads(nthreads_req, n, work*nrhs, (double) len);
     }
     scratch *S = alloc_scratch(T, p, J->nd);
-    if (T == 1) {
-	jac_gram_reduce_rows(J, rows, w, beta, nrhs, 0, n, S, o);
-	return;
-    }
     double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
     int t;
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (t = 0; t < T; t++) {
 	if (t > 0) xtx_zero(acc[t], len);
-	jac_gram_reduce_rows(J, rows, w, beta, nrhs, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
-			   &S[t], acc[t]);
+	xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
+	for (xtx_len i = xtx_chunk_start(n, T, t, 1), m; i < end; i += m) {
+	    m = xtx_sums_room(&sums[t], end - i);
+	    jac_gram_reduce_rows(J, rows, w, beta, nrhs, i, i + m, &S[t], acc[t]);
+	    xtx_sums_add(&sums[t], m);
+	}
+	xtx_sums_end(&sums[t]);
     }
     xtx_combine(acc, T, len);
 }
@@ -1560,90 +1702,6 @@ static void mirror_gram(double *o, int p, int groups)
             }
         }
     }
-}
-
-/* Rows r0 .. r1 - 1 of t(A) %*% diag(w) %*% B, added to o (pa x pb; the
-   upper triangle only when B is missing, sym). */
-static xtx_len jac_gram_rows(const void *ctx, int worker, xtx_len r0, xtx_len r1,
-                             double budget, double *o)
-{
-    const jac_reduction *job = ctx;
-    const xtx_jrows *A = job->A, *B = job->B;
-    const int *rows = job->rows;
-    const double *w = job->w;
-    int sym = B == NULL, pa = A->p;
-    double scan = jac_scan_work(A) + (sym ? 0.0 : jac_scan_work(B));
-    scratch *SA = &job->SA[worker], *SB = sym ? NULL : &job->SB[worker];
-    xtx_len r;
-    for (r = r0; r < r1 && budget > 0; r++) {
-	xtx_len i = row_at(rows, r);
-	double wi = w ? w[r] : 1.0;
-	int badw = !isfinite(wi);
-	int ma = jac_entries(A, i, badw, SA);
-	if (sym) {
-	    if (!badw && any_nonfinite(SA->vals, ma))
-		ma = jac_entries(A, i, 1, SA);
-	    budget -= scan + ma * (ma + 1.0);
-	    const int *c = SA->cols;
-	    const double *v = SA->vals;
-	    int end = product_end(SA->resume, ma, ma);
-	    for (int u = SA->resume; u < end; u++) {
-		int exceptional = w && (exceptional_weight(wi)
-                    || exceptional_entry(v[u]));
-		double wu = w && !exceptional ? wi * v[u] : v[u];
-		for (int t = 0; t < ma; t++) {
-		    if (c[t] < c[u]) continue;
-		    o[c[u] + (xtx_len) c[t] * pa] += exceptional ? weighted_entry(wi, v[u], v[t]) : wu * v[t];
-		}
-	    }
-	    if (end < ma) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	} else {
-	    int mb = jac_entries(B, i, badw, SB);
-	    if (!badw) {
-		int bada = any_nonfinite(SA->vals, ma);
-		int badb = any_nonfinite(SB->vals, mb);
-		if (bada) mb = jac_entries(B, i, 1, SB);
-		if (badb) ma = jac_entries(A, i, 1, SA);
-	    }
-	    budget -= scan + ma + mb + (double) ma * mb;
-	    int end = product_end(SA->resume, ma, mb);
-	    for (int u = SA->resume; u < end; u++) {
-		double wu = w ? wi * SA->vals[u] : SA->vals[u];
-		int cu = SA->cols[u];
-		for (int t = 0; t < mb; t++)
-		    o[cu + (xtx_len) SB->cols[t] * pa] += wu * SB->vals[t];
-	    }
-	    if (end < ma) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	}
-    }
-    return r;
-}
-
-void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		   const double *w, int nthreads_req, double *o)
-{
-    int sym = B == NULL;
-    if (!sym && B->n != A->n) xtx_error("non-conformable arguments");
-    check_rows(rows, n, A->n);
-    int pa = A->p, pb = sym ? A->p : B->p;
-    if (sym && (!w || xtx_core_all_finite(w, n)))
-	A = needed_terms(A, rows, n, NULL, NULL, 1.0, nthreads_req);
-    xtx_len len = (xtx_len) pa * pb;
-    xtx_clear_output(o, len);
-    int T = 1;
-    if (xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS) > 1) {
-        double ma = jac_head_entries(A, rows, n);
-        double mb = sym ? ma : jac_head_entries(B, rows, n);
-        double work = (sym ? 1 : 2) * JAC_ROW_COST + (sym ? ma * (ma + 1) / 2 : ma * mb);
-        T = xtx_reduce_threads(nthreads_req, n, n * work, (double) len);
-    }
-    scratch *SA = alloc_scratch(T, pa, A->nd);
-    scratch *SB = sym ? NULL : alloc_scratch(T, pb, B->nd);
-    jac_reduction job = { A, B, rows, NULL, w, n, 0, SA, SB };
-    jac_reduce(n, T, len, o, jac_gram_rows, &job);
-    if (sym) mirror_gram(o, pa, 1);
 }
 
 /* ------------------------------------------------------------------------
@@ -1812,12 +1870,6 @@ static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k
     return m;
 }
 
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out)
-{
-    xtx_rows_predict_sel(J,cols,k,V,outer,nthreads,out,NULL,NULL);
-}
-
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out,
                           const double *b, double *xb)
@@ -1849,7 +1901,7 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (i = 0; i < J->n; i++) {
-        int t = thread_id();
+        int t = xtx_thread_id();
         scratch *s = S + t;
         int *c = pos + (xtx_len) t * k;
         double *x = val + (xtx_len) t * k;
@@ -1882,6 +1934,16 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
     }
 }
 
+/* The selected entries of the row in S, in pos and val; all of them, where
+   they are, when C is NULL. */
+static int row_selection(const colsel *C, const scratch *S, int m, int *pos, double *val,
+			 const int **p, const double **v)
+{
+    *p = C ? pos : S->cols;
+    *v = C ? val : S->vals;
+    return C ? select_entries(C, S->cols, S->vals, m, pos, val) : m;
+}
+
 typedef struct {
     const xtx_jrows *A, *B;
     const colsel *CA, *CB;
@@ -1903,8 +1965,7 @@ typedef struct {
 /* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
    upper triangle only when symmetric).  A row lists every column of a
    factor whose selected entries meet a non-finite selected entry of the
-   other factor or a non-finite weight, as xtx_rows_gram() does with all
-   the columns: the dense block's 0 * Inf. */
+   other factor or a non-finite weight: the dense block's 0 * Inf. */
 static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
                             double budget, double *o)
 {
@@ -1912,8 +1973,10 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
     const selgram *P = job->P;
     scratch *SA = &job->SA[t], *SB = job->SB ? &job->SB[t] : NULL;
     xtx_len b = 2 * job->kk * t;
-    int *pa = job->pos + b, *pb = pa + job->kk;
-    double *va = job->val + b, *vb = va + job->kk;
+    int *posa = job->pos + b, *posb = posa + job->kk;
+    double *vala = job->val + b, *valb = vala + job->kk;
+    const int *pa = posa, *pb;
+    const double *va = vala, *vb;
     int na = P->na, nb = P->nb;
     double scan = P->src ? JAC_ROW_COST : jac_scan_work(P->A);
     if (P->B) scan += jac_scan_work(P->B);
@@ -1933,17 +1996,17 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	int m = 0, ka = na;
 	if (P->src) {
 	    for (int j = 0; j < na; j++) {
-		pa[j] = j;
-		va[j] = P->src[j] ? P->src[j][i] : 1.;
+		posa[j] = j;
+		vala[j] = P->src[j] ? P->src[j][i] : 1.;
 	    }
 	} else {
 	    m = jac_entries(P->A, i, badw, SA);
-	    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	    ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 	}
 	if (P->sym) {
 	    if (!P->src && !badw && any_nonfinite(va, ka)) {
 		m = jac_entries(P->A, i, 1, SA);
-		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 	    }
 	    budget -= m + ka * (ka + 1.0);
 	    int end = product_end(SA->resume, ka, ka);
@@ -1963,24 +2026,24 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	}
 	int kb;
 	if (P->same) {
-	    kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+	    kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
 	    if (!badw && (any_nonfinite(va, ka) || any_nonfinite(vb, kb))) {
 		m = jac_entries(P->A, i, 1, SA);
-		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
-		kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
+		kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
 	    }
 	} else {
 	    int mb = jac_entries(P->B, i, badw, SB);
-	    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+	    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
 	    if (!badw) {
 		int bada = any_nonfinite(va, ka), badb = any_nonfinite(vb, kb);
 		if (bada) {
 		    mb = jac_entries(P->B, i, 1, SB);
-		    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+		    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
 		}
 		if (badb) {
 		    m = jac_entries(P->A, i, 1, SA);
-		    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		    ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 		}
 	    }
 	    budget -= mb;
@@ -2052,29 +2115,64 @@ void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int b
     }
 }
 
+/* Are the rows of two designs without scales the same? */
+static int same_rows_of(const xtx_jrows *A, const xtx_jrows *B)
+{
+    const xtx_rows *a = A->d[0], *b = B->d[0];
+    if (A->nd != 1 || A->s[0] || A->n != B->n || A->p != B->p || a->nterm != b->nterm) return 0;
+    for (int t = 0; t < a->nterm; t++) {
+	const rterm *u = &a->term[t], *v = &b->term[t];
+	if (u->off != v->off || u->count != v->count || !same_layout(u, v)) return 0;
+	for (xtx_len r0 = 0; r0 < A->n; r0 += SCAN_ROWS)
+	    if (!same_values(u, v, A->n, NULL, r0, A->n - r0 < SCAN_ROWS ? (int) (A->n - r0) : SCAN_ROWS)) return 0;
+    }
+    return 1;
+}
+
+/* The scale of B as weights: multiplied into the rows of B, an extreme one
+   takes them out of range where w x y is not. NULL when B has no such scale. */
+static const double *extreme_scale(const xtx_jrows *B)
+{
+    const double *s = B->s[0];
+    if (B->nd != 1 || !s || !B->n || xtx_core_safe_scale(s, B->scalar[0] ? 1 : B->n)) return NULL;
+    if (!B->scalar[0]) return s;
+    double *w = (double *) xtx_alloc((size_t) B->n, sizeof(double));
+    for (xtx_len i = 0; i < B->n; i++) w[i] = s[0];
+    return w;
+}
+
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads_req, double *o)
 {
+    xtx_jrows plain;
+    const double *scale = B && !w && !rows ? extreme_scale(B) : NULL;
+    if (scale) {
+	w = scale;
+	plain = *B;
+	plain.s[0] = NULL;
+	plain.scalar[0] = 0;
+	B = !ca && !cb && same_rows_of(A, &plain) ? NULL : &plain;
+    }
     int same = B == NULL;
     int sym = same && cb == NULL;
     if (same) B = A;
-    if (sym) nb = na;
     if (B->n != A->n) xtx_error("non-conformable arguments");
     check_rows(rows, n, A->n);
     if (!grp) G = 1;
     if (!ca) na = A->p;
-    if (!cb && !sym) nb = B->p;
-    colsel CA = make_colsel(A->p, ca, na);
-    colsel CB = sym ? CA : make_colsel(B->p, cb, nb);
+    if (!cb) nb = sym ? na : B->p;
+    colsel CA, CB;   /* unset when every column is taken */
+    if (ca) CA = make_colsel(A->p, ca, na);
+    if (cb) CB = make_colsel(B->p, cb, nb);
     /* The zeros of one design would meet the entries of another. */
     double times = same && (!w || xtx_core_all_finite(w, n)) ? 1.0 : INFINITY;
-    A = needed_terms(A, rows, n, &CA, same ? &CB : NULL, times, nthreads_req);
-    B = same ? A : needed_terms(B, rows, n, &CB, NULL, INFINITY, nthreads_req);
+    A = needed_terms(A, rows, n, ca ? &CA : NULL, same && cb ? &CB : NULL, times, nthreads_req);
+    B = same ? A : needed_terms(B, rows, n, cb ? &CB : NULL, NULL, INFINITY, nthreads_req);
     xtx_len len = (xtx_len) na * nb * G;
     xtx_clear_output(o, len);
-    selgram P = {A, same ? NULL : B, &CA, &CB, na, nb, sym, same && !sym, rows, grp, w, G,
+    selgram P = {A, same ? NULL : B, ca ? &CA : NULL, cb ? &CB : NULL, na, nb, sym, same && !sym, rows, grp, w, G,
                  sym && ca ? numeric_sources(A, &CA, na) : NULL};
     int T = 1;
     if (xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS) > 1) {

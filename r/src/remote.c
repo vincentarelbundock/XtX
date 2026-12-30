@@ -44,6 +44,7 @@ static void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
 	    *size = INTEGER(VECTOR_ELT(el, 4)), *fnc = INTEGER(VECTOR_ELT(el, 5));
 	SEXP cm = VECTOR_ELT(el, 6), Cm = VECTOR_ELT(el, 7);
 	int nc = LENGTH(VECTOR_ELT(el, 2));
+	if (nc >= SMAXC) error("internal error: term with too many variables");
 	sterm *T = &D->t[t];
 	if (nc == 0) {
 	    xtx_core_term_intercept(T, off);
@@ -292,13 +293,56 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
     return out;
 }
 
-SEXP xtx_graph_stages(SEXP size, SEXP graph)
+static void read_values(SEXP x, int k, xtx_value *v)
 {
-    int n = asInteger(size);
-    SEXP out;
-    if (TYPEOF(graph) != INTSXP || n < 0 || n > LENGTH(graph) / 2) error("Invalid graph");
-    out = PROTECT(allocVector(INTSXP, n));
-    if (!xtx_graph_schedule(n, LENGTH(graph), INTEGER(graph), INTEGER(out))) error("Invalid graph");
+    const double *d = REAL_RO(x);
+    for (int i = 0; i < k; i++, d += 6)
+	v[i] = (xtx_value) {(int) d[0], (int) d[1], (xtx_len) d[2], (xtx_len) d[3], (int) d[4], (int) d[5]};
+}
+
+/* The numbers of the kinds of operations, of the types of values and of the steps, by name. */
+SEXP xtx_graph_names(void)
+{
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    for (int t = 0; t < 3; t++) {
+	int k, n = 0;
+	for (k = 0; k < 256; k++) n += xtx_plan_name(t, k) != NULL;
+	SEXP x = allocVector(INTSXP, n), nm;
+	SET_VECTOR_ELT(out, t, x);
+	setAttrib(x, R_NamesSymbol, nm = allocVector(STRSXP, n));
+	for (k = n = 0; k < 256; k++) if (xtx_plan_name(t, k)) {
+	    INTEGER(x)[n] = k;
+	    SET_STRING_ELT(nm, n++, mkChar(xtx_plan_name(t, k)));
+	}
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+/* The plan of a block (xtx_plan()): list(stages, steps). `outside` and `value` have one column for each value: type,
+   number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled design. */
+SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
+{
+    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || !isReal(value) || LENGTH(outside) % 6 ||
+	XLENGTH(value) != 6 * XLENGTH(state)) error("Invalid graph");
+    int n = LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
+    xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
+    read_values(outside, k, v);
+    read_values(value, n, v + k);
+    SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
+    SET_VECTOR_ELT(out, 0, stage);
+    int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
+    if (!plan) error("Invalid graph");
+    int *copy = (int *) R_alloc(size, sizeof(int)); /* (an error in allocVector() frees nothing) */
+    memcpy(copy, plan, (size_t) size * sizeof(int));
+    free(plan);
+    for (int i = 1; i < size; i += copy[i] + 1) count++;
+    SET_VECTOR_ELT(out, 1, steps = allocVector(VECSXP, count));
+    for (int i = 1, j = 0; i < size; i += copy[i] + 1, j++) {
+	SEXP one = allocVector(INTSXP, copy[i]);
+	SET_VECTOR_ELT(steps, j, one);
+	memcpy(INTEGER(one), copy + i + 1, (size_t) copy[i] * sizeof(int));
+    }
     UNPROTECT(1);
     return out;
 }

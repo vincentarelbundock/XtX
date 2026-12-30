@@ -8,11 +8,7 @@ library(XtX)
 # dense matrix, up to rounding: same rank and pivot, coefficients (NA for
 # aliased columns), fitted values, residuals, and R, Q and t(Q) y up to sign.
 close_to <- function(a, b, tol = 1e-8) {
-    a <- unname(as.matrix(a))
-    b <- unname(as.matrix(b))
-    identical(dim(a), dim(b)) &&
-        identical(is.na(a), is.na(b)) &&
-        isTRUE(all(abs(a[!is.na(a)] - b[!is.na(b)]) <= tol * pmax(1, abs(b[!is.na(b)]))))
+    identical(dim(as.matrix(a)), dim(as.matrix(b))) && all(near_each(a, b, tol, least = 1))
 }
 
 check_qr <- function(D, y, info) {

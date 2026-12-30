@@ -2,9 +2,22 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 from formulaic import Formula, ModelSpec
 
 import XtX
+
+
+class _DuckDB:
+    """The module duckdb. Without it, a test that uses it is skipped, and the others of its file run."""
+
+    def __getattr__(self, name):
+        if name.startswith("_"):  # (pytest looks for its marks on every name of a module)
+            raise AttributeError(name)
+        return getattr(pytest.importorskip("duckdb"), name)
+
+
+duckdb = _DuckDB()
 
 
 def to_polars(df: pd.DataFrame):

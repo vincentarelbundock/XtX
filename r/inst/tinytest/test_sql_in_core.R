@@ -1,8 +1,7 @@
 ## SQL text belongs in the C core, once for R and Python: a new text is a line
 ## of the tables in c/src/sqltext.c. This counts the strings that look like
 ## SQL in the R code, except those of messages; test_sql_in_core.py counts
-## those of Python. Some are regular expressions, or the macros of functions
-## that only R has.
+## those of Python. Some are regular expressions.
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
@@ -15,6 +14,6 @@ keywords <- "\\b(SELECT|FROM|WHERE|BY|CASE|WHEN|CAST|SUM|COUNT|MIN|MAX|COALESCE|
 calls <- "\\b(isnan|isinf|isfinite|abs|exp|ln|sqrt|floor|pow|greatest|least|lambda)\\b *\\(|[sl]\\.%s"
 found <- strings(as.list(asNamespace("XtX"), all.names = TRUE))
 found <- found[grepl(keywords, found) | grepl(calls, found)]
-expect_identical(length(found), 96L, info = paste(c(
+expect_identical(length(found), 13L, info = paste(c(
     "More SQL in R: write it in c/src/sqltext.c. Less: lower the number in this test.", found
 ), collapse = "\n"))

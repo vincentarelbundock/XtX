@@ -315,6 +315,30 @@ def test_text_types_with_a_comparison_of_their_own(con, database, kind, keys):
         np.testing.assert_allclose((z**2).sum(), ((y - np.asarray(D) @ ((D.T @ y) / np.diag(D.crossprod())))**2).sum())
 
 
+@pytest.mark.parametrize("zone", [False, True])
+def test_groups_by_a_time(con, zone):
+    """Times to the microsecond, dates and times of day, whose values go back to the database."""
+    name = _name(con)
+    if name not in ("postgres", "mysql", "mariadb") or (zone and name != "postgres"):
+        pytest.skip("another database")
+    i = np.arange(300)
+    kind = "TIMESTAMP WITH TIME ZONE" if zone else "TIMESTAMP" if name == "postgres" else "DATETIME(6)"
+    _table(con, f"x INTEGER, s {kind}, d DATE, h TIME(6)" + " WITH TIME ZONE" * zone, [
+        f"({k % 7}, '2024-03-01 10:00:00.{k % 150:06d}', '2024-03-0{k % 5 + 1}', '10:00:00.{k % 3:06d}{'+05:30' * zone}')"
+        for k in i])
+    if zone:
+        con.execute("SET TIME ZONE 'America/New_York'")
+    try:
+        R = _design(con, "~ x")
+        for key, G in (("s", 150), ("d", 5), ("h", 3)):
+            g = XtX.design_groups(R, key)
+            assert g.G == G
+            np.testing.assert_allclose(R.T @ (g @ np.arange(1.0, G + 1)), np.column_stack([i**0, i % 7]).T @ (i % G + 1))
+    finally:
+        if zone:
+            con.execute("RESET TIME ZONE")
+
+
 @pytest.mark.parametrize("sql, value", [
     ("i / 2", lambda d: d["i"] / 2), ("2 * i / 3", lambda d: 2 * d["i"] / 3), ("i/(1 + i)/2", lambda d: d["i"] / (1 + d["i"]) / 2),
     ("w / -w", lambda d: -np.ones(len(d))), ("i /* a / b */ / 4", lambda d: d["i"] / 4), ("log(w)", lambda d: np.log10(d["w"])),
@@ -711,6 +735,19 @@ def test_grouping_sets_without_sets(dialect, end):
     assert _core.sql_translate(dialect, sql, [], "").startswith("SELECT f FROM t")
 
 
+# A UNION of one SELECT per set, but one SELECT where the statement names a temporary table of the R package: MySQL
+# refuses to read one twice.
+def test_grouping_sets_of_mysql_on_a_temporary_table():
+    sql = ('SELECT f, g, CAST(GROUPING(f, g) AS INTEGER) AS gid, SUM(w) AS s FROM (SELECT * FROM "%s") AS b WHERE w > 0 '
+           "GROUP BY GROUPING SETS ((f), (f, g)) ORDER BY gid")
+    assert _core.sql_translate("mysql", sql % "xtx_table", [], "").count("xtx_table") == 2
+    out = _core.sql_translate("mysql", sql % "xtx_mat_0000000a1b", [], "")
+    assert out.count("xtx_mat_") == 1
+    assert "WHEN 0 THEN 1 WHEN 1 THEN 0 END AS gid" in out
+    assert out.endswith("WHERE w > 0 GROUP BY xtx_set.i, CASE WHEN xtx_set.i IN (0, 1) THEN f END, "
+                        "CASE WHEN xtx_set.i IN (1) THEN g END ORDER BY gid")
+
+
 @pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "spark", "trino", "bigquery"])
 def test_strings_and_names_are_quoted(dialect):
     sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch"."Tab" AS s WHERE s.f = 'it''s \\'""", [], "")
@@ -884,6 +921,33 @@ def test_text_in_a_row_that_a_design_of_sqlite_does_not_use():
     assert D.filter(D.column("w") == 2).crossprod()[0, 0] == 5  # (rows 2, 4, ..., 12, but for the NULL of row 2)
     with pytest.raises(ValueError, match="Column `x` has the text"):
         D.filter(D.column("w") == 1).crossprod()
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+def test_brackets_do_not_nest_with_the_number_of_columns(dialect):
+    """The parser of SQLite has a stack of 100 before 3.46."""
+    def depth(p):
+        x = [f'CAST(s."x{i}" AS DOUBLE)' for i in range(p)]
+        sql = "SELECT %s FROM (SELECT * FROM t) AS s WHERE %s" % (", ".join(f"SUM({v})" for v in x), " AND ".join(f"{v} > 0" for v in x))
+        out = _core.sql_translate(dialect, sql, [f"x{i}" for i in range(p)], "n" * p)
+        return max(np.cumsum([(c == "(") - (c == ")") for c in out]))
+
+    assert depth(300) == depth(3)
+
+
+def test_text_inside_an_expression_of_sqlite():
+    """The check is at the operands: a value that the user compares with a text first is a number again."""
+    D = model_matrix("~ w", _with_text("y", "NA"), materializer=M, materializer_params={"table": "t"})
+    for sql in ("y * 2", "w - Y", "-y", "(y) / 2", 'exp("y")', "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
+                "CAST(y AS REAL)", 's."y" * 2', '"s"."Y" + w', 'abs(s."y")', 's."y" > 2',
+                'CASE WHEN s."w" > 0 THEN s."y" ELSE 0 END * 2', "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2"):
+        for f in (lambda: D.T @ sql, lambda: D.crossprod(weights=sql)):
+            with pytest.raises(ValueError, match='(?i)Column `y` has the text "NA"'):
+                f()
+    clean = model_matrix("~ w", _with_text("y", 0), materializer=M, materializer_params={"table": "t"})
+    for sql, same in (("coalesce(NULLIF(y, 'NA'), 0) * 2", "y * 2"), ("CASE WHEN y <> 'NA' THEN y * 2 ELSE 0 END", "y * 2"),
+                      ("length(f || y) * 0 + w", "w")):
+        np.testing.assert_allclose(D.T @ sql, clean.T @ same, rtol=1e-14)
 
 
 @pytest.mark.parametrize("column", ["f", "d"])

@@ -3,7 +3,7 @@
 #' Pass a block in braces or name the operations individually. A block
 #' returns its last expression, often a list. While the block runs, XtX
 #' records operations on designs, groupings, remote columns and their
-#' results, including calls inside ordinary helper functions. Only the
+#' results, including calls inside your helper functions. Only the
 #' operations required for the returned values run. Assignments are local
 #' to the block. Operations on plain R values run as usual.
 #'
@@ -30,18 +30,27 @@
 #'   grouping and the same factors. The others are separate queries.
 #'
 #' @section Blocks:
-#' In a block, products, grouped means and sums, arithmetic, solves,
-#' transposes, common reductions and indexing can all be deferred.
-#' Use `design_compute(x)` to evaluate and cache a result before using it
-#' in control flow or a function that needs ordinary values. Printing,
-#' coercion and requests for unknown dimensions can also force evaluation.
+#' An expression has the same value in a block as outside of it. Products,
+#' grouped means and sums, arithmetic, mathematical functions, reductions
+#' such as `sum()`, `colSums()` and `mean()`, `solve()`, `chol()`, `t()`,
+#' `diag()`, `drop()`, `c()`, `cbind()` and indexing are deferred, also in
+#' lists, in `lapply()` and inside helper functions: those that you define,
+#' or those of the package that wrote the block.
+#'
+#' Any other function gets ordinary values. The results that a call names
+#' are computed when it runs, and the operations written in the call do not
+#' share their work with the rest of the block. So do `if`, `while`, an
+#' assignment to a part of a result (`A[1, 1] <- 0`), the functions of other
+#' packages, and functions that read the code of their call, with
+#' `substitute()` for example. `design_compute(x)` computes and keeps a
+#' result explicitly.
 #' `design_explain(x)` reports the operations needed for `x` without running
 #' them. A negative stage is unused, an odd stage contains reductions
 #' that can share work, and an even stage contains the intervening algebra.
 #'
 #' Keep inputs and database tables unchanged until the block finishes.
 #' Use one block per iteration when later iterations depend on the values
-#' of earlier ones. Blocks cannot be nested. In memory a block can share
+#' of earlier ones. A block inside of another one runs on its own. In memory a block can share
 #' a Gram and a response product and form the cross-product of demeaned
 #' rows in bounded blocks. On remote designs, grouped statistics can
 #' remain in SQL even when the grouping was made before the block.
@@ -77,13 +86,9 @@
 #' the block to check for `tiled row expressions`.
 #'
 #' Supported expressions include arithmetic, `exp()`, `log()`, `expm1()`,
-#' `log1p()`, `sqrt()`, `abs()`, `sign()`, `<` and the default inverse logit.
-#' Since
-#' `stats::plogis()` does not dispatch on its input, use `plogis(eta)`
-#' directly in the block. For a helper defined outside the block, pass
-#' `plogis` as a function argument or use `stats::plogis(design_compute(eta))`
-#' to evaluate the prediction first. With remote data, the database computes
-#' `plogis(eta)`; outside a block, write `with(D, plogis(eta))`.
+#' `log1p()`, `sqrt()`, `abs()`, `sign()`, `<` and `plogis()`, the inverse
+#' logit. With remote data, the database computes `plogis(eta)`; outside a
+#' block, write `with(D, plogis(eta))`.
 #'
 #' @param compress Use one grouped scan for polynomial reductions over a
 #'   single DuckDB design in a braced block. Defaults to `FALSE`.
@@ -260,6 +265,7 @@ xtx_fusing <- new.env(parent = emptyenv())
 xtx_fusing$todo <- NULL # functions not started; NULL: nothing is being fused
 xtx_fusing$waiting <- list() # functions that need a value that is not there
 xtx_fusing$pending <- list() # queries (environments) without a result
+xtx_fusing$running <- FALSE # is a function being evaluated?
 XTX_FUSE_DEPTH <- 50L # the most functions evaluated inside of each other
 
 ## The values of functions, their queries fused. The arguments of function i are
@@ -278,7 +284,8 @@ xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
         })
     }
     ## (an error passes only through the calls of its own function)
-    cells <- lapply(funs, function(f) xtx_fuse_cell(f = f))
+    context <- xtx_fuse_context()
+    cells <- lapply(funs, function(f) xtx_fuse_cell(f = f, context = context))
     for (i in seq_len(n)) {
         cells[[i]]$needs <- cells[needs[[i]]]
     }
@@ -293,31 +300,90 @@ xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
 
 ## A function to evaluate or a query to send, then its value or its error.
 xtx_fuse_cell <- function(...) {
-    list2env(list(..., done = FALSE, error = NULL, value = NULL), parent = emptyenv())
+    list2env(list(..., done = FALSE, error = NULL, value = NULL, signals = list()), parent = emptyenv())
 }
 
-## Their values, or the first error.
+## What surrounds the code that runs: the block that records it, the counts it
+## is asked for, its trace, and the contrasts. A function is evaluated inside
+## of the call of another one, but in the context where it was written.
+xtx_fuse_context <- function(set = NULL) {
+    G <- xtx_graph_context
+    old <- list(G$current, G$paused, G$counts, G$inspect, getOption("contrasts"))
+    if (!is.null(set)) {
+        G$current <- set[[1L]]
+        G$paused <- set[[2L]]
+        G$counts <- set[[3L]]
+        G$inspect <- set[[4L]]
+        if (!identical(old[[5L]], set[[5L]])) options(contrasts = set[[5L]])
+    }
+    old
+}
+
+## Their values, or the first error, after the warnings and messages of each.
 xtx_fuse_values <- function(cells) {
-    lapply(cells, function(cell) if (is.null(cell$error)) cell$value else stop(cell$error))
+    lapply(cells, function(cell) {
+        for (s in cell$signals) if (inherits(s, "warning")) warning(s) else message(s)
+        if (is.null(cell$error)) cell$value else stop(cell$error)
+    })
 }
 
 xtx_fuse_next <- function() {
     F <- xtx_fusing
     cell <- F$todo[[1L]]
     F$todo <- F$todo[-1L]
+    ## Does this one run inside of the call of another?
+    inside <- F$running
+    F$running <- TRUE
+    here <- if (inside) xtx_fuse_context(cell$context)
+    cell$error <- simpleError("An expression of design_fuse() was left before its end.")
+    ## (also when a handler of a function that waits takes control)
+    on.exit({
+        F$running <- inside
+        if (inside) xtx_fuse_context(here)
+        cell$done <- TRUE
+        ## the functions that this makes ready
+        ready <- vapply(F$waiting, function(w) all(vapply(w$needs, function(need) need$done, NA)), NA)
+        now <- F$waiting[ready]
+        F$waiting <- F$waiting[!ready]
+        F$todo <- c(now, F$todo)
+    })
     failed <- Filter(function(need) !is.null(need$error), cell$needs)
     if (length(failed)) { # (its error, once)
         cell$error <- failed[[1L]]$error
-    } else {
-        args <- lapply(cell$needs, function(need) need$value)
-        tryCatch(cell$value <- do.call(cell$f, args, quote = TRUE), error = function(e) cell$error <- e)
+        return()
     }
-    cell$done <- TRUE
-    ## the functions that this makes ready
-    ready <- vapply(F$waiting, function(w) all(vapply(w$needs, function(need) need$done, NA)), NA)
-    now <- F$waiting[ready]
-    F$waiting <- F$waiting[!ready]
-    F$todo <- c(now, F$todo)
+    args <- lapply(cell$needs, function(need) need$value)
+    run <- function() do.call(cell$f, args, quote = TRUE)
+    ## (kept for xtx_fuse_values(): the handlers of the other function are not
+    ## for them)
+    keep <- function(restart) function(s) {
+        cell$signals <- c(cell$signals, list(s))
+        invokeRestart(restart)
+    }
+    tryCatch(
+        {
+            cell$value <- if (inside) {
+                withCallingHandlers(run(), warning = keep("muffleWarning"), message = keep("muffleMessage"))
+            } else {
+                run()
+            }
+            cell$error <- NULL
+        },
+        error = function(e) cell$error <- e
+    )
+}
+
+## `expr` with no function waiting: its queries run at once. For what several
+## functions need and one computes for all (a promise), which would otherwise
+## be asked for again while its own queries wait.
+xtx_fuse_apart <- function(expr) {
+    F <- xtx_fusing
+    old <- mget(c("todo", "waiting", "pending", "running"), envir = F)
+    on.exit(list2env(old, envir = F))
+    F$running <- FALSE
+    F$todo <- NULL
+    F$waiting <- F$pending <- list()
+    expr
 }
 
 ## The results of queries of a design that do not depend on each other.
@@ -372,6 +438,19 @@ xtx_fuse_levels <- function(cell) {
     vapply(cell$D$vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE)
 }
 
+## Was a query stopped (an interrupt, a timeout), or its connection lost? It
+## must not be sent again. Names and values of the data in a message are not
+## read.
+xtx_fuse_stopped <- function(e) {
+    type <- if (inherits(e, "duckdb_error")) e$error_type
+    text <- if (is.null(type)) {
+        gsub("\"[^\"]*\"|'[^']*'|`[^`]*`|(LINE [0-9]+|no such [a-z]+): [^\n]*", "", conditionMessage(e))
+    } else {
+        type
+    }
+    grepl("interrupt|cancel|timeout|timed out|time limit|connection|shutdown", text, ignore.case = TRUE)
+}
+
 xtx_fuse_send <- function(cells) {
     first <- NULL # the error of the first shared statement that fails
     alone <- function(cell) {
@@ -389,9 +468,15 @@ xtx_fuse_send <- function(cells) {
         plan <- .Call(C_xtx_c_sql_fuse, sql, levels, if (xtx_is_db(con)) con$dialect)
         for (k in which(!is.na(plan[[1L]]))) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
-            ## (if the shared statement fails, each runs alone and reports its own error)
+            ## (if the shared statement fails, each runs alone and reports its own error, unless the query was stopped)
             res <- tryCatch(xtx_query_now(cells[[own[1L]]]$D, plan[[1L]][k]), error = function(e) {
                 if (is.null(first)) first <<- e
+                if (xtx_fuse_stopped(e)) {
+                    for (cell in cells[own]) {
+                        cell$error <- e
+                        cell$done <- TRUE
+                    }
+                }
                 NULL
             })
             trace <- xtx_graph_context$inspect

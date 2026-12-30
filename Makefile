@@ -1,12 +1,15 @@
-.PHONY: sync sync-check hooks install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check fuzz-plan hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
-CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c
+CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/keys.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c c/src/plan.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
-sync: ## Copy the C core (c/) into the R and Python packages
-	@for d in $(CORE_COPIES); do mkdir -p $$d && cp $(CORE_FILES) $$d/; done
+sync: ## Copy the files of the C core (c/) that changed into the R and Python packages
+	@# (an equal copy keeps its date: make and ninja compile again only what a change touches)
+	@set -e; for d in $(CORE_COPIES); do mkdir -p $$d; for f in $(CORE_FILES); do \
+	  to=$$d/$$(basename $$f); cmp -s $$f $$to || { cp $$f $$to; echo "$$f -> $$d"; }; \
+	done; done
 
 sync-check: ## Fail if a copy of the C core differs from c/
 	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \
@@ -15,6 +18,14 @@ sync-check: ## Fail if a copy of the C core differs from c/
 	@# MSVC's OpenMP 2.0 (the Windows wheel) rejects a declaration in an omp for's init (C3015)
 	@! grep -n -A3 'pragma omp .*for' $(CORE_FILES) | grep -E '^[^ ]+-[0-9]+-[[:space:]]*for \([A-Za-z_]+ [A-Za-z_]+ =' \
 	  || { echo "declare the loop variable of each omp for before the loop (MSVC OpenMP 2.0)"; exit 1; }
+
+# About a minute; FUZZ_GRAPHS=100000 for less.
+FUZZ_GRAPHS ?= 5000000
+FUZZ_PLAN = $(or $(TMPDIR),/tmp)/xtx-fuzz-plan
+
+fuzz-plan: ## Random graphs for the planner of design_fuse(), with ASan and UBSan
+	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c -o $(FUZZ_PLAN)
+	ASAN_OPTIONS=detect_leaks=0 $(FUZZ_PLAN) $(FUZZ_GRAPHS)
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)
 	git config core.hooksPath tools/hooks
@@ -32,11 +43,39 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "dask[dataframe]" sqlframe "duckdb>=2" "pyfixest>=0.70"
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "dask[dataframe]" sqlframe "duckdb>=2" sqlalchemy "psycopg[binary]" pymysql cryptography "pyfixest>=0.70"
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
 py-test: sync-check ## Run the Python tests in parallel workers (after checking the copies of the C core)
 	$(PYTHON) -m pytest -n auto python/tests
+
+# The tests of remote designs on PostgreSQL, MySQL and MariaDB, in containers
+# (docker compose) whose images are those of CI, which uses the same targets.
+# R needs RPostgres, RMariaDB and RSQLite. A driver or a server that is
+# missing is an error. databases-up keeps the servers, to run the tests often.
+SERVERS = docker compose -f tools/databases.yml
+
+databases: install ## Start the database servers, run the tests of both packages on them, and remove them
+	@# (one language after the other, also with make -j: the tests of both use tables of the same names)
+	$(MAKE) databases-up; status=$$?; \
+	if [ $$status -eq 0 ]; then for t in test-databases py-test-databases; do $(MAKE) $$t || status=1; done; fi; \
+	$(MAKE) databases-down; exit $$status
+
+databases-up: ## Start PostgreSQL, MySQL and MariaDB, and wait until they answer
+	$(SERVERS) up --detach --wait
+
+databases-down: ## Remove the database servers and their data
+	$(SERVERS) down --volumes
+
+test-databases: ## Run the R tests of the databases (after databases-up)
+	Rscript tools/test-databases.R
+
+py-test-databases: ## Run the Python tests of the databases (after databases-up)
+	$(PYTHON) -c "import duckdb, psycopg, pymysql, sqlalchemy"  # (else some tests would be skipped)
+	XTX_TEST_POSTGRES="host=127.0.0.1 port=55432 user=postgres" \
+	XTX_TEST_MYSQL=mysql+pymysql://root@127.0.0.1:53306/test \
+	XTX_TEST_MARIADB=mysql+pymysql://root@127.0.0.1:53307/test \
+	$(PYTHON) -m pytest -ra $(addprefix python/tests/test_,golden_presence.py dialects.py sql_corpus.py sql_semantics.py source_identity.py)
 
 # The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
@@ -81,6 +120,7 @@ bench-py-quick: py-install ## Quick check of the Python benchmarks; results outs
 website: install py-install reference ## Build the site into docs/ (GitHub Pages)
 	CALEPIN_PYTHON=$(abspath $(PYTHON)) DUCKDB_R_HOME=$$HOME/.duckdb calepin compile website docs
 	touch docs/.nojekyll
+	mkdir -p docs/python && cp website/redirects/formulaic.html docs/python/ # (an address that is in public posts)
 
 serve: ## Serve the built site
 	calepin serve docs --open

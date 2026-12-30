@@ -99,6 +99,9 @@ xtx_row_vector <- function(w, n) {
 
 xtx_scale <- function(x, s) {
     n <- nrow(x)
+    s <- xtx_as_number(s)
+    ## (one column, as D %*% b, has one value per row: no other meaning is possible)
+    if (is.matrix(s) && identical(dim(s), c(n, 1L))) dim(s) <- NULL
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }
@@ -139,7 +142,7 @@ xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
 ## the dense matrix of a combination
 xtx_comb_dense <- function(x) {
     if (jac_kernel_ok(x)) {
-        J <- do.call(.Call, c(list(C_xtx_jac_dense), jac_args(x), list(design_threads())))
+        J <- .Call(C_xtx_jac_dense, x, design_threads())
         ## with a NaN anywhere, use R's arithmetic, whose NaN payloads
         ## (NA or NaN) the kernel cannot guarantee to reproduce
         if (is.null(attr(J, "xtx_nan"))) {
@@ -183,19 +186,21 @@ as_jac <- function(x) {
     J
 }
 
-## The arguments of the row kernels for J (NULL for no design)
-jac_args <- function(J) {
-    list(J$design$setup, J$design$vars, J$scale, J$design2$setup, J$design2$vars, J$scale2)
-}
-
 jac_kernel_ok <- function(J) {
     kernel_ok(J$design) && (is.null(J$design2) || kernel_ok(J$design2))
 }
 
 
+## The matrix of J, not a copy of it when J is a dense design.
+xtx_jac_matrix <- function(J) {
+    d <- J$design
+    if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
+}
+
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
+    beta <- xtx_as_number(beta)
     if (is.matrix(beta)) {
         checkmate::assert_matrix(beta, mode = "numeric", nrows = p, any.missing = FALSE)
     } else {
@@ -220,7 +225,10 @@ xtx_mult <- function(x, beta) {
             identical(getOption("matprod"), "default")
     ) {
         out <- .Call(C_xtx_scaled_dense_mult, J$design$dense, J$scale, B)
-        if (!is.null(out)) return(out)
+        if (!is.null(out)) {
+            if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+            return(out)
+        }
     }
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J, B))) {
@@ -232,25 +240,31 @@ xtx_mult <- function(x, beta) {
     if (!is.null(out)) {
         ## done
     } else if (!jac_kernel_ok(J)) {
-        out <- as.matrix(J) %*% B
+        out <- xtx_jac_matrix(J) %*% B
     } else {
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
-        out <- do.call(
-            .Call,
-            c(list(C_xtx_jac_mult), jac_args(J), list(B, if (is.null(g)) NULL else g$first, design_threads()))
-        )
+        out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
     }
-    unname(out)
+    out <- unname(out)
+    if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+    out
+}
+
+## Logical values as 0 and 1, as base R takes them in a product.
+xtx_as_number <- function(x) {
+    if (is.logical(x)) storage.mode(x) <- "double"
+    x
 }
 
 ## t(X) %*% W: a p x K matrix.
 xtx_crossprod <- function(x, w) {
     n <- nrow(x)
+    w <- xtx_as_number(w)
     if (is.matrix(w)) {
-        checkmate::assert_matrix(w, mode = "numeric", nrows = n)
+        checkmate::assert_matrix(w, mode = "numeric", nrows = n, .var.name = "y")
     } else {
-        checkmate::assert_numeric(w, len = n)
+        checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
     J <- as_jac(x)
     W <- w
@@ -276,7 +290,7 @@ xtx_crossprod <- function(x, w) {
         if (jac_kernel_ok(J)) {
             xtx_crossprod_kernel(J, W)
         } else {
-            crossprod(as.matrix(J), W)
+            crossprod(xtx_jac_matrix(J), W)
         }
     dimnames(out) <- list(colnames(x), colnames(w))
     out
@@ -291,7 +305,7 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
         first <- g$first
         if (!is.null(codes)) codes <- codes[first]
     }
-    do.call(.Call, c(list(C_xtx_jac_crossprod), jac_args(J), list(W, codes, G, first, design_threads())))
+    .Call(C_xtx_jac_crossprod, J, W, codes, G, first, design_threads())
 }
 
 ## The codes 1..G of a vector of groups, in the order of rowsum(): the
@@ -523,13 +537,20 @@ quadratic_diagonal <- function(x, V) {
     checkmate::assert_true(all(is.finite(V)))
     ## a plain matrix: the dense computation, without wrapping
     if (is.matrix(x)) {
-        return(unname(rowSums((x %*% V) * x)))
+        storage.mode(V) <- "double"
+        return(xtx_dense_quad(x, V))
     }
     ## a vector in memory, a remote column (design_column) remotely
     if (inherits(x, "xtx_remote")) {
         return(xtx_column_label(xtx_p_quad(x, V), ".quad"))
     }
     xtx_p_output(x, list(.quad = xtx_p_quad(x, V)), memory = function(d) d$.quad)
+}
+
+## diag(x V x') of a matrix: the core's product by blocks of rows, or, for
+## values out of its bounds, the products as written.
+xtx_dense_quad <- function(x, V) {
+    .Call(C_xtx_dense_quad, x, V, design_threads()) %||% unname(rowSums((x %*% V) * x))
 }
 
 ## Groups of identical rows (same bits in every input of the row), or NULL.
@@ -568,7 +589,7 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
             if (!always && !xtx_dedup_bound_below(J, limit)) {
                 return(NULL)
             }
-            g <- do.call(.Call, c(list(C_xtx_row_groups), jac_args(J)))
+            g <- .Call(C_xtx_row_groups, J)
             names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
@@ -626,7 +647,7 @@ xtx_groups_from_designs <- function(J) {
 ## (U) as it leaves the caches. Measured in December 2026 on one core of
 ## an x86-64 machine (taskset, one thread, little other load), with 1e6
 ## rows and U from 50 to 1e6, against the quadratic row kernel
-## (C_xtx_jac_quad), in ns per row for the search and per unit of `cost`
+## (C_xtx_jac_predict), in ns per row for the search and per unit of `cost`
 ## for the kernel:
 ##   U                 1e3   3e3   1e4   2e4   5e4   1e5   2e5  4.3e5  1e6
 ##   ~ x1 * f, search    8    11    10    13    16    19    25    39    31
@@ -777,7 +798,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 ## Average number of entries per row over the first rows (a cost estimate),
 ## cached.
 xtx_row_cost <- function(J) {
-    xtx_memo(J$cache, "entries", do.call(.Call, c(list(C_xtx_jac_entries_mean), jac_args(J), list(256L))))
+    xtx_memo(J$cache, "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
 }
 
 #' @rdname design_methods
@@ -802,6 +823,7 @@ xtx_left_mult <- function(M, x) {
             call. = FALSE
         )
     }
+    M <- xtx_as_number(M)
     if (!is.numeric(M) || inherits(M, c("xtx_matrix", "xtx_sub", "xtx_column"))) {
         stop("Only `design %*% beta` and `M %*% design` are supported, with `beta` and `M` numeric.", call. = FALSE)
     }
@@ -827,6 +849,7 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
         ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
         ## is the form of a Jacobian pulled back through a linear map (a
         ## contrast matrix W with one row per row of the design).
+        x <- xtx_as_number(x)
         if (!inherits(y, "xtx_matrix") || !is.numeric(x)) {
             stop(
                 "Only `crossprod(design, w)`, `crossprod(w, design)` and `crossprod(design, design)` are supported.",
@@ -1165,6 +1188,7 @@ print.xtx_t <- function(x, ...) {
     if (tx && !ty) {
         return(crossprod(x$design, y))
     }
+    x <- xtx_as_number(x)
     if (ty && !tx && is.numeric(x) && !is.object(x)) {
         if (xtx_is_remote(y$design)) {
             stop(
@@ -1337,7 +1361,7 @@ xtx_gram_weights <- function(x, y, weights = NULL) {
     w <- NULL
     tx <- xtx_terms(x)
     if (!is.null(weights)) {
-        if (length(tx) == 2L && (is.null(y) || xtx_same_design(x, y)) && xtx_safe_scale(weights)) {
+        if (length(tx) == 2L && (is.null(y) || identical(x, y)) && xtx_safe_scale(weights)) {
             return(list(x = x, y = NULL, w = weights))
         }
         y <- xtx_scale(y %||% x, weights)
@@ -1352,7 +1376,7 @@ xtx_gram_weights <- function(x, y, weights = NULL) {
         if (
             length(tx) == 1L &&
                 length(ty) == 1L &&
-                xtx_same_design(tx[[1L]]$design, ty[[1L]]$design) &&
+                identical(tx[[1L]]$design, ty[[1L]]$design) &&
                 xtx_can_fold(tx[[1L]]$scale, ty[[1L]]$scale)
         ) {
             w <- if (is.null(tx[[1L]]$scale)) {
@@ -1433,23 +1457,8 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         codes <- codes[keep]
         w <- w[keep]
     }
-    do.call(
-        .Call,
-        c(
-            list(C_xtx_jac_gram_sel),
-            jac_args(A),
-            jac_args(B),
-            list(
-                if (is.null(cx)) NULL else as.integer(cx),
-                if (sym || is.null(cy)) NULL else as.integer(cy),
-                w,
-                rows,
-                codes,
-                as.integer(G),
-                design_threads()
-            )
-        )
-    )
+    .Call(C_xtx_jac_gram_sel, A, B, if (is.null(cx)) NULL else as.integer(cx),
+          if (sym || is.null(cy)) NULL else as.integer(cy), w, rows, codes, as.integer(G), design_threads())
 }
 
 xtx_direct_numeric <- function(x) {
@@ -1483,6 +1492,26 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL, symmetric = FALSE) {
         a <- a + xtx_row_cost(as_jac(xw$y))
     }
     .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), a)
+}
+
+## t(X) %*% Y of two (scaled) designs from the core's sums by cell, unnamed;
+## NULL for a combination of designs, a value or a scale out of the bounds of
+## xtx_struct_ok(), or when the core prefers the row entries.
+xtx_cross <- function(x, y) {
+    tx <- xtx_terms(x)
+    ty <- xtx_terms(y)
+    if (length(tx) != 1L || length(ty) != 1L) {
+        return(NULL)
+    }
+    tx <- tx[[1L]]
+    ty <- ty[[1L]]
+    if (!xtx_struct_ok(tx$design) || !xtx_struct_ok(ty$design) || !xtx_can_fold(tx$scale, ty$scale)) {
+        return(NULL)
+    }
+    w <- if (!is.null(tx$scale) || !is.null(ty$scale)) {
+        xtx_row_vector(xtx_scale_product(tx$scale %||% 1, ty$scale %||% 1), nrow(x))
+    }
+    .Call(C_xtx_cross, tx$design, ty$design, w, the$table_cap, design_threads())
 }
 
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
@@ -1520,20 +1549,8 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         dimnames(out) <- nm
         return(out)
     }
-    ## For two different numeric designs, pack their term products in row
-    ## blocks. The same bounds as the symmetric product keep BLAS finite.
-    if (
-        !is.null(y) &&
-            n >= 256L &&
-            min(ncol(x), ncol(y)) >= 8L &&
-            !xtx_is_comb(x) &&
-            !xtx_is_comb(y) &&
-            !any(x$setup$nlevs > 0L) &&
-            !any(y$setup$nlevs > 0L) &&
-            xtx_struct_ok(x) &&
-            xtx_struct_ok(y)
-    ) {
-        out <- .Call(C_xtx_numeric_gram, x$setup, x$vars, y$setup, y$vars, design_threads())
+    out <- if (!is.null(y)) xtx_cross(x, y)
+    if (!is.null(out)) {
         dimnames(out) <- nm
         return(out)
     }
@@ -1557,7 +1574,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
             first <- g$first
         }
     }
-    out <- do.call(.Call, c(list(C_xtx_jac_gram), jac_args(A), jac_args(B), list(w, first, design_threads())))
+    out <- .Call(C_xtx_jac_gram_sel, A, B, NULL, NULL, w, first, NULL, 1L, design_threads())
     dimnames(out) <- nm
     out
 }
@@ -1667,14 +1684,6 @@ xtx_all_finite <- function(x) {
         storage.mode(x) <- "double"
     }
     .Call(C_xtx_all_finite, x)
-}
-
-## Are two plain designs the same object (or equal)?
-xtx_same_design <- function(a, b) {
-    if (!is.null(a$cache) && identical(a$cache, b$cache)) {
-        return(TRUE)
-    }
-    identical(a, b)
 }
 
 #' Are all entries of a design matrix finite?

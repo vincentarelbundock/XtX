@@ -798,18 +798,53 @@ different <- function(got, want) {
     if (!identical(names_of(got), names_of(want))) {
         return(sprintf("names %s and not %s", label(names_of(got)), label(names_of(want))))
     }
-    ok <- is.na(got) == is.na(want)
-    known <- ok & !is.na(want)
-    ok[known] <- if (is.numeric(want)) {
-        got[known] == want[known] | abs(got[known] - want[known]) <= 1e-8 * pmax(1, abs(want[known]))
+    ok <- if (is.numeric(want) || no_value) {
+        near_each(got, want, 1e-8, least = 1)
     } else {
-        got[known] == want[known]
+        is.na(got) & is.na(want) | (got == want) %in% TRUE
     }
     if (!all(ok)) {
         i <- which(!ok)[1L]
         sprintf("%d of %d values, the first %s and not %s", sum(!ok), length(ok), format(got[[i]]), format(want[[i]]))
     }
 }
+## Comparisons that must fail, and some that must not: a comparison that accepts too much hides every mistake
+local({
+    m <- matrix(c(1, 2, 1e12, 4), 2L, dimnames = list(c("a", "b"), c("u", "v")))
+    changed <- function(i, value) {
+        m[[i]] <- value
+        m
+    }
+    bad <- list(
+        `a number, not Inf` = list(42, Inf),
+        `Inf, not a number` = list(Inf, 42),
+        `the other infinity` = list(-Inf, Inf),
+        `a number, not NA` = list(1, NA_real_),
+        `NaN, not a number` = list(NaN, 1),
+        `Inf, not NA` = list(Inf, NA_real_),
+        `a small value next to a large one` = list(changed(1L, 1 + 1e-6), m),
+        `no dimensions` = list(as.vector(m), m),
+        `a vector, not one column` = list(1:2, cbind(1:2)),
+        `one wrong name` = list(`colnames<-`(m, c("u", "w")), m),
+        `no names` = list(unname(m), m),
+        `groups in another order` = list(m[2:1, ], m),
+        `the values of two groups swapped` = list(`rownames<-`(m[2:1, ], c("a", "b")), m),
+        `one value less` = list(1:2, 1:3),
+        `text, not a number` = list("1", 1),
+        `another word` = list("a", "b"),
+        `the names of a list` = list(list(a = 1), list(b = 1)),
+        `a wrong value in a list` = list(list(a = 1, b = Inf), list(a = 1, b = 2))
+    )
+    for (what in names(bad)) {
+        expect_false(is.null(different(bad[[what]][[1L]], bad[[what]][[2L]])), info = what)
+    }
+    for (v in list(m, c(Inf, -Inf, NA, 0), "a", list(a = m, b = NULL), c(TRUE, NA))) {
+        expect_null(different(v, v))
+    }
+    expect_null(different(NaN, NA_real_))
+    expect_null(different(m * (1 + 1e-12), m))
+})
+
 ## NULL, or what is wrong: an error in base R is an error by every route
 verdict <- function(got, want) {
     if (failed(want)) {
@@ -826,8 +861,7 @@ verdict <- function(got, want) {
 ## The uses of a result in a block
 ## ---------------------------------------------------------------------------
 
-## `v` is the result in the block, and `v0` the same outside of a block. A function that needs an ordinary value can
-## also stop with an error that names design_compute(), as ?design_fuse says.
+## `v` is the result in the block, and `v0` the same outside of a block.
 uses <- expression(
     names(v),
     dimnames(v),
@@ -886,6 +920,27 @@ uses <- expression(
     design_compute(v)
 )
 
+## The operations with a grouping that go by every other way to write them, for every key and in every place: one of each
+## kind of result. (A list, and not a rule such as one of six, so that a new operation does not change what the others
+## run.)
+grouped <- expression(
+    design_statistic(D, "max", by = g),
+    design_statistic(D, "sd", by = g, weights = k),
+    design_statistic(z, "mean", by = g),
+    design_statistic(list(a = x, b = y * w), "sd", by = g),
+    crossprod(g, D),
+    crossprod(g, w * h),
+    y - g %*% design_statistic(y, "mean", by = g),
+    design_groups(D, keys, levels = g$levels)$codes,
+    design_statistic(g, "min_size"),
+    design_statistic(g, "min_size", by = h),
+    design_fuse({
+        N <- crossprod(g, w * h)
+        d <- crossprod(g, w)
+        crossprod(N, N / d)
+    })
+)
+
 ## The results that are used. The slow routes are for these operations too.
 results <- expression(
     crossprod(D),
@@ -904,10 +959,10 @@ results <- expression(
 ## ---------------------------------------------------------------------------
 
 ## An entry: the reason, the operations, the routes and the places ("<scope>, <design> by <key>"), exact or as one
-## pattern that starts with "^", and a pattern of the message. Every comparison that it covers must differ, or `some`
-## of them.
-entry <- function(reason, op = "^", route = "^", at = "^", problem = "^", some = FALSE) {
-    list(reason = reason, op = op, route = route, at = at, problem = problem, some = some)
+## pattern that starts with "^", and a pattern of the message, as narrow as that problem: another one in the same place
+## is new. Every comparison that it covers must have the problem.
+entry <- function(reason, op = "^", route = "^", at = "^", problem) {
+    list(reason = reason, op = op, route = route, at = at, problem = problem)
 }
 unsupported <- list(
     entry(
@@ -922,14 +977,14 @@ unsupported <- list(
         c("y %*% D", "rowsum(D, key, reorder = FALSE)", "base::qr.coef(q, y)"),
         "alone",
         "^on DuckDB",
-        "order"
+        "^error: .*(rows have no order|rows of a remote design have no order|need the rows of the design in order)"
     ),
     entry(
         "the rows stay in the database",
         c("design_finite(D)", "gram_operator(D, w)$mult(b)"),
         "alone",
         "^on DuckDB",
-        "remote|in-memory"
+        "^error: (design_finite\\(\\) is not available for a remote design|Supply an in-memory design)"
     ),
     entry(
         "design_reduce() reads the variables from the table",
@@ -959,151 +1014,17 @@ unsupported <- list(
         "Contains missing values"
     )
 )
-## (a use of a result in a block)
-used_as <- function(...) paste(c(...), "in a block")
-in_block <- c(
-    "in a block",
-    "in a block, computed there",
-    "in a block with crossprod(D)",
-    "in a block with crossprod(D) and crossprod(D, y)"
-)
-known <- c(
+known <- if (!is.null(con)) {
     list(
         entry(
-            "a result in a block is not an ordinary value for these functions, and they return a wrong value",
-            route = used_as(
-                "names(v)",
-                "is.na(v)",
-                "anyNA(v)",
-                "is.numeric(v)",
-                "c(v)",
-                "c(v, 1)",
-                "unlist(list(v))",
-                "identical(round(v + pi, 6), round(v0 + pi, 6))",
-                "isTRUE(all.equal(v, v0))"
-            )
-        ),
-        entry(
-            "these functions stop in a block with an error that does not name design_compute()",
-            route = used_as(
-                "v[[1L]]",
-                "is.finite(v)",
-                "rep(v, 2L)",
-                "rbind(v, v)",
-                "ifelse(v > 0, v, 0)",
-                'if (v[[1L]] > 0) "yes" else "no"',
-                'if (any(v > 0)) "yes" else "no"',
-                "median(v)",
-                "order(v)",
-                "sort(v)",
-                "which.max(v)",
-                "which(v > 0)",
-                "pmax(v, 0)",
-                "v %in% 1",
-                "data.frame(v)",
-                "{ changed <- v changed[1L] <- 0 changed }",
-                "{ for (one in v) { last_one <- one } last_one }"
-            ),
-            problem = "^error"
-        ),
-        entry(
-            "qr() stops in a block",
-            "^((solve\\(|qr\\.[a-z]+\\()?qr\\(D|q\\$|qr\\.[a-zQR]+\\(q[,)])",
-            in_block,
-            problem = "^error"
-        ),
-        entry("base::qr.coef() stops in a block", "base::qr.coef(q, y)", in_block, problem = "^error"),
-        entry(
-            "w * D stops in a block in these functions",
-            c("colSums(w * D)", "rowsum(w * D, g)"),
-            in_block,
-            problem = "^error"
-        ),
-        entry(
-            "rowsum(reorder = FALSE) stops in a block",
-            "rowsum(D, key, reorder = FALSE)",
-            in_block,
-            problem = "^error"
-        ),
-        entry("is.na() of a result in a block", "^\\{ M <- ", in_block, problem = "^error"),
-        entry(
-            "the names of the columns are lost",
-            c("D %*% B", "tcrossprod(D, t(B))"),
-            "alone",
-            "^in memory",
-            "^names"
-        ),
-        entry(
-            "the names of the columns are lost",
-            'g %*% design_statistic(cbind(x, y), "mean", by = g)',
-            "alone",
-            problem = "^names"
-        ),
-        entry(
-            "the levels of a logical key by its name are text, and not 0 and 1",
-            "^\\{ E <- .*name",
-            "alone",
-            "^in memory.* by is on$",
-            "^names"
-        ),
-        entry(
-            "the levels of a logical key by its name are text, and not 0 and 1",
-            route = "by a key given by its name",
-            at = "^in memory.* by (s and )?is on$",
-            problem = "^names.*FALSE|character and not numeric",
-            some = TRUE
+            "a column in SQL has a name of class SQL",
+            "^design_statistic\\([yz], \"[^v]",
+            "columns as SQL",
+            "^on DuckDB",
+            "^names .*new\\(\"SQL\""
         )
-    ),
-    if (!in_c_locale() && !is.null(con)) {
-        list(
-            entry(
-                "new data of a design from a database: a text key is sorted in the locale of the session",
-                "^\\{ E <- .*name",
-                "alone",
-                "^in memory, from DuckDB, main by s"
-            ),
-            entry(
-                "new data of a design from a database: a text key is sorted in the locale of the session",
-                route = "by a key given by its name",
-                at = "^in memory, from DuckDB, main by s",
-                some = TRUE
-            )
-        )
-    },
-    if (!is.null(con)) {
-        list(
-            entry(
-                "a new design with poly() in design_fuse(a = , b = )",
-                route = "^(before|after) ",
-                at = "^on DuckDB.*, poly",
-                problem = "promise already"
-            ),
-            entry("qr() stops in a block", "qr.coef(qr(w * D), y)", in_block, "^on DuckDB", "^error"),
-            entry(
-                "rows cannot be selected by a column in a block",
-                "^.*x > 0",
-                in_block,
-                "^on DuckDB",
-                "Rows of a remote design"
-            ),
-            entry(
-                "sum and mean of a column by the name of a key",
-                "^(design_statistic\\(([yz], \"(sum|mean)|cbind)|y - |crossprod\\(cbind|\\{ M)",
-                "by the key",
-                "^on DuckDB",
-                "must be a design"
-            ),
-            entry(
-                "a column in SQL has a name of class SQL",
-                "^design_statistic\\([yz], \"[^v]",
-                "columns as SQL",
-                "^on DuckDB",
-                "SQL"
-            ),
-            entry("the names of the columns are lost", "qr.coef(q, cbind(x, y))", "alone", "^on DuckDB", "^names")
-        )
-    }
-)
+    )
+}
 
 ## ---------------------------------------------------------------------------
 ## The loop
@@ -1202,11 +1123,10 @@ use <- function(i, scope) {
     }
     for (j in seq_along(asked)) {
         one <- got[[j]]
-        clear <- failed(one) && grepl("design_compute()", one$value, fixed = TRUE)
         if (!failed(one)) {
             one$value <- guard(ordinary(one$value, scope$ids))$value
         }
-        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, if (!clear) verdict(one, want[[asked[j]]]))
+        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, verdict(one, want[[asked[j]]]))
     }
 }
 
@@ -1227,7 +1147,7 @@ visit <- function(where, design = "main", key = "s", through = "alone", only = s
 
 ## What goes where. In memory, all the operations go by all the routes for one key. On DuckDB, all go alone, and by the
 ## other routes with XTX_TESTS=full. The rest is for a `few` operations (those of `results`), or for `some` of those with
-## a grouping.
+## a grouping (those of `grouped`).
 in_memory <- grep("^in memory", names(scopes), value = TRUE)
 on_duckdb <- setdiff(names(scopes), in_memory)
 if (is.null(con)) {
@@ -1239,7 +1159,8 @@ rewritten <- setdiff(names(routes), beside_another)
 few <- match(used_results, labels)
 others <- match(c("crossprod(D[x > 0, ])", "colSums(w * D)", "qr.coef(qr(w * D), y)", "qr.fitted(q, y)"), labels)
 by_key <- which(needs_key)
-some <- by_key[seq_along(by_key) %% 6L == 0L]
+some <- match(vapply(grouped, label, ""), labels)
+expect_false(anyNA(c(few, others, some)), info = "an operation that the test names is not in `ops`")
 keys_of <- function(where) if (grepl("text|from DuckDB", where)) list("s", "is on", c("s", "is on")) else keys
 for (where in in_memory) {
     for (key in keys_of(where)) {
@@ -1288,7 +1209,7 @@ for (e in c(unsupported, known)) {
     if (is.null(con) && grepl("DuckDB", e$at)) {
         next
     }
-    true <- any(covered & differ) && (e$some || all(differ[covered]))
+    true <- any(covered) && all(differ[covered])
     fine <- which(covered & !differ)[1L]
     expect_true(
         true,
@@ -1304,11 +1225,14 @@ for (e in c(unsupported, known)) {
     )
 }
 wrong <- nzchar(all_seen$problem) & !listed
+places <- c("^in memory", if (!is.null(con)) "^on DuckDB")
 for (op in labels) {
     mine <- which(all_seen$op == op)
     new <- mine[wrong[mine]]
     first <- head(new, 5L)
-    expect_true(length(mine) > 0L, info = paste(op, "is compared nowhere"))
+    for (place in places) {
+        expect_true(any(grepl(place, all_seen$at[mine])), info = paste(op, "is not compared:", place))
+    }
     expect_true(
         length(new) == 0L,
         info = paste(

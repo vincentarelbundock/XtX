@@ -5,9 +5,12 @@ library(XtX)
 ## Each product of a remote design reads its source again: X'X and X'y must
 ## come from the same rows.
 con <- DBI::dbConnect(duckdb::duckdb())
-definitions <- .Call(XtX:::C_xtx_c_sql_text, "definitions", list())
 DBI::dbExecute(con, "CREATE VIEW one AS SELECT 1 AS x")
-expect_equal(nrow(DBI::dbGetQuery(con, definitions)), 0)  # (the text of the views is read only when one of them can matter)
+DBI::dbExecute(con, "CREATE VIEW two AS SELECT random() AS x")
+## (only the text of the views that the source reads)
+definitions <- .Call(XtX:::C_xtx_c_sql_text, "definitions", list("SELECT * FROM \"one\""))
+expect_equal(DBI::dbGetQuery(con, definitions)$name, "one")
+expect_equal(nrow(design_matrix(~x, con, table = "one")), 1)
 n <- 60L
 DBI::dbWriteTable(con, "d", data.frame(y = seq_len(n) %% 7, x = as.double(seq_len(n)), k = rep(1:5, length.out = n)))
 for (sql in c(

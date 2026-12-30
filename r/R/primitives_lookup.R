@@ -68,10 +68,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
         if (ncol(kd) != ncol(levels)) {
             stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
         }
-        for (j in seq_along(kd)) {
-            if (is.factor(kd[[j]])) kd[[j]] <- as.character(kd[[j]])
-        }
-        i <- xtx_match_keys(kd, levels)
+        i <- xtx_key_match(kd, levels)$codes
         return(if (mat) values[i, , drop = FALSE] else values[i])
     }
     vm <- if (mat) values else matrix(values, ncol = 1L)
@@ -86,6 +83,10 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     names(tab) <- paste0("k", seq_along(ksql))
     tab[] <- lapply(tab, function(x) if (is.factor(x)) as.character(x) else x)
+    if (xtx_is_db(con) && con$dialect != "sqlite") {
+        ## (the drivers cut a time, a number of seconds that can be just below its microsecond, after 6 digits)
+        tab[] <- lapply(tab, function(x) if (inherits(x, "POSIXct")) x + 2.5e-7 else x)
+    }
     text <- vapply(tab, is.character, NA)
     for (j in seq_along(vcols)) {
         tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
@@ -94,7 +95,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     ## is to the node)
     tn <- xtx_tmp_name("xtx_lookup")
     xtx_drop_unused(con)
-    xtx_write_temp(con, tn, tab)
+    xtx_write_lookup(frame, tn, tab, ksql, names(levels))
     holder <- new.env(parent = emptyenv())
     holder$con <- con
     xtx_drop_later(holder, tn)
@@ -117,73 +118,50 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
 ## A data frame written to the temporary table `name`: registered with
 ## DuckDB and copied by one statement (DBI::dbWriteTable() first probes
 ## for the table, which costs much more than the copy of a lookup table).
-xtx_write_temp <- function(con, name, df) {
+## Returns the number of rows; none if a key of `times`, SQL over the rows of
+## `select`, is in nanoseconds (DuckDB).
+xtx_write_temp <- function(con, name, df, select = NULL, times = NULL) {
     if (xtx_is_db(con)) {
         DBI::dbWriteTable(con$con, name, df, temporary = TRUE)
-        return(invisible(name))
+        return(invisible(nrow(df)))
     }
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", list(name, reg)))
-    invisible(name)
+    invisible(xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", list(name, reg, select, times))))
 }
 
-## The row of `levels` with the same key as each row of `d` (NA for a key
-## with a missing value or not among the levels). Each variable
-## is matched on its own: numeric with numeric on the values, others on
-## their text representation (as lookup tables compare them); the
-## positions of a row's values among the distinct values of the levels
-## then make one number per row, matched to the same numbers of the levels.
-xtx_match_keys <- function(d, levels) {
-    plain <- function(x, y) {
-        !is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) && is.null(dim(x)) && is.null(dim(y))
-    }
-    if (length(d) == 1L && plain(d[[1L]], levels[[1L]])) {
-        codes <- match(d[[1L]], levels[[1L]])
-        if (anyNA(levels[[1L]])) {
-            codes[is.na(d[[1L]])] <- NA_integer_
+## The row of `levels` with the same values as each row of `key` (lists of
+## variables; NA for none, or for a missing value), and `problem`, which is not
+## 0 when a level has a missing value or is there twice. Numbers and logical
+## values are compared by their value (in C), as two dates, two times or two
+## time differences, whose text drops digits; any other pair of types as text (as
+## lookup tables compare them).
+xtx_key_match <- function(key, levels) {
+    number <- function(v) !is.object(v) && is.null(dim(v)) && (is.numeric(v) || is.logical(v))
+    key <- unname(as.list(key))
+    levels <- unname(as.list(levels))
+    for (j in seq_along(key)) {
+        for (class in c("Date", "POSIXct", "difftime")) {
+            if (inherits(key[[j]], class) && inherits(levels[[j]], class)) {
+                seconds <- function(v) if (class == "difftime") as.double(v, units = "secs") else as.double(unclass(v))
+                key[[j]] <- seconds(key[[j]])
+                levels[[j]] <- seconds(levels[[j]])
+            }
         }
-        return(codes)
-    }
-    whole <- function(x, y) if (is.logical(x) && is.numeric(y)) as.integer(x) else x
-    pos <- function(x, y) {
-        ## (the levels of a logical key are 0 and 1)
-        x <- whole(x, y)
-        y <- whole(y, x)
-        if (!plain(x, y)) {
-            x <- xtx_lookup_keys(list(x))
-            y <- xtx_lookup_keys(list(y))
+        if (!number(key[[j]]) || !number(levels[[j]])) {
+            key[[j]] <- xtx_key_text(key[[j]])
+            levels[[j]] <- xtx_key_text(levels[[j]])
         }
-        u <- unique(y)
-        px <- match(x, u)
-        px[is.na(x)] <- NA_integer_
-        list(x = px, y = match(y, u), U = length(u))
     }
-    p <- lapply(seq_along(d), function(j) pos(d[[j]], levels[[j]]))
-    kx <- p[[1L]]$x - 1
-    ky <- p[[1L]]$y - 1
-    for (j in seq_along(p)[-1L]) {
-        U <- p[[j]]$U
-        if (prod(c(max(ky, 0, na.rm = TRUE) + 1, U)) > 2^52) {
-            ## (too many combinations for a double: code the pairs so far)
-            u <- unique(ky)
-            kx <- match(kx, u) - 1
-            ky <- match(ky, u) - 1
-        }
-        kx <- kx * U + (p[[j]]$x - 1)
-        ky <- ky * U + (p[[j]]$y - 1)
-    }
-    match(kx, ky)
+    stats::setNames(.Call(C_xtx_key_match, key, levels), c("codes", "problem"))
 }
 
-## One string per row of a data frame of key values (doubles to 17 digits).
-xtx_lookup_keys <- function(d) {
-    v <- lapply(d, function(x) if (is.double(x)) format(x, digits = 17, trim = TRUE) else as.character(x))
-    if (length(v) == 1L) {
-        return(v[[1L]])
-    }
-    do.call(paste, c(v, sep = "\r"))
+## The values of a key as text, doubles to 17 digits.
+xtx_key_text <- function(v) {
+    out <- if (is.double(v)) format(v, digits = 17, trim = TRUE) else as.character(v)
+    out[is.na(v)] <- NA_character_
+    enc2utf8(out)
 }
 
 ## ---- the keys of remote groups ----
@@ -206,8 +184,50 @@ xtx_group_rows <- function(D, keys, cache, query) {
         if (any(vapply(exact[at][text], function(k) is.character(xtx_key_numbers(k)), NA))) rows <- exact else text <- none
     }
     levels <- stats::setNames(rows[at], cache$names)
+    if (any(vapply(levels, inherits, NA, "POSIXct")) && anyDuplicated(levels)) xtx_times_cut(cache$names)
     ord <- xtx_key_order(levels, text)
     list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE], cache$bare))
+}
+
+## The table `name` of a lookup, with the levels of the keys `ksql` first. A
+## level that is a time must be the time of the database, or its rows would
+## find none. R holds the microseconds until 2^33 seconds from 1970, and cuts
+## the nanoseconds of DuckDB: no level is copied if a key has those, and then,
+## as for later times, the text of the times in the database is read.
+xtx_write_lookup <- function(frame, name, tab, ksql, names) {
+    con <- xtx_con(frame)
+    time <- vapply(tab[seq_along(ksql)], inherits, NA, "POSIXct", USE.NAMES = FALSE)
+    if (!any(time) || (xtx_is_db(con) && con$dialect == "sqlite")) return(xtx_write_temp(con, name, tab))
+    keys <- ksql[time]
+    fr <- xtx_frame_ready(frame, keys)
+    check <- function() {
+        exact <- xtx_query(fr, xtx_sql_reduce(fr, "sum", keys, NULL, text = rep(TRUE, length(keys))))
+        for (text in exact[seq_along(keys)]) {
+            year <- suppressWarnings(as.numeric(sub("-.*", "", text)))
+            late <- is.finite(year) & (year < 1698 | year > 2241 | grepl("BC", text, fixed = TRUE))
+            fraction <- ifelse(grepl(".", text, fixed = TRUE), sub("^[^.]*(\\.[0-9]+).*$", "0\\1", text), "0")
+            ## (R holds the later times to 2^-10 seconds at least)
+            if (any(grepl("\\.[0-9]{6}[0-9]*[1-9]", fraction)) || any((as.numeric(fraction[late]) * 1024) %% 1 != 0)) {
+                xtx_times_cut(names[time])
+            }
+        }
+    }
+    late <- function(k) any(is.finite(k) & abs(as.double(k)) >= 2^33)
+    if (any(vapply(tab[seq_along(ksql)][time], late, NA))) check()
+    if (xtx_is_db(con)) return(xtx_write_temp(con, name, tab))
+    if (nrow(tab) && !xtx_write_temp(con, name, tab, fr$src$select, keys)) {
+        check()
+        xtx_db_execute(con, .Call(C_xtx_c_sql_text, "drop_table", list(name)))
+        xtx_write_temp(con, name, tab)
+    }
+}
+
+xtx_times_cut <- function(names) {
+    stop(
+        sprintf("The times of the key `%s` have more digits than R can hold: ", paste(names, collapse = "`, `")),
+        "round them in the database, for instance to microseconds.",
+        call. = FALSE
+    )
 }
 
 ## The levels as in memory: strings for the values of an ENUM, and logical
@@ -276,88 +296,16 @@ xtx_key_order <- function(keys, text) {
     do.call(order, c(keys, method = "radix"))
 }
 
-## In memory, the levels of a key (a data frame) that occur, sorted, the
-## code of each row, and the rows of each level.
-xtx_c_dense_codes <- function(key) {
-    cd <- xtx_fe_code_term(key, names(key))
-    list(codes = xtx_c_codes(cd$codes, cd$G), levels = cd$levels, n = cd$n)
-}
-
-## ---- codes in memory (xtx_c_dense_codes()) ----
-
-## Integer codes 1..G of a vector without missing values, its levels (the
-## values that occur, sorted, or in level order for a factor) and the rows
-## per level (n), in one pass in C (xtx_fe_code() in src/fe.c: direct
-## indexing for integer values with a compact range, hashing otherwise;
-## the levels are then sorted as sort(unique(v), method = "radix") sorts
-## them). Other types, and strings that occur in several encodings, as
-## sort(unique()) and match().
-xtx_fe_code <- function(v) {
-    if (is.factor(v)) {
-        r <- .Call(C_xtx_fe_code, as.integer(v), nlevels(v) + 1)
-        if (!is.null(r)) {
-            return(list(codes = r[[1L]], G = r[[2L]], levels = levels(v)[r[[3L]]], n = r[[4L]]))
-        }
-        cd <- xtx_fe_compact(as.integer(v), nlevels(v))
-        return(list(codes = cd$codes, G = cd$G, levels = levels(v)[cd$used]))
-    }
-    if (is.logical(v)) {
-        v <- as.integer(v)
-    }
-    if (is.numeric(v) || (is.character(v) && is.null(attributes(v)))) {
-        r <- .Call(C_xtx_fe_code, v, max(4 * length(v), 1e6))
-        if (!is.null(r)) {
-            if (length(r) == 4L) {
-                return(list(codes = r[[1L]], G = r[[2L]], levels = r[[3L]], n = r[[4L]]))
-            }
-            ## hashed: levels in order of first appearance, sorted here
-            ## (as plain values: not for a class with its own order)
-            u <- r[[3L]]
-            if (is.character(u)) u <- enc2utf8(u) # (the radix order takes no other)
-            if (is.null(oldClass(v)) && (!is.character(u) || !anyDuplicated(u))) {
-                o <- order(u, method = "radix")
-                rank <- integer(length(o))
-                rank[o] <- seq_along(o)
-                return(list(codes = .Call(C_xtx_fe_recode, r[[1L]], rank), G = r[[2L]], levels = u[o], n = r[[4L]][o]))
-            }
-        }
-    }
-    u <- unique(v)
-    if (is.character(u)) u <- unique(enc2utf8(u))
-    u <- sort(u, method = "radix")
-    list(codes = match(v, u), G = length(u), levels = u)
-}
-
-## Renumber codes so that the levels that occur are 1..G.
-xtx_fe_compact <- function(cd, G) {
-    used <- tabulate(cd, nbins = G) > 0L
-    if (all(used)) {
-        return(list(codes = cd, G = G, used = used))
-    }
-    map <- cumsum(used)
-    list(codes = map[cd], G = sum(used), used = used)
-}
-
-## Codes of an FE (one or several variables, columns of `d`), with its
-## levels as a data frame with one column per variable.
-xtx_fe_code_term <- function(d, vars) {
-    if (length(vars) == 1L) {
-        cd <- xtx_fe_code(d[[vars]])
-        lv <- list(cd$levels)
-        names(lv) <- vars
-        return(list(codes = cd$codes, G = cd$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = cd$n))
-    }
-    parts <- lapply(vars, function(v) xtx_fe_code(d[[v]]))
-    ## the codes of the pairs, in turn (C): sorted as the levels of the
-    ## key, with the first row of each level, which gives its components
-    comb <- list(codes = parts[[1L]]$codes, G = parts[[1L]]$G)
-    for (k in seq_along(parts)[-1L]) {
-        r <- .Call(C_xtx_fe_code_pair, comb$codes, comb$G, parts[[k]]$codes, parts[[k]]$G)
-        comb <- list(codes = r[[1L]], G = r[[2L]], first = r[[3L]], n = r[[4L]])
-    }
-    lv <- lapply(parts, function(p) p$levels[p$codes[comb$first]])
-    names(lv) <- vars
-    list(codes = comb$codes, G = comb$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = comb$n)
+## In memory, the groups of a key, a named list of variables (numbers, logical
+## values, text and factors): the code of each row, G, the levels that occur,
+## sorted (a data frame; logical values as integers), and the rows of each (n).
+## Or the number of the first variable with a missing value. The core decides
+## everything (c/src/keys.c).
+xtx_key_groups <- function(key) {
+    out <- .Call(C_xtx_key_groups, key) %||%
+        .Call(C_xtx_key_groups, lapply(key, function(v) if (is.character(v)) enc2utf8(v) else v))
+    if (is.list(out)) out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    out
 }
 
 xtx_p_nested <- function(a, b) {

@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 # Compare the running width sum against explicit pairwise moment sizes. The
@@ -8,7 +9,7 @@ check_cap <- function(D, levels, numeric_width, contrasts) {
     pairs <- outer(width, width)
     cap <- sum(pairs[lower.tri(pairs)]) +
         sum(levels * numeric_width^2) + sum(levels * contrasts)
-    scan <- function(limit) .Call(XtX:::C_xtx_struct_ok, D$setup, D$vars, limit, NULL)
+    scan <- function(limit) .Call(XtX:::C_xtx_struct_ok, D, limit, NULL)
     ok <- function(limit) scan(limit)[[1L]]
     expect_false(ok(cap - 1))
     expect_true(ok(cap))
@@ -19,7 +20,6 @@ check_cap <- function(D, levels, numeric_width, contrasts) {
     expect_true(ok(Inf))
     size <- XtX:::xtx_struct_info(D)
     expect_equal(size$width, sum(numeric_width))
-    expect_equal(size$rows, 2 + sum(width))
 }
 d <- data.frame(f = factor(rep(1:3, 2)), x = 1:6, z = 6:1)
 d$u <- I(cbind(d$x, d$z))

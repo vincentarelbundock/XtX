@@ -272,16 +272,26 @@ expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 obj$parts$terms <- y ~ x
 expect_error(plan_of(obj), "terms")
 
-# without stored levels, a character variable is encoded from each
-# batch's own values: the first batch must not fix its levels for later ones
-obj <- structure(list(parts = list(terms = terms(~ x + ch + lg), xlevels = NULL, contrasts = NULL)), class = "my_model")
-p <- plan_of(obj)
+# without the levels or the contrasts, new data with a factor or a character
+# variable is an error that names the remedy, also with fallback = TRUE
 b1 <- data.frame(x = 1:4, ch = c("a", "b", "c", "a"), lg = c(TRUE, FALSE, TRUE, TRUE))
-b2 <- data.frame(x = 1:3, ch = c("a", "b", "a"), lg = c(TRUE, FALSE, TRUE))
-b3 <- data.frame(x = 1:2, ch = c("a", "c"), lg = c(FALSE, TRUE))
-for (b in list(b1, b2, b3, b1)) {
-    expect_true(strict_identical(as.matrix(design_matrix(p, b)), reference(p, b)))
+names(b1)[2L] <- "a b"
+parts_of <- function(...) structure(list(parts = list(...)), class = "my_model")
+obj <- parts_of(terms = terms(~ x + `a b` + lg), xlevels = NULL, contrasts = list(`a b` = "contr.sum", lg = "contr.sum"))
+for (fb in c(FALSE, TRUE)) {
+    expect_error(design_matrix(obj, newdata = b1, fallback = fb), "contrasts of `a b`, so new")
+    expect_error(design_matrix(obj, newdata = b1, fallback = fb), "design_matrix(design_matrix(formula, train), new)", fixed = TRUE)
 }
+expect_error(design_matrix(plan_of(obj), b1), "contrasts of `a b`, so new")
+b1[["a b"]] <- factor(b1[["a b"]])
+expect_error(design_matrix(obj, newdata = b1), "contrasts of `a b`, so new")
+obj$parts$xlevels <- list(`a b` = letters[1:3])
+expect_true(strict_identical(
+    as.matrix(design_matrix(obj, newdata = b1)),
+    model.matrix(~ x + `a b` + lg, b1, contrasts.arg = obj$parts$contrasts)
+))
+obj$parts["contrasts"] <- list(NULL)
+expect_error(design_matrix(obj, newdata = b1), "contrasts of `a b`, `lg`, so new")
 
 # an intercept-only model: one row per row of the new data
 fit <- lm(y ~ 1, d)
@@ -291,18 +301,6 @@ for (k in 1:2) {
     expect_true(strict_identical(X, reference(p, nd)))
     expect_identical(nrow(X), nrow(nd))
 }
-
-# contrasts the plan does not fix follow options("contrasts") at every call
-obj <- structure(
-    list(parts = list(terms = terms(~ x + f), xlevels = list(f = letters[1:3]), contrasts = NULL)),
-    class = "my_model"
-)
-p <- plan_of(obj)
-invisible(as.matrix(design_matrix(p, nd)))
-old_opts <- options(contrasts = c("contr.sum", "contr.poly"))
-expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
-options(old_opts)
-expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 
 # on first use, each transformation is evaluated once
 n_calls <- 0
@@ -317,7 +315,7 @@ X <- as.matrix(design_matrix(p, nd))
 expect_equal(n_calls, 1)
 expect_false(is.null(p$lazy$fast))
 expect_true(strict_identical(X, reference(p, nd)))
-expect_error(plan_of(structure(list(), class = "not_a_model")), "terms\\(\\) method")
+expect_error(plan_of(structure(list(), class = "not_a_model")), "class \"not_a_model\" are not supported")
 
 # plans of fitted models are memoized on their pieces
 assign("entries", list(), envir = XtX:::xtx_plan_cache)

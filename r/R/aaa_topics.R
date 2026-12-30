@@ -108,7 +108,8 @@
 #' Row `i` of the result is `s1[i] * x1_i + s2[i] * x2_i`, for at most two
 #' designs with the same rows and columns:
 #' * `s * D`, `D * s`, `D / s` and `-D`: scale the rows of `D` by `s`, a
-#'   number or a vector with one value per row.
+#'   number, or a vector or a matrix of one column with one value per row,
+#'   such as `exp(D %*% b) * D`.
 #' * `D1 + D2` and `D1 - D2`: add or subtract two designs.
 #'
 #' This covers the Jacobians of delta-method standard errors: `dmu * D` for
@@ -297,9 +298,11 @@
 #'   `DBI::SQL()` expression or a remote column. `qr(D, y = "wage")` computes
 #'   `X'y` in the query of `X'X`, for one or more column names, so that
 #'   `qr.coef(q, "wage")` sends no other. `qr.coef()` and `qr.qty()` return their values. `qr.fitted()`, `qr.resid()`,
-#'   `qr.qy()` and `qr.Q()` write a temporary table, with the columns of the
-#'   remote data: read it with `as.data.frame()`. For residuals that stay an
-#'   expression, use `with(D, y - D %*% b)`.
+#'   `qr.qy()` and `qr.Q()` make a temporary view (a temporary table on MySQL
+#'   and MariaDB), with the columns of the remote data: read it with
+#'   `as.data.frame()`. The view is not dropped: it stays until the connection
+#'   closes, and until then PostgreSQL refuses to drop the table that it reads.
+#'   For residuals without a view, use `with(D, y - D %*% b)`.
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
 #'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
 #'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
@@ -391,7 +394,8 @@
 #' is a column with several columns, and no query is run. A design enters by
 #' its columns, one per factor level (in memory, by its dense matrix), so
 #' `crossprod(D)` remains the faster product for a design with many levels.
-#' `cbind()` of a grouping is an error.
+#' `cbind()` of a grouping is an error. `rbind()` of designs in memory is the
+#' matrix of their rows; it is an error for remote ones.
 #'
 #' A remote `Z` has the algebra of the matrix in memory, with the same names:
 #' * `crossprod(Z)`, `crossprod(Z, X)`, `crossprod(Z, D)`, `crossprod(D, Z)`,
@@ -465,13 +469,17 @@
 #' it. `compute = "preds"` stores it in a permanent table `preds` of the
 #' connection instead (`CREATE TABLE ... AS`; an error if the table exists,
 #' unless `overwrite = TRUE`), for use outside the package: the table holds
-#' the rows of the design, each with the columns of the data, the values
-#' (named `nm`) and internal columns of the
-#' package (names starting with `__xtx_`), which can be ignored. Join on a
-#' key column of the data to match the values with other data. Two columns
+#' the rows of the design, each with the columns of the data and the values
+#' (named `nm`). Join on a key column of the data to match the values with other data. Two columns
 #' each stored separately do not combine (the database has no key to align
 #' the rows of two tables): store one column made from both. In memory,
 #' `compute` is ignored.
+#'
+#' With `overwrite = TRUE`, DuckDB, PostgreSQL, SQLite, MySQL and MariaDB
+#' replace the table in one step: other sessions see the old table or the new
+#' one. Spark, Trino and BigQuery do not. The new table is written under
+#' another name, then the two are renamed: for a moment no table has the
+#' name, and a query of another session can fail.
 #'
 #' @section Lifetime of a remote column:
 #' A remote column is valid while its connection is open: the temporary
@@ -544,6 +552,7 @@
 #'   table name.
 #' @param trim Only `0` is supported for a remote column.
 #' @param deparse.level Not used.
+#' @param recursive Not used.
 #' @param ... Not used (an extra argument to `colSums()` and friends is an
 #'   error), except: for `crossprod()`, `weights`, `by`, `groups` and
 #'   `max_size`, by name (see *Products and sums*); for `cbind()`, columns, designs

@@ -43,7 +43,7 @@ d$wage <- 10 + 0.2 * d$hours + 5 * (d$educ == "graduate") + rnorm(n, sd = 3)
 
 = Making a design
 
-#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$.
+#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$. It does not copy the columns: code that changes values in place, such as `set()` or `:=` on some rows of a `data.table`, changes an existing design too.
 
 ```r
 D <- design_matrix(wage ~ hours * educ, d)
@@ -51,7 +51,7 @@ D
 identical(as.matrix(D), model.matrix(wage ~ hours * educ, d))
 ```
 
-`as.matrix(D)` builds the dense matrix, and `as(D, "CsparseMatrix")` the sparse one. The products below form neither. `dim(D)` and `colnames(D)` give the size and the column names. Rows with a missing value are left out, as in `model.matrix()`.
+`as.matrix(D)` builds the dense matrix, and `as(D, "CsparseMatrix")` the sparse one. The products below form neither. `dim(D)` and `colnames(D)` give the size and the column names. Rows with a missing value are left out, as in `model.matrix()`: `na.action`, by default `getOption("na.action")`, can also be `na.pass`, which keeps them, or `na.fail`, which makes them an error. It works in the same way on a database.
 
 *Response and weights.* A design is only $X$. #link("reference/r/design_matrices.html")[`design_matrices()`] takes the arguments of `lm()` and returns a list with the design `x`, the response `y`, `weights` and `offset`, all on the rows that remain after `subset` and `na.action`:
 
@@ -61,7 +61,7 @@ dim(m$x)
 length(m$y)
 ```
 
-*New data.* Give a design in place of the formula. The new rows are coded with the levels, the contrasts and the parameters of transformations, such as those of `poly()`, of the first data. A fitted model works too:
+*New data.* Give a design in place of the formula. The new rows are coded with the levels, the contrasts and the parameters of transformations, such as those of `poly()`, of the first data. A fitted model of a class listed in `?design_parts` works too, such as `lm`, `glm` or `lmer`; for any other, start from the training data. For a supported model:
 
 ```r
 new <- data.frame(hours = c(30, 40), educ = "school")
@@ -191,7 +191,7 @@ Each of these gives a design:
   [`within(D, hours <- 0)`], [new values of variables],
 )
 
-They have the operations of this page, except that `within()` and new data need a design without scale or combination. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, and `cbind(D, y)` adds columns.
+They have the operations of this page, except that `within()` and new data need a design without scale or combination. A combination holds at most two designs. Three functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, `cbind(D, y)` adds columns, and `rbind(D1, D2)` puts the rows of two designs together.
 
 = Several results at once
 
@@ -258,7 +258,7 @@ An expression that pairs several values of R with the rows works in memory, and 
   [*Call*], [*Result*],
   [`as.vector(e)`], [the values, in the order in which the database sends them],
   [`as.data.frame(e, keep = "id")`], [the values, with columns that identify the rows],
-  [`with(R, wage^2, compute = TRUE)`], [a column stored in a temporary table, or in a permanent one with `compute = "name"`],
+  [`with(R, wage^2, compute = TRUE)`], [a column stored in a temporary table, or in a permanent one with `compute = "name"`. If that table exists, it is an error, unless `overwrite = TRUE` (see #link("out-of-core.html#what-to-know-about-remote-rows")[Stored columns])],
   [`R[with(R, hours > 40), ]`], [a design of the rows that satisfy a condition],
   [`with(R, w) * R`], [a design with scaled rows],
   [`cbind(R, y)`], [columns side by side, with `crossprod()`, `%*%` and `colSums()`],
@@ -270,9 +270,9 @@ An expression that pairs several values of R with the rows works in memory, and 
 What differs from a data frame:
 
 - SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()` or `cut()`, on every row, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error. `addNA()` is always an error.
-- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = "wage")` saves the query of `qr.coef()`.
+- `qr.fitted()`, `qr.resid()`, `qr.qy()` and `qr.Q()` make a temporary view (a temporary table on MySQL and MariaDB), which `as.data.frame()` reads. XtX does not drop it: it stays until the connection closes. `with(R, wage - R %*% beta)` gives the residuals without a view. `qr(R, y = "wage")` saves the query of `qr.coef()`.
 - Every statistic has its groups in the same order: numbers by value, text in the C locale, and a DuckDB `ENUM` as its type declares it. When R would round a key, such as a `BIGINT` from $2^53$, the levels are text with all the digits.
-- These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
+- These need a design in memory: rows by number, `within()`, `rbind()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
 - The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
 
 #calepin.chunk(echo: false, results: "hide")[
@@ -289,7 +289,7 @@ DBI::dbDisconnect(con, shutdown = TRUE)
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. See #link("performance.html#threads")[Threads].],
+  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
   [`xtx.dedup`], [`"auto"`], [Whether products are computed once for equal rows: `"auto"`, `TRUE` or `FALSE`. The results are the same.],
   [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
   [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],

@@ -91,9 +91,12 @@ class RelationConnection:
         # not take turns, and duckdb refuses the second statement.)
         self.connection = getattr(relation, "_con", None)
 
+    def sql(self) -> str:
+        return self._relation.sql_query()
+
     def table(self) -> list[str]:
         """The parts of the name when the relation is a table or a view, such as con.table("s.d"), and not a query."""
-        name = self._relation.sql_query().removeprefix(_core.sql_text("fn", "table", [""]))
+        name = self.sql().removeprefix(_core.sql_text("fn", "table", [""]))
         if not re.fullmatch(r'(?:"(?:[^"]|"")+"(?:\.|$)){1,3}', name):
             return []
         return [p.replace('""', '"') for p in re.findall(r'"((?:[^"]|"")+)"', name)]
@@ -157,16 +160,19 @@ def _drop_unused(con: Any) -> None:
             _unused.append((where, name))
 
 
-def check_stable(con: Any, select: str, table: str | None) -> None:
-    """Refuse a source that each query draws again: a sample, or a random function, in its text or in that of a view
-    that it reads. Each product reads the source, and X'X and X'y would come from different rows."""
-    text = con._relation.sql_query() if isinstance(con, RelationConnection) else select
+def source_of_views(con: Any, select: str, table: str | None, text: str) -> str:
+    """The statement of the rows of a view or a query, which each product reads again. Refuses a source that gives other
+    rows each time: a sample, or a random function, in its `text` or in that of a view that it reads. X'X and X'y would
+    come from different rows. And DuckDB looks up the names in these texts again: the statement stops when a temporary
+    table made later hides one of the tables."""
     with in_turn(con):
-        definitions = con.execute(_core.sql_text("definitions")).fetchall()
-    if _core.sql_volatile(text, definitions):
+        read = con.execute(_core.sql_text("definitions", text)).fetchall()
+    if _core.sql_volatile(text, [r[:2] for r in read]):
         raise ValueError(
             f"{'The relation' if table is None else table} gives other rows or values each time it is read (a sample, or "
             "a random function), and each product of a remote design reads it again. Store its rows in a table first.")
+    return _core.sql_text("source", select, text, *([r[j] for r in read] for j in range(3)),
+                          read[0][3] if read else None)
 
 
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):
@@ -186,6 +192,15 @@ def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: s
     return remote_design(spec, DialectConnection(con, dialect), table, **kw)
 
 
+def find_table(run: Any, name: list[str]) -> list[Any]:
+    """The rows of DuckDB's catalog that a name stands for. A name with dots that is no table, as ``"s.d"``, is table
+    ``d`` of schema ``s``, as in the other databases."""
+    found = run(_core.sql_text("catalog", name)) if name else []
+    if not found and len(name) == 1 and name[0].count(".") in (1, 2):
+        found = run(_core.sql_text("catalog", name[0].split(".")))
+    return found
+
+
 def column_names(data: Any, table: str | None, dialect: str | None = None) -> list[str]:
     """The names of the columns of a source of remote designs."""
     if is_relation(data):
@@ -199,4 +214,5 @@ def column_names(data: Any, table: str | None, dialect: str | None = None) -> li
         return []  # (an error of remote_design())
     if is_database(data):
         return list(DialectConnection(data, dialect).source(table)[1])
-    return list(data.table('"%s"' % table.replace('"', '""')).columns)
+    found = find_table(lambda q: data.execute(q).fetchall(), [table])
+    return list(data.table(".".join(_core.sql_quote(found[0][:-1] if len(found) == 1 else [table]))).columns)

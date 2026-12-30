@@ -11,9 +11,7 @@ from formulaic import model_matrix
 import XtX
 from XtX import _core
 from XtX._remote_source import _full_path
-from _frames import design_matrix
-
-duckdb = pytest.importorskip("duckdb")
+from _frames import design_matrix, duckdb
 
 
 def _total(D):
@@ -77,6 +75,42 @@ def test_a_new_table_does_not_take_the_place_of_the_table(con, new, relation, ki
     assert _total(design_matrix("~ x", con, table="d")) == 100
 
 
+@pytest.mark.parametrize("kind", ["TABLE", "VIEW"])
+def test_a_temporary_table_that_hides_the_table_of_a_view(con, kind):
+    """DuckDB reads "d" in the text of a view or a query as the temporary table made later."""
+    _values(con, "d", 1, 2, 3)
+    con.execute("""CREATE SCHEMA s1; CREATE TABLE s1.d AS SELECT 7.0::DOUBLE AS x; CREATE VIEW vd AS SELECT * FROM d;
+        CREATE VIEW vv AS SELECT x + 1 AS x FROM main.vd; CREATE VIEW vs AS SELECT x FROM s1.d; CREATE TABLE x AS SELECT 1 AS a""")
+    # (hidden, then not: another schema, and a name in three parts)
+    sources = [("vd", 6), (con.table("vv"), 9), (con.sql("SELECT x FROM d WHERE x > 1"), 5), ("vs", 7),
+               (con.table("vs"), 7), (con.sql("SELECT x FROM memory.main.d"), 6)]
+    designs = [design_matrix("~ x", con, table=t) if isinstance(t, str) else design_matrix("~ x", t) for t, _ in sources]
+    con.execute("CREATE TEMP TABLE x AS SELECT 5 AS a")  # (the name of a column of the queries)
+    con.execute("DROP TABLE temp.x")
+
+    def right(k=0):
+        assert [_total(D) for D in designs[k:]] == [v for _, v in sources[k:]]
+
+    right()
+    con.execute("USE s1")  # (the text of a query, and not that of a view, names another table then)
+    assert [_total(D) for D in designs[:2]] == [6, 9]
+    with pytest.raises(Exception, match="make the design again"):
+        _total(designs[2])
+    con.execute("USE main")
+    right()
+    con.execute(f"CREATE TEMP {kind} d AS SELECT 100.0::DOUBLE AS x")
+    right(3)
+    for D in designs[:3]:
+        with pytest.raises(Exception, match=r"names these tables: ([^.]*, )?d[,.].*make the design again"):
+            _total(D)
+    over = design_matrix("~ x", con, table="vd")
+    assert _total(over) == 100
+    con.execute(f"DROP {kind} temp.d")
+    right()
+    with pytest.raises(Exception, match="make the design again"):
+        _total(over)
+
+
 def test_the_name_of_a_relation(con):
     con.execute('CREATE SCHEMA "S.1"')
     _values(con, '"S.1"."d""q"', 1, 2)
@@ -86,6 +120,16 @@ def test_the_name_of_a_relation(con):
     assert _total(D) == 3
     assert _total(design_matrix("~ x", con.sql("SELECT x + 1 AS x FROM d"))) == 6
     assert _total(design_matrix("~ x", con.table("d").filter("x > 9"))) == 0
+
+
+def test_a_temporary_table_in_place_of_another_one(con):
+    con.execute("CREATE TABLE one AS SELECT 1.0 AS x; CREATE TABLE two AS SELECT 2.0 AS x")
+    con.execute("CREATE VIEW pair AS SELECT one.x + 100 * two.x AS x FROM one, two; CREATE TEMP TABLE one AS SELECT 10.0 AS x")
+    D = design_matrix("~ x", con, table="pair")
+    assert _total(D) == 210
+    con.execute("DROP TABLE temp.one; CREATE TEMP TABLE two AS SELECT 20.0 AS x")
+    with pytest.raises(Exception, match="make the design again"):
+        _total(D)
 
 
 def test_the_catalog_has_the_table_that_duckdb_reads(con):

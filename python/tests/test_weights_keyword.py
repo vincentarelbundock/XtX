@@ -95,3 +95,17 @@ def test_remote_crossprod_weights():
                     call()
     finally:
         con.close()
+
+
+def test_weights_near_1e200_are_symmetric_and_in_range():
+    d = pd.DataFrame({"x": [1e200, 0.0, 0.0, 1.0], "z": [1e-200, 1.0, 2.0, 3.0], "f": list("abab")})
+    w = np.array([1e200, 1.0, 1.0, 1.0])
+    for terms in ("x + z", "x * f + z"):
+        D = design_matrix(terms, d)
+        j, k = list(D.columns).index("x"), list(D.columns).index("z")
+        for G in (D.crossprod(weights=w), D.T @ (w * D)):
+            np.testing.assert_array_equal(G, G.T)
+            np.testing.assert_allclose([G[j, k], G[k, k]], [1e200, 14.0], rtol=1e-15)
+    X, Z = design_matrix("0 + x", d), design_matrix("0 + z", d)
+    np.testing.assert_allclose(X.crossprod(Z, weights=w), 1e200, rtol=1e-15)
+    np.testing.assert_allclose(Z.crossprod(X, weights=w), 1e200, rtol=1e-15)

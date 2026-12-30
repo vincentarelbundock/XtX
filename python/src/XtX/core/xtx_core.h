@@ -18,6 +18,7 @@
 #ifndef XTX_CORE_H
 #define XTX_CORE_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -95,6 +96,23 @@ static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)
 {
     return rows == 0 ? 0 : 1 + (rows - 1) / size;
 }
+
+/* The number of the calling thread in its team (0 without OpenMP). */
+int xtx_thread_id(void);
+
+/* The threads available: the processors, or OpenMP's maximum when that is larger or
+   OMP_NUM_THREADS is set, capped by OMP_THREAD_LIMIT (1
+   without OpenMP).  The hosts give one in a forked process. */
+int xtx_max_threads(void);
+/* The threads to use of the `most` available: n of them (capped), all when n
+   is 0, a fraction rounded up when 0 < n < 1, and by default, n NaN, half of
+   them rounded up, or fewer when the CPU quota of the container is smaller and
+   OMP_NUM_THREADS is not set. */
+int xtx_threads(double n, int most);
+/* The CPUs that the control groups of the process allow, Inf without a limit
+   (Linux; versions 1 and 2): `groups` is /proc/self/cgroup and `root`
+   /sys/fs/cgroup, or copies for the tests. */
+double xtx_cpu_quota(const char *groups, const char *root);
 
 static inline int xtx_worker_count(int requested, xtx_len units)
 {
@@ -245,8 +263,35 @@ static inline void xtx_contraction_work(double *work, double cost)
 typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
 
+/* Sums in two levels.  A cell that adds its rows one at a time has an error
+   that grows with their number when they all round the same way: 9e-11 for
+   5e6 weights of 0.1.  A worker adds `every` rows to its accumulators, then
+   these to totals of their own, and clears them.  every is a multiple of
+   BLOCK, long enough for the second level to cost 1/128 of the first; it
+   depends on the dimensions only.  0: too few rows, nothing to do.
+   Set up by the calling thread; the accumulators may still be moved until the
+   first rows (part holds their addresses, `count` of them). */
+typedef struct {
+    int count, started;
+    xtx_len every, rows;
+    double **part, **total;
+    xtx_len *len;
+} xtx_sums;
+/* rows: those of the worker; work: the operations of a row */
+void xtx_sums_init(xtx_sums *S, xtx_len rows, double work, int count, double *const *part, const xtx_len *len);
+/* After `rows` more rows, at most xtx_sums_room() of them. */
+void xtx_sums_add(xtx_sums *S, xtx_len rows);
+static inline xtx_len xtx_sums_room(const xtx_sums *S, xtx_len rows)
+{
+    return S->every && S->every - S->rows < rows ? S->every - S->rows : rows;
+}
+/* The accumulators hold the whole sums. */
+void xtx_sums_end(xtx_sums *S);
+/* One for each of T workers, with accumulators acc[t] of len doubles. */
+xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len);
+
 /* The per-component arrays of a term have ncap entries (its number of
-   components, at most SMAXC - 1), in storage the host provides
+   components; more than SMAXC - 1 for xtx_core_fill() alone), in storage the host provides
    (xtx_core_term_store()), so that a term takes the memory of the
    components it has rather than of SMAXC. */
 typedef struct {
@@ -258,11 +303,13 @@ typedef struct {
     const double **cm;   /* dense contrasts, nrc x fnc; NULL with an index map */
     const int **cmap;    /* the index map (nrc ints), or NULL */
     const double **num;
+    const int **inum;    /* the values when they are integers (num is NULL), for xtx_core_fill() alone */
     int *nvar;           /* index of each numeric's variable */
     int *nnc, *nstride;
     /* the components in the order they were added (the formula's): kind
        (0 factor, 1 numeric) and index among the factors or numerics */
     int *ckind, *cidx;
+    const void *dummy;   /* NULL, or the term with factors whose one column this numeric term is (X'WX) */
 } sterm;
 
 typedef struct {
@@ -275,8 +322,9 @@ typedef struct {
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts
    (or marks the term too large for the structured kernels: L = -1).
-   `store` holds the arrays of the term's `ncomp` components (at most
-   SMAXC - 1): xtx_core_term_store(ncomp) bytes, aligned for a pointer,
+   `store` holds the arrays of the term's `ncomp` components (the host
+   checks that there are fewer than SMAXC, except for xtx_core_fill()):
+   xtx_core_term_store(ncomp) bytes, aligned for a pointer,
    that must outlive the term (a multiple of 16 bytes, so that the stores
    of several terms can follow one another in one block). */
 size_t xtx_core_term_store(int ncomp);
@@ -292,6 +340,8 @@ void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int l
    dense algorithm). */
 const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
+/* The same with integers, INT_MIN for a missing one: xtx_core_fill() alone reads them. */
+void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
 void xtx_core_term_intercept(sterm *T, int off);
@@ -511,35 +561,47 @@ int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
 int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
                       int threads, double *prediction, double *product);
 void xtx_core_numeric_block(const sctx *, xtx_len, int, int, double *);
-void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *out);
+/* out = X' diag(w) Y (pa x pb) for two designs of the same rows that both pass
+   xtx_core_struct_ok(), w n weights (a product of scales) or NULL,
+   from the sums by cell of the pairs of terms with one on each side; the
+   symmetric product when the two designs are the same arrays.  Returns 0,
+   leaving out alone, when the row entries (xtx_rows_gram_sel()) are the better
+   kernel: tables of more than `cap` doubles, or with many cells per row, or
+   weights out of the bounds of xtx_core_safe_product(). */
+int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, int nthreads, double *out);
 
 /* One mode of a product with a Kronecker product of contrasts: X is l x R,
    A l x ka; o (R x ka) gets sum_a X[a, r] A[a, i] at column i. */
 void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka, double *o);
 /* xtx_core_kron_mode() with A the index map `map` (l ints). */
 void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka, double *o);
-/* Does every row of the l x k matrix A have at most one non-zero entry?
-   Then col[a] (-1 for none) and val[a] for each row. */
-int xtx_core_selection(const double *A, int l, int k, int *col, double *val);
+/* Does every row of the l x k contrast matrix A have at most one non-zero
+   entry (treatment, SAS or indicator contrasts)?  Then col[a] (-1 for none)
+   and val[a] for each row.  A NULL: the index map `map`, always one. */
+int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, double *val);
 /* X k x R contracted with a selection: o (R x l), o[r, a] = val[a] X[col[a], r]. */
 void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int *col,
 			     const double *val, double *o);
 
-/* The dense model matrix X (n x p, column-major; every entry is written):
+/* The dense model matrix X (n x k, column-major; every entry is written): the
+   columns `cols` (k of them, 1-based), or all of them (NULL, k = p).
    X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
    the product of its components' values (numeric values and contrast
-   entries) in the order formulaic multiplies them: the product of the
-   components with several columns, in the order they were added, times
-   the product of the components with one column, in that order:
-   ((m_1 m_2) ...) ((s_1 s_2) ...). (The R package has its own fill, in
-   the order of R's model.matrix().) */
-void xtx_core_fill(const sctx *S, int nthreads, double *X);
+   entries) in the order of the host (XTX_ROWS_SEQUENTIAL or
+   XTX_ROWS_FORMULAIC, below).  na: the value of a code without a level and of
+   a missing integer. */
+void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
    (terms with no component skipped).  xtx_core_gsum_rows(): Q. */
 int xtx_core_gsum_rows(const sctx *S);
+/* Are the Q x G[k] tables of acceptable size, or do the row entries serve
+   better?  The bound is relative to the G x p sums that every kernel returns:
+   a fixed one sent fits with millions of levels to a kernel five times
+   slower. */
+int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
 			  const double *w, int nthreads, double **mats);
 
@@ -558,15 +620,21 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
 
-/* o = diag(X V X') (n), V p x p finite.  Returns 0, leaving o untouched,
-   when the tables of the factors' terms would hold more than `cap` doubles
+/* o = diag(X V X') (n), V p x p finite, and xb = X b unless b is NULL.
+   Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
    (the caller then uses a row kernel). */
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *b, double *xb);
-int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
+
+/* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows,
+   and xb = X b unless b is NULL.
+   Returns 0 when V is out of the bounds of the structured kernels or a result is
+   not finite (the host then computes the products as written). */
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+                        const double *b, double *xb);
 
 /* Is the design wide with few non-zeros per row, so that a row kernel
-   beats xtx_core_quad()?  The maximum support over all levels, so that
+   beats xtx_core_predict()?  The maximum support over all levels, so that
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
@@ -577,16 +645,6 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
    Q x G cells of xtx_core_struct_gsum() (M, leading dimension ldm >= Q;
    the rows after those of the terms, the sums of Y, are ignored). */
 void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
-/* The same in two steps, so that the part that depends on the design only
-   (the contrasts' non-zero entries and the columns of the terms) is built
-   once: xtx_core_gsum_plan_size() is the size in bytes of the plan,
-   xtx_core_gsum_plan() fills a buffer of that size (doubles, for the
-   alignment) and xtx_core_gsum_apply() is xtx_core_gsum_contract() with
-   the plan (nplan: its length in doubles, checked against the design).
-   The plan is valid for the design it was made from. */
-size_t xtx_core_gsum_plan_size(const sctx *S);
-void xtx_core_gsum_plan(const sctx *S, double *plan);
-void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const double *M, int ldm, int G, double *o);
 /* end 3fya */
 
 /* ------------------------------------------------------------------------
@@ -605,11 +663,6 @@ typedef struct {
     const int *rowbad;
 } xtx_crows;
 
-/* Cached sparse rows of the contrast `sel` of variable `var` (the fields
-   fvar and fsel of the sterm), or NULL: the core then builds them.  Lets a
-   host keep them across calls. */
-typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
-
 /* The order of the multiplications that give a dense entry, which differs
    by host: SEQUENTIAL multiplies the components one after the other, each
    new value times the running product (R's model.matrix()); FORMULAIC
@@ -620,11 +673,10 @@ typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
 #define XTX_ROWS_FORMULAIC 1
 
 /* The rows of an sctx.  `na`: the value of a column whose factor code is
-   missing or out of range (NA_real_ in R, NaN in Python); `lookup` may be
-   NULL.  Allocated with xtx_alloc(); S and what it points to must outlive
+   missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
 typedef struct xtx_rows xtx_rows;
-xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg);
+xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
 
 /* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
    the same dimensions (d2 and the scales optional; a scale of length 1 is
@@ -663,14 +715,12 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
-/* o = diag(J V J') (n) for a finite p x p V. */
+/* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
-/* Prediction and its quadratic form share one set of active entries. */
+/* out = diag(J V J') (n) for a finite p x p V, and xb = J b unless b is NULL. */
 void xtx_rows_predict(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
                       int nthreads, double *out, const double *b, double *xb);
-void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
-		   int nthreads, double *o);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
@@ -678,10 +728,6 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
-   weights, one per computed row. */
-void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		   const double *w, int nthreads, double *o);
 /* Selection for a block of a structured product. pp = parent columns'
    product; na, nb = requested dimensions. Pass entries = -1 first:
    returns -1 only when an estimate of row entries is needed, otherwise
@@ -702,9 +748,8 @@ void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int b
    using p doubles of scratch. Matrices are column-major. */
 void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
                   double *tmp, double *out);
-/* Diagonal of J[, cols] V J[, cols]' for k selected columns only. */
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out);
+/* The same for the k selected columns J[, cols], each row times outer[i]
+   unless outer is NULL. */
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out,
                           const double *b, double *xb);
@@ -713,8 +758,8 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
    only (the dense block's NaN and Inf semantics; a column left out never
    counts).  ca: na 0-based columns of A, in any order, repeats allowed
    (NULL: all of them, na = p of A); the same for cb.  B NULL: B = A, and
-   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows,
-   w as in xtx_rows_gram(); grp (NULL: G = 1): one code per computed row,
+   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows: see
+   above; w: NULL or n weights, one per computed row; grp (NULL: G = 1): one code per computed row,
    the block of group g (1 .. G) at o + na nb (g - 1), a row whose code is
    outside 1 .. G left out. */
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
@@ -740,7 +785,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
 /* end xrtg */
 
 /* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
+   Groupings: keys (keys.c), grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
    ------------------------------------------------------------------------ */
 /* begin a2yq */
 /* Codes are int32 vectors with values 1..G; the integer NA is INT_MIN (R's
@@ -759,6 +804,32 @@ void xtx_codes_check(const int *codes, xtx_len n, int G);
 /* Sums of the columns of W (n x k, column-major unless row_major) within groups: out is
    G x k, column-major, filled here. */
 void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int nthreads, double *out);
+
+/* Reductions of columns within groups that need more than sums.  Rows arrive
+   in blocks of any size, so that a host never forms the whole matrix, and the
+   results do not depend on the blocks:
+
+     A = xtx_stat_start(memory, op, G, p, na, out);
+     do { for each block of rows: xtx_stat_add(A, ...); } while (xtx_stat_next(A));
+
+   xtx_stat_next() is 1 when the statistic needs another pass over the same
+   blocks (var and sd: two, and one more each when the sums or the squares of a
+   group leave the range of a double), and 0 once out (G x p) holds the results, `na` where a group
+   has a missing value or too few rows.  "varying" gives 0 or 1 per group; the
+   minimum or maximum of 0 and -0 is the first of them.  codes: 1..G, or NULL
+   for one group; X: m x p, columns ld apart; w: NULL, or whole nonnegative
+   frequencies ("var" and "sd" only; a row of frequency 0 is skipped).
+   memory: xtx_stat_size() bytes, aligned for a double. */
+enum { XTX_STAT_MIN, XTX_STAT_MAX, XTX_STAT_VARYING, XTX_STAT_NOBS, XTX_STAT_VAR, XTX_STAT_SD };
+typedef struct xtx_stat xtx_stat;
+int xtx_stat_code(const char *name);  /* the op of a name, or -1 */
+size_t xtx_stat_size(int op, int G, int p);
+xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w);
+int xtx_stat_next(xtx_stat *A);
+/* After the results: the same rows and groups again, for p other columns (at
+   most those of the start). */
+void xtx_stat_columns(xtx_stat *A, int p, double *out);
 
 /* Weighted crosstabs of the codes a (1..Ga) with each of K code vectors
    b[k] (1..Gb[k]), as compressed sparse rows (by a) of the Ga x Gb[k]
@@ -781,35 +852,44 @@ int xtx_group_nested(const int *a, const int *b, xtx_len n, int Gb);
    is G x K (column-major), out n x K. */
 void xtx_group_lookup(const double *values, xtx_len G, int K, const int *codes, xtx_len n, double na, double *out);
 
-/* Codes of a grouping variable without missing values: kinds of input. */
-#define XTX_KIND_INT 0     /* int32 */
-#define XTX_KIND_DOUBLE 1  /* double */
-#define XTX_KIND_PTR 2     /* an array of pointers (interned strings), equal by address */
+/* The keys of groupings (keys.c).  A key is one or more variables with a value
+   per row, each of a kind that says what x points to.  For XTX_KEY_INT and
+   XTX_KEY_INT64, na: is the least value of the type a missing one?  A NaN is
+   missing.  XTX_KEY_TEXT: pointers to interned texts, equal when the pointers
+   are, `missing` that of a missing one, and text() gives the bytes, UTF-8 and
+   ending in 0.  XTX_KEY_CODES: positions 1..G in values that the host has put
+   in order (a factor), any other number missing. */
+enum { XTX_KEY_INT, XTX_KEY_INT64, XTX_KEY_UINT64, XTX_KEY_DOUBLE, XTX_KEY_TEXT, XTX_KEY_CODES };
+typedef struct {
+    int kind;
+    const void *x;
+    int na;
+    int G;
+    const void *missing;
+    const char *(*text)(const void *);
+} xtx_key;
 
-/* The way to code x (n values): 0 when n == 0, or x has a missing value or is
-   of a kind that cannot be coded directly (NA for ints, NaN for doubles); 1
-   for direct indexing (integer-valued, range R = max - min + 1 no larger than
-   maxrange: lo and R are set); 2 for hashing. */
-int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo, int *R);
-/* Direct indexing (scan returned 1): fills map (R ints) with the rows per
-   value and returns the number of levels G. */
-int xtx_code_direct_count(int kind, const void *x, xtx_len n, double lo, int R, int *map);
-/* Then the G values (ints, or doubles for XTX_KIND_DOUBLE) and rows per level
-   in increasing order of the values; map becomes value -> level (1-based). */
-void xtx_code_direct_levels(int kind, double lo, int R, int *map, int *counts, void *vals);
-/* The n codes (when G == R the map is not read). */
-void xtx_code_direct_fill(int kind, const void *x, xtx_len n, double lo, int R, int G, const int *map, int *codes);
-/* Hashing: the n codes in order of first appearance; returns G, with the row
-   (0-based) where each level first appears and its number of rows (scratch),
-   or -1 when a value is missing (na: the missing pointer for XTX_KIND_PTR).
-   Doubles are equal when == (0 and -0). */
-int xtx_code_hash(int kind, const void *x, xtx_len n, const void *na, int *codes, xtx_len **first, int **counts);
-/* out = rank[codes] (rank: Gr ints). */
-void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *out);
-/* Combined codes of the pairs (a, b) that occur, in lexicographic order:
-   fills codes (n ints), returns G, with the first row (1-based) of each level
-   and its number of rows (scratch). */
-int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
+/* The groups of the rows: the combinations of values that occur, sorted by the
+   first variable, then the second and so on, numbers by value, texts by their
+   bytes, codes as they are.  Fills codes (n ints, 1..G) and g, all scratch:
+   the rows of each group, and levels[j], the value of variable j in each: ints
+   (XTX_KEY_INT, XTX_KEY_CODES), int64_t, uint64_t, double, or the row
+   (xtx_len, 0-based) where a text first occurs.  When g->same, the only
+   variable holds the codes already, and `codes` is not written.  Returns 0, or
+   the number (from 1) of the first variable with a missing value. */
+typedef struct { int G, same; const int *counts; const void *const *levels; } xtx_groups;
+int xtx_key_groups(int K, const xtx_key *key, xtx_len n, int *codes, xtx_groups *g);
+
+/* The rows of new data among G known groups, given by the values of each
+   variable in them: codes[i] (n ints) is the first group with the values of
+   row i, or `none` when there is none or a value is missing.  Numbers of any
+   two types are equal when their values are; texts and codes compare only with
+   their own kind (codes: positions in the same values).  Returns the sum of
+   XTX_KEY_MISSING when a known group has a missing value, and XTX_KEY_REPEATED
+   when two are the same. */
+enum { XTX_KEY_MISSING = 1, XTX_KEY_REPEATED = 2 };
+int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, int G, int none, int *codes);
+
 /* Groups of identical rows.  The key columns are nint int32 columns ic[j] and
    ndbl double columns dc[j], n values each: two rows are identical when all
    their key columns have the same bits.  Returns the number U of distinct
@@ -1080,8 +1160,8 @@ int xtx_sql_alpha(int c);
    "mariadb", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
 int xtx_sql_dialect(const char *name);
 /* A statement of the package, in the SQL of a database (a copy); `cols`: the names of the Boolean columns of the
-   source, which some databases do not cast to numbers, and of its text columns, which some compare without case;
-   `kinds`: one character for each, 'b' or 't'.  NULL when memory runs out. */
+   source, which some databases do not cast to numbers, of its text columns, which some compare without case, and of
+   those of numbers, which can hold text in SQLite; `kinds`: one character for each, 'b', 't' or 'n'.  NULL when memory runs out. */
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds);
 
 /* A token of a statement: its kind k (i name, q "name", s string, n number, o operator of two characters, else the
@@ -1095,10 +1175,13 @@ int xtx_sql_after(const xtx_sql_token *t, int i);
 int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi, const char *w);
 
 /* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
-   views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not
-   seen: a random function inside a macro, and what the table functions of a view read. */
+   tables and views that it may read, from the query xtx_sql_definitions() (name, text, temporary, place)?  -1 when memory
+   runs out.  Not seen: a random function inside a macro, and what the table functions of a view read. */
 int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
-char *xtx_sql_definitions(void);
+char *xtx_sql_definitions(const char *text);
+/* The statement of its rows, which stops when a temporary table made later hides one that it reads. */
+char *xtx_sql_source(const char *select, const char *text, int n, const char *const *names, const char *const *texts,
+                     const double *temporary, const char *place);
 char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a table now: db, schema, name, stored */
 
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
@@ -1119,10 +1202,74 @@ int xtx_sql_repeatable(const char *sql);
 /* For ordinary generated scans, preflight the shared base just once.
    xtx_sql_fuse still validates each complete statement before merging. */
 int xtx_sql_fusible(const char *sql, int base_only);
-/* n records in m ints: flags (1 reduction, 2 requested), arity, zero-based
-   earlier dependencies. stage[n]: -1 dead, even algebra, odd parallel sums.
-   Returns 0 on malformed input. */
-int xtx_graph_schedule(int n, int m, const int *graph, int *stage);
+/* ---- The plan of a design_fuse() block (plan.c) ----
+
+   graph: for each of the n operations its kind, whether it sums over the rows (0 or 1; the planner knows it already of
+   products, sums and means), the number of its inputs, and the inputs. An input from 0 up is an earlier operation; -1, -2, ... are the values from outside of the block, which
+   the host numbers by identity. Kinds 3 to 17 are the arithmetic of the row programs (XTX_EXPR_*). An operation with
+   arguments that its kind does not list below has them too as inputs, after those, or is XTX_OP_HOST with the
+   operations that it reads. Two operations of one kind, not XTX_OP_HOST, with the same inputs are one operation: the
+   host records only the first, when these are operations, numbers, or a grouping. */
+#define XTX_PLAN_NONE INT_MIN	/* no input, no operation; NA_integer_ in R */
+enum {
+    XTX_OP_HOST = 0,		/* only the host knows what it does */
+    XTX_OP_SAME = 32,		/* its input, unchanged */
+    XTX_OP_COLUMN,		/* a vector as a matrix with one column */
+    XTX_OP_TRANSPOSE,
+    XTX_OP_INVERSE,
+    XTX_OP_PRODUCT,		/* X B */
+    XTX_OP_CROSS,		/* X'Y; X'X when they are the same */
+    XTX_OP_GRAM,		/* X, w: X' diag(w) X; X alone: X'X */
+    XTX_OP_GRAM_DIAGONAL,	/* X, w or X alone: the diagonal of that matrix */
+    XTX_OP_QUADRATIC,		/* X, V: diag(X V X') */
+    XTX_OP_SUM, XTX_OP_MEAN,	/* of all elements */
+    XTX_OP_LOOKUP,		/* g, M: the row of M of the group of each row */
+    XTX_OP_SWEEP,		/* X: each column with one number of its own */
+    XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
+    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
+};
+/* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
+   request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this
+   request, and a step dropped it. An operation that is needed again after that gets a plan without passes, which is the
+   last one, so that every other plan computes an operation for the first time or declines one: there are at most 2n + 1. */
+enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8, XTX_OP_DROPPED = 16 };
+/* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
+   design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
+enum {
+    XTX_VALUE_OTHER, XTX_VALUE_DOUBLE, XTX_VALUE_INTEGER, XTX_VALUE_LOGICAL,
+    XTX_VALUE_DENSE,		/* a design in memory that is one matrix, without weights, with rows and columns */
+    XTX_VALUE_DESIGN,		/* one that the structured kernels take */
+    XTX_VALUE_COMBINED,		/* another design in memory: a sum of two, or some columns */
+    XTX_VALUE_SCALED
+};
+typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_value;
+/* The steps, in the order to run them. A host that cannot do ROWS, GRAM, PREDICT or COPY (a value out of the range of a
+   kernel) marks the operations that the step computes as declined and asks for another plan. */
+enum {
+    XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
+    XTX_STEP_CONSTANT,		/* the operations XTX_OP_VARYING whose X has one value by group; comes first */
+    XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
+    XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions g, h and total (-1: none),
+                                   the dimensions of the response, 1 for a sum of logicals, the number of inputs,
+                                   the inputs, the instructions (three numbers each) */
+    XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
+    XTX_STEP_PREDICT,		/* X b, diag(X V X') */
+    XTX_STEP_CALL,		/* run this operation */
+    XTX_STEP_SCORES,		/* operation, S: S'S of the next step, where the caller gets S anyway */
+    XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
+    XTX_STEP_COPY,		/* operation, the one with the same Gram matrix */
+    XTX_STEP_DROP,		/* nothing reads these values any more */
+    XTX_STEP_COLLECT		/* turn the values of these requested operations into what the caller gets */
+};
+/* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
+   their numbers: that of number k, or NULL. */
+const char *xtx_plan_name(int table, int k);
+/* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
+   a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
+   matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
+   even for algebra, odd for sums over the rows. */
+int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
+              const xtx_value *value, int recycle, int *stage, int *size);
 int xtx_sql_column_limit(const char *dialect);
 int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
 xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,
@@ -1311,6 +1458,11 @@ char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const
 char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
+char *xtx_sql_rename_table(const char *from, const char *to);
+/* MySQL and MariaDB, all or nothing: `name` becomes `old`, and the table `with` becomes `name`. */
+char *xtx_sql_swap_table(const char *name, const char *old, const char *with);
+char *xtx_sql_delete_table(const char *name);		/* (an error where there is no such table, or a view) */
+char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);
 /* The constant of a DATE, from its text YYYY-MM-DD (NULL: another text). */
@@ -1318,8 +1470,9 @@ char *xtx_sql_date(const char *iso);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
-/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
-char *xtx_sql_copy(const char *name, const char *from);
+/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names); no row if one of the
+   n expressions `times` over the rows of `select` is a time in nanoseconds (DuckDB). */
+char *xtx_sql_copy(const char *name, const char *from, const char *select, int n, const char *const *times);
 /* The rows used, or `limit` of them (< 0: all): n expressions over the source, named `names` (raw names; NULL: as they
    are). */
 char *xtx_sql_rows(const char *select, const char *filter, int n, const char *const *exprs,
@@ -1375,6 +1528,12 @@ char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* The same, where a first argument that has guards of its own is computed once, by a lambda (DuckDB).  The other argument
    reads no column. */
 char *xtx_sql_fn_once(const char *name, int n, const char *const *args);
+/* The statement that creates a macro of DuckDB, by name: xtx_pnorm, xtx_qnorm, xtx_dnorm, xtx_pcauchy (which the functions of
+   those names call), xtx_expm1, and xtx_round_digits, xtx_signif and xtx_pow10, which they call. */
+char *xtx_sql_macro(const char *name);
+/* round(x, digits) and signif(x, digits) of R, digit for digit, for a double `x`.  They call a macro, except for some digits. */
+char *xtx_sql_round(const char *x, double digits);
+char *xtx_sql_signif(const char *x, double digits);
 /* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
    `a` and `b`, "%in%" with `b` the list of constants (it can be empty; nan_b: a missing value is one of them), or
    "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and DuckDB puts NaN above every number: nan_a and nan_b
@@ -1404,7 +1563,7 @@ typedef struct {
     const int *text;            /* by key: return it as the text of the database (NULL: none) */
 } xtx_sql_reduce_req;
 char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
-/* The constants s, as text (of the type `type`, NULL: none), then x, as doubles, with ", " between them. */
+/* The constants s, as text (or literals of the type `type`: DATE, TIME, TIMESTAMP), then x, as doubles, with ", " between them. */
 char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, const char *type);
 /* n expressions with their (raw) names, for a SELECT; or, with `select`, the SELECT that adds them to its columns. */
 char *xtx_sql_items(const char *select, int n, const char *const *exprs, const char *const *names);
@@ -1445,12 +1604,10 @@ char *xtx_sql_products(const char *select, const char *filter, int n, const char
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
    if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
-/* N'(N / d) and N'(b / d) for the sums N of `w` by pair of the keys g and h, and d of `w` and b of the columns `x` by g
-   (DuckDB).  With `gram`, rows with rhs = 0: the levels i <= j of h that share a group, with the value z and its reflection
-   zt, which can round differently.  With x, rows with rhs = 1 by level i = j: v1, ....  On the rows with rhs = 1, or those with
-   i = j if there are none: nr, the rows of the level, and ng, the groups of g. */
-char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
-                     int p, const char *const *x, int gram);
+/* The sums v1, ... of the columns x by each of the `codes`, one grouping set each, g1, ... (never missing: the rows of set i
+   are those with g<i>), and vn1, ..., the missing values.  A database without grouping sets reads b once for each, and MySQL
+   refuses that where the source names a temporary table, unless b is in a WITH. */
+char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x);
 /* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
    products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
    values present in the columns `counted`. */

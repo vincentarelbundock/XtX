@@ -326,4 +326,35 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     test_con_done(con)
 }
 
+## weights near 1e200: exactly symmetric, and right where w * x * z is in range
+## though w * x or w * z is not
+d <- data.frame(x = c(1e200, 0, 0, 1), z = c(1e-200, 1, 2, 3), f = factor(c("a", "b", "a", "b")))
+w <- c(1e200, 1, 1, 1)
+for (fo in list(~ x + z, ~ z + x, ~ z + f, ~ x * f + z)) {
+    D <- design_matrix(fo, d)
+    for (G in list(crossprod(D, weights = w), crossprod(D, D, weights = w), crossprod(D, w * D))) {
+        expect_identical(G, t(G))
+        if (all(c("x", "z") %in% colnames(D))) expect_equal(G["x", "z"], 1e200, tolerance = 1e-15)
+        expect_equal(G["z", "z"], 14, tolerance = 1e-15)
+    }
+}
+Z <- design_matrix(~ 0 + z, d)
+X <- design_matrix(~ 0 + x, d)
+expect_equal(crossprod(X, Z, weights = w)[1, 1], 1e200, tolerance = 1e-15)
+expect_equal(crossprod(Z, X, weights = w)[1, 1], 1e200, tolerance = 1e-15)
+## missing and infinite weights: those of the dense product
+for (bad in c(NA, NaN, Inf, -Inf)) {
+    e <- data.frame(x = c(1, 0, 2), z = c(0, 3, 4))
+    D <- design_matrix(~ x + z, e)
+    v <- c(1, bad, 1e200)
+    M <- model.matrix(~ x + z, e)
+    expect_equal(crossprod(D, weights = v), crossprod(M, v * M))
+}
+set.seed(8)
+d <- data.frame(x = rnorm(300), f = factor(rep(1:3, 100)))
+w <- 10^runif(300, 190, 200)
+D <- design_matrix(~ x * f, d)
+expect_identical(crossprod(D, weights = w), t(crossprod(D, weights = w)))
+expect_equal(crossprod(D, weights = w), crossprod(as.matrix(D), w * as.matrix(D)))
+
 options(op_matprod)

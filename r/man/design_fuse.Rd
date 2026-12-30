@@ -43,7 +43,7 @@ fail, the error of the first.
 Pass a block in braces or name the operations individually. A block
 returns its last expression, often a list. While the block runs, XtX
 records operations on designs, groupings, remote columns and their
-results, including calls inside ordinary helper functions. Only the
+results, including calls inside your helper functions. Only the
 operations required for the returned values run. Assignments are local
 to the block. Operations on plain R values run as usual.
 }
@@ -74,18 +74,27 @@ grouping and the same factors. The others are separate queries.
 }
 \section{Blocks}{
 
-In a block, products, grouped means and sums, arithmetic, solves,
-transposes, common reductions and indexing can all be deferred.
-Use \code{design_compute(x)} to evaluate and cache a result before using it
-in control flow or a function that needs ordinary values. Printing,
-coercion and requests for unknown dimensions can also force evaluation.
+An expression has the same value in a block as outside of it. Products,
+grouped means and sums, arithmetic, mathematical functions, reductions
+such as \code{sum()}, \code{colSums()} and \code{mean()}, \code{solve()}, \code{chol()}, \code{t()},
+\code{diag()}, \code{drop()}, \code{c()}, \code{cbind()} and indexing are deferred, also in
+lists, in \code{lapply()} and inside helper functions: those that you define,
+or those of the package that wrote the block.
+
+Any other function gets ordinary values. The results that a call names
+are computed when it runs, and the operations written in the call do not
+share their work with the rest of the block. So do \code{if}, \code{while}, an
+assignment to a part of a result (\code{A[1, 1] <- 0}), the functions of other
+packages, and functions that read the code of their call, with
+\code{substitute()} for example. \code{design_compute(x)} computes and keeps a
+result explicitly.
 \code{design_explain(x)} reports the operations needed for \code{x} without running
 them. A negative stage is unused, an odd stage contains reductions
 that can share work, and an even stage contains the intervening algebra.
 
 Keep inputs and database tables unchanged until the block finishes.
 Use one block per iteration when later iterations depend on the values
-of earlier ones. Blocks cannot be nested. In memory a block can share
+of earlier ones. A block inside of another one runs on its own. In memory a block can share
 a Gram and a response product and form the cross-product of demeaned
 rows in bounded blocks. On remote designs, grouped statistics can
 remain in SQL even when the grouping was made before the block.
@@ -123,13 +132,9 @@ ordinary evaluation. Use \code{design_explain(result, analyze = TRUE)} inside
 the block to check for \verb{tiled row expressions}.
 
 Supported expressions include arithmetic, \code{exp()}, \code{log()}, \code{expm1()},
-\code{log1p()}, \code{sqrt()}, \code{abs()}, \code{sign()}, \code{<} and the default inverse logit.
-Since
-\code{stats::plogis()} does not dispatch on its input, use \code{plogis(eta)}
-directly in the block. For a helper defined outside the block, pass
-\code{plogis} as a function argument or use \code{stats::plogis(design_compute(eta))}
-to evaluate the prediction first. With remote data, the database computes
-\code{plogis(eta)}; outside a block, write \code{with(D, plogis(eta))}.
+\code{log1p()}, \code{sqrt()}, \code{abs()}, \code{sign()}, \code{<} and \code{plogis()}, the inverse
+logit. With remote data, the database computes \code{plogis(eta)}; outside a
+block, write \code{with(D, plogis(eta))}.
 }
 
 \section{Explicit compression}{

@@ -120,6 +120,8 @@ xtx_cbind <- function(..., deparse.level = 1) {
     keep <- !vapply(args, is.null, NA)
     args <- args[keep]
     nm <- nm[keep]
+    grouped <- vapply(args, inherits, NA, "xtx_group_stat")
+    args[grouped] <- lapply(args[grouped], as.matrix)
     if (any(vapply(args, inherits, NA, "xtx_groups"))) {
         stop(
             "A grouping has no columns to bind: use one grouping of both keys, or `g %*% values` for a value per row.",
@@ -132,6 +134,10 @@ xtx_cbind <- function(..., deparse.level = 1) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
     args[design] <- xtx_cbind_designs(args[design])
+    if (!any(design | remote)) {
+        names(args) <- nm
+        return(do.call(cbind, args))
+    }
     if (!any(remote)) {
         names(args) <- nm
         n <- nrow(args[[which(design)[1L]]])
@@ -167,6 +173,100 @@ cbind.xtx_column <- xtx_cbind
 
 #' @export
 cbind.xtx_groups <- xtx_cbind
+
+#' @export
+cbind.xtx_group_stat <- xtx_cbind
+
+## rbind() of designs is the matrix of their rows: designs with other levels
+## or transformations have no common design. One function for each class, as
+## for cbind().
+xtx_rbind <- function(..., deparse.level = 1) {
+    args <- list(...)
+    nm <- names(args) %||% character(length(args))
+    if (!identical(as.integer(deparse.level), 0L)) {
+        ex <- as.list(substitute(list(...)))[-1L]
+        sym <- vapply(ex, is.symbol, NA)
+        if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
+    }
+    names(args) <- nm
+    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
+        return(xtx_defer("rbind", c(args, list(deparse.level = 0L))))
+    }
+    if (any(vapply(args, function(a) xtx_is_column(a) || xtx_is_remote(a), NA))) {
+        stop("The rows of remote data stay in the database: make a view of both tables, and one design of it.", call. = FALSE)
+    }
+    if (any(vapply(args, inherits, NA, "xtx_groups"))) {
+        stop("A grouping has no rows to bind: make one grouping of the values of both.", call. = FALSE)
+    }
+    dense <- vapply(args, function(a) xtx_is_any_design(a) || inherits(a, "xtx_group_stat"), NA)
+    args[dense] <- lapply(args[dense], as.matrix)
+    do.call(rbind, args)
+}
+
+#' @rdname design_methods
+#' @export
+rbind.xtx_matrix <- xtx_rbind
+
+#' @export
+rbind.xtx_remote <- xtx_rbind
+
+#' @export
+rbind.xtx_sub <- xtx_rbind
+
+#' @export
+rbind.xtx_column <- xtx_rbind
+
+#' @export
+rbind.xtx_groups <- xtx_rbind
+
+#' @export
+rbind.xtx_group_stat <- xtx_rbind
+
+#' @export
+rbind.xtx_graph_node <- xtx_rbind
+
+## Which values of a design are missing: those of its matrix.
+#' @rdname design_methods
+#' @export
+is.na.xtx_matrix <- function(x) is.na(if (xtx_is_remote(x)) xtx_design_columns(x) else as.matrix(x))
+
+#' @export
+is.na.xtx_remote <- is.na.xtx_matrix
+
+#' @export
+is.na.xtx_sub <- is.na.xtx_matrix
+
+#' @export
+is.na.xtx_group_stat <- function(x) is.na(as.matrix(x))
+
+#' @rdname design_methods
+#' @export
+anyNA.xtx_matrix <- function(x, recursive = FALSE) {
+    if (xtx_is_remote(x)) {
+        return(anyNA(xtx_design_columns(x)))
+    }
+    if (design_finite(x)) {
+        return(FALSE)
+    }
+    ## (an infinite value is not missing: read the rows that are not finite)
+    rows <- which(!finite_rows(x))
+    for (first in seq.int(1L, length(rows), by = 10000L)) {
+        if (anyNA(as.matrix(x[rows[first:min(first + 9999L, length(rows))], ]))) return(TRUE)
+    }
+    FALSE
+}
+
+#' @export
+anyNA.xtx_remote <- anyNA.xtx_matrix
+
+#' @export
+anyNA.xtx_sub <- anyNA.xtx_matrix
+
+#' @export
+anyNA.xtx_column <- function(x, recursive = FALSE) any(xtx_column_aggregates(x, "missing")$missing > 0)
+
+#' @export
+anyNA.xtx_group_stat <- function(x, recursive = FALSE) anyNA(as.matrix(x))
 
 ## ---- products ----
 

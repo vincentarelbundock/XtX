@@ -243,7 +243,7 @@ class DialectConnection:
         out = {c: _type(t) for c, t in columns}
         if not out:
             raise ValueError(f"The database has no table or view `{table}`.")
-        kinds = {"BOOLEAN": "b", "VARCHAR": "t"}
+        kinds = {"BOOLEAN": "b", "VARCHAR": "t", "DOUBLE": "n", "BIGINT": "n", "INTEGER": "n"}
         self._names = [c for c, t in out.items() if t in kinds]
         self._kinds = "".join(kinds[out[c]] for c in self._names)
         return "SELECT * FROM " + ref, out

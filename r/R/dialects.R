@@ -2,8 +2,8 @@
 ## core/dialect.c). Every statement is written in DuckDB's SQL. The
 ## connection of another database is held as an `xtx_db`, a list with the DBI
 ## connection (`con`), the name of its SQL (`dialect`) and the names of its
-## Boolean and text columns (`state$cols`, with "b" or "t" for each in
-## `state$kinds`), and the functions below, which stand for
+## Boolean, text and numeric columns (`state$cols`, with "b", "t" or "n" for
+## each in `state$kinds`), and the functions below, which stand for
 ## those of DBI everywhere in the package, translate each statement just
 ## before it is sent. With a DuckDB connection they are DBI's functions.
 
@@ -78,8 +78,13 @@ xtx_db_columns <- function(d) {
 ## SQLite refuses text in a numeric column (put_from() in core/dialect.c). And
 ## D %*% b refuses a level that the design does not know (xtx_sqlpred_strict()
 ## in core/xtx_core.h); MySQL and MariaDB have no error with a text of ours.
-xtx_db_run <- function(expr) {
+## A driver only says that a closed connection is not valid.
+xtx_db_run <- function(con, expr) {
     withCallingHandlers(expr, error = function(e) {
+        if (!isTRUE(tryCatch(xtx_db_valid(con), error = function(e) FALSE))) {
+            stop("The connection of this remote data is closed, or comes from another R session (readRDS()): ",
+                 "make the design again on an open connection.", call. = FALSE)
+        }
         found <- function(pattern) regmatches(conditionMessage(e), regexec(pattern, conditionMessage(e)))[[1L]]
         key <- found("the grouping variable `(.*)` has missing values")
         if (length(key)) stop(xtx_groups_na_msg(key[2L]), call. = FALSE)
@@ -103,7 +108,7 @@ xtx_db_get <- function(con, sql) {
     previous <- xtx_graph_context$busy
     xtx_graph_context$busy <- con
     on.exit(xtx_graph_context$busy <- previous)
-    result <- xtx_db_run(DBI::dbGetQuery(xtx_db_raw(con), stmt))
+    result <- xtx_db_run(con, DBI::dbGetQuery(xtx_db_raw(con), stmt))
     if (!is.null(trace)) xtx_trace_statement(trace, stmt, result)
     if (xtx_is_db(con)) xtx_db_columns(result) else result
 }
@@ -112,7 +117,7 @@ xtx_db_execute <- function(con, sql) {
     trace <- xtx_graph_context$inspect
     if (!is.null(trace) && !trace$analyze) stop("Cannot write in a preview.", call. = FALSE)
     stmt <- xtx_db_sql(con, sql)
-    result <- xtx_db_run(DBI::dbExecute(xtx_db_raw(con), stmt))
+    result <- xtx_db_run(con, DBI::dbExecute(xtx_db_raw(con), stmt))
     if (!is.null(trace)) xtx_trace_statement(trace, stmt)
     result
 }
@@ -174,7 +179,8 @@ xtx_db_proto <- function(con, select) {
                                  text = character(), integer = integer(), blob = I(list()), double())
         }
     }
-    kinds <- vapply(proto, function(v) if (is.logical(v)) "b" else if (is.character(v)) "t" else "", "")
+    kind <- function(v) if (is.logical(v)) "b" else if (is.character(v)) "t" else if (is.numeric(v)) "n" else ""
+    kinds <- vapply(proto, kind, "")
     con$state$cols <- names(proto)[nzchar(kinds)]
     con$state$kinds <- paste(kinds, collapse = "")
     proto

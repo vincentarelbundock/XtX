@@ -60,52 +60,15 @@ def _local(x, stat, by, weights):
     else:
         codes, G, levels = None, 1, None
 
-    def blocks():
+    state, out = _core.stat_new(stat, G, x.p), None
+    while out is None:
         for i, j, a in _chunks(x):
-            ix = np.zeros(j - i, dtype=np.intp) if codes is None else codes[i:j] - 1
-            if w is None:
-                yield ix, a, 1.0
-            else:
-                keep = w[i:j] > 0
-                yield ix[keep], a[keep], w[i:j][keep, None]
-
-    shape = (G, x.p)
+            _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
+        out = _core.stat_next(state)
+    if stat == "varying":
+        return _logical(np.where((out == 1).any(axis=0), 1, out.sum(axis=0) if x.n else np.nan))
     if stat == "nobs":
-        out = np.zeros(shape, dtype=np.int64)
-        for ix, a, _ in blocks():
-            np.add.at(out, ix, ~np.isnan(a))
-    else:
-        lo = np.full(shape, np.inf)
-        hi = np.full(shape, -np.inf)
-        n = np.zeros(G)
-        for ix, a, weight in blocks():
-            np.add.at(n, ix, np.ravel(weight))
-            if stat != "max":
-                np.minimum.at(lo, ix, a)
-            if stat != "min":
-                np.maximum.at(hi, ix, a)
-        if stat == "varying":
-            known = ~np.isnan(lo) & (n[:, None] > 0)
-            varies = np.any(known & (lo != hi), axis=0)
-            return _logical(np.where(varies, 1, np.where(known.all(axis=0) & (n.sum() > 0), 0, np.nan)))
-        if stat in ("min", "max"):
-            out = lo if stat == "min" else hi
-            out[n == 0] = np.nan
-        else:
-            # Shift first to preserve small differences even with a very large offset.
-            center, out = np.zeros(shape), np.zeros(shape)
-            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                origin = lo * 0.5 + hi * 0.5
-                for ix, a, weight in blocks():
-                    np.add.at(center, ix, (a - origin[ix]) * weight)
-                center /= n[:, None]
-                for ix, a, weight in blocks():
-                    delta = (a - origin[ix]) - center[ix]
-                    np.add.at(out, ix, weight * delta * delta)
-                out /= (n - 1)[:, None]
-                out[n < 2] = np.nan
-                if stat == "sd":
-                    np.sqrt(out, out=out)
+        out = out.astype(np.int64)
     return out[0] if by is None else GroupStatistics(out, x.columns, levels)
 
 
