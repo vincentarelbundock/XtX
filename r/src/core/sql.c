@@ -2058,10 +2058,7 @@ char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char 
     return sb_take(&b);
 }
 
-/* ---- y0cf: column sums with group totals and missing-value terms; compressed patterns ---- */
-
-/* The same add, for an aggregate expression (no SUM around it). */
-#define ADDAGG(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 0, role, a, b)) goto fail; } while (0)
+/* ---- y0cf: column sums with group totals and missing-value terms ---- */
 
 xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q)
 {
@@ -2142,100 +2139,5 @@ fail:
     free(names); free(exprs); free(asis); free(by);
     free_strs(tn, q->ntotals); free_strs(bn, nb); free_strs(be, nb);
     xtx_sqlscan_free(sc);
-    return NULL;
-}
-
-xtx_sqlscan *xtx_sql_patterns_scan(const xtx_sql *g, const char *z, const char *w, int nkeys,
-				   const char *const *keys, double cap)
-{
-    xtx_sqlscan *sc = NULL;
-    const char **names = NULL, **exprs = NULL, **by = NULL;
-    const char *const *cby = NULL;
-    char **gn = NULL;
-    int *asis = NULL;
-    int hasw = w != NULL, compressed = cap >= 0, nS0 = 0, nc = 0, nx = 0, i, k;
-    const int *S0 = NULL;
-    void *mark = xtx_mark();
-    int ncap = 2 + nkeys;
-    names = (const char **) calloc((size_t) ncap, sizeof(char *));
-    exprs = (const char **) calloc((size_t) ncap, sizeof(char *));
-    asis = (int *) calloc((size_t) ncap, sizeof(int));
-    gn = (char **) calloc((size_t) (nkeys > 0 ? nkeys : 1), sizeof(char *));
-    if (!names || !exprs || !asis || !gn) goto fail;
-    if (compressed && xtx_sql_cells(g, &nS0, &S0, &nc, &cby) < 0) goto fail;
-    names[nx] = "__xtx_y1"; exprs[nx++] = z;
-    if (hasw) { names[nx] = "__xtx_w"; exprs[nx++] = w; }
-    for (i = 0; i < nkeys; i++) {
-	char nm[48];
-	snprintf(nm, sizeof nm, "__xtx_g%d", i + 1);
-	if (!(gn[i] = dupstr(nm))) goto fail;
-	names[nx] = gn[i]; exprs[nx] = keys[i]; asis[nx++] = 1;
-    }
-    by = (const char **) malloc((size_t) (nc + nkeys > 0 ? nc + nkeys : 1) * sizeof(char *));
-    if (!by) goto fail;
-    for (k = 0; k < nc; k++) by[k] = cby[k];
-    for (i = 0; i < nkeys; i++) by[nc + i] = gn[i];
-    {
-	char *base = xtx_sql_base(g, nx, names, exprs, asis);
-	if (!base) goto fail;
-	sc = scan_for(g, base, nc + nkeys, (const char *const *) by, compressed ? cap : -1.0);
-	if (!sc) goto fail;
-    }
-    ADD(nS0, S0, "1", XTX_SQL_ROLE_PAT_N, 0, 0);
-    ADD(nS0, S0, hasw ? "CAST(1 AS DOUBLE) * __xtx_w" : "CAST(1 AS DOUBLE)", XTX_SQL_ROLE_PAT_SW, 0, 0);
-    ADD(nS0, S0, hasw ? "__xtx_y1 * __xtx_w" : "__xtx_y1", XTX_SQL_ROLE_PAT_SY, 0, 0);
-    if (!hasw) ADDAGG(nS0, S0, "var_pop(__xtx_y1) * COUNT(*)", XTX_SQL_ROLE_PAT_WITHIN, 0, 0);
-    xtx_release(mark);
-    free(names); free(exprs); free(asis); free(by); free_strs(gn, nkeys);
-    return sc;
-fail:
-    xtx_release(mark);
-    free(names); free(exprs); free(asis); free(by); free_strs(gn, nkeys);
-    xtx_sqlscan_free(sc);
-    return NULL;
-}
-
-char *xtx_sql_patterns_pass(const xtx_sql *g, const char *base, int nkeys)
-{
-    sbuf b;
-    int nS = 0, nc = 0, i, n = 0;
-    const int *S = NULL;
-    const char *const *cby = NULL;
-    char **kc = NULL;
-    sb_init(&b);
-    if (xtx_sql_cells(g, &nS, &S, &nc, &cby) < 0) return NULL;
-    kc = (char **) calloc((size_t) (nS + nc + nkeys + 1), sizeof(char *));
-    if (!kc) return NULL;
-    for (i = 0; i < nS; i++) {
-	char nm[48];
-	snprintf(nm, sizeof nm, "__xtx_c%d", S[i]);
-	if (!(kc[n++] = dupstr(nm))) goto fail;
-    }
-    for (i = 0; i < nc; i++) if (!(kc[n++] = dupstr(cby[i]))) goto fail;
-    for (i = 0; i < nkeys; i++) {
-	char nm[48];
-	snprintf(nm, sizeof nm, "__xtx_g%d", i + 1);
-	if (!(kc[n++] = dupstr(nm))) goto fail;
-    }
-    sb_printf(&b, "WITH b AS (%s), p AS (SELECT ", base);
-    for (i = 0; i < n; i++) { quote_into(&b, g->kw, kc[i]); sb_puts(&b, ", "); }
-    sb_puts(&b, "SUM(__xtx_w * __xtx_y1) / SUM(__xtx_w) AS __xtx_m FROM b");
-    if (n) sb_puts(&b, " GROUP BY ALL");
-    sb_puts(&b, ") SELECT ");
-    for (i = 0; i < n; i++) { sb_puts(&b, "b."); quote_into(&b, g->kw, kc[i]); sb_puts(&b, ", "); }
-    sb_puts(&b, "SUM(b.__xtx_w * pow(b.__xtx_y1 - p.__xtx_m, 2)) AS __xtx_within FROM b JOIN p ON ");
-    if (!n) sb_puts(&b, "TRUE");
-    for (i = 0; i < n; i++) {
-	if (i) sb_puts(&b, " AND ");
-	sb_puts(&b, "b."); quote_into(&b, g->kw, kc[i]);
-	sb_puts(&b, " IS NOT DISTINCT FROM p."); quote_into(&b, g->kw, kc[i]);
-    }
-    sb_puts(&b, " WHERE b.__xtx_w <> 0");
-    if (n) sb_puts(&b, " GROUP BY ALL");
-    free_strs(kc, n);
-    return sb_take(&b);
-fail:
-    free_strs(kc, n);
-    sb_free(&b);
     return NULL;
 }

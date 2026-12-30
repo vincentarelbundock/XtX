@@ -226,7 +226,7 @@ xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL) {
 xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE) {
     xtx_sql_text(D, "levels", select, filter, as.character(fields), isTRUE(raw))
 }
-## ---- y0cf: column sums with totals and missing-value terms; compressed patterns ----
+## ---- y0cf: column sums with totals and missing-value terms ----
 
 ## The XTX_SQL_ROLE_* of the generator (core/xtx_core.h) that the plans below are read by.
 xtx_sql_roles <- c(
@@ -244,11 +244,7 @@ xtx_sql_roles <- c(
     MAXCY = 12L,
     TOTAL = 20L,
     TOTALNULL = 21L,
-    BAD = 22L,
-    PAT_N = 23L,
-    PAT_SW = 24L,
-    PAT_SY = 25L,
-    PAT_WITHIN = 26L
+    BAD = 22L
 )
 
 ## The item (row of the plan) with role `role` and first index `a`, or integer(0).
@@ -296,14 +292,4 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
             if (is.null(cap)) NA_real_ else as.numeric(cap)
         )
     )
-}
-
-## The plan of xtx_sql_patterns(): the response z, weights w, SQL of the keys and the cell cap.
-xtx_sql_patterns_plan <- function(D, z, w, keys, cap) {
-    .Call(C_xtx_c_sql_patterns, xtx_sql_args(D), xtx_sql_kw(D), z, w, as.character(keys), as.numeric(cap))
-}
-
-## The weighted second pass of patterns, around the means of the cells of the plan `p`.
-xtx_sql_patterns_pass <- function(D, p, nkeys) {
-    .Call(C_xtx_c_sql_patterns_pass, xtx_sql_args(D), xtx_sql_kw(D), p$base, as.integer(nkeys))
 }

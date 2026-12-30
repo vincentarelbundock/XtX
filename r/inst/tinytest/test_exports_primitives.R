@@ -1,6 +1,6 @@
 ## The exported functions that fitting code builds on (the fits themselves
 ## are in xtx.fit, which tests its own API): design_resolve(),
-## design_patterns(fit =, check =), design_output(),
+## design_output(),
 ## col_const(), cbind() and rowSums() of columns, col_compute(table =
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
@@ -33,15 +33,6 @@ d$a[1] <- 99L
 ## ---- design_resolve() ----
 M <- design_matrix(y ~ x + f, d)
 expect_equal(design_resolve(M, list(w = quote(2 * w), z = NULL), environment(), data = d)$cols$w, 2 * d$w)
-
-## ---- design_patterns(fit =, check = FALSE) ----
-Mp <- design_matrix(y ~ f, d)
-p1 <- design_patterns(Mp, d$y, compress = TRUE)
-p2 <- design_patterns(Mp, d$y, compress = TRUE, check = FALSE)
-p3 <- design_patterns(Mp, d$y, compress = TRUE, fit = "glm")
-expect_equal(p1, p2)
-expect_equal(p1, p3)
-expect_error(design_patterns(Mp, d$y, fit = "x"))
 
 ## ---- columns: col_const(), cbind(), rowSums(), col_compute(table = FALSE) ----
 expect_identical(col_const(M, 2), rep(2, n))
@@ -106,12 +97,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     cond <- ynr > 0
     expect_equal(unname(design_statistic(cond & !is.na(cond), "sum")), sum(yn > 0, na.rm = TRUE))
     expect_true(is.na(design_statistic(cond, "sum")))
-    ## design_patterns(check = FALSE)
-    Rp <- design_matrix(y ~ f, con, table = "d")
-    q1 <- design_patterns(Rp, "y", compress = TRUE)
-    q2 <- design_patterns(Rp, design_column(Rp, "y"), compress = TRUE, check = FALSE)
-    expect_true(same(sort(q1$z), sort(q2$z)))
-    expect_true(same(sort(q1$z), sort(p1$z)))
     ## design_output(): a remote table
     fo <- R %*% coef(lm(y ~ x + f, d))
     tab <- design_output(R, list(.fitted = fo))

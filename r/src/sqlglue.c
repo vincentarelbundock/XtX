@@ -557,30 +557,3 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP kwp, SEXP req)
     if (!sc) Rf_error("out of memory");
     return scan_result(sc, a);
 }
-
-/* Compressed patterns: z, w (NULL: none), keys (SQL), cap. */
-SEXP xtx_c_sql_patterns(SEXP a, SEXP kwp, SEXP z, SEXP w, SEXP keys, SEXP cap)
-{
-    xtx_sql *g = gen_from(a, kwp);
-    xtx_sqlscan *sc;
-    int nk = LENGTH(keys), i;
-    const char **k = (const char **) R_alloc((size_t) (nk > 0 ? nk : 1), sizeof(char *));
-    if (!g) Rf_error("out of memory");
-    for (i = 0; i < nk; i++) k[i] = cstr(keys, i);
-    sc = xtx_sql_patterns_scan(g, cstr(z, 0), w == R_NilValue ? NULL : cstr(w, 0), nk, k,
-			       ISNAN(asReal(cap)) ? -1.0 : asReal(cap));
-    xtx_sql_free(g);
-    if (!sc) Rf_error("out of memory");
-    return scan_result(sc, a);
-}
-
-SEXP xtx_c_sql_patterns_pass(SEXP a, SEXP kwp, SEXP base, SEXP nkeys)
-{
-    xtx_sql *g = gen_from(a, kwp);
-    char *s;
-    if (!g) Rf_error("out of memory");
-    s = xtx_sql_patterns_pass(g, cstr(base, 0), asInteger(nkeys));
-    xtx_sql_free(g);
-    if (!s) Rf_error("out of memory");
-    return ScalarString(mkChar(s));
-}

@@ -122,25 +122,4 @@ pu <- XtX:::xtx_sql_colsums_plan(D, NULL, NULL, character(), 2L, c(FALSE, rep(TR
 expect_false(grepl("__xtx_bad", pu$base, fixed = TRUE))
 expect_equal(sum(pu$roles[, 1L] == R[["TERM"]]), length(D$sql_terms) - 1L)
 
-## compressed patterns: cells, their rows, weights, response sums and the within-cell variation
-for (wt in list(NULL, "CAST(s.w AS DOUBLE)")) {
-    pt <- XtX:::xtx_sql_patterns(D, "CAST(s.y AS DOUBLE)", wt, mode = TRUE)
-    key <- paste(d$f, d$h, d$x)
-    ww <- if (is.null(wt)) rep(1, n) else d$w
-    expect_equal(nrow(pt$x), length(unique(key)))
-    expect_equal(sum(pt$n), n)
-    expect_equal(sum(pt$sw), sum(ww), tolerance = 1e-12)
-    expect_equal(sum(pt$sy), sum(ww * d$y), tolerance = 1e-12)
-    within <- sum(tapply(seq_len(n), key, function(i) {
-        m <- sum(ww[i] * d$y[i]) / sum(ww[i])
-        sum(ww[i] * (d$y[i] - m)^2)
-    }))
-    expect_equal(sum(pt$within), within, tolerance = 1e-10)
-}
-## with keys (a column that adds to the cells)
-ptk <- XtX:::xtx_sql_patterns(D, "CAST(s.y AS DOUBLE)", "CAST(s.w AS DOUBLE)", keys = "s.k", mode = TRUE)
-expect_equal(ncol(ptk$keys), 1L)
-expect_equal(nrow(ptk$x), length(unique(paste(d$f, d$h, d$x, d$k))))
-expect_equal(sum(ptk$sw), sum(d$w), tolerance = 1e-12)
-
 test_con_done(con)

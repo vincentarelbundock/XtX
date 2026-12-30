@@ -11,8 +11,7 @@
 ##
 ##     X'WX = Xc' diag(sum w) Xc,   X'Wy = Xc' (sum w y),   y'Wy = sum w y^2,
 ##
-## exactly (up to rounding). This is the compression of lm_xtx() (see
-## xtx_fit_suffstats() in exports.R), done in the database.
+## exactly (up to rounding).
 ##
 ## Only designs with na.omit are compressed (with na.pass, rows with
 ## missing values put NA where the dense computation does).
@@ -108,19 +107,6 @@ xtx_compress_keys <- function(D) {
 ##    numeric columns up to ratio 1e-2 and lost for 2. The cutoff of 8 is
 ##    PROVISIONAL (between 2 and 15 is unmeasured): retune it on a quiet
 ##    machine with bench/compression/run.R.
-##  - the fits (xtx_p_patterns(), xtx_sql_patterns()):
-##    - "glm" (glm_xtx()): IRLS reads the rows once per iteration
-##      uncompressed, once in all compressed: it gained 2-4x up to ratio
-##      1e-2, still 1.1-3x at 0.1, and broke even or lost at 0.5. Ratio 0.2;
-##    - "lm" (unweighted lm_xtx()): one pass either way; compression
-##      gained a modest 1.2x (2-9x wide) up to 1e-3 and lost at 1e-2 for
-##      discrete designs at 5e6. Ratio 1e-3;
-##    - "wlm" (weighted lm_xtx()): the weighted sum of squares within the
-##      cells takes a second pass, and it lost except for designs with many
-##      numeric columns (wide: 1.9-7.8x up to 1e-3). Only with at least 8
-##      numeric columns (the cutoff of "products") at ratio 1e-3.
-##    These ratios are PROVISIONAL, from a noisy machine: confirm them on a
-##    quiet one with bench/compression/run.R.
 xtx_compress_rule <- function(op, n = NULL) {
     rule <- .Call(
         C_xtx_compress_plan,
@@ -149,13 +135,13 @@ xtx_compress_numeric <- function(D) {
 
 ## The cap on the number of cells of compressed products of D, or NULL when
 ## they are not compressed. `group`: SQL expressions that also split the
-## cells (the groups of colSums(), the keys of xtx_p_patterns()). `op`: the
+## cells (the groups of colSums()). `op`: the
 ## operation, for the rule of "auto" (xtx_compress_rule()).
 xtx_compress_cap <- function(
     D,
     mode = xtx_compress_mode(),
     group = character(),
-    op = c("lm", "wlm", "glm", "products", "colsums")
+    op = c("products", "colsums")
 ) {
     op <- match.arg(op)
     if (isFALSE(mode) || !identical(D$na, "omit")) {
@@ -242,76 +228,4 @@ xtx_sql_cell_design <- function(D, res, cap) {
     dimnames(X) <- list(NULL, D$colnames)
     attr(X, "assign") <- D$assign
     X
-}
-
-## Compressed least squares for xtx_p_patterns(): one scan of the cells
-## (with the SQL expressions `keys` in the key, columns __xtx_g1, ...),
-## summing the weights `w` and the weighted response `z`, and the weighted
-## sum of squares of z around the means of the cells. Returns list(x = the
-## design of the cells, n, sw, sy, within, keys), or NULL when compression
-## does not pay. `fit`: "lm" or "glm", for the rule of "auto" (a weighted
-## "lm" is "wlm").
-xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mode(), fit = "lm") {
-    op <- if (identical(fit, "glm")) {
-        "glm"
-    } else if (is.null(w)) {
-        "lm"
-    } else {
-        "wlm"
-    }
-    cap <- xtx_compress_cap(D, mode, keys, op = op)
-    if (is.null(cap)) {
-        return(NULL)
-    }
-    ck <- xtx_sql_cells(D, cap)
-    gn <- if (length(keys)) paste0("__xtx_g", seq_along(keys)) else character()
-    p <- xtx_sql_patterns_plan(D, z, w, keys, cap)
-    if (length(p$sql) != 1L) return(NULL)
-    sc <- xtx_sql_run(D, p, cap)
-    id <- list(
-        n = xtx_sql_item_of(p, "PAT_N"),
-        sw = xtx_sql_item_of(p, "PAT_SW"),
-        sy = xtx_sql_item_of(p, "PAT_SY"),
-        within = if (is.null(w)) xtx_sql_item_of(p, "PAT_WITHIN")
-    )
-    res <- sc$get(id$n)$res
-    X <- xtx_sql_cell_design(D, res, cap)
-    if (is.null(X)) {
-        return(NULL)
-    }
-    kc <- c(if (length(ck$S)) paste0("__xtx_c", ck$S), ck$by, gn)
-    within <- if (is.null(w)) {
-        sc$get(id$within)$m
-    } else {
-        ## weighted: a second pass, around the means of the cells
-        wr <- xtx_sql_decode(D, xtx_query(D, xtx_sql_patterns_pass(D, p, length(keys))))
-        ## in the order of the cells
-        v <- as.double(wr$`__xtx_within`)[if (length(kc)) xtx_match_rows(res[kc], wr[kc]) else 1L]
-        v[is.na(v)] <- 0
-        v
-    }
-    list(
-        x = X,
-        n = sc$get(id$n)$m,
-        sw = sc$get(id$sw)$m,
-        sy = sc$get(id$sy)$m,
-        within = within,
-        keys = if (length(gn)) as.matrix(res[gn])
-    )
-}
-
-## For each row of `a`, the matching row of `b` (same values, NA matching NA).
-xtx_match_rows <- function(a, b) {
-    key <- function(d) {
-        do.call(
-            paste,
-            c(
-                lapply(d, function(x) {
-                    if (is.double(x)) sprintf("%a", x) else as.character(x)
-                }),
-                sep = "\r"
-            )
-        )
-    }
-    match(key(a), key(b))
 }

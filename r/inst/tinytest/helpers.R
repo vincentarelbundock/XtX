@@ -332,7 +332,6 @@ for (.xtx_nm in c(
     "design_key",
     "key_codes",
     "design_output",
-    "design_patterns",
     "design_relation",
     "design_replace",
     "design_resolve",

@@ -41,12 +41,6 @@ d$w[11] <- 0
 DBI::dbWriteTable(con, "d", d)
 dd <- DBI::dbReadTable(con, "d")
 
-## the safety net after the GROUP BY: more than n / 2 patterns
-op <- options(xtx.remote_compress_ratio = 1, xtx.remote_compress_max = 1e9)
-D <- design_matrix(y ~ id + f1, con, table = "d")
-expect_null(XtX:::xtx_sql_patterns(D, "CAST(s.y AS DOUBLE)"))
-options(op)
-
 ## compressed products agree with the uncompressed ones
 for (engine in "auto") {
     D <- suppressMessages(design_matrix(y ~ poly(xd, 2) * f2 + f1, con, table = "d", engine = engine))

@@ -147,25 +147,6 @@
 ##   xtx_nrows(x)              number of rows of a design or column
 ##   xtx_engine(x)             "sql" for a remote design, ""
 ##                            in memory (for the description of a fit)
-##   xtx_p_patterns(x, z, w, compress, keys = NULL, fit = "lm")
-##                            compressed least squares: when rows with the
-##                            same design inputs are worth grouping, a list
-##                            with x (the design of the patterns, in memory),
-##                            z (the weighted mean of the column z per
-##                            pattern), w (the sum of the weights per pattern,
-##                            NULL when all 1), within (the weighted sum of
-##                            squares of z around the pattern means) and rows
-##                            (the number of rows); otherwise NULL. compress:
-##                            "auto", TRUE or FALSE. A weighted least squares
-##                            fit of z on x with weights w gives the fit on
-##                            every row; its residual sum of squares plus
-##                            `within` is that of the fit on every row. With
-##                            `keys` (a column, k columns), patterns are also
-##                            split by their values, returned as `keys`
-##                            (one row per pattern). fit: "lm" or "glm",
-##                            for the remote rule of "auto"
-##                            (xtx_compress_rule(); a weighted "lm" is
-##                            "wlm").
 ##   xtx_p_materialize(x, cols = NULL)
 ##                            the design over a copy of its rows: remotely a
 ##                            temporary table of the rows used with every
@@ -197,7 +178,7 @@
 ##                            data. One code path computes the columns; only
 ##                            the container differs.
 ##
-## Remote methods: crossprod, colSums, products and patterns run in the
+## Remote methods: crossprod, colSums, and products run in the
 ## database; xtx_p_groupsum and
 ## xtx_p_crosstab are single GROUP BY queries.
 ##
@@ -1659,88 +1640,6 @@ xtx_remote_quad <- function(x, V) {
         return(-qn)
     }
     xtx_c_rowsums(P2[, seq_along(pos)]) - qn
-}
-
-## Compressed least squares (see the header); the in-memory method groups
-## identical rows (exports.R), the remote one is the scan of the SQL engine
-## grouped by the cells of the design (remote_compress.R).
-xtx_p_patterns <- function(x, z, w = NULL, compress = "auto", keys = NULL, fit = "lm") {
-    if (inherits(x, "xtx_remote")) {
-        mode <- if (isTRUE(compress)) {
-            TRUE
-        } else if (isFALSE(compress)) {
-            FALSE
-        } else {
-            xtx_compress_mode()
-        }
-        ## (with the nodes of z and w)
-        x <- xtx_design_with(x, list(z, w))
-        ## (extra key columns: more keys of the GROUP BY)
-        if (!is.null(keys)) {
-            x <- xtx_remote_cols(x, keys, "keys")$D
-        }
-        pt <- xtx_sql_patterns(
-            x,
-            unclass(z)$sql,
-            if (!is.null(w)) unclass(w)$sql,
-            keys = if (!is.null(keys)) unclass(keys)$sql,
-            mode = mode,
-            fit = fit
-        )
-        if (is.null(pt)) {
-            return(NULL)
-        }
-        ## (the rows of the design, which later queries reuse: for a linear
-        ## model, as its fit kept them)
-        if (identical(fit, "lm")) {
-            assign("n", sum(pt$n), envir = x$cache)
-        }
-        pos <- which(pt$sw > 0)
-        ws <- pt$sw[pos]
-        if (is.null(w) && all(ws == 1)) {
-            ws <- NULL
-        }
-        return(list(
-            x = xtx_dense_design(pt$x[pos, , drop = FALSE]),
-            z = pt$sy[pos] / pt$sw[pos],
-            w = ws,
-            within = sum(pt$within),
-            rows = sum(pt$n),
-            keys = if (!is.null(keys)) pt$keys[pos, , drop = FALSE]
-        ))
-    }
-    g <- xtx_fit_groups(x, compress)
-    if (is.null(g)) {
-        return(NULL)
-    }
-    if (!is.null(keys)) {
-        ## patterns within the values of the key columns
-        K <- if (is.matrix(keys)) keys else matrix(keys, ncol = 1L)
-        key <- do.call(paste, c(list(g$map), lapply(seq_len(ncol(K)), function(j) sprintf("%a", K[, j])), sep = "\r"))
-        map <- match(key, unique(key))
-        g <- list(map = map, first = match(seq_len(max(map)), map))
-        if (length(g$first) == nrow(x) || (!isTRUE(compress) && length(g$first) > 0.5 * nrow(x))) return(NULL)
-    }
-    ss <- xtx_fit_suffstats(z, w, g$map, length(g$first))
-    ## sums that overflow (w * z beyond the range of doubles): no compression
-    if (!all(is.finite(ss$w), is.finite(ss$mean), is.finite(ss$within))) {
-        return(NULL)
-    }
-    keep <- ss$w > 0
-    ws <- ss$w[keep]
-    if (is.null(w) && all(ws == 1)) {
-        ws <- NULL
-    }
-    list(
-        x = x[g$first[keep], ],
-        z = ss$mean[keep],
-        w = ws,
-        within = ss$within,
-        rows = nrow(x),
-        keys = if (!is.null(keys)) {
-            (if (is.matrix(keys)) keys else matrix(keys, ncol = 1L))[g$first[keep], , drop = FALSE]
-        }
-    )
 }
 
 ## Row-wise results: in memory memory(d), d the data frame of the columns

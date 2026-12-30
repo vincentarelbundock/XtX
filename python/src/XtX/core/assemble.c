@@ -28,21 +28,14 @@
 
 /* See bench/compression/ANALYSIS.md. Column sums save no products.
    Cross-products save quadratic work in the number of numeric columns.
-   Fits (R only) have different costs: repeated IRLS passes for glm, a
-   second pass for weighted least squares. Keep the provisional product
-   cutoff and the weighted-fit cutoff together. */
+   The cutoffs are provisional. */
 int xtx_core_compress_plan(const char *op, double rows, double user_ratio, double max_cells,
                            xtx_compression *plan)
 {
     if (!strcmp(op, "colsums") || rows < 2) return 0;
-    int products = !strcmp(op, "products"), weighted = !strcmp(op, "wlm");
-    double ratio;
-    if (products) ratio = 1e-2;
-    else if (!strcmp(op, "glm")) ratio = 0.2;
-    else if (weighted || !strcmp(op, "lm")) ratio = 1e-3;
-    else return -1;
-    plan->numeric = products || weighted ? 8 : 0;
-    plan->ratio = fmin(user_ratio, ratio);
+    if (strcmp(op, "products")) return -1;
+    plan->numeric = 8;
+    plan->ratio = fmin(user_ratio, 1e-2);
     plan->cap = fmin(rows / 2, max_cells);
     return 1;
 }

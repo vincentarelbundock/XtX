@@ -151,7 +151,5 @@ SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEX
 
 SEXP xtx_c_sql_text(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_colsums_ex(SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_patterns(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_patterns_pass(SEXP, SEXP, SEXP, SEXP);
 
 #endif
