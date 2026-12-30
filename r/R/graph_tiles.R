@@ -1,6 +1,7 @@
 ## Pair a one-column right hand side with a weighted Gram, a related
 ## sum or both. Intermediates used elsewhere retain their ordinary values.
 xtx_graph_tile_plans <- function(nodes, stages, roots) {
+    if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(list())
     live <- which(stages >= 0L & !vapply(nodes, function(z) z$done, NA))
     first <- live[stages[live] == 1L]
     products <- first[vapply(nodes[first], function(z) {

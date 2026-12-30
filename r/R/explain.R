@@ -106,7 +106,7 @@ xtx_inspect <- function(graph, result, ops, analyze) {
     } else if (isTRUE(graph$compress)) {
         pending <- ops$id[ops$stage >= 0L]
     } else {
-        trace$tiled <- length(xtx_tile_candidates(graph$nodes, ops$stage, ops$id[ops$output])) > 0L
+        trace$tiled <- length(xtx_graph_tile_plans(graph$nodes, ops$stage, ops$id[ops$output])) > 0L
         pending <- xtx_preview(graph, ops, trace)
     }
     statements <- if (length(trace$rows)) do.call(rbind, trace$rows) else

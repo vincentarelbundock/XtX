@@ -369,11 +369,6 @@ xtx_graph_call <- function(node) {
     })
 }
 
-xtx_tile_candidates <- function(nodes, stages, roots) {
-    if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(list())
-    xtx_graph_tile_plans(nodes, stages, roots)
-}
-
 xtx_graph_run <- function(graph, result, explain = FALSE) {
     previous <- xtx_graph_context$current
     xtx_graph_context$current <- NULL
@@ -396,7 +391,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     ## A tile plan has no pending external inputs. Run it before its row
     ## nodes would allocate vectors. Keep the original graph intact for
     ## later requests, and run it normally if the kernel declines a plan.
-    for (plan in xtx_tile_candidates(nodes, stages, roots)) {
+    for (plan in xtx_graph_tile_plans(nodes, stages, roots)) {
         ans <- plan$run()
         if (is.null(ans)) next
         for (name in names(plan$outputs)) {

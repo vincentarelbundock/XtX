@@ -1195,7 +1195,7 @@ print.xtx_t <- function(x, ...) {
     }
     tx <- inherits(x, "xtx_t")
     ty <- inherits(y, "xtx_t")
-    if (tx && !ty && !inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column"))) {
+    if (tx && !ty) {
         return(crossprod(x$design, y))
     }
     if (ty && !tx && is.numeric(x) && !is.object(x)) {
@@ -1209,9 +1209,6 @@ print.xtx_t <- function(x, ...) {
             x <- matrix(x, nrow = 1L)
         }
         return(t(y$design %*% t(x)))
-    }
-    if (tx && inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column"))) {
-        return(crossprod(x$design, y))
     }
     stop(
         "Only `t(design) %*% y`, `t(design) %*% design` and `M %*% t(design)` are supported (`design %*% t(design)` would be n x n).",
