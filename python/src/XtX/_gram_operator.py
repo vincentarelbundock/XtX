@@ -46,7 +46,12 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
 
     Returns
     -------
-    An object with
+    GramOperator
+        With the methods and attributes listed in the notes.
+
+    Notes
+    -----
+    The methods and attributes of the result:
 
     * ``mult(v)``, or ``A @ v``: the product with a vector of one value per column of `x`, or a matrix of several.
       SciPy takes the object as an operator, as in ``scipy.sparse.linalg.cg(A, b)``;
@@ -57,8 +62,6 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     * ``compact``: whether the products use sums by levels of the factors, and no longer read the rows;
     * ``cells``: the number of combinations of levels of these sums, or None.
 
-    Notes
-    -----
     The sums by levels need an intercept, factors with treatment contrasts, and a main effect for every factor and
     numeric variable. They are used when they save work. For new weights, make another operator from the same
     design, which keeps the layout of the sums.

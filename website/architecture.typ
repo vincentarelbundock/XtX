@@ -38,13 +38,13 @@ Three choices follow:
 
 = Designs
 
-*Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. At load time it takes the installed `stats:::model.matrix.default()` and makes it return what its call to C would have received (`r/R/prep.R`). `model.frame.default()` is patched in the same way (`r/R/frame.R`). If the installed code is not the code a patch was written for, the function of stats is used instead.
+*Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. The first design runs the installed `stats:::model.matrix.default()`, whatever its text, in an environment where its call to C returns what the C routine would have received (`r/R/prep.R`). A check on a small example confirms this. If it fails, a warning says so, and a design made from a formula is a dense matrix. `model.frame.default()` is patched at its first use, to avoid copies of the data (`r/R/frame.R`). If the installed code is not the code the patch was written for, the function of stats is used instead.
 
 *Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix and fills it. A design is the result of the setup plus the variables.
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
-*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, data)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
+*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, data)` applies it to new rows. Remote designs carry a plan too. A generic, #link("reference/r/design_parts.html")[`design_parts()`], extracts these parts from a fitted model (`r/R/parts.R`). Only a model whose own class, the first element of `class(fit)`, has a method is accepted. Another package can add methods.
 
 *Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package is a formulaic materializer: formulaic's own code runs the first two steps, and XtX replaces the third (`python/src/XtX/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, given by formulaic's own contrast object, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. The numeric columns are float64, so interactions of narrow integer or `float32` variables are computed in float64, deliberately, where formulaic computes them in the narrow dtype (and can wrap around or round). A term that formulaic scales by a constant, `hashed()`, and a factor with an encoder of its own are not described in this way; such a design wraps formulaic's dense matrix.
 
@@ -73,7 +73,7 @@ Both packages use the row kernels: in Python, a design with a value that is not 
 
 *Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels of the R package compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). Those of the Python package do not.
 
-*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads.
+*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads, or fewer in a container whose CPU limit is lower.
 
 The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 
@@ -207,7 +207,7 @@ XtX adds columns of its own to the queries it writes, with names that start with
 - Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$. For a remote design, $X' r$ comes from the sums already computed, $X' y - X' X b$. When the estimated $kappa^2$ exceeds $10^6$, these sums have lost too many digits, and each step reads the rows, usually once or twice.
 - Numeric variables far from zero are centered when that is an exact linear transform of the design. This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. A design made from a numeric matrix is centered only when its first column is all ones.
 
-The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, one for $X'X$, two when columns are close to the tolerance, and one for each pass that corrects $R$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
+The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, if there are any, one for $X'X$, two when columns are close to the tolerance, and one for each pass that corrects $R$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 
 = Operations and representations
 
@@ -265,12 +265,10 @@ Abbreviations:
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). `test_routes.R` compares many operations, groupings, remote column subsets and `as.matrix()` of a remote design included, with base R: in memory, on DuckDB, and inside `design_fuse()`. Cells with no such test:
 
-- the remote dense and sparse conversions (R);
-- remote column subsets (R);
-- `finite_rows()`;
-- groupings and their algebra (`crossprod(g, D)`, `Groups`) on representations other than structured;
+- the remote sparse conversion (R);
+- groupings and their algebra in Python (`Groups`) on representations other than structured;
 - $X' W Z$ of two different designs (tested against dense references in `test_gram_blocks`; `crossprod(by =)` and blocks of columns are in the differential tests).
 
 = Costs
