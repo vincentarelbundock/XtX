@@ -70,7 +70,8 @@ def _postgres():
 
 def _alchemy(variable):
     def make():
-        con = pytest.importorskip("sqlalchemy").create_engine(os.environ[variable]).connect()
+        # (no open transaction, which would keep other tests in this process from replacing the table)
+        con = pytest.importorskip("sqlalchemy").create_engine(os.environ[variable], isolation_level="AUTOCOMMIT").connect()
         _create(con.exec_driver_sql, con.exec_driver_sql, ("DOUBLE", "INTEGER", "BOOLEAN", "VARCHAR(20)"), "`", "%s")
         con.commit()
         return con
