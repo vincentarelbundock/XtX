@@ -1851,9 +1851,10 @@ static int same_design(const sctx *A, const sctx *B)
 	if (a->off != b->off || a->count != b->count || a->nf != b->nf || a->nn != b->nn) return 0;
 	for (int f = 0; f < a->nf; f++)
 	    if (a->code[f] != b->code[f] || a->adj[f] != b->adj[f] || a->nrc[f] != b->nrc[f] ||
-		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f]) return 0;
+		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f] ||
+		a->fstride[f] != b->fstride[f]) return 0;   /* (x:f and f:x order their columns apart) */
 	for (int k = 0; k < a->nn; k++)
-	    if (a->num[k] != b->num[k] || a->nnc[k] != b->nnc[k]) return 0;
+	    if (a->num[k] != b->num[k] || a->nnc[k] != b->nnc[k] || a->nstride[k] != b->nstride[k]) return 0;
     }
     return 1;
 }
@@ -1872,7 +1873,8 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
     int na = A->nt, nt = na + B->nt, next = 0;
     if (!na || !B->nt || !A->n) { xtx_zero(out, (xtx_len) A->p * B->p); return 1; }
     /* the terms of A, then those of B: a factor is the same on both sides
-       when its codes are the same array */
+       when its codes are the same array, one of B for one of A: two factors
+       of one design may have the same codes */
     sctx S = *A;
     S.p = A->p + B->p;
     S.nt = nt;
@@ -1880,16 +1882,29 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
     memcpy(S.t, A->t, sizeof(sterm) * (size_t) na);
     for (int s = 0; s < na; s++)
 	for (int f = 0; f < A->t[s].nf; f++) if (A->t[s].fvar[f] >= next) next = A->t[s].fvar[f] + 1;
+    int nb = 0, seen = 0;
+    for (int t = 0; t < B->nt; t++) nb += B->t[t].nf;
+    int *from = (int *) xtx_alloc(2 * (size_t) nb + 1, sizeof(int)), *to = from + nb;
     for (int t = na; t < nt; t++) {
 	sterm *T = &S.t[t];
 	*T = B->t[t - na];
 	int *var = (int *) xtx_alloc(T->nf > 0 ? T->nf : 1, sizeof(int));
 	for (int f = 0; f < T->nf; f++) {
-	    var[f] = next + T->fvar[f];
-	    for (int s = 0; s < na; s++)
-		for (int g = 0; g < A->t[s].nf; g++)
-		    if (A->t[s].code[g] == T->code[f] && A->t[s].nrc[g] == T->nrc[f] && A->t[s].adj[g] == T->adj[f])
-			var[f] = A->t[s].fvar[g];
+	    int k = 0;
+	    while (k < seen && from[k] != T->fvar[f]) k++;
+	    if (k == seen) {
+		from[k] = T->fvar[f];
+		to[k] = next + T->fvar[f];
+		for (int s = 0; s < na && to[k] >= next; s++)
+		    for (int g = 0; g < A->t[s].nf && to[k] >= next; g++) {
+			int v = A->t[s].fvar[g], j = 0;
+			if (A->t[s].code[g] != T->code[f] || A->t[s].nrc[g] != T->nrc[f] || A->t[s].adj[g] != T->adj[f]) continue;
+			while (j < k && to[j] != v) j++;
+			if (j == k) to[k] = v;
+		    }
+		seen++;
+	    }
+	    var[f] = to[k];
 	}
 	T->fvar = var;
     }
