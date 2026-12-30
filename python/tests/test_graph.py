@@ -74,7 +74,7 @@ def test_cleanup_and_validation():
             a = d.crossprod()
             out.output(b=np.linalg.inv(a - a))
     np.testing.assert_array_equal(d.crossprod(), np.eye(3))
-    for graph, state in [([0, 0, 1, 0], [1]), ([0, 0, 1], [1]), ([0, 0, -1], [1]), ([0, 2, 0], [1]), ([0, 0, 0], [16]),
+    for graph, state in [([0, 0, 1, 0], [1]), ([0, 0, 1], [1]), ([0, 0, -1], [1]), ([0, 2, 0], [1]), ([0, 0, 0], [32]),
                          ([0, 0, 1, -1], [1]), ([0, 0, 0, 0], [1]), ([], [1]), ([0, 0, 1, 2**40], [1])]:
         with pytest.raises((ValueError, OverflowError)):  # (2**40 does not fit in a long of Windows)
             _core.plan(graph, state, [], [None] * len(state))
