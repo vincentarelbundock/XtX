@@ -856,6 +856,12 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     if (is.null(y) || inherits(y, "xtx_matrix")) {
         return(xtx_gram(x, y))
     }
+    if (is.character(y) || xtx_is_column(y)) {
+        stop(
+            "In memory, `y` holds one numeric value per row of the design, such as `crossprod(D, d$wage)` (column names and remote columns are for remote designs).",
+            call. = FALSE
+        )
+    }
     xtx_crossprod(x, y)
 }
 

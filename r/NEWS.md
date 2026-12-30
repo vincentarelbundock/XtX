@@ -19,6 +19,8 @@
   `qr.coef()` does. It used to need `with(D, wage)`.
 * `mean()` of a design is an error that names `colMeans()`; it gave `NA` with a
   warning. `sd()` and `median()` of a remote column say what to write instead.
+* `crossprod(D, "y")` of a design in memory says that `y` holds one numeric value
+  per row. The error used to name an internal argument, `w`.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the
