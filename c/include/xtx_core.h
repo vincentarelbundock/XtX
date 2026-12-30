@@ -1240,9 +1240,6 @@ typedef struct {
 				 that need the guard: unless it is 0, send the request again with the guard. */
 } xtx_sql_moments_req;
 xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q);
-/* Column sums within the values of `group` (SQL over the source; NULL: none),
-   weights `w` (NULL: none). */
-xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w);
 /* Role, a and b of item id of a scan made by a request (0 if none). */
 void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
 /* h7xr: predictions of a remote design (X B as SQL) */
@@ -1359,7 +1356,7 @@ typedef struct {
     int sumw;                 /* include the sum of the projected weights (SW) after NAW */
     const char *scale;        /* extra row scale, kept separate from w in weighted products */
 } xtx_sql_colsums_req;
-/* The scan of xtx_sql_colsums_scan(), in the order of the client of R: the
+/* The scan of column sums, in the order of the client of R: the
    totals (role TOTAL, then TOTALNULL, for each), the rows, missing weights,
    the term indicators (BAD), then the sums of the parts (TERM). */
 xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
@@ -1367,8 +1364,8 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
 /* A function of SQL expressions, with the rules for NULL, NaN and the infinities that the hosts promise: log, log2, log10,
    logb (x, base), log1p, plogis, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), exp, sqrt, abs,
    the distributions of R with a location and a scale, isnan, isinf, isfinite and missing (never NULL), &, |, ! and ifelse of
-   conditions, casts to double and text, column (a raw name: the column of the source `s`), and key_missing, of a
-   group key.  Also the statements of one line about a source: table, schema, describe, rowid, enum
+   conditions, casts to double and text, and column (a raw name: the column of the source
+   `s`).  Also the statements of one line about a source: table, schema, describe, rowid, enum
    and settings.  A number is written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
 char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* The same, where a first argument that has guards of its own is computed once, by a lambda (DuckDB).  The other argument

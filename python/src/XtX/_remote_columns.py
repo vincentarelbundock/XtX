@@ -1039,14 +1039,13 @@ def _rowsums(x: RemoteColumn) -> RemoteColumn:
     return RemoteColumn(x._design, ["(%s)" % " + ".join(x._sql)], x._nodes, vec=True)
 
 
-def quadratic_column(D: Any, V: Any, scale: RemoteColumn | None = None) -> RemoteColumn:
+def quadratic_column(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteColumn:
     """diag(X V X') of a remote design as a column (R's xtx_p_quad()).
 
     With S = (V + V') / 2 the symmetric part of V and S = sum_j l_j u_j u_j' its eigendecomposition, x'Vx is
     sum_j l_j (x'u_j)^2: the squares of one product X L, added for the positive eigenvalues and subtracted for the
     negative ones (V need not be positive semi-definite).
     """
-    V = np.asarray(V, dtype=np.float64)
     if V.shape != (D.p, D.p):
         raise ValueError(f"`V` must be {D.p} x {D.p}.")
     if not np.all(np.isfinite(V)):

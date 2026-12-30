@@ -80,8 +80,6 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"ifelse_na", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},  /* NULL where $1 is */
     /* a number that stands for a condition (never missing), and the larger of two of them */
     {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
-    /* is a group key missing (DuckDB) */
-    {"key_missing", 1, KEY_MISSING("$1")},
     /* the distributions of R at x = $1 with location $2 and scale $3, where one of these is a column, or not a finite number
        (a positive one for the scale): the macros take only z.  A scale of zero is a point mass, a negative one gives NaN. */
     {"pnorm", 3, PNORM(Z, "0.0", "1.0")}, {"pnorm_upper", 3, PNORM("-" Z, "1.0", "0.0")},
@@ -98,7 +96,6 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
     {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
-    {"connection", 0, "SELECT current_connection_id() AS id"},
     {"binary_text", 1, "(CAST($1 AS VARCHAR) COLLATE \"binary\")"},
 };
 

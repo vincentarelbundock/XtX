@@ -75,11 +75,6 @@ from ._remote_source import (column_names, database_design, is_parquet_source, i
 from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
-try:  # formulaic >= 1.1
-    from formulaic.materializers.types.scoped_term import ScopedTerm  # noqa: F401
-except ImportError:  # pragma: no cover
-    pass
-
 # Treatment and SAS contrasts as index maps (False: dense tables, for tests)
 IMPLICIT = True
 

@@ -961,14 +961,6 @@ xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req
     return moments_scan(g, q, bad);
 }
 
-xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w)
-{
-    xtx_sql_colsums_req q = {0};
-    q.group = group;
-    q.w = w;
-    return xtx_sql_colsums_scan_ex(g, &q);
-}
-
 /* ---- h7xr: predictions ---- */
 
 /* Largest table of codes or values written inline in SQL (else joined). */
