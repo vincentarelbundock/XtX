@@ -88,8 +88,11 @@ def test_a_copy_is_the_design_that_was_checked():
     del terms[1:]
     D.terms.clear()
     D.terms[0][2].clear()
-    with pytest.raises(ValueError, match="read-only"):
-        D.terms[0][2][0][3][0][:] = 10**6
+    for terms in (D.terms, D.__reduce__()[1][2]):
+        for _, _, (component,) in terms[:1]:
+            given = component[3][0]
+            given.setflags(write=True)
+            given[:] = 10**6
     assert len(D.terms) == 3
     for E in (D, copy.copy(D), copy.deepcopy(D), pickle.loads(pickle.dumps(D)), _core.Design(N, 6, D.terms)):
         np.testing.assert_array_equal(_core.fill(E, 1), want)

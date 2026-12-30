@@ -286,8 +286,7 @@ def _literal(v: Any, dialect: str = "duckdb") -> str:
         return _core.sql_text("constants", None, float(v))
     kind = None
     if isinstance(v, datetime.datetime):
-        # (PostgreSQL ignores the time zone of the other literal)
-        kind = "TIMESTAMP WITH TIME ZONE" if v.tzinfo is not None and dialect == "postgres" else "TIMESTAMP"
+        kind = "TIMESTAMP"
     elif isinstance(v, datetime.date):
         kind = "DATE"
     elif isinstance(v, datetime.time):
@@ -297,6 +296,8 @@ def _literal(v: Any, dialect: str = "duckdb") -> str:
         sign, us = "-" if us < 0 else "", abs(us)
         v = f"{sign}{us // 3600000000:02d}:{us // 60000000 % 60:02d}:{us // 1000000 % 60:02d}.{us % 1000000:06d}"
         kind = "TIME"
+    if dialect == "postgres" and getattr(v, "tzinfo", None) is not None:  # (it ignores the zone of the other literals)
+        kind += " WITH TIME ZONE"
     return _core.sql_text("constants", str(v), None, kind)
 
 

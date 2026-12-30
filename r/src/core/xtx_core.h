@@ -1468,8 +1468,9 @@ char *xtx_sql_date(const char *iso);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
-/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
-char *xtx_sql_copy(const char *name, const char *from);
+/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names); no row if one of the
+   n expressions `times` over the rows of `select` is a time in nanoseconds (DuckDB). */
+char *xtx_sql_copy(const char *name, const char *from, const char *select, int n, const char *const *times);
 /* The rows used, or `limit` of them (< 0: all): n expressions over the source, named `names` (raw names; NULL: as they
    are). */
 char *xtx_sql_rows(const char *select, const char *filter, int n, const char *const *exprs,
