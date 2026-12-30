@@ -287,8 +287,9 @@
 #'   square: the coefficients keep few digits, fewer on more rows. Use
 #'   `qr.coef(qr(D), "y")`, which centers the variables in the database.
 #' * `qr(D)`: the response of its methods is the name of a column, a
-#'   `DBI::SQL()` expression or a remote column.
-#'   `qr.coef()` and `qr.qty()` return their values. `qr.fitted()`, `qr.resid()`,
+#'   `DBI::SQL()` expression or a remote column. `qr(D, y = "wage")` computes
+#'   `X'y` in the query of `X'X`, for one or more column names, so that
+#'   `qr.coef(q, "wage")` sends no other. `qr.coef()` and `qr.qty()` return their values. `qr.fitted()`, `qr.resid()`,
 #'   `qr.qy()` and `qr.Q()` write a temporary table, with the columns of the
 #'   remote data: read it with `as.data.frame()`. For residuals that stay an
 #'   expression, use `with(D, y - D %*% b)`.
@@ -360,6 +361,12 @@
 #' the column then reads, with a message; when it gives one value, as
 #' `median(x)`, that value is returned. One that also uses columns from the
 #' calling environment is an error.
+#'
+#' Remote rows have no order, so several values in R cannot be paired with
+#' them: `with(D, y * v)`, with a vector `v`, is an error, and so are
+#' `ifelse(v > 3, y, 0)` and a function of yours of `y` and one value per row.
+#' Store the values in a column of the remote data. Single numbers, lookups
+#' and parameters work: `y %in% v`, `v[g]`, `findInterval(y, v)`.
 #'
 #' The base generics then work on a remote column as on a vector:
 #' arithmetic and the functions above build new columns lazily (no query);
@@ -477,7 +484,9 @@
 #'   `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector
 #'   with one value per row or a matrix with `nrow(x)` rows,
 #'   another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`;
-#'   remotely, column names. For the QR methods, the response for
+#'   remotely, column names. For `qr()` of a remote design, the names of the
+#'   responses to come (or a `DBI::SQL()` expression or a remote column), whose
+#'   coefficients then need no other query. For the QR methods, the response for
 #'   `qr.coef()`, `qr.fitted()`, `qr.resid()` and `qr.qty()` (`nrow(x)`
 #'   rows), or the values to multiply by `Q` for `qr.qy()` (`rank` rows).
 #' @param object For `summary()`, a remote design.

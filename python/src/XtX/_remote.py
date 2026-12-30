@@ -367,7 +367,7 @@ class RemoteDesign(_RemoteRows):
     ``weights`` is, like ``y``, a column or SQL expression of the
     table, or a column of the design (one value per row, for instance
     weights computed from residuals: ``w = 1 / (1 + abs(D.column("y") - D @ b))``).  A
-    column of another design raises an error.  Every product is one scan of the table.  Rows with a missing
+    column of another design raises an error.  Every product reads the table again.  Rows with a missing
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Rows are selected by a condition, ``D.filter(D.column("x") > 0)``,
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
@@ -376,7 +376,8 @@ class RemoteDesign(_RemoteRows):
     needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()``.
 
     Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever
-    characters it holds; any other string (``y``, ``weights``, ``by``, ``z``, and ``D.column()`` when it has no
+    characters it holds.  A single name that is not a column is an error, also when only the case differs.  Any other
+    string (``y``, ``weights``, ``by``, ``z``, and ``D.column()`` when it has no
     translation) is SQL, run as given with the rights of the connection.  Pass SQL only from sources you trust.
 
     Attributes

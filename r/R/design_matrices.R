@@ -23,6 +23,9 @@
 #' the name of a column, a `DBI::SQL()` expression or an R expression over the
 #' columns; expressions without a SQL translation are evaluated in R, on every
 #' row, into a temporary table (with a message; `engine = "sql"` refuses).
+#' Vectors in R are not weights, offsets or conditions of remote rows, which have
+#' no order: an expression that pairs one with the columns, such as `w * x`, is an
+#' error, also in the response. Store its values in a column of the remote data.
 #'
 #' @param formula A model formula.
 #' @param data A data frame, a database connection, or Parquet paths. It can be

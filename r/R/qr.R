@@ -152,6 +152,7 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
 ## The same factorization for a remote design, from the primitives (see
 ## primitives.R): X'X in the database, and the residual norms of suspect
 ## columns from products with the data. There is no dense fallback.
+#' @rdname design_methods
 #' @method qr xtx_remote
 #' @export
 qr.xtx_remote <- function(x, tol = 1e-07, ..., y = NULL) {

@@ -299,7 +299,10 @@ and numeric expressions built from \code{+}, \code{-}, \code{*}, \code{/}, \code
 function of yours, is evaluated in R once. R reads only the columns that
 the expression uses, and its values are written to a temporary table with
 a copy of the remote data, whose columns the design then reads like any
-others; a message names the first such term. Once the design
+others; a message names the first such term. A term that pairs several
+values in R with the rows, such as \code{I(x * v)} with a vector \code{v}, is an error,
+since remote rows have no order. Lookups and parameters work, as in
+\code{cut(x, breaks = v)}. Once the design
 and its columns are garbage collected, the next remote design on the
 connection drops the table.
 

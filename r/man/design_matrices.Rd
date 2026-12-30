@@ -79,6 +79,9 @@ rows stay in the database: \code{x} is a remote design, and \code{y}, \code{weig
 the name of a column, a \code{DBI::SQL()} expression or an R expression over the
 columns; expressions without a SQL translation are evaluated in R, on every
 row, into a temporary table (with a message; \code{engine = "sql"} refuses).
+Vectors in R are not weights, offsets or conditions of remote rows, which have
+no order: an expression that pairs one with the columns, such as \code{w * x}, is an
+error, also in the response. Store its values in a column of the remote data.
 }
 \examples{
 d <- data.frame(y = rnorm(10), x = c(NA, rnorm(9)), w = runif(10))

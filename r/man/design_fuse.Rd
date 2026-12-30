@@ -49,9 +49,8 @@ to the block. Operations on plain R values run as usual.
 }
 \details{
 In the named form, give operations as named arguments. On a remote
-design, those that sum over the same rows are computed by one query, in
-which each sum appears once. The results are those of the operations
-called one by one.
+design, those that sum over the same rows share queries. The results are
+those of the operations called one by one.
 
 Operations inside \code{design_fuse()} are
 written as they would be alone, and may use several designs, columns and
@@ -60,12 +59,15 @@ groupings of the same data.
 Each argument is evaluated until it first needs a sum from the
 database. When all of them have, the sums are computed together:
 \itemize{
-\item operations on the same rows (the same table and the same filter, which
-leaves out the rows with missing values of a design) share a scan;
-\item a sum that several operations need, such as the number of rows or an
-entry of \verb{X'X}, is computed once;
+\item only operations on the same rows (the same table and the same filter, which
+leaves out the rows with missing values of a design) can share a query;
+\item a sum that several operations of a query need, such as the number of rows
+or an entry of \verb{X'X}, is computed once;
 \item sums by the factors of the designs share a query if there are at most
-10,000 combinations of their levels;
+10,000 combinations of their levels. With more, those by the same factors
+share one, and the others are separate, since one query would compute sums
+that no operation reads: \verb{X'X} of a design with several factors needs their
+pairs, and \verb{X'y} each factor;
 \item sums by a grouping (\code{by}) share a query with other sums by the same
 grouping and the same factors. The others are separate queries.
 }

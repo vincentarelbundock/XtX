@@ -53,6 +53,7 @@
 \alias{mean.xtx_column}
 \alias{as.ts.xtx_matrix}
 \alias{qr.xtx_matrix}
+\alias{qr.xtx_remote}
 \alias{qr.coef,xtx_qr,ANY-method}
 \alias{qr.fitted,xtx_qr,ANY-method}
 \alias{qr.resid,xtx_qr,ANY-method}
@@ -139,6 +140,8 @@
 
 \method{qr}{xtx_matrix}(x, tol = 1e-07, ...)
 
+\method{qr}{xtx_remote}(x, tol = 1e-07, ..., y = NULL)
+
 \S4method{qr.coef}{xtx_qr,ANY}(qr, y)
 
 \S4method{qr.fitted}{xtx_qr,ANY}(qr, y, k = qr$rank)
@@ -209,7 +212,9 @@ computed in the scan that computes \verb{X'X}, and kept for
 \code{ncol(x)} rows (the coefficients). For \code{crossprod()}, a numeric vector
 with one value per row or a matrix with \code{nrow(x)} rows,
 another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \%*\% X};
-remotely, column names. For the QR methods, the response for
+remotely, column names. For \code{qr()} of a remote design, the names of the
+responses to come (or a \code{DBI::SQL()} expression or a remote column), whose
+coefficients then need no other query. For the QR methods, the response for
 \code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()} and \code{qr.qty()} (\code{nrow(x)}
 rows), or the values to multiply by \code{Q} for \code{qr.qy()} (\code{rank} rows).}
 
@@ -606,8 +611,9 @@ with \verb{X'X} for columns that are nearly collinear, such as a year and its
 square: the coefficients keep few digits, fewer on more rows. Use
 \code{qr.coef(qr(D), "y")}, which centers the variables in the database.
 \item \code{qr(D)}: the response of its methods is the name of a column, a
-\code{DBI::SQL()} expression or a remote column.
-\code{qr.coef()} and \code{qr.qty()} return their values. \code{qr.fitted()}, \code{qr.resid()},
+\code{DBI::SQL()} expression or a remote column. \code{qr(D, y = "wage")} computes
+\verb{X'y} in the query of \verb{X'X}, for one or more column names, so that
+\code{qr.coef(q, "wage")} sends no other. \code{qr.coef()} and \code{qr.qty()} return their values. \code{qr.fitted()}, \code{qr.resid()},
 \code{qr.qy()} and \code{qr.Q()} write a temporary table, with the columns of the
 remote data: read it with \code{as.data.frame()}. For residuals that stay an
 expression, use \code{with(D, y - D \%*\% b)}.
@@ -681,6 +687,12 @@ evaluated in R, on all the rows of the design, into a temporary table that
 the column then reads, with a message; when it gives one value, as
 \code{median(x)}, that value is returned. One that also uses columns from the
 calling environment is an error.
+
+Remote rows have no order, so several values in R cannot be paired with
+them: \code{with(D, y * v)}, with a vector \code{v}, is an error, and so are
+\code{ifelse(v > 3, y, 0)} and a function of yours of \code{y} and one value per row.
+Store the values in a column of the remote data. Single numbers, lookups
+and parameters work: \code{y \%in\% v}, \code{v[g]}, \code{findInterval(y, v)}.
 
 The base generics then work on a remote column as on a vector:
 arithmetic and the functions above build new columns lazily (no query);

@@ -66,7 +66,8 @@
 #' @section Missing keys:
 #' Every row of the design must have a group: a key with a missing value
 #' (`NA` or `NaN` in memory, SQL `NULL` or `NaN` remotely) in a row of the
-#' design is an error, on both backends. Select the rows first: for a remote
+#' design is an error, on both backends, also in the products of groupings
+#' within [design_fuse()]. Select the rows first: for a remote
 #' design, `D[DBI::SQL("k IS NOT NULL"), ]`; in memory, make the design from
 #' the rows with a key. Missing values in the *columns* are kept: as
 #' [rowsum()] does, `design_statistic(x, "sum", by = g)` gives `NA` for a

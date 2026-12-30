@@ -128,7 +128,8 @@ session instead, as \code{\link[=rowsum]{rowsum()}} does.
 
 Every row of the design must have a group: a key with a missing value
 (\code{NA} or \code{NaN} in memory, SQL \code{NULL} or \code{NaN} remotely) in a row of the
-design is an error, on both backends. Select the rows first: for a remote
+design is an error, on both backends, also in the products of groupings
+within \code{\link[=design_fuse]{design_fuse()}}. Select the rows first: for a remote
 design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
 the rows with a key. Missing values in the \emph{columns} are kept: as
 \code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a
