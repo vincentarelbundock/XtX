@@ -18,6 +18,7 @@
 #ifndef XTX_CORE_H
 #define XTX_CORE_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -1161,10 +1162,72 @@ int xtx_sql_repeatable(const char *sql);
 /* For ordinary generated scans, preflight the shared base just once.
    xtx_sql_fuse still validates each complete statement before merging. */
 int xtx_sql_fusible(const char *sql, int base_only);
-/* n records in m ints: flags (1 reduction, 2 requested), arity, zero-based
-   earlier dependencies. stage[n]: -1 dead, even algebra, odd parallel sums.
-   Returns 0 on malformed input. */
-int xtx_graph_schedule(int n, int m, const int *graph, int *stage);
+/* ---- The plan of a design_fuse() block (plan.c) ----
+
+   graph: for each of the n operations its kind, whether it sums over the rows (0 or 1; the planner knows it already of
+   products, sums and means), the number of its inputs, and the inputs. An input from 0 up is an earlier operation; -1, -2, ... are the values from outside of the block, which
+   the host numbers by identity. Kinds 3 to 17 are the arithmetic of the row programs (XTX_EXPR_*). An operation with
+   arguments that its kind does not list below has them too as inputs, after those, or is XTX_OP_HOST with the
+   operations that it reads. Two operations of one kind, not XTX_OP_HOST, with the same inputs are one operation: the
+   host records only the first, when these are operations, numbers, or a grouping. */
+#define XTX_PLAN_NONE INT_MIN	/* no input, no operation; NA_integer_ in R */
+enum {
+    XTX_OP_HOST = 0,		/* only the host knows what it does */
+    XTX_OP_SAME = 32,		/* its input, unchanged */
+    XTX_OP_COLUMN,		/* a vector as a matrix with one column */
+    XTX_OP_TRANSPOSE,
+    XTX_OP_INVERSE,
+    XTX_OP_PRODUCT,		/* X B */
+    XTX_OP_CROSS,		/* X'Y; X'X when they are the same */
+    XTX_OP_GRAM,		/* X, w: X' diag(w) X; X alone: X'X */
+    XTX_OP_GRAM_DIAGONAL,	/* X, w or X alone: the diagonal of that matrix */
+    XTX_OP_QUADRATIC,		/* X, V: diag(X V X') */
+    XTX_OP_SUM, XTX_OP_MEAN,	/* of all elements */
+    XTX_OP_LOOKUP,		/* g, M: the row of M of the group of each row */
+    XTX_OP_SWEEP,		/* X: each column with one number of its own */
+    XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
+    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
+};
+/* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
+   request that is running began. Declined: a step with it was refused, plan it apart. */
+enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8 };
+/* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
+   design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
+enum {
+    XTX_VALUE_OTHER, XTX_VALUE_DOUBLE, XTX_VALUE_INTEGER, XTX_VALUE_LOGICAL,
+    XTX_VALUE_DENSE,		/* a design in memory that is one matrix, without weights, with rows and columns */
+    XTX_VALUE_DESIGN,		/* one that the structured kernels take */
+    XTX_VALUE_COMBINED,		/* another design in memory: a sum of two, or some columns */
+    XTX_VALUE_SCALED
+};
+typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_value;
+/* The steps, in the order to run them. A host that cannot do ROWS, GRAM, PREDICT or COPY (a value out of the range of a
+   kernel) marks the operations that the step computes as declined and asks for another plan. */
+enum {
+    XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
+    XTX_STEP_CONSTANT,		/* the operations XTX_OP_VARYING whose X has one value by group; comes first */
+    XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
+    XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions g, h and total (-1: none),
+                                   the dimensions of the response, 1 for a sum of logicals, the number of inputs,
+                                   the inputs, the instructions (three numbers each) */
+    XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
+    XTX_STEP_PREDICT,		/* X b, diag(X V X') */
+    XTX_STEP_CALL,		/* run this operation */
+    XTX_STEP_SCORES,		/* operation, S: S'S of the next step, where the caller gets S anyway */
+    XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
+    XTX_STEP_COPY,		/* operation, the one with the same Gram matrix */
+    XTX_STEP_DROP,		/* nothing reads these values any more */
+    XTX_STEP_COLLECT		/* turn the values of these requested operations into what the caller gets */
+};
+/* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
+   their numbers: that of number k, or NULL. */
+const char *xtx_plan_name(int table, int k);
+/* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
+   a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
+   matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
+   even for algebra, odd for sums over the rows. */
+int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
+              const xtx_value *value, int recycle, int *stage, int *size);
 int xtx_sql_column_limit(const char *dialect);
 int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
 xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,

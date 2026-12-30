@@ -33,6 +33,9 @@
 * Loading the package takes a third of the time; the first design does that work.
 * Products of a design made from a matrix no longer copy it: `D %*% b` is several times
   faster, and `quadratic_diagonal()` up to twice as fast.
+* A `design_fuse()` block takes less time in memory: the gradient of a loss alone, as
+  `crossprod(D, plogis(D %*% b) - y)`, half as much on 100,000 rows, and a block of
+  1,000 rows up to a third less. A repeated expression is computed once.
 * Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with

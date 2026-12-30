@@ -56,6 +56,8 @@ In R, the code of a `design_fuse({ })` block is rewritten before it runs (`r/R/f
 
 Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
+The C core plans a block for both languages (`xtx_plan()` in `c/src/plan.c`): the order of the operations, and the products that share a pass over the rows. The hosts describe each operation with a few numbers when it is recorded (`xtx_plan_kind()` in `r/R/graph_plan.R`, `_lower()` in `python/src/XtX/_plan.py`) and run the steps of the plan. An operation that the core does not know is `XTX_OP_HOST`, which is always correct but shares nothing. `r/inst/golden/plans.txt` has blocks in both languages with their plans, and both test suites compare them. `Rscript r/inst/golden/plans.R` writes the plans again: read the difference.
+
 `design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python).
 
 ### Checking R interrupts manually

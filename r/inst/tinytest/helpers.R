@@ -353,3 +353,55 @@ rm(.xtx_nm)
 key_columns <- function(D, vars) {
     XtX:::xtx_column(D, XtX:::xtx_sql_fn("column", vars), type = unname(D$src$types[vars]))
 }
+
+## The blocks of golden/plans.txt: a list with the code in both languages and
+## the expected steps.
+plan_blocks <- function(path) {
+    x <- readLines(path)
+    at <- which(startsWith(x, "## "))
+    out <- Map(function(i, j) {
+        part <- x[seq(i + 1L, j)]
+        part <- part[nzchar(part)]
+        list(R = sub("^R: ", "", part[1L]), Python = sub("^Python: ", "", part[2L]), steps = part[-(1:2)])
+    }, at, c(at[-1L] - 1L, length(x)))
+    names(out) <- sub("^## ", "", x[at])
+    out
+}
+
+## The plan of a block as text: a step on each line, with the kinds of its
+## operations, and the program of a pass over the rows.
+plan_text <- function(code) {
+    n <- 40
+    d <- data.frame(x = seq_len(n) / 10, f = factor(rep(c("a", "b"), n / 2)))
+    w <- 1 + seq_len(n) / n
+    z <- cos(seq_len(n))
+    at <- list(D = design_matrix(~ x + f, d), E = design_matrix(cbind(one = 1, x = d$x, z = z)), w = w, z = z, y = sin(seq_len(n)),
+               i = seq_len(n), b = c(0.1, 0.2, 0.3), a = c(1, 2, 3), V = diag(3) + 0.1)
+    at$S <- w * at$D
+    at$Y <- cbind(at$y, z)
+    lines <- strsplit(code, "; ", fixed = TRUE)[[1L]]
+    kept <- grepl("^[A-Za-z]+ = ", lines)
+    lines[!kept] <- paste0("out", seq_len(sum(!kept)), " = ", lines[!kept])
+    ask <- sprintf("list(plan = XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, list(%s)),
+                         records = XtX:::xtx_graph_context$current$records)",
+                   paste0("out", seq_len(sum(!kept)), collapse = ", "))
+    block <- parse(text = paste("design_fuse({", paste(c(lines, ask), collapse = "\n"), "})"))
+    ans <- eval(block, list2env(at, parent = environment(plan_text)))
+    kinds <- XtX:::the$plan$kind
+    kind <- names(kinds)[match(vapply(ans$records, `[[`, 1, 1L), kinds)]
+    steps <- ans$plan$steps
+    vapply(seq_along(steps), function(k) {
+        s <- steps[[k]]
+        step <- names(steps)[k]
+        name <- function(ids) ifelse(ids < 0L, "none", kind[pmax(ids, 0L) + 1L])
+        if (step == "rows") {
+            program <- c(s[6:11], s[-seq_len(11L + s[11L])])
+            return(paste(c(step, name(s[1:3]), if (is.na(s[5L])) "alone" else "predicts", program), collapse = " "))
+        }
+        if (step == "gram") {
+            parts <- matrix(s[-(1:3)], 3L)
+            return(paste(c(step, name(s[1L]), rbind(name(parts[1L, ]), parts[3L, ])), collapse = " "))
+        }
+        paste(c(step, if (step != "again") name(s)), collapse = " ")
+    }, "")
+}
