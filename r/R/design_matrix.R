@@ -746,6 +746,7 @@ as.matrix.xtx_matrix <- function(x, ...) {
         return(xtx_comb_dense(x))
     }
     if (identical(x$path, "dense")) {
+        design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
         return(x$dense)
     }
     ans <- .Call(C_xtx_fill, x$setup, x$vars, design_threads())

@@ -244,6 +244,18 @@ xtx_key_numbers <- function(text) {
     if (anyNA(x) || any(abs(x) >= 2^53) || length(unique(x)) < length(unique(text))) text else x
 }
 
+## A key in memory of 64-bit integers of the package bit64 (doubles whose
+## bits are the integers): numbers if R tells them apart; if not, a factor
+## of their text, in the order of the values.
+xtx_key_integer64 <- function(v) {
+    if (!requireNamespace("bit64", quietly = TRUE)) {
+        stop("`key`: a variable of class integer64 needs the package bit64.", call. = FALSE)
+    }
+    x <- suppressWarnings(as.double(v))
+    if (!any(abs(x) >= 2^53, na.rm = TRUE)) return(x)
+    factor(as.character(v), as.character(sort(unique(v))))
+}
+
 ## The order of groups: numbers and logical values by value, also those that
 ## came as text; the values of an ENUM (factors) as its type declares them;
 ## strings in the C locale.
@@ -297,6 +309,7 @@ xtx_fe_code <- function(v) {
             ## hashed: levels in order of first appearance, sorted here
             ## (as plain values: not for a class with its own order)
             u <- r[[3L]]
+            if (is.character(u)) u <- enc2utf8(u) # (the radix order takes no other)
             if (is.null(oldClass(v)) && (!is.character(u) || !anyDuplicated(u))) {
                 o <- order(u, method = "radix")
                 rank <- integer(length(o))
@@ -305,7 +318,9 @@ xtx_fe_code <- function(v) {
             }
         }
     }
-    u <- sort(unique(v), method = "radix")
+    u <- unique(v)
+    if (is.character(u)) u <- unique(enc2utf8(u))
+    u <- sort(u, method = "radix")
     list(codes = match(v, u), G = length(u), levels = u)
 }
 

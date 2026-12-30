@@ -280,7 +280,9 @@ for (n in c(0L, 1L, 3L, 4L, 5L, 4095L, 4096L, 4097L, 8191L, 8200L, 12289L)) {
     }
 }
 expect_true(XtX:::xtx_safe_product(numeric(5)))
-expect_true(XtX:::xtx_safe_product(c(0, 1e-100, -1e100)))
+# (not the limits 1e-100 and 1e100 themselves: R reads them with another last
+# bit than the C compiler where long double is a double, as on Apple silicon)
+expect_true(XtX:::xtx_safe_product(c(0, 1.01e-100, -0.99e100)))
 n <- 9000L
 ds <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n))
 expect_true(XtX:::xtx_struct_ok(design_matrix(y ~ x + z, ds)))
@@ -374,3 +376,34 @@ invisible(crossprod(D))
 expect_true(is.null(D$cache$struct_scan)) # numeric Gram needs no range scan
 invisible(XtX:::xtx_struct_ok(D))
 expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))
+
+# Above the bound on the tables of X'X, products with vectors, sums and
+# diagonals keep the tables of each term: two factors with many levels
+set.seed(9)
+n <- 3000L
+dl <- data.frame(x = rnorm(n), f = factor(sample(60L, n, TRUE)), g = factor(sample(50L, n, TRUE)))
+old_cap <- XtX:::the$table_cap
+cap <- XtX:::the
+cap$table_cap <- 1000
+D <- design_matrix(~ x + f + g, dl)
+X <- unname(as.matrix(D))
+expect_false(XtX:::xtx_struct_ok(D))
+expect_true(XtX:::xtx_struct_ok(D, sums = TRUE))
+expect_false(XtX:::xtx_struct_ok(design_matrix(~ f:g, dl), sums = TRUE))
+expect_false(XtX:::xtx_struct_ok(design_matrix(~ x + f, dl, contrasts.arg = list(f = "contr.sum")), sums = TRUE))
+expect_equal(unname(crossprod(D, dl$x)), crossprod(X, dl$x))
+expect_equal(unname(colSums(D)), colSums(X))
+expect_equal(unname(gram_diagonal(D)), colSums(X^2))
+expect_equal(unname(crossprod(D)), crossprod(X))
+expect_equal(quadratic_diagonal(D, diag(ncol(X))), rowSums(X^2))
+# (one factor: its indicators need no matrix of contrasts)
+cap$table_cap <- 300
+expect_true(XtX:::xtx_struct_ok(design_matrix(~ x + f, dl)))
+cap$table_cap <- old_cap
+
+# an interaction of as many variables as the core takes in a term, and more
+for (k in 31:33) {
+    dk <- as.data.frame(matrix(rnorm(20 * k, 1, 0.1), 20))
+    fk <- as.formula(paste("~", paste(names(dk), collapse = ":")))
+    expect_equal(unname(crossprod(design_matrix(fk, dk))), unname(crossprod(model.matrix(fk, dk))), info = paste(k, "variables"))
+}

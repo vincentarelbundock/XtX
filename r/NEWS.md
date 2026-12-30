@@ -4,6 +4,16 @@
   `lm()` does. With `~ price + lagged + change`, where `change` is `price -
   lagged` and small, it could keep the three: standard errors were then
   millions of times too large, without a warning. In memory and in a database.
+* `crossprod(D, y)`, `colSums(D)` and `gram_diagonal(D)` stay fast for factors
+  with many levels. They were 10 to 100 times slower for one factor of more
+  than about 2,900 levels, or for two, such as firms and workers, whose
+  numbers of levels multiply to more than about 8 million.
+* `design_groups()` reads keys of 64-bit integers (package `bit64`), and text
+  with accents as `read.csv()` gives it. It misread the first and refused the
+  second.
+* An interaction of exactly 32 variables is no longer an error.
+* `crossprod()` and `qr()` no longer hang in a forked process, such as a worker
+  of `parallel::mclapply()`, when the BLAS of R uses OpenMP threads.
 * Remote queries always quote column names, so `y^2` of a column with a name
   such as `year` or `my y` takes the same work as with a plain name.
 * `g %*% values` on a remote design no longer leaves a temporary table on the

@@ -685,7 +685,7 @@ static PyObject *py_struct_ok(PyObject *self, PyObject *args)
     ok = job.ok;
     PyMem_Free(scans);
     design_free(&D);
-    return PyBool_FromLong(ok);
+    return PyLong_FromLong(ok);
 fail:
     PyMem_Free(scans);
     design_free(&D);
@@ -1272,7 +1272,11 @@ static long current_pid(void)
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
 #ifdef _OPENMP
-    if (current_pid() != load_pid) return PyLong_FromLong(1);
+    if (current_pid() != load_pid) {
+	/* also for a BLAS with OpenMP threads, which the kernels call */
+	omp_set_num_threads(1);
+	return PyLong_FromLong(1);
+    }
     return PyLong_FromLong(omp_get_max_threads());
 #else
     return PyLong_FromLong(1);
