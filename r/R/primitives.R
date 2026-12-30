@@ -781,7 +781,7 @@ Math.xtx_column <- function(x, ...) {
         log1p = xtx_sql_log(xtx_con(unclass(x)$frame), "log1p", xtx_sql_fn("double", a)),
         expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
-            xtx_sql_macro_expm1(unclass(x)$frame)
+            xtx_sql_macros(unclass(x)$frame, "expm1")
             xtx_sql_once(function(v) sprintf("xtx_expm1(%s)", v), xtx_sql_fn("double", a))
         },
         ## (round, signif, gamma, lgamma and the errors: R/columns_public.R)
@@ -991,7 +991,7 @@ xtx_c_macro <- function(x, fun, macro) {
     if (!xtx_is_column(x)) {
         return(fun(x))
     }
-    xtx_sql_macros(unclass(x)$frame)
+    xtx_sql_macros(unclass(x)$frame, "distributions")
     xtx_column(unclass(x)$frame, xtx_sql_once(function(a) sprintf("%s(%s)", macro, a), xtx_column_arith(x)))
 }
 xtx_c_pnorm <- function(x) xtx_c_macro(x, stats::pnorm, "xtx_pnorm")
@@ -1282,243 +1282,27 @@ xtx_p_output <- function(x, cols, memory) {
               holder = list(fr$src$holder, fr$src$stored, xtx_frame_nodes(fr)))
 }
 
-## DuckDB macros for the distribution functions of remote columns, as R
-## computes them (from the GLM work, kata/402b-glm): xtx_pnorm, xtx_qnorm
-## (one ulp), xtx_dnorm and xtx_pcauchy. Created once per connection. They
-## give NULL for NULL and NaN
-## for NaN, as R gives NA and NaN (DuckDB orders NaN above every number:
-## x > 0 holds for it).
-## The macro of expm1() of a remote column, created at its first use on a
-## connection (apart from the macros of the GLM links, so that fits that
-## never call expm1() send no statement for it): Kahan's trick for either
-## sign, (w - 1) x / ln(w) with w = exp(x); x itself when w rounds to 1, -1
-## when w - 1 rounds to -1, exp(x) when it is large (and for NaN, which
-## DuckDB orders above every number).
-xtx_sql_macro_expm1 <- function(D) {
-    id <- xtx_macros_missing(D, "expm1")
-    if (is.null(id)) {
-        return(invisible())
-    }
-    xtx_execute(
-        D,
-        paste(
-            "CREATE OR REPLACE TEMP MACRO xtx_expm1(x) AS (CASE WHEN x > 40 THEN exp(x)",
-            "WHEN exp(x) = 1 THEN x WHEN exp(x) - 1 = -1 THEN -1.0",
-            "ELSE (exp(x) - 1) * x / ln(exp(x)) END)"
-        )
-    )
-    xtx_macros_made(D, "expm1", id)
-}
-
-## A rollback takes back the macros made in its transaction, so that they are
-## known for the rest of the connection only if they were made outside of
-## one, where each statement has its own number. NULL: the macros of the
-## family `name` exist; otherwise the number for xtx_macros_made().
-xtx_macros_missing <- function(D, name) {
+## Create the DuckDB macros of a family (their text: xtx_sql_macro() in
+## core/sqltext.c) at its first use on a connection, so that a session that
+## never calls one sends no statement for it. A rollback takes back the
+## macros made in its transaction, so that they are known for the rest of the
+## connection only if they were made outside of one, where each statement has
+## its own number.
+xtx_sql_macros <- function(D, family) {
     xtx_db_only(xtx_con(D), "This function of a remote column")
-    made <- D$src$holder$macros[[name]]
-    if (isTRUE(made)) return(NULL)
-    id <- xtx_transaction(D)
-    if (!identical(made, id)) id
-}
-
-xtx_macros_made <- function(D, name, id) {
-    D$src$holder$macros[[name]] <- if (identical(xtx_transaction(D), id)) id else TRUE
+    made <- D$src$holder$macros[[family]]
+    if (isTRUE(made)) return(invisible())
+    transaction <- function() xtx_db_get(xtx_con(D), xtx_sql_text(D, "fn", "transaction", NULL))$id
+    id <- transaction()
+    if (identical(made, id)) return(invisible())
+    names <- switch(family,
+        distributions = c("xtx_pnorm", "xtx_qnorm", "xtx_dnorm", "xtx_pcauchy"),
+        expm1 = "xtx_expm1",
+        round = c("xtx_pow10", "xtx_round_digits", "xtx_signif")
+    )
+    for (name in names) xtx_execute(D, xtx_sql_text(D, "macro", name))
+    D$src$holder$macros[[family]] <- if (identical(transaction(), id)) id else TRUE
     invisible()
-}
-
-xtx_transaction <- function(D) xtx_db_get(xtx_con(D), xtx_sql_text(NULL, "fn", "transaction", NULL))$id
-
-xtx_sql_macros <- function(D) {
-    id <- xtx_macros_missing(D, "distributions")
-    if (is.null(id)) {
-        return(invisible())
-    }
-    horner <- function(x, co) {
-        s <- sprintf("%.17g", co[1L])
-        for (k in co[-1L]) {
-            s <- sprintf("(%s * %s + %.17g)", s, x, k)
-        }
-        s
-    }
-    a <- c(
-        2.2352520354606839287,
-        161.02823106855587881,
-        1067.6894854603709582,
-        18154.981253343561249,
-        0.065682337918207449113
-    )
-    b <- c(47.20258190468824187, 976.09855173777669322, 10260.932208618978205, 45507.789335026729956)
-    cc <- c(
-        0.39894151208813466764,
-        8.8831497943883759412,
-        93.506656132177855979,
-        597.27027639480026226,
-        2494.5375852903726711,
-        6848.1904505362823326,
-        11602.651437647350124,
-        9842.7148383839780218,
-        1.0765576773720192317e-8
-    )
-    d <- c(
-        22.266688044328115691,
-        235.38790178262499861,
-        1519.377599407554805,
-        6485.558298266760755,
-        18615.571640885098091,
-        34900.952721145977266,
-        38912.003286093271411,
-        19685.429676859990727
-    )
-    p <- c(
-        0.21589853405795699,
-        0.1274011611602473639,
-        0.022235277870649807,
-        0.001421619193227893466,
-        2.9112874951168792e-5,
-        0.02307344176494017303
-    )
-    q <- c(
-        1.28426009614491121,
-        0.468238212480865118,
-        0.0659881378689285515,
-        0.00378239633202758244,
-        7.29751555083966205e-5
-    )
-    num1 <- sprintf("(x * %s)", horner("x*x", c(a[5L], a[1:4])))
-    den1 <- horner("x*x", c(1, b[1:4]))
-    num2 <- horner("abs(x)", c(cc[9L], cc[1:8]))
-    den2 <- horner("abs(x)", c(1, d[1:8]))
-    ix <- "(1.0/(x*x))"
-    num3 <- sprintf("(%s * %s)", ix, horner(ix, c(p[6L], p[1:5])))
-    den3 <- horner(ix, c(1, q[1:5]))
-    xs <- "(trunc(abs(x)*16)/16)"
-    tail <- function(temp) {
-        sprintf("(exp(-%s*%s*0.5) * exp(-((abs(x) - %s)*(abs(x) + %s))*0.5) * %s)", xs, xs, xs, xs, temp)
-    }
-    t2 <- tail(sprintf("(%s / %s)", num2, den2))
-    t3 <- tail(sprintf("((0.398942280401432677939946059934 - %s / %s) / abs(x))", num3, den3))
-    pn <- sprintf(
-        paste(
-            "CASE WHEN abs(x) <= 0.67448975 THEN 0.5 + %s / %s",
-            "WHEN abs(x) <= 5.656854249492380195206754896838 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
-            "WHEN abs(x) < 50 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
-            "ELSE (CASE WHEN x < 0 THEN 0.0 WHEN NOT isnan(x) THEN 1.0 ELSE x END) END"
-        ),
-        num1,
-        den1,
-        t2,
-        t2,
-        t3,
-        t3
-    )
-    qa <- c(
-        2509.0809287301226727,
-        33430.575583588128105,
-        67265.770927008700853,
-        45921.953931549871457,
-        13731.693765509461125,
-        1971.5909503065514427,
-        133.14166789178437745,
-        3.387132872796366608
-    )
-    qb <- c(
-        5226.495278852545925,
-        28729.085735721942674,
-        39307.89580009271061,
-        21213.794301586595867,
-        5394.1960214247511077,
-        687.1870074920579083,
-        42.313330701600911252,
-        1
-    )
-    qc <- c(
-        7.7454501427834140764e-4,
-        0.0227238449892691845833,
-        0.24178072517745061177,
-        1.27045825245236838258,
-        3.64784832476320460504,
-        5.7694972214606914055,
-        4.6303378461565452959,
-        1.42343711074968357734
-    )
-    qd <- c(
-        1.05075007164441684324e-9,
-        5.475938084995344946e-4,
-        0.0151986665636164571966,
-        0.14810397642748007459,
-        0.68976733498510000455,
-        1.6763848301838038494,
-        2.05319162663775882187,
-        1
-    )
-    qe <- c(
-        2.01033439929228813265e-7,
-        2.71155556874348757815e-5,
-        0.0012426609473880784386,
-        0.026532189526576123093,
-        0.29656057182850489123,
-        1.7848265399172913358,
-        5.4637849111641143699,
-        6.6579046435011037772
-    )
-    qf <- c(
-        2.04426310338993978564e-15,
-        1.4215117583164458887e-7,
-        1.8463183175100546818e-5,
-        7.868691311456132591e-4,
-        0.0148753612908506148525,
-        0.13692988092273580531,
-        0.59983220655588793769,
-        1
-    )
-    r1 <- "(0.180625 - (p - 0.5)*(p - 0.5))"
-    rr <- "sqrt(-ln(least(p, 1 - p)))"
-    r2 <- sprintf("(%s - 1.6)", rr)
-    r3 <- sprintf("(%s - 5)", rr)
-    ## (-Inf at 0, Inf at 1, NaN outside [0, 1] and for NaN, NULL for NULL)
-    qn <- sprintf(
-        paste(
-            "CASE WHEN p > 0 AND p < 1 THEN (CASE WHEN abs(p - 0.5) <= 0.425 THEN (p - 0.5) * %s / %s",
-            "ELSE (CASE WHEN p < 0.5 THEN -1 ELSE 1 END) * (CASE WHEN %s <= 5 THEN %s / %s ELSE %s / %s END) END)",
-            "WHEN p = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN p = 1 THEN CAST('Infinity' AS DOUBLE)",
-            "ELSE p * CAST('NaN' AS DOUBLE) END"
-        ),
-        horner(r1, qa),
-        horner(r1, qb),
-        rr,
-        horner(r2, qc),
-        horner(r2, qd),
-        horner(r3, qe),
-        horner(r3, qf)
-    )
-    ## dnorm as dnorm.c: for |x| >= 5, exp() of a split square; 0 where it
-    ## underflows (sqrt(-2 ln 2 (DBL_MIN_EXP + 1 - DBL_MANT_DIG))) and at
-    ## +-Inf
-    x1 <- "(round(abs(x) * 65536) / 65536)"
-    dn <- sprintf(
-        paste(
-            "CASE WHEN abs(x) < 5 THEN 0.398942280401432677939946059934 * exp(-0.5 * x * x)",
-            "WHEN abs(x) <= %.17g THEN 0.398942280401432677939946059934 * exp(-0.5 * %s * %s) * exp((-0.5 * (abs(x) - %s) - %s) * (abs(x) - %s))",
-            "WHEN NOT isnan(x) THEN 0.0 ELSE x END"
-        ),
-        sqrt(-2 * log(2) * (-1021 + 1 - 53)),
-        x1,
-        x1,
-        x1,
-        x1,
-        x1
-    )
-    pc <- "CASE WHEN abs(x) > 1 THEN (CASE WHEN x > 0 THEN 1 - atan(1 / x) / pi() ELSE -atan(1 / x) / pi() END) ELSE 0.5 + atan(x) / pi() END"
-    for (m in list(
-        c("xtx_pnorm", "x", pn),
-        c("xtx_qnorm", "p", qn),
-        c("xtx_dnorm", "x", dn),
-        c("xtx_pcauchy", "x", pc)
-    )) {
-        xtx_execute(D, sprintf("CREATE OR REPLACE TEMP MACRO %s(%s) AS (%s)", m[1L], m[2L], m[3L]))
-    }
-    xtx_macros_made(D, "distributions", id)
 }
 
 
