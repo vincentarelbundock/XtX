@@ -595,7 +595,7 @@ Ops.xtx_column <- function(e1, e2) {
             lg <- xtx_column_lgl(e1)
             ## (a number is FALSE where it is 0, as in R: !x is x == 0, NA
             ## where x is NA or NaN)
-            sql <- ifelse(lg, sprintf("(NOT %s)", u$sql), xtx_sql_compare("==", u$sql, "0", nan_a = TRUE))
+            sql <- ifelse(lg, xtx_sql_fn("!", u$sql), xtx_sql_compare("==", u$sql, "0", nan_a = TRUE))
             out <- unclass(xtx_column(u$frame, sql, notnull = xtx_operand_notnull(e1) & lg, lgl = TRUE))
             ## (only the negation of a logical column is that column again)
             if (all(lg)) {
@@ -1831,7 +1831,7 @@ xtx_remote_to_table <- function(x, name = NULL, overwrite = FALSE) {
         "CREATE TABLE"
     }
     xtx_execute(x, sprintf("%s %s AS SELECT * FROM (%s) AS s WHERE %s", create, tn, x$src$select, x$filter))
-    x$src$select <- sprintf("SELECT * FROM %s", tn)
+    x$src$select <- xtx_sql_fn("table", tn)
     x$src$base_table <- tn
     x
 }
@@ -1948,7 +1948,7 @@ xtx_p_subset <- function(x, keep) {
         )
     }
     out <- xtx_design_with(x, keep, short = FALSE)
-    out$filter <- sprintf("(%s) AND COALESCE(%s, FALSE)", out$filter, unclass(keep)$sql)
+    out$filter <- xtx_sql_text(out, "all_ok", c(out$filter, unclass(keep)$sql))
     out$n <- as.numeric(xtx_query(out, xtx_sql_count(out, out$src$select, out$filter))$n)
     out$cache <- new.env(parent = emptyenv())
     out$id <- xtx_tmp_name("xtx")

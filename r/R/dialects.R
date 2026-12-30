@@ -151,7 +151,7 @@ xtx_db_only <- function(con, what) {
 ## The source of a remote design on a table or view ("table", "schema.table")
 ## of another database: the prototype (no rows), as xtx_source() makes it.
 xtx_db_proto <- function(con, select) {
-    proto <- xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+    proto <- xtx_db_get(con, xtx_sql_fn("schema", select))
     if (con$dialect == "sqlite") {
         ## An expression in a view or in CREATE TABLE AS makes a column without
         ## a declared type, logical in a result with no rows. Its type is that
