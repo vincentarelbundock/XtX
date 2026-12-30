@@ -14,7 +14,7 @@ ncpu <- if (length(args)) as.integer(args[1]) else max(1L, cores %/% 2L)
 dir <- system.file("tinytest", package = "XtX")
 if (!nzchar(dir)) stop("XtX is not installed")
 files <- list.files(dir, "^test.*[.]R$", full.names = TRUE)
-slow <- grepl("differential|test_remote[.]R|methods|hostile|golden", basename(files))
+slow <- grepl("routes|differential|test_remote[.]R|methods|hostile|golden", basename(files))
 files <- c(files[slow], files[!slow])
 
 run <- function(f) {
