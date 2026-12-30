@@ -534,10 +534,7 @@
 #'   `qr()`: An object of class `c("xtx_qr", "qr")`: a list with `design`
 #'   (`x`), `R` (the `p` by `p` upper triangular factor, columns in pivoted
 #'   order), `rank`, `pivot`, `tol`, and `qr` and `qraux` for base R's
-#'   functions (see *Calling the methods*). For a remote design, also the sums
-#'   that its scan computed: `weight_sum` (the sum of the weights of the
-#'   rows: their number for an unscaled design) and, with `y`,
-#'   `response_ss` (the sum of squares of `y`). `qr.coef()` on a remote design returns the
+#'   functions (see *Calling the methods*). `qr.coef()` on a remote design returns the
 #'   coefficients with an attribute `"moments"`: a list with `b` (the
 #'   coefficients of the kept columns), `h` (their `X'y`) and `G` (their
 #'   `X'X`), from which sums of squares follow without another pass over

@@ -289,10 +289,7 @@ row and column names of \code{as.matrix(x)}.
 \code{qr()}: An object of class \code{c("xtx_qr", "qr")}: a list with \code{design}
 (\code{x}), \code{R} (the \code{p} by \code{p} upper triangular factor, columns in pivoted
 order), \code{rank}, \code{pivot}, \code{tol}, and \code{qr} and \code{qraux} for base R's
-functions (see \emph{Calling the methods}). For a remote design, also the sums
-that its scan computed: \code{weight_sum} (the sum of the weights of the
-rows: their number for an unscaled design) and, with \code{y},
-\code{response_ss} (the sum of squares of \code{y}). \code{qr.coef()} on a remote design returns the
+functions (see \emph{Calling the methods}). \code{qr.coef()} on a remote design returns the
 coefficients with an attribute \code{"moments"}: a list with \code{b} (the
 coefficients of the kept columns), \code{h} (their \verb{X'y}) and \code{G} (their
 \verb{X'X}), from which sums of squares follow without another pass over

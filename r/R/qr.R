@@ -208,8 +208,6 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
         ch,
         tol,
         G = unname(G),
-        response_ss = if (is.null(mc)) mo$yty else mc$yty,
-        weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
         xty = mo$xty,
         xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)
     )
