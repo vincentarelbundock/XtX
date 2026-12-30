@@ -328,7 +328,7 @@ class FormulaicMaterializer(FormulaMaterializer):
     With a DuckDB relation, such as ``con.table("d")`` or ``con.sql("SELECT ...")``, with a DuckDB connection and the
     name of a table or view in ``materializer_params={"table": name}``, or with paths of Parquet files (a string, globs
     allowed, or a list of them), the rows stay in the database, which evaluates the formula, and the result is a
-    :class:`RemoteDesign`.
+    :class:`RemoteDesign`. The path of a file that exists is that file, also when its name has ``[``, ``*`` or ``?``.
     With ``materializer_params={"include": ["w", "firm"]}``, rows missing either extra column are
     dropped without adding regressors. A one-sided formula string, such as ``"~ w + firm"``, works too.
     A numeric design can have zero complete rows. Factor levels are read on the first request

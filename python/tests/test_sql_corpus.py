@@ -152,8 +152,8 @@ def test_request(con, what, table, formula, call, queries, known):
         assert not same, "it is right now: delete the known difference of Python in requests.txt"
     else:
         assert same, (got, want)
-    log = log[log.str.contains(rf'FROM "?{table}\b') & ~log.str.contains("LIMIT 0$|^DESCRIBE")]
-    assert len(log) <= int(queries.split("/")[-1]), list(log)
+    log = log[log.str.contains(rf'FROM (?:"\w+"\.)*"?{table}\b') & ~log.str.contains("LIMIT 0$|^DESCRIBE")]
+    assert 0 < len(log) <= int(queries.split("/")[-1]), list(log)
 
 
 def test_names(con):

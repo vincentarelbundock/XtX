@@ -127,7 +127,7 @@ def test_postgres_metadata_and_execution_agree(monkeypatch):
 
     def metadata(sql):
         queries.append(sql)
-        return _Result(["attname", "format_type"], iter([("x", "real")]))
+        return _Result(["attname", "format_type"], iter([("x", "real", "MySchema")]))
 
     monkeypatch.setattr(con, "_run", metadata)
     select, types = con.source("MySchema.MyTable")

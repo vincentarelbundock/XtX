@@ -6,8 +6,10 @@ Kata e711.
 from __future__ import annotations
 
 import contextlib
+import glob
 import itertools
 import os
+import re
 import threading
 import uuid
 import weakref
@@ -29,13 +31,22 @@ def is_parquet_source(data: Any) -> bool:
     return one(data)
 
 
+def _full_path(p: str) -> str:
+    """A path that keeps its meaning after os.chdir(), as DuckDB reads it: it takes [, * and ? for a pattern, also in
+    the name of a file that exists."""
+    if os.path.exists(p):
+        return glob.escape(os.path.abspath(p))
+    full = re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[/\\~]", p)  # (a URL, a drive, the root or the home)
+    return p if full else os.path.join(glob.escape(os.getcwd()), p)
+
+
 def _parquet_select(paths: Any) -> str:
     ps = list(paths) if isinstance(paths, (list, tuple)) else [paths]
     ps = [os.fspath(p) for p in ps]
     for p in ps:
         if "\0" in p:
             raise ValueError("A Parquet path has an embedded null character.")
-    return _core.sql_text("parquet", ps)
+    return _core.sql_text("parquet", [_full_path(p) for p in ps])
 
 
 def parquet_design(spec: Any, paths: Any, *, table: str | None = None, **kw: Any):
@@ -79,6 +90,13 @@ class RelationConnection:
         # (The object that the user has, or None: duckdb does not document it. Then two relations of one connection do
         # not take turns, and duckdb refuses the second statement.)
         self.connection = getattr(relation, "_con", None)
+
+    def table(self) -> list[str]:
+        """The parts of the name when the relation is a table or a view, such as con.table("s.d"), and not a query."""
+        name = self._relation.sql_query().removeprefix(_core.sql_text("fn", "table", [""]))
+        if not re.fullmatch(r'(?:"(?:[^"]|"")+"(?:\.|$)){1,3}', name):
+            return []
+        return [p.replace('""', '"') for p in re.findall(r'"((?:[^"]|"")+)"', name)]
 
     def types(self) -> dict[str, str]:
         return dict(zip(self._relation.columns, map(str, self._relation.types)))

@@ -239,8 +239,7 @@ class DialectConnection:
         if self.dialect == "sqlite":
             ref, columns = self._sqlite_columns(parts)
         else:
-            ref = ".".join(map(_identifier, parts))
-            columns = self._columns(ref, parts[-1])
+            ref, columns = self._columns(".".join(map(_identifier, parts)), parts[-1])
         out = {c: _type(t) for c, t in columns}
         if not out:
             raise ValueError(f"The database has no table or view `{table}`.")
@@ -249,10 +248,12 @@ class DialectConnection:
         self._kinds = "".join(kinds[out[c]] for c in self._names)
         return "SELECT * FROM " + ref, out
 
-    def _columns(self, ref: str, name: str) -> list[tuple[str, str]]:
+    def _columns(self, ref: str, name: str) -> tuple[str, list[tuple[str, str]]]:
+        """The table `ref` as the statements name it, and its columns."""
         quoted = self.translate("SELECT * FROM " + ref)[len("SELECT * FROM "):]
         if self.dialect == "postgres":  # (temporary tables and the search path too)
-            sql = ("SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = "
+            sql = ("SELECT attname, format_type(atttypid, atttypmod), (SELECT nspname FROM pg_class JOIN pg_namespace "
+                   "ON pg_namespace.oid = relnamespace WHERE pg_class.oid = attrelid) FROM pg_attribute WHERE attrelid = "
                    f"CAST({_text(quoted)} AS regclass) AND attnum > 0 AND NOT attisdropped ORDER BY attnum")
         elif self.dialect in ("mysql", "mariadb"):
             sql = f"SHOW COLUMNS FROM {quoted}"
@@ -266,11 +267,13 @@ class DialectConnection:
                                  f"WHERE table_name = {_text(name)} ORDER BY ordinal_position")
         out = []
         for row in self._run(sql).fetchall():
-            name, ty = (x.decode() if isinstance(x, bytes) else x for x in row[:2])
-            if self.dialect == "spark" and (not name or name.startswith("#")):  # the partitions of the table follow
+            column, ty, *schema = (x.decode() if isinstance(x, bytes) else x for x in row[:3])
+            if self.dialect == "spark" and (not column or column.startswith("#")):  # the partitions of the table follow
                 break
-            out.append((name, ty))
-        return out
+            out.append((column, ty))
+        if self.dialect == "postgres" and out:  # (without its schema, a new temporary table would take its place)
+            ref = f"{_identifier(schema[0])}.{_identifier(name)}"
+        return ref, out
 
     def _sqlite_columns(self, parts: list[str]) -> tuple[str, list[tuple[str, str]]]:
         # A CTE can shadow a table even when its name is quoted. Resolve the actual schema

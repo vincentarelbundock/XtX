@@ -20,6 +20,11 @@ def _make(relation, formula="~ x"):
     return model_matrix(formula, relation, materializer=XtX.FormulaicMaterializer)
 
 
+def _reads(d):
+    """The statements that read the rows: of a relation, or of the table that it is."""
+    return [q for q in d._log if "xtx_relation" in q or '"memory"."main".' in q]
+
+
 def test_gram_supplies_count(relation):
     d = _make(relation, "y ~ x").rhs
     assert not any("COUNT(" in q or "DESCRIBE" in q for q in d._log)
@@ -49,12 +54,12 @@ def test_count_fallback_and_filter(relation):
 
 def test_factor_scan_counts_rows(relation):
     d = _make(relation, "~ g + x")
-    assert not any("xtx_relation" in q for q in d._log)
+    assert not _reads(d)
     assert d.p == 3
     start = len(d._log)
     assert d.n == 3
     assert len(d._log) == start
-    assert len([q for q in d._log if "xtx_relation" in q]) == 1
+    assert len(_reads(d)) == 1
 
 
 @pytest.mark.parametrize("method", ["summary", "column_gram", "groups"])
@@ -101,21 +106,21 @@ def test_include_only_filters_rows(relation, include):
     """)
     d = model_matrix("~ x", data, materializer=XtX.FormulaicMaterializer,
                      materializer_params={"include": include})
-    assert not any("xtx_relation" in q for q in d._log)
+    assert not _reads(d)
     assert d.p == 2 and d.columns == ["Intercept", "x"]
-    assert not any("xtx_relation" in q for q in d._log)
+    assert not _reads(d)
     np.testing.assert_array_equal(d.crossprod(), [[1, 2], [2, 4]])
     assert d.n == 1
-    assert len([q for q in d._log if "xtx_relation" in q]) == 1
+    assert len(_reads(d)) == 1
 
 
 def test_deferred_layout_shared_with_filter(relation):
     d = _make(relation, "~ g + x")
     f = d.filter(d.column("x") > 2)
-    assert not any("xtx_relation" in q for q in d._log)
+    assert not _reads(d)
     assert f.columns == d.columns == ["Intercept", "g[T.b]", "x"]
     assert tuple(d.model_spec.column_names) == tuple(d.columns)
-    assert len([q for q in d._log if "xtx_relation" in q]) == 1
+    assert len(_reads(d)) == 1
     np.testing.assert_array_equal(f.crossprod(), np.outer([1, 1, 3], [1, 1, 3]))
     assert f.n == 1 and d.n == 3
 

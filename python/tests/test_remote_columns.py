@@ -224,7 +224,7 @@ def test_statement_is_rs(con):
     import re
 
     node = re.search(r"__xtx_p([0-9a-f]{8})_1", sql).group(1)
-    assert re.sub(r'"(__xtx_\w+|c1)"', r"\1", sql) == R_MULT.replace("NODE", node)
+    assert re.sub(r'"(__xtx_\w+|c1)"', r"\1", sql).replace('"memory"."main".', "") == R_MULT.replace("NODE", node)
 
 
 def test_remote_quadratic_extreme_diagonal(con):

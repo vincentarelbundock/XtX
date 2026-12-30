@@ -457,7 +457,8 @@ def test_statements_equal_r(golden, case):
     else:
         out = D._colsums(arg, w, case.startswith("colsums_mean"))
     want_sql = _statements()[case]["scan"]
-    scans = [q for q in D._log if q.startswith("WITH b AS")]
+    # (the statements name the table with its database and schema, and the golden ones do not)
+    scans = [q.replace('"memory"."main".', "") for q in D._log if q.startswith("WITH b AS")]
     assert scans == want_sql
     want = _products()[case]
     if op == "moments":

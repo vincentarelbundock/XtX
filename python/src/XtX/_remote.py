@@ -1125,8 +1125,15 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     if not duckdb:
         select, types = con.source(table)
     else:
-        select = _sql_fn("table", _quote([table])[0]) if table is not None else _select
-        if table is not None or isinstance(con, RelationConnection):
+        # Each statement looks a name up again, and a new temporary table would take its place: so the statements have
+        # the complete name. (One that the catalog does not have stays as it is: DuckDB can read a file by it.) A stored
+        # table is never drawn again.
+        name, stored = [table] if table is not None else con.table() if isinstance(con, RelationConnection) else [], False
+        found = run(_core.sql_text("catalog", name)) if name else []
+        if len(found) == 1:
+            *name, stored = found[0]
+        select = _sql_fn("table", ".".join(_quote(name))) if table is not None or found else _select
+        if not stored and (table is not None or isinstance(con, RelationConnection)):
             check_stable(con, select, table)
         if isinstance(con, RelationConnection):
             with in_turn(con):
