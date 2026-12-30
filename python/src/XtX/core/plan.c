@@ -118,6 +118,8 @@ static int split(const plan *P, int x, int *w, int *by)
     for (int j = 0; j < 2; j++) {
         int d = same(P, input(P, x, j)), o = same(P, input(P, x, 1 - j));
         if (d < 0 && is_local(type_of(P, d)) && !(o < 0 && is_local(type_of(P, o)))) {
+            const xtx_value *v = known(P, o);
+            if (P->recycle && v && v->ndim == 2) return x; /* (R scales a design by a vector only: an error) */
             *w = o;
             *by = x;
             return d;
@@ -311,8 +313,9 @@ static int compile(program *A, int i, int depth, term *out)
         const xtx_value *u = known(P, c);
         if (!is_column(u, A->k) || !is_number(u->type) || (A->coef != NONE && A->coef != c)) return 0;
         A->coef = c;
-        if (A->eta >= 0) *out = (term) {A->eta, XTX_VALUE_DOUBLE, u->ndim};
-        else if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, u->ndim, out)) return 0;
+        int ndim = P->recycle ? 2 : u->ndim; /* (X b is a matrix in R) */
+        if (A->eta >= 0) *out = (term) {A->eta, XTX_VALUE_DOUBLE, ndim};
+        else if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, ndim, out)) return 0;
         A->eta = out->step;
     } else if (op >= XTX_EXPR_NEG && op <= XTX_EXPR_SIGN) {
         if (n != 1 || !compile(A, input(P, i, 0), depth, &a) || !a.ndim || a.type != XTX_VALUE_DOUBLE ||
@@ -358,7 +361,7 @@ static int row_program(plan *P, int a, int b)
     A.design = d;
     term h = {-1, 0, 0}, g, s = {-1, 0, 0};
     /* a logical vector scales no rows, but a host may take it as weights */
-    if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && !is_number(h.type)))) return 0;
+    if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && (!is_number(h.type) || (P->recycle && h.ndim == 2))))) return 0;
     if (!compile(&A, y, 0, &g) || !g.ndim || !is_number(g.type)) return 0;
     /* Without X b the pair below is as fast or faster on a structured design. */
     if (A.coef == NONE && ((a < 0 && A.nodes == A.inputs) || (P->later && type_of(P, d) == XTX_VALUE_DESIGN))) return 0;
@@ -541,7 +544,7 @@ static int explicit(const plan *P, int i, int d, int w)
 static void plan_copies(plan *P)
 {
     for (int i = 0; i < P->n; i++) {
-        int d, w, by, d2, w2;
+        int d, w, by, d2, w2, by2;
         P->copy[i] = -1;
         if (!pending(P, i) || !(P->stage[i] & 1) || has(P, i, XTX_OP_DECLINED) || !gram(P, i, &d, &w, &by)) continue;
         int diagonal = kind(P, i) == XTX_OP_GRAM_DIAGONAL, own = explicit(P, i, d, w);
@@ -549,7 +552,9 @@ static void plan_copies(plan *P)
         for (int j = 0; j < P->n; j++) {
             if (j == i || kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
             if (pending(P, j) ? P->stage[j] != P->stage[i] : !has(P, j, XTX_OP_FRESH)) continue;
-            if (!gram(P, j, &d2, &w2, &by) || d2 != d || w2 != w) continue;
+            if (!gram(P, j, &d2, &w2, &by2) || d2 != d || w2 != w) continue;
+            /* w can be a matrix, which R takes as weights but not in diag(w) X: only that operation can tell. */
+            if (P->recycle && by != NONE && by2 == NONE && !known(P, w)) continue;
             if (explicit(P, j, d, w)) {
                 if (j < i || !own || diagonal) P->copy[i] = j;
                 break;

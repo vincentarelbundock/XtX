@@ -313,14 +313,6 @@ xtx_graph_call <- function(node) {
         xtx_graph_node(node$args[[1L]]) && identical(node$args[[1L]], node$args[[2L]])) {
         args <- args[1L]
     }
-    if (node$op == "*" && length(args) == 2L) {
-        for (i in 1:2) {
-            x <- args[[i]]
-            if (is.matrix(x) && ncol(x) == 1L && xtx_is_any_design(args[[3L - i]])) {
-                args[[i]] <- drop(x)
-            }
-        }
-    }
     ## Use the original key in grouped SQL even for a grouping made before
     ## entering the block. Matched groupings only support lookup.
     for (i in seq_along(args)) {
