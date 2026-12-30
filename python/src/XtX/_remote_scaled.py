@@ -15,13 +15,13 @@ import numpy as np
 
 from ._design import _reduction_axis
 from ._remote_columns import RemoteColumn, _is_number
-from ._remote import _in_memory, _RemoteRows, _sql_double
+from ._remote import _in_memory, _RemoteRows, _sql_double, _sql_fn
 
 
 def _double(col: RemoteColumn) -> RemoteColumn:
     """The column as DOUBLE, with its nodes: SQL text such as ``D.column("x > 0")`` can be BOOLEAN, which does not
     multiply."""
-    return RemoteColumn._raw(col._design, ["CAST(%s AS DOUBLE)" % e for e in col._sql], col._nodes, col._vec,
+    return RemoteColumn._raw(col._design, [_sql_fn("double", e) for e in col._sql], col._nodes, col._vec,
                              col._label, col._lgl)
 
 
@@ -137,7 +137,7 @@ class RemoteScaled(_RemoteRows):
                 w = _double(w)
             return w
         # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
-        return RemoteColumn(self._base, ["CAST((%s) AS DOUBLE)" % self._base._expr(w, "weights")], (), vec=True)
+        return RemoteColumn(self._base, [_sql_fn("double", "(%s)" % self._base._expr(w, "weights"))], (), vec=True)
 
     @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:

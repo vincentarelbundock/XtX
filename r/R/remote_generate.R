@@ -49,7 +49,7 @@ xtx_sql_var_type <- function(D, v) {
     if (identical(v$kind, "numeric") && is.name(v$expr)) {
         nm <- as.character(v$expr)
         if (isTRUE(types[nm] == "integer") && !xtx_is_db(xtx_con(D)) &&
-            identical(v$sql, sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, nm)))) {
+            identical(v$sql, xtx_sql_number(nm))) {
             return(3L) # XTX_SQL_COL_BOUNDED
         }
     }
@@ -104,9 +104,19 @@ xtx_sql_base <- function(D, extra = character(), asis = character()) {
 xtx_sql_fn <- function(fn, ...) {
     args <- list(...)
     n <- if (all(lengths(args))) max(lengths(args)) else 0L
-    args <- vapply(args, rep_len, character(n), n)
+    args <- vapply(args, function(a) rep_len(as.character(a), n), character(n))
     dim(args) <- c(n, ...length())
     vapply(seq_len(n), function(i) .Call(C_xtx_c_sql_text, "fn", list(fn, args[i, ])), "")
+}
+
+## Columns of the source `s`, by their names, as numbers.
+xtx_sql_number <- function(names) xtx_sql_fn("double", xtx_sql_fn("column", names))
+
+## Numbers as constants, exactly; and the constants of a list, numbers or
+## strings, in one text.
+xtx_sql_double <- function(x) vapply(as.double(x), xtx_sql_list, "")
+xtx_sql_list <- function(x) {
+    if (is.character(x)) xtx_sql_text(NULL, "constants", x) else xtx_sql_text(NULL, "constants", NULL, as.double(x))
 }
 
 ## A comparison of R between two SQL expressions, NULL where one is missing

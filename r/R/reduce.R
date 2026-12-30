@@ -194,7 +194,7 @@ xtx_reduce_remote <- function(x, args, consume) {
     ## Fetch every input in the same SELECT. Separate queries cannot
     ## guarantee the same row order, even on an unchanged table.
     inputs <- xtx_remote_inputs(x)
-    expr <- if (length(inputs)) paste0("s.", xtx_qi(x, inputs)) else character()
+    expr <- xtx_sql_fn("column", inputs)
     index <- vector("list", length(args))
     names(index) <- names(args)
     for (i in seq_along(args)) {
@@ -207,8 +207,7 @@ xtx_reduce_remote <- function(x, args, consume) {
     scale <- x$scale
     expr <- c(expr, scale)
     if (!length(expr)) expr <- "1"
-    select <- paste(sprintf("(%s) AS v%d", expr, seq_along(expr)), collapse = ", ")
-    sql <- sprintf("SELECT %s FROM (%s) AS s WHERE %s", select, x$src$select, x$filter)
+    sql <- xtx_sql_text(x, "rows", x$src$select, x$filter, expr, paste0("v", seq_along(expr)))
     xtx_log_sql(sql)
     if (db) {
         con <- xtx_con(x)

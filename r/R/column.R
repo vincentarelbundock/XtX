@@ -198,7 +198,7 @@ design_column <- function(x, column) {
         }
         checkmate::assert_string(column, .var.name = "column")
         xtx_numeric_cols(D, xtx_remote_column(D, column, "column"))
-        return(xtx_column_label(xtx_column(D, sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, column))), column))
+        return(xtx_column_label(xtx_column(D, xtx_sql_number(column)), column))
     }
     if (!inherits(x, "xtx_matrix")) {
         stop("`x` must be a design: a `design_matrix` or a remote design.", call. = FALSE)
@@ -337,7 +337,7 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TR
     xtx_column_label(
         xtx_column(
             tab,
-            sprintf("s.%s", xtx_qi(tab, nm)),
+            xtx_sql_fn("column", nm),
             notnull = unclass(x)$notnull %||% FALSE,
             lgl = xtx_column_lgl(x),
             type = xtx_column_type(x)
@@ -370,11 +370,8 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
             )
         }
     }
-    items <- c(
-        if (length(keep)) paste0("s.", xtx_qi(fr, keep)),
-        sprintf("CAST(%s AS DOUBLE) AS %s", sql, xtx_qi(fr, nm))
-    )
-    xtx_query(fr, sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter))
+    items <- c(xtx_sql_fn("column", keep), xtx_sql_fn("double", sql))
+    xtx_query(fr, xtx_sql_text(fr, "rows", fr$src$select, fr$filter, items, c(keep, nm)))
 }
 
 #' @rdname design_methods

@@ -1359,6 +1359,9 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
    where it is missing) and key_missing.  Also the statements of one line about a source: table, schema, describe, rowid, enum
    and settings.  A number is written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
 char *xtx_sql_fn(const char *name, int n, const char *const *args);
+/* The same, where a first argument that has guards of its own is computed once, by a lambda (DuckDB).  The other argument
+   reads no column. */
+char *xtx_sql_fn_once(const char *name, int n, const char *const *args);
 /* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
    `a` and `b`, "%in%" with `b` the list of constants (it can be empty; nan_b: a missing value is one of them), or
    "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and DuckDB puts NaN above every number: nan_a and nan_b

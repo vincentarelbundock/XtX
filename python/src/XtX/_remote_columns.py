@@ -24,7 +24,7 @@ import numpy as np
 from . import _core
 from ._optional import pd
 from ._structure import kron_contrasts
-from ._remote import _quote, _sql_compare, _sql_double, _sql_fn
+from ._remote import _sql_column, _sql_compare, _sql_double, _sql_fn
 
 _counter = itertools.count(1)
 
@@ -123,8 +123,7 @@ def _enum_dict(D: Any, col: str) -> list | None:
     """The values of the ENUM type of column `col` (whose position is the code of a level), read once."""
     cache = D.__dict__.setdefault("_enum_dicts", {})
     if col not in cache:
-        q = _quote([col])[0]
-        rows = D._con.execute(f"SELECT enum_range(s.{q}) FROM ({D._source}) AS s LIMIT 1").fetchall()
+        rows = D._con.execute(_sql_fn("enum", _sql_column(col), D._source)).fetchall()
         cache[col] = [str(x) for x in rows[0][0]] if rows else None
     return cache[col]
 
@@ -187,8 +186,8 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
     exprs, joins = predict_sql(D, M, select)
     stem = _stem("p", D._types)
     names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
-    node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins, columns=tuple(names))
-    return RemoteColumn(D, ["s.%s" % n for n in names], (node,), vec=vec,
+    node = _Node(stem, _core.sql_text("items", None, exprs, names), joins, columns=tuple(names))
+    return RemoteColumn(D, [_sql_column(n) for n in names], (node,), vec=vec,
                         label=None if label is None else [label] * M.shape[1])
 
 
@@ -198,7 +197,7 @@ def design_columns(D: Any) -> "RemoteColumn":
     # A simple selector needs no p-by-p identity or prediction projection.
     if base is D and base.p and all(v.kind == "numeric" for v in base._vars) and all(
             len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
-        exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else "CAST(1 AS DOUBLE)"
+        exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
         return RemoteColumn(base, exprs, vec=False)
     X = design_mult(base, np.eye(base.p), None, select=True)
@@ -355,8 +354,11 @@ class RemoteColumn:
     @property
     def sql(self) -> str:
         """The statement that reads the values (what ``to_numpy()`` runs)."""
-        items = ", ".join("CAST(%s AS DOUBLE) AS c%d" % (e, j + 1) for j, e in enumerate(self._sql))
-        return "SELECT %s FROM (%s) AS s WHERE %s" % (items, self._relation(" ".join(self._sql)), self._design._filter)
+        return self._rows([_sql_fn("double", e) for e in self._sql], [f"c{j + 1}" for j in range(self.k)])
+
+    def _rows(self, items: list, names: list) -> str:
+        """The statement of the values `items` in the rows of the design."""
+        return _core.sql_text("rows", self._relation(" ".join(self._sql)), self._design._filter, items, names)
 
     # -- values -------------------------------------------------------------
     def to_numpy(self) -> np.ndarray:
@@ -384,12 +386,8 @@ class RemoteColumn:
                 raise ValueError(f"`keep`: `{c}` is not a column of the remote data.")
             if c in nm:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
-        q = _quote(keep + nm)
-        items = ["s.%s" % x for x in q[:len(keep)]]
-        val = "(%s <> 0)" if self._lgl else "CAST(%s AS DOUBLE)"
-        items += [(val + " AS %s") % (e, x) for e, x in zip(self._sql, q[len(keep):])]
-        sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)), D._filter)
-        return D._query(sql)
+        value = "true" if self._lgl else "double"
+        return D._query(self._rows([_sql_column(x) for x in keep] + [_sql_fn(value, e) for e in self._sql], keep + nm))
 
     # -- summaries ----------------------------------------------------------
     def _aggregates(self, what: str) -> pd.DataFrame:
@@ -540,9 +538,9 @@ class RemoteColumn:
         used = _nodes_used(self._nodes, " ".join(self._sql))
         stem = _stem("f", self._design._types)
         names = [f"{stem}_{j + 1}" for j in range(self.k)]
-        node = _Node(stem, ", ".join("%s AS %s" % (e, n) for e, n in zip(self._sql, names)), "",
+        node = _Node(stem, _core.sql_text("items", None, self._sql, names), "",
                      tuple(nd.id for nd in used), columns=tuple(names))
-        return RemoteColumn(self._design, ["s.%s" % n for n in names], used + (node,), self._vec, self._label,
+        return RemoteColumn(self._design, [_sql_column(n) for n in names], used + (node,), self._vec, self._label,
                             self._lgl)
 
     # -- arithmetic ---------------------------------------------------------
@@ -573,10 +571,10 @@ class RemoteColumn:
         if op == "**":
             sql = [_sql_fn("power", x, y) for x, y in zip(sa, sb)]
         elif op in _CMP:
-            sql, lgl = ["CAST(%s AS DOUBLE)" % _sql_compare(op, x, y) for x, y in zip(sa, sb)], True
+            sql, lgl = [_sql_fn("double", _sql_compare(op, x, y)) for x, y in zip(sa, sb)], True
         elif op in ("&", "|"):
             _logical(a, b)
-            sql, lgl = ["(%s * %s)" % (x, y) if op == "&" else "greatest(%s, %s)" % (x, y) for x, y in zip(sa, sb)], True
+            sql, lgl = ["(%s * %s)" % (x, y) if op == "&" else _sql_fn("larger", x, y) for x, y in zip(sa, sb)], True
         elif op in ("greatest", "least"):
             sql = [_sql_fn(op, x, y) for x, y in zip(sa, sb)]
             # (of two Boolean operands, never missing: Boolean, as numpy's maximum of booleans)
@@ -640,7 +638,7 @@ class RemoteColumn:
         return self._unary(lambda s: s)
 
     def __abs__(self) -> "RemoteColumn":
-        return self._unary(lambda s: "abs(%s)" % s)
+        return self._unary(lambda s: _sql_fn("abs", s))
 
     # -- matrix products -----------------------------------------------------
     def _same_design(self, o: Any) -> None:
@@ -723,7 +721,7 @@ class RemoteColumn:
     def _test(self, f: str) -> "RemoteColumn":
         """np.isnan (f "isnan": NULL too, as NULL reads as NaN), np.isinf, np.isfinite: a Boolean column."""
         fn = "missing" if f == "isnan" else f
-        return RemoteColumn(self._design, ["CAST(%s AS DOUBLE)" % _sql_fn(fn, s) for s in self._sql], self._nodes,
+        return RemoteColumn(self._design, [_sql_fn("double", _sql_fn(fn, s)) for s in self._sql], self._nodes,
                             vec=self._vec, lgl=True)
 
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
@@ -736,18 +734,14 @@ class RemoteColumn:
                 return self._test(ufunc.__name__)
             if ufunc in (np.logical_not, np.invert):
                 return ~self
-            if ufunc is np.exp:
-                return self._unary(lambda s: "exp(%s)" % s)
-            if ufunc is np.sqrt:
-                return self._unary(lambda s: "sqrt(%s)" % s)
+            if ufunc in (np.exp, np.sqrt, np.log):  # (R's log: -Inf at 0, NaN below, where DuckDB's ln() raises)
+                return self._unary(lambda s: _sql_fn(ufunc.__name__, s))
             if ufunc is np.absolute:
                 return abs(self)
             if ufunc is np.negative:
                 return -self
             if ufunc is np.positive:
                 return +self
-            if ufunc is np.log:  # (R's log: -Inf at 0, NaN below, where DuckDB's ln() raises)
-                return self._unary(lambda s: _sql_fn("log", s))
         return NotImplemented
 
     def __bool__(self) -> bool:
@@ -848,8 +842,9 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     ij = [(i, j) for j in range(m) for i in range(k) if y is not None or i <= j]
     # Only exact expressions from the design filter are known present.
     present = {f"({a.sql})" for a in D._vars if a.kind == "numeric"}
-    unit = [e == "(CAST(1 AS DOUBLE))" for e in original]
-    nullable = [not one and e not in present for one, e in zip(unit, original)]
+    one = f"({_sql_double(1)})"  # (the intercept, in design_columns())
+    unit = [e == one for e in original]
+    nullable = [not u and e not in present for u, e in zip(unit, original)]
 
     def aggregate(i, j):
         if unit[i] and unit[j]:
@@ -998,7 +993,8 @@ def where(condition: Any, x: Any, y: Any) -> Any:
         raise ValueError("Remote columns with different numbers of columns.")
     sc, sx, sy = (v * k if len(v) == 1 else v for v in (c._sql, sx, sy))
     lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (x, y))
-    sql = ["(CASE WHEN %s <> 0 THEN CAST(%s AS DOUBLE) ELSE CAST(%s AS DOUBLE) END)" % t for t in zip(sc, sx, sy)]
+    sql = [_sql_fn("ifelse", _sql_fn("true", a), _sql_fn("double", b), _sql_fn("double", d))
+           for a, b, d in zip(sc, sx, sy)]
     return RemoteColumn(c._design, sql, _merge_nodes(_merge_nodes(c._nodes, nx), ny), vec=c._vec and vx and vy,
                         lgl=lgl)
 
@@ -1039,11 +1035,11 @@ def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None
     if column in types:
         if types[column].split("(")[0] not in _NUMERIC:
             raise ValueError(f"column `{column}` is not numeric ({types[column]}).")
-        return "CAST(s.%s AS DOUBLE)" % _quote([column])[0], [column], None
+        return _sql_fn("double", _sql_column(column)), [column], None
     try:
         return _Translator(types, duckdb)(column), None, None
     except (NotImplementedError, _NoColumn):  # (no translation, so SQL text)
-        return "CAST((%s) AS DOUBLE)" % column, None, "(%s)" % column
+        return _sql_fn("double", "(%s)" % column), None, "(%s)" % column
 
 
 def row_sums(D: Any, mean: bool = False) -> RemoteColumn:
@@ -1077,7 +1073,7 @@ def quadratic_column(D: Any, V: Any, scale: RemoteColumn | None = None) -> Remot
 def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteColumn:
     """diag(X V X'), or with a row scale s diag(S X V X' S): the products X L are scaled before they are squared
     (s^2 could overflow where (s x'u)^2 does not)."""
-    zero = RemoteColumn(D, ["CAST(0 AS DOUBLE)"], (), vec=True)
+    zero = RemoteColumn(D, [_sql_double(0)], (), vec=True)
     if scale is not None:  # (a missing scale stays missing)
         zero = zero * scale
     if V.shape[1] == 0:

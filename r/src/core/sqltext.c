@@ -75,6 +75,8 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"exp", 1, "exp($1)"}, {"sqrt", 1, "sqrt($1)"}, {"abs", 1, "abs($1)"},
     {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
+    /* a number that stands for a condition (never missing), and the larger of two of them */
+    {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
     /* a group key: is it missing; the key, and an error where it is (DuckDB) */
     {"key_missing", 1, KEY_MISSING("$1")},
     {"key", 1, KEY("$1")},
@@ -94,6 +96,9 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
     {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
+    /* the sum of the weights of the rows $1, in all or by group */
+    {"total", 1, "WITH b AS ($1) SELECT SUM(__xtx_w) AS t FROM b"},
+    {"totals", 1, "WITH b AS ($1) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g"},
 };
 
 /* The largest (or smallest) of n values: NULL or NaN where one is (that of the last missing one, as pmax()). */
@@ -155,6 +160,25 @@ char *xtx_sql_fn(const char *name, int n, const char *const *a)
         if (functions[i].n == n && !strcmp(name, functions[i].name)) sql = functions[i].sql;
     if (!sql) return NULL;
     fill(&b, sql, a);
+    return sb_take(&b);
+}
+
+/* The guards of log() and its kin name their operand up to five times, so nested ones would grow as a power of the depth.
+   (A projection of the operand is faster from depth 2, but it would have to find the operand in the finished text.) */
+char *xtx_sql_fn_once(const char *name, int n, const char *const *a)
+{
+    const char *bound[2] = {"xtx_arg", n == 2 ? a[1] : NULL};
+    char *body;
+    sbuf b;
+    if (n < 1 || n > 2 || !strstr(a[0], "CASE WHEN")) return xtx_sql_fn(name, n, a);
+    body = xtx_sql_fn(name, n, bound);
+    if (!body) return NULL;
+    sb_init(&b);
+    sb_puts(&b, "list_transform([");
+    sb_puts(&b, a[0]);
+    sb_puts(&b, "], lambda xtx_arg: ");
+    sb_puts(&b, body);
+    sb_puts(&b, ")[1]");
     return sb_take(&b);
 }
 
@@ -716,7 +740,7 @@ char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const
 /* The arguments of each: s a string, S strings, n a number, N numbers; ? it may be absent (no entries, or left out at
    the end). */
 static const struct { const char *op, *sig; } builders[] = {
-    {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
+    {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
@@ -766,6 +790,7 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     }
     if (na > i) return -2;
     if (!strcmp(op, "fn")) *out = xtx_sql_fn(str(a), a[1].n, a[1].s);
+    else if (!strcmp(op, "fn_once")) *out = xtx_sql_fn_once(str(a), a[1].n, a[1].s);
     else if (!strcmp(op, "condition")) {
         if (!a[3].n && strcmp(str(a), "is.na")) return -2;
         *out = xtx_sql_condition(str(a), str(a + 1), num(a + 2), str(a + 3), num(a + 4), num(a + 5));
@@ -842,5 +867,5 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_join_values(a[0].n, a[0].s, a[1].n / a[0].n, a[1].x, str(a + 2), num(a + 3));
     }
     else *out = xtx_sql_types(str(a), a[1].n, a[1].s);
-    return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;
+    return *out ? 0 : !strncmp(op, "fn", 2) || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;
 }

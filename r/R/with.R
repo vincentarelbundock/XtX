@@ -48,11 +48,10 @@ xtx_with_functions <- function() {
         if (!isFALSE(log.p)) stop(sprintf("%s() of a remote column: only `log.p = FALSE`.", fun), call. = FALSE)
     }
     ## (a finite location and a positive finite scale, both numbers: the
-    ## macros alone, on (x - location) / scale; otherwise case(Q, M, S, Z),
-    ## the SQL of the cases that R treats apart, from the operands as
-    ## doubles and Z = (Q - M) / S: a scale that is a column, zero,
-    ## negative, infinite or missing, a location that is a column or not
-    ## finite)
+    ## macros alone, on (x - location) / scale; otherwise the function `name`
+    ## of the core, which treats the other cases as R does: a scale that is a
+    ## column, zero, negative, infinite or missing, a location that is a
+    ## column or not finite)
     plain <- function(m, s) {
         !xtx_is_column(m) &&
             !xtx_is_column(s) &&
@@ -62,16 +61,12 @@ xtx_with_functions <- function() {
             is.finite(s) &&
             s > 0
     }
-    cases <- function(x, m, s, case) {
+    cases <- function(name, x, m, s) {
         f <- xtx_column_frame(x, m, s)
         xtx_sql_macros(f)
-        d <- function(v) sprintf("CAST(%s AS DOUBLE)", xtx_column_arith(v))
-        xtx_column(
-            f,
-            xtx_sql_once(function(Q, M, S) case(Q, M, S, sprintf("((%s - %s) / %s)", Q, M, S)), d(x), d(m), d(s))
-        )
+        d <- function(v) xtx_sql_fn("double", xtx_column_arith(v))
+        xtx_column(f, xtx_sql_once(function(...) xtx_sql_fn(name, ...), d(x), d(m), d(s)))
     }
-    nan <- "CAST('NaN' AS DOUBLE)"
     pext <- function(fun, two, fast) {
         force(fun)
         force(two)
@@ -131,32 +126,7 @@ xtx_with_functions <- function() {
                 z <- if (identical(mean, 0) && identical(sd, 1)) q else (q - mean) / sd
                 return(if (lo) xtx_c_pnorm(z) else xtx_c_pnorm(-z))
             }
-            ## (pnorm.c: NaN for a negative scale and for x = mean infinite;
-            ## a point mass at a zero scale and where Z is not finite)
-            cases(q, mean, sd, function(Q, M, S, Z) {
-                sprintf(
-                    paste(
-                        "CASE WHEN %s > 0 AND isfinite(%s) THEN xtx_pnorm(%s%s)",
-                        "WHEN %s < 0 OR isnan(%s) OR isnan(%s - %s) THEN %s * %s WHEN %s IS NULL THEN NULL",
-                        "WHEN %s < %s THEN %s ELSE %s END"
-                    ),
-                    S,
-                    Z,
-                    if (lo) "" else "-",
-                    Z,
-                    S,
-                    S,
-                    Q,
-                    M,
-                    Z,
-                    nan,
-                    Z,
-                    Q,
-                    M,
-                    if (lo) "0.0" else "1.0",
-                    if (lo) "1.0" else "0.0"
-                )
-            })
+            cases(if (lo) "pnorm" else "pnorm_upper", q, mean, sd)
         },
         qnorm = function(p, mean = 0, sd = 1, lower.tail = TRUE, log.p = FALSE) {
             if (!any_col(p, mean, sd)) {
@@ -169,34 +139,7 @@ xtx_with_functions <- function() {
             if (plain(mean, sd)) {
                 return(if (identical(mean, 0) && identical(sd, 1)) z else mean + sd * z)
             }
-            ## (qnorm.c: -Inf/Inf at p = 0 or 1 before the scale, NaN for a
-            ## negative scale, the mean at a zero scale)
-            cases(z, mean, sd, function(Z, M, S, Zs) {
-                sprintf(
-                    paste(
-                        "CASE WHEN %s > 0 AND isfinite(%s) THEN %s + %s * %s WHEN (%s + %s + %s) IS NULL THEN NULL",
-                        "WHEN isnan(%s) OR isnan(%s) OR isnan(%s) OR (%s < 0 AND isfinite(%s)) THEN %s",
-                        "WHEN isinf(%s) THEN %s ELSE %s END"
-                    ),
-                    S,
-                    Z,
-                    M,
-                    S,
-                    Z,
-                    Z,
-                    M,
-                    S,
-                    Z,
-                    M,
-                    S,
-                    S,
-                    Z,
-                    nan,
-                    Z,
-                    Z,
-                    M
-                )
-            })
+            cases("qnorm", z, mean, sd)
         },
         dnorm = function(x, mean = 0, sd = 1, log = FALSE) {
             if (!any_col(x, mean, sd)) {
@@ -210,36 +153,7 @@ xtx_with_functions <- function() {
                     if (identical(mean, 0) && identical(sd, 1)) xtx_c_dnorm(x) else xtx_c_dnorm((x - mean) / sd) / sd
                 )
             }
-            ## (dnorm.c: NaN for a negative scale, 0 for an infinite one, NaN
-            ## for x = mean infinite, Inf at x = mean for a zero scale)
-            cases(x, mean, sd, function(Q, M, S, Z) {
-                sprintf(
-                    paste(
-                        "CASE WHEN %s > 0 AND isfinite(%s) THEN xtx_dnorm(%s) / %s",
-                        "WHEN %s < 0 OR isnan(%s) OR isnan(%s) OR isnan(%s) THEN %s * %s WHEN %s IS NULL THEN NULL",
-                        "WHEN isinf(%s) THEN 0.0 WHEN isnan(%s - %s) THEN %s",
-                        "WHEN %s = 0 AND %s = %s THEN CAST('Infinity' AS DOUBLE) ELSE 0.0 END"
-                    ),
-                    S,
-                    Z,
-                    Z,
-                    S,
-                    S,
-                    S,
-                    Q,
-                    M,
-                    Z,
-                    nan,
-                    Z,
-                    S,
-                    Q,
-                    M,
-                    nan,
-                    S,
-                    Q,
-                    M
-                )
-            })
+            cases("dnorm", x, mean, sd)
         },
         plogis = xtx_plogis,
         `%in%` = function(x, table) {
@@ -253,9 +167,9 @@ xtx_with_functions <- function() {
             }
             fr <- unclass(x)$frame
             vals <- table[!is.na(table) | is.nan(table)]
-            vals <- if (text) xtx_db_string(xtx_con(fr), vals) else if (length(vals)) xtx_sql_double(vals)
             missing <- length(vals) < length(table)
-            sql <- xtx_sql_text(fr, "condition", "%in%", xtx_column_arith(x), FALSE, paste(vals, collapse = ", "), missing, FALSE)
+            vals <- xtx_sql_list(vals)
+            sql <- xtx_sql_text(fr, "condition", "%in%", xtx_column_arith(x), FALSE, vals, missing, FALSE)
             xtx_column(fr, sql, notnull = TRUE, lgl = TRUE)
         },
         pcauchy = function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
@@ -268,18 +182,7 @@ xtx_with_functions <- function() {
                 z <- if (identical(location, 0) && identical(scale, 1)) q else (q - location) / scale
                 return(if (lo) xtx_c_pcauchy(z) else xtx_c_pcauchy(-z))
             }
-            ## (pcauchy.c: NaN for a zero or negative scale; the macro gives
-            ## NaN for a NaN scale, which DuckDB orders above 0)
-            cases(q, location, scale, function(Q, M, S, Z) {
-                sprintf(
-                    "CASE WHEN %s > 0 THEN xtx_pcauchy(%s%s) ELSE %s * %s END",
-                    S,
-                    if (lo) "" else "-",
-                    Z,
-                    Z,
-                    nan
-                )
-            })
+            cases(if (lo) "pcauchy" else "pcauchy_upper", q, location, scale)
         }
     ))
 }

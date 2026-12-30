@@ -209,7 +209,7 @@ def test_enum_and_text_levels(con):
     _same(np.sort(np.asarray(D @ b)), np.sort(E @ b))
 
 
-# the statement R sends for D %*% b on `~ x + z` of a table `d` (the same description)
+# the statement R sends for D %*% b on `~ x + z` of a table `d` (the same description), but for the quotes of XtX's own names
 R_MULT = ("SELECT CAST((s.__xtx_pNODE_1) AS DOUBLE) AS c1 FROM (SELECT s.*, CAST('0.10000000000000001' AS DOUBLE) + "
           "(CAST(s.\"x\" AS DOUBLE)) * CAST('0.20000000000000001' AS DOUBLE) + (CAST(s.\"z\" AS DOUBLE)) * "
           "CAST('0.29999999999999999' AS DOUBLE) AS __xtx_pNODE_1 FROM (SELECT * FROM \"d\") AS s) AS s WHERE "
@@ -224,7 +224,7 @@ def test_statement_is_rs(con):
     import re
 
     node = re.search(r"__xtx_p([0-9a-f]{8})_1", sql).group(1)
-    assert sql == R_MULT.replace("NODE", node)
+    assert re.sub(r'"(__xtx_\w+|c1)"', r"\1", sql) == R_MULT.replace("NODE", node)
 
 
 def test_remote_quadratic_extreme_diagonal(con):

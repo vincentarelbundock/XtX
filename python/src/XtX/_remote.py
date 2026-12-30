@@ -97,16 +97,7 @@ def _no_nul(s: Any, what: str) -> Any:
 
 def _sql_double(x: float) -> str:
     """A numeric constant, exactly (the string is parsed with correct rounding)."""
-    x = float(x)
-    if x != x:
-        s = "NaN"
-    elif x == float("inf"):
-        s = "Infinity"
-    elif x == float("-inf"):
-        s = "-Infinity"
-    else:
-        s = "%.17g" % x
-    return "CAST('%s' AS DOUBLE)" % s
+    return _core.sql_text("constants", None, [float(x)])
 
 
 def _sql_fn(name: str, *args: str) -> str:
@@ -114,13 +105,15 @@ def _sql_fn(name: str, *args: str) -> str:
     return _core.sql_text("fn", name, args)
 
 
+def _sql_column(name: str) -> str:
+    """A column of the source, by its name."""
+    return _sql_fn("column", name)
+
+
 def _sql_compare(op: str, a: str, b: str) -> str:
     """A comparison of NumPy: a missing value is NaN, which is unequal to every value and neither less nor greater
     (XTX_SQL_NEVER of xtx_sql_condition() in core/sqltext.c)."""
     return _core.sql_text("condition", op, a, True, b, True, 2)
-
-
-_UNARY = {"exp": "exp", "sqrt": "sqrt", "abs": "abs"}
 
 
 class _Untranslatable(NotImplementedError):
@@ -236,7 +229,7 @@ class _Translator:
             raise _Untranslatable(f"column `{name}` is not numeric ({ty})")
         if name not in self.columns:
             self.columns.append(name)
-        return "CAST(s.%s AS DOUBLE)" % _quote([name])[0]
+        return _sql_fn("double", _sql_column(name))
 
     def tr(self, e: ast.AST) -> str:
         if isinstance(e, ast.Name):
@@ -265,14 +258,10 @@ class _Translator:
                 raise _Untranslatable("a call with no translation")
             if name == "I" and isinstance(fn, ast.Name):
                 return "(%s)" % self.tr(e.args[0])
-            if name == "log":
-                arg = self.tr(e.args[0])
-                if self.duckdb and "CASE WHEN" in arg:
-                    # Keep nested domain guards linear in DuckDB.
-                    return f"list_transform([{arg}], lambda xtx_arg: {_sql_fn('log', 'xtx_arg')})[1]"
-                return _sql_fn("log", arg)
-            if name in _UNARY:
-                return "%s(%s)" % (_UNARY[name], self.tr(e.args[0]))
+            if name == "log" and self.duckdb:  # (a nested operand is computed once)
+                return _core.sql_text("fn_once", name, [self.tr(e.args[0])])
+            if name in ("log", "exp", "sqrt", "abs"):
+                return _sql_fn(name, self.tr(e.args[0]))
             raise _Untranslatable(f"{name}() has no translation")
         raise _Untranslatable("an unsupported expression")
 
@@ -779,9 +768,8 @@ class RemoteDesign(_RemoteRows):
     def _weight_total(self, base: str, w: str, ug: pd.Index | None = None):
         """The sum of the weights, in all rows or within each group of `ug`."""
         if ug is None:
-            df = self._query(f"WITH b AS ({base}) SELECT SUM(__xtx_w) AS t FROM b")
-            return float(df["t"].iloc[0])
-        df = self._keys_exact(self._query(f"WITH b AS ({base}) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g"))
+            return float(self._query(_sql_fn("total", base))["t"].iloc[0])
+        df = self._keys_exact(self._query(_sql_fn("totals", base)))
         out = np.zeros(len(ug))
         out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
         return out
@@ -878,7 +866,7 @@ class RemoteDesign(_RemoteRows):
         # (the nodes the predicate reads, products and computed columns, are part of the rows of the new design)
         nodes = _nodes_used(predicate._nodes, cond)
         src = _render_nodes(self._source, nodes)
-        filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
+        filt = _sql_fn("&", f"({self._filter})", _sql_fn("true", cond))
         # A filtered design has the original levels, even if some disappear.
         return RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._log,
                             self._pending_levels)
@@ -1086,13 +1074,13 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     if not duckdb:
         select, types = con.source(table)
     else:
-        select = "SELECT * FROM %s" % _quote([table])[0] if table is not None else _select
+        select = _sql_fn("table", _quote([table])[0]) if table is not None else _select
         if table is not None or isinstance(con, RelationConnection):
             check_stable(con, select, table)
         if isinstance(con, RelationConnection):
             types = con.types()
         else:
-            types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
+            types = {r[0]: r[1] for r in run(_sql_fn("describe", select)).fetchall()}
 
     variables = [_classify(e, types, duckdb, lk) for e, lk in _factors(spec.formula)]
     ys = [] if response is None else _response(response, types, duckdb)
@@ -1135,21 +1123,18 @@ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
     for v in variables:
         if v.kind != "factor" or v.col in proto:
             continue
-        q = _quote([v.col])[0]
+        q = _sql_column(v.col)
         if types[v.col].startswith("ENUM"):
-            rng = run(f"SELECT enum_range(s.{q}) FROM ({select}) AS s LIMIT 1").fetchall()
+            rng = run(_sql_fn("enum", q, select)).fetchall()
             cats = [str(x) for x in rng[0][0]] if rng else []
             proto[v.col] = pd.Categorical(cats, categories=cats)
             texts[v.col] = (cats, cats)
             continue
-        key = f's.{q} COLLATE "binary"' if _binary_key(duckdb, types[v.col]) else f"s.{q}"
-        cols = f"{key}, CAST({key} AS VARCHAR)"
-        if n is None:
-            # The first level scan can also give us the number of complete rows.
-            rows = run(f"SELECT {cols}, COUNT(*) FROM ({select}) AS s WHERE {filt} GROUP BY {cols}").fetchall()
+        key = f'{q} COLLATE "binary"' if _binary_key(duckdb, types[v.col]) else q
+        rows = run(_core.sql_text("reduce", "sum", f"({select})", filt, [key, key], [], None, "duckdb", False, False,
+                                  [False, True])).fetchall()
+        if n is None:  # (the first scan of levels gives the number of complete rows too)
             n = sum(int(r[2]) for r in rows)
-        else:
-            rows = run(f"SELECT DISTINCT {cols} FROM ({select}) AS s WHERE {filt}").fetchall()
         if not rows:
             raise ValueError("The remote data has no rows with every variable of the formula present.")
         proto[v.col] = pd.Series([r[0] for r in rows])

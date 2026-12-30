@@ -203,10 +203,10 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             ok <- vapply(schema$vars, function(v) {
                 if (v$kind == "numeric" && is.name(v$expr)) {
                     col <- as.character(v$expr)
-                    key <- paste0("s.", xtx_qi(schema, col))
-                    if (identical(v$sql, sprintf("CAST(%s AS DOUBLE)", key))) {
-                        if (schema$src$types[[col]] == "integer") return(paste(key, "IS NOT NULL"))
-                        if (schema$src$types[[col]] == "double") return(paste(key, "<> 'NaN'::DOUBLE"))
+                    key <- xtx_sql_fn("column", col)
+                    if (identical(v$sql, xtx_sql_fn("double", key))) {
+                        if (schema$src$types[[col]] == "integer") return(xtx_sql_fn("not_null", key))
+                        if (schema$src$types[[col]] == "double") return(xtx_sql_fn("not_nan", key))
                     }
                 }
                 xtx_remote_var_ok(schema, v)

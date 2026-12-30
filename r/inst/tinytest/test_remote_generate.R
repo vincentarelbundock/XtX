@@ -232,8 +232,8 @@ expect_identical(
 )
 ## the join of the groups, whose keys R may have read as text
 expect_identical(
-    txt(D0, "on", c("s.a", "s.b"), c(FALSE, TRUE)),
-    "s.a = l.k1 AND CAST(s.b AS VARCHAR) = l.k2"
+    txt(D0, "join", "t", c("s.a", "s.b"), c(FALSE, TRUE)),
+    " LEFT JOIN t AS l ON s.a = l.k1 AND CAST(s.b AS VARCHAR) = l.k2"
 )
 
 ## on a design: the statements run, and the na.pass request leaves out the terms with a missing value

@@ -292,6 +292,7 @@ def _literal(v: Any) -> str:
 
 def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     """Join the values by level: a temporary table in DuckDB, a list of values in another database."""
+    from ._remote import _sql_column
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
     from ._remote_source import RelationConnection
@@ -318,7 +319,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
         join = _core.sql_text("join", stem, key, conv is not None)
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
     node = _Node(stem, _core.sql_text("joined", out), join, columns=tuple(out))
-    return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
+    return RemoteColumn(D, [_sql_column(c) for c in out], (node,), vec=vec)
 
 
 def _crosstab(g1: RemoteGroups, g2: RemoteGroups, weights=None):

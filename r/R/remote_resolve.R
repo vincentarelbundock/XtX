@@ -178,7 +178,7 @@ xtx_response_spec <- function(lhs, types, con, env = NULL) {
         return(list(kind = if (t == "other") "other" else "factor", ncol = 1L, args = list(), present = col(lhs)))
     }
     if (t == "logical") {
-        y <- DBI::SQL(sprintf("CAST(s.%s AS DOUBLE)", xtx_db_quote(con, col(lhs))))
+        y <- DBI::SQL(xtx_sql_number(col(lhs)))
         return(list(kind = "logical", ncol = 1L, args = list(y = y), present = character()))
     }
     list(kind = "numeric", ncol = 1L, args = list(y = lhs), present = character())
@@ -206,7 +206,6 @@ xtx_response_result <- function(D, spec, cols, yk) {
         out$cols <- unname(Filter(Negate(is.null), cols[c("a", "b")]))
     } else if (spec$kind == "factor") {
         col <- spec$present
-        q <- xtx_qi(D, col)
         vals <- xtx_query(D, xtx_sql_distinct(D, D$src$select, D$filter, col, alias = "v"))$v
         proto <- D$src$proto[[col]]
         f <- if (is.factor(proto) && !isTRUE(spec$text)) {
@@ -215,7 +214,7 @@ xtx_response_result <- function(D, spec, cols, yk) {
             factor(if (isTRUE(spec$text)) as.character(vals) else vals)
         }
         out$levels <- levels(droplevels(f))
-        out$y <- xtx_column(D, sprintf("CAST(s.%s AS VARCHAR)", q), type = "character")
+        out$y <- xtx_column(D, xtx_sql_fn("text", xtx_sql_fn("column", col)), type = "character")
     }
     out
 }
@@ -334,7 +333,6 @@ xtx_remote_frame <- function(
         }
     }
     con <- src$holder$con
-    q <- function(x) as.character(xtx_db_quote(con, x))
     pre <- xtx_free_prefix(src, "__xtx_eval")
     res <- list()
     items <- list()
@@ -354,7 +352,7 @@ xtx_remote_frame <- function(
             mat[[col]] <- "count"
         }
         res[[nm]] <- list(
-            sql = if (nm %in% logical) sprintf("s.%s", q(col)) else sprintf("CAST(s.%s AS DOUBLE)", q(col)),
+            sql = if (nm %in% logical) xtx_sql_fn("column", col) else xtx_sql_number(col),
             inputs = col,
             logical = nm %in% logical
         )
@@ -403,8 +401,10 @@ xtx_remote_frame <- function(
             env = environment(rhs)
         )
     }
+    ## (conditions of the user, in brackets)
     sub <- if (any(logical %in% names(res))) {
-        paste(sprintf("(%s)", vapply(res[intersect(logical, names(res))], `[[`, "", "sql")), collapse = " AND ")
+        Reduce(function(a, b) xtx_sql_fn("&", a, b),
+               sprintf("(%s)", vapply(res[intersect(logical, names(res))], `[[`, "", "sql")))
     }
     ## (no rows left: the error of lm())
     D <- tryCatch(

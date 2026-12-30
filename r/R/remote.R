@@ -138,8 +138,7 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
             onexit = TRUE
         )
         con <- holder$con
-        paths <- paste(xtx_db_string(con, source), collapse = ", ")
-        select <- sprintf("SELECT * FROM read_parquet([%s])", paths)
+        select <- xtx_sql_text(NULL, "parquet", source)
         label <- sprintf("parquet %s", paste(source, collapse = ", "))
         if (all(file.exists(source)) && !any(dir.exists(source))) {
             holder$parquet <- TRUE
@@ -151,7 +150,7 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
             stop("A connection needs `table`, the name of a table or view.", call. = FALSE)
         }
         qt <- xtx_db_table(con, table)
-        select <- sprintf("SELECT * FROM %s", qt)
+        select <- xtx_sql_fn("table", qt)
         label <- sprintf("table %s", qt)
         if (!xtx_is_db(con)) {
             if (check) xtx_check_stable(con, select, qt)
@@ -163,13 +162,13 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
     proto <- if (xtx_is_db(con)) {
         xtx_db_proto(con, select)
     } else {
-        xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+        xtx_db_get(con, xtx_sql_fn("schema", select))
     }
     if (!is.null(holder$parquet)) {
         ## Only our private connection. Planning can otherwise cache most
         ## of a local file during the complete-case count before a reduction.
         xtx_db_execute(con, sprintf("SET threads = %d", design_threads()))
-        settings <- xtx_db_get(con, "SELECT name FROM duckdb_settings()")$name
+        settings <- xtx_db_get(con, xtx_sql_text(NULL, "fn", "settings", NULL))$name
         if ("disable_parquet_prefetching" %in% settings)
             xtx_db_execute(con, "SET disable_parquet_prefetching = true")
         if ("enable_external_file_cache" %in% settings)
@@ -201,8 +200,9 @@ xtx_remote_base_table <- function(src) {
     holder <- src$holder
     if (is.null(qt) || !identical(qt, holder$candidate)) return(qt)
     if (is.null(holder$rowid)) {
+        sql <- xtx_sql_fn("rowid", qt)
         holder$rowid <- tryCatch({
-            xtx_db_get(holder$con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
+            xtx_db_get(holder$con, sql)
             TRUE
         }, error = function(e) FALSE)
     }
@@ -807,7 +807,7 @@ xtx_remote_evaluate <- function(D, engine, calls = NULL) {
         v$inputs <- f$cols
         v[c("levels", "contrasts", "call")] <- f[c("levels", "contrasts", "call")]
         if (f$kind == "numeric") {
-            v$sql <- sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, f$cols))
+            v$sql <- xtx_sql_number(f$cols)
             v[["k"]] <- length(f$cols)
         } else {
             v$col <- f$cols
@@ -1090,7 +1090,8 @@ xtx_remote_cols <- function(D, x, what, several = FALSE, numeric = TRUE) {
     if (inherits(x, "SQL")) {
         checkmate::assert_string(as.character(x), .var.name = what)
         e <- sprintf("(%s)", as.character(x))
-        tryCatch(xtx_query(D, sprintf("SELECT %s FROM (%s) AS s LIMIT 0", e, D$src$select)), error = function(err) {
+        sql <- xtx_sql_text(D, "rows", D$src$select, "TRUE", e, NULL, 0)
+        tryCatch(xtx_query(D, sql), error = function(err) {
             stop(sprintf("`%s`: invalid SQL expression: %s", what, conditionMessage(err)), call. = FALSE)
         })
         return(list(D = D, sql = e, names = as.character(x)))
@@ -1099,7 +1100,7 @@ xtx_remote_cols <- function(D, x, what, several = FALSE, numeric = TRUE) {
     if (numeric) {
         xtx_numeric_cols(D, x)
     }
-    sql <- sprintf("s.%s", xtx_qi(D, x))
+    sql <- xtx_sql_fn("column", x)
     if (what %in% c("key", "group")) {
         binary <- xtx_binary_keys(D, x)
         sql[binary] <- sprintf('%s COLLATE "binary"', sql[binary])
@@ -1111,9 +1112,9 @@ xtx_remote_cols <- function(D, x, what, several = FALSE, numeric = TRUE) {
 ## expressions over the columns of the source) added to the source.
 xtx_remote_extend <- function(D, exprs, what = "expression") {
     con <- xtx_con(D)
-    items <- sprintf("(%s) AS %s", exprs, xtx_qi(D, names(exprs)))
-    select <- sprintf("SELECT s.*, %s FROM (%s) AS s", paste(items, collapse = ", "), D$src$select)
-    proto <- tryCatch(xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select)), error = function(e) {
+    select <- xtx_sql_text(D, "items", D$src$select, sprintf("(%s)", exprs), names(exprs))
+    schema <- xtx_sql_fn("schema", select)
+    proto <- tryCatch(xtx_db_get(con, schema), error = function(e) {
         stop(sprintf("`%s`: invalid SQL expression: %s", what, conditionMessage(e)), call. = FALSE)
     })
     ## (the nodes of the design are in the select extended)
@@ -1159,7 +1160,7 @@ print.xtx_remote_table <- function(x, ...) {
 #' @export
 as.data.frame.xtx_remote_table <- function(x, ...) {
     con <- attr(x, "connection")
-    xtx_db_get(con, sprintf("SELECT * FROM %s", xtx_db_quote(con, unclass(x)[1L])))
+    xtx_db_get(con, xtx_sql_fn("table", xtx_db_quote(con, unclass(x)[1L])))
 }
 
 #' @export
@@ -1188,7 +1189,7 @@ xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
         e <- sprintf("(%s)", as.character(s))
     } else if (is.character(s)) {
         xtx_numeric_cols(D, xtx_remote_column(D, s, what))
-        e <- sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, s))
+        e <- xtx_sql_number(s)
     } else if (is.numeric(s) && length(s) == 1L && is.null(dim(s))) {
         e <- xtx_sql_double(s)
     } else {
@@ -1198,7 +1199,7 @@ xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
         )
     }
     if (op == "/") {
-        e <- sprintf("(CAST(1 AS DOUBLE) / %s)", e)
+        e <- sprintf("(%s / %s)", xtx_sql_double(1), e)
     }
     out <- if (is.null(D$scale)) e else sprintf("%s * %s", D$scale, e)
     ## check the expression now
@@ -1512,7 +1513,7 @@ print.summary.xtx_remote <- function(x, ...) {
 
 ## The query reading columns of the rows used, or of `limit` of them (-1: all).
 xtx_chunk_sql <- function(D, cols, limit = -1L) {
-    xtx_sql_text(D, "rows", D$src$select, D$filter, sprintf("s.%s", xtx_qi(D, cols)), NULL, limit)
+    xtx_sql_text(D, "rows", D$src$select, D$filter, xtx_sql_fn("column", cols), NULL, limit)
 }
 
 ## The in-memory design of rows read from the database (a sample for the

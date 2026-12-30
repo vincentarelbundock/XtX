@@ -17,13 +17,6 @@
 ## (xtx_sql_layout()): the contrasts and columns that set-up chose, which
 ## are exactly those of model.matrix().
 
-## A numeric constant, exactly (the string is parsed with correct rounding).
-xtx_sql_double <- function(x) {
-    x <- as.double(x)
-    s <- ifelse(is.nan(x), "NaN", ifelse(x == Inf, "Infinity", ifelse(x == -Inf, "-Infinity", sprintf("%.17g", x))))
-    sprintf("CAST('%s' AS DOUBLE)", s)
-}
-
 ## A formula may redefine a familiar function, including an operator.
 ## Translate only the implementation whose semantics the SQL reproduces.
 xtx_base_call <- function(fn, env) {
@@ -39,16 +32,8 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
-    unary <- c(exp = "exp", sqrt = "sqrt", abs = "abs")
-    ## The domain guards of log and the correction in log1p reuse their
-    ## operand. Bind nested guarded expressions once in DuckDB. Each lambda
-    ## has only one argument, and its body reads no columns of the source.
-    log_sql <- function(f, v, ...) {
-        if (!xtx_is_db(con) && grepl("CASE WHEN", v, fixed = TRUE)) {
-            return(sprintf("list_transform([%s], lambda xtx_arg: %s)[1]", v, xtx_sql_fn(f, "xtx_arg", ...)))
-        }
-        xtx_sql_fn(f, v, ...)
-    }
+    ## (the operand of a guarded function is computed once, in DuckDB)
+    log_sql <- function(f, ...) xtx_sql_text(NULL, if (xtx_is_db(con)) "fn" else "fn_once", f, c(...))
     ## a constant base of log(): a number, its negation, Inf or NaN (where no
     ## column has that name, as model.frame() finds them), NA
     const <- function(e) {
@@ -74,7 +59,7 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
             if (!ty %in% c("double", "integer", "logical")) {
                 fail(sprintf("column `%s` is not numeric", nm))
             }
-            return(sprintf("CAST(s.%s AS DOUBLE)", xtx_db_quote(con, nm)))
+            return(xtx_sql_number(nm))
         }
         if (is.numeric(e) && length(e) == 1L && is.null(attributes(e))) {
             if (is.na(e)) {
@@ -137,8 +122,8 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
         if (fn %in% c("(", "I") && nargs == 1L) {
             return(sprintf("(%s)", tr(args[[1L]])))
         }
-        if (fn %in% names(unary) && nargs == 1L) {
-            return(sprintf("%s(%s)", unary[[fn]], tr(args[[1L]])))
+        if (fn %in% c("exp", "sqrt", "abs") && nargs == 1L) {
+            return(xtx_sql_fn(fn, tr(args[[1L]])))
         }
         if (fn %in% c("+", "-") && nargs == 1L) {
             return(sprintf("(%s%s)", fn, tr(args[[1L]])))
@@ -667,17 +652,17 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
-    col <- function(nm) sprintf("s.%s", xtx_db_quote(con, nm))
+    col <- function(nm) xtx_sql_fn("column", nm)
     text <- function(e) is.character(e) ||
         (is.name(e) && types[as.character(e)] %in% c("character", "factor"))
     ## an operand of a comparison: a string, a text column, or a number, and
     ## whether it can be NaN
     operand <- function(e) {
         if (is.character(e) && length(e) == 1L && !is.na(e)) {
-            return(list(sql = as.character(xtx_db_string(con, e)), nan = FALSE))
+            return(list(sql = xtx_sql_list(e), nan = FALSE))
         }
         if (is.name(e) && isTRUE(types[as.character(e)] %in% c("character", "factor"))) {
-            return(list(sql = sprintf("CAST(%s AS VARCHAR)", col(as.character(e))), nan = FALSE))
+            return(list(sql = xtx_sql_fn("text", col(as.character(e))), nan = FALSE))
         }
         tr <- xtx_sql_num(e, types, con, env)
         if (is.null(tr$sql)) {
@@ -736,13 +721,10 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
             return(sprintf("(%s)", tr(args[[1L]], filter)))
         }
         if (fn == "!" && length(args) == 1L) {
-            return(sprintf("(NOT %s)", tr(args[[1L]], FALSE)))
+            return(xtx_sql_fn("!", tr(args[[1L]], FALSE)))
         }
-        if (fn == "&" && length(args) == 2L) {
-            return(sprintf("(%s AND %s)", tr(args[[1L]], filter), tr(args[[2L]], filter)))
-        }
-        if (fn == "|" && length(args) == 2L) {
-            return(sprintf("(%s OR %s)", tr(args[[1L]], filter), tr(args[[2L]], filter)))
+        if (fn %in% c("&", "|") && length(args) == 2L) {
+            return(xtx_sql_fn(fn, tr(args[[1L]], filter), tr(args[[2L]], filter)))
         }
         if (fn %in% c("==", "!=", "<", ">", "<=", ">=") && length(args) == 2L) {
             if (date(args[[1L]]) || date(args[[2L]])) {
@@ -761,8 +743,8 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
                 fail("%in% needs a vector of constants")
             }
             if (text(args[[1L]]) != is.character(v)) fail("mixed text and numeric membership")
-            vals <- if (is.character(v)) xtx_db_string(con, v) else xtx_sql_double(v)
-            return(condition(fn, operand(args[[1L]]), list(sql = paste(vals, collapse = ", "), nan = FALSE), filter))
+            vals <- list(sql = xtx_sql_list(v), nan = FALSE)
+            return(condition(fn, operand(args[[1L]]), vals, filter))
         }
         if (fn == "is.na" && length(args) == 1L) {
             a <- args[[1L]]
@@ -788,7 +770,7 @@ xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE, filter =
     if (is.null(x)) {
         return(NULL)
     }
-    wrap <- function(sql) if (bool) sprintf("(%s)", sql) else sprintf("CAST((%s) AS DOUBLE)", sql)
+    wrap <- function(sql) if (bool) sprintf("(%s)", sql) else xtx_sql_fn("double", sprintf("(%s)", sql))
     if (inherits(x, "SQL")) {
         return(list(sql = wrap(as.character(x)), inputs = character()))
     }
@@ -805,8 +787,7 @@ xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE, filter =
         if (!bool && !types[[x]] %in% c("double", "integer", "logical")) {
             stop(sprintf("`%s`: column `%s` is not numeric.", what, x), call. = FALSE)
         }
-        q <- sprintf("s.%s", xtx_db_quote(con, x))
-        return(list(sql = if (bool) q else sprintf("CAST(%s AS DOUBLE)", q), inputs = x))
+        return(list(sql = if (bool) xtx_sql_fn("column", x) else xtx_sql_number(x), inputs = x))
     }
     if (is.name(x) && !as.character(x) %in% names(types)) {
         val <- tryCatch(eval(x, env), error = function(e) NULL)
