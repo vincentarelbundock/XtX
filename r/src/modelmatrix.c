@@ -59,19 +59,26 @@ static R_INLINE int isOrdered_int(SEXP s)
 
 #define BUFSIZE 4096
 
-static char *AppendString(char *buf, const char *str)
+/* R skips a piece that would overflow the name and continues with the
+   next piece. For an unnamed column it reserves ten bytes for the index. */
+static char *append_name(char *p, const char *end, const char *str)
 {
-    while (*str)
-	*buf++ = *str++;
-    *buf = '\0';
-    return buf;
+    size_t len = strlen(str);
+    if (len >= (size_t) (end - p)) {
+	warning(_("term names will be truncated"));
+	return p;
+    }
+    memcpy(p, str, len);
+    return p + len;
 }
 
-static char *AppendInteger(char *buf, int i)
+static char *append_index(char *p, const char *end, int i)
 {
-    char str[32];
-    snprintf(str, sizeof(str), "%d", i);
-    return AppendString(buf, str);
+    if (end - p <= 10) {
+	warning(_("term names will be truncated"));
+	return p;
+    }
+    return p + snprintf(p, 11, "%d", i);
 }
 
 static SEXP ColumnNames(SEXP x)
@@ -164,6 +171,13 @@ static const char *type_name(SEXP x)
     return type2char(TYPEOF(x));
 }
 
+/* Only the variables in this term contribute to its column names. Their
+   widths and suffixes are constant across the expansion of the term. */
+typedef struct {
+    int var, width, suffix;
+    SEXP names;
+} namepart;
+
 /* Names of the elements of the list returned by xtx_setup() (slots in xtx.h). */
 static const char *setup_names[XTX_SETUP_LEN + 1] = {
     [XTX_SETUP_FACTORS] = "factors", [XTX_SETUP_CONTR1] = "contr1",
@@ -181,13 +195,11 @@ static const char *setup_names[XTX_SETUP_LEN + 1] = {
 SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 {
     SEXP factors, vnames, assign, xnames, count, contr1, contr2, nlevs,
-	ordered, columns, variable, var_i, expr, x;
-    int first, i, j, k, kk, ll, n, nc, nterms, nVar;
-    int intrcept, risponse, indx, rhs_response;
+	ordered, columns, variable, var_i, expr;
+    int i, j, k, n, nc, nterms, nVar;
+    int intrcept, risponse, rhs_response;
     double dk, dnc;
-    char buf[BUFSIZE] = "\0";
-    char *bufp;
-    const char *addp;
+    char buf[BUFSIZE];
 
     intrcept = asLogical(getAttrib(terms, install("intercept")));
     if (intrcept == NA_INTEGER)
@@ -379,75 +391,52 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     if (intrcept)
 	SET_STRING_ELT(xnames, k++, mkChar("(Intercept)"));
 
+    namepart *parts = (namepart *) R_alloc(nVar, sizeof(namepart));
     for (j = 0; j < nterms; j++) {
-	if (j == rhs_response) continue;
-	for (kk = 0; kk < INTEGER(count)[j]; kk++) {
-	    first = 1;
-	    indx = kk;
-	    bufp = &buf[0];
-	    buf[0] = '\0';
-	    for (i = 0; i < nVar; i++) {
-		ll = INTEGER(factors)[i + j * nVar];
-		if (ll) {
+	int size = INTEGER(count)[j];
+	if (!size) continue;
+	const int *term = INTEGER(factors) + (R_xlen_t) j * nVar;
+	int nparts = 0;
+	for (i = 0; i < nVar; i++)
+	    if (term[i]) parts[nparts++].var = i;
+
+	for (int kk = 0; kk < size; kk++) {
+	    int indx = kk;
+	    char *p = buf;
+	    for (int a = 0; a < nparts; a++) {
+		namepart *part = &parts[a];
+		i = part->var;
+		if (a) p = append_name(p, buf + BUFSIZE, ":");
+		/* Resolve each part on its first use so an invalid variable
+		   still errors after any warnings from preceding parts. */
+		if (kk == 0) {
 		    var_i = VECTOR_ELT(variable, i);
-		    if (!first) {
-			if (strlen(buf) + 1 < BUFSIZE)
-			    bufp = AppendString(bufp, ":");
-			else
-			    warning(_("term names will be truncated"));
-		    }
-		    first = 0;
 		    if (isFactor(var_i) || isLogical(var_i)) {
-			SEXP cmi = VECTOR_ELT(ll == 1 ? contr1 : contr2, i);
-			x = xtx_is_cmap(cmi) ? getAttrib(cmi, install("colnames")) : ColumnNames(cmi);
-			ll = xtx_cm_ncol(cmi);
-			addp = translateChar(STRING_ELT(vnames, i));
-			if (strlen(buf) + strlen(addp) < BUFSIZE)
-			    bufp = AppendString(bufp, addp);
-			else
-			    warning(_("term names will be truncated"));
-			if (x == R_NilValue) {
-			    if (strlen(buf) + 10 < BUFSIZE)
-				bufp = AppendInteger(bufp, indx % ll + 1);
-			    else
-				warning(_("term names will be truncated"));
-			} else {
-			    addp = translateChar(STRING_ELT(x, indx % ll));
-			    if (strlen(buf) + strlen(addp) < BUFSIZE)
-				bufp = AppendString(bufp, addp);
-			    else
-				warning(_("term names will be truncated"));
-			}
+			SEXP cm = VECTOR_ELT(term[i] == 1 ? contr1 : contr2, i);
+			part->names = xtx_is_cmap(cm) ? getAttrib(cm, install("colnames")) : ColumnNames(cm);
+			part->width = xtx_cm_ncol(cm);
+			part->suffix = 1;
 		    } else if (isComplex(var_i)) {
 			error(_("complex variables are not currently allowed in model matrices"));
 		    } else if (isNumeric(var_i)) {
-			x = ColumnNames(var_i);
-			ll = ncols(var_i);
-			addp = translateChar(STRING_ELT(vnames, i));
-			if (strlen(buf) + strlen(addp) < BUFSIZE)
-			    bufp = AppendString(bufp, addp);
-			else
-			    warning(_("term names will be truncated"));
-			if (ll > 1) {
-			    if (x == R_NilValue) {
-				if (strlen(buf) + 10 < BUFSIZE)
-				    bufp = AppendInteger(bufp, indx % ll + 1);
-				else
-				    warning(_("term names will be truncated"));
-			    } else {
-				addp = translateChar(STRING_ELT(x, indx % ll));
-				if (strlen(buf) + strlen(addp) < BUFSIZE)
-				    bufp = AppendString(bufp, addp);
-				else
-				    warning(_("term names will be truncated"));
-			    }
-			}
+			part->names = ColumnNames(var_i);
+			part->width = INTEGER(columns)[i];
+			part->suffix = part->width > 1;
 		    } else
 			error(_("variables of type '%s' are not allowed in model matrices"),
 			      type_name(var_i));
-		    indx /= ll;
 		}
+		p = append_name(p, buf + BUFSIZE, translateChar(STRING_ELT(vnames, i)));
+		if (part->suffix) {
+		    int col = indx % part->width;
+		    if (part->names == R_NilValue)
+			p = append_index(p, buf + BUFSIZE, col + 1);
+		    else
+			p = append_name(p, buf + BUFSIZE, translateChar(STRING_ELT(part->names, col)));
+		}
+		indx /= part->width;
 	    }
+	    *p = '\0';
 	    SET_STRING_ELT(xnames, k++, mkChar(buf));
 	}
     }
