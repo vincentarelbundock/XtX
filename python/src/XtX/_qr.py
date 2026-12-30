@@ -1,18 +1,17 @@
-"""The QR factorization of a design (a port of r/R/qr.R).
+"""The QR factorization of a design (as r/R/qr.R).
 
 ``qr(D)`` factors a design as R's ``qr()`` does for an ``xtx_matrix``: not
 by Householder reflections on the dense matrix, but from X'X, which the
 structured kernels give without forming X. The columns kept and their order
 are those of ``lm()`` (the limited pivoting of LINPACK's ``dqrdc2``, as a
-pivoted Cholesky factorization of X'X in the C core shared with R); columns
-too close to the threshold to be judged from X'X are checked against the
-data. The coefficients are refined from the residuals, which recovers the
-accuracy the normal equations lose. A badly conditioned design has its
-columns centered for the factor, which passes over the rows then correct (as
-in R, see :func:`_again`).
+pivoted Cholesky factorization of X'X).
 
-A remote design is factored by the same steps from X'X summed by the
-database (:func:`_factor_remote`, ``_qr_remote.py``).
+The C core decides everything (``xtx_qr_factor()`` and ``xtx_qr_solve()`` in
+c/src/chol.c): which columns are checked against the data, when a badly
+conditioned design has its columns centered or its factor corrected by passes
+over the rows, and how the coefficients are refined. It asks for the products
+with the design that it needs, which :class:`_Products` computes, in memory or
+in a database (``_qr_remote.py``).
 
 Pivots are 0-based here (as in ``scipy.linalg.qr(pivoting=True)``); R's are
 1-based.
@@ -24,7 +23,7 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-from scipy.linalg import lapack, solve_triangular
+from scipy.linalg import solve_triangular
 
 from ._numpy import unwrap
 from . import _core, _ops, _qr_remote
@@ -49,27 +48,6 @@ def _bs(R11: np.ndarray, rhs: np.ndarray, trans: bool = False) -> np.ndarray:
     return solve_triangular(R11, rhs, lower=False, trans="T" if trans else "N", check_finite=False)
 
 
-def _solve_normal(R11: np.ndarray, rhs: np.ndarray) -> np.ndarray:
-    """Solve R11' R11 b = rhs."""
-    return _bs(R11, _bs(R11, rhs, True))
-
-
-def _kappa2(R11: np.ndarray) -> float:
-    """kappa^2 of the columns of a triangular factor scaled to unit norm
-    (an estimate, from the reciprocal condition number)."""
-    k = R11.shape[1]
-    nrm = np.sqrt(np.sum(R11**2, axis=0))
-    if not np.all(nrm > 0):
-        return np.inf
-    rc, info = lapack.dtrcon(np.asfortranarray(R11 / nrm), norm="1", uplo="U")
-    return np.inf if (info != 0 or rc <= 0) else (1.0 / rc) ** 2
-
-
-def _norms(Z: Any) -> np.ndarray:
-    """The Euclidean norms of the columns of a product with the design."""
-    return _qr_remote.norms(Z) if isinstance(Z, RemoteColumn) else _core.col_norms(Z)
-
-
 def _min_nonzero(x: Design) -> float:
     """The smallest absolute value of a non-zero entry (inf: none)."""
     out = np.inf
@@ -82,122 +60,8 @@ def _min_nonzero(x: Design) -> float:
 
 
 # ----------------------------------------------------------------------
-# The pivoted Cholesky factor of X'X
-# ----------------------------------------------------------------------
-
-
-def _resid2(x, G, R, rank, pivot, cols, tol):
-    """Residual and column norms of the suspects `cols` for the shared recheck
-    rule. Project them on the columns accepted before each, and correct the
-    projection from the data until the residuals are settled (once, but for
-    columns that X'X barely tells apart); infinite when they never are."""
-    acc = pivot[:rank]
-    p, k = G.shape[0], len(cols)
-    dg = np.diag(G)[cols]
-    M = np.zeros((p, k), order="F")
-    A = []
-    for u, j in enumerate(cols):
-        Au = acc[:int(np.sum(acc < j))]
-        A.append(Au)
-        Ra = R[:len(Au), :len(Au)]
-        M[j, u] = 1.0
-        M[Au, u] = -_solve_normal(Ra, G[Au, j].reshape(-1, 1))[:, 0]
-    # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
-    # G[j, j] is zero (possibly underflow): then it comes from the data
-    dz = dg == 0
-    E = np.zeros((p, k), order="F")
-    E[cols, np.arange(k)] = 1.0
-    last = None
-    while True:
-        h = x.T @ (x @ M)
-        step = np.zeros(k)
-        for u in range(k):
-            a = len(A[u])
-            cf = _solve_normal(R[:a, :a], h[A[u], u].reshape(-1, 1))[:, 0]
-            M[A[u], u] -= cf
-            step[u] = np.sqrt(abs(h[A[u], u] @ cf))
-        nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
-        residual = nrm[:k]
-        norm = np.sqrt(dg)
-        norm[dz] = nrm[k:]
-        settled = _core.qr_settled(residual, norm, step, norm if last is None else last, tol)
-        if settled:
-            return (residual if settled > 0 else np.full(k, np.inf)), norm
-        last = step
-
-
-def _chol(x, G, tol):
-    """Pivoted Cholesky factor of G = X'X with lm()'s rule (the C core's
-    loop). Columns whose residual norm is too small to judge from G, by its
-    own size or by the coefficients on the other columns, or whose norm in G
-    is zero, are suspects: their residual norms are computed from the data.
-    Returns (R, rank, pivot, sure) (pivot 0-based), where `sure` is False when
-    one of them is independent, so that X'X does not tell the rank
-    (_again()), or None when a column with a zero norm in G is not zero in the
-    data (its square underflowed)."""
-    p = G.shape[0]
-    dg = np.diag(G).copy()
-    remote = not isinstance(x, Design)
-    minabs = _min_nonzero(x) if np.any(dg == 0) and not remote else 0.
-    plan = _core.qr_plan(dg, x.n, tol, minabs, remote)
-    if plan is None:
-        return None
-    dres, lower, kappa2 = plan
-    if lower is not None:
-        try:
-            Rw = np.linalg.cholesky(G).T
-        except np.linalg.LinAlgError:
-            Rw = None
-        sure = Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower)
-        if sure and _kappa2(Rw) < kappa2:
-            return np.ascontiguousarray(Rw), p, np.arange(p), True
-    R, rank, pivot, suspects = _core.chol_pivot(G, tol, x.n, dres)
-    pivot = pivot.astype(np.intp) - 1
-    # (blocks of suspects, those with a zero norm first, until one is independent)
-    suspects = suspects[np.argsort(dg[suspects - 1] > 0, kind="stable")]
-    for i in range(0, len(suspects), 32):
-        some = suspects[i:i + 32]
-        res, norm = _resid2(x, G, R, rank, pivot, some.astype(np.intp) - 1, tol)
-        verdict = _core.qr_recheck(dg, some, res, norm, tol)
-        if verdict != 1:
-            return (R, rank, pivot, False) if verdict else None
-    return R, rank, pivot, True
-
-
-# ----------------------------------------------------------------------
 # Centering of a badly conditioned design
 # ----------------------------------------------------------------------
-
-
-class _Columns:
-    """A dense design with its columns shifted, X~ = X T with T = I - e_0 c'
-    (unit upper triangular): X~[:, j] = X[:, j] - c[j] X[:, 0] for the
-    design of a model with an intercept first. Products are formed chunk by
-    chunk from the shifted values, never as X B - c'B (which would cancel)."""
-
-    def __init__(self, x: Design, c: np.ndarray):
-        self.s = x._scale
-        self.base = x._unscaled() if self.s is not None else x
-        self.c = c
-
-    def chunks(self):
-        for i0, i1, X in _ops.dense_chunks(self.base):
-            Xc = X - self.c
-            if self.s is not None:
-                Xc = Xc * self.s[i0:i1, None]
-            yield i0, i1, Xc
-
-    def mult(self, B):
-        out = np.empty((self.base.n, B.shape[1]))
-        for i0, i1, Xc in self.chunks():
-            out[i0:i1] = Xc @ B
-        return out
-
-    def xty(self, Y):
-        out = np.zeros((self.base.p, Y.shape[1]))
-        for i0, i1, Xc in self.chunks():
-            out += Xc.T @ Y[i0:i1]
-        return out
 
 
 def _map_components(base: Design, f) -> Design:
@@ -283,129 +147,32 @@ def _shift_matrix(base: Design, shift: dict):
 
 
 def _centering(x: Design):
-    """The design X~ = X T with its numeric variables shifted, and T: for a
+    """T and the design X~ = X T with its numeric variables shifted: for a
     structured design, the variables whose mean is large compared with
     their spread are shifted, as in R (None when there are none, or no such
     T exists); for a dense design (no variables), every column but the
     intercept (the first, all ones) is shifted by its weighted mean, an
-    exact transform whatever the shift. Returns (T, mult, xty, G) with the
-    products of X~ and its cross-product."""
+    exact transform whatever the shift."""
     base = x._unscaled() if x._scale is not None else x
-    p = x.p
     if base._structure is not None:
         shift = _shifted_variables(base)
-        if not shift:
-            return None
-        T = _shift_matrix(base, shift)
+        T = _shift_matrix(base, shift) if shift else None
         if T is None:
             return None
-        Dsh = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))
-                              if c.kind == "n" and c.values.shape[1] == 1 and c.var in shift else c)
-        if x._scale is not None:
-            Dsh = Dsh._scaled(x._scale)
-        Gs = np.asarray(Dsh.crossprod(), dtype=np.float64)
-        return T, Dsh.__matmul__, Dsh.T.__matmul__, Gs
-    w = None if x._scale is None else x._scale**2
-    c = base.sum(weights=w) / (x.n if w is None else w.sum())
-    if not np.all(np.isfinite(c)):
-        return None
-    c[0] = 0.0
-    ctr = _Columns(x, c)
-    Gs = np.zeros((p, p))
-    for i0, i1, X in _ops.dense_chunks(base):
-        if not np.all(X[:, 0] == 1.0):
-            return None
-        Xc = X - c
-        if x._scale is not None:
-            Xc = Xc * x._scale[i0:i1, None]
-        Gs += Xc.T @ Xc
-    T = np.eye(p)
-    T[0, 1:] = -c[1:]
-    return T, ctr.mult, ctr.xty, Gs
-
-
-def _passes(S, gram, tol):
-    """The k x k factor of k columns, not triangular, from their
-    cross-product S and passes over the data (xtx_qr_pass() of the C core):
-    gram(W) gives their product with X W, for the k x h coefficients W."""
-    start = _core.qr_split(S)
-    if start is None:
-        return None
-    R, W, order = start
-    again = W.shape[1] > 0
-    for _ in range(_core.QR_PASSES):
-        if not again:
-            break
-        out = _core.qr_pass(R, W, gram(W), order, tol)
-        if out is None:
-            return None
-        R, W, again = out
-    A = np.empty_like(R)
-    A[:, order - 1] = R
-    return A
-
-
-def _again(x, G, ch, ctr, tol):
-    """The factor of a badly conditioned X'X (`ch`: _chol()) from better
-    sources: the centered design X~ = X T (`ctr`: T, its products and its
-    cross-product, or None), then passes over the rows (_passes()). Returns (R,
-    rank, pivot, centered), or None.
-
-    The normal equations lose about kappa^2 * eps (kappa: the condition number
-    of X with columns scaled to unit norm, see DesignQR._coef()): refinement
-    recovers the coefficients but not R, hence the covariance matrix of a fit.
-    The passes run where the loss could exceed about 1e-8, or when X'X could
-    not tell the rank: they then give the factor of all columns, and lm()'s
-    rule is applied to it."""
-    R, rank, pivot, sure = ch
-    p = G.shape[0]
-    cols = pivot[:rank] if sure else np.flatnonzero(np.diag(G) > 0)
-    # (not when one of these columns of X~ uses another column of X)
-    if ctr is not None and np.any(np.delete(ctr[0], cols, axis=0)[:, cols] != 0):
-        ctr = None
-    at = np.ix_(cols, cols)
-    A = None
-    if ctr is None and sure:
-        A = R[:rank, :rank]
-        if _kappa2(A) <= _core.QR_AGAIN:
-            return R, rank, pivot, None
-    if ctr is None:
-        mult, xty, S = x.__matmul__, x.T.__matmul__, G[at]
+        xs = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))
+                             if c.kind == "n" and c.values.shape[1] == 1 and c.var in shift else c)
     else:
-        T, mult, xty, Gs = ctr
-        S = Gs[at]
-        Ti = solve_triangular(T[at], np.eye(len(cols)), lower=False)
-        try:
-            A = np.linalg.cholesky(S).T
-        except np.linalg.LinAlgError:
-            pass
-
-    def gram(W):
-        out = np.empty_like(W)
-        for i in range(0, W.shape[1], 32):
-            M = np.zeros((p, min(32, W.shape[1] - i)), order="F")
-            M[cols] = W[:, i:i + 32]
-            out[:, i:i + 32] = np.asarray(xty(mult(M)))[cols]
-        return out
-
-    if sure and ctr is not None and A is not None and _kappa2(A) <= _core.QR_AGAIN:
-        R11 = A @ Ti
-    else:
-        A = _passes(S, gram, tol)
-        if A is None:
+        X = base.to_numpy()
+        w = None if x._scale is None else x._scale**2
+        c = base.sum(weights=w) / (x.n if w is None else w.sum())
+        if not (np.all(np.isfinite(c)) and np.all(X[:, 0] == 1.0)):
             return None
-        R11, rank, pivot = _core.qr_rule(A if ctr is None else A @ Ti, x.n, 0.0 if sure else tol,
-                                         (cols + 1).astype(np.int32), p)
-        pivot = pivot.astype(np.intp) - 1
-        if ctr is not None:
-            A = _core.qr_rule(A[:, np.isin(cols, pivot[:rank])], x.n, 0.0)[0]
-    keep, al = pivot[:rank], pivot[rank:]
-    R = np.zeros_like(R)
-    R[:rank, :rank] = R11 = R11[:rank, :rank]
-    R[:rank, rank:] = _bs(R11, G[np.ix_(keep, al)], True)
-    if ctr is None or np.any(T[np.ix_(al, keep)] != 0):
-        return R, rank, pivot, None
-    return R, rank, pivot, {"T": T[np.ix_(keep, keep)], "Rt": A[:rank, :rank], "G": Gs, "mult": mult, "xty": xty}
+        c[0] = 0.0
+        X -= c  # (a copy)
+        T = np.eye(x.p)
+        T[0] -= c
+        xs = from_array(X)
+    return T, xs if x._scale is None else xs._scaled(x._scale)
 
 
 # ----------------------------------------------------------------------
@@ -413,24 +180,42 @@ def _again(x, G, ch, ctr, tol):
 # ----------------------------------------------------------------------
 
 
-def _refine(residual, R11, keep, b, p, enough):
-    """Iterative refinement of b, the solution of R11'R11 b = X'Y for the
-    columns `keep` of a design (R11 their factor; `residual` gives
-    X'(Y - X b) for all p coefficients b). Stops once the correction is at the
-    level of rounding, or stops shrinking, or is relatively smaller than
-    `enough`. A response whose residual or correction is not finite (entries
-    near the largest double) keeps its last finite coefficients."""
-    last = np.inf
-    for _ in range(_core.QR_STEPS):
-        full = np.zeros((p, b.shape[1]))
-        full[keep] = np.where(np.isfinite(b), b, 0.0)  # (a response with missing values has none, and keeps them)
-        with np.errstate(over="ignore", invalid="ignore"):
-            r = residual(full)
-            db = _solve_normal(R11, r[keep])
-        b, last = _core.qr_update(b, db, last)
-        if last <= enough:
-            break
-    return b
+class _Products:
+    """The products with the design `x` that the C core asks for while it
+    factors it (``xtx_qr_ask`` in c/include/xtx_core.h). It keeps what the
+    factorization needs later: the shifted design X~ = X T (`xs`, `T`), its
+    X~'X~ (`Gs`) and, for a remote design, X'Y and X~'Y for the responses `Y`
+    (`xty`, by design), from the scan that sums X'X."""
+
+    def __init__(self, x: Any, Y: RemoteColumn | None = None):
+        self.x, self.Y = x, Y
+        self.remote = not isinstance(x, Design)
+        self.xs = self.T = self.Gs = None
+        self.xty: dict = {}
+
+    def __call__(self, what: str, W: np.ndarray | None) -> Any:
+        shifted = what.startswith("shifted")
+        x = self.xs if shifted else self.x
+        if what.endswith("gram"):
+            G, self.xty[shifted] = _qr_remote.moments(x, self.Y) if self.remote else (x.crossprod(), None)
+            if shifted:
+                self.Gs = G
+            return G
+        if what.endswith("products"):
+            return x.T @ (x @ W)
+        if what == "norms":
+            Z = x @ W
+            return _qr_remote.norms(Z) if self.remote else _core.col_norms(Z)
+        if what == "smallest":
+            return _min_nonzero(x)
+        if what == "rows":
+            if self.remote and self.xs is not None:
+                _qr_remote.remember_rows(x, self.xs)
+            return x.n
+        found = _qr_remote.centering(x) if self.remote else _centering(x)  # "shift"
+        if found is not None:
+            self.T, self.xs = found
+        return self.T
 
 
 class DesignQR:
@@ -450,22 +235,27 @@ class DesignQR:
     numbered from 1 when there are several).
     """
 
-    def __init__(self, design: Any, x: Any, R: np.ndarray, rank: int, pivot: np.ndarray,
-                 tol: float, colexp: np.ndarray | None = None, centered: dict | None = None,
-                 G: np.ndarray | None = None, xty: Any = None):
-        self.design = design
+    def __init__(self, products: _Products, tol: float, colexp: np.ndarray | None, rank: int, pivot: np.ndarray,
+                 R: np.ndarray, G: np.ndarray, Rt: np.ndarray | None):
+        self.design = products.x
         # the design the products use: a copy of dense storage the caller can change, with its
         # columns scaled by 2^-colexp in the rare dense fallback
-        self._x = x
+        self._x = products.x
         self._R = R
-        self.rank = int(rank)
+        self.rank = rank
         self.pivot = pivot
         self.tol = tol
         self._e = colexp
-        self._centered = centered
-        # a remote design: X'X, and the function that gives X'Y
-        self._G = G
-        self._xty = xty if xty is not None else x.T.__matmul__  # (a method, not a lambda, which pickle refuses)
+        keep = np.ix_(pivot[:rank], pivot[:rank])
+        # the shifted design X~ = X T, the factor of its columns kept, and those columns of T and of X~'X~
+        self._centered = None if Rt is None else dict(x=products.xs, Rt=Rt[:rank, :rank], T=products.T[keep],
+                                                      G=products.Gs[keep] if products.remote else None)
+        # a remote design: X'X of the columns kept, and X'Y for the responses of qr(), of the two designs
+        self._G = G[keep] if products.remote else None
+        self._Y = products.Y
+        self._h, self._hs = products.xty.get(False), products.xty.get(True)
+        if self._h is None and self._hs is not None:
+            self._h = solve_triangular(products.T, self._hs, trans="T")
 
     def __repr__(self) -> str:
         return f"<XtX.DesignQR: {self.design.n} x {self.design.p} design, rank {self.rank}>"
@@ -507,44 +297,31 @@ class DesignQR:
         a = self._out(a, vec, bands)
         return _qr_remote.label(a, name) if isinstance(a, RemoteColumn) else a
 
-    def _coef(self, Y: np.ndarray) -> np.ndarray:
+    def _xty(self, x: Any, Y: Any) -> np.ndarray:
+        """X'Y for the design, or X~'Y for the shifted one."""
+        if self._Y is not None and _qr_remote.same(self._Y, Y):
+            return self._h if x is self._x else self._hs
+        return x.T @ Y
+
+    def _coef(self, Y: Any) -> np.ndarray:
         """Least squares coefficients of the first `rank` pivoted columns
         (in the scaled columns of the dense fallback), refined on the
-        residuals (_refine()). Each step costs one product and one
-        crossproduct with the design."""
-        x = self._x
+        residuals (xtx_qr_solve() of the C core). A centered design gives X~'Y,
+        solved with its well-conditioned factor, and mapped back (beta = T
+        beta~)."""
         keep = self._keep()
-        if self.rank == 0:
-            return np.zeros((0, Y.shape[1]))
-        cc = self._centered
-        if cc is None:
-            R11, xty, mult, G = self._R11(), self._xty, lambda B: x @ B, self._G
-        else:
-            # X~'Y on the shifted design, solved with its well-conditioned
-            # factor, and mapped back (beta = T beta~)
-            R11, xty, mult, G = cc["Rt"], cc["xty"], cc["mult"], cc["G"]
-        h = xty(Y)
-        b = _solve_normal(R11, h[keep])
-        # The normal equations lose about kappa^2 * eps of accuracy, where
-        # kappa is the condition number of X with columns scaled to unit
-        # norm (Cholesky is insensitive to column scaling). When that is
-        # already at the level of rounding, refinement cannot help.
-        # In memory, a centered design is always refined: the factor does not
-        # tell that Y, far from zero as the columns of X were, loses accuracy
-        # in X~'Y (coefficients measured 3 to 20 times less accurate without
-        # it, against exact sums; one more pass, ~1% of qr() + coef), as in R.
-        # A remote design (G) is refined from the moments already summed,
-        # without another scan, unless it is so badly conditioned (columns
-        # nearly collinear, or far from zero and not centered) that they have
-        # lost the digits. Each step is then a scan. A step multiplies the
-        # error by about its first relative size, so that after a correction
-        # below sqrt(eps) the next would be at the level of rounding.
-        kappa2 = _kappa2(R11)
-        if kappa2 > _core.QR_REFINE or (cc is not None and self._G is None):
-            rows = self._G is None or kappa2 > _core.QR_CENTER
-            b = _refine((lambda B: xty(Y - mult(B))) if rows else (lambda B: h - G @ B), R11, keep, b, x.p,
-                        0.0 if self._G is None else np.sqrt(np.finfo(float).eps))
-        return b if cc is None else cc["T"] @ b
+        x, R11, G, T = self._x, self._R11(), self._G, None
+        if self._centered is not None:
+            x, R11, G, T = (self._centered[k] for k in ("x", "Rt", "G", "T"))
+            if G is not None:
+                Y = _qr_remote.on(x, Y)
+
+        def residual(_: str, B: np.ndarray) -> np.ndarray:
+            return (x.T @ (Y - x @ self._full(B)))[keep]
+
+        with np.errstate(over="ignore", invalid="ignore"):
+            b = _core.qr_solve(residual, R11, self._xty(x, Y)[keep], G, T is not None)
+        return b if T is None else T @ b
 
     def _fitted(self, Y: Any) -> Any:
         b = self._full(self._coef(Y))
@@ -587,7 +364,7 @@ class DesignQR:
         """The first ``rank`` entries of Q'y."""
         Y, vec, bands = self._y(y)
         keep = self._keep()
-        out = _bs(self._R11(), self._xty(Y)[keep], True)
+        out = _bs(self._R11(), self._xty(self._x, Y)[keep], True)
         return self._out(out, vec, bands)
 
     @eager
@@ -632,66 +409,12 @@ def _snapshot(D: Design) -> Design:
     return out
 
 
-def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR | None:
-    """The factorization of D (None: its squares underflow)."""
+def _factor(x: Any, tol: float, colexp: np.ndarray | None = None, Y: RemoteColumn | None = None) -> DesignQR | int:
+    """The factorization of x, or a negative number: -1 when X'X is not finite, -2 when it gives no factor."""
+    products = _Products(x, Y)
     with np.errstate(all="ignore"):
-        G = np.asarray(D.crossprod(), dtype=np.float64)
-    if not np.all(np.isfinite(G)):
-        return None
-    ch = _chol(D, G, tol)
-    if ch is None:
-        return None
-    R, rank, pivot, sure = ch
-    centered = None
-    # Centering costs a shifted copy of the numeric variables and one more
-    # cross-product, so it is done only where X'X could lose about 2e-10
-    # (with a margin for the estimate of kappa).
-    if not sure or (rank > 1 and _kappa2(R[:rank, :rank]) > _core.QR_CENTER):
-        ctr = _centering(D)
-        if ctr is not None and not np.all(np.isfinite(ctr[3])):
-            ctr = None
-        out = _again(D, G, ch, ctr, tol)
-        if out is None:
-            return None
-        R, rank, pivot, centered = out
-    return DesignQR(D, D, R, rank, pivot, tol, colexp, centered)
-
-
-def _factor_remote(x: Any, tol: float, y: Any) -> DesignQR:
-    """The factorization of a remote design, as R's xtx_qr_remote(). The
-    numeric variables far from zero are always shifted: X'X follows from that
-    of the shifted design, so it costs no other scan. When `y` is given, X'y
-    comes from the same scan."""
-    Y = None if y is None else _qr_remote.response(x, y)[0]
-    T = None
-    ctr = _qr_remote.centering(x)
-    if ctr is not None:
-        T, xs = ctr
-        Gs, hs = _qr_remote.moments(xs, Y)
-        if np.all(np.isfinite(Gs)):
-            _qr_remote.remember_rows(x, xs)
-            Ti = solve_triangular(T, np.eye(x.p), lower=False)
-            G = Ti.T @ Gs @ Ti
-            G = (G + G.T) / 2
-            h = None if hs is None else Ti.T @ hs
-        else:
-            T = None
-    if T is None:
-        G, h = _qr_remote.moments(x, Y)
-    if not np.all(np.isfinite(G)):
-        raise ValueError("NA/NaN/Inf in 'x'")
-    ch = _chol(x, G, tol)
-    if ch is not None:
-        R, rank, pivot, sure = ch
-        if not sure or (rank > 0 and (T is not None or _kappa2(R[:rank, :rank]) > _core.QR_AGAIN)):
-            ctr = None if T is None else (T, _qr_remote.mult(x, xs), _qr_remote.xty(xs, Y, hs), Gs)
-            ch = _again(x, G, ch, ctr, tol)
-        else:
-            ch = R, rank, pivot, None
-    if ch is None:
-        raise ValueError("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.")
-    R, rank, pivot, centered = ch
-    return DesignQR(x, x, R, rank, pivot, tol, centered=centered, G=G, xty=_qr_remote.xty(x, Y, h))
+        rank, pivot, *factors = _core.qr_factor(products, x.p, tol, products.remote)
+    return rank if rank < 0 else DesignQR(products, tol, colexp, rank, pivot.astype(np.intp) - 1, *factors)
 
 
 @eager
@@ -787,10 +510,14 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
     if remote:
-        return _factor_remote(x, tol, y)
+        out = _factor(x, tol, Y=None if y is None else _qr_remote.response(x, y)[0])
+        if isinstance(out, int):
+            raise ValueError("NA/NaN/Inf in 'x'" if out == -1 else "The columns of the design are too nearly collinear "
+                             "for a factor of X'X, or the squares of some entries underflow.")
+        return out
     D = _snapshot(x)
     out = _factor(D, tol)
-    if out is not None:
+    if not isinstance(out, int):
         out.design = x
         return out
     if not design_finite(D):
@@ -807,7 +534,7 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     e[nz] = np.frexp(mx[nz])[1]
     Ds = from_array(np.asfortranarray(np.ldexp(X, -e)))
     out = _factor(Ds, tol, e)
-    if out is None:
+    if isinstance(out, int):
         raise ValueError("The squares of some entries of the design overflow or underflow.")
     out.design = x
     return out

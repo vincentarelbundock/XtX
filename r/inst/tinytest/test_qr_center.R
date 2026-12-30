@@ -303,7 +303,8 @@ Yq <- 1e9 + 3 * xc + E
 dq$y <- Yq[, 1L]
 qq <- qr(design_matrix(y ~ x, dq))
 expect_false(is.null(qq$centered))
-expect_true(ns$xtx_qr_kappa2(qq$centered$Rt) <= 64)
+Rs <- qq$centered$Rt
+expect_true(rcond(Rs / rep(sqrt(colSums(Rs^2)), each = ncol(Rs)), triangular = TRUE)^-2 <= 64)
 bq <- qr.coef(qq, Yq)
 err <- sapply(seq_len(9), function(j) {
     yc <- Yq[, j] - 1e9

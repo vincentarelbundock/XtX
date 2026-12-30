@@ -10,29 +10,120 @@ import XtX
 from XtX import _core
 
 
-def test_rank_policy_boundaries():
-    dg = np.array([0., 1e-280, 1e280])
-    dres, lower, _ = _core.qr_plan(dg, 3, 1e-7, 1.)
-    assert lower is None and dres[0] == 0 and np.isnan(dres[1:]).all()
-    assert _core.qr_plan(np.array([1e-281]), 1, 1e-7, 0.) is None
-    assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[1] is not None
+def _factor(X, tol=1e-7, **answers):
+    """The factorization by the C core of the columns of a matrix X (`answers`: what it gets instead of the products
+    with X): the rank, the pivot, R, and what it asked for with the number of columns."""
+    asked = []
+
+    def ask(what, W):
+        asked.append((what, 0 if W is None else W.shape[1]))
+        if what in answers:
+            return answers[what](W) if callable(answers[what]) else answers[what]
+        if what == "norms":
+            return _core.col_norms(X @ W)
+        return {"gram": X.T @ X, "rows": len(X), "smallest": np.abs(X[X != 0]).min(initial=np.inf), "shift": None,
+                "products": None if W is None else X.T @ (X @ W)}[what]
+
+    rank, pivot, R, G, Rt = _core.qr_factor(ask, X.shape[1], tol, False)
+    assert Rt is None
+    return rank, pivot.tolist(), R, asked
+
+
+def test_core_rank_policy_boundaries():
+    # a zero column is not measured when no entry can underflow, and squares in this range give the factor
+    G = np.diag([0., 1e-280, 1e280])
+    rank, pivot, R, asked = _factor(np.eye(3), gram=G, smallest=1.)
+    assert rank == 2 and pivot == [2, 3, 1] and [a for a, _ in asked] == ["gram", "rows", "smallest"]
+    for square in (1e-281, 1e281):
+        assert _factor(np.eye(1), gram=np.array([[square]]))[0] == -2
+    assert _factor(np.eye(2), gram=np.diag([1., np.inf]))[0] == -1
     # a column whose square underflowed
-    assert _core.qr_recheck(np.zeros(3), [1], np.ones(1), np.ones(1), .5) == 0
-    # a tie is kept, and a zero residual never is
-    assert _core.qr_recheck(np.ones(3), [1, 3], np.array([.5, 0.]), np.ones(2), .5) == 2
-    assert _core.qr_recheck(np.ones(3), [2, 3], np.array([.4, 0.]), np.ones(2), .5) == 1
-    assert _core.qr_recheck(np.ones(3), [2], np.zeros(1), np.ones(1), 0.) == 1
+    assert _factor(np.column_stack([np.ones(3), np.full(3, 1e-170)]))[0] == -2
+    # also after more columns to measure than one block takes, some of them independent
+    r = np.random.default_rng(3)
+    X = r.normal(size=(100, 1)) + 1e-6 * r.normal(size=(100, 40))
+    assert _factor(X)[0] == 40 and _factor(np.column_stack([X, np.full(100, 1e-170)]))[0] == -2
+    # a tie is kept, and a zero residual never is ("shift": X'X does not tell the rank)
+    judge = lambda tol, *res: _factor(np.ones((1, 2)), tol, rows=9, norms=np.array(res), products=np.zeros_like)
+    assert ("shift", 0) in judge(.5, .5, 0.)[-1]
+    assert judge(.5, .4, 0.)[0] == 0 and ("shift", 0) not in judge(.5, .4, 0.)[-1]
+    rank, pivot, _, asked = judge(0., 0.)
+    assert rank == 1 and pivot == [1, 2] and ("shift", 0) not in asked
 
 
-def test_refine_rejects_whole_response():
-    b = np.ones((2, 2))
+def test_core_wide_designs():
+    # a factor by blocks, unless a column is in doubt
+    X = np.random.default_rng(5).normal(size=(400, 150))
+    rank, pivot, R, asked = _factor(X)
+    assert rank == 150 and pivot == list(range(1, 151)) and len(asked) == 2
+    np.testing.assert_allclose(R, np.linalg.cholesky(X.T @ X).T, atol=1e-11)
+    # (dependent for this tolerance, though well conditioned)
+    X[:, 140] = X[:, 3] + .05 * X[:, 140]
+    assert _factor(X)[0] == 150 and _factor(X, .1)[0] == 149
+    X[:, 140] = X[:, 3] - X[:, 70]
+    rank, pivot, R, asked = _factor(X)
+    assert rank == 149 and pivot[-1] == 141 and ("norms", 1) in asked
+    keep = np.array(pivot[:149]) - 1
+    np.testing.assert_allclose(R[:149, :149], np.linalg.cholesky(X[:, keep].T @ X[:, keep]).T, atol=1e-11)
+
+
+def test_core_errors_of_the_host():
+    def fail(W):
+        raise LookupError("no rows")
+
+    with pytest.raises(LookupError, match="no rows"):
+        _factor(np.eye(2), rows=fail)
+    with pytest.raises(ValueError, match='expected 4 values for "gram"'):
+        _factor(np.eye(2), gram=np.ones(3))
+    with pytest.raises(LookupError, match="no rows"):
+        _core.qr_solve(lambda what, B: fail(B), np.eye(2), np.ones((2, 1)), None, True)
+    assert _factor(np.eye(2))[0] == 2
+
+
+def _solve(answers, G=None, h=np.ones((2, 2))):
+    """Coefficients refined by the C core from these residuals X'(Y - X b), one per step, and the b of each step."""
+    asked = []
+
+    def residual(what, B):
+        asked.append(B)
+        return np.broadcast_to(answers[len(asked) - 1], B.shape)
+
+    return _core.qr_solve(residual, np.eye(2), h, G, True), asked
+
+
+def test_core_refinement():
+    # a correction that is not finite is left out, for its response only; the second step does not shrink: the last
     db = np.array([[1., 1.], [np.inf, 1.]])
-    updated, size = _core.qr_update(b, db, np.inf)
-    np.testing.assert_array_equal(updated, [[1., 2.], [1., 2.]])
-    assert size == .5
-    assert _core.qr_update(b, db, size)[1] == 0
+    b, asked = _solve([db, db])
+    np.testing.assert_array_equal(b, [[1., 3.], [1., 3.]])
+    np.testing.assert_array_equal(asked[1], [[1., 2.], [1., 2.]])
+    # at most three steps, none after a correction at the level of rounding
+    assert len(_solve([.1, 1e-3, 1e-5])[1]) == 3
+    assert len(_solve([.1, 1e-15])[1]) == 2
+    # with X'X (a remote design), from the sums
+    b, asked = _solve([], np.eye(2))
+    np.testing.assert_array_equal(b, 1.)
+    assert not asked
     with pytest.raises(ValueError):
-        _core.qr_update(b, db[:, :1], size)
+        _solve([], h=np.ones((3, 1)))
+    # from the rows when they are too badly conditioned, where a small correction is the last: each step is a query
+    R = np.array([[1., 1.], [0., 1e-4]])
+    for G, steps in ((R.T @ R, 1), (None, 2)):
+        asked = []
+        _core.qr_solve(lambda what, B: asked.append(what) or np.full(B.shape, 1e-10), R, np.ones((2, 1)), G, False)
+        assert asked == ["residual"] * steps
+
+
+@pytest.mark.parametrize("formula", ["~ 0 + a + b + c + z", "~ x + I(x**2) + I(x**3) + I(x**4) + I(x**5)"])
+def test_factor_of_nearly_collinear_columns(formula):
+    # X'X tells the rank, but gives R to 1e-8 only. The first design has no intercept to center its columns, and the
+    # powers stay nearly collinear once centered.
+    rng = np.random.default_rng(2)
+    d = pd.DataFrame(3 + rng.normal(size=(500, 3)), columns=list("abc"))
+    D = design_matrix(formula, d.assign(z=d.a + d.b + d.c + .001 * rng.normal(size=500), x=rng.uniform(1, 3, 500)))
+    q = XtX.qr(D)
+    assert q.rank == D.shape[1]
+    np.testing.assert_allclose(np.abs(np.diag(q.R())), np.abs(np.diag(np.linalg.qr(D.to_numpy())[1])), rtol=1e-10)
 
 
 def _data(n=400, seed=1):
@@ -397,25 +488,22 @@ def test_zero_rank():
     assert np.all(np.isnan(q.coef(np.ones(5))))
 
 
-def test_core_chol_pivot_matches_rule():
+def test_core_pivoting():
     rng = np.random.default_rng(11)
     X = rng.normal(size=(30, 5))
     X[:, 3] = X[:, 1] + X[:, 0]
-    G = X.T @ X
-    nan = np.full(5, np.nan)
-    # the dependent column is a suspect: listed, not judged from G
-    R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 30, nan)
-    assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and list(sus) == [4]
-    np.testing.assert_allclose(R[:3, :3].T @ R[:3, :3], G[:3, :3])
-    # known to be zero: not a suspect
-    G0 = G.copy()
-    G0[3] = G0[:, 3] = 0
-    for dres, k in ((nan, 1), (np.array([np.nan, np.nan, np.nan, 0, np.nan]), 0)):
-        R, rank, pv, sus = _core.chol_pivot(G0, 1e-7, 30, dres)
-        assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and len(sus) == k
+    # the dependent column is not judged from X'X
+    rank, pivot, R, asked = _factor(X)
+    assert rank == 4 and pivot == [1, 2, 3, 5, 4] and asked[2:] == [("products", 1), ("norms", 1)]
+    np.testing.assert_allclose(R[:3, :3].T @ R[:3, :3], X[:, :3].T @ X[:, :3])
+    # nor is a zero one (its residual and its norm), unless no entry can underflow
+    X[:, 3] = 0
+    for smallest, k in ((0., [("products", 1), ("norms", 2)]), (1., [])):
+        rank, pivot, R, asked = _factor(X, smallest=smallest)
+        assert rank == 4 and pivot == [1, 2, 3, 5, 4] and asked[3:] == k
     # with two rows, the columns after the first two taken are not tested
-    R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 2, nan)
-    assert rank == 2 and list(pv) == [1, 2, 3, 4, 5]
+    rank, pivot, R, asked = _factor(X, rows=2)
+    assert rank == 2 and pivot == [1, 2, 3, 4, 5]
 
 
 def test_combination_of_nearly_equal_columns_is_dropped():
@@ -475,8 +563,9 @@ def test_powers_of_a_variable(low, high, degree, formula):
 
 def test_trends_by_unit(monkeypatch):
     # (seconds since 1970) X'X can judge no trend, but the data judge them together, not one after the other
-    calls, resid2 = [], XtX._qr._resid2
-    monkeypatch.setattr(XtX._qr, "_resid2", lambda *a: calls.append(a) or resid2(*a))
+    calls, factor = [], _core.qr_factor
+    monkeypatch.setattr(_core, "qr_factor", lambda ask, *a: factor(
+        lambda what, W: (what == "norms" and calls.append(W.shape[1])) or ask(what, W), *a))
     r = np.random.default_rng(1)
     d = pd.DataFrame({"unit": pd.Categorical(np.repeat(np.arange(40), 20)), "t": 1.7e9 + r.uniform(0, 3600, 800)})
     D = design_matrix("~ unit * t", d)
@@ -487,55 +576,56 @@ def test_trends_by_unit(monkeypatch):
     for A in (D, np.asarray(D)):
         calls.clear()
         q = XtX.qr(A)
-        assert q.rank == 80 and len(calls) == 1
+        assert q.rank == 80 and calls == [32]
         np.testing.assert_allclose(q.resid(e), e, atol=1e-6 * np.abs(e).max())
 
 
-def test_core_qr_passes():
+def test_core_passes():
     # one of two nearly equal columns beside a factor is measured in the data, whatever the number of levels
     r = np.random.default_rng(2)
     x = r.normal(size=600)
     X = np.column_stack([np.ones(600), x, x + 1e-6 * r.normal(size=600), np.eye(30)[r.integers(0, 30, 600)][:, 1:]])
-    R, W, order = _core.qr_split(X.T @ X)
-    assert W.shape == (32, 1) and order.tolist() == [1, 2, *range(4, 33), 3]
-    R, W, again = _core.qr_pass(R, W, X.T @ (X @ W), order, 1e-7)
-    if again:
-        R, W, again = _core.qr_pass(R, W, X.T @ (X @ W), order, 1e-7)
-    assert not again
-    A = np.empty_like(R)
-    A[:, order - 1] = R
-    R, rank, pivot = _core.qr_rule(A, 600, 1e-7)
-    assert rank == 32 and pivot.tolist() == list(range(1, 33))
+    rank, pivot, R, asked = _factor(X)
+    assert rank == 32 and pivot == list(range(1, 33))
     np.testing.assert_allclose(np.diag(R), np.abs(np.diag(np.linalg.qr(X)[1])), rtol=1e-9)
-    assert _core.qr_split(np.zeros((1, 1))) is None
-    assert _core.qr_pass(A, W, np.full_like(W, np.nan), order, 1e-7) is None
-    with pytest.raises(ValueError):
-        _core.qr_pass(R, W[:3], W, order, 1e-7)
+    passes = asked[asked.index(("shift", 0)) + 1:]
+    assert passes in ([("products", 1)], [("products", 1)] * 2)
+    # products that are not finite give no factor
+    seen = []
+    products = lambda W: seen.append(W) or (X.T @ (X @ W) if len(seen) == 1 else np.full_like(W, np.nan))
+    assert _factor(X, products=products)[0] == -2
 
 
-def test_core_qr_rule():
-    X = np.array([[3., 6., 0., 1.], [4., 8., 1., 0.], [0., 0., 0., 1.]])
-    rule = lambda *a: [v.tolist() if isinstance(v, np.ndarray) else v for v in _core.qr_rule(*a)[1:]]
+def test_core_rule():
+    # (with this tolerance X'X judges no column: the rule is applied to the factor from the rows)
+    X = np.array([[3., 0., 6., 0., 1., 0.], [4., 0., 8., 1., 0., 0.], [0., 0., 0., 0., 1., 0.]])
     # as dqrdc2: a column that fails is moved to the end, and so are the zero ones (here 2 and 6)
-    assert rule(X, 10, 1e-7, np.int32([1, 3, 4, 5]), 6) == [3, [1, 4, 5, 2, 3, 6]]
-    R = _core.qr_rule(X, 10, 1e-7)[0][:, :3]
-    np.testing.assert_allclose(R.T @ R, X[:, [0, 2, 3]].T @ X[:, [0, 2, 3]], atol=1e-14)
-    assert np.all(np.diag(R) > 0) and np.all(np.tril(R, -1) == 0)
+    rank, pivot, R, asked = _factor(X, .1, rows=10)
+    assert rank == 3 and pivot == [1, 4, 5, 2, 3, 6] and ("shift", 0) in asked
+    np.testing.assert_allclose(R[:, :3].T @ R[:, :3], X[:, [0, 3, 4]].T @ X[:, [0, 3, 4]], atol=1e-14)
+    assert np.all(np.diag(R)[:3] > 0) and np.all(np.tril(R, -1) == 0)
     # no test after min(n, p) columns, and a tie is kept
-    assert rule(X, 2, 1e-7) == [2, [1, 3, 4, 2]]
-    assert rule(np.array([[1., 1.], [0., 1.]]), 9, np.sqrt(.5)) == [2, [1, 2]]
-    with pytest.raises(ValueError):
-        rule(X, 2, 1e-7, np.int32([2, 1, 3, 4]), 4)
+    assert _factor(X[:, [0, 2, 3, 4]], .1, rows=2)[:2] == (2, [1, 3, 4, 2])
+    assert _factor(np.array([[1., 1.], [0., 1.]]), np.sqrt(.5), rows=9)[:2] == (2, [1, 2])
 
 
-def test_core_qr_settled():
-    one, tol = np.ones(1), 1e-7
-    judge = lambda res, step, last: _core.qr_settled(res * one, one, step * one, last * one, tol)
-    assert judge(1e-8, 0.9, 1.) == 1  # below the rule: dependent whatever comes next
-    assert judge(1e-3, 1e-5, 1.) == 1  # the next correction is far smaller than the residual
-    assert judge(1e-6, 1e-2, 1.) == 0
-    assert judge(1e-6, 1e-7, 1e-2) == 1
-    assert judge(1e-6, 1e-2, 1e-2) == judge(1e6, 10., 1.) == judge(np.nan, np.nan, 1.) == -1
+def test_core_residuals_settle():
+    # two equal columns of norm 1 in X'X; each answer gives the norm of the residual of the second and that of the
+    # correction. The number of corrections, and whether the data find the column independent (then come the passes).
+    def judge(*answers):
+        res, step = zip(*answers, (np.nan, np.nan))
+        res, step = iter(res), iter(step)
+        asked = _factor(np.ones((1, 2)), rows=9, norms=lambda W: next(res),
+                        products=lambda W: np.vstack([np.full((1, W.shape[1]), next(step)), 0 * W[1:]]))[-1]
+        return asked.count(("norms", 1)), ("shift", 0) in asked
+
+    assert judge((1e-8, 0.9)) == (1, False)  # below the rule: dependent whatever comes next
+    assert judge((1e-3, 1e-5)) == (1, True)  # the next correction is far smaller than the residual
+    assert judge((1e-6, 1e-2), (1e-6, 1e-7)) == (2, True)
+    assert judge((1e-6, 1e-2), (1e-8, 1e-7)) == (2, False)
+    # the corrections do not converge
+    assert judge((1e-6, 1e-2), (1e-6, 1e-2)) == (2, True)
+    assert judge((1e6, 10.)) == judge((np.nan, np.nan)) == (1, True)
 
 
 @pytest.mark.parametrize("dense", [False, True])
@@ -545,7 +635,6 @@ def test_centered_coef_refined_far_response(dense):
     # loses accuracy in X~'Y. Integer data, so that the exact least squares
     # solution comes from exact integer sums; nine responses, and the median
     # error in standard errors (about 3e-8 unrefined, 3e-9 refined).
-    from XtX import _qr
     rng = np.random.default_rng(11)
     n = 1000
     xc = rng.integers(-100, 101, n)
@@ -557,7 +646,9 @@ def test_centered_coef_refined_far_response(dense):
         D = XtX.from_array(np.asfortranarray(np.asarray(D, dtype=float)))
     q = XtX.qr(D)
     assert q._centered is not None
-    assert _qr._kappa2(q._centered["Rt"]) <= 64
+    A = q._centered["Rt"]
+    A = A / np.sqrt((A**2).sum(axis=0))
+    assert np.linalg.cond(A, 1)**2 <= 64
     B = q.coef(Y)
     err = []
     for j in range(9):

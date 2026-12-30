@@ -24,6 +24,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/BLAS.h>
+#include <R_ext/Lapack.h>
 #include "xtx_core.h"
 #include "xtx_accelerate.h"
 #ifndef FCONE
@@ -184,4 +185,21 @@ void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const cha
     F77_CALL(dtrmm)(side, uplo, transa, diag, &m, &n, &alpha, A, &lda, B, &ldb
 		    FCONE FCONE FCONE FCONE);
     accelerate_end(threads);
+}
+
+void xtx_dtrsm(const char *side, const char *uplo, const char *transa, const char *diag,
+	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
+{
+    int threads = accelerate_begin();
+    F77_CALL(dtrsm)(side, uplo, transa, diag, &m, &n, &alpha, A, &lda, B, &ldb
+		    FCONE FCONE FCONE FCONE);
+    accelerate_end(threads);
+}
+
+int xtx_dpotrf(const char *uplo, int n, double *A, int lda)
+{
+    int info, threads = accelerate_begin();
+    F77_CALL(dpotrf)(uplo, &n, A, &lda, &info FCONE);
+    accelerate_end(threads);
+    return info;
 }

@@ -404,22 +404,8 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
     if (!xtx_is_remote(x)) {
         return(qr.xtx_matrix(x, tol = tol, ...))
     }
-    ## remotely, as qr() of a remote design, without its centering (which
-    ## needs the terms) and without a dense fallback
-    checkmate::assert_number(tol, lower = 0, finite = TRUE)
-    G <- crossprod(x)
-    storage.mode(G) <- "double"
-    if (!all(is.finite(G))) {
-        stop("NA/NaN/Inf in 'x'", call. = FALSE)
-    }
-    ch <- xtx_qr_chol(x, G, tol)
-    if (!is.null(ch)) {
-        ch <- xtx_qr_again(x, G, ch, tol)
-    }
-    if (is.null(ch)) {
-        stop("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.", call. = FALSE)
-    }
-    xtx_new_qr(x, ch, tol)
+    ## (without its centering, which needs the terms)
+    xtx_qr_factor(x, tol, function() NULL)
 }
 
 setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {

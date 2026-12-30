@@ -168,7 +168,7 @@
 ##   as.vector, as.matrix,        values in R / data frame (with    done
 ##     as.data.frame,             `keep` columns) / temporary or
 ##     col_compute (of a column)  permanent table
-##   qr(D)                        xtx_qr_chol on X'X with lm()'s      done
+##   qr(D)                        xtx_qr_factor: X'X with lm()'s      done
 ##                                rule, suspects from products
 ##   qr.coef, qr.qty, qr.R, solve numbers (as in memory)            done
 ##   qr.fitted, qr.resid, qr.qy,  tables (.fitted, .resid, .qy,     done

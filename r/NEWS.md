@@ -92,6 +92,8 @@
   of rows, and `qr.qty(q, y)` after `q <- qr(D, y = y)` sends no query.
 * `qr(D, y = "wage")` of a remote design takes the response by name, as
   `qr.coef()` does. It used to need `with(D, wage)`.
+* `qr.coef()` on some columns of a remote design (`qr(D[, j])`) usually reads the
+  rows once, and returns the attribute `"moments"`, as on the whole design.
 * `mean()` of a design is an error that names `colMeans()`; it gave `NA` with a
   warning. `sd()` and `median()` of a remote column say what to write instead.
 * `crossprod(D, "y")` of a design in memory says that `y` holds one numeric value

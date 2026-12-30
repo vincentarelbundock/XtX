@@ -78,12 +78,7 @@ strip_srcref <- function(e) {
     defaults <- .Call(C_xtx_core_defaults)
     the$table_cap <- defaults[[1L]]
     the$compress_max <- defaults[[2L]]
-    the$qr_steps <- as.integer(defaults[[3L]])
-    the$qr_refine <- defaults[[4L]]
-    the$qr_center <- defaults[[5L]]
-    the$group_max <- defaults[[6L]]
-    the$qr_again <- defaults[[7L]]
-    the$qr_passes <- as.integer(defaults[[8L]])
+    the$group_max <- defaults[[3L]]
     the$prep <- tryCatch(xtx_make_prep(), error = function(e) NULL)
     the$frame <- tryCatch(xtx_init_frame(), error = function(e) NULL)
 }

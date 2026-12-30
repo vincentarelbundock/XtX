@@ -93,7 +93,7 @@ The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native ca
 
 = Shared C core
 
-The kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and five BLAS routines.
+The kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and a few routines of BLAS and LAPACK.
 
 #table(
   columns: (auto, 1fr),
@@ -200,12 +200,12 @@ XtX adds columns of its own to the queries it writes, with names that start with
 
 = Least squares
 
-`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). Both packages use the same pivoted Cholesky routine of the core (`c/src/chol.c`).
+`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). The core takes all decisions for both packages (`xtx_qr_factor()` and `xtx_qr_solve()` in `c/src/chol.c`). It asks the package for the products that it needs, such as $X'X$ or $X' (X W)$ for a matrix $W$, which R or Python computes in memory or in the database.
 
-- $R$ is the Cholesky factor of $X'X$, from `crossprod()`. The Cholesky factor loses digits with $kappa^2$, the squared condition number, where a Householder QR loses them with $kappa$. When the estimated $kappa^2$ exceeds $10^8$, passes over the rows restore them (`xtx_qr_pass()`). With $Z = X R^(-1)$, whose columns are nearly orthonormal, $Z' Z = C' C$ gives the corrected factor $C R$. This is a second Cholesky QR. The pass computes $X' Z$ only for the columns that $X'X$ cannot factor, which are few: one of two nearly equal variables, but none of the 500 levels of a factor beside them. One or two passes are enough.
+- $R$ is the Cholesky factor of $X'X$, from `crossprod()`. The Cholesky factor loses digits with $kappa^2$, the squared condition number, where a Householder QR loses them with $kappa$. When the estimated $kappa^2$ exceeds $10^8$, passes over the rows restore them. With $Z = X R^(-1)$, whose columns are nearly orthonormal, $Z' Z = C' C$ gives the corrected factor $C R$. This is a second Cholesky QR. The pass computes $X' Z$ only for the columns that $X'X$ cannot factor, which are few: one of two nearly equal variables, but none of the 500 levels of a factor beside them. One or two passes are enough.
 - Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them. When one of them is independent, the passes give the factor of all columns, and the rule is applied to it.
 - Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$. For a remote design, $X' r$ comes from the sums already computed, $X' y - X' X b$. When the estimated $kappa^2$ exceeds $10^6$, these sums have lost too many digits, and each step reads the rows, usually once or twice.
-- Numeric variables far from zero are centered when that is an exact linear transform of the design. This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. In Python, a design made from a numeric matrix with a first column of ones is centered too, which R does not do.
+- Numeric variables far from zero are centered when that is an exact linear transform of the design. This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. A design made from a numeric matrix is centered only when its first column is all ones.
 
 The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, one for $X'X$, two when columns are close to the tolerance, and one for each pass that corrects $R$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 

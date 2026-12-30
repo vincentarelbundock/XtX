@@ -1,7 +1,7 @@
 """What :func:`XtX.qr` needs of a remote design: its moments, its responses and its shifted variables.
 
 The factorization is that of designs in memory (``_qr.py``). Here are the steps that read the database instead of
-arrays, as in R (``xtx_qr_remote()`` in r/R/qr.R). The rows stay in the database: only a sample of the numeric
+arrays, as in R (``qr.xtx_remote()`` in r/R/qr.R). The rows stay in the database: only a sample of the numeric
 variables is read, to choose the constants subtracted from them.
 """
 
@@ -85,18 +85,13 @@ def remember_rows(x: Any, xs: Any) -> None:
         x._base._remember_n(xs._base._n)
 
 
-def xty(x: Any, Y: RemoteColumn | None, known: np.ndarray | None):
-    """The function Z -> X'Z, when X'Y is known."""
-    return lambda Z: known if known is not None and same(Y, Z) else x.T @ _on(x._base, Z)
-
-
-def mult(x: Any, xs: Any):
-    """The function B -> X~ B of the shifted design, as columns of x."""
-    return lambda B: _on(x._base, xs @ B)
+def on(x: Any, Y: RemoteColumn) -> RemoteColumn:
+    """The responses Y as columns of x, a design of the same rows."""
+    return _on(x._base, Y)
 
 
 def centering(x: Any):
-    """(T, the design X~ = X T with its numeric variables shifted), or None when no variable is to be shifted or no
+    """T and the design X~ = X T with its numeric variables shifted, or None when no variable is to be shifted or no
     such T exists (as :func:`XtX._qr._centering`, but the constants come from a sample of the rows)."""
     D = x._base
     if "_centering" not in D.__dict__:  # (one sample for a design and its scaled copies)

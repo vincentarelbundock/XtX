@@ -515,118 +515,61 @@ SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift, SEXP T)
     return ok ? out : R_NilValue;
 }
 
-SEXP xtx_call_qr_plan(SEXP dg, SEXP n, SEXP tol, SEXP minabs, SEXP remote)
+/* The factorization of a design (core/chol.c), whose products the R function
+   ask(what, W) gives (NULL: no answer). */
+typedef struct {
+    SEXP ask;
+    int k; /* the rows of W */
+} qr_host;
+
+static int qr_ask(void *host, const char *what, int m, const double *W, double *out, xtx_len size)
 {
-    R_xlen_t p = XLENGTH(dg);
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SEXP dr = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, p));
-    SEXP lower = SET_VECTOR_ELT(out, 1, allocVector(REALSXP, p));
-    double kappa2 = 0;
-    int mode = xtx_qr_plan(p, asReal(n), REAL_RO(dg), asReal(tol), asReal(minabs),
-                           asLogical(remote), REAL(dr), REAL(lower), &kappa2);
-    if (mode != 2) SET_VECTOR_ELT(out, 1, R_NilValue);
-    SET_VECTOR_ELT(out, 2, ScalarReal(kappa2));
-    UNPROTECT(1);
-    return mode ? out : R_NilValue;
+    const qr_host *a = host;
+    SEXP w = PROTECT(W ? allocMatrix(REALSXP, a->k, m) : R_NilValue);
+    if (W) memcpy(REAL(w), W, sizeof(double) * (size_t) XLENGTH(w));
+    SEXP name = PROTECT(mkString(what)), call = PROTECT(lang3(a->ask, name, w));
+    SEXP v = PROTECT(eval(call, R_GlobalEnv));
+    int found = !isNull(v);
+    if (found) {
+	v = PROTECT(coerceVector(v, REALSXP));
+	if (XLENGTH(v) != size) error("internal error: qr() expected %g values for \"%s\"", (double) size, what);
+	memcpy(out, REAL_RO(v), sizeof(double) * (size_t) size);
+	UNPROTECT(1);
+    }
+    UNPROTECT(4);
+    return found;
 }
 
-SEXP xtx_call_qr_settled(SEXP res, SEXP norm, SEXP step, SEXP last, SEXP tol)
+/* list(rank, pivot, R, G, Rt): Rt is NULL but for a centered design; a
+   negative rank tells why there is no factor. */
+SEXP xtx_call_qr_factor(SEXP ask, SEXP p_, SEXP tol, SEXP remote)
 {
-    R_xlen_t k = XLENGTH(res);
-    if (XLENGTH(norm) != k || XLENGTH(step) != k || XLENGTH(last) != k) error("inconsistent QR norm lengths");
-    return ScalarInteger(xtx_qr_settled(k, REAL_RO(res), REAL_RO(norm), REAL_RO(step), REAL_RO(last), asReal(tol)));
-}
-
-/* 0 for underflow, 1 when no suspect is independent, 2 when one is. */
-SEXP xtx_call_qr_recheck(SEXP dg, SEXP suspects, SEXP res, SEXP norm, SEXP tol)
-{
-    R_xlen_t k = XLENGTH(suspects);
-    if (XLENGTH(res) != k || XLENGTH(norm) != k) error("inconsistent QR norm lengths");
-    return ScalarInteger(xtx_qr_recheck(REAL_RO(dg), k, INTEGER_RO(suspects), REAL_RO(res), REAL_RO(norm), asReal(tol)));
-}
-
-/* The passes over the data that factor badly conditioned columns
-   (core/chol.c): list(R, W, order) to start from their cross-product G, or
-   NULL. */
-SEXP xtx_call_qr_split(SEXP G)
-{
-    int k = nrows(G);
-    if (!isMatrix(G) || ncols(G) != k) error("the matrix must be square");
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SEXP R = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, k, k));
-    SEXP order = SET_VECTOR_ELT(out, 2, allocVector(INTSXP, k));
-    double *w = (double *) R_alloc((size_t) k * k + 1, sizeof(double));
-    int h = xtx_qr_split(k, REAL_RO(G), REAL(R), INTEGER(order), w);
-    if (h >= 0) memcpy(REAL(SET_VECTOR_ELT(out, 1, allocMatrix(REALSXP, k, h))), w, sizeof(double) * (size_t) k * h);
-    UNPROTECT(1);
-    return h < 0 ? R_NilValue : out;
-}
-
-/* list(R, W, again) after a pass that measured P = X'(X W), or NULL. */
-SEXP xtx_call_qr_pass(SEXP R, SEXP W, SEXP P, SEXP order, SEXP tol)
-{
-    int k = nrows(R), h = ncols(W);
-    if (ncols(R) != k || nrows(W) != k || h > k || nrows(P) != k || ncols(P) != h || XLENGTH(order) != k)
-        error("inconsistent QR pass dimensions");
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    R = SET_VECTOR_ELT(out, 0, duplicate(R));
-    W = SET_VECTOR_ELT(out, 1, duplicate(W));
-    int again = xtx_qr_pass(k, h, asReal(tol), INTEGER_RO(order), REAL_RO(P), REAL(W), REAL(R));
-    SET_VECTOR_ELT(out, 2, ScalarLogical(again));
-    UNPROTECT(1);
-    return again < 0 ? R_NilValue : out;
-}
-
-/* lm()'s rule on the columns `cols` of p from their factor A, the others
-   zero: list(A, with the factor of the columns kept in its first columns,
-   rank, pivot). */
-SEXP xtx_call_qr_rule(SEXP A, SEXP n, SEXP tol, SEXP cols, SEXP p)
-{
-    int k = nrows(A), m = ncols(A), np = asInteger(p);
-    if (XLENGTH(cols) != m || np < m) error("inconsistent QR factor dimensions");
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    A = SET_VECTOR_ELT(out, 0, duplicate(A));
-    SEXP pivot = SET_VECTOR_ELT(out, 2, allocVector(INTSXP, np));
-    SET_VECTOR_ELT(out, 1, ScalarInteger(xtx_qr_rule(k, m, np, INTEGER_RO(cols), asReal(n), asReal(tol), REAL(A),
-                                                     INTEGER(pivot))));
+    int p = asInteger(p_), centered;
+    qr_host host = {ask, p};
+    SEXP out = PROTECT(allocVector(VECSXP, 5));
+    int *pivot = INTEGER(SET_VECTOR_ELT(out, 1, allocVector(INTSXP, p)));
+    double *f[3];
+    for (int i = 0; i < 3; i++) f[i] = REAL(SET_VECTOR_ELT(out, i + 2, allocMatrix(REALSXP, p, p)));
+    int rank = xtx_qr_factor(qr_ask, &host, p, asReal(tol), asLogical(remote), f[0], pivot, f[1], f[2], &centered);
+    SET_VECTOR_ELT(out, 0, ScalarInteger(rank));
+    if (!centered) SET_VECTOR_ELT(out, 4, R_NilValue);
     UNPROTECT(1);
     return out;
 }
 
-SEXP xtx_call_qr_update(SEXP b, SEXP db, SEXP last)
+/* The coefficients of the responses with X'Y = h, from the factor R; G is X'X
+   for a remote design, else NULL. */
+SEXP xtx_call_qr_solve(SEXP ask, SEXP R, SEXP h, SEXP G, SEXP shifted)
 {
-    if (!isMatrix(b) || !isMatrix(db) || nrows(b) != nrows(db) || ncols(b) != ncols(db))
-        error("inconsistent QR correction dimensions");
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
-    SEXP next_b = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, nrows(b), ncols(b)));
-    double size = xtx_qr_update(nrows(b), ncols(b), REAL_RO(b), REAL_RO(db), asReal(last), REAL(next_b));
-    SET_VECTOR_ELT(out, 1, ScalarReal(size));
-    UNPROTECT(1);
-    return out;
-}
-
-/* Pivoted Cholesky factor with the limited column pivoting of dqrdc2 (as in
-   qr() and lm()): the loop is xtx_core_chol_pivot() of the shared core
-   (core/chol.c), which describes the rule and the arguments; n is the
-   number of rows.  Returns list(R, rank, pivot, suspects): R is p x p upper
-   triangular in pivoted order, with zeros in the block of the moved
-   columns' residuals; pivot and suspects are 1-based. */
-SEXP xtx_chol_pivot(SEXP G_, SEXP tol_, SEXP n_, SEXP dres_)
-{
-    int p = nrows(G_);
-    if (ncols(G_) != p || XLENGTH(dres_) != p) error("internal error: G must be p x p, with p residuals");
-    double n = asReal(n_);
-    int p1 = p > 0 ? p : 1;
-    int *sus = (int *) R_alloc(p1, sizeof(int));
-    SEXP out = PROTECT(allocVector(VECSXP, 4));
-    SEXP Rout = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, p, p));
-    int *pv = INTEGER(SET_VECTOR_ELT(out, 2, allocVector(INTSXP, p)));
-    int nsus = 0;
-    int k = xtx_core_chol_pivot(p, REAL_RO(G_), asReal(tol_), n, REAL_RO(dres_),
-				REAL(Rout), pv, sus, &nsus);
-    SET_VECTOR_ELT(out, 1, ScalarInteger(k));
-    int *sv = INTEGER(SET_VECTOR_ELT(out, 3, allocVector(INTSXP, nsus)));
-    for (int q = 0; q < nsus; q++) sv[q] = sus[q];
-    UNPROTECT(1);
-    return out;
+    int k = nrows(h), m = ncols(h);
+    if (!isMatrix(h) || XLENGTH(R) != (R_xlen_t) k * k || (!isNull(G) && XLENGTH(G) != XLENGTH(R)))
+	error("inconsistent dimensions of a factor and of its right-hand side");
+    qr_host host = {ask, k};
+    R = PROTECT(coerceVector(R, REALSXP));
+    h = PROTECT(coerceVector(h, REALSXP));
+    G = PROTECT(isNull(G) ? G : coerceVector(G, REALSXP));
+    SEXP b = PROTECT(allocMatrix(REALSXP, k, m));
+    xtx_qr_solve(qr_ask, &host, k, m, REAL_RO(R), isNull(G) ? NULL : REAL_RO(G), asLogical(shifted), REAL_RO(h), REAL(b));
+    UNPROTECT(4);
+    return b;
 }

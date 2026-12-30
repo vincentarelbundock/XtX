@@ -110,11 +110,12 @@ def test_a_scope_inside_a_scope_is_an_error():  # _graph.py:291
             pass
 
 
-def test_a_column_shifted_by_an_aliased_one():  # _qr.py:354
+@pytest.mark.parametrize("far", [3e3, 1e6])  # (X'X tells the rank only for the first)
+def test_a_column_shifted_by_an_aliased_one(far):  # _qr.py:354
     r = np.random.default_rng(4)
     n = 200
     g = r.choice(list("abc"), n)
-    d = pd.DataFrame({"x": 1e6 + r.normal(size=n), "g": g, "h": g})
+    d = pd.DataFrame({"x": far + r.normal(size=n), "g": g, "h": g})
     y = r.normal(size=n)
     D = model_matrix("~ h + g + x:g", d, materializer=M).__wrapped__  # (the columns of g are aliased, and shift x:g)
     q = XtX.qr(D)
@@ -126,6 +127,7 @@ def test_a_column_shifted_by_an_aliased_one():  # _qr.py:354
     ref = Z @ np.linalg.lstsq(Z, y, rcond=None)[0]
     same(q.fitted(y), ref, atol=1e-7)
     same(X[:, keep] @ q.coef(y)[keep], ref, atol=1e-7)
+    same(np.abs(np.diag(q.R())[:6]), np.abs(np.diag(np.linalg.qr(X[:, keep])[1])), rtol=1e-8)
 
 
 def test_a_dense_design_without_an_intercept_is_not_centered():  # _qr.py:312
