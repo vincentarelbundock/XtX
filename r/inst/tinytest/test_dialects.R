@@ -29,6 +29,12 @@ d <- data.frame(
 d$x[1:5] <- NA
 d$f[11:13] <- NA
 
+## The names of the next tables that XtX makes
+next_names <- function(prefix, k) {
+    XtX:::xtx_tmp_name(prefix)
+    sprintf("%s_%08x%s", prefix, as.integer(XtX:::xtx_tmp$i + k), XtX:::xtx_tmp$token)
+}
+
 server <- function(package, driver, variable) {
     args <- Sys.getenv(variable)
     if (nzchar(args) && requireNamespace(package, quietly = TRUE)) {
@@ -227,6 +233,14 @@ for (db in names(cons)) {
                  finally = utils::assignInNamespace("xtx_db_execute", execute, "XtX"))
         same(step)
     }
+    ## a table that has the name of the one to make is not ours to drop
+    taken <- next_names("xtx_new", 1:9)
+    for (nm in taken) DBI::dbWriteTable(con, nm, data.frame(a = 1L))
+    tables <- sort(DBI::dbListTables(con))
+    expect_error(again(R), "exists", info = db)
+    same("name taken")
+    for (nm in taken) DBI::dbRemoveTable(con, nm)
+    tables <- setdiff(tables, taken)
     expect_equal(sum(again(R)), 3 * sum(k$y), info = db)
     expect_identical(sort(DBI::dbListTables(con)), tables, info = db)
     DBI::dbRemoveTable(con, "xtx_kept")
@@ -242,6 +256,32 @@ for (db in names(cons)) {
     expect_error(design_matrix(~ cumsum(x), con, table = "xtx_r", na.action = na.omit), "DuckDB", info = db)
     DBI::dbRemoveTable(con, "xtx_r")
     DBI::dbDisconnect(con)
+}
+
+## The replacement of a table by statements that are not in one transaction, on
+## DuckDB: a table that has the name of one of the two that it makes stays.
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    db <- structure(list(con = con, dialect = "trino", state = list2env(list(cols = "a", kinds = "n"))), class = "xtx_db")
+    x <- list(src = list(holder = list(con = db)))
+    replace_table <- function() XtX:::xtx_replace_table(x, "kept", function(new) {
+        XtX:::xtx_execute(x, XtX:::xtx_sql_text(NULL, "store", 1, new, "SELECT 2 AS a", "TRUE", NULL))
+    })
+    DBI::dbWriteTable(con, "kept", data.frame(a = 1))
+    replace_table()
+    expect_identical(DBI::dbListTables(con), "kept")
+    expect_equal(DBI::dbReadTable(con, "kept")$a, 2)
+    DBI::dbWriteTable(con, "kept", data.frame(a = 1), overwrite = TRUE)
+    for (kind in c("xtx_new", "xtx_old")) {
+        nm <- next_names(kind, if (kind == "xtx_new") 1 else 2)
+        DBI::dbWriteTable(con, nm, data.frame(b = 7))
+        expect_error(replace_table(), "already exists")
+        expect_identical(sort(DBI::dbListTables(con)), sort(c("kept", nm)))
+        expect_equal(DBI::dbReadTable(con, nm)$b, 7)
+        expect_equal(DBI::dbReadTable(con, "kept")$a, 1)
+        DBI::dbRemoveTable(con, nm)
+    }
+    DBI::dbDisconnect(con, shutdown = TRUE)
 }
 
 expect_error(design_matrix(~x, structure(list(), class = "nothing"), table = "d"), info = "no connection")

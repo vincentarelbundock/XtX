@@ -122,7 +122,7 @@
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
-  with `overwrite = TRUE`, which leaves the old table if it fails, and temporary lookup tables are dropped once nothing
+  with `overwrite = TRUE`, which leaves the old table if it fails (and drops no table that it did not make), and temporary lookup tables are dropped once nothing
   uses them.
 * On MySQL, products and sums by several groupings work on a design that reads a
   temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
