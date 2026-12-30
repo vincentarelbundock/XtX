@@ -27,7 +27,7 @@ class Component:
 
     @property
     def nrc(self) -> int:
-        """The rows of the contrast table (the levels, and a row of zeros for missing values)."""
+        """The rows of the contrast table: the levels."""
         return len(self.cmap) if self.cmap is not None else self.contrast.shape[0]
 
     def dense_contrast(self) -> np.ndarray:

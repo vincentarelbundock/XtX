@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from _frames import design_matrix, to_polars
 from formulaic import model_matrix
-from formulaic.errors import DataMismatchWarning, FactorEncodingError
+from formulaic.errors import FactorEncodingError
 from formulaic.materializers.types import FactorValues
 
 import XtX
@@ -110,8 +110,9 @@ def test_new_level(formula):
     for data in (new, new.astype({"v": "category"}), *polars):
         with pytest.raises(FactorEncodingError, match="has new level 'z'"):
             coded(data)
-    with pytest.raises(FactorEncodingError, match="has new level 'z'"):  # (the row without `v` is not one)
-        coded(pd.DataFrame({"v": ["a", "z", None], "x": 1.}), "ignore")
+    missing = pd.DataFrame({"v": ["a", None, "b"], "x": [1., 2., 3.]})
+    with pytest.raises(FactorEncodingError, match="has missing values: drop their rows"):
+        coded(missing, "ignore")
     # not a level of the rows: a category of the type, or the value of a row that is dropped (as in R)
     ref = matrix(coded(new.iloc[[0, 2]]))
     unused = pd.Categorical(["a", "b"], categories=["a", "b", "z"])
@@ -135,9 +136,15 @@ def test_new_levels_of_the_first_data_and_of_batches():
         XtX.design_reduce(XtX.from_batches(D, pa.Table.from_pandas(d)), lambda X: X.crossprod())
 
 
-def test_missing_values_are_not_new_levels():
-    """With na_action="ignore", formulaic's row of zeros."""
-    d = pd.DataFrame({"v": ["a", None, "b"], "x": [1., 2., 3.]})
-    with pytest.warns(DataMismatchWarning, match="`v` has missing values"):
-        D = model_matrix("~ v + x", d, materializer=XtX.FormulaicMaterializer, na_action="ignore")
-    np.testing.assert_array_equal(np.asarray(D), [[1, 0, 1], [1, 0, 2], [1, 1, 3]])
+def test_missing_values_of_a_factor():
+    """With na_action="ignore", formulaic gives them a row of zeros, which is the reference level."""
+    d = pd.DataFrame({"v": ["a", None, "b"], "w": pd.Categorical(["a", "b", None]), "x": [1., 2., np.nan]})
+    for column in "vw":
+        with pytest.raises(FactorEncodingError, match=f"factor `{column}` has missing values: drop their rows"):
+            model_matrix(f"~ {column} + x", d, materializer=XtX.FormulaicMaterializer, na_action="ignore")
+    D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer, na_action="ignore")
+    np.testing.assert_array_equal(np.asarray(D), [[1, 1], [1, 2], [1, np.nan]])
+    batches = XtX.from_batches(model_matrix("~ v", d.iloc[[0, 2]], materializer=XtX.FormulaicMaterializer),
+                               lambda i: d, n_chunks=1)
+    with pytest.raises(FactorEncodingError, match="factor `v` has missing values"):
+        XtX.design_reduce(batches, lambda X: X.crossprod())

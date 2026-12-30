@@ -42,7 +42,6 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-import warnings
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -55,7 +54,7 @@ from ._optional import check_formulaic
 check_formulaic(formulaic.__version__)  # (before the imports of its parts, which another version may not have)
 
 from formulaic import ModelMatrices, ModelMatrix, ModelSpec, ModelSpecs
-from formulaic.errors import DataMismatchWarning, FactorEncodingError, FormulaMaterializationError
+from formulaic.errors import FactorEncodingError, FormulaMaterializationError
 from formulaic.materializers import FormulaMaterializer, NAAction
 from formulaic.materializers.pandas import PandasMaterializer
 from formulaic.materializers.types import EvaluatedFactor, FactorValues
@@ -130,16 +129,18 @@ def _raw(values: Any) -> Any:
 
 
 def _codes(expr: str, codes: np.ndarray, values: Any, levels: Any) -> np.ndarray:
-    """The code of each row among the levels (from 1; 0: missing), from its code among the distinct `values` (from 0;
-    -1: missing). As in R, a value that is not a level is an error, unless no row has it (a category of the dtype)."""
-    of_value = np.append(pd.Index(levels).get_indexer(values).astype(np.int32) + 1, np.int32(0))
-    out = of_value[codes]
+    """The code of each row among the levels (from 1), from its code among the distinct `values` (from 0; -1: missing).
+    As in R, a value that is not a level is an error, unless no row has it (a category of the dtype). So is a missing
+    value (na_action="ignore"): formulaic's row of zeros is that of the reference level."""
+    if (codes < 0).any():
+        raise FactorEncodingError(f"factor `{expr}` has missing values: drop their rows (na_action=\"drop\"), or make "
+                                  "them a level, for instance with `fillna(\"missing\")`.")
+    out = (pd.Index(levels).get_indexer(values).astype(np.int32) + 1)[codes]
     if not out.all():
-        new = [values[k] for k in np.unique(codes[(out == 0) & (codes >= 0)])]
-        if new:
-            shown = ", ".join(repr(v) if isinstance(v, str) else str(v) for v in new[:5])
-            shown += f", ... ({len(new)} in all)" if len(new) > 5 else ""
-            raise FactorEncodingError(f"factor `{expr}` has new level{'s' if len(new) > 1 else ''} {shown}")
+        new = [values[k] for k in np.unique(codes[out == 0])]
+        shown = ", ".join(repr(v) if isinstance(v, str) else str(v) for v in new[:5])
+        shown += f", ... ({len(new)} in all)" if len(new) > 5 else ""
+        raise FactorEncodingError(f"factor `{expr}` has new level{'s' if len(new) > 1 else ''} {shown}")
     return out
 
 
@@ -191,24 +192,15 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.n
         return None
     codes, levels, encoded, contrasts = coded
     names, dtypes = list(encoded), [_dtype(v) for v in encoded.values()]
-    missing = codes == 0
-    extra = bool(missing.any())
-    if extra:  # (na_action="ignore": formulaic's row of zeros, here that of an extra level)
-        warnings.warn(f"`{ev.expr}` has missing values: their rows are encoded as zeros.", DataMismatchWarning,
-                      stacklevel=4)
-        codes[missing] = len(levels) + 1
-
     if IMPLICIT and type(contrasts) in (TreatmentContrasts, SASContrasts):
         # each level has its own column, but for the reference level
-        cmap = np.full(len(levels) + extra, -1, dtype=np.int32)
         coding = contrasts.get_coding_column_names(levels, reduced_rank=reduced) if names else []
         column = {v: j for j, v in enumerate(coding)}
-        cmap[:len(levels)] = [column.get(v, -1) for v in levels]
-        return codes, levels, None, names, dtypes, cmap
-    table = np.zeros((len(levels) + extra, len(names)), dtype=np.float64, order="F")
+        return codes, levels, None, names, dtypes, np.array([column.get(v, -1) for v in levels], dtype=np.int32)
+    table = np.zeros((len(levels), len(names)), dtype=np.float64, order="F")
     if names:
         # (+ 0.0: a zero is never negative, as in formulaic's product of the dummies and this matrix)
-        table[:len(levels)] = contrasts.get_coding_matrix(levels, reduced_rank=reduced).to_numpy() + 0.0
+        table[:] = contrasts.get_coding_matrix(levels, reduced_rank=reduced).to_numpy() + 0.0
     return codes, levels, table, names, dtypes, None
 
 
@@ -360,7 +352,8 @@ class FormulaicMaterializer(FormulaMaterializer):
     float64 before it multiplies them in an interaction (``a:b``), where formulaic multiplies in their own dtypes:
     ``int8`` 100 times 100 is 10000 here, and 16 in formulaic. And a new level of a factor, which the first data or
     ``C(v, levels=...)`` do not have, is an error, as in R: formulaic warns, and gives the row the zeros of the
-    reference level. A category that no row has is not a new level.
+    reference level. A category that no row has is not a new level. A missing value of a factor is an error too with
+    ``na_action="ignore"``, for the same reason; those of numeric variables are ``nan`` in the design.
 
     Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.
 
@@ -475,7 +468,7 @@ class FormulaicMaterializer(FormulaMaterializer):
         self.encoded_cache = {}
         for factor in {f for term in spec.formula for f in term.factors}:
             if self.factor_cache[factor.expr].metadata.kind is Factor.Kind.CATEGORICAL:
-                _coded(spec, self.factor_cache[factor.expr], False, self.kept(drop_rows))  # (a new level is an error)
+                _coded(spec, self.factor_cache[factor.expr], False, self.kept(drop_rows))  # (a new level or a missing value is an error)
         for expr, e in list(self.factor_cache.items()):
             if e.metadata.kind is Factor.Kind.NUMERICAL:
                 self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),

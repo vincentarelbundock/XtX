@@ -95,21 +95,16 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
           quadratic_diagonal(design_matrix(B, nd) - B, V))
 
 
-@pytest.mark.filterwarnings("ignore")
 def test_missing_codes_match_dense_tables(monkeypatch):
     d = _frame()
     d.loc[[3, 9], "f"] = None
-    for na in ("drop", "ignore"):
-        try:
-            A = _build(monkeypatch, True, "y ~ f * x", d, na_action=na)
-        except Exception:
-            continue
-        B = _build(monkeypatch, False, "y ~ f * x", d, na_action=na)
-        _same(A.to_numpy(), B.to_numpy())
-        b = np.arange(A.shape[1], dtype=float)
-        _same(A @ b, B @ b)
-        _same(A.crossprod(), B.crossprod())
-        _same(quadratic_diagonal(A, np.diag(b)), quadratic_diagonal(B, np.diag(b)))
+    A, B = _build(monkeypatch, True, "y ~ f * x", d), _build(monkeypatch, False, "y ~ f * x", d)
+    assert len(A) == len(d) - 2
+    _same(A.to_numpy(), B.to_numpy())
+    b = np.arange(A.shape[1], dtype=float)
+    _same(A @ b, B @ b)
+    _same(A.crossprod(), B.crossprod())
+    _same(quadratic_diagonal(A, np.diag(b)), quadratic_diagonal(B, np.diag(b)))
 
 
 def test_many_levels_take_no_table(monkeypatch):

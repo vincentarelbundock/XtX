@@ -64,7 +64,7 @@ len(w)
 
 To use some of the rows only, select them in the data frame first.
 
-*New data.* The `model_spec` of a design keeps its columns, the levels and contrasts of the factors, and the parameters of transformations such as `poly()` and `bs()`. It codes new data in the same way. As in R, a level that the first data do not have is an error, where formulaic warns and codes the row as the reference level:
+*New data.* The `model_spec` of a design keeps its columns, the levels and contrasts of the factors, and the parameters of transformations such as `poly()` and `bs()`. It codes new data in the same way. As in R, a level that the first data do not have is an error, where formulaic warns and codes the row as the reference level. So is a missing value of a factor that `na_action="ignore"` keeps:
 
 ```python
 new = pd.DataFrame({"hours": [30, 40], "educ": ["school", "school"]})

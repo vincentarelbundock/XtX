@@ -154,7 +154,8 @@ def from_batches(design: Any, data: Any, *, n_chunks: int | None = None, context
         levels, and the state of transformations such as ``poly()``.
     data
         A function of the number of a batch, from 0, that returns a data frame; or a pyarrow Table, RecordBatch or
-        Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs.
+        Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs: a
+        missing number is ``nan``, and a missing value of a factor is an error.
     n_chunks
         When `data` is a function: the number of batches that it reads. Each pass over the data calls it with
         0, 1, ..., ``n_chunks - 1``, and must get the same rows.

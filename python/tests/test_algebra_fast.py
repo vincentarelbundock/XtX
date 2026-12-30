@@ -32,7 +32,6 @@ def data(rng, n=80, nan=False, big=False):
     if nan:
         d.loc[[3, 10], "z"] = np.nan
         d.loc[[5], "z"] = np.inf
-        d.loc[[7, 12], "f"] = None
     if big:
         d.loc[[2, 9], "z"] = 1e300
     return d
@@ -106,7 +105,7 @@ def test_identical_terms_left_out(monkeypatch):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_identical_terms_nonfinite_and_large(monkeypatch):
     rng = np.random.default_rng(2)
-    # NaN, Inf and missing codes in terms that are the same in both designs: those terms stay, and the
+    # NaN and Inf in terms that are the same in both designs: those terms stay, and the
     # zeros of the others meet their NaN in the Gram matrix and the quadratic diagonal
     d = data(rng, nan=True)
     D = design_matrix(FORMULA, d, na_action="ignore")
@@ -188,7 +187,6 @@ def test_aligned_joint_rows_bits(seed):
                   f=np.where(rng.uniform(size=n) < 0.3, "c", d.f), z=d.z * 2)
     if seed % 2:
         d1.loc[[4, 20], "x"] = np.nan
-        d1.loc[[6], "f"] = None
     D1, D0 = design_matrix(D, d1), design_matrix(D, d)
     p = D.p
     t1, t0 = _terms(D1), _terms(D0)
