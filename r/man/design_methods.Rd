@@ -799,10 +799,8 @@ the table instead of recomputing the expression and the products under
 it. \code{compute = "preds"} stores it in a permanent table \code{preds} of the
 connection instead (\verb{CREATE TABLE ... AS}; an error if the table exists,
 unless \code{overwrite = TRUE}), for use outside the package: the table holds
-the rows of the design, each with the columns of the data, the values
-(named \code{nm}) and internal columns of the
-package (names starting with \verb{__xtx_}), which can be ignored. Join on a
-key column of the data to match the values with other data. Two columns
+the rows of the design, each with the columns of the data and the values
+(named \code{nm}). Join on a key column of the data to match the values with other data. Two columns
 each stored separately do not combine (the database has no key to align
 the rows of two tables): store one column made from both. In memory,
 \code{compute} is ignored.

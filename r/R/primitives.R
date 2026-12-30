@@ -1829,46 +1829,50 @@ xtx_c_freeze <- function(col, table = FALSE, barrier = FALSE) {
 }
 
 ## The values `exprs` (named SQL expressions of a column of frame `frame`)
-## stored with the rows of the frame: a table (temporary, or the permanent
-## table `name`, replaced if `overwrite`) of the rows used, with the columns
-## of the source of the frame, of the nodes that the expressions name, and
-## the values. Returns the frame on that table: a root that descends from
-## the frame's and carries those nodes, so that the columns of the design
-## evaluate on it. The expressions are checked (and the columns of the
-## table read) by a query without rows before the table is written; a
-## failed statement creates nothing and leaves a table of that name as it
-## was.
+## stored with the rows of the frame: a temporary table of the rows used,
+## with the columns of the source of the frame, of the nodes that the
+## expressions name, and the values. Returns the frame on that table: a root
+## that descends from the frame's and carries those nodes, so that the
+## columns of the design evaluate on it. The expressions are checked (and
+## the columns of the table read) by a query without rows before the table
+## is written; a failed statement creates nothing and leaves a table of that
+## name as it was.
+## `name`: a permanent table of the user instead, replaced if `overwrite`. It
+## has no column of the package: the frame computes its nodes over the table
+## again. Where the source itself has such columns, which nothing computes
+## again, the frame reads a temporary table.
 xtx_store <- function(frame, exprs, name = NULL, overwrite = FALSE) {
     fr <- xtx_frame_ready(xtx_remote_unscaled(frame), exprs)
     root <- xtx_frame_root(fr)
     nodes <- xtx_frame_nodes(fr)
-    ## (a temporary table goes once no frame has its `stored`)
-    if (is.null(name)) {
-        name <- xtx_tmp_name("xtx_mat")
-        stored <- list2env(list(con = xtx_con(fr)), parent = emptyenv())
-    } else {
-        stored <- NULL
+    wanted <- function(src) names(src$types) %in% c(src$data, names(exprs))
+    if (!is.null(name) && all(wanted(root))) {
+        tab <- xtx_remote_extend(fr, exprs, "column")
+        tab <- xtx_remote_to_table(tab, name, FALSE, overwrite, wanted(tab$src))
+        return(xtx_frame_set(fr, xtx_root_child(tab$src, root), nodes))
     }
-    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), name, !is.null(stored), overwrite)
-    if (!is.null(stored)) xtx_drop_later(stored, name)
+    ## (a temporary table goes once no frame has its `stored`)
+    temporary <- xtx_tmp_name("xtx_mat")
+    stored <- list2env(list(con = xtx_con(fr)), parent = emptyenv())
+    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), temporary, TRUE)
+    xtx_drop_later(stored, temporary)
     tab$src$stored <- stored
+    if (!is.null(name)) xtx_remote_to_table(tab, name, FALSE, overwrite, wanted(tab$src))
     xtx_frame_set(fr, xtx_root_child(tab$src, root, nodes))
 }
 
-## The frame of a remote design as a temporary table of its rows used (with
-## every column of the frame; the design's filter stays valid on them).
-## (`name`: a permanent table of that name instead, replaced if
-## `overwrite`, for the public col_compute())
-xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE) {
-    tn <- xtx_qi(x, name)
-    create <- if (temporary) {
-        "CREATE TEMPORARY TABLE"
-    } else if (overwrite) {
-        "CREATE OR REPLACE TABLE"
-    } else {
-        "CREATE TABLE"
+## The frame of a remote design as a table `name` of its rows used (the
+## design's filter stays valid on them), with every column of the frame or
+## those where `keep` is true.
+xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, keep = NULL) {
+    if (!is.null(keep)) {
+        x$src$proto <- x$src$proto[keep]
+        x$src$types <- xtx_col_types(x$src$proto)
     }
-    xtx_execute(x, sprintf("%s %s AS SELECT * FROM (%s) AS s WHERE %s", create, tn, x$src$select, x$filter))
+    kind <- if (temporary) 0 else 1 + overwrite
+    cols <- if (!is.null(keep)) names(x$src$types)
+    xtx_execute(x, xtx_sql_text(x, "store", kind, enc2utf8(name), x$src$select, x$filter, cols))
+    tn <- xtx_qi(x, name)
     x$src$select <- xtx_sql_fn("table", tn)
     x$src$base_table <- tn
     x$src$rowid <- TRUE

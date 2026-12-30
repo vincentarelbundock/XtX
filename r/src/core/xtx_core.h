@@ -1314,6 +1314,7 @@ char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const
 char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
+char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);
 /* The constant of a DATE, from its text YYYY-MM-DD (NULL: another text). */

@@ -133,9 +133,10 @@ xtx_remote_na <- function(na.action) {
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (the name of the table or view), `rowid` (does it have row
 ## numbers, for reads in batches), `label`,
-## `proto` (a data frame with no rows and the columns of the data) and
+## `proto` (a data frame with no rows and the columns of the data),
 ## `types` (the kind of each column: "double", "integer", "logical",
-## "character", "factor" or "other").
+## "character", "factor" or "other") and `data` (the names of the columns of
+## the user: the package can add others later).
 ## Each query names the source again, so the names are complete: the path of
 ## a file from the root, and the database and schema of a DuckDB table.
 ## `own`: a temporary table that the package has just made.
@@ -198,7 +199,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
     structure(
         list(
             holder = holder, select = select, base_table = base_table, rowid = rowid,
-            label = label, proto = proto, types = types
+            label = label, proto = proto, types = types, data = names(proto)
         ),
         class = "xtx_src"
     )

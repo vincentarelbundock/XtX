@@ -465,10 +465,8 @@
 #' it. `compute = "preds"` stores it in a permanent table `preds` of the
 #' connection instead (`CREATE TABLE ... AS`; an error if the table exists,
 #' unless `overwrite = TRUE`), for use outside the package: the table holds
-#' the rows of the design, each with the columns of the data, the values
-#' (named `nm`) and internal columns of the
-#' package (names starting with `__xtx_`), which can be ignored. Join on a
-#' key column of the data to match the values with other data. Two columns
+#' the rows of the design, each with the columns of the data and the values
+#' (named `nm`). Join on a key column of the data to match the values with other data. Two columns
 #' each stored separately do not combine (the database has no key to align
 #' the rows of two tables): store one column made from both. In memory,
 #' `compute` is ignored.

@@ -874,7 +874,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
-    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
+    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"},
 };
 enum { MAX_ARGS = 10 };
 
@@ -996,6 +996,10 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_eval_rows(str(a), str(a + 1), str(a + 2), str(a + 3), a[4].x[0], a[5].x[0], a[6].n, a[6].s);
     else if (!strcmp(op, "eval_join"))
         *out = xtx_sql_eval_join(str(a), str(a + 1), str(a + 2), num(a + 3), str(a + 4), str(a + 5), a[6].n, a[6].s);
+    else if (!strcmp(op, "store")) {
+        if (num(a) < 0 || num(a) > 2) return -2;
+        *out = xtx_sql_store(num(a), str(a + 1), str(a + 2), str(a + 3), a[4].n, a[4].s);
+    }
     else if (!strcmp(op, "drop_table")) *out = xtx_sql_drop_table(str(a));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;

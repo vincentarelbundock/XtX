@@ -1706,6 +1706,21 @@ char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int
     return sb_take(&b);
 }
 
+/* The rows of `select` that pass `filter`, with the columns `cols` (none: all), as a table: temporary (0), new (1), or in
+   place of another one (2). */
+char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols)
+{
+    static const char *const create[] = {"CREATE TEMPORARY TABLE ", "CREATE TABLE ", "CREATE OR REPLACE TABLE "};
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, create[kind]);
+    quote_into(&b, name);
+    sb_puts(&b, " AS SELECT ");
+    if (ncols) scols_into(&b, ncols, cols); else sb_puts(&b, "*");
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
 char *xtx_sql_drop_table(const char *name)
 {
     sbuf b;

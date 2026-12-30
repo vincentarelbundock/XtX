@@ -36,6 +36,8 @@
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
+* The table that `with(D, expr, compute = "name")` makes holds only the columns
+  of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works and
   temporary lookup tables are dropped once nothing uses them.
 * `design_matrix()` and `design_matrices()` stop when the data are a dplyr table

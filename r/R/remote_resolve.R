@@ -602,6 +602,7 @@ xtx_materialize <- function(
     xtx_drop_later(new$holder, out)
     ## (the holder of the connection; an evaluated source is not needed)
     new$parent <- src$parent %||% src$holder
+    new$data <- src$data
     new$label <- paste(src$label, "(with columns computed in R)")
     attr(new, "model") <- info
     attr(new, "ncol") <- ncols
