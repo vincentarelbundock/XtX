@@ -399,6 +399,9 @@ def test_a_level_that_appears_after_the_levels_were_read(con):
     for f in (lambda: R.T @ "y", lambda: R.crossprod(weights="y"), lambda: XtX.design_statistic(R, "sum", by="y")):
         with pytest.raises(ValueError, match="'new'.* not one of its levels"):
             f()
+    for f in (lambda: np.asarray(R @ [1., 2.]), lambda: (R @ [1., 0.]).sum(), lambda: R.sum(axis=1).to_frame(keep="y")):
+        with pytest.raises(ValueError, match="not one of its levels: the data changed"):  # (MySQL does not say which)
+            f()
 
 
 def test_a_query_reads_a_truth_value_of_another_query(con):
@@ -586,6 +589,15 @@ def test_strings_and_names_are_quoted(dialect):
     text = {"mysql": mysql, "mariadb": mysql, "postgres": "E'it''s \\\\'", "spark": "'it\\'s \\\\'",
             "bigquery": "'it\\'s \\\\'"}
     assert sql.endswith(text.get(dialect, "'it''s \\'"))
+
+
+@pytest.mark.parametrize("dialect, end", [
+    ("postgres", """CAST(('new level: ' || s."k") AS DOUBLE PRECISION)"""), ("mysql", "EXP(1001)"),
+    ("sqlite", """json_extract('{}', 'new level: ' || s."k")"""), ("mariadb", "EXP(1001)"),
+    ("spark", "raise_error(concat('new level: ', s.`k`))"), ("trino", """fail(concat('new level: ', s."k"))"""),
+    ("bigquery", "ERROR(CONCAT('new level: ', s.`k`))")])
+def test_errors(dialect, end):
+    assert _core.sql_translate(dialect, "SELECT error(concat('new level: ', s.k))", [], "") == "SELECT " + end
 
 
 def test_duckdb_and_unknown_dialects():

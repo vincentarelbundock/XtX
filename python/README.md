@@ -33,7 +33,7 @@ beta = np.array([10.0, 2.0, -1.0])
 D @ beta
 
 new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
-D.model_spec.get_model_matrix(new) @ beta
+D.model_spec.get_model_matrix(new) @ beta   # (a group other than "a" and "b" is an error)
 
 np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 

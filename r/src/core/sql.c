@@ -973,13 +973,15 @@ xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const cha
 
 /* Largest table of codes or values written inline in SQL (else joined). */
 #define PRED_MAX_INLINE 65536
+/* Most levels that a strict prediction compares with one by one; more are joined. */
+#define PRED_MAX_COMPARED 8
 
 typedef struct { int set, nlev, is_enum, ndict; const char *const *lev, *const *dict; } predvar;
 typedef struct { int set, Lt; const int *L; const double *C; const int *map; const int *cols; } predpart;
 
 struct xtx_sqlpred {
     const xtx_sql *g;
-    int select;
+    int select, strict;
     predvar *v;
     predpart *pt;
     int K;
@@ -998,6 +1000,8 @@ xtx_sqlpred *xtx_sqlpred_new(const xtx_sql *g, int select)
     if (!q->v || !q->pt) { xtx_sqlpred_free(q); return NULL; }
     return q;
 }
+
+void xtx_sqlpred_strict(xtx_sqlpred *q) { q->strict = 1; }
 
 static void pred_clear(xtx_sqlpred *q)
 {
@@ -1201,14 +1205,72 @@ static void pred_piece(predctx *c, int j)
 /* The joined tables: per set of factors, its key columns and values. */
 typedef struct { int nS, Lt; const int *S, *L; int nvals, cap; double **vals; } predtab;
 
+/* A strict prediction: `known`, whether the key of each factor of the parts is one of its levels, and `bad`, the error
+   for the first that is not.  A factor of many levels adds a table to `tabs`, unless a term of it alone has one; `id`
+   and `L` (one per variable) are what such a table refers to. */
+static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, sbuf *known, sbuf *bad)
+{
+    const xtx_sql *g = c->g;
+    int j, t, i, n = 0;
+    for (j = 1; j <= g->nvar; j++) {
+	const predvar *pv = &c->q->v[j - 1];
+	const char *code;
+	sbuf one, m;
+	int used = 0;
+	for (t = 0; t < g->npart; t++)
+	    for (i = 0; g->part[t].ncols > 0 && i < g->part[t].nS; i++) used |= g->part[t].S[i] == j;
+	if (!used || g->var[j - 1].kind != XTX_SQL_FACTOR || !pv->set || pred_same_levels(pv)) continue;
+	sb_init(&one);
+	sb_init(&m);
+	code = pred_code(c, j);
+	if (code) {
+	    sb_printf(&one, "(%s IS NOT NULL)", code);
+	} else if (pv->nlev <= PRED_MAX_COMPARED) {
+	    /* (a fifth faster than IN in DuckDB) */
+	    for (i = 0; i < pv->nlev; i++) {
+		sb_puts(&one, i ? " OR " : "(");
+		pred_compared(c, &one, j);
+		sb_puts(&one, " = ");
+		pred_level(c, &one, j, pv->lev[i]);
+	    }
+	    sb_puts(&one, pv->nlev ? ")" : "FALSE");
+	} else {
+	    for (t = 0; t < *ntabs && (tabs[t].nS != 1 || tabs[t].S[0] != j); t++) { }
+	    if (t == *ntabs) {
+		id[j - 1] = j;
+		L[j - 1] = pv->nlev;
+		tabs[t].nS = 1; tabs[t].S = &id[j - 1]; tabs[t].L = &L[j - 1]; tabs[t].Lt = pv->nlev;
+		++*ntabs;
+	    }
+	    sb_printf(&one, "(xtx_p%d.k1 IS NOT NULL)", t + 1);
+	}
+	sb_printf(&m, "new level of `%s`: ", g->var[j - 1].col);
+	if (one.bad || m.bad) c->bad = 1;
+	else {
+	    if (n) sb_puts(known, " AND ");
+	    sb_puts(known, one.p);
+	    sb_printf(bad, " WHEN NOT %s THEN error(concat(", one.p);
+	    string_into(bad, m.p);
+	    sb_printf(bad, ", CAST(%s AS VARCHAR)))", pred_key(c, j));
+	    n++;
+	}
+	sb_free(&one);
+	sb_free(&m);
+    }
+    if (known->bad || bad->bad) c->bad = 1;
+}
+
 int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 {
     const xtx_sql *g = q->g;
     predctx c;
     predtab *tabs = NULL;
     int ntabs = 0, t, j, i, rc = 0, nv = g->nvar;
-    sbuf joins;
+    int *id = NULL;
+    sbuf joins, known, bad;
     pred_clear(q);
+    sb_init(&known);
+    sb_init(&bad);
     memset(&c, 0, sizeof c);
     c.q = q; c.g = g;
     c.key = (char **) calloc((size_t) (nv + 1), sizeof(char *));
@@ -1216,9 +1278,10 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
     c.cstate = (char *) calloc((size_t) (nv + 1), 1);
     c.pred = (sbuf *) calloc((size_t) (K > 0 ? K : 1), sizeof(sbuf));
     c.cnt = (int *) calloc((size_t) (K > 0 ? K : 1), sizeof(int));
-    tabs = (predtab *) calloc((size_t) (g->npart + 1), sizeof *tabs);
+    tabs = (predtab *) calloc((size_t) (g->npart + nv + 1), sizeof *tabs);
+    id = (int *) calloc((size_t) (2 * nv + 1), sizeof(int));
     sb_init(&joins);
-    if (!c.key || !c.code || !c.cstate || !c.pred || !c.cnt || !tabs) { rc = -1; goto done; }
+    if (!c.key || !c.code || !c.cstate || !c.pred || !c.cnt || !tabs || !id) { rc = -1; goto done; }
     for (j = 0; j < K; j++) sb_init(&c.pred[j]);
 
     for (t = 0; t < g->npart && !rc; t++) {
@@ -1400,6 +1463,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	if (N.bad && !rc) rc = -1;
 	sb_free(&N);
     }
+    if (q->strict && !rc) pred_known(&c, tabs, &ntabs, id, id + nv, &known, &bad);
     if (c.bad && !rc) rc = -1;
 
     /* the joined tables: the key of each factor is its code where SQL computes it, else its text against the level
@@ -1444,8 +1508,18 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	if (!q->expr) { rc = -1; goto done; }
 	q->K = K;
 	for (j = 0; j < K; j++) {
-	    if (c.cnt[j]) { q->expr[j] = sb_keep(&c.pred[j]); }
-	    else q->expr[j] = dupstr("CAST(0 AS DOUBLE)");
+	    if (!c.cnt[j]) sb_puts(&c.pred[j], "CAST(0 AS DOUBLE)");
+	    if (known.n) {
+		/* (a row that the filter drops has no error, whatever its keys) */
+		sbuf e;
+		sb_init(&e);
+		sb_printf(&e, "CASE WHEN %s THEN ", known.p);
+		sb_add(&e, c.pred[j].p, c.pred[j].n);
+		sb_printf(&e, " WHEN %s THEN CASE%s END END", g->filter, bad.p);
+		sb_free(&c.pred[j]);
+		c.pred[j] = e;
+	    }
+	    q->expr[j] = sb_keep(&c.pred[j]);
 	    if (!q->expr[j]) { rc = -1; break; }
 	}
 	if (!rc) {
@@ -1466,8 +1540,10 @@ done:
     free(tabs);
     if (c.key) for (j = 0; j < nv; j++) free(c.key[j]);
     if (c.code) for (j = 0; j < nv; j++) free(c.code[j]);
-    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt);
+    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt); free(id);
     sb_free(&joins);
+    sb_free(&known);
+    sb_free(&bad);
     return rc;
 }
 

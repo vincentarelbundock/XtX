@@ -1,8 +1,6 @@
 """Treatment, SAS and full-dummy contrasts as index maps (xtx#1qr7): every product is the same, bit for bit, as
 with the dense contrast tables, for local and remote designs."""
 
-import warnings
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -90,19 +88,11 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same((w * A).crossprod(), (w * B).crossprod())
     ga, gb = XtX.design_groups(A, d["id"].to_numpy()), XtX.design_groups(B, d["id"].to_numpy())
     _same(ga.T @ A, gb.T @ B)
-    # joint rows and new data with a level the design has not seen (a row of zeros)
+    # joint rows
     nd = d.assign(x=d["x"] + 1)
     _same((design_matrix(A, nd) - A) @ b, (design_matrix(B, nd) - B) @ b)
     _same(quadratic_diagonal(design_matrix(A, nd) - A, V),
           quadratic_diagonal(design_matrix(B, nd) - B, V))
-    new = d.head(20).assign(f=["zz"] + list(d["f"].iloc[1:20]))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        An, Bn = design_matrix(A, new), design_matrix(B, new)
-    _same(An.to_numpy(), Bn.to_numpy())
-    _same(An @ b, Bn @ b)
-    _same(An.crossprod(), Bn.crossprod())
-    _same(quadratic_diagonal(An, V), quadratic_diagonal(Bn, V))
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -119,6 +109,7 @@ def test_missing_codes_match_dense_tables(monkeypatch):
         b = np.arange(A.shape[1], dtype=float)
         _same(A @ b, B @ b)
         _same(A.crossprod(), B.crossprod())
+        _same(quadratic_diagonal(A, np.diag(b)), quadratic_diagonal(B, np.diag(b)))
 
 
 def test_many_levels_take_no_table(monkeypatch):

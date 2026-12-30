@@ -472,6 +472,18 @@ static int put_function(trans *x, int i, int lo, int hi)
 	wrap(x, "(", lo, c, ")");
 	return 1;
     }
+    if (is(x, i, "error") && is(x, lo, "concat") && x->t[lo + 1].k == '(' && x->t[lo + 1].m == hi - 1) {
+	/* error(concat(a, b)): PostgreSQL and SQLite have no such function, but show a text that is not a number, or not
+	   a path.  MySQL and MariaDB cannot show it: the number tells this error from INF_ERROR. */
+	static const char *const f[NDIALECT] = {NULL, "CAST((", "json_extract('{}', ", NULL, NULL, "raise_error(concat(",
+	    "fail(concat(", "ERROR(CONCAT("};
+	int m = find(x, lo + 2, hi - 1, ",");
+	if (in(x, MYSQLS)) { put(x, "EXP(1001)"); return 1; }
+	wrap(x, f[d], lo + 2, m, in(x, BIT(POSTGRES) | BIT(SQLITE)) ? " || " : ", ");
+	emit(x, m + 1, hi - 1);
+	put(x, d == POSTGRES ? ") AS DOUBLE PRECISION)" : d == SQLITE ? ")" : "))");
+	return 1;
+    }
     if (is(x, i, "grouping") && in(x, ONE_GROUPING) && c < hi) {
 	int a, b, first = 1;				/* the bits of GROUPING(a, b, ...), a the highest */
 	put(x, "(");

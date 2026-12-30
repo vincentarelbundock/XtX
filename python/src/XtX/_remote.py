@@ -533,9 +533,15 @@ class RemoteDesign(_RemoteRows):
         except Exception as e:
             # The database refuses a missing group key that only it reads, in a join or a product.
             key = re.search("the grouping variable `(.*)` has missing values", str(e), re.DOTALL)
-            if key is None:
-                raise
-            raise ValueError(_na_msg(key[1])) from e
+            if key is not None:
+                raise ValueError(_na_msg(key[1])) from e
+            # And D @ b a level that the design does not know (xtx_sqlpred_strict() in core/xtx_core.h).
+            new = re.search("new level of `(.*?)`: ([^\"'\n]*)", str(e), re.DOTALL)
+            if new is not None:
+                raise ValueError(_changed_msg(new[1], new[2])) from e
+            if re.search(r"exp\(1001\)", str(e), re.IGNORECASE):  # (MySQL and MariaDB)
+                raise ValueError("A factor has a value that is not one of its levels: " + _CHANGED) from e
+            raise
         _explain.observe(self._con, self._source, sql, frame)
         return frame
 
@@ -644,8 +650,7 @@ class RemoteDesign(_RemoteRows):
         codes = pd.Index(v.texts, dtype=object).get_indexer(keys.astype(object))
         unknown = (codes < 0) & keys.notna().to_numpy()
         if unknown.any():
-            raise ValueError(f"`{v.col}` has the value {keys[unknown].iloc[0]!r}, which is not one of its levels: "
-                             "the data changed after the design read them. Make the design again.")
+            raise ValueError(_changed_msg(v.col, keys[unknown].iloc[0]))
         return np.ascontiguousarray(codes.astype(np.int32) + 1)
 
     def _item(self, cells, U, m, t1, t2=-1, k=0, grp=None):
@@ -938,6 +943,13 @@ class RemoteDesign(_RemoteRows):
             return s
         ug, S = self._colsums(by, w, stat == "mean")
         return GroupStatistics(S, self.columns, {"by": np.asarray(ug)})
+
+
+_CHANGED = "the data changed after the design read them. Make the design again."
+
+
+def _changed_msg(column: str, value: Any) -> str:
+    return f"`{column}` has the value {value!r}, which is not one of its levels: {_CHANGED}"
 
 
 def _remote_gram_args(D: Any, other: Any, by: Any) -> None:

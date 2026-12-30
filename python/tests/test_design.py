@@ -1,12 +1,13 @@
 import os
+import re
 import subprocess
 import sys
-import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 from formulaic import model_matrix
+from formulaic.errors import FactorEncodingError
 
 import XtX
 from XtX import quadratic_diagonal
@@ -159,21 +160,16 @@ def test_new_data_uses_training_state(data):
     assert not hasattr(D, "with_data")  # (design_matrix(D, data) is the one way)
 
 
-def test_unseen_levels_are_zero_rows(data):
-    f = "y ~ g * x + C(h, contr.sum):z"
-    D = design_matrix(f, data)
-    mm = model_matrix(f, data).rhs
-    new = data.iloc[:30].copy()
-    new["h"] = new["h"].astype(object)
-    new["g"] = new["g"].astype(object)
-    new.loc[new.index[0], "g"] = "zzz"
-    new.loc[new.index[2], "h"] = "Q"
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        D2 = design_matrix(D, new)
-        X2 = mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64)
-    assert same_bits(np.asarray(D2), X2)
-    assert close(D2.crossprod(), X2.T @ X2)
+def test_new_levels_are_errors(data):
+    """As in R: formulaic warns, and encodes the row as zeros, which is the reference level."""
+    D = design_matrix("y ~ g * x + C(h, contr.sum):z", data)
+    new = data.iloc[:30].astype({"h": object, "g": object})
+    for column, expr in (("g", "g"), ("h", "C(h, contr.sum)")):
+        d = new.copy()
+        d.loc[d.index[2], column] = "zzz"
+        with pytest.raises(FactorEncodingError, match=re.escape(f"factor `{expr}` has new level 'zzz'")):
+            design_matrix(D, d)
+    assert same_bits(np.asarray(design_matrix(D, new)), np.asarray(D)[:30])
 
 
 def test_missing_values_dropped_like_formulaic(data):

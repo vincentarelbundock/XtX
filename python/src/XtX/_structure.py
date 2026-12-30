@@ -18,7 +18,7 @@ class Component:
     var: int  # index of the factor among the design's variables
     expr: str
     names: list[str]
-    codes: np.ndarray | None = None  # int32, 1-based (0: missing or unseen)
+    codes: np.ndarray | None = None  # int32, 1-based (0: missing)
     contrast: np.ndarray | None = None  # levels x columns, float64, Fortran (None with cmap)
     levels: list[Any] | None = None
     values: np.ndarray | None = None  # n x columns, float64, Fortran
@@ -27,7 +27,7 @@ class Component:
 
     @property
     def nrc(self) -> int:
-        """The rows of the contrast table (the levels, and a row for unseen values)."""
+        """The rows of the contrast table (the levels, and a row of zeros for missing values)."""
         return len(self.cmap) if self.cmap is not None else self.contrast.shape[0]
 
     def dense_contrast(self) -> np.ndarray:

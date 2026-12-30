@@ -134,25 +134,47 @@ def _raw(values: Any) -> Any:
     return values
 
 
-def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
-    """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
-    factor; None for an encoder other than formulaic's contrasts."""
+def _codes(expr: str, codes: np.ndarray, values: Any, levels: Any) -> np.ndarray:
+    """The code of each row among the levels (from 1; 0: missing), from its code among the distinct `values` (from 0;
+    -1: missing). As in R, a value that is not a level is an error, unless no row has it (a category of the dtype)."""
+    of_value = np.append(pd.Index(levels).get_indexer(values).astype(np.int32) + 1, np.int32(0))
+    out = of_value[codes]
+    if not out.all():
+        new = [values[k] for k in np.unique(codes[(out == 0) & (codes >= 0)])]
+        if new:
+            shown = ", ".join(repr(v) if isinstance(v, str) else str(v) for v in new[:5])
+            shown += f", ... ({len(new)} in all)" if len(new) > 5 else ""
+            raise FactorEncodingError(f"factor `{expr}` has new level{'s' if len(new) > 1 else ''} {shown}")
+    return out
+
+
+def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+    """The codes and the levels of a categorical factor, formulaic's encoding of no rows and its contrasts; None for
+    an encoder other than formulaic's contrasts."""
     encoder = ev.metadata.encoder
     if encoder is not None and (getattr(encoder, "__module__", None) or "").split(".")[0] != "formulaic":
         return None
-    raw = _raw(ev.values)
-    if isinstance(raw, dict):
+
+    def distinct(raw: Any) -> tuple:
+        data = pd.Series(_take(raw, kept))
+        if isinstance(data.dtype, pd.CategoricalDtype):
+            return data.cat.codes.to_numpy(), data.dtype.categories
+        return pd.factorize(data)
+
+    raw, state = _raw(ev.values), spec.encoder_state.get(ev.expr, (None, {}))[1]
+    if isinstance(raw, dict):  # (formulaic encodes these columns, each with levels of its own)
+        for key, column in raw.items():
+            if "categories" in state.get(key, {}):
+                _codes(f"{ev.expr}[{key}]", *distinct(column), state[key]["categories"])
         return None
-    data = pd.Series(_take(raw, kept))
-    if isinstance(data.dtype, pd.CategoricalDtype):
-        codes, values = data.cat.codes.to_numpy(), data.dtype.categories
-        levels = values
-    else:
-        codes, values = pd.factorize(data)
-        levels = pd.Series(values).astype("category").cat.categories
+    codes, values = distinct(raw)
     # formulaic's encoder on no rows of a categorical, in a fresh materializer (nothing is taken from the caches of
     # the real one): it finds the levels, records its state and names the columns
-    levels = spec.encoder_state.get(ev.expr, (None, {}))[1].get("categories", levels)
+    if "categories" in state:
+        levels = state["categories"]
+    else:
+        levels = values if isinstance(getattr(raw, "dtype", None), pd.CategoricalDtype) else pd.Series(
+            values).astype("category").cat.categories
     empty = FactorValues(pd.Series(pd.Categorical([], categories=levels)), metadata=ev.metadata)
     # ("numpy": a data frame would be split in one pandas Series per level, 12 microseconds each)
     encoded = PandasMaterializer(pd.DataFrame(index=range(0)))._encode_evaled_factor(
@@ -162,30 +184,30 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.n
     if not isinstance(state.get("contrasts"), ContrastsState):
         del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
         return None
-    levels, contrasts = list(state["categories"]), state["contrasts"].contrasts
-    names, dtypes = list(encoded), [_dtype(v) for v in encoded.values()]
+    levels = list(state["categories"])
+    return _codes(ev.expr, codes, values, levels), levels, encoded, state["contrasts"].contrasts
 
-    # the code of each distinct value among the levels, then of each row (0: missing, or not a level)
-    of_value = pd.Categorical(values, categories=levels).codes.astype(np.int32) + 1
-    codes = np.append(of_value, np.int32(0))[codes]
-    unseen = codes == 0
-    extra = bool(unseen.any())
-    if extra:
-        # values outside the levels (new data): formulaic warns and encodes
-        # them as a row of zeros; so does an extra level with a zero row
-        warnings.warn(
-            f"Data has categories outside of the nominated levels (or that were not seen in "
-            f"original dataset) for `{ev.expr}`: their rows are encoded as zeros.",
-            DataMismatchWarning,
-            stacklevel=4,
-        )
-        codes[unseen] = len(levels) + 1
+
+def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+    """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
+    factor; None for an encoder other than formulaic's contrasts."""
+    coded = _coded(spec, ev, reduced, kept)
+    if coded is None:
+        return None
+    codes, levels, encoded, contrasts = coded
+    names, dtypes = list(encoded), [_dtype(v) for v in encoded.values()]
+    missing = codes == 0
+    extra = bool(missing.any())
+    if extra:  # (na_action="ignore": formulaic's row of zeros, here that of an extra level)
+        warnings.warn(f"`{ev.expr}` has missing values: their rows are encoded as zeros.", DataMismatchWarning,
+                      stacklevel=4)
+        codes[missing] = len(levels) + 1
 
     if IMPLICIT and type(contrasts) in (TreatmentContrasts, SASContrasts):
         # each level has its own column, but for the reference level
         cmap = np.full(len(levels) + extra, -1, dtype=np.int32)
-        coded = contrasts.get_coding_column_names(levels, reduced_rank=reduced) if names else []
-        column = {v: j for j, v in enumerate(coded)}
+        coding = contrasts.get_coding_column_names(levels, reduced_rank=reduced) if names else []
+        column = {v: j for j, v in enumerate(coding)}
         cmap[:len(levels)] = [column.get(v, -1) for v in levels]
         return codes, levels, None, names, dtypes, cmap
     table = np.zeros((len(levels) + extra, len(names)), dtype=np.float64, order="F")
@@ -326,8 +348,8 @@ class FormulaicMaterializer(FormulaMaterializer):
     for a product, column layout or model spec.
     Each product reads the rows again, so that they must stay the same. A DuckDB relation or view that draws a sample
     or calls a random function is an error: store its rows in a table first. A product whose scan counts another number
-    of rows than an earlier one is an error too. Other changes are not seen: rows modified in place, or a random view of
-    another database.
+    of rows than an earlier one is an error too, and so is a new level of a factor. Other changes are not seen: rows
+    modified in place, or a random view of another database.
 
     A connection to another database works in the same way, with the name of a table or view in
     ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena or BigQuery, as a
@@ -339,9 +361,11 @@ class FormulaicMaterializer(FormulaMaterializer):
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
     transform state of the first data: ``m.model_spec.get_model_matrix(new)``.
 
-    The matrix is formulaic's, bit for bit, but for one deliberate difference: XtX converts numeric variables to
+    The matrix is formulaic's, bit for bit, but for two deliberate differences. XtX converts numeric variables to
     float64 before it multiplies them in an interaction (``a:b``), where formulaic multiplies in their own dtypes:
-    ``int8`` 100 times 100 is 10000 here, and 16 in formulaic.
+    ``int8`` 100 times 100 is 10000 here, and 16 in formulaic. And a new level of a factor, which the first data or
+    ``C(v, levels=...)`` do not have, is an error, as in R: formulaic warns, and gives the row the zeros of the
+    reference level. A category that no row has is not a new level.
 
     Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.
 
@@ -454,6 +478,9 @@ class FormulaicMaterializer(FormulaMaterializer):
         # are converted to float64 before formulaic multiplies them: XtX's products are in float64 (int8 a:2 is 200,
         # not -56). Categorical factors (C(a) of an integer a) keep their values and level names.
         self.encoded_cache = {}
+        for factor in {f for term in spec.formula for f in term.factors}:
+            if self.factor_cache[factor.expr].metadata.kind is Factor.Kind.CATEGORICAL:
+                _coded(spec, self.factor_cache[factor.expr], False, self.kept(drop_rows))  # (a new level is an error)
         for expr, e in list(self.factor_cache.items()):
             if e.metadata.kind is Factor.Kind.NUMERICAL:
                 self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),

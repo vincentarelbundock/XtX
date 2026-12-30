@@ -1260,6 +1260,9 @@ void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
 typedef struct xtx_sqlpred xtx_sqlpred;
 xtx_sqlpred *xtx_sqlpred_new(const xtx_sql *g, int select);
 void xtx_sqlpred_free(xtx_sqlpred *q);
+/* The build then makes a row of the design whose key is not a level (the table changed) an error of the database, with
+   the text "new level of `column`: value". */
+void xtx_sqlpred_strict(xtx_sqlpred *q);
 /* Factor or logical variable j: its levels (text, in the order of the codes),
    and for a column of ENUM type (`is_enum`) the type's values `dict` (NULL:
    not known), whose position gives the code in constant time.  Returns 0 on

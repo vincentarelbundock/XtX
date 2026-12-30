@@ -3351,6 +3351,7 @@ static void do_sql_predict(void *v)
     q = a->q;
     if (q) {
 	int ok = 1;
+	xtx_sqlpred_strict(q);
 	for (int j = 0; j < a->nvar && ok; j++)
 	    if (!xtx_sqlpred_levels(q, j + 1, a->nlev[j], a->lev[j], a->is_enum[j], a->ndict[j], a->dict[j])) ok = 0;
 	for (int t = 0; t < a->npart && ok; t++)

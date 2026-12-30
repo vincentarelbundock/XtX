@@ -150,8 +150,8 @@ def from_batches(design: Any, data: Any, *, n_chunks: int | None = None, context
     ----------
     design
         A design made from a formula and a data frame, such as a few rows of the data, with the variables and every
-        level of the factors; or its ``model_spec``. It gives the columns, the levels, and the state of
-        transformations such as ``poly()``.
+        level of the factors (a new level in a batch is an error); or its ``model_spec``. It gives the columns, the
+        levels, and the state of transformations such as ``poly()``.
     data
         A function of the number of a batch, from 0, that returns a data frame; or a pyarrow Table, RecordBatch or
         Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs.

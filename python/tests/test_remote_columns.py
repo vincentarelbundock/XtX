@@ -275,3 +275,28 @@ def test_prediction_and_selector_own_their_values(con):
     np.testing.assert_allclose(got, expected)
     selected = XtX.column_stack([D]).to_frame(keep="id", nm=list(D.columns))
     np.testing.assert_allclose(selected.set_index("id").loc[ids].to_numpy(), E @ np.eye(D.p))
+
+
+@pytest.mark.parametrize("formula", ["~ x + f", "~ x + g", "~ f * g + x", "~ C(k) + x", "~ 0 + g:x"])
+def test_new_level_in_the_rows_of_a_column(formula):
+    """D @ b, as the products: a level that the table did not have is an error, and not the reference level or NaN."""
+    n = 60
+    d = pd.DataFrame({"id": range(n), "x": np.linspace(-1, 1, n), "f": list("ab") * 30, "k": np.arange(n) % 3,
+                      "g": [f"l{i % 20}" for i in range(n)]})
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d AS SELECT * FROM d")
+        D = design_matrix(formula, con.table("d"))
+        E = np.asarray(design_matrix(formula, d))
+        b = np.arange(1., D.p + 1)
+        uses = [lambda D: D @ b, lambda D: D @ np.eye(D.p)[:, -1:], lambda D: D.sum(axis=1),
+                lambda D: XtX.quadratic_diagonal(D, np.eye(D.p))]
+        # not in the rows of the design: `x` is missing, or the filter leaves the row out
+        con.execute("UPDATE d SET f = 'new', g = 'new', k = 99, x = NULL WHERE id = 7")
+        np.testing.assert_allclose((D @ b).to_frame("id").sort_values("id")[".fitted"], np.delete(E @ b, 7))
+        con.execute("UPDATE d SET f = 'new', g = 'new', k = 99 WHERE id = 8")
+        F = D.filter(D.column("id") > 8)
+        np.testing.assert_allclose((F @ b).sum(), (E @ b)[9:].sum())
+        for use in uses:
+            for read in (np.asarray, np.sum):
+                with pytest.raises(ValueError, match="has the value '(new|99)', which is not one of its levels"):
+                    read(use(D))

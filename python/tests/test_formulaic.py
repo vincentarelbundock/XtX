@@ -1,13 +1,15 @@
 """Formulas: all of formulaic's syntax gives formulaic's matrix, from one evaluation of each factor, and what is not
 described by a structure is formulaic's dense matrix."""
 
+import importlib.util
+
 import formulaic
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, to_polars
 from formulaic import model_matrix
-from formulaic.errors import FactorEncodingError
+from formulaic.errors import DataMismatchWarning, FactorEncodingError
 from formulaic.materializers.types import FactorValues
 
 import XtX
@@ -83,3 +85,59 @@ def test_categorical_became_number(formula):
     with pytest.raises(FactorEncodingError, match="`year` was categorical"):
         XtX.design_reduce(batches, lambda X: X.crossprod())
     np.testing.assert_array_equal(np.asarray(D.model_spec.get_model_matrix(d)), np.asarray(D))
+
+
+def _two(v):
+    """A transform with two categorical columns, which formulaic encodes itself."""
+    return FactorValues({"p": pd.Series(v), "q": pd.Series(v)}, kind="categorical", spans_intercept=False)
+
+
+@pytest.mark.parametrize("formula", [
+    "~ v + x", "~ 0 + v:x", "~ C(v, contr.sum)", "~ C(v, contr.custom([[1, 0], [0, 1], [-1, -1]]))",
+    "~ C(v, levels=['c', 'b', 'a'])", "~ v + 2:x", "~ 2:x + v", "~ hashed(v, levels=5) + v", "~ two(v)", "v ~ x"])
+def test_new_level(formula):
+    """A level that the first data do not have is an error, not a row of zeros (the reference level)."""
+    def coded(new, na_action="drop"):
+        m = model_matrix(formula, d, materializer=XtX.FormulaicMaterializer, na_action=na_action, context={"two": _two})
+        return m.model_spec.get_model_matrix(new, context={"two": _two})
+
+    def matrix(m):
+        return np.asarray(m.lhs if hasattr(m, "lhs") else m)
+
+    d = pd.DataFrame({"v": list("abcabc"), "x": [1., 2., 3., 4., 5., 7.]})
+    new = pd.DataFrame({"v": ["a", "z", "b"], "x": [1., 2., 3.]})
+    polars = [to_polars(new)] if importlib.util.find_spec("polars") else []
+    for data in (new, new.astype({"v": "category"}), *polars):
+        with pytest.raises(FactorEncodingError, match="has new level 'z'"):
+            coded(data)
+    with pytest.raises(FactorEncodingError, match="has new level 'z'"):  # (the row without `v` is not one)
+        coded(pd.DataFrame({"v": ["a", "z", None], "x": 1.}), "ignore")
+    # not a level of the rows: a category of the type, or the value of a row that is dropped (as in R)
+    ref = matrix(coded(new.iloc[[0, 2]]))
+    unused = pd.Categorical(["a", "b"], categories=["a", "b", "z"])
+    np.testing.assert_array_equal(matrix(coded(pd.DataFrame({"v": unused, "x": [1., 3.]}))), ref)
+    if "x" in formula:
+        np.testing.assert_array_equal(matrix(coded(new.assign(x=[1., np.nan, 3.]))), ref)
+
+
+def test_new_levels_of_the_first_data_and_of_batches():
+    d = pd.DataFrame({"v": [f"l{i}" for i in range(8)], "k": range(8)})
+    with pytest.raises(FactorEncodingError, match=r"has new levels 'l1', 'l2', 'l3', 'l4', 'l5', ... \(7 in all\)"):
+        model_matrix("~ C(v, levels=['l0'])", d, materializer=XtX.FormulaicMaterializer)
+    with pytest.raises(FactorEncodingError, match=r"`C\(k, levels=\[0, 1, 2, 3, 4, 5\]\)` has new levels 6, 7$"):
+        model_matrix("~ C(k, levels=[0, 1, 2, 3, 4, 5])", d, materializer=XtX.FormulaicMaterializer)
+    D = model_matrix("~ v", d.iloc[:5], materializer=XtX.FormulaicMaterializer)
+    batches = XtX.from_batches(D, lambda i: d.iloc[3 * i:3 * i + 3], n_chunks=2)
+    with pytest.raises(FactorEncodingError, match="factor `v` has new level 'l5'"):
+        XtX.design_reduce(batches, lambda X: X.crossprod())
+    pa = pytest.importorskip("pyarrow")
+    with pytest.raises(FactorEncodingError, match="factor `v` has new levels 'l5', 'l6', 'l7'"):
+        XtX.design_reduce(XtX.from_batches(D, pa.Table.from_pandas(d)), lambda X: X.crossprod())
+
+
+def test_missing_values_are_not_new_levels():
+    """With na_action="ignore", formulaic's row of zeros."""
+    d = pd.DataFrame({"v": ["a", None, "b"], "x": [1., 2., 3.]})
+    with pytest.warns(DataMismatchWarning, match="`v` has missing values"):
+        D = model_matrix("~ v + x", d, materializer=XtX.FormulaicMaterializer, na_action="ignore")
+    np.testing.assert_array_equal(np.asarray(D), [[1, 0, 1], [1, 0, 2], [1, 1, 3]])
