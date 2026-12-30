@@ -32,9 +32,6 @@
 #include <emmintrin.h>
 #endif
 #include "xtx_core.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* ------------------------------------------------------------------------
    Building the term structure.
@@ -493,7 +490,7 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P)
 	vl##k = _mm_min_pd(b_, vl##k);					\
     } while (0)
 #endif
-static int range_scan(const double *v, xtx_len len, double *mn, double *mx)
+int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
 {
     double lo = INFINITY, hi = 0.0;
 #ifdef __SSE2__
@@ -561,14 +558,9 @@ static int range_scan(const double *v, xtx_len len, double *mn, double *mx)
 static void range_of(const double *v, xtx_len len, double *lo, double *hi, int *finite)
 {
     double mn, mx;
-    if (!range_scan(v, len, &mn, &mx)) { *finite = 0; return; }
+    if (!xtx_core_range_scan(v, len, &mn, &mx)) { *finite = 0; return; }
     *lo = isfinite(mn) ? mn : 1.0;
     *hi = mx > 0.0 ? mx : 1.0;
-}
-
-int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
-{
-    return range_scan(v, len, mn, mx);
 }
 
 /* Repeated columns may be summed before the product only if both
@@ -576,7 +568,7 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi)
 {
     double mn, mx;
-    return range_scan(v, len, &mn, &mx) && mn >= XTX_PRODUCT_LO && mx <= XTX_PRODUCT_HI &&
+    return xtx_core_range_scan(v, len, &mn, &mx) && mn >= XTX_PRODUCT_LO && mx <= XTX_PRODUCT_HI &&
         (mx == 0 || (lo * lo * mn >= XTX_PRODUCT_LO && hi * hi * mx <= XTX_PRODUCT_HI));
 }
 
@@ -596,7 +588,7 @@ static const int response_exponent[] = {-720, 0, 720};
 int xtx_core_response_check(const double *y, xtx_len len)
 {
     double mn, mx;
-    if (!range_scan(y, len, &mn, &mx)) return -1;
+    if (!xtx_core_range_scan(y, len, &mn, &mx)) return -1;
     return mn < RESPONSE_LO || mx > RESPONSE_HI;
 }
 
@@ -664,7 +656,7 @@ int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const i
 int xtx_core_safe_scale(const double *v, xtx_len len)
 {
     double mn, mx;
-    return range_scan(v, len, &mn, &mx) && mn >= MAG_LO && mx <= MAG_HI;
+    return xtx_core_range_scan(v, len, &mn, &mx) && mn >= MAG_LO && mx <= MAG_HI;
 }
 
 static int foldable(xtx_operand x)
@@ -802,7 +794,7 @@ void xtx_core_colmap(const sterm *T, int *m)
 /* The factors of term B that term A does not have: their number, their
    positions in B and the strides of their combined level (first fastest);
    returns the number of combined levels (Lx). */
-static int extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride)
+int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride)
 {
     int L = 1;
     *nx = 0;
@@ -859,25 +851,13 @@ static void kron_mode(const double *X, xtx_len R, int l, const double *A, int ka
     }
 }
 
-/* Does every row of an l x k contrast matrix have at most one non-zero
-   entry (treatment, SAS or indicator contrasts)?  Then its column for
-   each level and that entry. */
-static int selection(const double *A, int l, int k, int *col, double *val);
-
-/* selection() of a dense matrix A, or of an index map (A NULL): always one. */
-static int selection_of(const double *A, const int *map, int l, int k, int *col, double *val)
+int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, double *val)
 {
-    if (A) return selection(A, l, k, col, val);
     for (int a = 0; a < l; a++) {
-	col[a] = map[a] >= 0 ? map[a] : -1;
-	val[a] = map[a] >= 0 ? 1.0 : 0.0;
+	col[a] = !A && map[a] >= 0 ? map[a] : -1;
+	val[a] = col[a] >= 0 ? 1.0 : 0.0;
     }
-    return 1;
-}
-
-static int selection(const double *A, int l, int k, int *col, double *val)
-{
-    for (int a = 0; a < l; a++) { col[a] = -1; val[a] = 0.0; }
+    if (!A) return 1;
     for (int i = 0; i < k; i++) {
         const double *column = A + (xtx_len) l * i;
         for (int a = 0; a < l; a++) {
@@ -895,7 +875,7 @@ static int selection(const double *A, int l, int k, int *col, double *val)
    the union of the two terms are taken in turn (the moments' dims: first
    those of s, then those of t that s lacks), each with the contrast of
    s, of t, or both for a shared factor.  A factor whose contrasts are
-   selections (selection()) needs no product: its levels stay a dim of
+   selections (xtx_core_selection()) needs no product: its levels stay a dim of
    the moments, scaled by the selected entries, and map to columns when
    the block is written.  Otherwise kron_mode() contracts it, visiting only
    non-zero entries; the last such contraction adds straight into G.  For
@@ -961,8 +941,8 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
     xtx_len *sw = (xtx_len *) xtx_alloc(2 * (size_t) (lsum > 0 ? lsum : 1), sizeof(xtx_len));
     for (int m = 0, used = 0; m < nm; m++) {
 	int l = ml[m];
-	sel[m] = selection_of(mA[m], pA[m], l, mka[m], ca, va) &&
-	    (!hB[m] || selection_of(mB[m], pB[m], l, mkb[m], cb, vb));
+	sel[m] = xtx_core_selection(mA[m], pA[m], l, mka[m], ca, va) &&
+	    (!hB[m] || xtx_core_selection(mB[m], pB[m], l, mkb[m], cb, vb));
 	if (!sel[m]) {
 	    /* contracted: an index map as its matrix */
 	    if (!mA[m]) mA[m] = dense_of_map(pA[m], l, mka[m]);
@@ -1780,7 +1760,7 @@ static void gram_sum_assemble(const xtx_gram_sum *q, double *Gout)
 	    void *mark = xtx_mark();
 	    const sterm *A = &S->t[s], *B = &S->t[t];
 	    int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
-	    if (s < t) extra_factors(A, B, &nx, xpos, xstr);
+	    if (s < t) xtx_core_extra_factors(A, B, &nx, xpos, xstr);
 	    const double *M;
 	    if (P->off[s] >= 0 && P->off[t] >= 0) {
 		double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
@@ -1802,7 +1782,7 @@ static void gram_sum_assemble(const xtx_gram_sum *q, double *Gout)
    terms (s <= t: pair_moments()) and assembled by gram_block() from arrays: s < t:
    [Ls, Lx, ns, nt] sums of w N_s[u] N_t[v] by cell of the union of the two
    terms' factors, with Lx the combined levels of the factors of t that s
-   does not have (extra_factors(); the levels of the factors they share
+   does not have (xtx_core_extra_factors(); the levels of the factors they share
    agree within a row, so only these cells can be non-zero); s == t:
    [Ls, ns, ns].  On several threads, fixed chunks of rows (whole blocks)
    with their own moments, added in order (see xtx_reduce_threads()).  With
@@ -1856,18 +1836,13 @@ void xtx_gram_sum_end(xtx_gram_sum *q, double *G)
 }
 
 /* One block of the contraction, for the host assembling moments itself:
-   gram_block() and extra_factors() (see there). */
+   gram_block() (see there). */
 void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double *M,
 			 int nx, const int *xpos, double *G, int p)
 {
     double work = 0;
     gram_block(A, B, same, M, nx, xpos, G, p, &work);
     if (xtx_check_interrupt) xtx_check_interrupt();
-}
-
-int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride)
-{
-    return extra_factors(A, B, nx, pos, stride);
 }
 
 /* Terms that X'Y reads in place: the intercept and a single numeric
@@ -2257,10 +2232,7 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int th = 0;
-#ifdef _OPENMP
-	th = omp_get_thread_num();
-#endif
+	int th = xtx_thread_id();
 	xtx_len i0 = b * BLOCK;
 	int nb = (int) (S.n - i0 < BLOCK ? S.n - i0 : BLOCK);
 	mult_rows(&S, &DP[th], Bk[th], ptab, Pd, K, i0, nb, o + i0, S.n);
@@ -2438,10 +2410,7 @@ void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int th = 0;
-#ifdef _OPENMP
-	th = omp_get_thread_num();
-#endif
+	int th = xtx_thread_id();
 	tblock *Bt = Bk[th];
 	const dpart *Dt = &DP[th];
 	xtx_len i0 = b * BLOCK;
@@ -2649,11 +2618,6 @@ void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka
             start = end;
         }
     }
-}
-
-int xtx_core_selection(const double *A, int l, int k, int *col, double *val)
-{
-    return selection(A, l, k, col, val);
 }
 
 void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, const int *col,

@@ -54,6 +54,15 @@ xtx_len xtx_set_min_chunk_rows(xtx_len rows)
 
 #define REDUCTION_BUDGET (1024.0 * XTX_RED_MIN_ROWS)
 
+int xtx_thread_id(void)
+{
+#ifdef _OPENMP
+    return omp_get_thread_num();
+#else
+    return 0;
+#endif
+}
+
 /* The host's hook covers a BLAS with threads of its own. A BLAS with OpenMP
    threads stays on one inside a parallel region, but not in a loop that
    runs on the calling thread alone: set OpenMP's own count for it. */
@@ -652,15 +661,6 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     return out;
 }
 
-static inline int thread_id(void)
-{
-#ifdef _OPENMP
-    return omp_get_thread_num();
-#else
-    return 0;
-#endif
-}
-
 static inline xtx_len row_at(const int *rows, xtx_len r)
 {
     return rows ? (xtx_len) rows[r] - 1 : r;
@@ -900,7 +900,7 @@ static void cancel_terms(const xtx_jrows *J, const int *rows, xtx_len n, double 
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int k = thread_id();
+	int k = xtx_thread_id();
 	xtx_len r0 = b * SCAN_ROWS;
 	int m = n - r0 < SCAN_ROWS ? (int) (n - r0) : SCAN_ROWS;
 	scan_terms(&scan, r0, m, flags + (size_t) k * nterm, &bounds[k]);
@@ -992,7 +992,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
 	for (i = 0; i < n; i++) {
-	    scratch *St = &S[thread_id()];
+	    scratch *St = &S[xtx_thread_id()];
 	    int m = jac_entries(J, row_at(rows, i), force, St);
 	    double s = 0.0;
 	    for (int u = 0; u < m; u++) s += St->vals[u] * b[St->cols[u]];
@@ -1015,7 +1015,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (blk = 0; blk < nblocks; blk++) {
-	int t = thread_id();
+	int t = xtx_thread_id();
 	scratch *St = &S[t];
 	double *A = buf + (size_t) t * DENSE_BLOCK * K;
 	xtx_len i0 = blk * DENSE_BLOCK;
@@ -1235,7 +1235,7 @@ void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const doub
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (i = 0; i < n; i++) {
-	scratch *St = &S[thread_id()];
+	scratch *St = &S[xtx_thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
 	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
@@ -1354,7 +1354,7 @@ int xtx_rows_dense(const xtx_jrows *J, int nthreads_req, double *o)
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (b = 0; b < nblocks; b++) {
-	int t = thread_id();
+	int t = xtx_thread_id();
 	scratch *St = &S[t];
 	double *B = buf + (size_t) t * DENSE_BLOCK * p;
 	xtx_len i0 = b * DENSE_BLOCK;
@@ -1401,7 +1401,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (i = 0; i < n; i++) {
-	scratch *St = &S[thread_id()];
+	scratch *St = &S[xtx_thread_id()];
 	int m = jac_entries(J, i, 0, St);
 	o[i] = !any_nonfinite(St->vals, m);
     }
@@ -1736,7 +1736,7 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (i = 0; i < J->n; i++) {
-        int t = thread_id();
+        int t = xtx_thread_id();
         scratch *s = S + t;
         int *c = pos + (xtx_len) t * k;
         double *x = val + (xtx_len) t * k;

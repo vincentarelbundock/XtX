@@ -97,13 +97,7 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 	double *o = (double *) xtx_alloc(at_least_one(R * l), sizeof(double));
 	int *col = (int *) xtx_alloc(at_least_one(l), sizeof(int));
 	double *val = (double *) xtx_alloc(at_least_one(l), sizeof(double));
-	if (!T->cm[f]) {
-	    for (int a = 0; a < l; a++) {
-		col[a] = T->cmap[f][a] >= 0 ? T->cmap[f][a] : -1;
-		val[a] = T->cmap[f][a] >= 0 ? 1.0 : 0.0;
-	    }
-	    xtx_core_selection_mode(A, R, k, l, col, val, o);
-	} else if (xtx_core_selection(T->cm[f], l, k, col, val)) {
+	if (xtx_core_selection(T->cm[f], T->cmap[f], l, k, col, val)) {
 	    xtx_core_selection_mode(A, R, k, l, col, val, o);
 	} else {
 	    double *ct = (double *) xtx_alloc(at_least_one((xtx_len) l * k), sizeof(double));

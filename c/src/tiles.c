@@ -62,7 +62,7 @@ static int layout(plan *a, const sctx *s)
                 int levels = t->nrc[0];
                 int *col = xtx_alloc(levels, sizeof(int));
                 double *val = xtx_alloc(levels, sizeof(double));
-                if (!xtx_core_selection(t->cm[0],levels,t->fnc[0],col,val)) return 0;
+                if (!xtx_core_selection(t->cm[0],NULL,levels,t->fnc[0],col,val)) return 0;
                 for (int k = 0; k < levels; k++)
                     if (col[k] >= 0 && val[k] != 1) return 0;
                 if (!mapped) {

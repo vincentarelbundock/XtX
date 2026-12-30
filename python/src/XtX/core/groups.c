@@ -10,9 +10,6 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* The integer NA of the hosts (R's NA_INTEGER, and the value NumPy's
    int32 arrays use for it by convention). */

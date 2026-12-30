@@ -8,9 +8,6 @@
 #include <string.h>
 #include <limits.h>
 #include "xtx_core.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* ------------------------------------------------------------------------
    Structured grouped sums.

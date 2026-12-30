@@ -96,6 +96,9 @@ static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)
     return rows == 0 ? 0 : 1 + (rows - 1) / size;
 }
 
+/* The number of the calling thread in its team (0 without OpenMP). */
+int xtx_thread_id(void);
+
 static inline int xtx_worker_count(int requested, xtx_len units)
 {
 #ifdef _OPENMP
@@ -518,9 +521,10 @@ void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *o
 void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka, double *o);
 /* xtx_core_kron_mode() with A the index map `map` (l ints). */
 void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka, double *o);
-/* Does every row of the l x k matrix A have at most one non-zero entry?
-   Then col[a] (-1 for none) and val[a] for each row. */
-int xtx_core_selection(const double *A, int l, int k, int *col, double *val);
+/* Does every row of the l x k contrast matrix A have at most one non-zero
+   entry (treatment, SAS or indicator contrasts)?  Then col[a] (-1 for none)
+   and val[a] for each row.  A NULL: the index map `map`, always one. */
+int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, double *val);
 /* X k x R contracted with a selection: o (R x l), o[r, a] = val[a] X[col[a], r]. */
 void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int *col,
 			     const double *val, double *o);
