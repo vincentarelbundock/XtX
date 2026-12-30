@@ -935,7 +935,9 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
             raise ValueError("`x` must be a design or a matrix.")
         if V.shape != (X.shape[1], X.shape[1]) or not np.all(np.isfinite(V)):
             raise ValueError(f"`V` must be a finite {X.shape[1]} x {X.shape[1]} matrix.")
-        return np.sum((X @ V) * X, axis=1)
+        # (the core reads columns: a copy in that order would cost more than it saves)
+        out = _core.dense_quad(X, V, n_threads()) if X.flags.f_contiguous else None
+        return np.sum((X @ V) * X, axis=1) if out is None else out
     if V.shape != (x.p, x.p):
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
     if not np.all(np.isfinite(V)):
@@ -955,6 +957,9 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
             return out
     if x._structure is not None:
         return _rows.quad(x, V)
+    out = _core.dense_quad(x._dense, V, x._threads()) if x._scale is None else None
+    if out is not None:
+        return out
     out = np.empty(x.n)
     for i0, i1, X in _ops.dense_chunks(x):
         out[i0:i1] = np.sum((X @ V) * X, axis=1)

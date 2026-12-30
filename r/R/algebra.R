@@ -523,13 +523,20 @@ quadratic_diagonal <- function(x, V) {
     checkmate::assert_true(all(is.finite(V)))
     ## a plain matrix: the dense computation, without wrapping
     if (is.matrix(x)) {
-        return(unname(rowSums((x %*% V) * x)))
+        storage.mode(V) <- "double"
+        return(xtx_dense_quad(x, V))
     }
     ## a vector in memory, a remote column (design_column) remotely
     if (inherits(x, "xtx_remote")) {
         return(xtx_column_label(xtx_p_quad(x, V), ".quad"))
     }
     xtx_p_output(x, list(.quad = xtx_p_quad(x, V)), memory = function(d) d$.quad)
+}
+
+## diag(x V x') of a matrix: the core's product by blocks of rows, or, for
+## values out of its bounds, the products as written.
+xtx_dense_quad <- function(x, V) {
+    .Call(C_xtx_dense_quad, x, V, design_threads()) %||% unname(rowSums((x %*% V) * x))
 }
 
 ## Groups of identical rows (same bits in every input of the row), or NULL.

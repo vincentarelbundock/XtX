@@ -439,6 +439,16 @@ SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_)
     return out;
 }
 
+/* diag(X V X') of a double matrix, or NULL when the core declines. */
+SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
+{
+    if (!isReal(X) || !isMatrix(X) || !isReal(V) || XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) return R_NilValue;
+    SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out));
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
+}
+
 SEXP xtx_struct_gram_diag(SEXP setup, SEXP vars, SEXP w_, SEXP nthreads_)
 {
     sctx S;

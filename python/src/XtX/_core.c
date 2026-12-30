@@ -791,6 +791,38 @@ fail:
     return NULL;
 }
 
+typedef struct { const double *X, *V; npy_intp n; int p, T, ok; double *out; } dquad_job;
+static void do_dense_quad(void *v) { dquad_job *a = v; a->ok = xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out); }
+
+/* dense_quad(X, V, nthreads): diag(X V X') of a matrix, or None when the core
+   declines. */
+static PyObject *py_dense_quad(PyObject *self, PyObject *args)
+{
+    PyObject *X_o, *V_o, *out = NULL;
+    PyArrayObject *X = NULL, *V = NULL;
+    int nthreads;
+    if (!PyArg_ParseTuple(args, "OOi", &X_o, &V_o, &nthreads)) return NULL;
+    X = as_array(X_o, NPY_FLOAT64, 1, 1);
+    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
+    if (!V) goto done;
+    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
+	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
+	PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
+	goto done;
+    }
+    npy_intp n = PyArray_DIM(X, 0);
+    out = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0);
+    if (!out) goto done;
+    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), n, (int) PyArray_DIM(X, 1),
+		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) out)};
+    if (run_core(do_dense_quad, &job) < 0) Py_CLEAR(out);
+    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
+done:
+    Py_XDECREF(X);
+    Py_XDECREF(V);
+    return out;
+}
+
 typedef struct { const sctx *S; const double *w; int T; double *out; } gdiag_job;
 static void do_gram_diag(void *v) { gdiag_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
 
@@ -4041,6 +4073,7 @@ static PyMethodDef methods[] = {
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
+    {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},

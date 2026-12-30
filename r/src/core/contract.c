@@ -594,3 +594,18 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
     }
     xtx_release(mark);
 }
+
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o)
+{
+    if (n < 1 || p < 1 || !xtx_core_safe_product(V, (xtx_len) p * p)) return 0;
+    sterm T;
+    sctx S = {0};
+    xtx_scan scan = {0};
+    xtx_core_term_begin(&T, 0, p, 1, xtx_alloc(xtx_core_term_store(1), 1));
+    xtx_core_term_numeric(&T, 0, X, p);
+    xtx_core_term_end(&T);
+    S.n = n; S.p = p; S.nt = 1; S.t = &T;
+    if (!xtx_core_struct_ok(&S, XTX_TABLE_CAP, &scan) || !xtx_core_predict(&S, V, XTX_TABLE_CAP, nthreads, o, NULL, NULL))
+	return 0;
+    return xtx_core_all_finite(o, n);
+}

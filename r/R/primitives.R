@@ -1180,8 +1180,7 @@ xtx_p_quad <- function(x, V) {
         J <- as_jac(x)
         storage.mode(V) <- "double"
         if (!jac_kernel_ok(J)) {
-            X <- as.matrix(J)
-            return(unname(rowSums((X %*% V) * X)))
+            return(xtx_dense_quad(as.matrix(J), V))
         }
         ## A plain design within the bounds of the structured kernels: its
         ## dense columns through a triangular matrix product by blocks of

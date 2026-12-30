@@ -593,6 +593,11 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *b, double *xb);
 
+/* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite.  Returns 0 when
+   a value of X, V or the result is out of the bounds of the structured kernels
+   (the host then computes the products as written). */
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o);
+
 /* Is the design wide with few non-zeros per row, so that a row kernel
    beats xtx_core_predict()?  The maximum support over all levels, so that
    the answer is the same on a subset of rows. */
