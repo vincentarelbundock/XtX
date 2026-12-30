@@ -638,7 +638,17 @@ void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len 
 /* In the kernels below `rows` is NULL (rows 0 .. n - 1 of the design) or n
    1-based row indices.  Each gives the result of the dense computation,
    with the exact NaN and Inf semantics of the dense matrix: zero entries
-   are skipped only when that cannot change the result. */
+   are skipped only when that cannot change the result.  The same holds for
+   whole terms: those without a selected column, and those that cancel in
+   s x1 - s x2 because their values are the same bit for bit. */
+
+/* need[t]: which terms of the first design does a product of J list?
+   Returns how many.  `times`: XTX_ROWS_ALONE when an entry only meets a
+   finite operand (J B, J' W); otherwise a bound on what multiplies an entry
+   when it meets the others of its row: 1 for J' W J, p max |V| for
+   diag(J V J').  The kernels apply this rule themselves. */
+#define XTX_ROWS_ALONE -1.0
+int xtx_rows_needed(const xtx_jrows *J, double times, char *need);
 
 /* o = J B (n x K); B is p x K, any values (a non-finite one makes every
    column of every row count). */

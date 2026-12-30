@@ -1098,6 +1098,37 @@ static void jspec_rows(jspec *A, Py_ssize_t n, xtx_jrows *J)
                    R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, n);
 }
 
+/* needed_terms(n, spec, times): for each term of a joint design, does a product
+   list it (xtx_rows_needed())? The kernels ask this themselves; the tests read it. */
+typedef struct { jspec *J; Py_ssize_t n; double times; char *need; } needed_job;
+
+static void do_needed(void *v)
+{
+    needed_job *a = v;
+    xtx_jrows J;
+    jspec_rows(a->J, a->n, &J);
+    xtx_rows_needed(&J, a->times, a->need);
+}
+
+static PyObject *py_needed_terms(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    double times;
+    PyObject *spec, *out = NULL;
+    jspec J = {0};
+    if (!PyArg_ParseTuple(args, "nOd", &n, &spec, &times)) return NULL;
+    if (jspec_build(&J, n, spec) == 0) {
+	npy_intp nterm = J.D.S.nt;
+	out = PyArray_SimpleNew(1, &nterm, NPY_BOOL);
+	if (out) {
+	    needed_job job = {&J, n, times, PyArray_DATA((PyArrayObject *) out)};
+	    if (run_core(do_needed, &job) < 0) Py_CLEAR(out);
+	}
+    }
+    jspec_free(&J);
+    return out;
+}
+
 typedef struct {
     jspec *design;
     int p, k, m, square, threads;
@@ -4025,6 +4056,7 @@ static PyMethodDef methods[] = {
     {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
     {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
     {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
+    {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},

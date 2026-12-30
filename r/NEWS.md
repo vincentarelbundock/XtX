@@ -94,6 +94,11 @@
   warning. `sd()` and `median()` of a remote column say what to write instead.
 * `crossprod(D, "y")` of a design in memory says that `y` holds one numeric value
   per row. The error used to name an internal argument, `w`.
+* The products of `D1 - D0`, such as `(D1 - D0) %*% b`, `crossprod(D1 - D0)` and
+  `quadratic_diagonal(D1 - D0, V)`, leave out the terms that have the same values
+  in both designs, and the products of some columns, `D[, j]`, the terms without
+  one of them. With 100,000 rows and one variable of `~ x + z + f` changed, they
+  take less than half of the time. The results are the same up to rounding.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the

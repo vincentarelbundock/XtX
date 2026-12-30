@@ -216,7 +216,7 @@ A design can be built in several ways. It can be dense (wrapping a numeric matri
 Abbreviations:
 - S: the structured kernels. They run only when every variable is finite and far from overflow (`xtx_struct_ok()`, `Design.structured`), when the operand (coefficients, response, weights, $V$) is finite and within about $10^(plus.minus 100)$, and, in R, when no term has more than 32 factors.
 - Rk: the row kernels (`c/src/rows.c`). In R they also group identical rows (`xtx.dedup`).
-- J: the joint-row kernels of a combination. Two rows are added before any product.
+- J: the joint-row kernels of a combination. Two rows are added before any product. The kernels leave out the terms that have the same values in both designs, whose entries are all 0 (`needed_terms()` in `c/src/rows.c`), and the terms without a selected column.
 - Dn: dense blocks of rows. In R this is `as.matrix()` and base R.
 - "as plain": the operation on a row subset is that of a new design, dense or structured.
 - "—": not supported (an error).

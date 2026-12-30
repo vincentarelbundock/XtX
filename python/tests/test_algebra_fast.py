@@ -1,7 +1,6 @@
-"""The fast paths of combinations: terms identical in both designs left out
-(DesignCombination._skip) and the term-by-term joint rows of the C core
-(jac_entries_aligned in core/rows.c). Both must give the bits of the general
-joint-row kernel."""
+"""The fast paths of combinations in core/rows.c: terms identical in both designs
+left out (needed_terms()) and the term-by-term joint rows (jac_entries_aligned()).
+Both must give the bits of the general joint-row kernel."""
 
 import numpy as np
 import pandas as pd
@@ -10,8 +9,8 @@ from _frames import design_matrix
 
 import XtX
 from XtX import quadratic_diagonal
-from XtX import _algebra, _core
-from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _terms
+from XtX import _core
+from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _jspec, _terms
 
 
 def bits(a):
@@ -60,10 +59,31 @@ def products(J, rng):
     return out
 
 
+def unaligned(terms, n, p):
+    """The same terms with an empty term at the end: the designs no longer have the same terms, so the
+    kernels list every joint row the general way, with the same entries in the same order."""
+    return terms + [(p, 0, [("n", 0, np.zeros((n, 0)))])]
+
+
 def without_skip(monkeypatch, f):
+    """f() with every term of every combination listed."""
+    def spec(n, s):
+        p, t1, *rest = s
+        return (p, unaligned(t1, n, p) if rest[1] is not None else t1, *rest)
+
+    rows, quad_sel, gram_sel, predict = _core.rows, _core.quad_sel, _core.gram_sel, _core.rows_predict
     with monkeypatch.context() as m:
-        m.setattr(_algebra.DesignCombination, "_skip", lambda self, op, A: frozenset())
+        m.setattr(_core, "rows", lambda op, n, p, t1, *a: rows(op, n, p, unaligned(t1, n, p) if len(a) > 5 else t1, *a))
+        m.setattr(_core, "quad_sel", lambda n, s, *a: quad_sel(n, spec(n, s), *a))
+        m.setattr(_core, "gram_sel", lambda n, a, b, *r: gram_sel(n, spec(n, a), b and spec(n, b), *r))
+        m.setattr(_core, "rows_predict", lambda n, s, *a: predict(n, spec(n, s), *a))
         return f()
+
+
+def left_out(J, op, A=None):
+    """The positions of the terms that the product `op` with operand `A` leaves out."""
+    times = 1.0 if op == _GRAM else J.p * float(np.abs(A).max()) if op == _QUAD else -1.0
+    return set(np.flatnonzero(~_core.needed_terms(J.n, _jspec(J, None), times)))
 
 
 def check_skip_bits(monkeypatch, J, seed=0):
@@ -80,24 +100,25 @@ def test_identical_terms_left_out(monkeypatch):
     D1, D0 = design_matrix(D, d.assign(x=d.x + 1)), design_matrix(D, d)
     J = D1 - D0
     names = [t.name if hasattr(t, "name") else None for t in D._structure.terms]
-    same = J._skip(_MULT, np.ones(D.p))
+    same = left_out(J, _MULT)
     # x and x:f change; the intercept, f, z, z**2, z:g and f:g are the same in both designs
-    kept = sorted(set(range(len(D._structure.terms))) - set(same))
+    kept = sorted(set(range(len(D._structure.terms))) - same)
     assert len(kept) == 2, names
+    assert left_out(J, _GRAM) == same and left_out(J, _QUAD, np.eye(D.p)) == same
     check_skip_bits(monkeypatch, J)
     # scales that cancel row by row are left out as well; others are not
     s = rng.uniform(0.5, 2, size=D.n)
-    assert (s * D1 - s * D0)._skip(_MULT, np.ones(D.p)) == same
+    assert left_out(s * D1 - s * D0, _MULT) == same
     check_skip_bits(monkeypatch, s * D1 - s * D0)
-    assert not (s * D1 - D0)._skip(_MULT, np.ones(D.p))
-    assert not (D1 + D0)._skip(_MULT, np.ones(D.p))
+    assert not left_out(s * D1 - D0, _MULT)
+    assert not left_out(D1 + D0, _MULT)
     check_skip_bits(monkeypatch, s * D1 - D0)
     # a scale of the whole combination, applied after the difference or moved into the operands
     check_skip_bits(monkeypatch, s * (D1 - D0))
     check_skip_bits(monkeypatch, np.full(D.n, 1e200) * (D1 - D0))
     # a design minus itself: every term, exact zeros
     Z = D - D
-    assert len(Z._skip(_MULT, np.ones(D.p))) == len(D._structure.terms)
+    assert len(left_out(Z, _MULT)) == len(D._structure.terms)
     check_skip_bits(monkeypatch, Z)
     assert np.all(Z @ np.ones(D.p) == 0) and np.all(Z.crossprod() == 0)
 
@@ -110,8 +131,8 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
     d = data(rng, nan=True)
     D = design_matrix(FORMULA, d, na_action="ignore")
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
-    same = J._skip(_MULT, np.ones(D.p))
-    assert same and not J._skip(_GRAM, None) and not J._skip(_QUAD, np.eye(D.p))
+    same = left_out(J, _MULT)
+    assert same and not left_out(J, _GRAM) and not left_out(J, _QUAD, np.eye(D.p))
     check_skip_bits(monkeypatch, J)
     assert np.isnan(J.crossprod()).any()
     # entries too large for the products to be regrouped safely: not left out
@@ -119,7 +140,47 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
     D = design_matrix(FORMULA, d)
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     check_skip_bits(monkeypatch, J)
-    assert not J._skip(_QUAD, np.eye(D.p))
+    assert not left_out(J, _QUAD, np.eye(D.p))
+
+
+def test_every_row_counts(monkeypatch):
+    # one row that differs, or one that is not finite, far from the first ones: on one thread and on four
+    n = 5000
+    rng = np.random.default_rng(4)
+    d = data(rng, n=n)
+    D = design_matrix(FORMULA, d)
+    D0, far = design_matrix(D, d), d.z.to_numpy().copy()
+    far[-1] += 1.0
+    J = design_matrix(D, d.assign(x=d.x + 1)) - D0
+    K = design_matrix(D, d.assign(x=d.x + 1, z=far)) - D0
+    # z, z**2 and z:g are needed as well
+    assert len(left_out(J, _MULT)) == 6 and len(left_out(K, _MULT)) == 3
+    s = np.ones(n)
+    s[-1] = 2.0
+    assert not left_out(s * design_matrix(D, d) - D0, _MULT)
+    old, threads = _core.min_chunk_rows(64), XtX.options()["threads"]
+    try:
+        for T in (1, 4):
+            XtX.options(threads=T)
+            check_skip_bits(monkeypatch, J)
+            check_skip_bits(monkeypatch, K)
+    finally:
+        _core.min_chunk_rows(old)
+        XtX.options(threads=threads)
+
+
+def test_zeros_with_a_sign(monkeypatch):
+    # -0 in a term that cancels gives +0; two scales +0 do not cancel, as -0 - 0 is -0
+    d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "z": [-0.0, 0.0, -4.0]})
+    D = design_matrix("~ x + z", d)
+    J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
+    assert left_out(J, _DENSE) == {0, 2}
+    check_skip_bits(monkeypatch, J)
+    s = np.array([0.0, 1.0, 1.0])
+    Z = XtX.DesignCombination([(design_matrix(D, d), s), (design_matrix(D, d), np.array([0.0, -1.0, -1.0]))])
+    assert not left_out(Z, _DENSE)
+    same_bits(np.asarray(Z)[0], 0.0 * np.asarray(D)[0] + 0.0 * np.asarray(D)[0])
+    check_skip_bits(monkeypatch, Z)
 
 
 def test_identical_terms_column_subsets(monkeypatch):
@@ -162,12 +223,6 @@ def test_cancellation_unchanged():
 # ----------------------------------------------------------------------
 # The term-by-term joint rows (core/rows.c), against the general kernel
 # ----------------------------------------------------------------------
-
-
-def unaligned(terms, n, p):
-    """The same terms with an empty term at the end: the designs no longer have the same number of
-    terms, so the kernel lists the joint rows the general way, with the same entries in the same order."""
-    return terms + [(p, 0, [("n", 0, np.zeros((n, 0)))])]
 
 
 def rows_both(op, n, p, t1, t2, A=None, s1=None, s2=None, grp=None, G=1, T=1):

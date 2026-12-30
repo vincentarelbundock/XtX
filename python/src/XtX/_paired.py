@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _ops
-from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra, _bounded, _quad_rows
+from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra, _bounded, _jspec
 from ._design import Design, Transposed, _dense_gram, _is_symmetric, quadratic_diagonal
 from ._diagonals import gram_diagonal
 from ._graph import _Node, _missing
@@ -40,10 +40,7 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
             outer = x._outer
         else:
             x = x._distributed()
-    spec, left = _quad_rows(x, np.arange(x.p), V)
-    if not left.all():
-        b, V = b[left], V[np.ix_(left, left)]
-    xb, q = _core.rows_predict(x.n, (*spec[:5], None), b, V, n_threads())
+    xb, q = _core.rows_predict(x.n, _jspec(x, None), b, V, n_threads())
     return (xb, q) if outer is None else (outer * xb, outer**2 * q)
 
 

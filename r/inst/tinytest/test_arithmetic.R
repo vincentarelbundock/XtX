@@ -139,3 +139,54 @@ for (D in list(W0, a0 * W0, a1 * W1 - a0 * W0)) {
 }
 expect_error(crossprod("a", W0), "Only")
 expect_error(crossprod(H[1:3, ], W0), "rows")
+
+# D1 - D0 lists the terms that differ. The entries of the others are 0 in
+# every row, and still meet the values of the row that are not finite.
+n <- 400
+d <- data.frame(x = rnorm(n), z = rnorm(n), f = gl(4, 1, n), g = gl(10, 1, n))
+entries <- function(J) XtX:::xtx_row_cost(J) # (mean number per row, over 256 rows)
+D <- design_matrix(~ x * f + z + f:z + g, d)
+D1 <- design_matrix(D, transform(d, x = x + 1))
+s <- runif(n)
+expect_equal(entries(D1 - D), 1 + 3 / 4) # (x, and x:f where f is not its first level)
+expect_equal(entries(s * D1 - s * D), 1 + 3 / 4)
+expect_equal(entries(D - D), 0)
+expect_true(entries(s * D1 - D) > 5)
+expect_true(entries(D1 + D) > 5)
+nd <- transform(d, x = x + 1)
+nd$z[n] <- 7 # (one row is enough to need the terms of z)
+expect_true(entries(design_matrix(D, nd) - D) > 2)
+
+dense <- function(D1, D0, s = 1) s * as.matrix(D1) - s * as.matrix(D0)
+same_values <- function(a, b) {
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    identical(is.finite(a), is.finite(b)) && isTRUE(all.equal(a[is.finite(a)], b[is.finite(b)], tolerance = 1e-10))
+}
+for (z in list(d$z, replace(d$z, 3, Inf), replace(d$z, 5, 1e300), replace(d$z, 1:9, -0))) {
+    d0 <- transform(d, z = z)
+    D <- design_matrix(~ x * f + z + f:z + g, d0)
+    for (d1 in list(transform(d0, x = x + 1), transform(d0, f = factor("2", levels = levels(f))), d0)) {
+        D1 <- design_matrix(D, d1)
+        for (k in list(1, s)) {
+            J <- k * D1 - k * D
+            X <- dense(D1, D, k)
+            p <- ncol(X)
+            b <- rnorm(p)
+            V <- crossprod(matrix(rnorm(p * p), p))
+            j <- c(3, 2, 7)
+            expect_true(same_values(J %*% b, X %*% b))
+            expect_true(same_values(J %*% replace(b, 1, 0), X %*% replace(b, 1, 0)))
+            expect_true(same_values(crossprod(J, d$x), crossprod(X, d$x)))
+            expect_true(same_values(crossprod(J, replace(d$x, 2, NaN)), crossprod(X, replace(d$x, 2, NaN))))
+            expect_true(same_values(crossprod(J), crossprod(X)))
+            expect_true(same_values(crossprod(J[, j]), crossprod(X[, j])))
+            expect_true(same_values(quadratic_diagonal(J, V), rowSums((X %*% V) * X)))
+            expect_true(same_values(quadratic_diagonal(J[, j], V[j, j]), rowSums((X[, j] %*% V[j, j]) * X[, j])))
+            expect_true(same_values(gram_diagonal(J), colSums(X^2)))
+            expect_true(same_values(gram_operator(J)$mult(b), crossprod(X, X %*% b)))
+            expect_true(same_values(as.matrix(as(J, "CsparseMatrix")), X))
+            expect_identical(design_finite(J), all(is.finite(X)))
+        }
+    }
+}
