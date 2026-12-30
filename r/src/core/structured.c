@@ -1150,6 +1150,7 @@ typedef struct {
     const int *sorted;       /* per term: the rows are sorted by its factors (X'Y) */
     const double *ones;      /* BLOCK ones: Y of X'Y when it is NULL, read from L1 */
     int filled;              /* the blocks of the terms are those of the rows asked for */
+    xtx_sums sums;           /* of the moments by cell */
 } mws;
 
 static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
@@ -1163,6 +1164,7 @@ static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
     ws->ones = NULL;
     ws->sorted = NULL;
     ws->filled = 0;
+    memset(&ws->sums, 0, sizeof(xtx_sums));
 }
 
 /* ------------------------------------------------------------------------
@@ -1578,6 +1580,7 @@ static void sgram_rows(const sctx *S, const gplan *G, const double *w,
 		else for (int r = lo; r < hi; r++) M[F[r]] += 1.0;
 	    }
 	}
+	if (hi == nb) xtx_sums_add(&ws->sums, nb);
     }
 }
 
@@ -1606,9 +1609,29 @@ static xtx_len moment_total(int nacc, const xtx_len *len, xtx_len lg)
     return tot;
 }
 
+/* The moments by cell in two levels (xtx_sums).  by_term: one accumulator per
+   term, of which those with one level are sums of the sums of blocks already. */
+static void moment_sums(xtx_len n, mws *ws, int T, double work, int nacc, const xtx_len *len, int by_term)
+{
+    double **part = (double **) xtx_alloc(nacc > 0 ? nacc : 1, sizeof(double *));
+    xtx_len *size = (xtx_len *) xtx_alloc(nacc > 0 ? nacc : 1, sizeof(xtx_len));
+    for (int t = 0; t < T; t++) {
+	int m = 0;
+	for (int a = 0; a < nacc; a++) {
+	    if (by_term && ws[t].P.off[a] != -1) continue;
+	    part[m] = ws[t].acc[a];
+	    size[m++] = len[a];
+	}
+	xtx_sums_init(&ws[t].sums, xtx_chunk_start(n, T, t + 1, BLOCK) - xtx_chunk_start(n, T, t, BLOCK),
+		      work, m, part, size);
+    }
+}
+
 /* ws[0].acc[a] += ws[t].acc[a], t = 1 .. T - 1 in order; the same for Gd. */
 static void moment_combine(mws *ws, int T, int nacc, const xtx_len *len, xtx_len lg)
 {
+    for (int t = 0; t < T; t++) xtx_sums_end(&ws[t].sums);
+    if (T == 1) return;
     double **p = (double **) xtx_alloc(T, sizeof(double *));
     for (int a = 0; a < nacc; a++) {
 	for (int t = 0; t < T; t++) p[t] = ws[t].acc[a];
@@ -1660,12 +1683,13 @@ static void moment_reduce(const sctx *S, const gplan *pairs, const double *value
     if (!pairs)
         for (int t = 0; t < S->nt; t++)
             if (ws[0].P.off[t] < 0) scalar += (double) S->t[t].ns * K;
+    moment_sums(S->n, ws, T, scalar, nacc, len, !pairs);
     /* Gram assembly only reads the upper triangle, even with weights.
        A rectangular transpose product needs every tile. */
     int split = pairs ? pairs->split : 0;
     reduce_products(S->n, T, work, split ? pairs->qa : q, split ? q - pairs->qa : pairs ? q : K,
                     pairs != NULL && !split, scalar, moment_batch, &job, &job.packed);
-    if (T > 1) moment_combine(ws, T, nacc, len, lg);
+    moment_combine(ws, T, nacc, len, lg);
 }
 
 /* The columns of Y (n x K, finite) appended to the design as K more
@@ -1850,9 +1874,10 @@ static int same_design(const sctx *A, const sctx *B)
 	if (a->off != b->off || a->count != b->count || a->nf != b->nf || a->nn != b->nn) return 0;
 	for (int f = 0; f < a->nf; f++)
 	    if (a->code[f] != b->code[f] || a->adj[f] != b->adj[f] || a->nrc[f] != b->nrc[f] ||
-		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f]) return 0;
+		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f] ||
+		a->fstride[f] != b->fstride[f]) return 0;   /* (x:f and f:x order their columns apart) */
 	for (int k = 0; k < a->nn; k++)
-	    if (a->num[k] != b->num[k] || a->nnc[k] != b->nnc[k]) return 0;
+	    if (a->num[k] != b->num[k] || a->nnc[k] != b->nnc[k] || a->nstride[k] != b->nstride[k]) return 0;
     }
     return 1;
 }
@@ -1871,7 +1896,8 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
     int na = A->nt, nt = na + B->nt, next = 0;
     if (!na || !B->nt || !A->n) { xtx_zero(out, (xtx_len) A->p * B->p); return 1; }
     /* the terms of A, then those of B: a factor is the same on both sides
-       when its codes are the same array */
+       when its codes are the same array, one of B for one of A: two factors
+       of one design may have the same codes */
     sctx S = *A;
     S.p = A->p + B->p;
     S.nt = nt;
@@ -1879,16 +1905,29 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
     memcpy(S.t, A->t, sizeof(sterm) * (size_t) na);
     for (int s = 0; s < na; s++)
 	for (int f = 0; f < A->t[s].nf; f++) if (A->t[s].fvar[f] >= next) next = A->t[s].fvar[f] + 1;
+    int nb = 0, seen = 0;
+    for (int t = 0; t < B->nt; t++) nb += B->t[t].nf;
+    int *from = (int *) xtx_alloc(2 * (size_t) nb + 1, sizeof(int)), *to = from + nb;
     for (int t = na; t < nt; t++) {
 	sterm *T = &S.t[t];
 	*T = B->t[t - na];
 	int *var = (int *) xtx_alloc(T->nf > 0 ? T->nf : 1, sizeof(int));
 	for (int f = 0; f < T->nf; f++) {
-	    var[f] = next + T->fvar[f];
-	    for (int s = 0; s < na; s++)
-		for (int g = 0; g < A->t[s].nf; g++)
-		    if (A->t[s].code[g] == T->code[f] && A->t[s].nrc[g] == T->nrc[f] && A->t[s].adj[g] == T->adj[f])
-			var[f] = A->t[s].fvar[g];
+	    int k = 0;
+	    while (k < seen && from[k] != T->fvar[f]) k++;
+	    if (k == seen) {
+		from[k] = T->fvar[f];
+		to[k] = next + T->fvar[f];
+		for (int s = 0; s < na && to[k] >= next; s++)
+		    for (int g = 0; g < A->t[s].nf && to[k] >= next; g++) {
+			int v = A->t[s].fvar[g], j = 0;
+			if (A->t[s].code[g] != T->code[f] || A->t[s].nrc[g] != T->nrc[f] || A->t[s].adj[g] != T->adj[f]) continue;
+			while (j < k && to[j] != v) j++;
+			if (j == k) to[k] = v;
+		    }
+		seen++;
+	    }
+	    var[f] = to[k];
 	}
 	T->fvar = var;
     }
@@ -1923,6 +1962,7 @@ void xtx_gram_sum_begin(xtx_gram_sum *q, int T)
 {
     gram_sum_workers(q, T);
     q->buf = moment_buffers(q->ws, T, 1, &q->G.len, q->lg);
+    moment_sums(q->S.n, q->ws, T, q->G.scalar, 1, &q->G.len, 0);
 }
 
 void xtx_gram_sum_rows(xtx_gram_sum *q, int t, xtx_len from, xtx_len to, const double *w, int first)
@@ -1939,7 +1979,7 @@ void xtx_gram_sum_rows(xtx_gram_sum *q, int t, xtx_len from, xtx_len to, const d
 
 void xtx_gram_sum_end(xtx_gram_sum *q, double *G)
 {
-    if (q->T > 1) moment_combine(q->ws, q->T, 1, &q->G.len, q->lg);
+    moment_combine(q->ws, q->T, 1, &q->G.len, q->lg);
     gram_sum_assemble(q, q->S.p, q->S.p, G);
 }
 
@@ -2124,6 +2164,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 		}
 	    }
 	}
+	if (hi == nb) xtx_sums_add(&ws->sums, nb);
     }
 }
 
@@ -2407,6 +2448,7 @@ void xtx_row_pass_begin(xtx_row_pass *q, int T)
     for (int t = 0; t < S->nt; own += q->len[t++]) q->ws[0].acc[t] = own;
     if (q->lg) q->ws[0].Gd = own;
     q->buf = T > 1 ? moment_buffers(q->ws, T, S->nt, q->len, q->lg) : NULL;
+    moment_sums(S->n, q->ws, T, S->nt, S->nt, q->len, 1);
 }
 
 void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e)
@@ -2436,7 +2478,7 @@ void xtx_row_pass_clear(xtx_row_pass *q, int t)
 void xtx_row_pass_end(xtx_row_pass *q, double *g)
 {
     const sctx *S = q->S;
-    if (q->T > 1) moment_combine(q->ws, q->T, S->nt, q->len, q->lg);
+    moment_combine(q->ws, q->T, S->nt, q->len, q->lg);
     dense_moments(S, &q->ws[0], 1);
     xtx_zero(g, S->p);
     for (int t = 0; t < S->nt; t++) xtx_core_xty_term(&S->t[t], q->ws[0].acc[t], 1, S->p, g);

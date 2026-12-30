@@ -72,7 +72,9 @@
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
 #'   design gives its terms, with the `predvars` attribute that fixes the
 #'   parameters of transformations such as [stats::poly()] to the training
-#'   data.
+#'   data. A design holds the columns of the data without a copy, so that code
+#'   which changes values in place, such as `data.table::set()` or `:=` on
+#'   some rows, changes an existing design too.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
@@ -166,7 +168,8 @@
 #'
 #' Each product reads the rows again, so that they must stay the same. A
 #' DuckDB view that draws a sample or calls a random function is an error:
-#' store its rows in a table first. A product whose scan counts another
+#' store its rows in a table first. So is a DuckDB view when a temporary table
+#' or view made later hides a table that it reads. A product whose scan counts another
 #' number of rows than an earlier one is an error too. Other changes are not
 #' seen: rows modified in place, or a random view of another database.
 #'
@@ -203,6 +206,10 @@
 #'   is numeric or text according to its first value. Text in a numeric column,
 #'   such as `"NA"` or `""` from a CSV file, is an error: store `NULL` for a
 #'   missing value.
+#' * MySQL cannot read a temporary table twice in one statement. On a table
+#'   that you made with `CREATE TEMPORARY TABLE`, a product that groups by
+#'   several sets of factors can stop with "Can't reopen table": use an
+#'   ordinary table.
 #' * MySQL before 8.0.19 lacks a statement that XtX uses (`VALUES`).
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
@@ -228,7 +235,7 @@
 #'   Logical columns are factors with levels `FALSE` and `TRUE`.
 #' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
 #'   variable, response included, are dropped, as [stats::na.omit()] drops
-#'   them.
+#'   them, unless `na.action` or `getOption("na.action")` says otherwise.
 #' * Transformations whose parameters depend on the data, such as
 #'   [stats::poly()], [splines::ns()] or [scale()], are fitted as
 #'   [stats::model.frame()] fits them, on the whole of their input columns:
@@ -388,6 +395,15 @@ design_matrix <- function(
         out <- xtx_sub(eval(call, parent.frame()), xtx_sub_cols(object))
         return(if (identical(output, "matrix")) as.matrix(out) else out)
     }
+    ## (before `fallback`, whose dense matrix is that of a valid request)
+    checkmate::qassert(contrasts.arg, c("0", "l"))
+    checkmate::qassert(xlev, c("0", "l"))
+    if (!missing(data) && !is.null(newdata)) {
+        stop("Supply only one of `data` and `newdata`.", call. = FALSE)
+    }
+    if ((!is.null(contrasts.arg) || !is.null(xlev)) && !inherits(object, "xtx_remote") && xtx_is_fitted(object)) {
+        stop("`contrasts.arg` and `xlev` apply only to a formula: a fitted model has its own.", call. = FALSE)
+    }
     if (fallback && identical(output, "design")) {
         call <- match.call()
         call$fallback <- FALSE
@@ -411,24 +427,16 @@ design_matrix <- function(
         }
         return(as_design(dense))
     }
-    checkmate::qassert(contrasts.arg, c("0", "l"))
-    checkmate::qassert(xlev, c("0", "l"))
     has_data <- !missing(data)
     has_new <- !is.null(newdata)
     ## (the default, na.pass, is for new data: a formula alone follows
     ## options("na.action"), as in model.frame())
     has_na <- !missing(na.action)
-    if (has_data && has_new) {
-        stop("Supply only one of `data` and `newdata`.", call. = FALSE)
-    }
     if (inherits(object, "xtx_remote")) {
         object <- object$plan
     }
     fitted <- xtx_is_fitted(object)
     if (fitted) {
-        if (!is.null(contrasts.arg) || !is.null(xlev)) {
-            stop("`contrasts.arg` and `xlev` apply only to a formula: a fitted model has its own.", call. = FALSE)
-        }
         ## its new rows, by either name
         if (has_data) {
             return(design_matrix(
@@ -483,8 +491,10 @@ design_matrix <- function(
 
     ## remote data (see remote.R)
     if (has_data && xtx_is_remote_source(data)) {
-        if (has_na && inherits(object, c("formula", "xtx_formula"))) {
-            return(xtx_remote_na_formula(object, data, contrasts.arg, xlev, table, na.action, ...))
+        if (inherits(object, c("formula", "xtx_formula"))) {
+            ## (without the option, as model.frame())
+            action <- if (has_na) na.action else getOption("na.action", stats::na.fail)
+            return(xtx_remote_na_formula(object, data, contrasts.arg, xlev, table, action, ...))
         }
         return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, ...), na.action))
     }

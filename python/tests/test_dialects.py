@@ -899,11 +899,24 @@ def test_text_in_a_row_that_a_design_of_sqlite_does_not_use():
         D.filter(D.column("w") == 1).crossprod()
 
 
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+def test_brackets_do_not_nest_with_the_number_of_columns(dialect):
+    """The parser of SQLite has a stack of 100 before 3.46."""
+    def depth(p):
+        x = [f'CAST(s."x{i}" AS DOUBLE)' for i in range(p)]
+        sql = "SELECT %s FROM (SELECT * FROM t) AS s WHERE %s" % (", ".join(f"SUM({v})" for v in x), " AND ".join(f"{v} > 0" for v in x))
+        out = _core.sql_translate(dialect, sql, [f"x{i}" for i in range(p)], "n" * p)
+        return max(np.cumsum([(c == "(") - (c == ")") for c in out]))
+
+    assert depth(300) == depth(3)
+
+
 def test_text_inside_an_expression_of_sqlite():
     """The check is at the operands: a value that the user compares with a text first is a number again."""
     D = model_matrix("~ w", _with_text("y", "NA"), materializer=M, materializer_params={"table": "t"})
     for sql in ("y * 2", "w - Y", "-y", "(y) / 2", 'exp("y")', "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
-                "CAST(y AS REAL)", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2"):
+                "CAST(y AS REAL)", 's."y" * 2', '"s"."Y" + w', 'abs(s."y")', 's."y" > 2',
+                'CASE WHEN s."w" > 0 THEN s."y" ELSE 0 END * 2', "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2"):
         for f in (lambda: D.T @ sql, lambda: D.crossprod(weights=sql)):
             with pytest.raises(ValueError, match='(?i)Column `y` has the text "NA"'):
                 f()

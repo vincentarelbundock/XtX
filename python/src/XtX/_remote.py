@@ -1123,7 +1123,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         return rows
 
     duckdb = dialect_of(con) == "duckdb"
-    from ._remote_source import RelationConnection, source_of_views
+    from ._remote_source import RelationConnection, find_table, source_of_views
 
     if not duckdb:
         select, types = con.source(table)
@@ -1132,7 +1132,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         # the complete name. (One that the catalog does not have stays as it is: DuckDB can read a file by it.) A stored
         # table is never drawn again.
         name, stored = [table] if table is not None else con.table() if isinstance(con, RelationConnection) else [], False
-        found = run(_core.sql_text("catalog", name)) if name else []
+        found = find_table(run, name)
         if len(found) == 1:
             *name, stored = found[0]
         select = _sql_fn("table", ".".join(_quote(name))) if table is not None or found else _select

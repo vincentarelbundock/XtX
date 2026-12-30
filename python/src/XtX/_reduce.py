@@ -52,12 +52,13 @@ def design_reduce(x: Any, FUN: Callable | None = None, *args: Any, compress: Any
 
     Returns
     -------
-    The sum of the results, as arrays of floats (numbers are floats), or what `merge` returns.
+    result
+        The sum of the results, as arrays of floats (numbers are floats), or what `merge` returns.
 
-    With `compress`, a dictionary: ``compressed`` (whether the rows were grouped), ``reason`` (why not), ``rows``
-    (their number) and ``result`` (the sum, None without `FUN`). If ``compressed``, also ``x`` (the design of the
-    groups), ``counts`` (their numbers of rows), ``sums`` and ``keys`` (by name), and with ``moments`` a dictionary
-    of ``mean`` and ``ss``.
+        With `compress`, a dictionary: ``compressed`` (whether the rows were grouped), ``reason`` (why not), ``rows``
+        (their number) and ``result`` (the sum, None without `FUN`). If ``compressed``, also ``x`` (the design of the
+        groups), ``counts`` (their numbers of rows), ``sums`` and ``keys`` (by name), and with ``moments`` a dictionary
+        of ``mean`` and ``ss``.
 
     Notes
     -----

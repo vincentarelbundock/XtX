@@ -92,7 +92,9 @@ With \code{output = "design"} for other inputs, a design matrix object; with \co
 reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
 design gives its terms, with the \code{predvars} attribute that fixes the
 parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
-data.
+data. A design holds the columns of the data without a copy, so that code
+which changes values in place, such as \code{data.table::set()} or \verb{:=} on
+some rows, changes an existing design too.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
@@ -200,7 +202,8 @@ design_matrix(formula, con, table = "recent")
 
 Each product reads the rows again, so that they must stay the same. A
 DuckDB view that draws a sample or calls a random function is an error:
-store its rows in a table first. A product whose scan counts another
+store its rows in a table first. So is a DuckDB view when a temporary table
+or view made later hides a table that it reads. A product whose scan counts another
 number of rows than an earlier one is an error too. Other changes are not
 seen: rows modified in place, or a random view of another database.
 
@@ -240,6 +243,10 @@ zero, is an error there.
 is numeric or text according to its first value. Text in a numeric column,
 such as \code{"NA"} or \code{""} from a CSV file, is an error: store \code{NULL} for a
 missing value.
+\item MySQL cannot read a temporary table twice in one statement. On a table
+that you made with \verb{CREATE TEMPORARY TABLE}, a product that groups by
+several sets of factors can stop with "Can't reopen table": use an
+ordinary table.
 \item MySQL before 8.0.19 lacks a statement that XtX uses (\code{VALUES}).
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }
@@ -269,7 +276,7 @@ used, sorted as \code{\link[=factor]{factor()}} sorts them in R (not by SQL coll
 Logical columns are factors with levels \code{FALSE} and \code{TRUE}.
 \item Rows: rows with a missing value (SQL \code{NULL}, or \code{NaN}) in any model
 variable, response included, are dropped, as \code{\link[stats:na.omit]{stats::na.omit()}} drops
-them.
+them, unless \code{na.action} or \code{getOption("na.action")} says otherwise.
 \item Transformations whose parameters depend on the data, such as
 \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}} or \code{\link[=scale]{scale()}}, are fitted as
 \code{\link[stats:model.frame]{stats::model.frame()}} fits them, on the whole of their input columns:

@@ -180,7 +180,7 @@ py_workflow_chart()
 
 This benchmark is in R only.
 
-When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). On one thread, it is about 2.5 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
+When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half, or fewer in a container whose CPU limit is lower). On one thread, it is about 2.5 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
 
 #bench("threads")
 

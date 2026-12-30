@@ -85,7 +85,7 @@ After each interrupt, check that the session can still compute a small result wi
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows`) runs on every push and pull request:
+GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R.yml` every Monday too, for changes in R-devel and in the packages of CRAN:
 
 - `sync.yml`: `make sync-check`.
 - `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `test_dialects.R` and `test_sql_corpus.R` on PostgreSQL, MySQL and MariaDB.
@@ -129,7 +129,8 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
 - Python: docstrings (numpydoc sections); examples in them run as doctests in `python/tests/test_docs.py`, with the examples of both READMEs.
 - `README.md` and `python/README.md`: update them in the same commit as a public change.
-- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
+- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings. These pages, in `website/reference`, are not committed. The build runs every example and stops at the first error. It uses typst-doc, calepin, and the R packages callr, DBI, duckdb, ggplot2, MASS, sandwich and scales.
+- calepin keeps the results of the examples in `website/.calepin`, and does not run an example again when only the package has changed: before a release, run `make install py-install`, `./website/reference.sh`, then `CALEPIN_PYTHON="$PWD/python/.venv/bin/python" DUCKDB_R_HOME="$HOME/.duckdb" calepin compile --force website docs` and `touch docs/.nojekyll`.
 
 ## Benchmarks
 

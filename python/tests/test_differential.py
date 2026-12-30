@@ -701,7 +701,6 @@ def test_quad_column_subset_infinite_entry():
     np.testing.assert_array_equal(got, ref)
 
 
-@pytest.mark.xfail(raises=ValueError, strict=True, reason="a term has too many variables: R takes the dense matrix")
 def test_interaction_of_32_variables():
     d = pd.DataFrame(np.full((3, 32), 2.0), columns=[f"v{j}" for j in range(32)])
     D = design_matrix("~ 0 + " + ":".join(d), d)

@@ -10,7 +10,7 @@
 ##
 ## - `plain(call, vars)`: `call` as it is, once `vars` are computed;
 ## - `value(x)`: the value of a deferred result, for `if`, an index, `$`;
-## - `record(f, op, ...)`: f(...), recorded also when the deferred value is
+## - `record(..., .xtx_f, .xtx_op)`: f(...), recorded also when the deferred value is
 ##   in an argument that R does not look at to choose a method;
 ## - `compute(x)`: record `x` and compute it, inside of a plain call;
 ## - `store(x, target)`: the new part of a list, or of a value;
@@ -83,6 +83,7 @@ xtx_block_marked <- function(body) as.call(list(quote(`{`), xtx_block_mark, body
 ## function or a block of the namespace `top`.
 xtx_block_kind <- function(f, nm, top) {
     if (is.null(f)) return("plain")
+    if (is.name(f)) return("late")
     if (is.primitive(f)) {
         if (nm %in% names(xtx_block_table) && identical(f, get0(nm, envir = baseenv(), mode = "function"))) {
             return(xtx_block_table[[nm]])
@@ -291,7 +292,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
                 return(call("if", call("missing", e[[k]]), without, known(e, kind, nm, c(given, as.character(e[[k]])))))
             }
         }
-        as.call(c(list(xtx_block_record, e[[1L]], nm), as.list(each(e, rest(e)))[-1L]))
+        as.call(c(list(xtx_block_record), as.list(each(e, rest(e)))[-1L], list(.xtx_f = e[[1L]], .xtx_op = nm)))
     }
     go <- function(e) {
         if (!is.call(e)) return(e)
@@ -325,7 +326,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
             ))
         }
         if (nm %in% funs) return(each(e, rest(e)))
-        if (nm %in% local) {
+        if (nm %in% local || kinds[[nm]] == "late") {
             ## (a variable that can also be the name of a function)
             f <- as.call(list(xtx_block_pick, nm))
             made <- each(e, rest(e))
@@ -417,7 +418,10 @@ xtx_block_store <- function(x, target = 0, dollar = FALSE) {
     if (is.list(target) && !is.object(target) || dollar && is.null(target)) x else xtx_block_run(x)
 }
 
-xtx_block_record <- function(f, op, ...) {
+## (Behind `...`, no argument of the user can match these two names.)
+xtx_block_record <- function(..., .xtx_f, .xtx_op) {
+    f <- .xtx_f
+    op <- .xtx_op
     args <- list(...)
     nodes <- vapply(args, xtx_graph_node, NA)
     if (!any(nodes)) {
@@ -447,7 +451,7 @@ xtx_block_pick <- function(nm, test = FALSE) {
         plogis = xtx_plogis,
         helper = xtx_block_helper(f),
         itself = f,
-        function(...) xtx_block_record(f, own, ...)
+        function(...) xtx_block_record(..., .xtx_f = f, .xtx_op = own)
     )
 }
 
@@ -477,6 +481,35 @@ xtx_block_settle <- function(vars, env, modes = c("environment", "list")) {
             base::assign(nm, xtx_block_run(x), envir = home)
         }
     }
+}
+
+## A function, a formula or an environment in the result of a block outlives
+## it, with the variables that it sees: compute those of the block. (`outside`,
+## the frame around the block, has no deferred value: its arguments stay lazy.)
+xtx_block_release <- function(x, outside) {
+    seen <- list(outside)
+    frames <- function(env) {
+        while (!identical(env, globalenv()) && !isNamespace(env) && !identical(env, emptyenv())) {
+            if (any(vapply(seen, identical, NA, env))) return()
+            seen <<- c(seen, list(env))
+            for (nm in setdiff(names(env), "...")) {
+                ## (an argument that was never used can be an error)
+                fine <- tryCatch({
+                    get(nm, envir = env)
+                    TRUE
+                }, error = function(e) FALSE)
+                if (fine) xtx_block_settle(nm, env)
+            }
+            env <- parent.env(env)
+        }
+    }
+    walk <- function(x) {
+        if (isS4(x) || any(startsWith(class(x), "xtx_"))) return()
+        if (typeof(x) == "closure") frames(environment(x)) else if (is.environment(x)) frames(x)
+        if (is.list(x)) for (v in x) walk(v)
+        for (v in attributes(x)) if (is.recursive(v)) walk(v)
+    }
+    walk(x)
 }
 
 xtx_block_deferred <- function(x) {
@@ -526,7 +559,7 @@ xtx_block_code <- function(code, env, formals = NULL) {
     for (i in seq_along(entries)) {
         entry <- entries[[i]]
         if (!identical(entry$code, code) || !identical(entry$formals, formals) || !identical(entry$top, top)) next
-        funs <- mget(entry$names, envir = env, mode = "function", ifnotfound = list(NULL), inherits = TRUE)
+        funs <- xtx_block_funs(entry$names, env)
         if (!identical(funs, entry$funs)) {
             kinds <- xtx_block_kinds(funs, top)
             if (!identical(kinds, entry$kinds)) next
@@ -536,7 +569,7 @@ xtx_block_code <- function(code, env, formals = NULL) {
         return(entry)
     }
     names <- as.character(unique(unlist(lapply(c(list(code), xtx_block_parts(formals)), xtx_block_calls))))
-    funs <- mget(names, envir = env, mode = "function", ifnotfound = list(NULL), inherits = TRUE)
+    funs <- xtx_block_funs(names, env)
     kinds <- xtx_block_kinds(funs, top)
     entry <- list(code = code, formals = formals, top = top, names = names, kinds = kinds)
     nms <- names(formals)
@@ -546,18 +579,45 @@ xtx_block_code <- function(code, env, formals = NULL) {
         if (is.call(formals[[k]])) entry$defaults[[k]] <- xtx_block_rewrite(formals[[k]], kinds, formals = formals)
     }
     entry$helpers <- names[kinds == "helper"]
-    ## (can the block return a function that sees its variables?)
-    entry$functions <- length(entry$helpers) || "function" %in% all.names(code)
-    entry$free <- setdiff(all.vars(code), c(nms, "..."))
+    ## (can the block return something that sees its variables?)
+    entry$functions <- length(entry$helpers) || any(c("function", "~", "environment") %in% all.names(code))
+    entry$free <- setdiff(union(all.vars(code), names[kinds == "late"]), c(nms, "..."))
     keep <- entry
     lasting <- vapply(funs, function(f) {
-        is.primitive(f) || is.function(f) && (isNamespace(environment(f)) || identical(environment(f), globalenv()))
+        is.primitive(f) || is.name(f) || is.function(f) && (isNamespace(environment(f)) || identical(environment(f), globalenv()))
     }, NA)
     if (all(lasting)) keep$funs <- funs
     ## (code made by another function can have data in it)
     if (utils::object.size(code) < 1e6) xtx_block_cache$entries <- c(list(keep), utils::head(entries, 63L))
     entry$funs <- funs
     entry
+}
+
+## The functions with these names. An argument of a function around the code
+## (`function(link) design_fuse({ link(eta) })`) is not looked at, since the
+## code may never use it: a name stands for it.
+xtx_block_funs <- function(names, env) {
+    late <- NULL
+    rest <- names
+    frame <- env
+    while (length(rest) && !identical(frame, globalenv()) && !isNamespace(frame) && !identical(frame, emptyenv())) {
+        there <- rest[match(rest, names(frame), 0L) > 0L]
+        if (length(there)) {
+            given <- as.list(eval(call("substitute", as.call(lapply(there, as.name))), frame))
+            code <- vapply(given, function(x) typeof(x) %in% c("language", "symbol") && nzchar(as.character(x)[1L]), NA)
+            late <- c(late, there[code])
+            rest <- setdiff(rest, there[code | vapply(given, is.function, NA)])
+        }
+        frame <- parent.env(frame)
+    }
+    if (is.null(late)) {
+        return(mget(names, envir = env, mode = "function", ifnotfound = list(NULL), inherits = TRUE))
+    }
+    funs <- rep(list(quote(late)), length(names))
+    names(funs) <- names
+    known <- setdiff(names, late)
+    funs[known] <- mget(known, envir = env, mode = "function", ifnotfound = list(NULL), inherits = TRUE)
+    funs
 }
 
 xtx_block_kinds <- function(funs, top) {

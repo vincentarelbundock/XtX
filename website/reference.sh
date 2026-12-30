@@ -56,7 +56,27 @@ convert() {
                 -e '/^#let doc-signature = ```\(r\|python\)$/a #| eval: false' "$f"
         } > "$f.tmp"
         mv "$f.tmp" "$f"
+        # - roxygen2 puts a <div> around code, whose end typst-doc prints as text
+        # - the lists and code of docstrings that mark_up() marked
+        perl -0pi -e '
+            s/#context \{\n  if target\(\) == "html" \[#(?:raw\("<\/div>"\)|context \{ if target\(\) == "html" \{ html\.elem\("div", attrs: \(class: "sourceCode[^"]*"\)\) \} \})\]\n\}\n//g;
+            s/^( *)XTXITEM /$1- /mg;
+            s/XTXCODE([0-9a-f]+)/"```\n" . pack("H*", $1) . "```"/ge;
+        ' "$f"
     done
+}
+
+# typst-doc joins the lines of a paragraph of a docstring: mark the items of
+# lists and the code after `::`, which convert() then writes
+mark_up() {
+    perl -0pi -e '
+        s{::\n\n((?:(?: {8,}[^\n]*)?\n)+)}{
+            my $code = $1; $code =~ s/\n+\z/\n/; $code =~ s/^ {8}//mg;
+            ":\n\n    XTXCODE" . unpack("H*", $code) . "\n\n"
+        }ge;
+        1 while s/^(( *)[*-] \S.*)\n\2  (?=[^\s"])/$1 /mg;
+        s/^( *)[*-] (?=\S)/\n$1XTXITEM /mg;
+    ' "$@"
 }
 
 convert r/man website/reference/r
@@ -67,4 +87,9 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/XtX"
 cp python/src/XtX/*.py "$tmp/XtX"
 perl -pi -e 's/^__all__ = \[$/from ._formulaic import FormulaicMaterializer\n__all__ = [\n    "FormulaicMaterializer",/' "$tmp/XtX/__init__.py"
+mark_up "$tmp"/XtX/*.py
 convert "$tmp/XtX" website/reference/python
+if grep -rlE 'XTXITEM|XTXCODE' website/reference; then
+    echo "a list or code of these docstrings was not converted" >&2
+    exit 1
+fi

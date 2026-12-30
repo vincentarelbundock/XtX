@@ -261,6 +261,33 @@ static inline void xtx_contraction_work(double *work, double cost)
 typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
 
+/* Sums in two levels.  A cell that adds its rows one at a time has an error
+   that grows with their number when they all round the same way: 9e-11 for
+   5e6 weights of 0.1.  A worker adds `every` rows to its accumulators, then
+   these to totals of their own, and clears them.  every is a multiple of
+   BLOCK, long enough for the second level to cost 1/128 of the first; it
+   depends on the dimensions only.  0: too few rows, nothing to do.
+   Set up by the calling thread; the accumulators may still be moved until the
+   first rows (part holds their addresses, `count` of them). */
+typedef struct {
+    int count, started;
+    xtx_len every, rows;
+    double **part, **total;
+    xtx_len *len;
+} xtx_sums;
+/* rows: those of the worker; work: the operations of a row */
+void xtx_sums_init(xtx_sums *S, xtx_len rows, double work, int count, double *const *part, const xtx_len *len);
+/* After `rows` more rows, at most xtx_sums_room() of them. */
+void xtx_sums_add(xtx_sums *S, xtx_len rows);
+static inline xtx_len xtx_sums_room(const xtx_sums *S, xtx_len rows)
+{
+    return S->every && S->every - S->rows < rows ? S->every - S->rows : rows;
+}
+/* The accumulators hold the whole sums. */
+void xtx_sums_end(xtx_sums *S);
+/* One for each of T workers, with accumulators acc[t] of len doubles. */
+xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len);
+
 /* The per-component arrays of a term have ncap entries (its number of
    components; more than SMAXC - 1 for xtx_core_fill() alone), in storage the host provides
    (xtx_core_term_store()), so that a term takes the memory of the
@@ -778,8 +805,8 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, i
      do { for each block of rows: xtx_stat_add(A, ...); } while (xtx_stat_next(A));
 
    xtx_stat_next() is 1 when the statistic needs another pass over the same
-   blocks (var and sd: two, a third when the squares of a group leave the range
-   of a double), and 0 once out (G x p) holds the results, `na` where a group
+   blocks (var and sd: two, and one more each when the sums or the squares of a
+   group leave the range of a double), and 0 once out (G x p) holds the results, `na` where a group
    has a missing value or too few rows.  "varying" gives 0 or 1 per group; the
    minimum or maximum of 0 and -0 is the first of them.  codes: 1..G, or NULL
    for one group; X: m x p, columns ld apart; w: NULL, or whole nonnegative
@@ -1360,6 +1387,9 @@ char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
 char *xtx_sql_rename_table(const char *from, const char *to);
+/* MySQL and MariaDB, all or nothing: `name` becomes `old`, and the table `with` becomes `name`. */
+char *xtx_sql_swap_table(const char *name, const char *old, const char *with);
+char *xtx_sql_delete_table(const char *name);		/* (an error where there is no such table, or a view) */
 char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);
