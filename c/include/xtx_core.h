@@ -893,6 +893,13 @@ int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol,
    tells whether column j contains shifted variable v. Pass NULL for T to
    reuse a previously checked K with new shifts. */
 void xtx_core_col_norms(xtx_len n, xtx_len p, const double *x, double *out);
+/* The constant to subtract from a variable with these n values, all of them
+   or a sample: their mean, when it is finite and farther from zero than
+   their standard deviation. Zero: leave the variable as it is. Any shift is
+   exact, so a sample that misleads costs accuracy only, and little: it is a
+   fraction f of the rows, whose variance s^2 it bounds from below, so that
+   1 + ((mean - shift) / s)^2 is at most about 2 / f over all of them. */
+double xtx_center_shift(xtx_len n, const double *x);
 int xtx_center_rows(xtx_len p);
 int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
                      const double *T, double *out);
@@ -1310,6 +1317,15 @@ char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
 /* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
 char *xtx_sql_copy(const char *name, const char *from);
+/* The rows used, or `limit` of them (< 0: all): n expressions over the source, named `names` (raw names; NULL: as they
+   are). */
+char *xtx_sql_rows(const char *select, const char *filter, int n, const char *const *exprs,
+		   const char *const *names, int limit);
+/* Expression e minus a constant (xtx_center_shift()). */
+char *xtx_sql_shift(const char *e, double shift);
+/* The norms of n columns over the rows used: the sum of squares s<i> of each and its largest absolute value m<i>, which
+   tells a column of zeros from one whose squares underflow (i from 1). */
+char *xtx_sql_norms(const char *select, const char *filter, int n, const char *const *exprs);
 /* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
 char *xtx_sql_key_range(const char *key, const char *from);
 /* SQLite: how the first value present in column `name` (raw name) of `select` is stored, "integer", "real", "text" or "blob",

@@ -293,6 +293,7 @@ xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
         design = xs,
         T = Tm[keep, keep, drop = FALSE],
         Rt = Rt,
+        G = mc$xtx,
         xty = mc$xty,
         xty_of = if (!is.null(mc$xty)) xtx_column_key(Y)
     )
@@ -302,7 +303,7 @@ xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
 ## The remote design with numeric variables shifted (their SQL).
 xtx_shifted <- function(x, shift) {
     for (nm in names(shift)) {
-        x$vars[[nm]]$sql <- sprintf("(%s - %s)", x$vars[[nm]]$sql, xtx_sql_double(shift[[nm]]))
+        x$vars[[nm]]$sql <- xtx_sql_text(x, "shift", x$vars[[nm]]$sql, shift[[nm]])
     }
     x
 }
@@ -323,6 +324,11 @@ xtx_center_sample <- function(D) {
         return(NULL)
     }
     plan <- D$plan
+    ## (no numeric variable, nothing to shift)
+    vars <- D$vars[xtx_terms_vars(plan$terms)$names]
+    if (!any(vapply(vars, function(v) v$kind == "numeric", NA))) {
+        return(NULL)
+    }
     sample <- xtx_remote_sample(D)
     if (!nrow(sample)) {
         return(NULL)
@@ -361,21 +367,15 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame), sums = NULL
         }
         num <- c(num, nm)
         s <- sums[[nm]]
-        if (!is.null(s)) {
-            mu <- s[["mean"]]
-            sdv <- s[["sd"]]
-        } else {
-            if (!is.null(idx)) {
-                v <- v[idx]
-            }
-            mu <- mean(v)
-            sdv <- stats::sd(v)
-        }
-        if (!is.finite(sdv)) {
-            sdv <- 0
-        }
         ## only variables whose mean is large compared with their spread
-        if (is.finite(mu) && abs(mu) > sdv) shift[[nm]] <- mu
+        mu <- if (is.null(s)) {
+            .Call(C_xtx_center_shift, as.double(if (is.null(idx)) v else v[idx]))
+        } else if (is.finite(s[["mean"]]) && abs(s[["mean"]]) > if (is.finite(s[["sd"]])) s[["sd"]] else 0) {
+            s[["mean"]]
+        } else {
+            0
+        }
+        if (mu != 0) shift[[nm]] <- mu
     }
     if (length(shift)) list(num = num, shift = shift)
 }
@@ -1086,6 +1086,21 @@ xtx_qr_solve <- function(qr, rhs) {
     xtx_qr_bs(R11, xtx_qr_bs(R11, rhs, transpose = TRUE))
 }
 
+## The same for a remote design with moments G = X'X and h = X'Y: from the
+## moments, unless the design is so badly conditioned (columns nearly
+## collinear, or far from zero and not centered, such as z + f:x) that they
+## have lost the digits. The rows are then read again, once per step. A step
+## multiplies the error by about its first relative size, so that after a
+## correction below sqrt(eps) the next would be at the level of rounding.
+xtx_qr_refine_remote <- function(D, R11, keep, b, Y, G, h, steps) {
+    kappa2 <- xtx_qr_kappa2(R11)
+    if (!(kappa2 > the$qr_refine)) {
+        return(b)
+    }
+    moments <- if (kappa2 <= the$qr_center) unname(G)
+    xtx_qr_refine(D, R11, keep, b, Y, moments, h, steps, sqrt(.Machine$double.eps))
+}
+
 ## Coefficients of the full design (zero for aliased columns, original
 ## column order) from those of the first `rank` pivoted columns.
 xtx_qr_full <- function(qr, b, fill = 0) {
@@ -1112,7 +1127,8 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
         ## X~'Y on the shifted design, solved with its well-conditioned
         ## factor, and mapped back (beta = T beta~)
         cc <- qr$centered
-        ht <- xtx_qr_xty(cc, cc$design, Y)[keep, , drop = FALSE]
+        h <- xtx_qr_xty(cc, cc$design, Y)
+        ht <- h[keep, , drop = FALSE]
         bt <- backsolve(cc$Rt, backsolve(cc$Rt, ht, transpose = TRUE))
         if (is.null(qr$G)) {
             ## in memory: refined from the residuals of the shifted design,
@@ -1123,6 +1139,7 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
             bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
             return(cc$T %*% bt)
         }
+        bt <- xtx_qr_refine_remote(cc$design, cc$Rt, keep, bt, Y, cc$G, h, steps)
         b <- cc$T %*% bt
         ## the moments of the solution, for sums of squares without a pass
         ## over the rows (see `qr.coef()` in ?design_methods)
@@ -1139,10 +1156,12 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
     ## (Cholesky is insensitive to column scaling). When that is already at
     ## the level of rounding, refinement cannot help.
     R11 <- xtx_qr_R11(qr)
-    if (xtx_qr_kappa2(R11) > the$qr_refine) {
-        b <- xtx_qr_refine(D, R11, keep, b, Y, qr$G, h, steps)
-    }
-    if (!is.null(qr$G)) {
+    if (is.null(qr$G)) {
+        if (xtx_qr_kappa2(R11) > the$qr_refine) {
+            b <- xtx_qr_refine(D, R11, keep, b, Y, steps = steps)
+        }
+    } else {
+        b <- xtx_qr_refine_remote(D, R11, keep, b, Y, qr$G, h, steps)
         attr(b, "moments") <- list(b = b, h = h[keep, , drop = FALSE], G = qr$G[keep, keep, drop = FALSE])
     }
     b
@@ -1153,16 +1172,17 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
 ## correction is at the level of rounding, or stops shrinking. A response
 ## whose residual or correction is not finite (entries near the largest
 ## double) keeps its last finite coefficients.
-xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr_steps) {
+xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr_steps, enough = 0) {
     p <- ncol(D)
     full <- function(b) {
         out <- matrix(0, p, ncol(b))
-        out[keep, ] <- b
+        ## (a response with missing values has none, and keeps them)
+        out[keep, ] <- ifelse(is.finite(b), b, 0)
         out
     }
-    ## X'(Y - X b): from the data in memory; for a remote design, from the
-    ## moments already computed (X'Y - X'X b), which refines the solution
-    ## of the normal equations without another pass
+    ## X'(Y - X b): from the rows or, given G = X'X and h = X'Y (a remote
+    ## design), from these moments, which refines the solution of the normal
+    ## equations without another pass
     residual <- function(b) {
         if (!is.null(G)) h - G %*% full(b) else xtx_p_crossprod(D, Y - xtx_p_mult(D, full(b)))
     }
@@ -1172,7 +1192,7 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr
         update <- .Call(C_xtx_qr_update, b, db, last)
         b <- update[[1L]]
         last <- update[[2L]]
-        if (last == 0) break
+        if (last <= enough) break
     }
     b
 }
@@ -1269,7 +1289,7 @@ setMethod("qr.qty", "xtx_qr", function(qr, y) {
     if (!is.null(qr$dense)) {
         return(xtx_qr_out(base::qr.qty(qr$dense, yy$Y)[seq_len(k), , drop = FALSE], yy, yy$rows[seq_len(k)]))
     }
-    out <- xtx_qr_bs(xtx_qr_R11(qr), xtx_p_crossprod(qr$design, yy$Y)[keep, , drop = FALSE], transpose = TRUE)
+    out <- xtx_qr_bs(xtx_qr_R11(qr), xtx_qr_xty(qr, qr$design, yy$Y)[keep, , drop = FALSE], transpose = TRUE)
     xtx_qr_out(out, yy, yy$rows[seq_len(k)])
 })
 
@@ -1299,6 +1319,9 @@ setMethod("qr.Q", "xtx_qr", function(qr, complete = FALSE, Dvec) {
     k <- qr$rank
     if (!is.null(qr$dense)) {
         return(unname(base::qr.Q(qr$dense)[, seq_len(k), drop = FALSE]))
+    }
+    if (k == 0L && inherits(qr$design, "xtx_remote")) {
+        stop("The rank of the design is 0: Q has no columns.", call. = FALSE)
     }
     xtx_qr_result(
         qr,

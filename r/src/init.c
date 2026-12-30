@@ -106,6 +106,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_quad_sel", (DL_FUNC) &xtx_jac_quad_sel, 9},
     {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 19},
     {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
+    {"xtx_center_shift", (DL_FUNC) &xtx_call_center_shift, 1},
     {"xtx_center_check", (DL_FUNC) &xtx_call_center_check, 3},
     {"xtx_center_closed", (DL_FUNC) &xtx_call_center_closed, 4},
     {"xtx_qr_plan", (DL_FUNC) &xtx_call_qr_plan, 5},

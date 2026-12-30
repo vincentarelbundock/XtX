@@ -30,6 +30,37 @@ void xtx_core_col_norms(xtx_len nr, xtx_len nc, const double *v, double *o)
     }
 }
 
+/* The mean as R's mean() computes it, in two passes. */
+static long double center_mean(xtx_len n, const double *x)
+{
+    long double s = 0.0, t = 0.0;
+    for (xtx_len i = 0; i < n; i++) s += x[i];
+    s /= n;
+    if (!isfinite((double) s)) return s;
+    for (xtx_len i = 0; i < n; i++) t += x[i] - s;
+    return s + t / n;
+}
+
+double xtx_center_shift(xtx_len n, const double *x)
+{
+    if (n < 1) return 0.0;
+    /* One pass over the distances to the first value, whose sums cancel little. */
+    double s[4] = {0}, ss[4] = {0};
+    xtx_len i = 0;
+    for (; i + 4 <= n; i += 4)
+	for (int j = 0; j < 4; j++) {
+	    double d = x[i + j] - x[0];
+	    s[j] += d;
+	    ss[j] += d * d;
+	}
+    for (; i < n; i++) { double d = x[i] - x[0]; s[0] += d; ss[0] += d * d; }
+    double sum = (s[0] + s[1]) + (s[2] + s[3]), mean = x[0] + sum / n;
+    double var = n > 1 ? ((ss[0] + ss[1]) + (ss[2] + ss[3]) - sum * (sum / n)) / (n - 1) : 0.0;
+    /* (a spread beyond the range of a double is no reason not to shift) */
+    double sd = isfinite(var) && var > 0 ? sqrt(var) : 0.0;
+    return isfinite(mean) && fabs(mean) > sd ? mean : 0.0;
+}
+
 int xtx_center_rows(xtx_len p)
 {
     if (p <= 0 || p > 2000) return 0;

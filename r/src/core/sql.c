@@ -1572,6 +1572,47 @@ char *xtx_sql_count_missing(const char *select, const char *expr)
     return sb_take(&b);
 }
 
+char *xtx_sql_rows(const char *select, const char *filter, int n, const char *const *exprs,
+		   const char *const *names, int limit)
+{
+    sbuf b;
+    int i;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    if (!n) sb_puts(&b, "1 AS xtx_one");
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(&b, ", ");
+	sb_puts(&b, exprs[i]);
+	if (names) { sb_puts(&b, " AS "); quote_into(&b, names[i]); }
+    }
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    if (limit >= 0) sb_printf(&b, " LIMIT %d", limit);
+    return sb_take(&b);
+}
+
+char *xtx_sql_shift(const char *e, double shift)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "(%s - ", e);
+    double_into(&b, shift);
+    sb_puts(&b, ")");
+    return sb_take(&b);
+}
+
+char *xtx_sql_norms(const char *select, const char *filter, int n, const char *const *exprs)
+{
+    sbuf b;
+    int i;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    for (i = 0; i < n; i++)
+	sb_printf(&b, "%sCOALESCE(SUM(%s * %s), 0) AS s%d, COALESCE(MAX(ABS(%s)), 0) AS m%d", i ? ", " : "",
+		  exprs[i], exprs[i], i + 1, exprs[i], i + 1);
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
 char *xtx_sql_key_range(const char *key, const char *from)
 {
     sbuf b;

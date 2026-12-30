@@ -74,6 +74,23 @@ deliberately when the R results change; the diff of `results.txt` is the
 review.
 - `scales.csv` holds reciprocal extreme inputs and their expected scaled values for both bindings.
 
+## qr() of remote designs
+
+`qr_remote_data.csv` is a small table and each row of `qr_remote.csv` a design
+on it (`formula` in R's syntax, rows scaled by `scale` and selected by
+`filter`), with what `qr()` must give in both packages, in a database:
+
+- `rank` and `pivot` (from 1), those of `lm()`, which the R test checks;
+- `y` and `y2`, the coefficients of these responses: the exact least squares
+  solutions, computed in rational arithmetic, not by XtX. The tests compare
+  them to a relative 1e-7: the coefficients of `not_centered` and
+  `near_kept` are wrong by more than 1e-6 unless they are refined from the rows;
+- `qr` and `coef`, the numbers of statements that `qr()` and `qr.coef()`
+  send once the levels are known. For `coef`, 2 stands for 2 to 4: a refinement
+  from the rows is one statement per step, and rounding decides their number.
+
+Regenerate with `python r/inst/golden/qr_remote.py` (needs the Python package).
+
 ## Numerical and dispatch boundaries
 
 The hand-written fixtures below are independent of the generated results.

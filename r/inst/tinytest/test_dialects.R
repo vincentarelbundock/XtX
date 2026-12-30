@@ -84,6 +84,16 @@ for (db in names(cons)) {
     a <- design_statistic(R, "sum", by = design_groups(R, "g"))
     b <- rowsum(as.matrix(D), k$g)
     expect_equal(unname(as.matrix(a)[order(rownames(a)), ]), unname(b), info = db)
+    ## qr()
+    for (fml in list(~ x + f, ~ I(x + 1000) * g, ~ x + I(2 * x) + factor(i))) {
+        R1 <- design_matrix(fml, con, table = "xtx_r", na.action = na.omit)
+        k1 <- m[complete.cases(m[all.vars(fml)]), ]
+        q <- qr(R1)
+        q1 <- qr(design_matrix(fml, k1))
+        info <- paste(db, deparse(fml))
+        expect_equal(q$pivot, q1$pivot, info = info)
+        expect_equal(as.vector(qr.coef(q, "y")), as.vector(qr.coef(q1, k1$y)), info = info)
+    }
     ## several operations as one statement
     y <- design_column(R, "y")
     w <- design_column(R, "w")

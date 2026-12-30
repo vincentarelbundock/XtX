@@ -2,6 +2,15 @@
 
 * Remote queries always quote column names, so `y^2` of a column with a name
   such as `year` or `my y` takes the same work as with a plain name.
+* `qr.coef()` on a remote design keeps its accuracy when the design is badly
+  conditioned: nearly collinear columns, or variables far from zero that
+  cannot be centered, such as `~ z + f:x`. The coefficients could be wrong by
+  several percent without a warning. They are now refined from the rows, with
+  one to three more queries for such designs only.
+* `qr()` of a remote design stops when the squares of a column underflow. It
+  used to drop the column. `qr.Q()` of a design of rank 0 has a clear error.
+* `qr()` of a remote design without numeric variables no longer reads a sample
+  of rows, and `qr.qty(q, y)` after `q <- qr(D, y = y)` sends no query.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the

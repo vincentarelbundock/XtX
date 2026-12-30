@@ -444,7 +444,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"tuple", "S"}, {"levels", "ssSn"},
-    {"numbers", "sss"}, {"first_type", "ss"},
+    {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
 };
 enum { MAX_ARGS = 9 };
 
@@ -505,6 +505,12 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "key_range")) *out = xtx_sql_key_range(str(a), str(a + 1));
     else if (!strcmp(op, "copy")) *out = xtx_sql_copy(str(a), str(a + 1));
     else if (!strcmp(op, "numbers")) *out = xtx_sql_numbers(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "rows")) {
+        if (a[3].n && a[3].n != a[2].n) return -2;
+        *out = xtx_sql_rows(str(a), str(a + 1), a[2].n, a[2].s, a[3].s, a[4].n ? num(a + 4) : -1);
+    }
+    else if (!strcmp(op, "shift")) *out = xtx_sql_shift(str(a), a[1].x[0]);
+    else if (!strcmp(op, "norms")) *out = xtx_sql_norms(str(a), str(a + 1), a[2].n, a[2].s);
     else if (!strcmp(op, "first_type")) *out = xtx_sql_first_type(str(a), str(a + 1));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;

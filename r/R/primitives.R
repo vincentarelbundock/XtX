@@ -1167,7 +1167,12 @@ xtx_p_colnorms <- function(x) {
     if (!xtx_is_column(x)) {
         return(.Call(C_xtx_col_norms, if (is.matrix(x)) x else matrix(x, ncol = 1L)))
     }
-    sqrt(xtx_colsum(x * x))
+    sql <- unclass(x)$sql
+    fr <- xtx_frame_ready(unclass(x)$frame, sql)
+    v <- unlist(xtx_query(fr, xtx_sql_text(fr, "norms", fr$src$select, fr$filter, sql)))
+    ss <- v[paste0("s", seq_along(sql))]
+    ## (the squares of a small column underflow: any positive value tells that it is not zero)
+    unname(ifelse(ss > 0, sqrt(ss), v[paste0("m", seq_along(sql))]))
 }
 
 ## ---- designs ----

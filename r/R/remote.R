@@ -927,9 +927,7 @@ xtx_remote_inputs <- function(D) {
 
 XTX_SAMPLE_LIMIT <- 2000L
 xtx_remote_sample <- function(D, n = XTX_SAMPLE_LIMIT) {
-    cols <- xtx_remote_inputs(D)
-    sel <- if (length(cols)) paste0("s.", xtx_qi(D, cols), collapse = ", ") else "1 AS xtx_one"
-    xtx_query(D, sprintf("SELECT %s FROM (%s) AS s WHERE %s LIMIT %d", sel, D$src$select, D$filter, n))
+    xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), n))
 }
 
 ## Terms of the design: their variables, and whether SQL computes them
@@ -1459,10 +1457,9 @@ print.summary.xtx_remote <- function(x, ...) {
 
 ## ---- the in-memory design of rows read from the database ----
 
-## The query reading columns of the rows used.
-xtx_chunk_sql <- function(D, cols) {
-    sel <- if (length(cols)) paste0("s.", xtx_qi(D, cols), collapse = ", ") else "1 AS xtx_one"
-    sprintf("SELECT %s FROM (%s) AS s WHERE %s", sel, D$src$select, D$filter)
+## The query reading columns of the rows used, or of `limit` of them (-1: all).
+xtx_chunk_sql <- function(D, cols, limit = -1L) {
+    xtx_sql_text(D, "rows", D$src$select, D$filter, sprintf("s.%s", xtx_qi(D, cols)), NULL, limit)
 }
 
 ## The in-memory design of rows read from the database (a sample for the

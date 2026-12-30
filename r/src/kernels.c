@@ -484,6 +484,11 @@ SEXP xtx_call_center_rows(SEXP p)
     return ScalarInteger(xtx_center_rows(asInteger(p)));
 }
 
+SEXP xtx_call_center_shift(SEXP x)
+{
+    return ScalarReal(xtx_center_shift(XLENGTH(x), REAL_RO(x)));
+}
+
 SEXP xtx_call_center_check(SEXP product, SEXP target, SEXP T)
 {
     int p = ncols(T), m = nrows(target);

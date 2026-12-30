@@ -1,0 +1,99 @@
+## qr() of remote designs: against exact solutions shared with the Python
+## package (inst/golden/qr_remote.csv, written by qr_remote.py), with the
+## numbers of statements, and the edge cases of the factor.
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE)) {
+    exit_file("duckdb is not installed")
+}
+source("helpers.R")
+
+dir <- system.file("golden", package = "XtX")
+d <- read.csv(file.path(dir, "qr_remote_data.csv"))
+cases <- read.csv(file.path(dir, "qr_remote.csv"), colClasses = "character")
+numbers <- function(s) as.numeric(replace(s <- strsplit(s, " ")[[1L]], s == "NA", NA))
+
+con <- test_con()
+DBI::dbWriteTable(con, "d", d)
+log <- new.env()
+op <- options(xtx.sql_log = log)
+## the value of an expression, and the number of statements it sends
+sent <- function(expr) {
+    log$sql <- NULL
+    value <- expr
+    list(value = value, n = length(log$sql))
+}
+
+for (i in seq_len(nrow(cases))) {
+    k <- cases[i, ]
+    fml <- as.formula(k$formula)
+    D <- design_matrix(fml, con, table = "d")
+    e <- d
+    if (nzchar(k$filter)) {
+        D <- D[with(D, z > 0), ]
+        e <- subset(e, z > 0)
+    }
+    y <- list(y = "y", y2 = "y2")
+    w <- rep(1, nrow(e))
+    if (nzchar(k$scale)) {
+        D <- with(D, w) * D
+        y <- list(y = DBI::SQL("w * y"), y2 = DBI::SQL("w * y2"))
+        w <- e$w
+    }
+    invisible(colnames(D)) # (the levels of the factors are read once)
+    q <- sent(qr(D))
+    expect_equal(q$n, as.integer(k$qr), info = k$name)
+    q <- q$value
+    expect_equal(q$rank, as.integer(k$rank), info = k$name)
+    expect_equal(q$pivot, numbers(k$pivot), info = k$name)
+    ## the columns lm() keeps, and their order
+    mf <- model.frame(fml, e)
+    s <- w[match(rownames(mf), rownames(e))]
+    lm <- lm.fit(model.matrix(fml, mf) * s, seq_along(s))
+    expect_equal(q$rank, lm$rank, info = k$name)
+    expect_equal(q$pivot, lm$qr$pivot, info = k$name)
+    for (v in names(y)) {
+        b <- sent(qr.coef(q, y[[v]]))
+        expect_equal(as.vector(b$value), numbers(k[[v]]), tolerance = 1e-7, info = paste(k$name, v))
+        ## (2 to 4 statements when the coefficients are refined from the rows)
+        expect_true(if (k$coef == "1") b$n == 1L else b$n %in% 2:4, info = paste(k$name, v))
+    }
+}
+
+## A year and its square: X'X alone leaves 4 digits. The last coefficient
+## does not depend on the origin of the year.
+set.seed(3)
+e <- data.frame(year = sample(1990:2019, 20000, TRUE) + 0)
+e$y <- 0.3 * e$year - 0.01 * (e$year - 2005)^2 + rnorm(20000)
+DBI::dbWriteTable(con, "dy", e)
+b <- qr.coef(qr(design_matrix(~ year + I(year^2), con, table = "dy")), "y")
+b2 <- coef(lm(y ~ year + I(year^2), transform(e, year = year - 2005)))
+expect_equal(b[[3]], b2[[3]], tolerance = 1e-10)
+
+## A response with a missing value has no coefficients, also when they are
+## refined from the rows (z + f:far cannot be centered).
+DBI::dbWriteTable(con, "dm", transform(d, ym = replace(y, 3, NA)))
+q <- qr(design_matrix(~ z + f:far, con, table = "dm"))
+b <- unclass(qr.coef(q, c("ym", "y")))
+expect_true(all(is.na(b[, 1])))
+expect_equal(as.vector(b[, 2]), numbers(cases$y[cases$name == "not_centered"]), tolerance = 1e-7)
+
+## With the response, X'y comes from the scan of X'X, for qr.qty() too.
+D <- design_matrix(~ x + f, con, table = "d")
+q <- qr(D, y = with(D, y))
+b <- sent(qr.qty(q, with(D, y)))
+expect_equal(b$n, 0L)
+expect_equal(as.vector(b$value), as.vector(qr.qty(qr(D), "y")))
+
+## Rank 0: no columns of Q.
+q <- qr(design_matrix(~ 0 + zero, con, table = "d"))
+expect_equal(q$rank, 0L)
+expect_error(qr.Q(q), "rank of the design is 0")
+
+## Squares that underflow are an error, not a column of zeros.
+DBI::dbWriteTable(con, "du", transform(d, tiny = z * 1e-200))
+expect_error(qr(design_matrix(~ tiny + x, con, table = "du")), "underflow")
+
+options(op)
+test_con_done(con)
