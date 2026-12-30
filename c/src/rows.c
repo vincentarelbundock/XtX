@@ -1882,11 +1882,46 @@ void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int b
     }
 }
 
+/* Are the rows of two designs without scales the same? */
+static int same_rows_of(const xtx_jrows *A, const xtx_jrows *B)
+{
+    const xtx_rows *a = A->d[0], *b = B->d[0];
+    if (A->nd != 1 || A->s[0] || A->n != B->n || A->p != B->p || a->nterm != b->nterm) return 0;
+    for (int t = 0; t < a->nterm; t++) {
+	const rterm *u = &a->term[t], *v = &b->term[t];
+	if (u->off != v->off || u->count != v->count || !same_layout(u, v)) return 0;
+	for (xtx_len r0 = 0; r0 < A->n; r0 += SCAN_ROWS)
+	    if (!same_values(u, v, A->n, NULL, r0, A->n - r0 < SCAN_ROWS ? (int) (A->n - r0) : SCAN_ROWS)) return 0;
+    }
+    return 1;
+}
+
+/* The scale of B as weights: multiplied into the rows of B, an extreme one
+   takes them out of range where w x y is not. NULL when B has no such scale. */
+static const double *extreme_scale(const xtx_jrows *B)
+{
+    const double *s = B->s[0];
+    if (B->nd != 1 || !s || !B->n || xtx_core_safe_scale(s, B->scalar[0] ? 1 : B->n)) return NULL;
+    if (!B->scalar[0]) return s;
+    double *w = (double *) xtx_alloc((size_t) B->n, sizeof(double));
+    for (xtx_len i = 0; i < B->n; i++) w[i] = s[0];
+    return w;
+}
+
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads_req, double *o)
 {
+    xtx_jrows plain;
+    const double *scale = B && !w && !rows ? extreme_scale(B) : NULL;
+    if (scale) {
+	w = scale;
+	plain = *B;
+	plain.s[0] = NULL;
+	plain.scalar[0] = 0;
+	B = !ca && !cb && same_rows_of(A, &plain) ? NULL : &plain;
+    }
     int same = B == NULL;
     int sym = same && cb == NULL;
     if (same) B = A;

@@ -228,6 +228,8 @@
   `row_kernel()` and product loss callback interfaces have been removed.
 * For differences of predictions, use `quadratic_diagonal(D1 - D0, V)`
   in place of `bilinear_diagonal()`.
+* `crossprod(D, weights = w)` is exactly symmetric for weights near `1e200`, and
+  an entry is no longer infinite where only `w * x` is too large.
 
 # XtX 0.0.1.7
 
