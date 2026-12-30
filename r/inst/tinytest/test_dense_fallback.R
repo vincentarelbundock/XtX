@@ -73,7 +73,7 @@ expect_equal(as.matrix(w * D - (2 * w) * S), w * M - 2 * w * M, check.attributes
 
 # plain matrices: quadratic_diagonal(), grouped design_statistic()
 J <- w * M
-expect_identical(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)))
+expect_equal(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)), tolerance = 1e-14)
 expect_identical(design_statistic(J, "sum", by = g), rowsum(J, g))
 expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table(g)), check.attributes = FALSE)
 expect_identical(colSums(J), base::colSums(J))

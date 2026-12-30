@@ -8,9 +8,6 @@
 #include <string.h>
 #include <limits.h>
 #include "xtx_core.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* ------------------------------------------------------------------------
    Structured grouped sums.
@@ -62,26 +59,7 @@ typedef struct {
     const int *const *codes;
     const double *w;
     const int *G;
-    const double *const *columns;
 } gsum_ctx;
-
-/* On a narrow additive numeric design, read each column in place and
-   compute a row's weighted values once for all groupings. */
-enum { GSUM_DIRECT_MAX = 8 };
-
-static void gsum_direct_rows(const gsum_ctx *C, xtx_len start, int nb, double **acc, const double *wb)
-{
-    int Q = C->Q;
-    for (int r = 0; r < nb; r++) {
-        double values[GSUM_DIRECT_MAX];
-        values[0] = wb[r];
-        for (int j = 1; j < Q; j++) values[j] = wb[r] * C->columns[j][start + r];
-        for (int k = 0; k < C->nk; k++) {
-            double *group = acc[k] + (size_t) Q * (C->codes[k][start + r] - 1);
-            for (int j = 0; j < Q; j++) group[j] += values[j];
-        }
-    }
-}
 
 /* Sums by group of m <= GSUM_COLS columns x (scaled by w, unless NULL)
    over rows i0 .. i1 - 1, into d, G x m interleaved: the sums of group g
@@ -174,8 +152,7 @@ static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int
 	    term_block(&S->t[t], n, i0, nb, F[t], N[t]);
 	}
 	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
-	if (C->columns) gsum_direct_rows(C, i0, nb, acc, wb);
-	for (int k = 0; !C->columns && !C->ncount && k < C->nk; k++) {
+	for (int k = 0; !C->ncount && k < C->nk; k++) {
 	    const int *ck = C->codes[k] + i0;
 	    double *a = acc[k];
 	    for (int it = 0; it < C->nsimple; it++) {
@@ -272,6 +249,14 @@ int xtx_core_gsum_rows(const sctx *S)
     return gsum_offsets(S, NULL, &work);
 }
 
+int xtx_core_gsum_fits(const sctx *S, int nk, const int *G)
+{
+    double Q = xtx_core_gsum_rows(S);
+    if (Q <= 2.0 * (S->p + 1.0)) return 1;
+    for (int k = 0; k < nk; k++) if (Q * G[k] > 33554432.0) return 0;
+    return 1;
+}
+
 void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const int *G,
 			  const double *w, int nthreads, double **mats)
 {
@@ -281,18 +266,9 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     int *toff = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int));
     double work;
     int Q = gsum_offsets(&S, toff, &work);
-    const double *columns[GSUM_DIRECT_MAX];
-    int direct_cols = nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX;
-    for (int t = 0; direct_cols && t < S.nt; t++) {
-        if (toff[t] < 0) continue;
-        const sterm *term = &S.t[t];
-        direct_cols = term->nf == 0 && term->nn == 1 && term->nnc[0] == term->ns;
-        if (direct_cols)
-            for (int j = 0; j < term->ns; j++) columns[toff[t] + j] = term->num[0] + (xtx_len) j * n;
-    }
     int *bycol = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nbc = 0;
     int *rterm = (int *) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nrt = 0;
-    for (int t = 0; !direct_cols && t < S.nt; t++) {
+    for (int t = 0; t < S.nt; t++) {
 	nbc += bycol[t] = toff[t] >= 0 && gsum_bycol(&S.t[t]);
 	if (toff[t] >= 0 && !bycol[t]) rterm[nrt++] = t;
     }
@@ -304,7 +280,7 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
             rterm[nsimple++] = t;
         }
     }
-    int ncount = !direct_cols && nrt == 0;
+    int ncount = nrt == 0;
     /* one accumulator: the nk matrices */
     xtx_len *off = (xtx_len *) xtx_alloc((size_t) nk + 1, sizeof(xtx_len));
     off[0] = 0;
@@ -349,8 +325,7 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	for (int k = 0; k < nk; k++)
 	    dacc[t][k] = nbc + ncount > 0 ? (double *) xtx_alloc((size_t) (nbc + ncount) * G[k], sizeof(double)) : NULL;
     }
-    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, ncount, codes, w, G,
-                   direct_cols ? columns : NULL };
+    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, ncount, codes, w, G };
     gsum_job job = { &C, acc, dacc, wb, F, N };
     for (int t = 0; t < T; t++) {
         if (t) xtx_clear_output(bufs[t], len);

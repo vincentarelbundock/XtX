@@ -1,0 +1,29 @@
+# The core chooses the number of threads: a count (capped), 0 for all, a
+# fraction rounded up; by default half of them, or fewer under a CPU quota.
+library(XtX)
+threads <- function(n, most) .Call(XtX:::C_xtx_threads, n, most)
+expect_identical(
+    vapply(c(0, 0.5, 0.01, 6, 99, 1), threads, 0L, most = 16L),
+    c(16L, 8L, 1L, 6L, 16L, 1L)
+)
+expect_identical(threads(NA_real_, 1L), 1L)
+expect_true(threads(NA_real_, 16L) %in% 1:8)
+
+if (!at_home() || !identical(Sys.info()[["sysname"]], "Linux") || !nzchar(Sys.which("systemd-run"))) {
+    exit_file("control groups")
+}
+run <- function(quota, code) {
+    suppressWarnings(system2(
+        "systemd-run",
+        c("--user", "--scope", "-q", "-p", paste0("CPUQuota=", quota, "%"), file.path(R.home("bin"), "Rscript"), "-e", shQuote(code)),
+        stdout = TRUE, stderr = FALSE,
+        env = paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = ":")))
+    ))
+}
+m <- XtX:::xtx_max_threads()
+if (nzchar(Sys.getenv("OMP_NUM_THREADS")) || m < 6L || !identical(run(100, "cat(1)"), "1")) {
+    exit_file("no control group of this user, or too few processors")
+}
+expect_identical(run(250, "cat(XtX:::design_threads())"), "2")
+expect_identical(run(250, "options(xtx.threads = 4); cat(XtX:::design_threads())"), "4")
+expect_identical(run(250, "options(xtx.threads = 0); cat(XtX:::design_threads())"), as.character(m))

@@ -144,16 +144,17 @@ SEXP build_sctx(sctx *S, SEXP setup, SEXP vars)
     return variable;
 }
 
-SEXP xtx_numeric_gram(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP threads)
+/* X' diag(w) Y of two designs, or NULL when the core prefers the row entries. */
+SEXP xtx_cross(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP w, SEXP cap, SEXP threads)
 {
     sctx A, B;
     PROTECT(build_sctx(&A, sa, va));
     PROTECT(build_sctx(&B, sb, vb));
-    if (A.n != B.n) error("non-conformable arguments");
+    if (A.n != B.n || (!isNull(w) && (!isReal(w) || XLENGTH(w) != A.n))) error("non-conformable arguments");
     SEXP out = PROTECT(allocMatrix(REALSXP, A.p, B.p));
-    xtx_core_numeric_gram(&A, &B, asInteger(threads), REAL(out));
+    int ok = xtx_core_cross(&A, &B, isNull(w) ? NULL : REAL_RO(w), asReal(cap), asInteger(threads), REAL(out));
     UNPROTECT(3);
-    return out;
+    return ok ? out : R_NilValue;
 }
 
 /* list(ok, scans): the verdict and the scans of the variables it read (a
@@ -208,22 +209,26 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
     return out;
 }
 
-/* The two size estimates used for sparse crossproducts and grouped sums.
+/* Does the core sum the columns by groups of G[k] levels from tables? */
+SEXP xtx_gsum_fits(SEXP setup, SEXP vars, SEXP G)
+{
+    sctx S;
+    PROTECT(build_sctx(&S, setup, vars));
+    int ok = xtx_core_gsum_fits(&S, LENGTH(G), INTEGER_RO(G));
+    UNPROTECT(1);
+    return ScalarLogical(ok);
+}
+
+/* The entries of a row, used for sparse crossproducts.
    Structured eligibility has already checked the term dimensions. */
 SEXP xtx_struct_info(SEXP setup, SEXP vars)
 {
     sctx S;
     PROTECT(build_sctx(&S, setup, vars));
-    SEXP out = PROTECT(allocVector(REALSXP, 2));
-    double width = 0, rows = 2;
-    for (int t = 0; t < S.nt; t++) {
-        width += S.t[t].ns;
-        rows += (double) S.t[t].L * S.t[t].ns;
-    }
-    REAL(out)[0] = width;
-    REAL(out)[1] = rows;
-    UNPROTECT(2);
-    return out;
+    double width = 0;
+    for (int t = 0; t < S.nt; t++) width += S.t[t].ns;
+    UNPROTECT(1);
+    return ScalarReal(width);
 }
 
 /* X'WX (p x p); with Y (or NULL), that of [X Y] (see xtx_core_struct_gram()). */
@@ -384,31 +389,28 @@ SEXP xtx_contract_mult(SEXP setup, SEXP vars, SEXP B_, SEXP nthreads_)
     return out;
 }
 
-/* diag(X V X') for a finite p x p double V, or NULL when the tables would
-   hold more than cap doubles. */
-SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_)
+/* list(xb, diag_xvxt) of n values each; no xb when b is NULL. */
+SEXP prediction(R_xlen_t n, SEXP b)
 {
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    if (!isReal(V_) || !isMatrix(V_) || nrows(V_) != S.p || ncols(V_) != S.p)
-	error("non-conformable arguments");
-    SEXP out = PROTECT(allocVector(REALSXP, S.n));
-    int ok = xtx_core_quad(&S, REAL_RO(V_), asReal(cap_), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return ok ? out : R_NilValue;
+    const char *names[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    if (!isNull(b)) SET_VECTOR_ELT(out,0,allocVector(REALSXP,n));
+    SET_VECTOR_ELT(out,1,allocVector(REALSXP,n));
+    UNPROTECT(1);
+    return out;
 }
 
+/* prediction() of X b and diag(X V X') for a finite p x p double V, or NULL
+   when the tables would hold more than cap doubles. */
 SEXP xtx_contract_predict(SEXP setup, SEXP vars, SEXP b, SEXP V, SEXP cap, SEXP threads)
 {
     sctx S;
     PROTECT(build_sctx(&S,setup,vars));
-    if (!isReal(b) || XLENGTH(b)!=S.p || !isReal(V) || !isMatrix(V) ||
+    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=S.p)) || !isReal(V) || !isMatrix(V) ||
         nrows(V)!=S.p || ncols(V)!=S.p) error("Invalid prediction arguments");
-    const char *names[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
-    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,S.n));
-    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,S.n));
-    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(q),REAL_RO(b),REAL(xb));
+    SEXP out = PROTECT(prediction(S.n, b));
+    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(VECTOR_ELT(out,1)),
+                              isNull(b) ? NULL : REAL_RO(b), isNull(b) ? NULL : REAL(VECTOR_ELT(out,0)));
     UNPROTECT(2);
     return ok ? out : R_NilValue;
 }
@@ -423,37 +425,28 @@ SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
     return ScalarLogical(r);
 }
 
-/* The part of xtx_contract_gsum() that depends on the design only, as a
-   double vector (the host caches it per design). */
-SEXP xtx_contract_gsum_plan(SEXP setup, SEXP vars)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    R_xlen_t n = (R_xlen_t) (xtx_core_gsum_plan_size(&S) / sizeof(double));
-    SEXP plan = PROTECT(allocVector(REALSXP, n));
-    xtx_core_gsum_plan(&S, REAL(plan));
-    UNPROTECT(2);
-    return plan;
-}
-
 /* The G x p sums of the columns within groups from the Q x G cells M of
-   xtx_fe_struct_gsum(), with the plan of xtx_contract_gsum_plan() (NULL:
-   made here). */
-SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_, SEXP plan_)
+   xtx_fe_struct_gsum(). */
+SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_)
 {
     sctx S;
     PROTECT(build_sctx(&S, setup, vars));
     if (!isReal(M_) || !isMatrix(M_)) error("internal error: the cells must be a double matrix");
     int G = ncols(M_);
     SEXP out = PROTECT(allocMatrix(REALSXP, G, S.p));
-    if (plan_ == R_NilValue) {
-	xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
-    } else {
-	if (!isReal(plan_)) error("internal error: the plan must be a double vector");
-	xtx_core_gsum_apply(&S, REAL_RO(plan_), (xtx_len) XLENGTH(plan_), REAL_RO(M_), nrows(M_), G, REAL(out));
-    }
+    xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
     UNPROTECT(2);
     return out;
+}
+
+/* diag(X V X') of a double matrix, or NULL when the core declines. */
+SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
+{
+    if (!isReal(X) || !isMatrix(X) || !isReal(V) || XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) return R_NilValue;
+    SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out));
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
 }
 
 SEXP xtx_struct_gram_diag(SEXP setup, SEXP vars, SEXP w_, SEXP nthreads_)

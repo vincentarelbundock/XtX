@@ -2,7 +2,8 @@ design_threads <- function(n = NULL) {
     if (is.null(n)) {
         n <- getOption("xtx.threads")
         if (is.null(n)) {
-            n <- if (xtx_is_r_check()) 1L else 0.5
+            ## (NA: the core's choice)
+            return(if (xtx_is_r_check()) 1L else .Call(C_xtx_threads, NA_real_, xtx_max_threads()))
         }
         return(xtx_resolve_threads(n, warn = FALSE))
     }
@@ -21,13 +22,7 @@ xtx_in_fork <- function() {
 ## The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one
 ## in a process forked from the one that loaded the package, where OpenMP's
 ## threads do not exist (see r/src/init.c).
-xtx_max_threads <- function() {
-    lim <- suppressWarnings(as.integer(Sys.getenv("OMP_THREAD_LIMIT")))
-    if (is.na(lim) || lim < 1L) {
-        lim <- .Machine$integer.max
-    }
-    max(1L, min(.Call(C_xtx_omp_max_threads), lim))
-}
+xtx_max_threads <- function() .Call(C_xtx_omp_max_threads)
 
 ## For the tests: the fewest rows of a chunk of a threaded reduction (8192;
 ## also half of it per chunk of R's fill), set to `n` (unless NULL) so that
@@ -49,27 +44,13 @@ xtx_resolve_threads <- function(n, warn) {
         )
     }
     m <- xtx_max_threads()
-    if (n == 0) {
-        return(m)
+    if (warn && n > m) {
+        warning(
+            sprintf("Asked for %.0f threads while the maximum is %d. Set to %d threads instead.", n, m, m),
+            call. = FALSE
+        )
     }
-    if (n < 1) {
-        return(max(1L, as.integer(ceiling(m * n))))
-    }
-    if (n > m) {
-        if (warn) {
-            warning(
-                sprintf(
-                    "Asked for %d threads while the maximum is %d. Set to %d threads instead.",
-                    as.integer(n),
-                    m,
-                    m
-                ),
-                call. = FALSE
-            )
-        }
-        return(m)
-    }
-    as.integer(n)
+    .Call(C_xtx_threads, n, m)
 }
 
 ## Under R CMD check, detected as fixest does (many _R_CHECK* variables).

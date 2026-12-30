@@ -161,14 +161,6 @@ SEXP xtx_c_sql_quote(SEXP x)
     return out;
 }
 
-SEXP xtx_c_sql_is_column(SEXP x)
-{
-    SEXP out = PROTECT(allocVector(LGLSXP, XLENGTH(x)));
-    for (R_xlen_t i = 0; i < XLENGTH(x); i++) LOGICAL(out)[i] = xtx_sql_is_column(cstr(x, (int) i));
-    UNPROTECT(1);
-    return out;
-}
-
 SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
 {
     int n = LENGTH(j), i;

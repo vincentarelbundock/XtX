@@ -22,8 +22,9 @@ For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
 The options of the package, set with \code{\link[=options]{options()}} as in
 \code{options(xtx.threads = 4)}:
 \itemize{
-\item \code{xtx.threads} (default: half of the available threads, rounded up, as
-in fixest; one thread during \verb{R CMD check}): the number of threads of
+\item \code{xtx.threads} (default: half of the available threads, rounded up,
+or fewer in a container with a smaller CPU limit (Linux) unless
+\code{OMP_NUM_THREADS} is set; one thread during \verb{R CMD check}): the number of threads of
 the dense fill and of the kernels: an integer, \code{0} for all available
 threads, or a number strictly between 0 and 1 for that fraction of
 them (rounded up). The available threads are those OpenMP reports,

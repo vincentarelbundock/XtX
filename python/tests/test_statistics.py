@@ -162,3 +162,83 @@ def test_repeated_column_means(engine):
                                    / np.bincount(keys[0], weights=keys[1]))
     finally:
         con.close()
+
+
+def _exact(v, f):
+    """The variance and standard deviation of v with frequencies f in rational arithmetic, rounded once."""
+    from fractions import Fraction
+    from math import isqrt
+
+    v = [Fraction(float(a)) for a in v]
+    n = sum(map(int, f))
+    m = sum(a * int(k) for a, k in zip(v, f)) / n
+    s = sum(int(k) * (a - m) ** 2 for a, k in zip(v, f)) / (n - 1)
+    root = Fraction(0)
+    if s:
+        shift = 2 ** (2 * max(0, 200 + (s.denominator.bit_length() - s.numerator.bit_length()) // 2))
+        root = Fraction(isqrt(s.numerator * shift // s.denominator), isqrt(shift))
+    try:
+        return float(s), float(root)
+    except OverflowError:
+        return np.inf, float(root)
+
+
+@pytest.mark.parametrize("name", ["plain", "offset", "adjacent", "first is far", "large", "small", "integers",
+                                  "constant", "mixed"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_variance_against_exact_arithmetic(name, weighted):
+    r = np.random.default_rng(4)
+    n, G = 5000, 7
+    z = r.normal(size=n)
+    x = {"plain": z, "offset": 1e12 + z, "adjacent": 2.0**53 + 2 * r.integers(0, 2, n),
+         "first is far": np.where(np.arange(n) < 20, 1e8, 0) + z, "large": 1e160 * z, "small": 1e-170 * z,
+         "integers": r.integers(-3, 4, n).astype(float), "constant": np.full(n, 0.1),
+         "mixed": z * 10.0 ** r.integers(-12, 12, n)}[name]
+    g = r.integers(0, G, n)
+    w = r.integers(0, 4, n) if weighted else np.ones(n, dtype=int)
+    for by in (None, g):
+        var, sd = (XtX.design_statistic(np.column_stack([x, x[::-1]]), s, by=by, weights=w if weighted else None)
+                   for s in ("var", "sd"))
+        var, sd = np.asarray(var).reshape(-1, 2), np.asarray(sd).reshape(-1, 2)
+        for k in range(len(var)):
+            keep = np.ones(n, dtype=bool) if by is None else g == k
+            v, s = _exact(x[keep], w[keep])
+            np.testing.assert_allclose(var[k, 0], v, rtol=4e-16, atol=5e-324)
+            np.testing.assert_allclose(sd[k, 0], s, rtol=4e-16)
+
+
+def test_statistics_do_not_depend_on_the_blocks():
+    from XtX import _core
+
+    r = np.random.default_rng(5)
+    x = np.asfortranarray(1e9 + r.normal(size=(1000, 2)))
+    x[3, 1] = np.nan
+    g = r.integers(1, 5, 1000).astype(np.int32)
+    for stat in ("min", "max", "varying", "nobs", "var", "sd"):
+        got = []
+        for step in (1000, 7, 1):
+            state, out = _core.stat_new(stat, 5, 2), None
+            while out is None:
+                for i in range(0, 1000, step):
+                    _core.stat_add(state, min(step, 1000 - i), g[i:i + step], x[i:i + step], None)
+                out = _core.stat_next(state)
+            got.append(out)
+        np.testing.assert_array_equal(got[0], got[1])
+        np.testing.assert_array_equal(got[0], got[2])
+        assert (got[0][4] == 0).all() if stat == "nobs" else np.isnan(got[0][4]).all()  # (no row)
+    with pytest.raises(RuntimeError, match="group index"):
+        _core.stat_add(_core.stat_new("var", 3, 2), 1000, g, x, None)
+
+
+def test_statistics_of_special_values():
+    x = np.array([0.0, -0.0, 1.0, np.inf, 2.0, np.nan, -np.inf, 5.0, 5.0, 3.0, 1.5e308, -1.5e308])
+    g = np.array([0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 6, 6])
+    na, inf = np.nan, np.inf
+    want = {"min": [0, 1, na, -inf, 5, 3, -1.5e308], "max": [0, inf, na, -inf, 5, 3, 1.5e308],
+            "nobs": [2, 2, 1, 1, 2, 1, 2], "var": [0, na, na, na, 0, na, inf], "sd": [0, na, na, na, 0, na, inf]}
+    for stat, v in want.items():
+        got = np.asarray(XtX.design_statistic(x, stat, by=g))[:, 0]
+        np.testing.assert_array_equal(got, v)
+        if stat in ("min", "max"):
+            assert not np.signbit(got[0])  # (the first of 0 and -0)
+            assert np.signbit(np.asarray(XtX.design_statistic(-x, stat, by=g))[0, 0])

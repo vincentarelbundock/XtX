@@ -7,10 +7,7 @@
  *  the core lists, row by row, the columns of the dense matrix that can be
  *  non-zero with their values.  The products are computed in the order of
  *  R's model.matrix() (XTX_ROWS_SEQUENTIAL), with exact NaN/Inf semantics
- *  (see rows.c).  What this file adds is the R side: the cache of the
- *  contrasts' sparse rows, which lives in the set-up list so that a plan
- *  shares it across data sets and serializes with it, and the .Call()
- *  wrappers.
+ *  (see rows.c).  What this file adds is the .Call() wrappers.
  *
  *  A Jacobian row is s1[i] * x1_i + s2[i] * x2_i, where x1 and x2 are rows
  *  of two designs with the same columns (s2 and x2 optional).
@@ -26,112 +23,26 @@
 #include "xtx.h"
 #include "structured.h"
 
-/* The sparse rows of a contrast matrix, as ordinary R vectors (so that a
-   plan can share them across data sets and survive serialization). */
-static SEXP contrast_rows(SEXP cm)
-{
-    int nr = nrows(cm), nc = ncols(cm);
-    const double *v = REAL_RO(cm);
-    R_xlen_t nnz = 0;
-    for (R_xlen_t i = 0; i < XLENGTH(cm); i++)
-        if (v[i] != 0.0) nnz++;
-
-    SEXP out = PROTECT(allocVector(VECSXP, 5));
-    /* Double offsets also index contrast matrices with more than INT_MAX
-       entries. Each row still has at most nc entries. */
-    double *start = REAL(SET_VECTOR_ELT(out, 0, allocVector(REALSXP, (R_xlen_t) nr + 1)));
-    int *col = INTEGER(SET_VECTOR_ELT(out, 1, allocVector(INTSXP, nnz)));
-    double *val = REAL(SET_VECTOR_ELT(out, 2, allocVector(REALSXP, nnz)));
-    double *rowmax = REAL(SET_VECTOR_ELT(out, 3, allocVector(REALSXP, nr)));
-    int *rowbad = INTEGER(SET_VECTOR_ELT(out, 4, allocVector(INTSXP, nr)));
-
-    nnz = 0;
-    for (int r = 0; r < nr; r++) {
-        start[r] = (double) nnz;
-        rowmax[r] = 0.0;
-        rowbad[r] = 0;
-        for (int j = 0; j < nc; j++) {
-            double x = v[r + (R_xlen_t) j * nr];
-            if (!R_FINITE(x)) rowbad[r] = 1;
-            else if (fabs(x) > rowmax[r]) rowmax[r] = fabs(x);
-            if (x != 0.0) {
-                col[nnz] = j;
-                val[nnz++] = x;
-            }
-        }
-    }
-    start[nr] = (double) nnz;
-    UNPROTECT(1);
-    return out;
-}
-
-/* What the core's lookup needs: the cache (slot var for the full-rank
-   contrast, nVar + var for the indicator), the contrasts, and room for the
-   core's view of each. */
-typedef struct {
-    SEXP cache, contr1, contr2;
-    int nVar;
-    xtx_crows *views;   /* 2 * nVar */
-} crows_arg;
-
-static const xtx_crows *crows_lookup(void *a, int var, int sel)
-{
-    crows_arg *A = (crows_arg *) a;
-    R_xlen_t slot = (sel == 1 ? 0 : A->nVar) + (R_xlen_t) var;
-    /* (an index map: the core's rows of it take O(levels)) */
-    if (xtx_is_cmap(VECTOR_ELT(sel == 1 ? A->contr1 : A->contr2, var))) return NULL;
-    SEXP rows = VECTOR_ELT(A->cache, slot);
-    if (isNull(rows))
-	rows = SET_VECTOR_ELT(A->cache, slot,
-			      contrast_rows(VECTOR_ELT(sel == 1 ? A->contr1 : A->contr2, var)));
-    xtx_crows *v = &A->views[slot];
-    v->start = REAL(VECTOR_ELT(rows, 0));
-    v->col = INTEGER(VECTOR_ELT(rows, 1));
-    v->val = REAL(VECTOR_ELT(rows, 2));
-    v->rowmax = REAL(VECTOR_ELT(rows, 3));
-    v->rowbad = INTEGER(VECTOR_ELT(rows, 4));
-    return v;
-}
-
 /* A Jacobian: one or two designs with per-row scales.  Build once per
    call on the main thread. Protect the list returned by build_jac()
-   while the kernels use the coerced variables and any legacy caches. */
+   while the kernels use the coerced variables. */
 typedef struct {
     sctx S[2];
     xtx_rows *rows[2];
     xtx_jrows J;
 } rjac;
 
-static xtx_rows *build_rows(sctx *S, SEXP setup, SEXP vars, SEXP keep, int slot)
-{
-    SET_VECTOR_ELT(keep, slot, build_sctx(S, setup, vars));
-    int nVar = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
-    SEXP cache;
-    if (XLENGTH(setup) > XTX_SETUP_CONTRAST_ROWS) {
-        cache = VECTOR_ELT(setup, XTX_SETUP_CONTRAST_ROWS);
-    } else {
-        /* Designs saved before the cache was introduced use a per-call
-           index. */
-        cache = SET_VECTOR_ELT(keep, slot + 1, allocVector(VECSXP, 2 * (R_xlen_t) nVar));
-    }
-    crows_arg *A = (crows_arg *) R_alloc(1, sizeof(crows_arg));
-    A->cache = cache;
-    A->contr1 = VECTOR_ELT(setup, XTX_SETUP_CONTR1);
-    A->contr2 = VECTOR_ELT(setup, XTX_SETUP_CONTR2);
-    A->nVar = nVar;
-    A->views = (xtx_crows *) R_alloc(2 * (size_t) (nVar > 0 ? nVar : 1), sizeof(xtx_crows));
-    return xtx_rows_new(S, XTX_ROWS_SEQUENTIAL, NA_REAL, crows_lookup, A);
-}
-
 static SEXP build_jac(rjac *R, SEXP setup1, SEXP vars1, SEXP s1,
 		      SEXP setup2, SEXP vars2, SEXP s2)
 {
-    /* Two slots per design for the variables and the optional cache. */
-    SEXP keep = PROTECT(allocVector(VECSXP, 4));
-    R->rows[0] = build_rows(&R->S[0], setup1, vars1, keep, 0);
+    SEXP keep = PROTECT(allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(keep, 0, build_sctx(&R->S[0], setup1, vars1));
+    R->rows[0] = xtx_rows_new(&R->S[0], XTX_ROWS_SEQUENTIAL, NA_REAL);
     R->rows[1] = NULL;
-    if (!isNull(setup2))
-	R->rows[1] = build_rows(&R->S[1], setup2, vars2, keep, 2);
+    if (!isNull(setup2)) {
+	SET_VECTOR_ELT(keep, 1, build_sctx(&R->S[1], setup2, vars2));
+	R->rows[1] = xtx_rows_new(&R->S[1], XTX_ROWS_SEQUENTIAL, NA_REAL);
+    }
     xtx_jrows_init(&R->J, R->rows[0], isNull(s1) ? NULL : REAL(s1), isNull(s1) ? 0 : XLENGTH(s1),
 		   R->rows[1], isNull(s2) ? NULL : REAL(s2), isNull(s2) ? 0 : XLENGTH(s2));
     UNPROTECT(1);
@@ -196,23 +107,6 @@ SEXP xtx_symmetric(SEXP V)
             if (v[i + (R_xlen_t) j * p] != v[j + (R_xlen_t) i * p])
                 return ScalarLogical(0);
     return ScalarLogical(1);
-}
-
-/* diag(J V t(J)), V finite.  When a column of the row's projection J V
-   could overflow, the whole row is computed densely, so that 0 * Inf
-   gives NaN as in the dense computation. */
-SEXP xtx_jac_quad(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-		 SEXP s2, SEXP V, SEXP rows_, SEXP nthreads_)
-{
-    rjac R;
-    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
-    R_xlen_t n = nrows_of(rows_, R.J.n);
-    int p = R.J.p;
-    if (nrows(V) != p || ncols(V) != p) error("'V' must be a %d x %d matrix", p, p);
-    SEXP out = PROTECT(allocVector(REALSXP, n));
-    xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
 }
 
 /* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
@@ -323,32 +217,6 @@ SEXP xtx_jac_finite(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     return out;
 }
 
-/* t(A) %*% diag(w) %*% B, where A and B are Jacobians with the same rows
-   (B missing: B = A, and only the upper triangle is accumulated, then
-   mirrored).  w is NULL (all ones) or one weight per computed row.  A
-   row with a non-finite entry or weight lists every column of the other
-   factor (and of itself, when symmetric), so that NA * 0 and Inf * 0 are
-   seen as in the dense product. */
-SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
-		 SEXP b1, SEXP bv1, SEXP bs1, SEXP b2, SEXP bv2, SEXP bs2,
-		 SEXP W, SEXP rows_, SEXP nthreads_)
-{
-    rjac A, B;
-    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
-    int sym = isNull(b1);
-    PROTECT(sym ? R_NilValue : build_jac(&B, b1, bv1, bs1, b2, bv2, bs2));
-    if (!sym && B.J.n != A.J.n) error("non-conformable arguments");
-    R_xlen_t n = nrows_of(rows_, A.J.n);
-    const double *w = isNull(W) ? NULL : REAL_RO(W);
-    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
-    int pa = A.J.p, pb = sym ? A.J.p : B.J.p;
-    SEXP out = PROTECT(allocMatrix(REALSXP, pa, pb));
-    xtx_rows_gram(&A.J, sym ? NULL : &B.J, rows_ptr(rows_), n, w, asInteger(nthreads_),
-		  REAL(out));
-    UNPROTECT(3);
-    return out;
-}
-
 SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb, SEXP n, SEXP entries)
 {
     int use = xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb), asReal(n), asReal(entries));
@@ -395,24 +263,26 @@ static int *selected_cols(SEXP cols)
     return c;
 }
 
-/* General contrasts, interactions and scaled or combined designs. */
+/* list(xb = J b, diag_xvxt = diag(J V t(J))) for the columns `cols` (1-based;
+   NULL: all, of the rows `rows_`), V finite; b NULL: no xb.  When a column of
+   the row's projection J V could overflow, the whole row is computed densely,
+   so that 0 * Inf gives NaN as in the dense computation. */
 SEXP xtx_jac_predict(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-                     SEXP s2, SEXP cols, SEXP b, SEXP V, SEXP nthreads_)
+                     SEXP s2, SEXP cols, SEXP b, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     int p = isNull(cols) ? R.J.p : LENGTH(cols);
-    if (!isReal(b) || XLENGTH(b)!=p || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
+    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=p)) || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
         error("Invalid prediction arguments");
-    const char *names[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
-    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,R.J.n));
-    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,R.J.n));
+    R_xlen_t n = nrows_of(rows_, R.J.n);
+    SEXP out = PROTECT(prediction(n, b));
+    double *q = REAL(VECTOR_ELT(out,1)), *xb = isNull(b) ? NULL : REAL(VECTOR_ELT(out,0));
+    const double *beta = isNull(b) ? NULL : REAL_RO(b);
     if (isNull(cols))
-        xtx_rows_predict(&R.J,NULL,R.J.n,REAL_RO(V),asInteger(nthreads_),REAL(q),REAL_RO(b),REAL(xb));
+        xtx_rows_predict(&R.J,rows_ptr(rows_),n,REAL_RO(V),asInteger(nthreads_),q,beta,xb);
     else
-        xtx_rows_predict_sel(&R.J,selected_cols(cols),p,REAL_RO(V),NULL,asInteger(nthreads_),
-                             REAL(q),REAL_RO(b),REAL(xb));
+        xtx_rows_predict_sel(&R.J,selected_cols(cols),p,REAL_RO(V),NULL,asInteger(nthreads_),q,beta,xb);
     UNPROTECT(2);
     return out;
 }
@@ -425,19 +295,6 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
     double *tmp = square ? (double *) R_alloc(p ? p : 1, sizeof(double)) : NULL;
     xtx_collapse(p, selected_cols(cols), nrows(B), REAL_RO(B), ncols(B), tmp, REAL(out));
     UNPROTECT(1);
-    return out;
-}
-
-SEXP xtx_jac_quad_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
-                      SEXP cols, SEXP V, SEXP nthreads_)
-{
-    int k = LENGTH(cols);
-    if (!isMatrix(V) || nrows(V) != k || ncols(V) != k) error("non-conformable arguments");
-    rjac A;
-    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
-    SEXP out = PROTECT(allocVector(REALSXP, A.J.n));
-    xtx_rows_quad_sel(&A.J, selected_cols(cols), k, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
     return out;
 }
 

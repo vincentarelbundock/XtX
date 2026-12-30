@@ -352,3 +352,23 @@ def test_mixed_group_labels(sequence):
         XtX.design_statistic(D, by=missing)
     with pytest.raises(ValueError, match="missing"):
         XtX.design_groups(D, missing)
+
+
+def test_codes_are_read_only():
+    """The core checks the codes, then indexes by them without the GIL."""
+    D = design_matrix("~ x", pd.DataFrame({"x": [1.0, 2.0, 3.0], "g": ["a", "b", "a"]}))
+    g = XtX.design_groups(D, "g")
+    with pytest.raises(ValueError, match="read-only"):
+        g.codes[0] = 99
+    np.testing.assert_array_equal(g.codes, [1, 2, 1])
+    np.testing.assert_array_equal(g.T @ np.ones(3), [2, 1])
+
+
+def test_terms_without_a_level_or_a_column_are_refused():
+    from XtX import _core
+
+    x, code = np.asfortranarray(np.ones((3, 1))), np.ones(3, dtype=np.int32)
+    ok = lambda terms, p: _core.struct_ok(3, p, terms, 2, 1e6)  # noqa: E731
+    assert ok([(0, 1, [("n", 0, x)])], 1) == 1
+    empty = [(0, 1, [("n", 0, x)]), (1, 0, [("f", 1, code, np.zeros((1, 0), order="F"))])]
+    assert ok(empty, 1) == 0

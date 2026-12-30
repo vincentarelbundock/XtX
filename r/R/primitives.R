@@ -1180,8 +1180,7 @@ xtx_p_quad <- function(x, V) {
         J <- as_jac(x)
         storage.mode(V) <- "double"
         if (!jac_kernel_ok(J)) {
-            X <- as.matrix(J)
-            return(unname(rowSums((X %*% V) * X)))
+            return(xtx_dense_quad(as.matrix(J), V))
         }
         ## A plain design within the bounds of the structured kernels: its
         ## dense columns through a triangular matrix product by blocks of
@@ -1207,8 +1206,8 @@ xtx_p_quad <- function(x, V) {
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
         q <- do.call(
             .Call,
-            c(list(C_xtx_jac_quad), jac_args(J), list(V, if (is.null(g)) NULL else g$first, design_threads()))
-        )
+            c(list(C_xtx_jac_predict), jac_args(J), list(NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads()))
+        )$diag_xvxt
         return(if (is.null(g)) q else q[g$map])
     }
     xtx_remote_quad(x, V)
@@ -1459,8 +1458,7 @@ xtx_gsums_memory <- function(D, w, groups) {
     codes <- lapply(groups, function(g) g$codes)
     if (xtx_colsums_struct_ok(D, G)) {
         M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), design_threads())
-        plan <- xtx_gsum_plan(D)
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan)))
+        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m)))
     }
     one <- w %||% rep(1, nrow(D))
     J <- as_jac(D)
@@ -1474,20 +1472,7 @@ xtx_gsums_memory <- function(D, w, groups) {
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
-    if (!isTRUE(getOption("xtx.structured", TRUE))) {
-        return(FALSE)
-    }
-    if (!xtx_struct_ok(D)) {
-        return(FALSE)
-    }
-    Q <- xtx_struct_info(D)$rows
-    ## The accumulator holds Q x G doubles per grouping; every path returns
-    ## the G x p sums, and the other kernels are several times slower per
-    ## row (the fallback also forms the dense matrix). So the bound is
-    ## relative to the output: 2^25 doubles, or twice the sums, whichever is
-    ## larger. A fixed bound sent fits with millions of levels (a 5 million
-    ## level FE at 50 million rows) to a kernel five times slower.
-    all(Q * as.double(G) <= pmax(2^25, 2 * (ncol(D) + 1) * as.double(G)))
+    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D$setup, D$vars, as.integer(G))
 }
 
 ## ---- more column functions (requested by the GLM work) ----

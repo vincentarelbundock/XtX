@@ -10,9 +10,6 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* The integer NA of the hosts (R's NA_INTEGER, and the value NumPy's
    int32 arrays use for it by convention). */
@@ -113,6 +110,205 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     group_job job = { codes, w, acc, n, G, k, Tc, row_major ? k : 0 };
     xtx_reduce_batches(n, T, 1, 1, Tc > 1 ? cost_col : k, group_batch, &job);
     xtx_combine(acc, T, len);
+}
+
+/* ------------------------------------------------------------------------
+   Reductions within groups that need more than sums
+   ------------------------------------------------------------------------ */
+
+/* The variance of a group in a column: deviations from x0, its first value,
+   so that a large offset costs nothing, with sums in pairs of doubles. */
+typedef struct {
+    double x0;     /* the first value */
+    double m, me;  /* the sum of x - x0, then their mean (m) */
+    double s, se;  /* the sum of the squared deviations from the mean */
+} stat_cell;
+
+struct xtx_stat {
+    int op, G, p, pass, counted;
+    double na, *out;
+    double *count;        /* rows, or frequencies, per group (var and sd) */
+    stat_cell *cell;      /* G x p (var and sd) */
+    unsigned char *flag;  /* G x p, except nobs */
+};
+
+enum { SEEN = 1, UNKNOWN = 2, VARIES = 4, SHRINK = 8, GROW = 16 };
+#define STAT_SCALE 0x1p600
+
+int xtx_stat_code(const char *name)
+{
+    static const char *const names[] = {"min", "max", "varying", "nobs", "var", "sd"};
+    for (int k = 0; k < 6; k++)
+	if (!strcmp(name, names[k])) return k;
+    return -1;
+}
+
+#define STAT_HEAD ((sizeof(xtx_stat) + 7) / 8 * 8)
+size_t xtx_stat_size(int op, int G, int p)
+{
+    size_t cells = (size_t) G * (size_t) p, size = STAT_HEAD;
+    if (op >= XTX_STAT_VAR) size += (size_t) G * sizeof(double) + cells * sizeof(stat_cell);
+    return op == XTX_STAT_NOBS ? size : size + cells;
+}
+
+xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out)
+{
+    xtx_stat *A = (xtx_stat *) memory;
+    size_t cells = (size_t) G * (size_t) p;
+    memset(A, 0, sizeof *A);
+    A->op = op; A->G = G; A->na = na;
+    char *next = (char *) memory + STAT_HEAD;
+    if (op >= XTX_STAT_VAR) {
+	A->count = (double *) (void *) next;
+	A->cell = (stat_cell *) (void *) (A->count + G);
+	next = (char *) (A->cell + cells);
+	memset(A->count, 0, (size_t) G * sizeof(double));
+    }
+    if (op != XTX_STAT_NOBS) A->flag = (unsigned char *) next;
+    xtx_stat_columns(A, p, out);
+    return A;
+}
+
+void xtx_stat_columns(xtx_stat *A, int p, double *out)
+{
+    size_t cells = (size_t) A->G * (size_t) p;
+    A->counted = A->pass > 0;
+    A->pass = 0;
+    A->p = p;
+    A->out = out;
+    if (A->cell) memset(A->cell, 0, cells * sizeof(stat_cell));
+    if (A->flag) memset(A->flag, 0, cells);
+    for (size_t g = 0; g < cells; g++) out[g] = A->op == XTX_STAT_NOBS ? 0 : A->na;
+}
+
+static void stat_range(int op, const int *codes, xtx_len m, const double *x, double na, double *out, unsigned char *flag)
+{
+#define EACH_VALUE(change)						\
+    for (xtx_len i = 0; i < m; i++) {					\
+	int g = codes ? codes[i] - 1 : 0;				\
+	double v = x[i];						\
+	if (flag[g] == SEEN && !isnan(v)) { change; }			\
+	else if (isnan(v)) { out[g] = na; flag[g] = SEEN | UNKNOWN; }	\
+	else if (!flag[g]) { out[g] = v; flag[g] = SEEN; }		\
+    }
+    if (op == XTX_STAT_MIN) EACH_VALUE(if (v < out[g]) out[g] = v)
+    else if (op == XTX_STAT_MAX) EACH_VALUE(if (v > out[g]) out[g] = v)
+    else EACH_VALUE(if (v != out[g]) flag[g] |= VARIES)
+#undef EACH_VALUE
+}
+
+/* a + b = the sum returned + *e, exactly (Knuth) */
+static inline double two_sum(double a, double b, double *e)
+{
+    double s = a + b, bb = s - a;
+    *e = (a - (s - bb)) + (b - bb);
+    return s;
+}
+
+/* The passes over the rows of var and sd.  The sums of a run of rows of one
+   group stay in registers: sorted rows, or no groups. */
+static void stat_mean(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell, unsigned char *flag)
+{
+    for (xtx_len i = 0; i < m;) {
+	int code = codes ? codes[i] : 1;
+	stat_cell *c = cell + (code - 1);
+	unsigned char *known = flag + (code - 1);
+	double x0 = c->x0, s = c->m, se = c->me;
+	do {
+	    double f = w ? w[i] : 1, d, e, r;
+	    if (!f) continue;
+	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
+	    if (!*known) { *known = SEEN; x0 = x[i]; }
+	    d = two_sum(x[i], -x0, &e);
+	    s = two_sum(s, f * d, &r);
+	    se += r + f * e;
+	} while (++i < m && (!codes || codes[i] == code));
+	c->x0 = x0; c->m = s; c->me = se;
+    }
+}
+
+/* again: only the groups whose squares were out of range, scaled. */
+static void stat_squares(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell,
+			 unsigned char *flag, int again)
+{
+    for (xtx_len i = 0; i < m;) {
+	int code = codes ? codes[i] : 1, kind = flag[code - 1];
+	if (again && !(kind & (SHRINK | GROW))) { i++; continue; }
+	stat_cell *c = cell + (code - 1);
+	double x0 = c->x0, mean = c->m, s = c->s, se = c->se;
+	double scale = kind & GROW ? STAT_SCALE : kind & SHRINK ? 1 / STAT_SCALE : 1;
+	int varies = 0;
+	do {
+	    double f = w ? w[i] : 1, d, e, r, u;
+	    if (!f) continue;
+	    d = two_sum(x[i], -x0, &e);
+	    d = two_sum(d, -mean, &u);
+	    d = (d + (e + u)) * scale;
+	    varies |= d != 0;
+	    s = two_sum(s, f * (d * d), &r);
+	    se += r;
+	} while (++i < m && (!codes || codes[i] == code));
+	c->s = s; c->se = se;
+	if (varies) flag[code - 1] |= VARIES;
+    }
+}
+
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w)
+{
+    int G = A->G;
+    if (m && (codes ? !xtx_codes_in_range(codes, m, G, 0) : G != 1)) xtx_error("Invalid group index.");
+    if (A->count && !A->pass && !A->counted)
+	for (xtx_len i = 0; i < m; i++) A->count[codes ? codes[i] - 1 : 0] += w ? w[i] : 1;
+    for (int j = 0; j < A->p; j++) {
+	const double *x = X + j * ld;
+	xtx_len at = (xtx_len) j * G;
+	double *out = A->out + at;
+	if (A->op == XTX_STAT_NOBS) {
+	    for (xtx_len i = 0; i < m; i++)
+		if (!isnan(x[i])) out[codes ? codes[i] - 1 : 0]++;
+	} else if (!A->count) stat_range(A->op, codes, m, x, A->na, out, A->flag + at);
+	else if (!A->pass) stat_mean(codes, m, x, w, A->cell + at, A->flag + at);
+	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->pass > 1);
+    }
+}
+
+int xtx_stat_next(xtx_stat *A)
+{
+    xtx_len cells = (xtx_len) A->G * A->p;
+    if (A->op == XTX_STAT_VARYING)
+	for (xtx_len g = 0; g < cells; g++)
+	    if (A->flag[g] && !(A->flag[g] & UNKNOWN)) A->out[g] = (A->flag[g] & VARIES) != 0;
+    if (!A->count) return 0;
+    if (A->pass == 0) {
+	for (xtx_len g = 0; g < cells; g++)
+	    if (A->flag[g]) A->cell[g].m = (A->cell[g].m + A->cell[g].me) / A->count[g % A->G];
+	A->pass = 1;
+	return 1;
+    }
+    if (A->pass == 1) {
+	int again = 0;
+	for (xtx_len g = 0; g < cells; g++) {
+	    stat_cell *c = A->cell + g;
+	    if (!(A->flag[g] & VARIES) || A->flag[g] & UNKNOWN) continue;
+	    double s = c->s + c->se;
+	    if (s >= 0x1p-900 && s <= 0x1p1000) continue;
+	    A->flag[g] |= s < 1 ? GROW : SHRINK;
+	    c->s = c->se = 0;
+	    again = 1;
+	}
+	A->pass = 2;
+	if (again) return 1;
+    }
+    for (xtx_len g = 0; g < cells; g++) {
+	double n = A->count[g % A->G], s = A->cell[g].s + A->cell[g].se;
+	int flag = A->flag[g];
+	if (n < 2 || flag & UNKNOWN) continue;
+	double v = s / (n - 1), scale = flag & GROW ? 1 / STAT_SCALE : flag & SHRINK ? STAT_SCALE : 1;
+	/* (differences beyond the range of a double) */
+	if (!isfinite(v)) A->out[g] = INFINITY;
+	else A->out[g] = A->op == XTX_STAT_SD ? sqrt(v) * scale : v * scale * scale;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------------
@@ -369,6 +565,7 @@ int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *l
 	return 2;
     }
     double range = hi - lo + 1;
+    if (maxrange <= 0) maxrange = 4.0 * n > 1e6 ? 4.0 * n : 1e6;
     if (range > maxrange || range > INT_MAX / 2) return 2;
     *lo_out = lo;
     *R_out = (int) range;

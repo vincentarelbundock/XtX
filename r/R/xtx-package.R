@@ -48,8 +48,9 @@
 #' The options of the package, set with [options()] as in
 #' `options(xtx.threads = 4)`:
 #'
-#' * `xtx.threads` (default: half of the available threads, rounded up, as
-#'   in fixest; one thread during `R CMD check`): the number of threads of
+#' * `xtx.threads` (default: half of the available threads, rounded up,
+#'   or fewer in a container with a smaller CPU limit (Linux) unless
+#'   `OMP_NUM_THREADS` is set; one thread during `R CMD check`): the number of threads of
 #'   the dense fill and of the kernels: an integer, `0` for all available
 #'   threads, or a number strictly between 0 and 1 for that fraction of
 #'   them (rounded up). The available threads are those OpenMP reports,

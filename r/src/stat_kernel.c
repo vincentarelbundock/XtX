@@ -1,52 +1,23 @@
-/* Grouped reductions over one or more local columns. Workspace is shared
-   across columns, independent of the row count. */
+/* Reductions within groups over one or more local columns (core/groups.c). */
 #include <R.h>
 #include <Rinternals.h>
-#include <R_ext/Memory.h>
-#include <string.h>
+#include "xtx_core.h"
 
-enum reduction { MINIMUM, MAXIMUM, VARYING, OBSERVED, VARIANCE, STDEV };
-
-static enum reduction reduction_code(SEXP stat)
+/* m values of the integer or logical x from i, as doubles. */
+static void to_double(SEXP x, R_xlen_t i, R_xlen_t m, double *buf)
 {
-    if (TYPEOF(stat) != STRSXP || XLENGTH(stat) != 1) error("Expected one statistic.");
-    const char *s = CHAR(STRING_ELT(stat, 0));
-    if (!strcmp(s, "min")) return MINIMUM;
-    if (!strcmp(s, "max")) return MAXIMUM;
-    if (!strcmp(s, "varying")) return VARYING;
-    if (!strcmp(s, "nobs")) return OBSERVED;
-    if (!strcmp(s, "var")) return VARIANCE;
-    if (!strcmp(s, "sd")) return STDEV;
-    error("Unknown group statistic.");
+    const int *v = (TYPEOF(x) == LGLSXP ? LOGICAL_RO(x) : INTEGER_RO(x)) + i;
+    for (R_xlen_t k = 0; k < m; k++) buf[k] = v[k] == NA_INTEGER ? NA_REAL : v[k];
 }
 
-typedef struct {
-    const double *real;
-    const int *integer;
-} column;
-
-static column numeric_column(SEXP x)
-{
-    column a = {NULL, NULL};
-    switch (TYPEOF(x)) {
-    case REALSXP: a.real = REAL(x); break;
-    case INTSXP: a.integer = INTEGER(x); break;
-    case LGLSXP: a.integer = LOGICAL(x); break;
-    default: error("Expected numeric or logical values.");
-    }
-    return a;
-}
-
-static inline double value(column a, R_xlen_t i)
-{
-    if (a.real) return a.real[i];
-    return a.integer[i] == NA_INTEGER ? NA_REAL : (double) a.integer[i];
-}
+/* The rows of a block. */
+#define ROWS 4096
 
 SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights)
 {
-    enum reduction op = reduction_code(stat);
-    int variance = op == VARIANCE || op == STDEV;
+    int op = TYPEOF(stat) == STRSXP && XLENGTH(stat) == 1 ? xtx_stat_code(CHAR(STRING_ELT(stat, 0))) : -1;
+    if (op < 0) error("Unknown group statistic.");
+    if (!isNumeric(x) && !isLogical(x)) error("Expected numeric or logical values.");
     int G = asInteger(groups);
     SEXP dim = getAttrib(x, R_DimSymbol);
     if (!isNull(dim) && XLENGTH(dim) != 2) error("Expected a matrix or vector.");
@@ -54,92 +25,38 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights)
     int p = isNull(dim) ? 1 : INTEGER(dim)[1];
     if (G < 0 || (isNull(codes) ? G != 1 : TYPEOF(codes) != INTSXP || XLENGTH(codes) != n))
         error("Invalid group dimensions.");
-    const int *id = isNull(codes) ? NULL : INTEGER(codes);
-    column values = numeric_column(x), freq = {NULL, NULL};
     int weighted = !isNull(weights);
-    if (weighted) {
-        if (!variance || XLENGTH(weights) != n) error("Invalid frequency weight dimensions.");
-        freq = numeric_column(weights);
-    }
+    if (weighted && (op < XTX_STAT_VAR || XLENGTH(weights) != n || (!isNumeric(weights) && !isLogical(weights))))
+        error("Invalid frequency weight dimensions.");
     SEXP ans = PROTECT(allocMatrix(REALSXP, G, p));
-    if (!p || !G) {
-        if (!G && n) error("Invalid group index.");
-        UNPROTECT(1);
-        return ans;
-    }
-
-    long double *count = variance ? R_allocLD(G) : NULL;
-    long double *mean = variance ? R_allocLD(G) : NULL;
-    long double *ss = variance ? R_allocLD(G) : NULL;
-    unsigned char *seen = variance || op == OBSERVED ? NULL : (unsigned char *) R_alloc(G, 1);
-    if (count) for (int g = 0; g < G; g++) count[g] = 0;
-    for (R_xlen_t i = 0; i < n; i++) {
-        if (id && (id[i] < 1 || id[i] > G)) error("Invalid group index.");
-        if (count) count[id ? id[i] - 1 : 0] += weighted ? value(freq, i) : 1;
-    }
-
-    for (int j = 0; j < p; j++) {
-        R_CheckUserInterrupt();
+    /* Several columns at a time, or the memory of one when there are many groups. */
+    int k = G <= 4096 ? 16 : 1;
+    if (k > p) k = p;
+    double *buf = (double *) R_alloc(((size_t) k + 1) * ROWS, sizeof(double));
+    double *memory = (double *) R_alloc(xtx_stat_size(op, G, k) / sizeof(double) + 1, sizeof(double));
+    xtx_stat *A = NULL;
+    for (int j = 0; j < p; j += k) {
         double *out = REAL(ans) + (R_xlen_t) j * G;
-        R_xlen_t off = n * j;
-        if (op == OBSERVED) {
-            for (int g = 0; g < G; g++) out[g] = 0;
-            for (R_xlen_t i = 0; i < n; i++)
-                if (!ISNAN(value(values, off + i))) out[id ? id[i] - 1 : 0]++;
-        } else if (!variance) {
-            memset(seen, 0, G);
-            for (R_xlen_t i = 0; i < n; i++) {
-                int g = id ? id[i] - 1 : 0;
-                double v = value(values, off + i);
-                if (ISNAN(v)) {
-                    out[g] = NA_REAL;
-                    seen[g] = 1;
-                } else if (!seen[g]) {
-                    out[g] = v;
-                    seen[g] = 1;
-                } else if (op == VARYING) {
-                    if (v != out[g]) seen[g] = 2;
-                } else if (op == MINIMUM ? v < out[g] : v > out[g]) out[g] = v;
-            }
-            for (int g = 0; g < G; g++) {
-                if (!seen[g]) out[g] = NA_REAL;
-                else if (op == VARYING && !ISNAN(out[g])) out[g] = seen[g] == 2;
-            }
-        } else {
-            /* Store the first active value in out, retaining the group mean
-               as an offset from it. Even a mean between adjacent large
-               doubles can then be subtracted without rounding it first. */
-            for (int g = 0; g < G; g++) {
-                out[g] = NA_REAL;
-                mean[g] = ss[g] = 0;
-            }
-            for (R_xlen_t i = 0; i < n; i++) {
-                double w = weighted ? value(freq, i) : 1;
-                if (!w) continue;
-                int g = id ? id[i] - 1 : 0;
-                double v = value(values, off + i);
-                if (!R_FINITE(v)) mean[g] = NA_REAL;
+        if (k > p - j) k = p - j;
+        if (A) xtx_stat_columns(A, k, out);
+        else A = xtx_stat_start(memory, op, G, k, NA_REAL, out);
+        do {
+            R_CheckUserInterrupt();
+            for (R_xlen_t i = 0; i < n; i += ROWS) {
+                R_xlen_t m = n - i < ROWS ? n - i : ROWS, ld = n;
+                const double *X = NULL;
+                if (TYPEOF(x) == REALSXP) X = REAL_RO(x) + n * j + i;
                 else {
-                    if (ISNAN(out[g])) out[g] = v;
-                    mean[g] += ((long double) v - out[g]) * w;
+                    for (int l = 0; l < k; l++) to_double(x, n * (j + l) + i, m, buf + (R_xlen_t) l * ROWS);
+                    X = buf;
+                    ld = ROWS;
                 }
+                const double *w = NULL;
+                if (weighted && TYPEOF(weights) == REALSXP) w = REAL_RO(weights) + i;
+                else if (weighted) { to_double(weights, i, m, buf + (R_xlen_t) k * ROWS); w = buf + (R_xlen_t) k * ROWS; }
+                xtx_stat_add(A, isNull(codes) ? NULL : INTEGER_RO(codes) + i, m, X, ld, w);
             }
-            for (int g = 0; g < G; g++) if (count[g] > 0) mean[g] /= count[g];
-            for (R_xlen_t i = 0; i < n; i++) {
-                double w = weighted ? value(freq, i) : 1;
-                if (!w) continue;
-                int g = id ? id[i] - 1 : 0;
-                long double d = ((long double) value(values, off + i) - out[g]) - mean[g];
-                ss[g] += w * d * d;
-            }
-            for (int g = 0; g < G; g++) {
-                if (count[g] < 2 || isnan(ss[g])) out[g] = NA_REAL;
-                else {
-                    double v = (double) (ss[g] / (count[g] - 1));
-                    out[g] = op == STDEV ? sqrt(v) : v;
-                }
-            }
-        }
+        } while (xtx_stat_next(A));
     }
     UNPROTECT(1);
     return ans;

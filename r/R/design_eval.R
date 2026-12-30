@@ -105,7 +105,7 @@ xtx_joint_prediction <- function(x, b, V) {
         args <- jac_args(J)
     }
     if (!is.null(args))
-        return(do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, design_threads()))))
+        return(do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, NULL, design_threads()))))
     NULL
 }
 

@@ -62,13 +62,12 @@ xtx_contr_rows <- function(m, i) {
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
 
-## Both cost estimates depend only on the setup, including the widths
-## of numeric matrix variables. Keep a distinct key from older serialized
+## The cost estimate depends only on the setup, including the widths of
+## numeric matrix variables. Keep a distinct key from older serialized
 ## designs that cached full contrast matrices and column maps.
 xtx_struct_info <- function(d) {
     xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "struct_cost", {
-        size <- .Call(C_xtx_struct_info, d$setup, d$vars)
-        list(width = size[1L], rows = size[2L])
+        list(width = .Call(C_xtx_struct_info, d$setup, d$vars))
     })
 }
 
@@ -112,12 +111,6 @@ xtx_quad_sparse_rows <- function(d) {
                  .Call(C_xtx_contract_quad_sparse, d$setup, d$vars))
 }
 
-## The part of the grouped-sum contraction that depends on the design only (the
-## non-zero entries of the terms' contrasts), cached like the above.
-xtx_gsum_plan <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "gsum_plan", .Call(C_xtx_contract_gsum_plan, d$setup, d$vars))
-}
-
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
 ## when the tables would hold more than `cap` numbers (the caller then uses
 ## the row kernel). The columns of the design split into its dense part
@@ -126,10 +119,10 @@ xtx_gsum_plan <- function(d) {
 ## which have a few non-zero entries per row. The dense part goes through a
 ## matrix product, block of rows by block of rows; the terms with factors
 ## read small tables: the symmetric part of V contracted with their
-## contrasts (see xtx_core_quad() in src/contract.c). The split follows
+## contrasts (see xtx_core_predict() in src/contract.c). The split follows
 ## from the terms of the formula, not from a threshold on the density of
 ## the rows.
 xtx_struct_quad <- function(d, V, cap = the$table_cap) {
     storage.mode(V) <- "double"
-    .Call(C_xtx_contract_quad, d$setup, d$vars, V, cap, design_threads())
+    .Call(C_xtx_contract_predict, d$setup, d$vars, NULL, V, cap, design_threads())$diag_xvxt
 }
