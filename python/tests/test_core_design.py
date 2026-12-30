@@ -75,3 +75,21 @@ def test_a_design_keeps_what_it_checked():
     columns[:] = 10**6
     del codes, terms[:]
     np.testing.assert_array_equal(_core.fill(D, 1), want)
+
+
+def test_a_copy_is_the_design_that_was_checked():
+    columns, codes, table = MAP.copy(), CODES.copy(), np.arange(6.0).reshape(3, 2)  # (C order: the design has a copy)
+    components = [("f", 0, codes, (columns, 2))]
+    terms = [(0, 2, components), (2, 2, [("f", 0, codes, table)]), (4, 2, [("n", 1, X.tolist())])]
+    D = _core.Design(N, 6, terms)
+    want = _core.fill(D, 1)
+    columns[:], table[:] = 0, -1.0
+    components.clear()
+    del terms[1:]
+    D.terms.clear()
+    D.terms[0][2].clear()
+    with pytest.raises(ValueError, match="read-only"):
+        D.terms[0][2][0][3][0][:] = 10**6
+    assert len(D.terms) == 3
+    for E in (D, copy.copy(D), copy.deepcopy(D), pickle.loads(pickle.dumps(D)), _core.Design(N, 6, D.terms)):
+        np.testing.assert_array_equal(_core.fill(E, 1), want)

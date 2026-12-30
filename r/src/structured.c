@@ -80,12 +80,10 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
 }
 
 /* Terms of a plain design (the intercept is a term with no component).
-   Protect the returned variables for as long as S is in use. */
-SEXP design_terms(sctx *S, const xtx_design *D)
+   See structured.h. */
+void design_terms(sctx *S, const xtx_design *D, SEXP variable)
 {
-    SEXP variable = PROTECT(xtx_design_vars(D));
     S->n = D->n;
-    S->p = D->p;
     S->t = (sterm *) R_alloc((size_t) D->nterms + 1, sizeof(sterm));
     S->nt = 0;
     /* one block for the components of all terms, each term's part sized
@@ -94,7 +92,7 @@ SEXP design_terms(sctx *S, const xtx_design *D)
     size_t total = 0;
     for (int k = 0; k < D->nterms; k++) {
 	nc[k] = 0;
-	if (D->count[k] <= 0) continue;
+	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
 	for (int i = 0; i < D->nvar; i++) nc[k] += D->factors[i + (R_xlen_t) k * D->nvar] != 0;
 	total += xtx_core_term_store(nc[k]);
     }
@@ -105,7 +103,7 @@ SEXP design_terms(sctx *S, const xtx_design *D)
 	off = 1;
     }
     for (int k = 0; k < D->nterms; k++) {
-	if (D->count[k] <= 0) continue;
+	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
 	sterm *T = &S->t[S->nt++];
 	xtx_core_term_begin(T, off, D->count[k], nc[k], store);
 	store += xtx_core_term_store(nc[k]);
@@ -122,21 +120,24 @@ SEXP design_terms(sctx *S, const xtx_design *D)
 		else
 		    xtx_core_term_factor(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
 					 REAL_RO(cm), nrows(cm), ncols(cm));
+	    } else if (TYPEOF(var_i) == INTSXP) {
+		xtx_core_term_integer(T, i, INTEGER_RO(var_i), D->columns[i]);
 	    } else {
-		xtx_core_term_numeric(T, i, D->used[i] ? REAL_RO(var_i) : NULL, D->columns[i]);
+		xtx_core_term_numeric(T, i, REAL_RO(var_i), D->columns[i]);
 	    }
 	}
 	xtx_core_term_end(T);
     }
-    UNPROTECT(1);
-    return variable;
+    S->p = off;
 }
 
 SEXP build_sctx(sctx *S, SEXP x)
 {
     xtx_design D;
     xtx_read_design(&D, x);
-    SEXP variable = design_terms(S, &D);
+    SEXP variable = PROTECT(xtx_design_vars(&D));
+    design_terms(S, &D, variable);
+    UNPROTECT(1);
     for (int t = 0; t < S->nt; t++)
 	if (S->t[t].nf + S->t[t].nn >= SMAXC) error("internal error: term with too many variables");
     return variable;

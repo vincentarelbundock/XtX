@@ -59,10 +59,10 @@ static int clamp_int(double x)
     return x > INT_MAX / 2 ? 1 : (int) x;
 }
 
-/* The arrays of a term's components: 4 of pointers, then 12 of ints. */
+/* The arrays of a term's components: 5 of pointers, then 12 of ints. */
 size_t xtx_core_term_store(int ncomp)
 {
-    size_t b = (size_t) (ncomp > 0 ? ncomp : 0) * (4 * sizeof(void *) + 12 * sizeof(int));
+    size_t b = (size_t) (ncomp > 0 ? ncomp : 0) * (5 * sizeof(void *) + 12 * sizeof(int));
     return (b + 15) / 16 * 16;
 }
 
@@ -80,6 +80,7 @@ void xtx_core_term_begin(sterm *T, int off, int count, int ncomp, void *store)
     T->cm = (const double **) pp; pp += m;
     T->cmap = (const int **) pp; pp += m;
     T->num = (const double **) pp; pp += m;
+    T->inum = (const int **) pp; pp += m;
     int *ip = (int *) pp;
     int **f[12] = {&T->fvar, &T->fsel, &T->adj, &T->lstride, &T->nrc, &T->fnc,
 		   &T->fstride, &T->nvar, &T->nnc, &T->nstride, &T->ckind, &T->cidx};
@@ -109,11 +110,21 @@ void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logic
     T->kc = clamp_int(kc * fnc);
 }
 
+/* Unrolling lets GCC at -O2 match the speed of R's own routine; it does not
+   change any operation. */
+#if defined(__GNUC__) && !defined(__clang__)
+# define FILL_UNROLL _Pragma("GCC unroll 4")
+#else
+# define FILL_UNROLL
+#endif
+
 void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int logical,
 			      const int *map, int nrc, int fnc)
 {
-    for (int a = 0; a < nrc; a++)
-	if (map[a] >= fnc) xtx_error("internal error: invalid contrast map");
+    int bad = 0;
+    FILL_UNROLL
+    for (int a = 0; a < nrc; a++) bad |= map[a] >= fnc;
+    if (bad) xtx_error("internal error: invalid contrast map");
     xtx_core_term_factor(T, var, sel, code, logical, NULL, nrc, fnc);
     T->cmap[T->nf - 1] = map;
 }
@@ -143,10 +154,17 @@ void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
     T->ckind[T->nf + T->nn - 1] = 1;
     T->cidx[T->nf + T->nn - 1] = c;
     T->num[c] = x;
+    T->inum[c] = NULL;
     T->nvar[c] = var;
     T->nnc[c] = nnc;
     T->nstride[c] = clamp_int(stride);
     T->ns = clamp_int(ns * nnc);
+}
+
+void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc)
+{
+    xtx_core_term_numeric(T, var, NULL, nnc);
+    T->inum[T->nn - 1] = x;
 }
 
 void xtx_core_term_end(sterm *T)
@@ -2782,14 +2800,6 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
     }
 }
 
-/* Unrolling lets GCC at -O2 match the speed of R's own routine; it does not
-   change any operation. */
-#if defined(__GNUC__) && !defined(__clang__)
-# define FILL_UNROLL _Pragma("GCC unroll 4")
-#else
-# define FILL_UNROLL
-#endif
-
 /* Rows i0 .. i0 + nb - 1 of column `col` (within the term, the first
    component's column fastest) of term T into x: the product of the
    components' values.  With `split`, the components of one column are
@@ -2806,6 +2816,17 @@ static void fill_column(const sterm *T, xtx_len n, int split, double na, int col
 	first[o == x] = 0;
 	col /= width;
 	if (T->ckind[c]) {
+	    if (T->inum[j]) {
+		const int *a = T->inum[j] + n * k + i0;
+		if (f) {
+		    FILL_UNROLL
+		    for (r = 0; r < nb; r++) o[r] = a[r] == INT_MIN ? na : (double) a[r];
+		} else {
+		    FILL_UNROLL
+		    for (r = 0; r < nb; r++) o[r] = (a[r] == INT_MIN ? na : (double) a[r]) * o[r];
+		}
+		continue;
+	    }
 	    const double *v = T->num[j] + n * k + i0;
 	    if (f) memcpy(o, v, sizeof(double) * (size_t) nb);
 	    else for (r = 0; r < nb; r++) o[r] = v[r] * o[r];
@@ -2840,21 +2861,22 @@ static void fill_column(const sterm *T, xtx_len n, int split, double na, int col
     if (split) for (int r = 0; r < nb; r++) x[r] *= single[r];
 }
 
-/* The columns of a term of factors with index maps alone: zeros, then one
-   entry per row. (No branch on the level, which is unpredictable: a row
-   without a column writes a zero.) */
-static void fill_indicators(const sterm *T, xtx_len n, double na, xtx_len i0, int nb, double *x)
+/* Columns from .. from + m - 1 of a term of factors with index maps alone:
+   zeros, then one entry per row. (No branch on the column, which is
+   unpredictable: a row without an entry writes a zero.) */
+static void fill_indicators(const sterm *T, xtx_len n, double na, int from, int m, xtx_len i0, int nb, double *x)
 {
-    for (int c = 0; c < T->count; c++) memset(x + n * c, 0, sizeof(double) * (size_t) nb);
+    for (int c = 0; c < m; c++) memset(x + n * c, 0, sizeof(double) * (size_t) nb);
     if (T->nf == 1) {
 	const int *code = T->code[0] + i0, *map = T->cmap[0];
 	unsigned nl = (unsigned) T->nrc[0], lo = 1u - (unsigned) T->adj[0];
 	for (int r = 0; r < nb; r++) {
 	    unsigned a = (unsigned) code[r] - lo;
 	    if (a < nl) {
-		int c = map[a];
-		x[n * (c < 0 ? 0 : c) + r] = c < 0 ? 0.0 : 1.0;
-	    } else for (int c = 0; c < T->count; c++) x[n * c + r] = na;
+		unsigned c = (unsigned) map[a] - (unsigned) from;
+		int in = c < (unsigned) m;
+		x[n * (in ? c : 0) + r] = in ? 1.0 : 0.0;
+	    } else for (int c = 0; c < m; c++) x[n * c + r] = na;
 	}
 	return;
     }
@@ -2868,39 +2890,61 @@ static void fill_indicators(const sterm *T, xtx_len n, double na, xtx_len i0, in
 	    col += (c < 0 ? 0 : c) * stride;
 	    stride *= T->fnc[f];
 	}
-	if (missing) for (int c = 0; c < T->count; c++) x[n * c + r] = na;
-	else x[n * col + r] = none ? 0.0 : 1.0;
+	unsigned c = (unsigned) col - (unsigned) from;
+	int in = !none && c < (unsigned) m;
+	if (missing) for (int h = 0; h < m; h++) x[n * h + r] = na;
+	else x[n * (in ? c : 0) + r] = in ? 1.0 : 0.0;
     }
+}
+
+/* The term of a column. */
+static int term_at(const sctx *S, int col)
+{
+    int lo = 0, hi = S->nt - 1;   /* the last term that starts at the column or before */
+    while (lo < hi) {
+	int mid = lo + (hi - lo + 1) / 2;
+	if (S->t[mid].off <= col) lo = mid;
+	else hi = mid - 1;
+    }
+    return lo;
 }
 
 /* What the blocks of xtx_core_fill() share. */
 typedef struct {
     const sctx *S;
     double na;
-    const int *cols, *term;
+    const int *cols;
     const char *split, *indicators;
-    int k;
     double *X;
 } fill_all;
 
-static void fill_block(const fill_all *F, xtx_len b)
+/* Block b of the rows of columns from .. to - 1 of the result. */
+static void fill_block(const fill_all *F, int from, int to, xtx_len b)
 {
     const sctx *S = F->S;
     xtx_len n = S->n, i0 = b * BLOCK;
-    int nb = (int) (n - i0 < BLOCK ? n - i0 : BLOCK);
+    int nb = (int) (n - i0 < BLOCK ? n - i0 : BLOCK), t = -1;
     double tab[BLOCK], single[BLOCK];
-    for (int h = 0; h < F->k; h++) {
-	int col = F->cols ? F->cols[h] - 1 : h, t = F->term[col];
+    for (int h = from; h < to; h++) {
+	int col = F->cols ? F->cols[h] - 1 : h;
+	if (t < 0 || col < S->t[t].off || col - S->t[t].off >= S->t[t].count) t = term_at(S, col);
 	const sterm *R = &S->t[t];
 	double *x = F->X + n * h + i0;
+	col -= R->off;
 	if (R->nf + R->nn == 0) for (int r = 0; r < nb; r++) x[r] = 1.0;
 	else if (!F->cols && F->indicators[t]) {
-	    fill_indicators(R, n, F->na, i0, nb, x);
-	    h += R->count - 1;
+	    int m = R->count - col < to - h ? R->count - col : to - h;
+	    fill_indicators(R, n, F->na, col, m, i0, nb, x);
+	    h += m - 1;
 	}
-	else fill_column(R, n, F->split[t], F->na, col - R->off, i0, nb, tab, single, x);
+	else fill_column(R, n, F->split[t], F->na, col, i0, nb, tab, single, x);
     }
 }
+
+/* A check for an interrupt after about this many entries per worker: blocks of
+   rows of at most FILL_COLUMNS columns. */
+#define FILL_ENTRIES 4194304
+#define FILL_COLUMNS (FILL_ENTRIES / BLOCK)
 
 void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X)
 {
@@ -2908,7 +2952,6 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
     xtx_len n = S->n, nblocks = xtx_block_count(n, BLOCK), b;
     if (!n || !k) return;
     int T = xtx_worker_count(nthreads, nblocks);
-    int *term = (int *) xtx_alloc((size_t) S->p, sizeof(int));
     char *split = (char *) xtx_alloc(2 * (size_t) S->nt, 1), *indicators = split + S->nt;
     for (int t = 0; t < S->nt; t++) {
 	const sterm *R = &S->t[t];
@@ -2920,21 +2963,22 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
 	split[t] = order == XTX_ROWS_FORMULAIC && one && several;
 	indicators[t] = R->nf > 0 && !R->nn;
 	for (int f = 0; f < R->nf; f++) if (R->cm[f]) indicators[t] = 0;
-	for (int c = 0; c < R->count; c++) term[R->off + c] = t;
     }
-    fill_all F = {S, na, cols, term, split, indicators, k, X};
-    /* a check for an interrupt after about 4M entries per worker */
-    xtx_len step = xtx_block_count(4194304 / BLOCK, k) * T;
-    for (xtx_len b0 = 0; b0 < nblocks; b0 += step) {
-	xtx_len b1 = nblocks - b0 < step ? nblocks : b0 + step;
-	if (T == 1) {   /* (entering a parallel region costs as much as a small design) */
-	    for (b = b0; b < b1; b++) fill_block(&F, b);
-	} else {
+    fill_all F = {S, na, cols, split, indicators, X};
+    for (int from = 0, to; from < k; from = to) {
+	to = k - from < FILL_COLUMNS ? k : from + FILL_COLUMNS;
+	xtx_len step = xtx_block_count(FILL_COLUMNS, to - from) * T;
+	for (xtx_len b0 = 0; b0 < nblocks; b0 += step) {
+	    xtx_len b1 = nblocks - b0 < step ? nblocks : b0 + step;
+	    if (T == 1) {   /* (entering a parallel region costs as much as a small design) */
+		for (b = b0; b < b1; b++) fill_block(&F, from, to, b);
+	    } else {
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	    for (b = b0; b < b1; b++) fill_block(&F, b);
+		for (b = b0; b < b1; b++) fill_block(&F, from, to, b);
+	    }
+	    if (xtx_check_interrupt && (b1 < nblocks || to < k)) xtx_check_interrupt();
 	}
-	if (xtx_check_interrupt && b1 < nblocks) xtx_check_interrupt();
     }
 }

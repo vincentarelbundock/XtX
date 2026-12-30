@@ -15,7 +15,7 @@ plan <- .Call(ns$C_xtx_gop_plan, D, p, 0L)
 
 kernels <- list(
     fill = function(x) .Call(ns$C_xtx_fill, x, NULL, 1L),
-    fill_columns = function(x) .Call(ns$C_xtx_fill, x, 1:2, 1L),
+    fill_columns = function(x) .Call(ns$C_xtx_fill, x, seq_len(p), 1L),
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
@@ -61,17 +61,24 @@ bad <- list(
     `missing number` = with_setup(nterms = NA_integer_), `more variables` = with_setup(nVar = 1000L),
     `wide variable` = with_setup(columns = s$columns + 1L), `more columns` = with_setup(count = s$count + 1L),
     `column names` = with_setup(xnames = s$xnames[-1L]), `assign` = with_setup(assign = s$assign[-1L]),
+    `another term` = with_setup(assign = replace(s$assign, 2L, 0L)), `two terms swapped` = with_setup(assign = rev(s$assign)),
     `no contrasts` = with_setup(contr1 = list(), contr2 = list()),
     `null contrasts` = with_setup(contr1 = vector("list", length(s$contr1)), contr2 = vector("list", length(s$contr2))),
     `text contrasts` = with_setup(contr1 = rep(list("a"), length(s$contr1)), contr2 = rep(list("a"), length(s$contr2))),
     `map out of its columns` = with_setup(contr1 = lapply(s$contr1, function(m) if (inherits(m, "xtx_cmap")) m + 9L else m)),
     `no variables` = replace(X, "vars", list(list())), `fewer variables` = replace(X, "vars", list(X$vars[1:2])),
     `short number` = with_var(at("x"), d$x[-1L]), `short factor` = with_var(at("f"), d$f[-1L]), `text` = with_var(at("x"), as.character(d$x)),
-    `number for a factor` = with_var(at("f"), d$x), `vector for a matrix` = with_var(at("m"), d$x), `null variable` = with_var(at("i"), NULL)
+    `number for a factor` = with_var(at("f"), d$x), `vector for a matrix` = with_var(at("m"), d$x), `null variable` = with_var(at("i"), NULL),
+    `number without columns` = with_var(at("x"), matrix(0, n, 0L)), `integer without columns` = with_var(at("i"), matrix(0L, n, 0L)),
+    `factor without columns` = with_var(at("f"), matrix(0L, n, 0L)), `logical without columns` = with_var(at("f"), matrix(NA, n, 0L))
 )
 expect_true(all(c("xnames", "assign", "contr1", "contr2", "nVar", "nterms", "count", "columns", "factors") %in% names(s)))
 # (NULL: a matrix without terms, or the same design again; patterns of a matrix)
-allowed <- list(gop_plan = "null", gram_sel2 = "null", patterns = "matrix")
+## (the rows are compared by their codes, whatever column a map gives them)
+allowed <- list(
+    gop_plan = "null", gram_sel2 = "null", patterns = c("matrix", "map out of its columns"),
+    row_groups = "map out of its columns"
+)
 for (k in names(kernels)) {
     expect_silent(kernels[[k]](D), info = k)
     for (b in setdiff(names(bad), allowed[[k]])) expect_error(kernels[[k]](bad[[b]]), info = paste(k, b))
@@ -95,3 +102,44 @@ expect_error(.Call(ns$C_xtx_jac_predict, D, p + 1L, NULL, matrix(1), NULL, 1L), 
 expect_error(.Call(ns$C_xtx_contract_gsum, small, kernels$fe_gsum(D)[[1L]]), "another design")
 expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")
+
+# one column reads only its term: a wrong `assign` is an error there too, and no address outside the design
+for (j in seq_len(p)) {
+    wrong <- with_setup(assign = replace(s$assign, j, (s$assign[j] + 1L) %% 3L))
+    expect_error(.Call(ns$C_xtx_fill, wrong, j, 1L), "not valid|the terms of its columns", info = j)
+}
+X1 <- as.matrix(D)
+attributes(X1) <- list(dim = dim(X1))
+for (cols in list(1L, p, c(3L, 3L, 1L), p:1, c(p, 2L, 7L), integer())) {
+    expect_identical(.Call(ns$C_xtx_fill, D, cols, 1L), X1[, cols, drop = FALSE])
+}
+
+# integers are read as they are, and a missing one is NA
+local({
+    e <- data.frame(f = gl(3, 5))
+    e$k <- matrix(c(1:29, NA), 15L)
+    op <- options(na.action = "na.pass")
+    on.exit(options(op))
+    for (fo in list(~ k, ~ k:f, ~ f * k)) {
+        K <- design_matrix(fo, e)
+        want <- model.matrix(fo, model.frame(fo, e))
+        expect_identical(as.matrix(K), want)
+        for (j in seq_len(ncol(K))) expect_identical(as.vector(.Call(ns$C_xtx_fill, K, j, 1L)), as.vector(want[, j]))
+    }
+})
+
+# more columns than the block between two checks for an interrupt
+local({
+    e <- data.frame(f = factor(c(1:3000, 1:50)), g = gl(2, 1525), x = 1:3050 / 7)
+    for (fo in list(~ f, ~ g:f + x, ~ f:x)) expect_identical(as.matrix(design_matrix(fo, e)), model.matrix(fo, e))
+})
+
+# one column of a matrix of integers does not convert the others (160 MB)
+local({
+    K <- design_matrix(~ 0 + k, list(k = matrix(1:2e7L, 1e5L)))
+    before <- gc(reset = TRUE)[2L, 2L]
+    out <- .Call(ns$C_xtx_fill, K, 7L, 1L)
+    after <- gc()
+    expect_true(after[2L, ncol(after)] - before < 20)
+    expect_identical(out[, 1L], 6e5 + 1:1e5)
+})

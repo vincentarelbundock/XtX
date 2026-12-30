@@ -34,9 +34,10 @@ int xtx_cm_ncol(SEXP m);
 /* A plain design of R, checked by xtx_read_design() (modelmatrix.c). */
 typedef struct {
     int n, p, nvar, nterms, intercept;
-    const int *factors, *nlevs, *columns, *count, *assign;
+    const int *factors, *nlevs, *columns, *count;
     SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
     const char *used;               /* 0 for a variable of no term that is read */
+    const char *terms;              /* 0 for a term that is not read, or NULL (xtx_fill()) */
 } xtx_design;
 void xtx_read_design(xtx_design *D, SEXP x);
 /* The variables, numbers as doubles: protect them while they are in use. */
