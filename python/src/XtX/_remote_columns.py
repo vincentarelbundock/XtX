@@ -992,10 +992,6 @@ def where(condition: Any, x: Any, y: Any) -> Any:
 # The columns a design makes
 # ----------------------------------------------------------------------------
 
-_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
-            "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL", "REAL", "BOOLEAN")
-
-
 def design_column(D: Any, column: str) -> RemoteColumn:
     """A column of the remote data of the design, as a double (numeric and boolean columns), or an expression of its
     columns, over the rows of the design (its filter).
@@ -1019,11 +1015,10 @@ def design_column(D: Any, column: str) -> RemoteColumn:
 
 def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None, str | None]:
     """The SQL of a column or of an expression, as a double; its label; and SQL text as is, to group by."""
-    from ._remote import _NoColumn, _Translator
+    from ._remote import _check_numeric, _NoColumn, _Translator
 
     if column in types:
-        if types[column].split("(")[0] not in _NUMERIC:
-            raise ValueError(f"column `{column}` is not numeric ({types[column]}).")
+        _check_numeric(column, types)
         exact = types[column] in ("BIGINT", "UBIGINT") or _exact_key(types[column]) is not None
         key = _sql_column(column) if exact else None
         return _sql_fn("double", _sql_column(column)), [column], key

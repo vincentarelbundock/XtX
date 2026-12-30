@@ -189,3 +189,53 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
     DBI::dbWriteTable(con, "d", data.frame(x = c(-1, 0, 4, 9)))
     expect_equal(unname(crossprod(design_matrix(~ sqrt(x), con, table = "d"))), crossprod(cbind(1, c(0, 2, 3))))
 })
+
+## Text in a numeric column of SQLite is an error: a cell has any type there,
+## and CAST reads "NA" and "" as 0, and a date as its year.
+if (requireNamespace("RSQLite", quietly = TRUE)) local({
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(con))
+    i <- 1:12
+    d <- data.frame(x = replace(i + 0, 2L, NA), k = i %% 4L, y = (i * 7) %% 5, w = 1 + i %% 2, g = i %% 3L,
+        f = c("a", "b")[1L + i %% 2L])
+    fill <- function(column, value) {
+        DBI::dbExecute(con, "DROP TABLE IF EXISTS t")
+        DBI::dbExecute(con, "CREATE TABLE t (x REAL, k INTEGER, y REAL, w REAL, g INTEGER, f TEXT)")
+        DBI::dbExecute(con, "INSERT INTO t VALUES (?, ?, ?, ?, ?, ?)", params = unname(as.list(d)))
+        DBI::dbExecute(con, sprintf("UPDATE t SET %s = ? WHERE rowid = 5", column), params = list(value))
+        design_matrix(~ x + k + f, con, table = "t")
+    }
+    y <- function(D) design_column(D, "y")
+    w <- function(D) design_column(D, "w")
+    roles <- list(
+        list("xk", function(D) crossprod(D)),
+        list("xkw", function(D) crossprod(D, w(D) * D)),
+        list("xky", function(D) crossprod(D, y(D))),
+        list("xkyw", function(D) crossprod(w(D) * D, y(D))),
+        list("xkw", function(D) unclass(design_statistic(D, "mean", by = "g", weights = "w"))),
+        list("xky", function(D) crossprod(design_groups(D, "g"), y(D))),
+        list("xkyw", function(D) sum(with(D, log(y + 1) * w))),
+        list("xky", function(D) qr.coef(qr(D), y(D))),
+        list("xk", function(D) design_reduce(D, function(X) crossprod(X)))
+    )
+    for (role in roles) {
+        expected <- role[[2L]](fill("x", 5))
+        for (column in c("x", "k", "y", "w")) {
+            for (value in c("NA", "", "2024-01-01")) {
+                info <- paste(deparse1(body(role[[2L]])), column, value)
+                if (grepl(column, role[[1L]])) {
+                    message <- sprintf("Column `%s` has the text \"%s\" where a number is read: store NULL for a missing value.", column, value)
+                    expect_error(role[[2L]](fill(column, value)), message, fixed = TRUE, info = info)
+                } else {
+                    expect_equal(role[[2L]](fill(column, value)), expected, info = info)
+                }
+            }
+        }
+    }
+    ## (a row that the design does not use can have any text)
+    fill("w", 2)
+    DBI::dbExecute(con, "UPDATE t SET x = 'NA' WHERE rowid = 5")
+    D <- design_matrix(~x, con, table = "t")
+    expect_equal(crossprod(D[with(D, w == 1), ])[1L, 1L], 5)
+    expect_error(crossprod(D[with(D, w == 2), ]), "Column `x` has the text")
+})

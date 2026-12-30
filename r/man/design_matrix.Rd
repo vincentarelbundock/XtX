@@ -230,7 +230,9 @@ infinity: a column of a design that is infinite, such as a division by
 zero, is an error there.
 \item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.
 \item SQLite: a column without a declared type, such as an expression in a view,
-is numeric or text according to its first value.
+is numeric or text according to its first value. Text in a numeric column,
+such as \code{"NA"} or \code{""} from a CSV file, is an error: store \code{NULL} for a
+missing value.
 \item MySQL before 8.0.19 lacks a statement that XtX uses (\code{VALUES}).
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }

@@ -75,10 +75,14 @@ xtx_db_columns <- function(d) {
 
 ## The database refuses a missing group key that only it reads, in a join or a
 ## product: the error of the other statements, from the name in its message.
+## SQLite refuses text in a numeric column (put_from() in core/dialect.c).
 xtx_db_run <- function(expr) {
     withCallingHandlers(expr, error = function(e) {
-        key <- regmatches(conditionMessage(e), regexec("the grouping variable `(.*)` has missing values", conditionMessage(e)))[[1L]]
+        found <- function(pattern) regmatches(conditionMessage(e), regexec(pattern, conditionMessage(e)))[[1L]]
+        key <- found("the grouping variable `(.*)` has missing values")
         if (length(key)) stop(xtx_groups_na_msg(key[2L]), call. = FALSE)
+        text <- found("Column `.* for a missing value")
+        if (length(text)) stop(text, ".", call. = FALSE)
     })
 }
 

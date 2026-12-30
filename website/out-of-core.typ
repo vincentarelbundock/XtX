@@ -91,7 +91,7 @@ What differs from DuckDB:
 - MySQL and MariaDB have no infinity: a term that is infinite, such as a division by zero, is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
 - SQLite has no `NaN`. With infinite values in the data, a product of infinity and zero is left out of a sum there, where the other databases give `NaN`.
-- In SQLite, a column without a declared type, such as an expression in a view, is numeric or text according to its first value.
+- In SQLite, a column without a declared type, such as an expression in a view, is numeric or text according to its first value. Text in a numeric column, such as `NA` or an empty string from a CSV file, is an error: store `NULL` for a missing value.
 - MySQL before 8.0.19 does not work: it lacks the #link("https://dev.mysql.com/doc/refman/8.0/en/values.html")[`VALUES`] statement.
 - SQL expressions that you write are read as DuckDB's, then translated.
 

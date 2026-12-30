@@ -320,6 +320,12 @@ def _exact_key(ty: str):
     return lambda v: None if v is None or (isinstance(v, float) and v != v) else num(v)
 
 
+def _check_numeric(name: str, types: dict[str, str]) -> None:
+    """A column that is read as numbers.  (Some databases cast a text to 0, and a date to its year.)"""
+    if _colkind(types[name]) not in ("int", "float", "bool"):
+        raise ValueError(f"column `{name}` is not numeric ({types[name]}).")
+
+
 def _colkind(ty: str) -> str:
     base = ty.split("(")[0]
     if base == "VARCHAR" or base == "ENUM":
@@ -585,9 +591,11 @@ class RemoteDesign(_RemoteRows):
             raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "
                             "column of the design.")
         _check_text(x, what, self._types)
-        if x in self._types:
-            return "s." + _quote([x])[0]
-        return x
+        if x not in self._types:
+            return x
+        if what not in ("by", "input"):
+            _check_numeric(x, self._types)
+        return _sql_column(x)
 
     def _group_key(self, x: Any) -> tuple[str, Any]:
         """The SQL of a group key and, for a type that a frame cannot hold exactly, the conversion of the text of its

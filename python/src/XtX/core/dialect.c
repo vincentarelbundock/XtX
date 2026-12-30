@@ -183,6 +183,17 @@ static void put_name(trans *x, int i)
     free(raw);
 }
 
+/* The name of token i, which is in quotation marks, as a part of a string. */
+static void put_literal(trans *x, int i)
+{
+    int k;
+    for (k = x->t[i].s + 1; k < x->t[i].e - 1; k++) {
+	if (x->sql[k] == '"') k++;
+	else if (x->sql[k] == '\'') put(x, "'");
+	add(x, x->sql + k, 1);
+    }
+}
+
 /* A blank before token i, as the source has one? */
 static int spaced(const trans *x, int i) { return i > 0 && x->t[i].s > x->t[i - 1].e; }
 
@@ -576,6 +587,49 @@ static void put_items(trans *x, int lo, int hi, int slo, int shi)
 
 static int min2(int a, int b) { return a < b ? a : b; }
 
+/* The columns s."x" that a SELECT lo..hi casts to a double, each once: their tokens in cols (as many as there are
+   tokens). */
+static int numeric_columns(const trans *x, int lo, int hi, int *cols)
+{
+    int i, k, n = 0;
+    for (i = lo; i + 1 < hi; i++) {
+	int a = i + 2, b;
+	if (x->t[i].k == '(' && (is(x, i + 1, "select") || is(x, i + 1, "with"))) { i = x->t[i].m; continue; }
+	if (!is(x, i, "cast") || x->t[i + 1].k != '(') continue;
+	b = find(x, a, x->t[i + 1].m, "as");
+	if (!is(x, b + 1, "double")) continue;
+	strip(x, &a, &b);
+	if (b != a + 3 || !is(x, a, "s") || x->t[a + 1].k != '.' || x->t[a + 2].k != 'q' ||
+	    !strncmp(x->sql + x->t[a + 2].s, "\"__xtx_", 7)) continue;
+	for (k = 0; k < n && !among(x, a + 2, cols[k], cols[k] + 1); k++) {}
+	if (k == n) cols[n++] = a + 2;
+    }
+    return n;
+}
+
+/* SQLite: the clauses from..end of a SELECT with the items lo..from.  Any cell there can be text ('NA', or '' from a
+   CSV file), which a cast to a number reads as 0.  So WHERE refuses, once per row, the text of each column that the
+   SELECT reads as a number.  A text that is a number becomes one in a comparison with a REAL, and another is larger
+   than every number.  json_extract() stops, and quotes its path, when that does not start with a dollar. */
+static void put_from(trans *x, int lo, int from, int end)
+{
+    int stop = find(x, from, end, "union"), where = find(x, from, stop, "where"), n, k;
+    int *cols = (int *) malloc((size_t) (x->n + 1) * sizeof(int));
+    if (!cols) { x->b.bad = 1; return; }
+    n = numeric_columns(x, lo, stop, cols);
+    emit(x, from, n ? where : end);
+    if (n && where < stop) wrap(x, " WHERE (", where + 1, stop, ")");
+    for (k = 0; k < n; k++) {
+	put(x, k || where < stop ? " AND " : " WHERE ");
+	wrap(x, "CASE WHEN ", cols[k] - 2, cols[k] + 1, " > CAST(9e999 AS REAL) THEN json_extract('{}', 'Column `");
+	put_literal(x, cols[k]);
+	wrap(x, "` has the text \"' || substr(", cols[k] - 2, cols[k] + 1, ", 1, 30) || ");
+	put(x, "'\" where a number is read: store NULL for a missing value') ELSE 1 END");
+    }
+    if (n && stop < end) { put(x, " "); emit(x, stop, end); }
+    free(cols);
+}
+
 static void put_select(trans *x, int lo, int hi)
 {
     int from = find(x, lo, hi, "from"), group = find(x, lo, hi, "group"), order = find(x, lo, hi, "order");
@@ -602,7 +656,10 @@ static void put_select(trans *x, int lo, int hi)
 	first = 0;
 	if (distinct) put(x, "DISTINCT ");
 	put_items(x, items, min2(from, min2(group, end)), slo, shi);
-	if (from < hi) { put(x, " "); emit(x, from, min2(group, end)); }
+	if (from < hi) {
+	    put(x, " ");
+	    if (x->d == SQLITE) put_from(x, items, from, min2(group, end)); else emit(x, from, min2(group, end));
+	}
 	if (split) {
 	    if (shi > slo) wrap(x, " GROUP BY ", slo, shi, NULL);
 	} else if (group < hi && is(x, group + 2, "all")) {

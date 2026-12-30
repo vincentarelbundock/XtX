@@ -8,8 +8,10 @@ as DuckDB's Python driver does.  No driver is imported here: a connection is rec
 from __future__ import annotations
 
 import itertools
+import re
 import weakref
 from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
 
@@ -57,6 +59,18 @@ def is_database(x: Any) -> bool:
     return _driver(x) is not None
 
 
+@contextmanager
+def _numeric_text() -> Iterator[None]:
+    """The error of SQLite for text in a numeric column (put_from() in core/dialect.c), without what its driver adds."""
+    try:
+        yield
+    except Exception as e:
+        text = re.search("Column `.*? for a missing value", str(e), re.DOTALL)
+        if text is None:
+            raise
+        raise ValueError(f"{text[0]}.") from e
+
+
 class _Result:
     """The rows of a statement, with the methods of DuckDB's results that remote designs use."""
 
@@ -64,6 +78,7 @@ class _Result:
         self._names, self._rows = names, rows
         self._con = con  # (the rows are read from it: it stays open until they are)
 
+    @_numeric_text()
     def fetchall(self) -> list[tuple]:
         return [tuple(r) for r in self._rows]
 
@@ -77,6 +92,7 @@ class _Result:
     def df(self) -> pd.DataFrame:
         return self._frame(self.fetchall())
 
+    @_numeric_text()
     def fetch_df_chunk(self, vectors: int = 1) -> pd.DataFrame:
         return self._frame([tuple(r) for r in itertools.islice(self._rows, vectors * 2048)])
 
@@ -201,6 +217,7 @@ class DialectConnection:
     def translate(self, sql: str) -> str:
         return _core.sql_translate(self.dialect, sql, self._names, self._kinds)
 
+    @_numeric_text()
     def execute(self, sql: str) -> _Result:
         return self._run(self.translate(sql))
 

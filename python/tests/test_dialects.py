@@ -677,3 +677,72 @@ def test_comments_do_not_hide_sql_or_change_parentheses():
             assert con.execute(_core.sql_translate("sqlite", sql, [], "")).fetchone() == (3.5,)
             assert not _core.sql_fusible(f"SELECT 1 AS x {comment} FROM t", True)
             assert _core.sql_volatile(f'SELECT "nextval" {comment} (\'seq\')', [])
+
+
+def _with_text(column=None, value=None):
+    """A table of SQLite with a text in one cell of a numeric column."""
+    con = sqlite3.connect(":memory:")
+    con.execute("""CREATE TABLE t (x REAL, "it's ""k" INTEGER, y REAL, w REAL, g INTEGER, f TEXT, d DATE)""")
+    rows = [(i + 1.0, i % 4, (i * 7) % 5, 1 + i % 2, i % 3, "ab"[i % 2], "2024-01-01") for i in range(12)]
+    con.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+    con.execute("UPDATE t SET x = NULL WHERE rowid = 2")
+    if column is not None:
+        con.execute("""UPDATE t SET "%s" = ? WHERE rowid = 5""" % column.replace('"', '""'), [value])
+    return con
+
+
+NUMERIC_ROLES = {
+    "crossprod": ("xk", lambda D: D.crossprod()),
+    "weights": ("xkw", lambda D: D.crossprod(weights="w")),
+    "response": ("xky", lambda D: D.T @ "y"),
+    "scale": ("xkyw", lambda D: (D * D.column("w")).T @ D.column("y")),
+    "mean": ("xkw", lambda D: D.mean(weights="w")),
+    "groups": ("xkw", lambda D: XtX.design_statistic(D, "mean", by="g", weights="w").values),
+    "grouping": ("xky", lambda D: XtX.design_groups(D, "g").T @ D.column("y")),
+    "sum of a column": ("xky", lambda D: D.column("y").sum()),
+    "values of a column": ("xky", lambda D: D.column("y").to_numpy()),
+    "residuals": ("xky", lambda D: ((D.column("y") - D @ np.ones(D.p)) ** 2).sum()),
+    "qr": ("xky", lambda D: XtX.qr(D).coef("y")),
+    "reduce": ("xk", lambda D: XtX.design_reduce(D, lambda X: X.crossprod())),
+}
+
+
+@pytest.mark.parametrize("role", NUMERIC_ROLES)
+def test_text_in_a_numeric_column_of_sqlite(role):
+    # (a cell of an SQLite column has any type, and CAST reads 'NA' and '' as 0, and a date as its year)
+    reads, f = NUMERIC_ROLES[role]
+    names = {"k": """it's "k"""}
+
+    def run(*text):
+        return f(model_matrix("""~ x + `it's "k` + f""", _with_text(*text), materializer=M,
+                              materializer_params={"table": "t"}))
+
+    expected = run()
+    for c in "xkyw":
+        name = names.get(c, c)
+        for value in ("NA", "", "2024-01-01"):
+            if c in reads:
+                with pytest.raises(ValueError) as e:
+                    run(name, value)
+                assert str(e.value).replace("''", "'") == (
+                    f'Column `{name}` has the text "{value}" where a number is read: store NULL for a missing value.')
+            else:
+                np.testing.assert_array_equal(run(name, value), expected)
+        np.testing.assert_array_equal(run(name, "5")[()], run(name, 5)[()])  # (SQLite stores this one as a number)
+
+
+def test_text_in_a_row_that_a_design_of_sqlite_does_not_use():
+    D = model_matrix("~ x", _with_text("x", "NA"), materializer=M, materializer_params={"table": "t"})
+    assert D.filter(D.column("w") == 2).crossprod()[0, 0] == 5  # (rows 2, 4, ..., 12, but for the NULL of row 2)
+    with pytest.raises(ValueError, match="Column `x` has the text"):
+        D.filter(D.column("w") == 1).crossprod()
+
+
+@pytest.mark.parametrize("column", ["f", "d"])
+def test_a_text_or_date_column_is_not_a_response(column):
+    D = model_matrix("~ x", _with_text(), materializer=M, materializer_params={"table": "t"})
+    for f in (lambda: D.T @ column, lambda: D.crossprod(weights=column), lambda: D.mean(weights=column),
+              lambda: XtX.design_groups(D, "g").T @ column, lambda: XtX.qr(D).coef(column)):
+        with pytest.raises(ValueError, match=f"column `{column}` is not numeric"):
+            f()
+    assert XtX.design_reduce(D, lambda X, v: len(v), column) == 11  # (the inputs of a function have any type)

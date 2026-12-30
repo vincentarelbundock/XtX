@@ -211,10 +211,10 @@ xtx_reduce_remote <- function(x, args, consume) {
     xtx_log_sql(sql)
     if (db) {
         con <- xtx_con(x)
-        result <- DBI::dbSendQuery(con$con, xtx_db_sql(con, sql))
+        result <- xtx_db_run(DBI::dbSendQuery(con$con, xtx_db_sql(con, sql)))
         on.exit(DBI::dbClearResult(result))
         read <- function() {
-            d <- xtx_db_columns(DBI::dbFetch(result, n = x$chunk_size))
+            d <- xtx_db_columns(xtx_db_run(DBI::dbFetch(result, n = x$chunk_size)))
             if (nrow(d)) d
         }
     } else if (nano) {

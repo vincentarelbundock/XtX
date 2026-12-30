@@ -193,7 +193,9 @@
 #'   zero, is an error there.
 #' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.
 #' * SQLite: a column without a declared type, such as an expression in a view,
-#'   is numeric or text according to its first value.
+#'   is numeric or text according to its first value. Text in a numeric column,
+#'   such as `"NA"` or `""` from a CSV file, is an error: store `NULL` for a
+#'   missing value.
 #' * MySQL before 8.0.19 lacks a statement that XtX uses (`VALUES`).
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
