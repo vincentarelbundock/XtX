@@ -91,6 +91,12 @@ xtx_times <- function(scale, s) {
     if (is.null(scale)) s else scale * s
 }
 
+## Row scales or weights (a number, or one value per row; NULL for none) as
+## a plain double vector of n values
+xtx_row_vector <- function(w, n) {
+    if (is.null(w) || is.double(w) && length(w) == n && is.null(attributes(w))) w else rep_len(as.double(w), n)
+}
+
 xtx_scale <- function(x, s) {
     n <- nrow(x)
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
@@ -178,16 +184,9 @@ as_jac <- function(x) {
     J
 }
 
+## The arguments of the row kernels for J (NULL for no design)
 jac_args <- function(J) {
-    d2 <- J$design2
-    list(
-        J$design$setup,
-        J$design$vars,
-        J$scale,
-        if (is.null(d2)) NULL else d2$setup,
-        if (is.null(d2)) NULL else d2$vars,
-        J$scale2
-    )
+    list(J$design$setup, J$design$vars, J$scale, J$design2$setup, J$design2$vars, J$scale2)
 }
 
 jac_kernel_ok <- function(J) {
@@ -389,7 +388,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
     ## The row kernel below visits each entry of each row, which costs
     ## several times more when rows are dense (numeric variables).
     if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) && xtx_safe_scale(w)) {
-        ws <- if (identical(w, 1)) NULL else rep_len(as.double(w), n)
+        ws <- if (!identical(w, 1)) xtx_row_vector(w, n)
         out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
     }
     ## A combination of two designs (D1 - D0, the Jacobian of a
@@ -405,8 +404,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
             out <- Reduce(
                 `+`,
                 lapply(tx, function(t) {
-                    ws <- if (is.null(t$scale)) NULL else rep_len(as.double(t$scale), n)
-                    xtx_gsums_memory(t$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
+                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))$gs[[1L]]$S
                 })
             )
         }
@@ -440,8 +438,7 @@ xtx_group_sums_dense <- function(x, codes, G) {
         if (!is.double(X)) {
             storage.mode(X) <- "double"
         }
-        s <- if (is.null(t$scale)) rep(1, n) else rep_len(as.double(t$scale), n)
-        W <- Matrix::sparseMatrix(i = seq_len(n), j = codes, x = s, dims = c(n, G))
+        W <- Matrix::sparseMatrix(i = seq_len(n), j = codes, x = xtx_row_vector(t$scale %||% 1, n), dims = c(n, G))
         S <- as.matrix(Matrix::crossprod(W, X))
         out <- if (is.null(out)) S else out + S
     }
@@ -463,15 +460,7 @@ xtx_col_sums <- function(x) {
     ## its scale as the other operand (s * x, as t(s * X) %*% 1 has it)
     st <- xtx_struct_single(as_jac(x))
     if (!is.null(st)) {
-        s <- st$scale
-        if (!is.null(s)) {
-            s <- if (is.double(s) && length(s) == nrow(x) && is.null(attributes(s))) {
-                s
-            } else {
-                rep_len(as.double(s), nrow(x))
-            }
-        }
-        out <- xtx_struct_xty(st$design, s)[, 1L]
+        out <- xtx_struct_xty(st$design, xtx_row_vector(st$scale, nrow(x)))[, 1L]
         names(out) <- colnames(x)
         return(out)
     }
@@ -1164,7 +1153,7 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
     if (!is.null(xw$y) || !xtx_struct_ok(xw$x) || !is.null(xtx_fold_of(xw$x))) {
         return(NULL)
     }
-    w <- if (is.null(xw$w)) NULL else rep_len(as.double(xw$w), n)
+    w <- xtx_row_vector(xw$w, n)
     if (is.null(cx)) {
         cx <- seq_len(ncol(x))
     }
@@ -1183,7 +1172,7 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
             next
         }
         r <- rows[seq.int(cuts[k] + 1L, cuts[k + 1L])]
-        Gk <- xtx_struct_gram(xw$x[r, ], if (is.null(w)) NULL else w[r])
+        Gk <- xtx_struct_gram(xw$x[r, ], w[r])
         out[,, k] <- Gk[cx, cy, drop = FALSE]
     }
     out
@@ -1451,7 +1440,7 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     xw <- xtx_gram_weights(x, y, weights)
     x <- xw$x
     y <- xw$y
-    w <- xw$w
+    w <- xtx_row_vector(xw$w, n)
     na <- if (is.null(cx)) ncol(x) else length(cx)
     nb <- if (is.null(cy)) ncol(y %||% x) else length(cy)
     ## the symmetric product: one selection of one design
@@ -1471,7 +1460,7 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
             XB <- XB[, cy, drop = FALSE]
         }
         if (!is.null(w)) {
-            XB <- rep_len(as.double(w), n) * XB
+            XB <- w * XB
         }
         if (is.null(codes)) {
             return(unname(crossprod(XA, XB)))
@@ -1483,9 +1472,6 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         }
         return(out)
     }
-    if (!is.null(w)) {
-        w <- rep_len(as.double(w), n)
-    }
     rows <- NULL
     ## The direct path reads only the selection. Avoid scanning the whole
     ## parent for duplicates unless explicitly requested.
@@ -1494,7 +1480,7 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         cost <- xtx_row_cost(A)
         g <- xtx_dedup_groups(A, codes, cost = cost * cost * na * nb / max(1, ncol(x))^2 + cost)
         if (!is.null(g)) {
-            w <- drop(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
+            w <- as.vector(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
             rows <- g$first
             if (!is.null(codes)) codes <- codes[rows]
         }
@@ -1504,24 +1490,14 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         keep <- which(codes != 0L)
         rows <- if (is.null(rows)) keep else rows[keep]
         codes <- codes[keep]
-        if (!is.null(w)) w <- w[keep]
+        w <- w[keep]
     }
-    if (!is.null(w)) {
-        w <- as.double(w)
-    }
-    if (!is.null(rows)) {
-        rows <- as.integer(rows)
-    }
-    if (!is.null(codes)) {
-        codes <- as.integer(codes)
-    }
-    Bargs <- if (is.null(B)) rep(list(NULL), 6L) else jac_args(B)
     do.call(
         .Call,
         c(
             list(C_xtx_jac_gram_sel),
             jac_args(A),
-            Bargs,
+            jac_args(B),
             list(
                 if (is.null(cx)) NULL else as.integer(cx),
                 if (sym || is.null(cy)) NULL else as.integer(cy),
@@ -1581,7 +1557,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     xw <- xtx_gram_weights(x, y, weights)
     x <- xw$x
     y <- xw$y
-    w <- xw$w
+    w <- xtx_row_vector(xw$w, n)
     ## With only numeric terms BLAS multiplies the actual columns. Check the
     ## result for overflow or missing data instead of scanning X.
     if (is.null(y) && is.null(w) && !xtx_is_comb(x) && is.null(x$cache$struct_ok) &&
@@ -1599,16 +1575,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     ## rows or more are all at the bounds, where the diagonal of the dense
     ## product overflows as well.)
     if (is.null(y) && xtx_struct_ok(x)) {
-        out <- xtx_struct_gram(
-            x,
-            if (is.null(w)) {
-                NULL
-            } else if (is.double(w) && length(w) == n && is.null(attributes(w))) {
-                w
-            } else {
-                rep_len(as.double(w), n)
-            }
-        )
+        out <- xtx_struct_gram(x, w)
         dimnames(out) <- nm
         return(out)
     }
@@ -1641,22 +1608,15 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         dimnames(out) <- nm
         return(out)
     }
-    if (!is.null(w) && length(w) == 1L) {
-        w <- rep(w, n)
-    }
     first <- NULL
     if (is.null(B)) {
         g <- xtx_dedup_groups(A, cost = xtx_row_cost(A)^2)
         if (!is.null(g)) {
-            w <- drop(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
+            w <- as.vector(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
             first <- g$first
         }
     }
-    if (!is.null(w)) {
-        w <- as.double(w)
-    }
-    Bargs <- if (is.null(B)) rep(list(NULL), 6L) else jac_args(B)
-    out <- do.call(.Call, c(list(C_xtx_jac_gram), jac_args(A), Bargs, list(w, first, design_threads())))
+    out <- do.call(.Call, c(list(C_xtx_jac_gram), jac_args(A), jac_args(B), list(w, first, design_threads())))
     dimnames(out) <- nm
     out
 }
@@ -1680,8 +1640,7 @@ xtx_response_gram <- function(x, z, w = NULL) {
             (is.null(w) || (is.numeric(w) && length(w) == n)) &&
             xtx_can_fold(z, w)
     ) {
-        wd <- if (is.null(w) || (is.double(w) && is.null(attributes(w)))) w else as.double(w)
-        return(xtx_struct_gram(x, wd, if (is.matrix(z) || is.null(attributes(z))) z else as.vector(z)))
+        return(xtx_struct_gram(x, xtx_row_vector(w, n), if (is.matrix(z) || is.null(attributes(z))) z else as.vector(z)))
     }
     NULL
 }

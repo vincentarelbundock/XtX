@@ -78,7 +78,7 @@ xtx_struct_info <- function(d) {
 ## design's numeric inputs, see xtx_struct_ok()), that of [X Y], in the
 ## same pass: X'WX, X'WY and Y'WY.
 xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
-    .Call(C_xtx_struct_gram, d$setup, d$vars, if (is.null(w)) NULL else as.double(w), Y, design_threads())
+    .Call(C_xtx_struct_gram, d$setup, d$vars, w, Y, design_threads())
 }
 
 ## The products below are finished in the C core (src/contract.c): the

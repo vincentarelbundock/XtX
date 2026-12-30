@@ -75,9 +75,7 @@ gram_diagonal <- function(x, weights = NULL) {
 ## NULL when a sum is not finite.
 xtx_struct_gram_diag <- function(st, w) {
     ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
-    if (!is.null(ww)) {
-        ww <- rep_len(as.double(ww), nrow(st$design))
-    }
+    ww <- xtx_row_vector(ww, nrow(st$design))
     out <- .Call(C_xtx_struct_gram_diag, st$design$setup, st$design$vars, ww, design_threads())
     if (xtx_all_finite(out)) out else NULL
 }
