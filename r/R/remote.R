@@ -19,6 +19,21 @@ xtx_is_remote_source <- function(x) {
     inherits(x, "DBIConnection") || (is.character(x) && length(x) > 0L && is.null(dim(x)))
 }
 
+## A dplyr table in a database is a query, not data: model.frame() would read
+## all its rows into memory without a word.
+xtx_refuse_lazy_table <- function(x, arg = "data") {
+    if (!inherits(x, "tbl_lazy")) {
+        return(invisible())
+    }
+    stop(
+        sprintf("`%s` is a dplyr table in a database, and its rows would all be read into memory.\n", arg),
+        sprintf("- To keep them in the database, give the connection and the name of the table: `%s = con, table = \"name\"`.\n", arg),
+        "- For a query, first save it as a table with `dplyr::compute(name = \"name\")`.\n",
+        sprintf("- To work in memory, read the rows yourself: `%s = dplyr::collect(...)`.", arg),
+        call. = FALSE
+    )
+}
+
 xtx_need_duckdb <- function() {
     for (p in c("DBI", "duckdb")) {
         if (!requireNamespace(p, quietly = TRUE)) {

@@ -65,3 +65,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) local({
     expect_equal(nrow(designs[[1L]]), 3L)
     unlink(files)
 })
+
+# A dplyr table in a database is refused, not read whole into memory
+lazy <- structure(list(), class = c("tbl_duckdb_connection", "tbl_dbi", "tbl_sql", "tbl_lazy", "tbl"))
+expect_error(design_matrix(~x, lazy), "`data = con, table = .*compute.*collect")
+expect_error(design_matrix(lm(mpg ~ wt, mtcars), newdata = lazy), "`newdata = con, table = .*collect")
+expect_error(design_matrices(y ~ x, lazy), "`data` is a dplyr table")

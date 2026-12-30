@@ -1,5 +1,8 @@
 # XtX 0.0.1.8
 
+* `design_matrix()` and `design_matrices()` stop when the data are a dplyr table
+  in a database, and say what to do instead. They used to read all its rows into
+  memory without a message.
 * `within(D, x <- 0.5)` no longer has a special path for a variable with one
   value for every row. The new design is faster to build, and most products
   take the same time or less. Products with many coefficient vectors at once
