@@ -316,7 +316,9 @@ class Groups:
     __pandas_priority__ = 5000
 
     def __init__(self, codes: np.ndarray, G: int, levels: dict[str, np.ndarray], design: Any):
-        self.codes = codes
+        # (the core reads the codes without the GIL)
+        self.codes = codes.view()
+        self.codes.flags.writeable = False
         self.G = int(G)
         self.levels = levels
         self.n = int(codes.shape[0])

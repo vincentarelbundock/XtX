@@ -683,7 +683,7 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
     size_t cap_cm = 0;
     for (int t = 0; t < S->nt; t++) {
         const sterm *T = &S->t[t];
-        if (T->L < 0) return 0;
+        if (T->L < 1 || T->count < 1 || T->kc < 1) return 0;
         cap_cm += T->nf;
         /* Off-diagonal blocks have size (L*ns) times each preceding
            width. The diagonal shares one factor index. These integer
@@ -1143,6 +1143,7 @@ typedef struct {
     double *Gd, *WB, *wN, *yt;
     const double **x, **wx;  /* the columns of a block, and times the weights */
     int *Fx;
+    const double *ones;      /* BLOCK ones: Y of X'Y when it is NULL, read from L1 */
     int filled;              /* the blocks of the terms are those of the rows asked for */
 } mws;
 
@@ -1154,6 +1155,7 @@ static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
     ws->Gd = ws->WB = ws->wN = ws->yt = NULL;
     ws->x = ws->wx = NULL;
     ws->Fx = NULL;
+    ws->ones = NULL;
     ws->filled = 0;
 }
 
@@ -1921,10 +1923,6 @@ static double block_dot(const double *x, const double *y, int nb)
     return (s[0] + s[1]) + (s[2] + s[3]);
 }
 
-/* BLOCK ones: Y of X'Y when it is NULL (column sums), read from L1 by the
-   terms that are not summed in place. */
-static double ones_block[BLOCK];
-
 /* A single factor, alone or times one numeric column: its codes and values
    are in the input (as simple_factor() in gsum.c). */
 static inline int simple_term(const sterm *t)
@@ -2008,7 +2006,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 	if (!lo && qd > 0) {
 	    double one = 1.0;
 	    int ldy = Y ? (int) S->n : BLOCK, ld = BLOCK;
-	    const double *y = Y ? Yb : ones_block;
+	    const double *y = Y ? Yb : ws->ones;
 	    if (packed) {
 		packed_product p = { P->buf, y, ws->Gd, ld, ldy, nb, lo, hi };
 		*packed = p;
@@ -2024,7 +2022,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 	    const int *F = simple ? T->code[0] + i0 : Bk[t].F;
 	    const double *N = simple ? (T->nn ? T->num[0] + i0 : NULL) : Bk[t].N;
 	    if (K == 1 && L > 1 && simple) {
-		const double *y = Y ? Yb : ones_block;
+		const double *y = Y ? Yb : ws->ones;
 		double *M = ws->acc[t] + shift;
 		if (N) for (int r = lo; r < hi; r++) M[F[r]] += N[r] * y[r];
 		else for (int r = lo; r < hi; r++) M[F[r]] += y[r];
@@ -2051,7 +2049,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 		continue;
 	    }
 	    for (int k = 0; k < K; k++) {
-		const double *y = Y ? Yb + (xtx_len) k * S->n : ones_block;
+		const double *y = Y ? Yb + (xtx_len) k * S->n : ws->ones;
 		for (int u = 0; u < ns; u++) {
 		    double *M = ws->acc[t] + (xtx_len) L * (u + (xtx_len) ns * k);
 		    if (L == 1) {
@@ -2085,9 +2083,12 @@ static void dense_moments(const sctx *S, const mws *ws, int K)
    as xtx_core_struct_gram(). */
 void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, double **acc0)
 {
+    double *ones = NULL;
     if (!Y) {
 	K = 1;
-	if (ones_block[0] != 1.0) for (int r = 0; r < BLOCK; r++) ones_block[r] = 1.0;
+	size_t m = S->n < BLOCK ? (size_t) S->n + 1 : BLOCK;
+	ones = (double *) xtx_alloc(m, sizeof(double));
+	for (size_t r = 0; r < m; r++) ones[r] = 1.0;
     }
     int nta = S->nt > 0 ? S->nt : 1;
     xtx_len *len = (xtx_len *) xtx_alloc(nta, sizeof(xtx_len));
@@ -2107,7 +2108,7 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
 	T = xtx_reduce_threads(req, S->n, (double) S->n * work,
 			      (double) moment_total(S->nt, len, lg));
     mws *ws = (mws *) xtx_alloc(T, sizeof(mws));
-    for (int t = 0; t < T; t++) alloc_mws(&ws[t], S, S->nt, inplace);
+    for (int t = 0; t < T; t++) { alloc_mws(&ws[t], S, S->nt, inplace); ws[t].ones = ones; }
     int flip = 0;  /* several responses: the K sums of a cell side by side, [K, L, ns] */
     for (int a = 0; a < S->nt; a++) {
 	ws[0].acc[a] = acc0[a];

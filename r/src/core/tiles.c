@@ -51,7 +51,7 @@ static int layout(plan *a, const sctx *s)
     int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (t->L < 0 || t->nf > 1 || t->nn > 1) return 0;
+        if (t->L < 1 || t->count < 1 || t->nf > 1 || t->nn > 1) return 0;
         if (t->nf) {
             if (t->count != t->fnc[0]) return 0;
             /* An explicit indicator matrix and its compact map must
