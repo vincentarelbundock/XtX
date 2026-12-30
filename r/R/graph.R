@@ -552,39 +552,24 @@ xtx_graph_pairs <- function(batch) {
     grams <- which(vapply(terms, function(a) !is.null(a) && is.null(a$y), NA))
     rhs <- which(vapply(terms, function(a) !is.null(a$y), NA))
     if (!length(grams) || !length(rhs)) return(paired)
-    ## Prefer the augmented Gram. If R already formed w * Y, its weights
-    ## are no longer visible, but X'WY can still share the weighted Gram's
-    ## traversal as an independent right hand side.
-    for (joint in c(TRUE, FALSE)) for (i in grams) {
+    for (i in grams) {
         a <- terms[[i]]
-        if (paired[i] || (!joint && is.null(a$w))) next
+        if (paired[i]) next
         D <- a$x
         for (j in rhs[!paired[rhs]]) {
             b <- terms[[j]]
-            if (!xtx_same_design(D, b$x)) next
-            if (joint && !identical(a$w, b$w) || !joint && !is.null(b$w)) next
+            if (!xtx_same_design(D, b$x) || !identical(a$w, b$w)) next
             y <- b$y
             yy <- NULL
-            if (joint) {
-                source <- batch[[j]]$args[[2L]]
-                if (xtx_graph_node(source) && is.double(y))
-                    yy <- which(!paired & vapply(batch, xtx_graph_response_gram, NA, source, a$w))
-                ## Avoid a quadratic temporary for wide responses unless
-                ## the result also needs the Y'WY block.
-                if (!length(yy) && NCOL(y) > max(8L, ncol(D))) next
-            }
+            source <- batch[[j]]$args[[2L]]
+            if (xtx_graph_node(source) && is.double(y))
+                yy <- which(!paired & vapply(batch, xtx_graph_response_gram, NA, source, a$w))
+            ## Avoid a quadratic temporary for wide responses unless
+            ## the result also needs the Y'WY block.
+            if (!length(yy) && NCOL(y) > max(8L, ncol(D))) next
             if (!is.double(y)) storage.mode(y) <- "double"
-            if (joint) {
-                pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L)
-                if (is.null(pair)) next
-            } else {
-                if (!xtx_struct_ok(D) || !xtx_can_fold(a$w, operand = y)) next
-                z <- .Call(C_xtx_products, D, y, a$w, TRUE, FALSE)
-                if (is.null(z) || !is.finite(z$value)) next
-                dimnames(z$info) <- list(colnames(D), colnames(D))
-                dimnames(z$transpose) <- list(colnames(D), colnames(y))
-                pair <- list(xtx = z$info, xty = z$transpose)
-            }
+            pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L)
+            if (is.null(pair)) next
             for (k in c(grams, rhs)) {
                 t <- terms[[k]]
                 if (paired[k] || !xtx_same_design(t$x, D)) next

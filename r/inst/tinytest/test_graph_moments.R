@@ -55,9 +55,6 @@ expect_identical(design_fuse({
     paired(crossprod(D), crossprod(D, matrix(1, nrow(X), 1000L)))
 }), rep(FALSE, 2L))
 
-## A preweighted RHS is independent of the Gram's scale.
-expect_identical(design_fuse({
-    paired(crossprod(D, weights = w), crossprod(D, w * Y))
-}), c(TRUE, TRUE))
+## A response that was multiplied by the weights before is not weighted again.
 expect_equal(design_fuse({list(crossprod(D, weights = w), crossprod(D, -w * Y))}),
              list(ref[[1L]], -ref[[2L]]))
