@@ -73,6 +73,15 @@ xtx_db_columns <- function(d) {
     d
 }
 
+## The database refuses a missing group key that only it reads, in a join or a
+## product: the error of the other statements, from the name in its message.
+xtx_db_run <- function(expr) {
+    withCallingHandlers(expr, error = function(e) {
+        key <- regmatches(conditionMessage(e), regexec("the grouping variable `(.*)` has missing values", conditionMessage(e)))[[1L]]
+        if (length(key)) stop(xtx_groups_na_msg(key[2L]), call. = FALSE)
+    })
+}
+
 xtx_db_get <- function(con, sql) {
     trace <- xtx_graph_context$inspect
     if (!is.null(trace) && !trace$analyze) stop("Preview requires metadata.", call. = FALSE)
@@ -82,7 +91,7 @@ xtx_db_get <- function(con, sql) {
     previous <- xtx_graph_context$busy
     xtx_graph_context$busy <- con
     on.exit(xtx_graph_context$busy <- previous)
-    result <- DBI::dbGetQuery(xtx_db_raw(con), stmt)
+    result <- xtx_db_run(DBI::dbGetQuery(xtx_db_raw(con), stmt))
     if (!is.null(trace)) xtx_trace_statement(trace, stmt, result)
     if (xtx_is_db(con)) xtx_db_columns(result) else result
 }
@@ -91,7 +100,7 @@ xtx_db_execute <- function(con, sql) {
     trace <- xtx_graph_context$inspect
     if (!is.null(trace) && !trace$analyze) stop("Cannot write in a preview.", call. = FALSE)
     stmt <- xtx_db_sql(con, sql)
-    result <- DBI::dbExecute(xtx_db_raw(con), stmt)
+    result <- xtx_db_run(DBI::dbExecute(xtx_db_raw(con), stmt))
     if (!is.null(trace)) xtx_trace_statement(trace, stmt)
     result
 }

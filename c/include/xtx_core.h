@@ -1355,8 +1355,8 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
 /* A function of SQL expressions, with the rules for NULL, NaN and the infinities that the hosts promise: log, log2, log10,
    logb (x, base), log1p, plogis, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), exp, sqrt, abs,
    the distributions of R with a location and a scale, isnan, isinf, isfinite and missing (never NULL), &, |, ! and ifelse of
-   conditions, casts to double and text, column (a raw name: the column of the source `s`), and of a group key: key (an error
-   where it is missing) and key_missing.  Also the statements of one line about a source: table, schema, describe, rowid, enum
+   conditions, casts to double and text, column (a raw name: the column of the source `s`), and key_missing, of a
+   group key.  Also the statements of one line about a source: table, schema, describe, rowid, enum
    and settings.  A number is written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
 char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* The same, where a first argument that has guards of its own is computed once, by a lambda (DuckDB).  The other argument

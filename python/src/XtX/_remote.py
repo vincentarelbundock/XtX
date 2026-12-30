@@ -518,7 +518,14 @@ class RemoteDesign(_RemoteRows):
         if _explain.previewing.get():
             raise _explain.Pending()
         self._log.append(sql)
-        frame = self._con.execute(sql).df()
+        try:
+            frame = self._con.execute(sql).df()
+        except Exception as e:
+            # The database refuses a missing group key that only it reads, in a join or a product.
+            key = re.search("the grouping variable `(.*)` has missing values", str(e), re.DOTALL)
+            if key is None:
+                raise
+            raise ValueError(_na_msg(key[1])) from e
         _explain.observe(self._con, self._source, sql, frame)
         return frame
 

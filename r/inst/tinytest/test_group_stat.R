@@ -101,8 +101,26 @@ for (where in c("m IS NULL OR k = 1", "NOT isnan(COALESCE(m, 0))", "isnan(COALES
         if (stat == "varying") next
         g <- design_groups(B, "m", lazy = TRUE)
         s <- design_statistic(B, stat, by = g)
-        expect_error(crossprod(s), "grouping variable has missing values", info = info)
-        expect_error(design_statistic(g %*% s, "sum"), "grouping variable has missing values", info = info)
+        expect_error(crossprod(s), "^The grouping variable `m` has missing values", info = info)
+        expect_error(design_statistic(g %*% s, "sum"), "^The grouping variable `m` has missing values", info = info)
     }
 }
 DBI::dbDisconnect(con)
+
+## The database refuses a missing key that only a join or a product reads: the
+## message names the variable, whatever its name.
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(x = c(1, 2, 4), k = c(1, 1, NA))
+    names(d)[2L] <- "it's \"k\""
+    DBI::dbWriteTable(con, "d", d)
+    D <- design_matrix(~ x, con, table = "d")
+    for (fuse in c(FALSE, TRUE)) {
+        run <- function() {
+            g <- design_groups(D, names(d)[2L], lazy = TRUE)
+            crossprod(D - g %*% design_statistic(D, "mean", by = g))
+        }
+        expect_error(if (fuse) design_fuse(a = run()) else run(), "variable `it's \"k\"` has missing values", fixed = TRUE)
+    }
+})

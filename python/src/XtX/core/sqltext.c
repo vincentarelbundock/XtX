@@ -42,7 +42,6 @@ static int literal(const char *s, double *x)
    Functions
    ------------------------------------------------------------------------ */
 #define LOG(f, x) "(CASE WHEN " x " = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN " x " < 0 THEN " NAN_SQL " ELSE " f "(" x ") END)"
-#define KEY(k) "CASE WHEN " KEY_MISSING(k) " THEN error('the grouping variable has missing values') ELSE (" k ") END"
 #define KEY_MISSING(k) "(" k ") IS NULL OR (typeof(" k ") IN ('FLOAT','DOUBLE') AND isnan(TRY_CAST((" k ") AS DOUBLE)))"
 
 #define Z "(($1 - $2) / $3)"
@@ -77,9 +76,8 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
     /* a number that stands for a condition (never missing), and the larger of two of them */
     {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
-    /* a group key: is it missing; the key, and an error where it is (DuckDB) */
+    /* is a group key missing (DuckDB) */
     {"key_missing", 1, KEY_MISSING("$1")},
-    {"key", 1, KEY("$1")},
     /* the distributions of R at x = $1 with location $2 and scale $3, where one of these is a column, or not a finite number
        (a positive one for the scale): the macros take only z.  A scale of zero is a point mass, a negative one gives NaN. */
     {"pnorm", 3, PNORM(Z, "0.0", "1.0")}, {"pnorm_upper", 3, PNORM("-" Z, "1.0", "0.0")},
@@ -268,6 +266,44 @@ static void missing_into(sbuf *b, const xtx_sql_reduce_req *q, int i, int named)
     fill(b, q->dialect == 0 ? KEY_MISSING("$1") : "($1) IS NULL", &k);
 }
 
+/* The error of a missing key, which names the variable: the column of s."name", or else the SQL of the key.  The hosts find the
+   name between the backticks, and raise their own error. */
+static void key_error_into(sbuf *b, const char *key)
+{
+    static const char binary[] = " COLLATE \"binary\"";
+    const char *p = key + strspn(key, "("), *end = NULL;
+    sbuf m;
+    sb_init(&m);
+    sb_puts(&m, "the grouping variable `");
+    if (!strncmp(p, "s.\"", 3)) {
+        const char *name = p + 3, *rest;
+        for (p = name; *p && (*p != '"' || p[1] == '"'); p++) if (*p == '"') p++;
+        rest = *p ? p + 1 : p;
+        if (!strncmp(rest, binary, sizeof binary - 1)) rest += sizeof binary - 1;
+        if (*p && !rest[strspn(rest, ")")]) end = p;
+        p = name;
+    }
+    if (!end) p = key;
+    for (; *p && p != end; p++) {
+        sb_add(&m, p, 1);
+        if (end && *p == '"') p++;
+    }
+    sb_puts(&m, "` has missing values");
+    sb_puts(b, "error(");
+    if (m.bad) b->bad = 1;
+    else string_into(b, m.p);
+    sb_puts(b, ")");
+    sb_free(&m);
+}
+
+/* The key, or that error (DuckDB). */
+static void checked_key_into(sbuf *b, const char *key)
+{
+    fill(b, "CASE WHEN " KEY_MISSING("$1") " THEN ", &key);
+    key_error_into(b, key);
+    fill(b, " ELSE ($1) END", &key);
+}
+
 static int raises(const xtx_sql_reduce_req *q) { return q->strict && q->dialect == 0; }
 
 /* The keys of the groups as k1, ...  A strict statement refuses a missing key here and in having_into(), and not in the
@@ -281,7 +317,9 @@ static void keys_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
         if (raises(q)) {
             sb_puts(b, "CASE WHEN ");
             missing_into(b, q, i, named);
-            sb_puts(b, " THEN error('the grouping variable has missing values') ELSE ");
+            sb_puts(b, " THEN ");
+            key_error_into(b, q->keys[i]);
+            sb_puts(b, " ELSE ");
         }
         sb_printf(b, q->text && q->text[i] ? "CAST(%s AS VARCHAR)" : "%s", key_text(q, i, named, name));
         sb_printf(b, "%s AS k%d, ", raises(q) ? " END" : "", i + 1);
@@ -304,7 +342,8 @@ static void having_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
     for (i = 0; i < q->nkeys; i++) {
         sb_puts(b, " WHEN ");
         missing_into(b, q, i, named);
-        sb_puts(b, " THEN error('the grouping variable has missing values')");
+        sb_puts(b, " THEN ");
+        key_error_into(b, q->keys[i]);
     }
     if (weighted) sb_puts(b, " WHEN " BAD_WEIGHT " > 0 THEN error('Invalid frequency weights')");
     sb_puts(b, " ELSE TRUE END");
@@ -682,9 +721,9 @@ char *xtx_sql_sparse(const char *source, const char *filter, const char *g, cons
     sbuf b;
     sb_init(&b);
     sb_puts(&b, "WITH raw AS (SELECT ");
-    fill(&b, KEY("$1"), &g);
+    checked_key_into(&b, g);
     sb_puts(&b, " AS kg, ");
-    fill(&b, KEY("$1"), &h);
+    checked_key_into(&b, h);
     sb_printf(&b, " AS kh, CAST((%s) AS DOUBLE) AS wt", w);
     for (i = 0; i < p; i++) sb_printf(&b, ", CAST((%s) AS DOUBLE) AS v%d", x[i], i + 1);
     /* The totals of a group are sums over its rows: a sum of the totals of its cells would add signed weights in another

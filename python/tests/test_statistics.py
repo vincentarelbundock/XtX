@@ -95,7 +95,7 @@ def test_weights_and_missing_keys():
 @pytest.mark.parametrize("missing", [None, np.nan])
 @pytest.mark.parametrize("name", ["sum", "mean", "nobs", "min", "max", "var", "sd", "varying"])
 def test_missing_key_is_an_error(engine, missing, name):
-    """Of a result that is read, an error of Python's; of one that a join or a product reads, the database's."""
+    """The same error, which names the variable, of a result that is read and of one that a join or a product reads."""
     con = sqlite3.connect(":memory:") if engine == "sqlite" else pytest.importorskip("duckdb").connect()
     try:
         con.execute("CREATE TABLE d(x DOUBLE, k DOUBLE)")
@@ -108,10 +108,10 @@ def test_missing_key_is_an_error(engine, missing, name):
         if name == "varying":
             return
         g = XtX.design_groups(D, "k", lazy=True)
-        with pytest.raises(Exception, match="missing values"):
+        with pytest.raises(ValueError, match="grouping variable `k` has missing values"):
             np.asarray((g @ stat(D, name, by=g)).sum(axis=0))
         g = XtX.design_groups(D, "k", lazy=True)
-        with pytest.raises(Exception, match="missing values"), XtX.design_fuse() as out:
+        with pytest.raises(ValueError, match="grouping variable `k` has missing values"), XtX.design_fuse() as out:
             s = stat(D, name, by=g).values
             out.output(gram=s.T @ s)
     finally:
