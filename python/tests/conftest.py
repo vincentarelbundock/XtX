@@ -18,14 +18,17 @@ from XtX import _remote  # noqa: E402
 
 _remote._LOG_SQL = True  # (the remote designs keep the statements that they send: D._log)
 
-# A server that the environment names must be tested: when a driver is missing, its tests fail, and are not skipped.
-DRIVERS = {"duckdb", "psycopg", "sqlalchemy", "trino", "pyspark"}
-if any(f"XTX_TEST_{db}" in os.environ for db in ("POSTGRES", "MYSQL", "MARIADB", "TRINO", "SPARK")):
-    _importorskip = pytest.importorskip
+# A server that the environment names must be tested: without its driver, its tests fail, and are not skipped. Any other
+# package that is missing skips the tests that use it, as in an ordinary run.
+DRIVERS = {"POSTGRES": "psycopg", "MYSQL": "sqlalchemy", "MARIADB": "sqlalchemy", "TRINO": "trino", "SPARK": "pyspark"}
+NEEDED = {driver for server, driver in DRIVERS.items() if f"XTX_TEST_{server}" in os.environ}
+_importorskip = pytest.importorskip
 
-    def importorskip(modname, *args, **kwargs):
-        if modname.split(".")[0] in DRIVERS:
-            importlib.import_module(modname)
-        return _importorskip(modname, *args, **kwargs)
 
-    pytest.importorskip = importorskip
+def importorskip(modname, *args, **kwargs):
+    if modname.split(".")[0] in NEEDED:
+        importlib.import_module(modname)
+    return _importorskip(modname, *args, **kwargs)
+
+
+pytest.importorskip = importorskip
