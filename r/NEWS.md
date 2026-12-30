@@ -32,7 +32,9 @@
   numbers by value, text in the C locale, a DuckDB `ENUM` as its type declares
   it. Sums and means by a text column used to follow the locale of the session,
   and the other statistics did not, so `cbind()` of a mean and a standard
-  deviation could mix two groups.
+  deviation could mix two groups. The rows of a statistic by a logical column
+  are named `FALSE` and `TRUE`, and a grouping by it has the levels 0 and 1, as
+  in memory.
 * Keys that R rounds, such as `BIGINT` values from 2^53, `UBIGINT` or
   `DECIMAL`, no longer merge groups or repeat the rows of
   `x - g %*% design_statistic(x, "mean", by = g)`. The levels of such a key are

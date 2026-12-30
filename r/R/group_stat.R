@@ -177,7 +177,7 @@ as.matrix.xtx_group_stat <- function(x, ...) {
     ## Read the grouped relation directly, with the levels of its rows.
     g <- x$group
     cache <- attr(g, "group_cache")
-    r <- xtx_group_rows(x$frame, x$keys, cache$names, function(text) x$query(strict = FALSE, text = text))
+    r <- xtx_group_rows(x$frame, x$keys, cache, function(text) x$query(strict = FALSE, text = text))
     if (any(r$rows$bad_weight > 0)) xtx_frequency_error()
     if (is.null(cache$levels)) {
         cache$G <- nrow(r$levels)

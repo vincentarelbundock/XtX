@@ -1366,13 +1366,13 @@ xtx_remote_colsums <- function(x, by, mean) {
 }
 
 ## The groups of a grouping for xtx_sql_colsums(): list(D = the design with
-## the nodes that the key reads, sql, name). Several keys: their codes.
+## the nodes that the key reads, sql, name, bare). Several keys: their codes.
 xtx_remote_group <- function(x, by) {
     xtx_groups_design(x, by)
-    key <- xtx_groups_key(by)
-    several <- xtx_ncols(key) > 1L
-    c(xtx_remote_cols(x, if (several) by$codes else key, "group")[c("D", "sql")],
-      list(name = if (!several) attr(by, "group_cache")$names))
+    cache <- attr(by, "group_cache")
+    several <- length(cache$names) > 1L
+    c(xtx_remote_cols(x, if (several) by$codes else xtx_groups_key(by), "group")[c("D", "sql")],
+      list(name = if (!several) cache$names, bare = cache$bare))
 }
 
 setOldClass(c("xtx_pending_remote", "xtx_remote"))

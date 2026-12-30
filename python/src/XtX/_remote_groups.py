@@ -92,7 +92,8 @@ class RemoteGroups:
 
     @cached_property
     def levels(self):
-        return {self.key: np.asarray(self._index)}
+        levels = np.asarray(self._index)
+        return {self.key: levels.astype(np.int32) if levels.dtype.kind == "b" else levels}  # (as in memory)
 
     @property
     def G(self):
