@@ -21,8 +21,9 @@
   fit dropped, and for a matrix that is not a covariance matrix.
 * Groupings: `design_statistic()` and `rowsum()` use the weights of `w * g`; a
   grouping given twice in a list no longer takes the place of another; the levels
-  of a logical key code new rows; a text key has the same order on new data; and
-  dates with a fraction of a day stay apart. A DuckDB table whose groups change
+  of a logical key code new rows; a text key has the same order on new data,
+  also for a design made in a database; a logical key given by its name has the
+  levels 0 and 1, as one given by its values; and dates with a fraction of a day stay apart. A DuckDB table whose groups change
   under a design is an error.
 * A design on a DuckDB table keeps that table: a new temporary table of the
   same name, or `USE`, no longer changes the results. A relative Parquet path

@@ -1038,38 +1038,8 @@ known <- c(
             'g %*% design_statistic(cbind(x, y), "mean", by = g)',
             "alone",
             problem = "^names"
-        ),
-        entry(
-            "the levels of a logical key by its name are text, and not 0 and 1",
-            "^\\{ E <- .*name",
-            "alone",
-            "^in memory.* by is on$",
-            "^names"
-        ),
-        entry(
-            "the levels of a logical key by its name are text, and not 0 and 1",
-            route = "by a key given by its name",
-            at = "^in memory.* by (s and )?is on$",
-            problem = "^names.*FALSE|character and not numeric",
-            some = TRUE
         )
     ),
-    if (!in_c_locale() && !is.null(con)) {
-        list(
-            entry(
-                "new data of a design from a database: a text key is sorted in the locale of the session",
-                "^\\{ E <- .*name",
-                "alone",
-                "^in memory, from DuckDB, main by s"
-            ),
-            entry(
-                "new data of a design from a database: a text key is sorted in the locale of the session",
-                route = "by a key given by its name",
-                at = "^in memory, from DuckDB, main by s",
-                some = TRUE
-            )
-        )
-    },
     if (!is.null(con)) {
         list(
             entry(

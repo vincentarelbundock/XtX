@@ -722,6 +722,12 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
     plan <- xtx_plan_formula(
         D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
     )
+    ## (the sample has factors for text: new data in memory must not take the
+    ## order of their levels for that of a key, see xtx_groups_variable())
+    text <- vapply(D$vars, function(v) {
+        v$kind == "factor" && !isTRUE(v$used) && (isTRUE(v$text) || src$types[[v$col]] == "character")
+    }, NA)
+    plan$data_classes[names(plan$data_classes) %in% names(D$vars)[text]] <- "character"
     if (!is.null(attr(D$terms_full, "predvars"))) {
         ## The variables of this design are columns; those of new data are
         ## computed again, with the parameters learned here.
