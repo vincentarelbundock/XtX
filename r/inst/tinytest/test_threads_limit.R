@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 # The core chooses the number of threads: a count (capped), 0 for all, a
 # fraction rounded up; by default half of them, or fewer under a CPU quota.
 library(XtX)
@@ -9,7 +10,7 @@ expect_identical(
 expect_identical(threads(NA_real_, 1L), 1L)
 expect_true(threads(NA_real_, 16L) %in% 1:8)
 
-if (!at_home() || !identical(Sys.info()[["sysname"]], "Linux") || !nzchar(Sys.which("systemd-run"))) {
+if (!identical(Sys.info()[["sysname"]], "Linux") || !nzchar(Sys.which("systemd-run"))) {
     exit_file("control groups")
 }
 run <- function(quota, code) {

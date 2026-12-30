@@ -84,3 +84,21 @@ def test_sums_by_group_decline(data):
         S = _group_sums(D, codes, G, None)
         np.testing.assert_array_equal(S[:N], X)
         assert not S[N:].any()
+
+
+def test_factors_that_share_their_codes_and_order_of_components():
+    """Two factors of one design with the same array of codes, and x:f against f:x with the same arrays. No design
+    from a formula shares them (each has its own codes), so the terms are given to the core as they are."""
+    r = np.random.default_rng(2)
+    codes, w = r.integers(1, 4, N).astype(np.int32), r.random(N)
+    x = np.asfortranarray(r.normal(size=(N, 2)))
+    f = ("f", 0, codes, np.asfortranarray(r.normal(size=(3, 2))))
+    g = ("f", 1, codes, np.asfortranarray(r.normal(size=(3, 3))))
+    m = ("n", 2, x)
+    terms = [([(0, 2, [f])], 2), ([(0, 2, [f]), (2, 3, [g])], 5), ([(0, 6, [f, g])], 6), ([(0, 6, [g, f])], 6),
+             ([(0, 4, [m, f])], 4), ([(0, 4, [f, m])], 4), ([(0, 12, [g, m, f])], 12)]
+    for a, p in terms:
+        for b, q in terms:
+            A, B = _core.fill(N, p, a, 1), _core.fill(N, q, b, 1)
+            near(_core.cross(N, p, a, q, b, None, 1), A, B)
+            near(_core.cross(N, p, a, q, b, w, 1), A, B, w)

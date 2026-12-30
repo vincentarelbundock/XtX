@@ -242,3 +242,14 @@ def test_statistics_of_special_values():
         if stat in ("min", "max"):
             assert not np.signbit(got[0])  # (the first of 0 and -0)
             assert np.signbit(np.asarray(XtX.design_statistic(-x, stat, by=g))[0, 0])
+
+
+@pytest.mark.parametrize("weights", [None, [1, 1, 1], [2, 3, 1]])
+def test_sd_out_of_range_does_not_depend_on_the_order(weights):
+    v, w = np.array([0, 1e308, 1e308]), np.array([1, 1, 1] if weights is None else weights)
+    n, s = w.sum(), w[1:].sum()
+    expected = 1e308 * np.sqrt((n * s - s * s) / (n * (n - 1)))
+    for o in ([0, 1, 2], [2, 1, 0], [1, 0, 2]):
+        D = design_matrix("~ 0 + v", pd.DataFrame({"v": v[o]}))
+        got = XtX.design_statistic(D, "sd", weights=None if weights is None else w[o].astype(float))
+        np.testing.assert_allclose(np.ravel(got), expected, rtol=1e-15)

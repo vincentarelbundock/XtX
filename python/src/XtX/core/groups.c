@@ -120,12 +120,12 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
    so that a large offset costs nothing, with sums in pairs of doubles. */
 typedef struct {
     double x0;     /* the first value */
-    double m, me;  /* the sum of x - x0, then their mean (m) */
+    double m, me;  /* the sum of x - x0, then their mean (m), of scaled values with SHRINK */
     double s, se;  /* the sum of the squared deviations from the mean */
 } stat_cell;
 
 struct xtx_stat {
-    int op, G, p, pass, counted;
+    int op, G, p, pass, squares, counted;   /* squares: the pass is over the squares */
     double na, *out;
     double *count;        /* rows, or frequencies, per group (var and sd) */
     stat_cell *cell;      /* G x p (var and sd) */
@@ -173,7 +173,7 @@ void xtx_stat_columns(xtx_stat *A, int p, double *out)
 {
     size_t cells = (size_t) A->G * (size_t) p;
     A->counted = A->pass > 0;
-    A->pass = 0;
+    A->pass = A->squares = 0;
     A->p = p;
     A->out = out;
     if (A->cell) memset(A->cell, 0, cells * sizeof(stat_cell));
@@ -206,20 +206,25 @@ static inline double two_sum(double a, double b, double *e)
 }
 
 /* The passes over the rows of var and sd.  The sums of a run of rows of one
-   group stay in registers: sorted rows, or no groups. */
-static void stat_mean(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell, unsigned char *flag)
+   group stay in registers: sorted rows, or no groups.  With `again`, only
+   the groups with SHRINK, whose sums were out of range: every value is
+   scaled down before the subtractions, which can overflow too. */
+static inline void stat_mean(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell,
+			     unsigned char *flag, int again)
 {
+    const double scale = again ? 1 / STAT_SCALE : 1;
     for (xtx_len i = 0; i < m;) {
 	int code = codes ? codes[i] : 1;
 	stat_cell *c = cell + (code - 1);
 	unsigned char *known = flag + (code - 1);
+	if (again && !(*known & SHRINK)) { i++; continue; }
 	double x0 = c->x0, s = c->m, se = c->me;
 	do {
 	    double f = w ? w[i] : 1, d, e, r;
 	    if (!f) continue;
 	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
 	    if (!*known) { *known = SEEN; x0 = x[i]; }
-	    d = two_sum(x[i], -x0, &e);
+	    d = again ? two_sum(x[i] * scale, -x0 * scale, &e) : two_sum(x[i], -x0, &e);
 	    s = two_sum(s, f * d, &r);
 	    se += r + f * e;
 	} while (++i < m && (!codes || codes[i] == code));
@@ -235,17 +240,17 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 	int code = codes ? codes[i] : 1, kind = flag[code - 1];
 	if (again && !(kind & (SHRINK | GROW))) { i++; continue; }
 	stat_cell *c = cell + (code - 1);
-	double x0 = c->x0, mean = c->m, s = c->s, se = c->se;
-	double scale = kind & GROW ? STAT_SCALE : kind & SHRINK ? 1 / STAT_SCALE : 1;
+	double down = kind & SHRINK ? 1 / STAT_SCALE : 1, up = kind & GROW ? STAT_SCALE : 1;
+	double x0 = c->x0 * down, mean = c->m, s = c->s, se = c->se;
 	int varies = 0;
 	do {
 	    double f = w ? w[i] : 1, d, e, r, u;
 	    if (!f) continue;
-	    d = two_sum(x[i], -x0, &e);
+	    d = two_sum(x[i] * down, -x0, &e);
 	    d = two_sum(d, -mean, &u);
-	    d = (d + (e + u)) * scale;
+	    d = (d + (e + u)) * up;
 	    varies |= d != 0;
-	    s = two_sum(s, f * (d * d), &r);
+	    s = two_sum(s, (f * d) * d, &r);   /* (d * d alone can leave the range) */
 	    se += r;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->s = s; c->se = se;
@@ -267,8 +272,10 @@ void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx
 	    for (xtx_len i = 0; i < m; i++)
 		if (!isnan(x[i])) out[codes ? codes[i] - 1 : 0]++;
 	} else if (!A->count) stat_range(A->op, codes, m, x, A->na, out, A->flag + at);
-	else if (!A->pass) stat_mean(codes, m, x, w, A->cell + at, A->flag + at);
-	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->pass > 1);
+	/* (two calls: each is compiled for its case) */
+	else if (!A->pass) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 0);
+	else if (!A->squares) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 1);
+	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->squares > 1);
     }
 }
 
@@ -279,25 +286,38 @@ int xtx_stat_next(xtx_stat *A)
 	for (xtx_len g = 0; g < cells; g++)
 	    if (A->flag[g] && !(A->flag[g] & UNKNOWN)) A->out[g] = (A->flag[g] & VARIES) != 0;
     if (!A->count) return 0;
-    if (A->pass == 0) {
-	for (xtx_len g = 0; g < cells; g++)
-	    if (A->flag[g]) A->cell[g].m = (A->cell[g].m + A->cell[g].me) / A->count[g % A->G];
-	A->pass = 1;
-	return 1;
-    }
-    if (A->pass == 1) {
-	int again = 0;
+    int again = 0;
+    if (!A->pass++) {
+	/* a sum out of range depends on the order of the rows */
 	for (xtx_len g = 0; g < cells; g++) {
 	    stat_cell *c = A->cell + g;
-	    if (!(A->flag[g] & VARIES) || A->flag[g] & UNKNOWN) continue;
+	    if (!A->flag[g] || A->flag[g] & UNKNOWN || isfinite(c->m + c->me)) continue;
+	    A->flag[g] |= SHRINK;
+	    c->m = c->me = 0;
+	    again = 1;
+	}
+	if (again) return 1;
+    }
+    if (!A->squares++) {
+	for (xtx_len g = 0; g < cells; g++)
+	    if (A->flag[g]) A->cell[g].m = (A->cell[g].m + A->cell[g].me) / A->count[g % A->G];
+	return 1;
+    }
+    if (A->squares == 2) {
+	for (xtx_len g = 0; g < cells; g++) {
+	    stat_cell *c = A->cell + g;
+	    if (!(A->flag[g] & VARIES) || A->flag[g] & (UNKNOWN | SHRINK)) continue;
 	    double s = c->s + c->se;
 	    if (s >= 0x1p-900 && s <= 0x1p1000) continue;
 	    A->flag[g] |= s < 1 ? GROW : SHRINK;
-	    c->s = c->se = 0;
+	    if (!(s < 1)) c->m /= STAT_SCALE;
 	    again = 1;
 	}
-	A->pass = 2;
-	if (again) return 1;
+	if (again) {
+	    for (xtx_len g = 0; g < cells; g++)
+		if (A->flag[g] & (SHRINK | GROW)) A->cell[g].s = A->cell[g].se = 0;
+	    return 1;
+	}
     }
     for (xtx_len g = 0; g < cells; g++) {
 	double n = A->count[g % A->G], s = A->cell[g].s + A->cell[g].se;

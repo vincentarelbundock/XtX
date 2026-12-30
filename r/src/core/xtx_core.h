@@ -779,8 +779,8 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, i
      do { for each block of rows: xtx_stat_add(A, ...); } while (xtx_stat_next(A));
 
    xtx_stat_next() is 1 when the statistic needs another pass over the same
-   blocks (var and sd: two, a third when the squares of a group leave the range
-   of a double), and 0 once out (G x p) holds the results, `na` where a group
+   blocks (var and sd: two, and one more each when the sums or the squares of a
+   group leave the range of a double), and 0 once out (G x p) holds the results, `na` where a group
    has a missing value or too few rows.  "varying" gives 0 or 1 per group; the
    minimum or maximum of 0 and -0 is the first of them.  codes: 1..G, or NULL
    for one group; X: m x p, columns ld apart; w: NULL, or whole nonnegative
