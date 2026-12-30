@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -53,9 +54,6 @@
    Host hooks
    ------------------------------------------------------------------------ */
 
-/* The core runs without the GIL. */
-void (*const xtx_check_interrupt)(void) = NULL;
-
 typedef struct arena_block {
     struct arena_block *prev;
     /* (max_align_t padding: the data that follows is aligned for doubles) */
@@ -65,6 +63,9 @@ typedef struct arena_block {
 static XTX_TLS arena_block *arena_head = NULL;
 static XTX_TLS jmp_buf *error_env = NULL;
 static XTX_TLS char error_msg[512];
+/* While run_core() runs on the main thread: its Python state. */
+static XTX_TLS PyThreadState *main_state = NULL;
+static unsigned long main_thread;
 
 static void arena_free_to(arena_block *mark)
 {
@@ -106,6 +107,34 @@ void xtx_error(const char *fmt, ...)
     /* (never reached: every call into the core sets error_env) */
     abort();
 }
+
+/* The core calls this between batches of work, outside of its parallel regions, with nothing half done. Python's
+   handler of Ctrl+C runs on the main thread, which has to take the GIL for it: at most every 50 ms. */
+static double seconds(void)
+{
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return (double) t.tv_sec + 1e-9 * (double) t.tv_nsec;
+}
+
+static XTX_TLS double last_poll;
+
+static void check_interrupt(void)
+{
+    if (!main_state || !error_env) return;
+    double now = seconds();
+    if (now >= last_poll && now - last_poll < 0.05) return;
+    last_poll = now;
+    PyEval_RestoreThread(main_state);
+    int stop = PyErr_CheckSignals();
+    main_state = PyEval_SaveThread();
+    if (stop) {
+	error_msg[0] = '\0'; /* (the handler's exception is set) */
+	longjmp(*error_env, 1);
+    }
+}
+
+void (*const xtx_check_interrupt)(void) = check_interrupt;
 
 typedef void (*dgemm_t)(char *, char *, int *, int *, int *, double *, double *, int *,
 			double *, int *, double *, double *, int *);
@@ -321,14 +350,21 @@ static int run_core(void (*job)(void *), void *arg)
     jmp_buf env;
     volatile int failed = 0;
     PyThreadState *volatile ts = PyEval_SaveThread();
+    /* (a signal handler can call the core again, from check_interrupt()) */
+    jmp_buf *outer_env = error_env;
+    PyThreadState *outer_state = main_state;
+    arena_block *mark = arena_head;
+    main_state = PyThread_get_thread_ident() == main_thread ? ts : NULL;
+    last_poll = main_state ? seconds() : 0;
     error_env = &env;
     if (setjmp(env) == 0) job(arg);
     else failed = 1;
-    error_env = NULL;
-    arena_free_to(NULL);
+    error_env = outer_env;
+    main_state = outer_state;
+    arena_free_to(mark);
     PyEval_RestoreThread(ts);
     if (failed) {
-	PyErr_SetString(PyExc_RuntimeError, error_msg);
+	if (error_msg[0]) PyErr_SetString(PyExc_RuntimeError, error_msg);
 	return -1;
     }
     return 0;
@@ -4305,6 +4341,12 @@ static struct PyModuleDef module = {
 PyMODINIT_FUNC PyInit__core(void)
 {
     load_pid = current_pid();
+    PyObject *threading = PyImport_ImportModule("threading");
+    PyObject *thread = threading ? PyObject_CallMethod(threading, "main_thread", NULL) : NULL;
+    PyObject *ident = thread ? PyObject_GetAttrString(thread, "ident") : NULL;
+    if (ident) main_thread = PyLong_AsUnsignedLong(ident);
+    Py_XDECREF(ident); Py_XDECREF(thread); Py_XDECREF(threading);
+    if (PyErr_Occurred()) return NULL;
     import_array();
     if (load_blas() < 0) return NULL;
     PyObject *m = PyModule_Create(&module);
