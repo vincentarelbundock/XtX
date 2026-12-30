@@ -437,120 +437,25 @@ static void contrast_entries(const sterm *T, int **cp_, int **ci_, double **cx_)
     *cp_ = cp; *ci_ = ai; *cx_ = ax;
 }
 
-/* The part of the contraction that depends on the design only: per term
-   (the ones with columns) a header of one 8-byte unit holding the number
-   of contrast entries, then the global columns (ns x kc ints), the
-   column offsets cp (kc + 1 ints, terms with factors), the levels ci and
-   the values cx (one entry each), every array padded to 8 bytes; the
-   first unit of the plan holds its length in units (so that the apply
-   step can check it against the design without rebuilding anything).  The
-   plan is a buffer of doubles so that it is aligned. */
-typedef struct { int *cols, *cp, *ci; double *cx; xtx_len q0; } gplan_term;
-
-static inline xtx_len units_of_ints(xtx_len n)
-{
-    return (n + 1) / 2;
-}
-
-static xtx_len gplan_term_units(const sterm *T, xtx_len ne)
-{
-    xtx_len u = 1 + units_of_ints((xtx_len) T->ns * T->kc);
-    if (T->nf > 0) u += units_of_ints((xtx_len) T->kc + 1) + units_of_ints(ne) + ne;
-    return u;
-}
-
-size_t xtx_core_gsum_plan_size(const sctx *S)
-{
-    xtx_len u = 1;
-    for (int t = 0; t < S->nt; t++) {
-	const sterm *T = &S->t[t];
-	if (T->nf + T->nn == 0) continue;
-	xtx_len ne = 0;
-	if (T->nf > 0) {
-	    void *mark = xtx_mark();
-	    int *cp, *ci;
-	    double *cx;
-	    contrast_entries(T, &cp, &ci, &cx);
-	    ne = cp[T->kc];
-	    xtx_release(mark);
-	}
-	u += gplan_term_units(T, ne);
-    }
-    return (size_t) u * sizeof(double);
-}
-
-void xtx_core_gsum_plan(const sctx *S, double *plan)
-{
-    xtx_len u = 1;
-    for (int t = 0; t < S->nt; t++) {
-	const sterm *T = &S->t[t];
-	if (T->nf + T->nn == 0) continue;
-	void *mark = xtx_mark();
-	int *cp = NULL, *ci = NULL;
-	double *cx = NULL;
-	xtx_len ne = 0;
-	if (T->nf > 0) {
-	    contrast_entries(T, &cp, &ci, &cx);
-	    ne = cp[T->kc];
-	}
-	int *cols = term_columns(T);
-	double *h = plan + u;
-	memcpy(h, &ne, sizeof(xtx_len));
-	xtx_len v = u + 1;
-	xtx_len nc = (xtx_len) T->ns * T->kc;
-	memcpy(plan + v, cols, sizeof(int) * (size_t) nc);
-	v += units_of_ints(nc);
-	if (T->nf > 0) {
-	    memcpy(plan + v, cp, sizeof(int) * ((size_t) T->kc + 1));
-	    v += units_of_ints((xtx_len) T->kc + 1);
-	    if (ne > 0) memcpy(plan + v, ci, sizeof(int) * (size_t) ne);
-	    v += units_of_ints(ne);
-	    if (ne > 0) memcpy(plan + v, cx, sizeof(double) * (size_t) ne);
-	    v += ne;
-	}
-	u = v;
-	xtx_release(mark);
-    }
-    memcpy(plan, &u, sizeof(xtx_len));
-}
-
-void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const double *M, int ldm, int G, double *o)
+void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o)
 {
     int p = S->p, nt = S->nt;
     void *mark = xtx_mark();
-    int nta = nt > 0 ? nt : 1;
-    gplan_term *pl = (gplan_term *) xtx_alloc(nta, sizeof(gplan_term));
-    xtx_len q = 1, pos = 1, total;
-    if (nplan < 1) xtx_error("the plan does not fit the design");
-    memcpy(&total, plan, sizeof(xtx_len));
-    if (total > nplan) xtx_error("the plan does not fit the design");
+    /* the global columns, the contrasts' entries and the cells of each term */
+    struct { int *cols, *cp, *ci; double *cx; xtx_len q0; } *pl = xtx_alloc(nt > 0 ? nt : 1, sizeof(*pl));
     /* every column is written below when the terms cover all of them
        (the usual case, which saves a pass over the output) */
-    xtx_len covered = 0;
-    for (int t = 0; t < nt; t++)
-	covered += S->t[t].nf + S->t[t].nn == 0 ? 1 : (xtx_len) S->t[t].ns * S->t[t].kc;
-    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
+    xtx_len q = 1, covered = 0;
     for (int t = 0; t < nt; t++) {
 	const sterm *T = &S->t[t];
+	covered += T->nf + T->nn == 0 ? 1 : (xtx_len) T->ns * T->kc;
 	if (T->nf + T->nn == 0) continue;
-	if (pos >= total) xtx_error("the plan does not fit the design");
-	xtx_len ne;
-	memcpy(&ne, plan + pos, sizeof(xtx_len));
-	xtx_len v = pos + 1;
-	pl[t].cols = (int *) (plan + v);
-	v += units_of_ints((xtx_len) T->ns * T->kc);
-	if (T->nf > 0) {
-	    pl[t].cp = (int *) (plan + v);
-	    v += units_of_ints((xtx_len) T->kc + 1);
-	    pl[t].ci = (int *) (plan + v);
-	    v += units_of_ints(ne);
-	    pl[t].cx = (double *) (plan + v);
-	}
-	pos += gplan_term_units(T, ne);
+	if (T->nf > 0) contrast_entries(T, &pl[t].cp, &pl[t].ci, &pl[t].cx);
+	pl[t].cols = term_columns(T);
 	pl[t].q0 = q;
 	q += (xtx_len) T->L * T->ns;
     }
-    if (pos != total) xtx_error("the plan does not fit the design");
+    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
     if (q > ldm) xtx_error("internal error: contraction outside the cells");
     /* groups in blocks whose cells fit in a level 2 cache of 256 KB, so
        that each block of M is read from memory once while the p columns
@@ -595,12 +500,6 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 			for (int g = 0; g < nb; g++) oj[g] = 0.0;
 			continue;
 		    }
-		    if (k1 - k0 == 1 && tcx[k0] == 1.0) {
-			/* (the common case: one unit entry, a copy) */
-			const double *mq = Mu + tci[k0];
-			for (int g = 0; g < nb; g++) oj[g] = mq[(xtx_len) g * ldm];
-			continue;
-		    }
 		    for (int k = k0; k < k1; k++) {
 			const double *mq = Mu + tci[k];
 			double w = tcx[k];
@@ -615,15 +514,6 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 	    }
 	}
     }
-    xtx_release(mark);
-}
-
-void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o)
-{
-    void *mark = xtx_mark();
-    double *plan = (double *) xtx_alloc(xtx_core_gsum_plan_size(S) / sizeof(double), sizeof(double));
-    xtx_core_gsum_plan(S, plan);
-    xtx_core_gsum_apply(S, plan, (xtx_len) (xtx_core_gsum_plan_size(S) / sizeof(double)), M, ldm, G, o);
     xtx_release(mark);
 }
 

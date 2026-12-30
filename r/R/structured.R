@@ -112,12 +112,6 @@ xtx_quad_sparse_rows <- function(d) {
                  .Call(C_xtx_contract_quad_sparse, d$setup, d$vars))
 }
 
-## The part of the grouped-sum contraction that depends on the design only (the
-## non-zero entries of the terms' contrasts), cached like the above.
-xtx_gsum_plan <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "gsum_plan", .Call(C_xtx_contract_gsum_plan, d$setup, d$vars))
-}
-
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
 ## when the tables would hold more than `cap` numbers (the caller then uses
 ## the row kernel). The columns of the design split into its dense part
