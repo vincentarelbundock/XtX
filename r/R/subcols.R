@@ -474,11 +474,7 @@ xtx_sub_finite_rows <- function(x) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     if (xtx_is_remote(P)) {
-        S <- xtx_p_columns(P, cols)
-        return(xtx_column(
-            unclass(S)$frame,
-            paste(sprintf("COALESCE(isfinite(%s), FALSE)", unclass(S)$sql), collapse = " AND ")
-        ))
+        return(xtx_remote_finite_rows(P, cols))
     }
     fr <- finite_rows(P)
     cand <- which(!fr)

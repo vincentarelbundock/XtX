@@ -71,9 +71,15 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"not_null", 1, "$1 IS NOT NULL"}, {"not_nan", 1, "$1 <> 'NaN'::DOUBLE"},
     {"*", 2, "CAST(($1) AS DOUBLE) * CAST(($2) AS DOUBLE)"},
     {"double", 1, "CAST($1 AS DOUBLE)"}, {"text", 1, "CAST($1 AS VARCHAR)"},
-    {"exp", 1, "exp($1)"}, {"sqrt", 1, "sqrt($1)"}, {"abs", 1, "abs($1)"},
+    {"exp", 1, "exp($1)"}, {"sqrt", 1, "sqrt($1)"}, {"abs", 1, "abs($1)"}, {"cos", 1, "cos($1)"}, {"sin", 1, "sin($1)"},
+    {"tan", 1, "tan($1)"}, {"floor", 1, "floor($1)"}, {"ceiling", 1, "ceil($1)"}, {"trunc", 1, "trunc($1)"},
+    /* (DuckDB's sign(NaN) is 0, R's NaN) */
+    {"sign", 1, "CASE WHEN isnan(CAST($1 AS DOUBLE)) THEN " NAN_SQL " ELSE sign($1) END"},
     {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
+    /* the same where a missing condition gives NULL, or a value of its own */
+    {"choose", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},
+    {"choose", 4, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 ELSE $4 END)"},
     /* a number that stands for a condition (never missing), and the larger of two of them */
     {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
     /* is a group key missing (DuckDB) */

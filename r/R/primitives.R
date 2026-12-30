@@ -646,8 +646,8 @@ Ops.xtx_column <- function(e1, e2) {
         lb <- rep_len(xtx_operand_lgl(e2), k)
         both <- la & lb
         number <- function(v, e) {
-            if (xtx_is_column(e)) return(sprintf("CAST(%s AS DOUBLE)", v))
-            if (is.nan(e)) return("CAST(NULL AS DOUBLE)")
+            if (xtx_is_column(e)) return(xtx_sql_fn("double", v))
+            if (is.nan(e)) return(xtx_column_operand(NA))
             if (is.logical(e) && !is.na(e)) xtx_sql_double(as.numeric(e)) else v
         }
         convert <- function(v, e, lgl) ifelse(both | (xtx_is_column(e) & !lgl), v, number(v, e))
@@ -659,7 +659,7 @@ Ops.xtx_column <- function(e1, e2) {
         ## (a number is TRUE where it is not 0, as in R)
         tr <- function(v, e) {
             if (!xtx_is_column(e)) {
-                return(if (is.numeric(e) && !is.na(e)) (if (e != 0) "TRUE" else "FALSE") else v)
+                return(if (is.numeric(e) && !is.na(e)) xtx_column_operand(e != 0) else v)
             }
             ifelse(rep_len(xtx_column_lgl(e), k), v, xtx_sql_compare("!=", v, "0", nan_a = TRUE))
         }
@@ -684,8 +684,8 @@ Ops.xtx_column <- function(e1, e2) {
         ">" = ,
         "<=" = ,
         ">=" = sql,
-        "&" = sprintf("(%s AND %s)", a, b),
-        "|" = sprintf("(%s OR %s)", a, b),
+        "&" = ,
+        "|" = xtx_sql_fn(op, a, b),
         stop(sprintf("`%s` is not supported for remote columns.", op), call. = FALSE)
     )
     ## (AND, OR of columns that are never NULL are never NULL; the sums of a
@@ -707,7 +707,7 @@ xtx_column_arith <- function(x) {
         return(xtx_column_operand(if (is.logical(x) && length(x) == 1L && !is.na(x)) as.numeric(x) else x))
     }
     u <- unclass(x)
-    ifelse(xtx_column_lgl(x), sprintf("CAST(%s AS DOUBLE)", u$sql), u$sql)
+    ifelse(xtx_column_lgl(x), xtx_sql_fn("double", u$sql), u$sql)
 }
 
 ## Is an operand never NULL (per column)? A remote column: its flags; a
@@ -767,23 +767,23 @@ Math.xtx_column <- function(x, ...) {
     a <- xtx_column_arith(x)
     sql <- switch(
         .Generic,
-        exp = sprintf("exp(%s)", a),
-        sqrt = sprintf("sqrt(%s)", a),
-        abs = sprintf("abs(%s)", a),
-        log1p = xtx_sql_fn("log1p", sprintf("CAST(%s AS DOUBLE)", a)),
+        exp = ,
+        sqrt = ,
+        abs = ,
+        cos = ,
+        sin = ,
+        tan = ,
+        floor = ,
+        ceiling = ,
+        sign = ,
+        trunc = xtx_sql_fn(.Generic, a),
+        log1p = xtx_sql_fn("log1p", xtx_sql_fn("double", a)),
         expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
             xtx_sql_macro_expm1(unclass(x)$frame)
-            xtx_sql_once(function(v) sprintf("xtx_expm1(%s)", v), sprintf("CAST(%s AS DOUBLE)", a))
+            xtx_sql_once(function(v) sprintf("xtx_expm1(%s)", v), xtx_sql_fn("double", a))
         },
-        cos = sprintf("cos(%s)", a),
-        sin = sprintf("sin(%s)", a),
-        tan = sprintf("tan(%s)", a),
-        floor = sprintf("floor(%s)", a),
-        ceiling = sprintf("ceil(%s)", a),
-        ## (DuckDB's sign(NaN) is 0, R's NaN)
-        sign = sprintf("CASE WHEN isnan(CAST(%s AS DOUBLE)) THEN CAST('NaN' AS DOUBLE) ELSE sign(%s) END", a, a),
-        ## (round, signif, trunc, gamma, lgamma and the errors: R/columns_public.R)
+        ## (round, signif, gamma, lgamma and the errors: R/columns_public.R)
         xtx_math_sql(x, .Generic, ...)
     )
     xtx_column_name(xtx_column(unclass(x)$frame, sql), unclass(x)$cn)
@@ -799,13 +799,13 @@ Math.xtx_column <- function(x, ...) {
 ## `base`: a number (its R_log() computed in R) or a column of the design
 ## (one column, or as many as x).
 xtx_column_log <- function(x, base) {
-    xv <- sprintf("CAST(%s AS DOUBLE)", unclass(x)$sql)
+    xv <- xtx_sql_fn("double", unclass(x)$sql)
     if (missing(base)) {
         return(xtx_column(unclass(x)$frame, xtx_sql_fn("log", xv)))
     }
     if (xtx_is_column(base)) {
         f <- xtx_column_frame(x, base)
-        bv <- sprintf("CAST(%s AS DOUBLE)", unclass(base)$sql)
+        bv <- xtx_sql_fn("double", unclass(base)$sql)
         k <- max(length(xv), length(bv))
         if (!(length(xv) %in% c(1L, k)) || !(length(bv) %in% c(1L, k))) {
             stop("log() of remote columns with different numbers of columns.", call. = FALSE)
@@ -850,7 +850,7 @@ xtx_fast_pmax <- function(x, y) {
     if (is.null(f)) {
         return(pmax(x, y))
     }
-    xtx_column(f, sprintf("greatest(%s, %s)", xtx_column_arith(x), xtx_column_arith(y)))
+    xtx_column(f, xtx_sql_fn("larger", xtx_column_arith(x), xtx_column_arith(y)))
 }
 
 ## (in memory a numeric vector: `no` with `yes` where test is TRUE and NA
@@ -890,7 +890,7 @@ xtx_c_ifelse <- function(test, yes, no) {
     br <- xtx_branches(yes, no)
     xtx_column(
         f,
-        sprintf("(CASE %s WHEN TRUE THEN %s WHEN FALSE THEN %s END)", xtx_column_test(test), br$yes, br$no),
+        xtx_sql_fn("choose", xtx_column_test(test), br$yes, br$no),
         notnull = nn,
         lgl = br$lgl
     )
@@ -914,11 +914,8 @@ xtx_column_test <- function(test) {
     if (!xtx_is_column(test)) {
         return(xtx_column_operand(test))
     }
-    ifelse(
-        xtx_column_lgl(test),
-        unclass(test)$sql,
-        sprintf("(NULLIF(%s, CAST('NaN' AS DOUBLE)) <> 0)", unclass(test)$sql)
-    )
+    sql <- unclass(test)$sql
+    ifelse(xtx_column_lgl(test), sql, xtx_sql_compare("!=", sql, "0", nan_a = TRUE))
 }
 
 ## Columns side by side (cbind); each keeps its flags.
@@ -1007,15 +1004,9 @@ xtx_p_collect <- function(x) {
     }
     sql <- unclass(x)$sql
     fr <- xtx_frame_ready(unclass(x)$frame, sql)
-    res <- xtx_query(
-        fr,
-        sprintf(
-            "SELECT %s FROM (%s) AS s WHERE %s",
-            paste(sprintf("CAST(%s AS DOUBLE) AS c%d", sql, seq_along(sql)), collapse = ", "),
-            fr$src$select,
-            fr$filter
-        )
-    )
+    res <- xtx_query(fr, xtx_sql_text(
+        fr, "rows", fr$src$select, fr$filter, xtx_sql_fn("double", sql), paste0("c", seq_along(sql))
+    ))
     if (length(sql) == 1L) res[[1L]] else as.matrix(res)
 }
 
@@ -1114,11 +1105,11 @@ xtx_p_mult <- function(x, B, select = FALSE) {
         stem,
         nm,
         xtx_frame_nodes(x),
-        sprintf("%s AS %s", preds, xtx_qi(x, nm)),
+        xtx_sql_text(NULL, "items", NULL, preds, nm),
         pr$joins,
         ref = list(design = x$id, B = B, scale = x$scale)
     )
-    xtx_column(xtx_frame_add(xtx_remote_unscaled(x), node), sprintf("s.%s", xtx_qi(x, nm)))
+    xtx_column(xtx_frame_add(xtx_remote_unscaled(x), node), xtx_sql_fn("column", nm))
 }
 
 ## The columns `cols` of a design as a column: in memory those of the dense
@@ -1224,7 +1215,7 @@ xtx_p_quad <- function(x, V) {
 ## A column subset needs only its small eigendecomposition. xtx_p_mult()
 ## lifts the resulting coefficients to the parent design.
 xtx_remote_quad <- function(x, V) {
-    zero <- xtx_column(xtx_unsub(x), "CAST(0 AS DOUBLE)")
+    zero <- xtx_column(xtx_unsub(x), xtx_sql_double(0))
     if (ncol(V) == 0L) {
         return(zero)
     }
@@ -1271,20 +1262,10 @@ xtx_p_output <- function(x, cols, memory) {
         stop(sprintf("The remote data already has a column `%s`.", taken[1L]), call. = FALSE)
     }
     fr <- xtx_design_with(xtx_remote_unscaled(x), unname(cols))
+    items <- vapply(cols, function(v) if (xtx_is_column(v)) unclass(v)$sql else xtx_column_operand(v), "")
     srccols <- names(x$src$types)
-    items <- vapply(
-        names(cols),
-        function(nm) {
-            v <- cols[[nm]]
-            sprintf("%s AS %s", if (xtx_is_column(v)) unclass(v)$sql else xtx_column_operand(v), xtx_qi(fr, nm))
-        },
-        ""
-    )
-    sel <- sprintf(
-        "SELECT %s FROM (%s) AS s WHERE %s",
-        paste(c(paste0("s.", xtx_qi(fr, srccols)), items), collapse = ", "),
-        fr$src$select,
-        fr$filter
+    sel <- xtx_sql_text(
+        fr, "rows", fr$src$select, fr$filter, c(xtx_sql_fn("column", srccols), items), c(srccols, names(cols))
     )
     name <- xtx_tmp_name("xtx_out")
     xtx_execute(fr, sprintf("CREATE TEMPORARY VIEW %s AS %s", xtx_qi(fr, name), sel))
@@ -1771,11 +1752,7 @@ xtx_c_present <- function(x) {
     ## (by the type of the column: a logical column or a value stored as
     ## text, integer or logical is never NaN)
     plain <- xtx_column_lgl(x) | !xtx_column_type(x) %in% c("", "double")
-    one <- ifelse(
-        plain,
-        sprintf("(%s IS NOT NULL)", sql),
-        sprintf("COALESCE(NOT isnan(CAST(%s AS DOUBLE)), FALSE)", sql)
-    )
+    one <- ifelse(plain, sprintf("(%s)", xtx_sql_fn("not_null", sql)), xtx_sql_fn("!", xtx_sql_fn("missing", sql)))
     xtx_column(unclass(x)$frame, one, notnull = TRUE, lgl = TRUE)
 }
 
@@ -1809,13 +1786,12 @@ xtx_c_freeze <- function(col, table = FALSE, barrier = FALSE) {
         suffix <- if (barrier) sprintf(" WHERE %s OFFSET 0", fr$filter) else ""
         fr <- xtx_frame_add(
             fr,
-            xtx_node("proj", stem, nm, xtx_frame_nodes(fr), sprintf("%s AS %s", sql, xtx_qi(fr, nm)),
-                     join = suffix)
+            xtx_node("proj", stem, nm, xtx_frame_nodes(fr), xtx_sql_text(fr, "items", NULL, sql, nm), join = suffix)
         )
     }
     out <- xtx_column(
         fr,
-        sprintf("s.%s", xtx_qi(fr, nm)),
+        xtx_sql_fn("column", nm),
         notnull = u$notnull %||% FALSE,
         lgl = xtx_column_lgl(col),
         type = xtx_column_type(col)
@@ -1873,11 +1849,7 @@ finite_rows <- function(x) {
     }
     ## a remote design: a logical column (every entry of the row finite)
     if (inherits(x, "xtx_remote")) {
-        P <- xtx_p_columns(x, seq_len(ncol(x)))
-        return(xtx_column(
-            unclass(P)$frame,
-            paste(sprintf("COALESCE(isfinite(%s), FALSE)", unclass(P)$sql), collapse = " AND ")
-        ))
+        return(xtx_remote_finite_rows(x, seq_len(ncol(x))))
     }
     checkmate::assert_class(x, "xtx_matrix")
     J <- as_jac(x)
@@ -1885,6 +1857,12 @@ finite_rows <- function(x) {
         return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
     }
     do.call(.Call, c(list(C_xtx_jac_finite), jac_args(J), list(design_threads())))
+}
+
+## The rows of a remote design where its columns `cols` are finite.
+xtx_remote_finite_rows <- function(x, cols) {
+    P <- xtx_p_columns(x, cols)
+    xtx_column(unclass(P)$frame, xtx_sql_text(x, "all_ok", xtx_sql_fn("isfinite", unclass(P)$sql)))
 }
 
 ## A lower bound on the absolute value of the non-zero entries of x (0 when
@@ -1936,7 +1914,7 @@ xtx_p_y <- function(x, y) {
     if (is.character(y)) {
         xtx_remote_column(D, y, "y", several = TRUE)
         return(list(
-            Y = xtx_column(D, sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, y))),
+            Y = xtx_column(D, xtx_sql_number(y)),
             vec = length(y) == 1L,
             cols = if (length(y) > 1L) y
         ))
@@ -1971,9 +1949,7 @@ xtx_p_subset <- function(x, keep) {
     }
     out <- xtx_design_with(x, keep, short = FALSE)
     out$filter <- sprintf("(%s) AND COALESCE(%s, FALSE)", out$filter, unclass(keep)$sql)
-    out$n <- as.numeric(
-        xtx_query(out, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s WHERE %s", out$src$select, out$filter))$n
-    )
+    out$n <- as.numeric(xtx_query(out, xtx_sql_count(out, out$src$select, out$filter))$n)
     out$cache <- new.env(parent = emptyenv())
     out$id <- xtx_tmp_name("xtx")
     out
@@ -2022,8 +1998,8 @@ xtx_p_resolve <- function(x, exprs, env, logical = character()) {
         )
         if (anyNA(logical)) logical <- sub(pre, "", attr(x$src, "logical"), fixed = TRUE)
         for (nm in names(items)) {
-            col <- xtx_db_quote(con, paste0(pre, nm))
-            sqls[[nm]] <- if (nm %in% logical) sprintf("s.%s", col) else sprintf("CAST(s.%s AS DOUBLE)", col)
+            col <- xtx_sql_fn("column", paste0(pre, nm))
+            sqls[[nm]] <- if (nm %in% logical) col else xtx_sql_fn("double", col)
         }
     }
     cols <- lapply(names(exprs), function(nm) {

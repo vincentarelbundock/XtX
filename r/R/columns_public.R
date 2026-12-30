@@ -496,9 +496,8 @@ xtx_sql_round_macros <- function(fr) {
     invisible()
 }
 
-## round(x, digits) of a column's SQL `a` (constant digits), as R's fround().
-xtx_sql_round <- function(fr, a, digits) {
-    x <- sprintf("CAST(%s AS DOUBLE)", a)
+## round(x, digits) of a column's SQL `x` (constant digits), as R's fround().
+xtx_sql_round <- function(fr, x, digits) {
     if (digits > 323) {
         return(x)
     }
@@ -532,9 +531,8 @@ xtx_sql_round <- function(fr, a, digits) {
     )
 }
 
-## signif(x, digits) of a column's SQL `a` (constant digits), as R's fprec().
-xtx_sql_signif <- function(fr, a, digits) {
-    x <- sprintf("CAST(%s AS DOUBLE)", a)
+## signif(x, digits) of a column's SQL `x` (constant digits), as R's fprec().
+xtx_sql_signif <- function(fr, x, digits) {
     if (!is.finite(digits)) {
         if (digits > 0) {
             return(x)
@@ -567,7 +565,7 @@ xtx_sql_signif <- function(fr, a, digits) {
 ## The SQL of the Math functions that Math.xtx_column (primitives.R)
 ## leaves to this file, or an error. `...`: the digits of round()/signif().
 xtx_math_sql <- function(x, generic, ...) {
-    a <- xtx_column_arith(x)
+    d <- xtx_sql_fn("double", xtx_column_arith(x))
     fr <- unclass(x)$frame
     digits <- function(default) {
         args <- list(...)
@@ -577,12 +575,10 @@ xtx_math_sql <- function(x, generic, ...) {
         }
         as.double(d)
     }
-    d <- sprintf("CAST(%s AS DOUBLE)", a)
     switch(
         generic,
-        trunc = sprintf("trunc(%s)", d),
-        round = xtx_sql_round(fr, a, digits(0)),
-        signif = xtx_sql_signif(fr, a, digits(6)),
+        round = xtx_sql_round(fr, d, digits(0)),
+        signif = xtx_sql_signif(fr, d, digits(6)),
         gamma = xtx_sql_gamma(d),
         lgamma = xtx_sql_lgamma(d),
         cumsum = ,
