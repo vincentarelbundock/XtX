@@ -520,14 +520,95 @@ rownames(d) <- letters[1:5]
 expect_identical(path(d), 3L) # custom labels with an omission
 d <- base_d()
 attr(d$x, "label") <- "L"
-expect_identical(path(d), 3L)
+expect_identical(path(d), integer()) # that column alone is subset
 d <- base_d()
 contrasts(d$f) <- contr.sum(3)
-expect_identical(path(d), 3L)
+expect_identical(path(d), integer()) # that column alone is subset
 d <- base_d()
 d$x <- as.Date("2020-01-01") + 0:4
 expect_identical(path(d), 3L)
 expect_identical(path(base_d()[0, ]), 3L) # no rows
+# the basis of a spline or a polynomial: that column alone
+d <- base_d()
+d$m <- I(poly(c(2, 5, 1, 7, 9), 2))
+expect_identical(path(d, y ~ x + m), integer())
+d$m[2, 1] <- NA
+expect_identical(path(d, y ~ x + m), 3L)
+
+# Matrix terms with attributes, against model.frame() -------------------------
+local({
+    set.seed(25)
+    n <- 40L
+    d <- data.frame(y = rnorm(n), x = rnorm(n), f = gl(4, 10), s = rep(c("a", "b"), 20))
+    bare <- matrix(rnorm(2 * n), n)
+    d$ns <- I(splines::ns(d$x, df = 4))
+    d$bs <- splines::bs(d$x, df = 5)
+    d$poly <- poly(d$x, 3)
+    d$scaled <- scale(bare)
+    d$named <- structure(bare, dimnames = list(paste0("r", 1:n), c("u", "v")), note = "n")
+    d$lab <- structure(d$x, label = "a label", names = as.character(n:1))
+    d$logical <- structure(bare > 0, note = 1)
+    d$ts <- ts(d$x, start = 2000)
+    holes <- d
+    holes$ns[3, 2] <- NA
+    gap <- d
+    gap$x[7] <- NA
+    named <- d
+    rownames(named) <- paste0("k", n:1)
+    twice <- as.list(d)
+    names(twice$y) <- rep(c("a", "b"), n / 2)
+    terms <- list(
+        y ~ ns + x + f, y ~ bs + poly, y ~ scaled + named + s, y ~ lab + logical, y ~ ts + ns,
+        y ~ splines::ns(x, 3) * f, y ~ poly(x, 2) + scale(x), ns ~ x, y ~ x + offset(lab)
+    )
+    for (na in list(na.omit, na.exclude)) {
+        for (f in terms) {
+            for (dd in list(d, d[n:1, ], named, holes, gap, twice)) {
+                expect_true(same_frame(f, dd, na.action = na))
+                expect_true(same_frame(f, dd, na.action = na, subset = x > 0))
+                expect_true(same_frame(f, dd, na.action = na, subset = rep(1:5, 4), weights = abs(x)))
+            }
+        }
+    }
+    ## new data: the knots and the coefficients of the polynomial are kept
+    D <- design_matrix(y ~ splines::ns(x, 3) + poly(x, 2), d)
+    fit <- lm(y ~ splines::ns(x, 3) + poly(x, 2), d)
+    new <- data.frame(x = seq(-1, 1, 0.25))
+    expect_equal(as.matrix(design_matrix(D, new)), model.matrix(delete.response(terms(fit)), new), check.attributes = FALSE)
+
+    ## methods of a user: the same result, each called as often
+    calls <- character()
+    env <- globalenv()
+    methods <- list(
+        `[.xtx_col` = function(x, ...) {
+            calls <<- c(calls, "[")
+            out <- unclass(x)[...]
+            attr(out, "seen") <- TRUE
+            out
+        },
+        is.na.xtx_col = function(x) {
+            calls <<- c(calls, "is.na")
+            array(c(TRUE, rep(FALSE, length(x) - 1L)), dim(x))
+        }
+    )
+    for (use in list("[.xtx_col", "is.na.xtx_col", names(methods))) {
+        for (nm in use) assign(nm, methods[[nm]], envir = env)
+        for (value in list(structure(bare, class = "xtx_col"), structure(d$x, class = "xtx_col"))) {
+            dd <- d
+            dd$m <- value
+            for (na in list(na.omit, na.exclude)) {
+                calls <- character()
+                a <- capture(function() stats::model.frame(y ~ x + ns + m, dd, na.action = na))
+                expected <- calls
+                calls <- character()
+                b <- capture(function() design_frame(y ~ x + ns + m, dd, na.action = na))
+                expect_true(same_outcome(a, b))
+                expect_identical(calls, expected)
+            }
+        }
+        rm(list = use, envir = env)
+    }
+})
 
 int_unique <- function(x) .Call(XtX:::C_xtx_int_unique, x)
 expect_true(int_unique(c(5L, 1L, 3L)))

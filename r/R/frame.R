@@ -48,9 +48,8 @@
 #'   as they are.
 #'
 #' Anything else runs the code of `model.frame()`: other `na.action`
-#' functions, columns with a class or with attributes that subsetting
-#' would drop or reorder, factors whose levels differ from `xlev`, and
-#' objects with their own `model.frame()` method (the method is chosen by
+#' functions, columns of a class with its own methods, factors whose levels
+#' differ from `xlev`, and objects with their own `model.frame()` method (the method is chosen by
 #' [stats::model.frame()] itself).
 #'
 #' `design_frame()` is built at its first use, from the
@@ -142,12 +141,10 @@ xtx_na <- function(na.action, rho) {
 ## is omitted? na.omit() subsets each column with an all-TRUE logical
 ## index, `x[i]` or `x[i, , drop = FALSE]`, and C_modelframe then copies
 ## back most of the attributes that this dropped. The result is `x` itself,
-## attributes in the same order, for the columns listed here; any other
-## column (a class with its own `[` or is.na() method, names, a "tsp" or
-## any extra attribute, a factor with contrasts, an array that is not a
-## matrix, a matrix without columns, a column longer than the frame as
-## `subset` makes of a 3-d array) goes to the real function. A column with
-## a missing value is handled separately below.
+## attributes in the same order, for the columns listed here. A column with
+## other attributes (names, a label, the knots of ns(), the contrasts of a
+## factor) is subset as R does, alone, see xtx_col_subset(). A column with a
+## missing value is handled separately below.
 xtx_col_standard <- function(x, n, an) {
     cl <- oldClass(x)
     if (identical(cl, "AsIs")) {
@@ -173,6 +170,29 @@ xtx_col_standard <- function(x, n, an) {
             (is.null(dn) || all(names(attributes(dn)) %in% "names"))
     }
 }
+
+## Can another column be subset alone, with the expression of
+## `[.data.frame`? Not when a class has its own method for one of the
+## functions that na.omit() applies to a column (they are R's own for
+## "AsIs"): the frame then goes to the real function, so that no method of a
+## user runs twice. Nor an array that is not a matrix, a matrix without
+## columns, or a column longer than the frame, as `subset` makes of a 3-d
+## array.
+xtx_col_subsettable <- function(x, n) {
+    methods <- baseenv()[[".__S3MethodsTable__."]]
+    for (cl in setdiff(oldClass(x), c("factor", "ordered"))) {
+        for (nm in paste0(c("[", "is.na", "anyNA", "dim", "length"), ".", cl)) {
+            f <- methods[[nm]] %||% get0(nm, envir = globalenv(), mode = "function")
+            if (!is.null(f) && !(identical(nm, "[.AsIs") && identical(f, base::`[.AsIs`))) return(FALSE)
+        }
+    }
+    d <- attr(x, "dim")
+    if (is.null(d)) length(x) == n else length(d) == 2L && d[1L] == n && d[2L] >= 1L
+}
+
+## (in the base environment, where `[.data.frame` finds the methods)
+xtx_col_subset <- function(xj, i) if (length(dim(xj)) != 2L) xj[i] else xj[i, , drop = FALSE]
+environment(xtx_col_subset) <- baseenv()
 
 ## For compact row names the kept indices are also the output labels.
 ## Reuse one index across the plain columns and keep the omitted indices
@@ -249,13 +269,18 @@ xtx_wrap_na <- function(method, generic) {
         cols <- unclass(object)
         omit <- NULL
         subset <- !keep_plain
-        for (x in cols) {
+        alone <- integer()
+        for (j in seq_along(cols)) {
+            x <- cols[[j]]
             if (!is.atomic(x) || is.null(x) || isS4(x)) return(method(object))
             a <- attributes(x)
             if (is.null(a)) {
                 if (length(x) != n) return(method(object))
             } else {
-                if (!xtx_col_standard(x, n, names(a))) return(method(object))
+                if (!xtx_col_standard(x, n, names(a))) {
+                    if (!xtx_col_subsettable(x, n)) return(method(object))
+                    alone <- c(alone, j)
+                }
                 subset <- TRUE
             }
             if (anyNA(x)) {
@@ -265,6 +290,11 @@ xtx_wrap_na <- function(method, generic) {
             }
         }
         if (!subset && is.null(omit)) return(object)
+        if (length(alone)) {
+            if (!is.null(omit)) return(method(object))
+            every <- rep.int(TRUE, n)
+            for (j in alone) cols[[j]] <- xtx_col_subset(cols[[j]], every)
+        }
         rn <- .row_names_info(object, 0L)
         if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L]) && is.null(attributes(rn))) {
             return(xtx_compact_frame(object, cols, n, omit, method, action))
