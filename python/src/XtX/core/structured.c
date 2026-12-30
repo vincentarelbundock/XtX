@@ -163,19 +163,6 @@ void xtx_core_term_end(sterm *T)
     }
 }
 
-/* Offset of numeric column u (u < T->ns) of term T among the term's
-   columns: u's digits in the radices nnc (first fastest) times the
-   numeric components' strides. */
-static inline int num_offset(const sterm *T, int u)
-{
-    int part = 0;
-    for (int q = 0; q < T->nn; q++) {
-	part += (u % T->nnc[q]) * T->nstride[q];
-	u /= T->nnc[q];
-    }
-    return part;
-}
-
 /* Numeric products of rows i0 .. i0 + nb - 1, packed in BLAS columns. */
 static void numeric_products(const sterm *T, xtx_len n, xtx_len i0, int nb, int ld, double *N)
 {

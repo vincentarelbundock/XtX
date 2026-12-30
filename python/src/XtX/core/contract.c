@@ -10,10 +10,6 @@
 #include <limits.h>
 
 /* The scratch of one step of a product is released when the step ends. */
-static inline size_t at_least_one(xtx_len n)
-{
-    return n > 0 ? (size_t) n : 1;
-}
 
 /* The global columns of term T: off + colmap, ns x kc. */
 static int *term_columns(const sterm *T)

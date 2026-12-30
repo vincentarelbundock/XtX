@@ -26,25 +26,9 @@
 #include <string.h>
 #include <limits.h>
 
-static inline size_t at_least_one(xtx_len n)
-{
-    return n > 0 ? (size_t) n : 1;
-}
-
 static double table_cap(const xtx_rdesign *D)
 {
     return D->cap > 0 ? D->cap : XTX_TABLE_CAP;
-}
-
-/* Offset of numeric product u among the term's columns (as in structured.c). */
-static int num_offset(const sterm *T, int u)
-{
-    int part = 0;
-    for (int q = 0; q < T->nn; q++) {
-	part += (u % T->nnc[q]) * T->nstride[q];
-	u /= T->nnc[q];
-    }
-    return part;
 }
 
 /* Does the term have its contrasts one by one (and sizes the kernels

@@ -51,6 +51,8 @@ extern void (*const xtx_check_interrupt)(void);
    below, which the workers call (xtx_accelerate.h). */
 extern void (*const xtx_blas_threads)(int one);
 void *xtx_alloc(size_t n, size_t size);
+/* A length for xtx_alloc(), which can be zero. */
+static inline size_t at_least_one(xtx_len n) { return n > 0 ? (size_t) n : 1; }
 void *xtx_mark(void);
 void xtx_release(void *mark);
 #if defined(__GNUC__) || defined(__clang__)
@@ -292,6 +294,19 @@ void xtx_core_term_intercept(sterm *T, int off);
 /* Combined factor levels and numeric products of rows i0 .. i0 + nb - 1
    (F: nb ints; N: ns columns of BLOCK doubles). */
 void term_block(const sterm *T, xtx_len n, xtx_len i0, int nb, int *F, double *N);
+
+/* Offset of numeric column u (u < T->ns) of term T among the term's
+   columns: u's digits in the radices nnc (first fastest) times the
+   numeric components' strides. */
+static inline int num_offset(const sterm *T, int u)
+{
+    int part = 0;
+    for (int q = 0; q < T->nn; q++) {
+	part += (u % T->nnc[q]) * T->nstride[q];
+	u /= T->nnc[q];
+    }
+    return part;
+}
 
 /* colmap of term T: m[u + ns k] (0-based column within the term). */
 void xtx_core_colmap(const sterm *T, int *m);
