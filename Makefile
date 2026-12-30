@@ -112,6 +112,7 @@ bench-py-quick: py-install ## Quick check of the Python benchmarks; results outs
 website: install py-install reference ## Build the site into docs/ (GitHub Pages)
 	CALEPIN_PYTHON=$(abspath $(PYTHON)) DUCKDB_R_HOME=$$HOME/.duckdb calepin compile website docs
 	touch docs/.nojekyll
+	mkdir -p docs/python && cp website/redirects/formulaic.html docs/python/ # (an address that is in public posts)
 
 serve: ## Serve the built site
 	calepin serve docs --open
