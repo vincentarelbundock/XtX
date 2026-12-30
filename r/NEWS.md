@@ -1,5 +1,15 @@
 # XtX 0.0.1.8
 
+* A design on a DuckDB table keeps that table: a new temporary table of the
+  same name, or `USE`, no longer changes the results. A relative Parquet path
+  still means the same file after `setwd()`, and a file whose name has `[`,
+  `*` or `?` is read as that file.
+* A design on a DuckDB view no longer ends the user's open transaction, and
+  `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
+* A term evaluated in R, such as `rank(x)`, works on a remote design with
+  selected rows.
+* On databases other than DuckDB, `with(D, expr, compute = "name")` works and
+  temporary lookup tables are dropped once nothing uses them.
 * `design_matrix()` and `design_matrices()` stop when the data are a dplyr table
   in a database, and say what to do instead. They used to read all its rows into
   memory without a message.

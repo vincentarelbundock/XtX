@@ -96,7 +96,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"pcauchy_upper", 3, "CASE WHEN $3 > 0 THEN xtx_pcauchy(-" Z ") ELSE " Z " * " NAN_SQL " END"},
     /* statements about a source: a table (its name in SQL), or the SELECT that reads it */
     {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
-    {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
+    {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"transaction", 0, "SELECT txid_current() AS id"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
     {"connection", 0, "SELECT current_connection_id() AS id"},
     {"binary_text", 1, "(CAST($1 AS VARCHAR) COLLATE \"binary\")"},
@@ -873,7 +873,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
-    {"definitions", ""}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
+    {"definitions", ""}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
@@ -955,6 +955,10 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "norms")) *out = xtx_sql_norms(str(a), str(a + 1), a[2].n, a[2].s);
     else if (!strcmp(op, "first_type")) *out = xtx_sql_first_type(str(a), str(a + 1));
     else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions();
+    else if (!strcmp(op, "catalog")) {
+        if (a[0].n < 1 || a[0].n > 3) return -2;
+        *out = xtx_sql_catalog(a[0].n, a[0].s);
+    }
     else if (!strcmp(op, "date")) *out = xtx_sql_date(str(a));
     else if (!strcmp(op, "where")) *out = xtx_sql_where(str(a), str(a + 1));
     else if (!strcmp(op, "cells")) {

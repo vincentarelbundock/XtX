@@ -512,7 +512,7 @@ xtx_materialize <- function(
     bounds <- function(from, key) lapply(xtx_db_get(con, text("key_range", key, from)), as.numeric)
     cols <- names(src$types)
     id <- xtx_free_prefix(src, "__xtx_row")
-    from <- if (!xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")) xtx_remote_base_table(src)
+    from <- if (src$rowid && !xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")) src$base_table
     key <- "rowid"
     if (!is.null(from)) {
         rows <- bounds(from, key)
@@ -598,7 +598,7 @@ xtx_materialize <- function(
     new <- c(unlist(lapply(info, `[[`, "cols"), use.names = FALSE), setdiff(names(exprs), names(info)))
     out <- xtx_tmp_name("xtx_eval")
     xtx_db_execute(con, text("eval_join", out, from, key, own, values, id, new))
-    new <- xtx_source(con, out, check = FALSE)
+    new <- xtx_source(con, out, own = TRUE)
     xtx_drop_later(new$holder, out)
     ## (the holder of the connection; an evaluated source is not needed)
     new$parent <- src$parent %||% src$holder
@@ -685,7 +685,8 @@ xtx_drop_unused <- function(con) {
     if (!length(unused)) return(invisible())
     xtx_tmp$unused <- NULL
     for (u in unused) {
-        if (identical(u$con, con)) {
+        ## (each design on another database has its own record of the connection)
+        if (identical(xtx_db_raw(u$con), xtx_db_raw(con))) {
             sql <- xtx_db_sql(con, xtx_sql_text(NULL, "drop_table", u$name))
             try(DBI::dbExecute(xtx_db_raw(con), sql), silent = TRUE)
         } else if (DBI::dbIsValid(xtx_db_raw(u$con))) {

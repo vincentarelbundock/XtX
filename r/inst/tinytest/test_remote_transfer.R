@@ -48,10 +48,10 @@ pairs <- Lf * Lg + Lf * Lh + Lg * Lh
 expect_true(joint > 15000 && joint > 5 * pairs && pairs > 25 * terms)
 
 
-## Construction reads the schema. Requesting the layout fetches just
+## Construction reads the schema, and where the table is (one row). Requesting the layout fetches just
 ## the levels of the factors, without a sample or a second validation.
 r <- record_queries(D <- design_matrix(fo, con, table = "d"))
-expect_equal(r$fetched, 0)
+expect_equal(r$fetched, 4)
 r <- record_queries(colnames(D))
 expect_equal(r$count, 3)
 expect_equal(r$fetched, terms)

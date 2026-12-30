@@ -1098,6 +1098,7 @@ int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi,
    seen: a random function inside a macro, and what the table functions of a view read. */
 int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
 char *xtx_sql_definitions(void);
+char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a table now: db, schema, name, stored */
 
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
    others (-1 when memory runs out).  xtx_sql_fuse(): the plan of n of them for one connection; lev[i] has the numbers

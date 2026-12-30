@@ -426,7 +426,8 @@ xtx_pow_di <- function(x, n) {
 ## bits not set: exact), and its inverse for m < 0. (No table of 401 values:
 ## a list literal in a macro is copied, and bound, at each call.)
 xtx_sql_round_macros <- function(fr) {
-    if (isTRUE(fr$src$holder$xtx_round_macros)) {
+    id <- xtx_macros_missing(fr, "round")
+    if (is.null(id)) {
         return(invisible())
     }
     pdi <- function(n) {
@@ -489,8 +490,7 @@ xtx_sql_round_macros <- function(fr) {
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_pow10(m) AS (%s)", pow10))
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_round_digits(x, dig, pw, p1) AS (%s)", rnd))
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_signif(x, dig, thr, lmax) AS (%s)", sig))
-    fr$src$holder$xtx_round_macros <- TRUE
-    invisible()
+    xtx_macros_made(fr, "round", id)
 }
 
 ## round(x, digits) of a column's SQL `x` (constant digits), as R's fround().

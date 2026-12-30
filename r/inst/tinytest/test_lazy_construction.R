@@ -17,15 +17,12 @@ old <- options(xtx.sql_log = log)
 ## count even when the product does not include an intercept.
 D <- design_matrix(~ x + z, con, table = "v")
 expect_null(log$sql)
-expect_null(D$src$holder$rowid)
+expect_false(D$src$rowid)
 y <- with(D, y)
 expect_equal(design_fuse({crossprod(cbind(D, y))}), crossprod(cbind(X, y = d$y[!is.na(d$x)])))
 expect_equal(nrow(y), nrow(X))
 expect_equal(nrow(D), nrow(X))
 expect_equal(length(log$sql), 1L)
-expect_null(D$src$holder$rowid)
-expect_null(XtX:::xtx_remote_base_table(D$src))
-expect_false(D$src$holder$rowid)
 
 log$sql <- NULL
 D <- design_matrix(~ 0 + x + z, con, table = "numeric_rows")
