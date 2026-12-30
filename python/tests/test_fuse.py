@@ -43,6 +43,8 @@ def ops(request, data):
     nan = D.column("CASE WHEN y > 2 THEN CAST('NaN' AS DOUBLE) ELSE y END")
     Z = XtX.column_stack([y, z])
     g, h = XtX.design_groups(D, "id"), XtX.design_groups(D, "yr")
+    # (read the levels now: the tests count the queries of the operations alone)
+    assert D.p > D0.p and g.G > h.G
     none = D.filter(y > 100)
 
     def by(*a, **k):

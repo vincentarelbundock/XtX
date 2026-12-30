@@ -120,6 +120,7 @@ def test_two_way_fixed_effects(pair):
 def test_products_are_one_query_and_columns_none(pair):
     D, col, _ = pair[0]
     Z = _Z(col)
+    assert D.p > 0  # (read the factor levels before counting)
     n = len(D._log)
     V = XtX.column_stack([D - Z @ np.ones((3, D.p)), Z]) @ np.eye(D.p + 3)
     assert isinstance(V, XtX.RemoteColumn) and len(D._log) == n

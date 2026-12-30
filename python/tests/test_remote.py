@@ -358,8 +358,10 @@ def test_prototype_reads_only_the_formula_columns(con, monkeypatch):
     d = pd.concat([d, pd.DataFrame(1.0, index=d.index, columns=[f"extra{j}" for j in range(200)])], axis=1)
     _load(con, d)
     seen = []
-    design = XtX._formulaic.design
-    monkeypatch.setattr(XtX._formulaic, "design", lambda f, data, *a, **k: seen.append(list(data.columns))
+    from XtX import _formulaic  # (loaded on first use)
+
+    design = _formulaic.design
+    monkeypatch.setattr(_formulaic, "design", lambda f, data, *a, **k: seen.append(list(data.columns))
                         or design(f, data, *a, **k))
     D = design_matrix("y ~ f * x + np.log(z)", con, table="d")
     assert seen == []
