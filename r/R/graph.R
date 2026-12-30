@@ -23,11 +23,7 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
     })
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
-    ## A function outlives the block, with the variables that it sees.
-    values <- if (is.list(result) && !is.object(result)) result else list(result)
-    if (entry$functions && any(vapply(values, is.function, NA))) {
-        xtx_block_settle(ls(scope, all.names = TRUE), scope)
-    }
+    if (entry$functions) xtx_block_release(result)
     xtx_graph_run(graph, result)
 }
 

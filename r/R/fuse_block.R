@@ -483,6 +483,34 @@ xtx_block_settle <- function(vars, env, modes = c("environment", "list")) {
     }
 }
 
+## A function, a formula or an environment in the result of a block outlives
+## it, with the variables that it sees: compute these.
+xtx_block_release <- function(x) {
+    seen <- list()
+    frames <- function(env) {
+        while (!identical(env, globalenv()) && !isNamespace(env) && !identical(env, emptyenv())) {
+            if (any(vapply(seen, identical, NA, env))) return()
+            seen <<- c(seen, list(env))
+            for (nm in setdiff(names(env), "...")) {
+                ## (an argument that was never used can be an error)
+                fine <- tryCatch({
+                    get(nm, envir = env)
+                    TRUE
+                }, error = function(e) FALSE)
+                if (fine) xtx_block_settle(nm, env)
+            }
+            env <- parent.env(env)
+        }
+    }
+    walk <- function(x) {
+        if (isS4(x) || any(startsWith(class(x), "xtx_"))) return()
+        if (typeof(x) == "closure") frames(environment(x)) else if (is.environment(x)) frames(x)
+        if (is.list(x)) for (v in x) walk(v)
+        for (v in attributes(x)) if (is.recursive(v)) walk(v)
+    }
+    walk(x)
+}
+
 xtx_block_deferred <- function(x) {
     xtx_graph_node(x) || is.list(x) && !is.object(x) && any(vapply(x, xtx_block_deferred, NA))
 }
@@ -550,8 +578,8 @@ xtx_block_code <- function(code, env, formals = NULL) {
         if (is.call(formals[[k]])) entry$defaults[[k]] <- xtx_block_rewrite(formals[[k]], kinds, formals = formals)
     }
     entry$helpers <- names[kinds == "helper"]
-    ## (can the block return a function that sees its variables?)
-    entry$functions <- length(entry$helpers) || "function" %in% all.names(code)
+    ## (can the block return something that sees its variables?)
+    entry$functions <- length(entry$helpers) || any(c("function", "~", "environment") %in% all.names(code))
     entry$free <- setdiff(union(all.vars(code), names[kinds == "late"]), c(nms, "..."))
     keep <- entry
     lasting <- vapply(funs, function(f) {

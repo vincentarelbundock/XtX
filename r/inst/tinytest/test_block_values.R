@@ -466,6 +466,35 @@ expect_equal(linked(function(v) if (is.numeric(v)) v * 2 else "wrong"), 2 * (M %
 named <- function(sum) design_fuse({ sum(M %*% beta) })
 expect_equal(named(3), sum(M %*% beta))
 
+## Also in a list, an object, an attribute, a formula, an environment, or made by a helper
+maker <- function(D, never = stop("not used")) {
+    a <- colSums(D)
+    function() a
+}
+passed <- function(a) function() a
+r <- design_fuse({
+    a <- colSums(M)
+    e <- new.env()
+    e$f <- function() a
+    list(
+        inner = list(fun = function() a), object = structure(list(fun = function() a), class = "thing"),
+        attribute = structure(1, fun = function() a), formula = y ~ a, frame = environment(), env = e,
+        made = list(maker(M)), passed = passed(colSums(M)), a = a
+    )
+})
+want <- colSums(M)
+expect_equal(r$inner$fun(), want)
+expect_equal(r$object$fun(), want)
+expect_equal(attr(r$attribute, "fun")(), want)
+expect_equal(get("a", environment(r$formula)), want)
+expect_equal(r$frame$a, want)
+expect_equal(r$env$f(), want)
+expect_equal(r$made[[1]](), want)
+expect_equal(r$passed(), want)
+expect_equal(r$a, want)
+f <- design_fuse({ a <- colSums(M); y ~ a })
+expect_equal(get("a", environment(f)), want)
+
 ## A loop rewrites its block once. Code with data in it is not kept
 cache <- XtX:::xtx_block_cache
 kept <- function(expr) {
