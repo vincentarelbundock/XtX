@@ -600,17 +600,14 @@ quadratic_diagonal <- function(x, V) {
 ## without groups, only slower. Groups derived from those of the designs
 ## (xtx_groups_from_designs(), no search) are used when they are below the
 ## limit.
-xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE) {
+xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
     mode <- getOption("xtx.dedup", "auto")
-    if (isFALSE(mode) && !force) {
+    if (isFALSE(mode)) {
         return(NULL)
     }
-    always <- force || isTRUE(mode)
+    always <- isTRUE(mode)
     cache <- J$cache
     g <- if (!is.null(cache)) cache$groups else NULL
-    if (isFALSE(g) && force) {
-        g <- NULL
-    } # an "auto" search gave up; search fully
     if (is.null(g)) {
         n <- nrow(J)
         g <- xtx_groups_from_designs(J)
@@ -847,36 +844,6 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
         memo[[slot]] <- list(v = v, count = count, exact = exact)
     }
     count
-}
-
-#' Groups of identical rows
-#'
-#' Finds the rows of a design matrix whose inputs (factor codes,
-#' numeric values and scales) have the same bits, and therefore give the
-#' same row in the model matrix and in every row-wise computation. Use it to
-#' compute once per distinct row and expand, or to weight distinct rows by
-#' their counts when averaging. The kernels in [design_methods] use the same
-#' groups (see the option `xtx.dedup`); they are found once per
-#' object and cached.
-#'
-#' @param x A `design_matrix` built from a formula or plan.
-#' @return A list: `map`, the id (1 to `U`) of each row's group, in order of
-#'   first appearance; `first`, the index of the first row of each group;
-#'   and `counts`, the number of rows in each group.
-#' @examples
-#' d <- data.frame(x = rep(1:3, 4), f = gl(2, 6))
-#' g <- design_row_groups(design_matrix(~ x * f, d))
-#' g$counts
-#' @keywords internal
-#' @noRd
-design_row_groups <- function(x) {
-    checkmate::assert_class(x, "xtx_matrix")
-    J <- as_jac(x)
-    if (!jac_kernel_ok(J)) {
-        stop("`x` must be built from a formula or a plan.", call. = FALSE)
-    }
-    g <- xtx_dedup_groups(J, force = TRUE)
-    list(map = g$map, first = g$first, counts = tabulate(g$map, length(g$first)))
 }
 
 ## Average number of entries per row over the first rows (a cost estimate),

@@ -3,7 +3,12 @@ if (!at_home()) {
 }
 source("helpers.R")
 library(XtX)
-design_row_groups <- XtX:::design_row_groups
+## the groups of the kernels, searched whatever the search costs
+row_groups <- function(x) {
+    old <- options(xtx.dedup = TRUE)
+    on.exit(options(old))
+    XtX:::xtx_dedup_groups(XtX:::as_jac(x))
+}
 op <- options(xtx.dedup = "auto")
 
 same_partition <- function(a, b) identical(a$map, b$map) && identical(a$first, b$first)
@@ -13,11 +18,10 @@ base <- fuzz_data(30, special = FALSE)
 d <- base[sample(30, 3000, replace = TRUE), ]
 p <- design_matrix(y ~ x1 * f1 + ch + poly(z, 2), base)
 
-# design_row_groups(): map, first, counts
-g <- design_row_groups(design_matrix(p, d))
+# map and first
+g <- row_groups(design_matrix(p, d))
 expect_true(max(g$map) <= 30)
-expect_identical(length(g$first), length(g$counts))
-expect_identical(sum(g$counts), nrow(d))
+expect_identical(length(g$map), nrow(d))
 expect_identical(g$map[g$first], seq_along(g$first))
 key <- do.call(paste, d[c("x1", "f1", "ch", "z")])
 expect_identical(length(g$first), length(unique(key)))
@@ -25,8 +29,8 @@ expect_identical(length(g$first), length(unique(key)))
 # Jacobian groups derived from the designs' cached groups
 X0 <- design_matrix(p, d)
 X1 <- design_matrix(p, transform(d, x1 = x1 + 1))
-invisible(design_row_groups(X0))
-invisible(design_row_groups(X1))
+invisible(row_groups(X0))
+invisible(row_groups(X1))
 b <- rnorm(ncol(X0), sd = 0.3)
 e0 <- drop(X0 %*% b)
 e1 <- drop(X1 %*% b) # scales are functions of the row
@@ -53,20 +57,15 @@ ref2 <- quadratic_diagonal(s_noise * X0, V)
 options(op2)
 expect_true(strict_identical(quadratic_diagonal(J2, V), ref2))
 
-# dense designs are refused
-fit <- stats::lm(y ~ x1, data = base)
-expect_error(design_row_groups(XtX:::xtx_dense_design(stats::model.matrix(fit))), "formula or a plan")
-expect_error(design_row_groups(1), "xtx_matrix")
 options(op)
 
 # Preserve first-occurrence ids as the hash table grows and rehashes.
 set.seed(537)
 keys <- sample.int(300L, 2000L, replace = TRUE) # (the table starts with 128 slots)
-g <- design_row_groups(design_matrix(~x, data.frame(x = as.double(keys))))
+g <- row_groups(design_matrix(~x, data.frame(x = as.double(keys))))
 u <- unique(keys)
 expect_identical(g$map, match(keys, u))
 expect_identical(g$first, match(u, keys))
-expect_identical(g$counts, tabulate(g$map))
 
 # the bucket count before the search, with a limit below the rows: NULL as soon as one numeric column has more distinct
 # values than the limit, otherwise the same groups as the search alone

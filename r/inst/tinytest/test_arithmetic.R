@@ -3,7 +3,6 @@ if (!at_home()) {
 }
 source("helpers.R")
 library(XtX)
-design_row_groups <- XtX:::design_row_groups
 
 set.seed(11)
 d <- data.frame(x = rnorm(30), f = gl(3, 10))
@@ -111,7 +110,10 @@ for (s in c(-2, -0, Inf, NA_real_, NaN)) {
     expect_identical(length(scalar$scale), 1L)
     expect_true(same(scalar, as.matrix(expanded)))
     expect_true(same(weights * scalar, as.matrix(weights * expanded)))
-    expect_identical(design_row_groups(scalar), design_row_groups(expanded))
+    ## (a constant scale is no key of the search for identical rows)
+    old <- options(xtx.dedup = TRUE)
+    expect_identical(XtX:::xtx_dedup_groups(XtX:::as_jac(scalar)), XtX:::xtx_dedup_groups(XtX:::as_jac(expanded)))
+    options(old)
     expect_identical(scalar %*% b, expanded %*% b)
     expect_identical(crossprod(scalar, weights), crossprod(expanded, weights))
     expect_identical(quadratic_diagonal(scalar, V), quadratic_diagonal(expanded, V))
