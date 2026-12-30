@@ -72,7 +72,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     if isinstance(x, DesignColumns):
         return gram_diagonal(x._parent, weights=weights)[x._cols]
     if not _is_design(x):
-        X = floats(x, "`x`")
+        X = floats(np.asanyarray(x), "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
         w = _as_weights(weights, X.shape[0])

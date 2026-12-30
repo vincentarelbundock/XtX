@@ -22,12 +22,17 @@ def unwrap(x: Any) -> Any:
 def floats(x: Any, what: str = "The operand") -> np.ndarray:
     """An operand in float64, with NaN for a masked value. What is not a real number is refused: NumPy would drop
     imaginary parts, read numbers in text and count the days of dates."""
+    from ._remote_columns import RemoteColumn
+
+    if isinstance(x, RemoteColumn):
+        raise TypeError(f"{what} is a column of a database, and remote rows have no order to match rows in memory with: "
+                        "use a design of the same table, or `to_frame(keep=)` with a key.")
     a = x.to_numpy() if hasattr(x, "to_numpy") else x
     mask, a = np.ma.getmask(a), np.asarray(a)
     if a.dtype.kind == "O" and a.ndim:  # (text, decimals and missing values of data frames)
         bad = next((type(v).__name__ for v in a.flat if not isinstance(v, (Real, Decimal, np.bool_, type(None)))), None)
     else:
-        bad = None if a.dtype.kind in "biuf" else a.dtype if a.ndim else type(x).__name__
+        bad = None if a.dtype.kind in "biuf" else a.dtype if a.ndim else type(a.item()).__name__
     if bad is not None:
         raise ValueError(f"{what} must hold real numbers, not {bad}.")
     a = np.asarray(a, dtype=np.float64)

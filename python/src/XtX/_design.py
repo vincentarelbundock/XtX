@@ -861,7 +861,7 @@ def from_array(X: Any, *, names: Any = None) -> Design:
     if isinstance(X, str):
         raise TypeError("`X` must be a numeric matrix. For a formula, use formulaic's functions with "
                         "`materializer=XtX.FormulaicMaterializer`.")
-    A = floats(X, "`X`")
+    A = floats(np.asanyarray(X), "`X`")
     if A.ndim != 2:
         raise ValueError("`X` must be a matrix, with two dimensions.")
     if names is None and hasattr(X, "columns"):
@@ -900,7 +900,7 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
             raise ValueError("`V` must be finite.")
         return x._quad(V)
     if not isinstance(x, Design):
-        X = floats(x, "`x`")
+        X = floats(np.asanyarray(x), "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
         if V.shape != (X.shape[1], X.shape[1]) or not np.all(np.isfinite(V)):
@@ -1080,7 +1080,7 @@ def design_finite(x: Design) -> bool:
     if hasattr(x, "_finite"):  # (a combination of designs or a column subset)
         return bool(np.all(x._finite()))
     if not isinstance(x, Design):
-        return bool(np.all(np.isfinite(floats(x, "`x`"))))
+        return bool(np.all(np.isfinite(floats(np.asanyarray(x), "`x`"))))
     if x.n == 0 or x.p == 0:
         return True
     if x._scale is not None:

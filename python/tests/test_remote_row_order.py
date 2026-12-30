@@ -5,6 +5,7 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb", minversion="2.0")
 
+import XtX  # noqa: E402
 from _frames import design_matrix  # noqa: E402
 
 
@@ -38,3 +39,24 @@ def test_functions_of_one_column(columns):
               lambda a: np.sum(np.clip(a, 0, 1)), np.shape):
         np.testing.assert_allclose(f(y), f(v), atol=1e-12)
     np.testing.assert_allclose(np.sum(D @ np.eye(2), axis=0), [50.0, D.column("x").sum()])
+
+
+def test_rows_in_memory_do_not_match_remote_rows(columns):
+    _, y, _ = columns
+    E = XtX.from_array(np.ones((50, 1)))
+    g = XtX.design_groups(E, np.arange(50) % 3)
+    for f in (lambda: E.T @ y, lambda: (E - 2 * E).T @ y, lambda: E.crossprod(weights=y), lambda: E * y, lambda: E / y, lambda: g.T @ y,
+              lambda: g.__rmul__(y), lambda: XtX.qr(E).coef(y), lambda: XtX.gram_operator(E, rhs=y),
+              lambda: XtX.design_statistic(E, "sum", weights=y)):
+        with pytest.raises(TypeError, match="no order"):
+            f()
+
+
+def test_one_remote_column_is_read(columns):
+    """Without rows to match, a remote column is a matrix like another."""
+    D, y, _ = columns
+    Z = XtX.column_stack([D, y])
+    values = np.sort(Z.to_numpy(), axis=0)
+    np.testing.assert_array_equal(np.sort(XtX.from_array(Z).to_numpy(), axis=0), values)
+    np.testing.assert_allclose(XtX.gram_diagonal(Z), (values**2).sum(axis=0))
+    assert XtX.design_finite(y)
