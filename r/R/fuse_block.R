@@ -10,7 +10,7 @@
 ##
 ## - `plain(call, vars)`: `call` as it is, once `vars` are computed;
 ## - `value(x)`: the value of a deferred result, for `if`, an index, `$`;
-## - `record(f, op, ...)`: f(...), recorded also when the deferred value is
+## - `record(..., .xtx_f, .xtx_op)`: f(...), recorded also when the deferred value is
 ##   in an argument that R does not look at to choose a method;
 ## - `compute(x)`: record `x` and compute it, inside of a plain call;
 ## - `store(x, target)`: the new part of a list, or of a value;
@@ -291,7 +291,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
                 return(call("if", call("missing", e[[k]]), without, known(e, kind, nm, c(given, as.character(e[[k]])))))
             }
         }
-        as.call(c(list(xtx_block_record, e[[1L]], nm), as.list(each(e, rest(e)))[-1L]))
+        as.call(c(list(xtx_block_record), as.list(each(e, rest(e)))[-1L], list(.xtx_f = e[[1L]], .xtx_op = nm)))
     }
     go <- function(e) {
         if (!is.call(e)) return(e)
@@ -417,7 +417,10 @@ xtx_block_store <- function(x, target = 0, dollar = FALSE) {
     if (is.list(target) && !is.object(target) || dollar && is.null(target)) x else xtx_block_run(x)
 }
 
-xtx_block_record <- function(f, op, ...) {
+## (Behind `...`, no argument of the user can match these two names.)
+xtx_block_record <- function(..., .xtx_f, .xtx_op) {
+    f <- .xtx_f
+    op <- .xtx_op
     args <- list(...)
     nodes <- vapply(args, xtx_graph_node, NA)
     if (!any(nodes)) {
@@ -447,7 +450,7 @@ xtx_block_pick <- function(nm, test = FALSE) {
         plogis = xtx_plogis,
         helper = xtx_block_helper(f),
         itself = f,
-        function(...) xtx_block_record(f, own, ...)
+        function(...) xtx_block_record(..., .xtx_f = f, .xtx_op = own)
     )
 }
 

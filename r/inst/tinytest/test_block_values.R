@@ -441,6 +441,15 @@ sum_of <- function(M, k) {
 }
 expect_equal(c(sum_of(M, 1), sum_of(M, 2), sum_of(M[, 1:2], 3)), sum(colSums(M)) * c(1, 2, 0) + c(0, 0, 3 * sum(colSums(M)[1:2])))
 
+## The names of the arguments of the user are not those of our functions
+for (e in alist(
+    c(f = 1, op = 2), { a <- colSums(M); c(f = a[["x"]], op = 2, o = a[["z"]]) }, c(.x = sum(M %*% beta), .xtx = 1),
+    { g <- c; a <- sum(M %*% beta); g(f = a, own = 2, nm = 3) }, max(f = 1, op = sum(M %*% beta)),
+    c(x = sum(y), call = 1, vars = 2, root = 3, target = sum(M %*% beta)), diag(x = colSums(M), n = 6),
+    unlist(list(call = sum(M %*% beta), x = 1)), sapply(X = list(f = colSums(M), op = 1), FUN = sum),
+    round(x = colSums(M), digits = 1), drop(x = crossprod(M, y))
+)) same(e)
+
 ## A loop rewrites its block once. Code with data in it is not kept
 cache <- XtX:::xtx_block_cache
 kept <- function(expr) {
