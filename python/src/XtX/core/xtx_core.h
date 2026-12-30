@@ -1079,6 +1079,11 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
    character itself), its bytes s..e, and the matching bracket m. */
 typedef struct { char k; int s, e, m; } xtx_sql_token;
 int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
+/* In a statement of n tokens t: is token i the word w (given in lower case)?  The token after i, past a bracket that i
+   opens.  The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
+int xtx_sql_is(const char *sql, const xtx_sql_token *t, int n, int i, const char *w);
+int xtx_sql_after(const xtx_sql_token *t, int i);
+int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi, const char *w);
 
 /* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
    views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not

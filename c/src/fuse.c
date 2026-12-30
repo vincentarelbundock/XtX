@@ -20,16 +20,12 @@
 
 #include <ctype.h>
 #include <limits.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "xtx_core.h"
+#include "xtx_sbuf.h"
 
 #define REF '\001'		/* in a normal form: REF id END, an expression (in brackets); ARG id END, the arguments of */
 #define ARG '\003'		/* a function */
 #define END '\002'
 
-typedef struct { char *p; size_t n, cap; } text;
 typedef struct { const char *sql; xtx_sql_token *t; int n; } source;	/* a statement and its tokens */
 typedef struct { int lo, as; int name; } item;				/* <lo..as> AS <name> (tokens; name -1: none) */
 typedef struct { char *name; int id, level; } binding;			/* a column, its expression, the level that adds it */
@@ -105,40 +101,29 @@ static void push_binding(fusion *f, binding **a, int *n, binding b)
     if (f->bad) free(b.name);
 }
 
-static void add(fusion *f, text *b, const char *s, size_t len)
+static void add(fusion *f, sbuf *b, const char *s, size_t len)
 {
-    if (f->bad) return;
-    if (b->n + len + 1 > b->cap) {
-	size_t cap = b->cap ? b->cap : 256;
-	char *q;
-	while (cap < b->n + len + 1) cap *= 2;
-	q = (char *) realloc(b->p, cap);
-	if (!q) { f->bad = 1; return; }
-	b->p = q;
-	b->cap = cap;
-    }
-    memcpy(b->p + b->n, s, len);
-    b->n += len;
-    b->p[b->n] = '\0';
+    if (!f->bad) sb_add(b, s, len);
+    if (b->bad) f->bad = 1;
 }
 
-static void put(fusion *f, text *b, const char *s) { add(f, b, s, strlen(s)); }
+static void put(fusion *f, sbuf *b, const char *s) { add(f, b, s, strlen(s)); }
 
-static void putnum(fusion *f, text *b, const char *before, int k, const char *after)
+static void putnum(fusion *f, sbuf *b, const char *before, int k, const char *after)
 {
     char num[64];
     snprintf(num, sizeof num, "%s%d%s", before, k, after);
     put(f, b, num);
 }
 
-static void putref(fusion *f, text *b, char mark, int k)
+static void putref(fusion *f, sbuf *b, char mark, int k)
 {
     char m[2] = {0, 0}, e[2] = {END, 0};
     m[0] = mark;
     putnum(f, b, m, k, e);
 }
 
-static char *finish(fusion *f, text *b)		/* the text, never NULL unless memory ran out */
+static char *finish(fusion *f, sbuf *b)		/* the text, never NULL unless memory ran out */
 {
     add(f, b, "", 0);
     if (f->bad) { free(b->p); b->p = NULL; }
@@ -184,42 +169,23 @@ static int intern(fusion *f, char *s)
 /* ------------------------------------------------------------------------
    Reading a statement
    ------------------------------------------------------------------------ */
-static int is(const source *q, int i, const char *w)
-{
-    int k, len = (int) strlen(w);
-    if (i < 0 || i >= q->n || q->t[i].e - q->t[i].s != len) return 0;
-    for (k = 0; k < len; k++) if (xtx_sql_lower((unsigned char) q->sql[q->t[i].s + k]) != w[k]) return 0;
-    return 1;
-}
-
+static int is(const source *q, int i, const char *w) { return xtx_sql_is(q->sql, q->t, q->n, i, w); }
 static int is_name(const source *q, int i) { return i >= 0 && i < q->n && (q->t[i].k == 'i' || q->t[i].k == 'q'); }
 static int opens(const source *q, int i) { return i < q->n && (q->t[i].k == '(' || q->t[i].k == '['); }
-static int after(const source *q, int i) { return (opens(q, i) ? q->t[i].m : i) + 1; }
-
-/* The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
-static int find(const source *q, int lo, int hi, const char *w)
-{
-    int i, depth = 0;
-    for (i = lo; i < hi; i = after(q, i)) {
-	if (!depth && is(q, i, w)) return i;
-	if (is(q, i, "case")) depth++;
-	else if (is(q, i, "end")) depth--;
-    }
-    return hi;
-}
-
+static int after(const source *q, int i) { return xtx_sql_after(q->t, i); }
+static int find(const source *q, int lo, int hi, const char *w) { return xtx_sql_find(q->sql, q->t, q->n, lo, hi, w); }
 static int has(const source *q, int lo, int hi, const char *w) { return find(q, lo, hi, w) < hi; }
 
 static char *copy(fusion *f, const source *q, int lo, int hi)	/* the text of the tokens lo..hi */
 {
-    text b = {0};
+    sbuf b = {0};
     if (hi > lo) add(f, &b, q->sql + q->t[lo].s, (size_t) (q->t[hi - 1].e - q->t[lo].s));
     return finish(f, &b);
 }
 
 static char *name_of(fusion *f, const source *q, int i)	/* a name, without its quotes */
 {
-    text b = {0};
+    sbuf b = {0};
     int k;
     if (q->t[i].k == 'i') return copy(f, q, i, i + 1);
     for (k = q->t[i].s + 1; k < q->t[i].e - 1; k++) {
@@ -571,7 +537,7 @@ static int normal(fusion *f, const scope *c, int lo, int hi);
 static int call(fusion *f, const scope *c, int i)
 {
     const source *q = c->q;
-    text b = {0};
+    sbuf b = {0};
     int k, args = normal(f, c, i + 2, q->t[i + 1].m), n = q->t[i].e - q->t[i].s;
     if (f->bad) return 0;
     if (is(q, i, "isnan")) args = mask_base(f, args);
@@ -594,7 +560,7 @@ static int call(fusion *f, const scope *c, int i)
 static int normal(fusion *f, const scope *c, int lo, int hi)
 {
     const source *q = c->q;
-    text b = {0};
+    sbuf b = {0};
     int i = lo, id, next;
     char *s;
     for (; i < hi && !f->bad; i = next) {
@@ -639,7 +605,7 @@ static int one(const fusion *f, int id)
 static int ordered(fusion *f, int id)
 {
     const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;	/* REF x END " * " REF y END */
-    text b = {0};
+    sbuf b = {0};
     int x, y;
     if (!e || strncmp(e + 1, " * \001", 4) || only(e + 4, REF) < 0) return id;
     x = atoi(s + 1);
@@ -659,14 +625,14 @@ static int normal_aggregate(fusion *f, const scope *c, int lo, int hi)
 {
     int id = normal(f, c, lo, hi), in = id, args, x;
     const char *s;
-    text b = {0};
+    sbuf b = {0};
     if (f->bad) return 0;
     if (!strncmp(f->intern[id], "coalesce\003", 9)) in = atoi(f->intern[atoi(f->intern[id] + 9)] + 1);
     s = f->intern[in];
     if (strncmp(s, "sum\003", 4)) return id;
     args = atoi(s + 4);
     if (one(f, args)) {
-	text star = {0};
+	sbuf star = {0};
 	put(f, &star, "*");
 	x = intern(f, finish(f, &star));
 	put(f, &b, "count");
@@ -723,7 +689,7 @@ static int bind_level(fusion *f, rowset *w, const request *r, int k, int dry)
 	c.col = w->col;
 	c.ncol = w->ncol;
 	if (joined) {				/* a column of the lookup: itself */
-	    text t = {0};
+	    sbuf t = {0};
 	    int raw = q->t[it[i].name].k == 'i';
 	    char *s = copy(f, q, it[i].name, it[i].name + 1);
 	    (void) raw;
@@ -751,7 +717,7 @@ static char *renamed(fusion *f, const rowset *w, int j, const request *r, const 
 {
     source a, b;
     item *ia = NULL, *ib = NULL;
-    text out = {0};
+    sbuf out = {0};
     int na = 0, nb = 0, i, t, from = 0, ok;
     memset(&a, 0, sizeof a);
     memset(&b, 0, sizeof b);
@@ -885,23 +851,23 @@ static int find_pool(const group *g, int id)
     return -1;
 }
 
-static void render(fusion *f, group *g, text *b, int id);
+static void render(fusion *f, group *g, sbuf *b, int id);
 
 /* The expression `id`, as an operand: a column of the rows, or its SQL in brackets. */
-static void operand(fusion *f, group *g, text *b, int id)
+static void operand(fusion *f, group *g, sbuf *b, int id)
 {
     const rowset *w = &f->rs[g->rows];
     int k = find_pool(g, id), j;
     const char *s = f->intern[id];
     if (k < 0) for (j = 0; j < w->ncol && k < 0; j++) if (w->col[j].id == id) {	/* a column of the source */
-	text t = {0};
+	sbuf t = {0};
 	put(f, &t, "s.\"");
 	put(f, &t, w->col[j].name);
 	put(f, &t, "\"");
 	k = pooled(f, g, id, finish(f, &t));
     }
     if (k < 0 && !strncmp(s, "s.", 2)) {
-	text t = {0};
+	sbuf t = {0};
 	put(f, &t, s);
 	k = pooled(f, g, id, finish(f, &t));
     }
@@ -915,12 +881,12 @@ static void operand(fusion *f, group *g, text *b, int id)
     put(f, b, ")");
 }
 
-static void render(fusion *f, group *g, text *b, int id)
+static void render(fusion *f, group *g, sbuf *b, int id)
 {
     const char *s;
     size_t i, start = 0;
     char *own;
-    text c = {0};
+    sbuf c = {0};
     put(f, &c, f->intern[id]);			/* (intern() may move the strings, not their text; a copy is simpler) */
     own = finish(f, &c);
     if (!own) return;
@@ -974,7 +940,7 @@ static void find_levels(fusion *f, group *g)
 static void write_group(fusion *f, group *g)
 {
     const rowset *w = &f->rs[g->rows];
-    text keys = {0}, sums = {0}, out = {0};
+    sbuf keys = {0}, sums = {0}, out = {0};
     char *a, *b;
     int k, i;
     for (k = 0; k < g->nkey; k++) {		/* (their columns are in the pool: see xtx_sql_fuse()) */
@@ -1383,7 +1349,7 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 		r->col[j] = output(f, g, r->id[j]);
 		if ((r->fn[j] == XTX_FUSE_SUM || r->fn[j] == XTX_FUSE_MIN || r->fn[j] == XTX_FUSE_MAX) &&
 		    !same_rows(f, g, r)) {	/* (a frame may have one value for NULL and NaN) */
-		    text t = {0};
+		    sbuf t = {0};
 		    put(f, &t, "CASE WHEN ");
 		    putref(f, &t, REF, r->id[j]);
 		    put(f, &t, " IS NULL THEN 1 ELSE 0 END");

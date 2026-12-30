@@ -11,10 +11,7 @@
  *  missing value: see INF_ERROR).
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "xtx_core.h"
+#include "xtx_sbuf.h"
 
 enum { DUCKDB, POSTGRES, SQLITE, MYSQL, MARIADB, SPARK, TRINO, BIGQUERY, NDIALECT };
 static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mysql", "mariadb", "spark", "trino",
@@ -32,7 +29,6 @@ static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mys
 #define NO_SETS (BIT(SQLITE) | MYSQLS)			/* no GROUPING SETS */
 #define ONE_GROUPING (BIT(SPARK) | BIT(BIGQUERY))	/* GROUPING() of one column */
 
-typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 typedef xtx_sql_token token;
 typedef struct {
     const char *sql, *kinds;
@@ -43,25 +39,8 @@ typedef struct {
     sbuf b;
 } trans;
 
-static void add(trans *x, const char *s, size_t len)
-{
-    sbuf *b = &x->b;
-    if (b->bad) return;
-    if (b->n + len + 1 > b->cap) {
-	size_t cap = b->cap ? b->cap : 1024;
-	char *q;
-	while (cap < b->n + len + 1) cap *= 2;
-	q = (char *) realloc(b->p, cap);
-	if (!q) { b->bad = 1; return; }
-	b->p = q;
-	b->cap = cap;
-    }
-    memcpy(b->p + b->n, s, len);
-    b->n += len;
-    b->p[b->n] = '\0';
-}
-
-static void put(trans *x, const char *s) { add(x, s, strlen(s)); }
+static void add(trans *x, const char *s, size_t len) { sb_add(&x->b, s, len); }
+static void put(trans *x, const char *s) { sb_puts(&x->b, s); }
 static int in(const trans *x, unsigned set) { return (BIT(x->d) & set) != 0; }
 
 /* ------------------------------------------------------------------------
@@ -128,33 +107,31 @@ int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
     return top < 0 ? 1 : -1;
 }
 
-static int is(const trans *x, int i, const char *w)
+int xtx_sql_is(const char *z, const xtx_sql_token *t, int n, int i, const char *w)
 {
     int k, len = (int) strlen(w);
-    if (i < 0 || i >= x->n || x->t[i].e - x->t[i].s != len) return 0;
-    for (k = 0; k < len; k++) if (xtx_sql_lower((unsigned char) x->sql[x->t[i].s + k]) != w[k]) return 0;
+    if (i < 0 || i >= n || t[i].e - t[i].s != len) return 0;
+    for (k = 0; k < len; k++) if (xtx_sql_lower((unsigned char) z[t[i].s + k]) != w[k]) return 0;
     return 1;
 }
 
-static int is_name(const trans *x, int i) { return i >= 0 && i < x->n && (x->t[i].k == 'i' || x->t[i].k == 'q'); }
+int xtx_sql_after(const xtx_sql_token *t, int i) { return (t[i].k == '(' || t[i].k == '[' ? t[i].m : i) + 1; }
 
-/* The token after i, past a bracket that i opens. */
-static int after(const trans *x, int i)
-{
-    return ((x->t[i].k == '(' || x->t[i].k == '[') ? x->t[i].m : i) + 1;
-}
-
-/* The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
-static int find(const trans *x, int lo, int hi, const char *w)
+int xtx_sql_find(const char *z, const xtx_sql_token *t, int n, int lo, int hi, const char *w)
 {
     int i, depth = 0;
-    for (i = lo; i < hi; i = after(x, i)) {
-	if (!depth && is(x, i, w)) return i;
-	if (is(x, i, "case")) depth++;
-	else if (is(x, i, "end")) depth--;
+    for (i = lo; i < hi; i = xtx_sql_after(t, i)) {
+	if (!depth && xtx_sql_is(z, t, n, i, w)) return i;
+	if (xtx_sql_is(z, t, n, i, "case")) depth++;
+	else if (xtx_sql_is(z, t, n, i, "end")) depth--;
     }
     return hi;
 }
+
+static int is(const trans *x, int i, const char *w) { return xtx_sql_is(x->sql, x->t, x->n, i, w); }
+static int is_name(const trans *x, int i) { return i >= 0 && i < x->n && (x->t[i].k == 'i' || x->t[i].k == 'q'); }
+static int after(const trans *x, int i) { return xtx_sql_after(x->t, i); }
+static int find(const trans *x, int lo, int hi, const char *w) { return xtx_sql_find(x->sql, x->t, x->n, lo, hi, w); }
 
 /* lo..hi without the brackets around all of it. */
 static void strip(const trans *x, int *lo, int *hi)
@@ -785,7 +762,7 @@ int xtx_sql_has_sets(const char *name)
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds)
 {
     trans x;
-    char *out = NULL;
+    char *out;
     int ok;
     if (dialect < 0 || dialect >= NDIALECT) return NULL;
     memset(&x, 0, sizeof x);
@@ -802,12 +779,7 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
 	else if (ok < 0) add(&x, sql, strlen(sql));	/* (the database reports the syntax error) */
 	else x.b.bad = 1;
     }
-    if (!x.b.bad) {
-	out = (char *) xtx_alloc(x.b.n + 1, 1);
-	memcpy(out, x.b.p ? x.b.p : "", x.b.n);
-	out[x.b.n] = '\0';
-    }
-    free(x.b.p);
+    out = sb_take(&x.b);
     free(x.t);
     free(x.flag);
     return out;

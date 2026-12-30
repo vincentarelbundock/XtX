@@ -1,5 +1,5 @@
 /*
- *  XtX core: the strings that the SQL builders (sql.c, sqltext.c) append to, and the pieces that both write: quoted
+ *  XtX core: the strings that sql.c, sqltext.c, dialect.c and fuse.c append to, and the pieces that the builders write: quoted
  *  names, constants and lists.
  *
  *  Memory failure is sticky (`bad`): the caller checks once at the end, so that a builder reads as straight-line code.
