@@ -128,6 +128,9 @@ class DialectConnection:
         self._engine = self._kind == "alchemy" and not hasattr(con, "exec_driver_sql")
         if self._engine:
             self._con = con.connect()
+            if _ALCHEMY.get(con.dialect.name) in ("postgres", "mysql", "mariadb"):
+                # The connection lives as long as the design: no transaction stays open between two statements.
+                self._con = self._con.execution_options(isolation_level="AUTOCOMMIT")
         self.dialect = dialect or self._find()
         if self.dialect == "sqlserver":
             raise ValueError("Remote designs do not support SQL Server.")

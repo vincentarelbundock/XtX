@@ -389,6 +389,22 @@ def test_a_query_reads_a_truth_value_of_another_query(con):
     np.testing.assert_allclose(np.array(got, dtype=float), [(d["i"] > 1).sum(), d["w"][d["i"] <= 1].sum()])
 
 
+def test_an_engine_leaves_no_transaction_open():
+    if "XTX_TEST_POSTGRES" not in os.environ:
+        pytest.skip("XTX_TEST_POSTGRES is not set")
+    psycopg = pytest.importorskip("psycopg")
+    engine = pytest.importorskip("sqlalchemy").create_engine(
+        "postgresql+psycopg://", creator=lambda: psycopg.connect(os.environ["XTX_TEST_POSTGRES"]))
+    _postgres().close()
+    R = model_matrix("~ x", engine, materializer=M, materializer_params={"table": "xtx_d"})
+    XX = R.crossprod()
+    with psycopg.connect(os.environ["XTX_TEST_POSTGRES"], autocommit=True) as other:
+        assert other.execute("SELECT COUNT(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'").fetchone() == (0,)
+    with pytest.raises(Exception, match="nothing"):
+        R.T @ "nothing"
+    np.testing.assert_array_equal(R.crossprod(), XX)
+
+
 def test_sqlite_reads_every_column_and_joins_by_an_index():
     con = sqlite3.connect(":memory:")
     con.execute('CREATE TABLE xtx_e (y REAL, "#n" REAL, k TEXT)')
