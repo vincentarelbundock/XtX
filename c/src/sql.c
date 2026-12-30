@@ -357,7 +357,6 @@ int xtx_sql_add_part(xtx_sql *g, int nS, const int *S, int nM, const char *const
     return ++g->npart;
 }
 
-int xtx_sql_nvars(const xtx_sql *g) { return g->nvar; }
 int xtx_sql_nparts(const xtx_sql *g) { return g->npart; }
 
 /* ------------------------------------------------------------------------
@@ -395,15 +394,6 @@ static void key_into(sbuf *b, const xtx_sql *g, const sqlvar *v)
 	sb_printf(b, "CAST(%s AS VARCHAR)", q.p);
     }
     sb_free(&q);
-}
-
-char *xtx_sql_key(const xtx_sql *g, int j)
-{
-    sbuf b;
-    sb_init(&b);
-    if (j >= 1 && j <= g->nvar) key_into(&b, g, &g->var[j - 1]);
-    else b.bad = 1;
-    return sb_take(&b);
 }
 
 static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *names,

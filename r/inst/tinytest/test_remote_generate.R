@@ -1,7 +1,5 @@
 ## The SQL generator of the C core (core/sql.c, Kata m6nd): identifier quoting
-## as the driver does it, the byte order of products, the plan of a scan, and
-## the generator's own requests (xtx_sql_request(): what Python calls)
-## against the statements of the golden corpus.
+## as the driver does it, the byte order of products and the plan of a scan.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -112,46 +110,6 @@ expect_true(grepl(
     fixed = TRUE
 ))
 expect_true(grepl("<= 49$", tr$sql))
-
-## the generator's own requests give the statements the golden corpus recorded
-dir <- system.file("remote-golden", package = "XtX")
-if (!nzchar(dir)) {
-    dir <- file.path("..", "remote-golden")
-}
-if (!file.exists(file.path(dir, "statements.txt"))) {
-    exit_file("remote golden corpus not found")
-}
-source(file.path(dir, "cases.R"))
-lines <- readLines(file.path(dir, "statements.txt"))
-scans <- list()
-i <- 1L
-while (i <= length(lines)) {
-    h <- strsplit(lines[i], " ")[[1L]]
-    k <- as.integer(h[4L])
-    if (h[3L] == "scan") {
-        scans[[h[2L]]] <- lines[i + seq_len(k)]
-    }
-    i <- i + k + 1L
-}
-golden_table(con, dir)
-for (case in golden_cases) {
-    r <- golden_run(case, con)
-    D2 <- XtX:::xtx_remote_from_spec(r$spec, con)
-    q <- r$request
-    first <- XtX:::xtx_sql_request(D2, q$op, q)
-    want <- scans[[case$name]]
-    expect_identical(first$sql, want[seq_along(first$sql)], info = case$name)
-    ## (a trial that gives up is followed by the plain scan)
-    if (length(want) > length(first$sql)) {
-        q$cap <- NULL
-        expect_identical(XtX:::xtx_sql_request(D2, q$op, q)$sql, want[-seq_along(first$sql)], info = case$name)
-    }
-    ## each item has a statement, a column in it and a set that owns it
-    expect_true(
-        all(first$items[, 1L] < length(first$sql)) && all(first$items[, 2L] >= 1L) && all(first$items[, 3L] >= 1L),
-        info = case$name
-    )
-}
 
 ## Predictions of remote designs through the core SQL generator (Kata h7xr,
 ## was test_remote_h7xr.R; xtx_sqlpred_*() in core/sql.c): the three ways a

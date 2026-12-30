@@ -15,8 +15,7 @@
 ## with their contrasts one by one, numeric variables), read off the set-up
 ## of the prototype design (D$sql_comps, from xtx_sql_layout()); the parts
 ## of a term with matrix variables are its numeric products u. Without
-## the set-up (D$sql_layout is "grid", or a design rebuilt from its
-## description), each part is a "general" unit with its matrix C_t as a
+## the set-up (D$sql_layout is "grid"), each part is a "general" unit with its matrix C_t as a
 ## whole, which is only added cell by cell.
 
 ## The units of the design (cached): `desc`, what the core takes for each

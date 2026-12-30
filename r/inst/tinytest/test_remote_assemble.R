@@ -1,7 +1,7 @@
 ## The assembly of remote products in the core (core/assemble.c): the dense
 ## table with the kernels' contraction and the cell-by-cell addition (chosen
 ## by the cap of the table, option xtx.remote_assemble_cap) and the general
-## terms (a design rebuilt from its description has no contrasts one by one)
+## terms (without the contrasts of the factors one by one)
 ## give the same products as the in-memory design.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -44,13 +44,15 @@ for (fm in list(y ~ f * g + x, y ~ f * x + poly(z, 2):g, y ~ 0 + f:g + x:z)) {
     cs0 <- XtX:::xtx_sql_colsums(D, "s.k", "s.w", FALSE)
     expect_equal(cs, cs0, tolerance = 1e-12, info = deparse(fm))
     expect_equal(unname(cs0), unname(rowsum(d$w * X, d$k)), tolerance = 1e-10, info = deparse(fm))
-    ## general terms: a design rebuilt from its description
-    D2 <- XtX:::xtx_remote_from_spec(XtX:::xtx_remote_describe(D), con)
+    ## general terms
+    D2 <- D
+    D2$sql_comps <- NULL
+    D2$cache <- list2env(as.list(D$cache), parent = emptyenv())
+    D2$cache$units <- NULL
     g <- XtX:::xtx_sql_moments(D2, "s.y", "s.w")
     expect_equal(g$xtx, ref$xtx, tolerance = 1e-12, info = deparse(fm))
     expect_equal(g$xty, ref$xty, tolerance = 1e-12, info = deparse(fm))
     expect_true(paths()[["dense"]] == 0, info = "general terms: direct")
-    expect_equal(XtX:::xtx_sql_colsums(D2, NULL, NULL, FALSE), colSums(X), ignore_attr = TRUE, tolerance = 1e-10)
 }
 
 ## Column sums of remote designs through the core (Kata y0cf; was

@@ -2,9 +2,6 @@
 ## README.md): the statements of building each design and of its product,
 ## and the products. A change of the generated SQL shows up here; regenerate
 ## the corpus with inst/remote-golden/make.R when the change is intended.
-## Also: the neutral description of a design (xtx_remote_describe()) holds
-## everything the generators read: a design rebuilt from it alone sends the
-## same statements and gives the same products.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -73,38 +70,6 @@ for (case in golden_cases) {
         v <- if (is.matrix(v)) v else matrix(v, length(v), 1L)
         expect_true(close_enough(v, prods[[case$name]][[key]]), info = paste(info, key))
     }
-
-    ## the spec alone: the statements and products of a design rebuilt from it
-    spec <- r$spec
-    D2 <- XtX:::xtx_remote_from_spec(spec, con)
-    expect_null(D2$src$proto, info = info)
-    expect_null(D2$src$base_table, info = info)
-    log <- new.env()
-    op <- options(xtx.sql_log = log)
-    q <- r$request
-    if (case$op == "moments") {
-        m <- XtX:::xtx_sql_moments(D2, as.character(q$ys), q$w, q$gram, wy = q$wy, cap = q$cap)
-        expect_identical(
-            log$sql,
-            XtX:::xtx_sql_moments(D2, as.character(q$ys), q$w, q$gram, wy = q$wy, cap = q$cap, sql_only = TRUE),
-            info = paste(info, "sql_only")
-        )
-        v <- list(xtx = m$xtx, xty = m$xty)
-    } else {
-        s <- XtX:::xtx_sql_colsums(D2, q$group, q$w, q$mean, cap = q$cap)
-        v <- list(sums = if (is.list(s)) s$sums else s)
-    }
-    options(op)
-    expect_identical(log$sql, stmts[[case$name]]$scan, info = paste(info, "from the spec"))
-    for (key in names(v)) {
-        expect_true(close_enough(v[[key]], prods[[case$name]][[key]]), info = paste(info, "spec", key))
-    }
 }
 test_con_done(con)
 
-## the JSON writer
-expect_identical(
-    XtX:::xtx_json(list(a = 1L, b = I(2L), c = c("x\"y", "z"), d = NULL, e = list(1.5, TRUE), f = NA)),
-    "{\"a\":1,\"b\":[2],\"c\":[\"x\\\"y\",\"z\"],\"d\":null,\"e\":[1.5,true],\"f\":null}"
-)
-expect_identical(XtX:::xtx_json(0.1), "0.10000000000000001")

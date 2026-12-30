@@ -409,15 +409,6 @@ xtx_sql_decode <- function(D, res) {
     res
 }
 
-## Combined level (0-based) of the factors S from their code columns.
-xtx_sql_level <- function(res, S, strides) {
-    out <- numeric(nrow(res))
-    for (k in seq_along(S)) {
-        out <- out + (res[[paste0("__xtx_c", S[k])]] - 1) * strides[k]
-    }
-    out
-}
-
 ## The largest number of cells a trial of compressed products may have
 ## (`cap`: xtx_compress_cap()): at most the cap, and fewer than the rows
 ## (when every row is its own cell there is nothing to compress).

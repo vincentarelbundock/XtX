@@ -19,13 +19,9 @@ on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
 invisible(golden_table(con, here))
 
 hex <- function(x) sprintf("%a", as.numeric(x))
-specs <- statements <- products <- character()
+statements <- products <- character()
 for (case in golden_cases) {
     r <- golden_run(case, con)
-    specs <- c(
-        specs,
-        XtX:::xtx_json(list(name = case$name, formula = deparse(case$formula), spec = r$spec, request = r$request))
-    )
     statements <- c(
         statements,
         sprintf("@ %s setup %d", case$name, length(r$setup)),
@@ -46,7 +42,6 @@ for (case in golden_cases) {
         )
     }
 }
-writeLines(specs, file.path(here, "specs.jsonl"))
 writeLines(statements, file.path(here, "statements.txt"))
 writeLines(products, file.path(here, "products.txt"))
 cat(sprintf("%d cases, %d statements\n", length(golden_cases), sum(!grepl("^@ ", statements))))

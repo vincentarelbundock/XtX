@@ -1185,14 +1185,11 @@ int xtx_sql_add_var(xtx_sql *g, int kind, const char *col, int coltype, int nlev
    Returns the part number, 0 on failure. */
 int xtx_sql_add_part(xtx_sql *g, int nS, const int *S, int nM, const char *const *M,
 		     const double *strides, int ncols);
-int xtx_sql_nvars(const xtx_sql *g);
 int xtx_sql_nparts(const xtx_sql *g);
 
 /* Names in the base statement: the column of variable j, or of column u (from
    1) of a variable with k numeric columns, is __xtx_v<j> or __xtx_v<j>_<u>. */
 char *xtx_sql_vname(int j, int k, int u);
-/* The key of factor or logical variable j as SQL over the source `s`. */
-char *xtx_sql_key(const xtx_sql *g, int j);
 /* The base statement: for each row used the keys __xtx_c<j> and the numeric
    columns of the variables, after the `extra` named expressions over the
    source (doubles, except those with asis[i] != 0). */

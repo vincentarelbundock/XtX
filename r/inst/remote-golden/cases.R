@@ -78,7 +78,7 @@ golden_run <- function(case, con) {
     on.exit(options(op))
     D <- suppressMessages(design_matrix(case$formula, con, table = "d", engine = "sql"))
     ## Separate deferred level discovery and forced compression sizing
-    ## from the scans that a design rebuilt from its spec will execute.
+    ## from the scans of the product.
     colnames(D)
     if (isTRUE(case$compress)) nrow(D)
     setup <- as.character(log$sql)
@@ -87,13 +87,11 @@ golden_run <- function(case, con) {
     options(xtx.remote_compress = if (compress) TRUE else FALSE)
     cap <- if (compress) XtX:::xtx_compress_cap(D, op = "products")
     if (case$op == "moments") {
-        req <- XtX:::xtx_remote_request("moments", ys = case$ys, w = case$w, wy = case$wy, cap = cap)
         m <- XtX:::xtx_remote_moments(D, case$ys, case$w, wy = case$wy)
         values <- list(xtx = m$xtx, xty = m$xty, yty = m$yty, n = m$n, sumw = m$sumw)
     } else {
-        req <- XtX:::xtx_remote_request("colsums", group = case$group, w = case$w, mean = isTRUE(case$mean), cap = cap)
         s <- XtX:::xtx_sql_colsums(D, case$group, case$w, isTRUE(case$mean), cap = cap)
         values <- if (is.list(s)) list(sums = s$sums, keys = s$keys) else list(sums = s)
     }
-    list(spec = XtX:::xtx_remote_describe(D), request = req, setup = setup, scan = log$sql, values = values, D = D)
+    list(setup = setup, scan = log$sql, values = values, D = D)
 }

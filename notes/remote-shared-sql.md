@@ -237,6 +237,8 @@ above, numeric expressions and the row filter travel as SQL strings
 translated by the host, not as an AST. See `notes/remote-spec/README.md`
 for what the prototype leaves out and what the C generator must own
 (identifier quoting, byte order of sorted names).
+(The description and the prototype were removed on 2026-12-29: nothing used
+them once the C generator was in place. Both are in the history of git.)
 
 First small, verifiable step (no behavior change, R only):
 
