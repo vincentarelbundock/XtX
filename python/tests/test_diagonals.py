@@ -81,7 +81,7 @@ def test_gram_diagonal_structured_and_row_kernel(data):
     S = s * D
     got = _struct_gram_diag(S, w)
     assert got is not None
-    row = _core.rows(_GRAM_DIAG, D.n, D.p, D._core_terms(), w, None, 1, 1, S._scale)
+    row = _core.rows(_GRAM_DIAG, (D._core_design(), S._scale, None, None, None), w, None, 1, 1)
     np.testing.assert_allclose(got, row, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(gram_diagonal(S, weights=w), (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0),
                                rtol=1e-12, atol=1e-12)

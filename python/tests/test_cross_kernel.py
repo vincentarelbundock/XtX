@@ -77,7 +77,7 @@ def test_sums_by_group_decline(data):
     codes = np.arange(1, N + 1, dtype=np.int32)
     X = np.asarray(D)
     for G in (1000, 1_000_000):
-        cells = _core.gsum(D.n, D.p, D._core_terms(), codes, G, None, 1)
+        cells = _core.gsum(D._core_design(), codes, G, None, 1)
         assert (cells is None) == (G == 1_000_000)
         from XtX._design import _group_sums
 
@@ -99,6 +99,7 @@ def test_factors_that_share_their_codes_and_order_of_components():
              ([(0, 4, [m, f])], 4), ([(0, 4, [f, m])], 4), ([(0, 12, [g, m, f])], 12)]
     for a, p in terms:
         for b, q in terms:
-            A, B = _core.fill(N, p, a, 1), _core.fill(N, q, b, 1)
-            near(_core.cross(N, p, a, q, b, None, 1), A, B)
-            near(_core.cross(N, p, a, q, b, w, 1), A, B, w)
+            C, D = _core.Design(N, p, a), _core.Design(N, q, b)
+            A, B = _core.fill(C, 1), _core.fill(D, 1)
+            near(_core.cross(C, D, None, 1), A, B)
+            near(_core.cross(C, D, w, 1), A, B, w)

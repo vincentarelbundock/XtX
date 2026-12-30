@@ -59,13 +59,13 @@ def test_lookup_nested_and_pair():
     n = 500
     a = rng.integers(1, 9, n).astype(np.int32)
     b = rng.integers(1, 6, n).astype(np.int32)
-    codes, G, first, cnt = _core.group_code_pair(a, 8, b, 5)
+    codes, G, levels, cnt = _core.key_groups([a, b])
     key = (a - 1) * 5 + b
     u = np.unique(key)
     assert G == len(u)
     assert np.array_equal(codes, np.searchsorted(u, key) + 1)
     assert np.array_equal(cnt, pd.Series(key).value_counts().sort_index().to_numpy())
-    assert np.array_equal(first, [np.argmax(key == k) + 1 for k in u])
+    assert np.array_equal(levels, [(u - 1) // 5 + 1, (u - 1) % 5 + 1])
 
 
 @pytest.mark.parametrize("x", [
@@ -75,21 +75,15 @@ def test_lookup_nested_and_pair():
     np.array([1, 1000000000, -5, 7, 7], dtype=np.int64),
     np.array([True, False, True]),
 ])
-def test_group_code(x):
-    res = _core.group_code(x, 1000.0)
-    codes, G, vals, cnt, hashed = res
-    u, inv = np.unique(x, return_inverse=True)
-    assert G == len(u)
-    if not hashed:
-        assert np.array_equal(codes, inv + 1)
-        assert np.array_equal(vals, u)
-    else:
-        assert np.array_equal(vals[codes - 1], x)  # levels in order of first appearance
-    assert np.array_equal(cnt, np.bincount(codes - 1))
+def test_key_groups(x):
+    codes, G, (levels,), counts = _core.key_groups([x])
+    u, inverse = np.unique(x, return_inverse=True)
+    assert G == len(u) and np.array_equal(levels, u) and np.array_equal(codes, inverse + 1)
+    assert np.array_equal(counts, np.bincount(inverse))
 
 
-def test_group_code_missing():
-    assert _core.group_code(np.array([1.0, np.nan]), 1000.0) is None
+def test_key_groups_missing():
+    assert _core.key_groups([np.arange(2), np.array([1.0, np.nan])]) == 2
 
 
 def test_mixed_structured_sums_and_gram():

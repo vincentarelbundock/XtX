@@ -73,6 +73,9 @@ Regenerate, from `r/`, with XtX installed (it asserts R's own matrix equals
 Then run both test suites. Regenerate only when the cases change, or
 deliberately when the R results change; the diff of `results.txt` is the
 review.
+- `groups.txt` holds the groups of the rows by the values of a key, and new data
+  matched to known groups: hand-written, and read by `test_group_keys` in both
+  suites. Its first lines give the format.
 - `scales.csv` holds reciprocal extreme inputs and their expected scaled values for both bindings.
 
 ## qr() of remote designs

@@ -577,10 +577,10 @@ def test_to_sparse_int64_indices(data, monkeypatch):
     D = design_matrix("y ~ g * h * x", data)
     expected = {(fmt, k): E.to_sparse(fmt) for k, E in enumerate((D, 3 * D, D[::7])) for fmt in ("csc", "csr")}
     assert expected["csc", 0].indices.dtype == np.int32
-    parts = _core.sparse(D.n, D.p, D._core_terms(), True)
+    parts = _core.sparse(D._core_design(), True)
     assert all(a.dtype == np.int64 for a in parts[:2])
     sparse = _core.sparse
-    monkeypatch.setattr(_core, "sparse", lambda n, p, terms, wide=False, T=1: sparse(n, p, terms, True, T))
+    monkeypatch.setattr(_core, "sparse", lambda D, wide=False, T=1: sparse(D, True, T))
 
     def no_dense(*a, **k):
         raise AssertionError("to_sparse() formed the dense matrix")
@@ -747,14 +747,14 @@ def test_errors(data):
         XtX.options(threads=-1)
 
 
-def test_contract_mult_rejects_invalid_selected_coefficient():
+def test_core_design_rejects_an_invalid_contrast_map():
     from XtX import _core
 
     codes = np.array([1, 2], dtype=np.int32)
     mapping = np.array([5, 0], dtype=np.int32)
     terms = [(0, 2, [("f", 0, codes, (mapping, 2))])]
     with pytest.raises(ValueError, match="invalid contrast map"):
-        _core.contract_mult(2, 2, terms, np.ones(2), 1)
+        _core.Design(2, 2, terms)
 
 
 def test_two_factors_with_many_levels_keep_their_tables(monkeypatch):

@@ -118,13 +118,13 @@ class GramOperator:
         self.shape = (x.p, x.p)
         solver = 0 if weights is not None and weights.min() < 0 else 2 if blocks else 1
         Y = None if rhs is None else rhs.reshape(x.n, -1, order="F")
-        terms = _terms(x)
+        core = _core_design(x)
         state = None
         for moments in (2, 0):  # (without sums by levels when one overflows)
-            self._plan = _plan(x, terms, moments)
+            self._plan = _plan(x, core, moments)
             kind = self._plan[0]
             d = gram_diagonal.__wrapped__(x, weights=weights) if kind == 0 else None
-            state = _core.gop_build(x.n, x.p, terms, self._plan, solver, weights, ridge, Y, d)
+            state = _core.gop_build(core, self._plan, solver, weights, ridge, Y, d)
             if state is not None:
                 break
         self._numbers, d, product = state
@@ -170,22 +170,22 @@ def _row_product(x: Any, w: np.ndarray | None, B: np.ndarray) -> np.ndarray:
     whole = x._structure is not None if isinstance(x, Design) else (
         isinstance(x, DesignCombination) and x._outer is None)
     if whole and _bounded(x):
-        return _core.gram_many(x.n, _jspec(x, None), w, B, n_threads())
+        return _core.gram_many(_jspec(x, None), w, B, n_threads())
     z = x @ B
     return x.T @ np.asfortranarray(z if w is None else w[:, None] * z)
 
 
-def _terms(x: Any) -> list | None:
-    return x._core_terms() if isinstance(x, Design) and x._structure is not None else None
+def _core_design(x: Any) -> Any:
+    return x._core_design() if isinstance(x, Design) and x._structure is not None else None
 
 
-def _plan(x: Any, terms: list | None, moments: int) -> np.ndarray:
+def _plan(x: Any, core: Any, moments: int) -> np.ndarray:
     """What the core needs to know of the design: kept in it."""
-    if terms is None:
-        return _core.gop_plan(x.n, x.p, None, 0)
+    if core is None:
+        return _core.gop_plan(None, x.p, 0)
     if x._scale is not None or not x._verdict():
         moments = 0
     key = f"gram_plan{moments}"
     if key not in x._cache:
-        x._cache[key] = _core.gop_plan(x.n, x.p, terms, moments)
+        x._cache[key] = _core.gop_plan(core, x.p, moments)
     return x._cache[key]

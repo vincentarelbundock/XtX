@@ -68,10 +68,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
         if (ncol(kd) != ncol(levels)) {
             stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
         }
-        for (j in seq_along(kd)) {
-            if (is.factor(kd[[j]])) kd[[j]] <- as.character(kd[[j]])
-        }
-        i <- xtx_match_keys(kd, levels)
+        i <- xtx_key_match(kd, levels)$codes
         return(if (mat) values[i, , drop = FALSE] else values[i])
     }
     vm <- if (mat) values else matrix(values, ncol = 1L)
@@ -129,61 +126,29 @@ xtx_write_temp <- function(con, name, df) {
     invisible(name)
 }
 
-## The row of `levels` with the same key as each row of `d` (NA for a key
-## with a missing value or not among the levels). Each variable
-## is matched on its own: numeric with numeric on the values, others on
-## their text representation (as lookup tables compare them); the
-## positions of a row's values among the distinct values of the levels
-## then make one number per row, matched to the same numbers of the levels.
-xtx_match_keys <- function(d, levels) {
-    plain <- function(x, y) {
-        !is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) && is.null(dim(x)) && is.null(dim(y))
-    }
-    if (length(d) == 1L && plain(d[[1L]], levels[[1L]])) {
-        codes <- match(d[[1L]], levels[[1L]])
-        if (anyNA(levels[[1L]])) {
-            codes[is.na(d[[1L]])] <- NA_integer_
+## The row of `levels` with the same values as each row of `key` (lists of
+## variables; NA for none, or for a missing value), and `problem`, which is not
+## 0 when a level has a missing value or is there twice. Numbers and logical
+## values are compared by their value (in C), any other pair of types as text
+## (as lookup tables compare them).
+xtx_key_match <- function(key, levels) {
+    number <- function(v) !is.object(v) && is.null(dim(v)) && (is.numeric(v) || is.logical(v))
+    key <- unname(as.list(key))
+    levels <- unname(as.list(levels))
+    for (j in seq_along(key)) {
+        if (!number(key[[j]]) || !number(levels[[j]])) {
+            key[[j]] <- xtx_key_text(key[[j]])
+            levels[[j]] <- xtx_key_text(levels[[j]])
         }
-        return(codes)
     }
-    whole <- function(x, y) if (is.logical(x) && is.numeric(y)) as.integer(x) else x
-    pos <- function(x, y) {
-        ## (the levels of a logical key are 0 and 1)
-        x <- whole(x, y)
-        y <- whole(y, x)
-        if (!plain(x, y)) {
-            x <- xtx_lookup_keys(list(x))
-            y <- xtx_lookup_keys(list(y))
-        }
-        u <- unique(y)
-        px <- match(x, u)
-        px[is.na(x)] <- NA_integer_
-        list(x = px, y = match(y, u), U = length(u))
-    }
-    p <- lapply(seq_along(d), function(j) pos(d[[j]], levels[[j]]))
-    kx <- p[[1L]]$x - 1
-    ky <- p[[1L]]$y - 1
-    for (j in seq_along(p)[-1L]) {
-        U <- p[[j]]$U
-        if (prod(c(max(ky, 0, na.rm = TRUE) + 1, U)) > 2^52) {
-            ## (too many combinations for a double: code the pairs so far)
-            u <- unique(ky)
-            kx <- match(kx, u) - 1
-            ky <- match(ky, u) - 1
-        }
-        kx <- kx * U + (p[[j]]$x - 1)
-        ky <- ky * U + (p[[j]]$y - 1)
-    }
-    match(kx, ky)
+    stats::setNames(.Call(C_xtx_key_match, key, levels), c("codes", "problem"))
 }
 
-## One string per row of a data frame of key values (doubles to 17 digits).
-xtx_lookup_keys <- function(d) {
-    v <- lapply(d, function(x) if (is.double(x)) format(x, digits = 17, trim = TRUE) else as.character(x))
-    if (length(v) == 1L) {
-        return(v[[1L]])
-    }
-    do.call(paste, c(v, sep = "\r"))
+## The values of a key as text, doubles to 17 digits.
+xtx_key_text <- function(v) {
+    out <- if (is.double(v)) format(v, digits = 17, trim = TRUE) else as.character(v)
+    out[is.na(v)] <- NA_character_
+    enc2utf8(out)
 }
 
 ## ---- the keys of remote groups ----
@@ -276,88 +241,16 @@ xtx_key_order <- function(keys, text) {
     do.call(order, c(keys, method = "radix"))
 }
 
-## In memory, the levels of a key (a data frame) that occur, sorted, the
-## code of each row, and the rows of each level.
-xtx_c_dense_codes <- function(key) {
-    cd <- xtx_fe_code_term(key, names(key))
-    list(codes = xtx_c_codes(cd$codes, cd$G), levels = cd$levels, n = cd$n)
-}
-
-## ---- codes in memory (xtx_c_dense_codes()) ----
-
-## Integer codes 1..G of a vector without missing values, its levels (the
-## values that occur, sorted, or in level order for a factor) and the rows
-## per level (n), in one pass in C (xtx_fe_code() in src/fe.c: direct
-## indexing for integer values with a compact range, hashing otherwise;
-## the levels are then sorted as sort(unique(v), method = "radix") sorts
-## them). Other types, and strings that occur in several encodings, as
-## sort(unique()) and match().
-xtx_fe_code <- function(v) {
-    if (is.factor(v)) {
-        r <- .Call(C_xtx_fe_code, as.integer(v), nlevels(v) + 1)
-        if (!is.null(r)) {
-            return(list(codes = r[[1L]], G = r[[2L]], levels = levels(v)[r[[3L]]], n = r[[4L]]))
-        }
-        cd <- xtx_fe_compact(as.integer(v), nlevels(v))
-        return(list(codes = cd$codes, G = cd$G, levels = levels(v)[cd$used]))
-    }
-    if (is.logical(v)) {
-        v <- as.integer(v)
-    }
-    if (is.numeric(v) || (is.character(v) && is.null(attributes(v)))) {
-        r <- .Call(C_xtx_fe_code, v, 0) # (0: the limit of the core for direct indexing)
-        if (!is.null(r)) {
-            if (length(r) == 4L) {
-                return(list(codes = r[[1L]], G = r[[2L]], levels = r[[3L]], n = r[[4L]]))
-            }
-            ## hashed: levels in order of first appearance, sorted here
-            ## (as plain values: not for a class with its own order)
-            u <- r[[3L]]
-            if (is.character(u)) u <- enc2utf8(u) # (the radix order takes no other)
-            if (is.null(oldClass(v)) && (!is.character(u) || !anyDuplicated(u))) {
-                o <- order(u, method = "radix")
-                rank <- integer(length(o))
-                rank[o] <- seq_along(o)
-                return(list(codes = .Call(C_xtx_fe_recode, r[[1L]], rank), G = r[[2L]], levels = u[o], n = r[[4L]][o]))
-            }
-        }
-    }
-    u <- unique(v)
-    if (is.character(u)) u <- unique(enc2utf8(u))
-    u <- sort(u, method = "radix")
-    list(codes = match(v, u), G = length(u), levels = u)
-}
-
-## Renumber codes so that the levels that occur are 1..G.
-xtx_fe_compact <- function(cd, G) {
-    used <- tabulate(cd, nbins = G) > 0L
-    if (all(used)) {
-        return(list(codes = cd, G = G, used = used))
-    }
-    map <- cumsum(used)
-    list(codes = map[cd], G = sum(used), used = used)
-}
-
-## Codes of an FE (one or several variables, columns of `d`), with its
-## levels as a data frame with one column per variable.
-xtx_fe_code_term <- function(d, vars) {
-    if (length(vars) == 1L) {
-        cd <- xtx_fe_code(d[[vars]])
-        lv <- list(cd$levels)
-        names(lv) <- vars
-        return(list(codes = cd$codes, G = cd$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = cd$n))
-    }
-    parts <- lapply(vars, function(v) xtx_fe_code(d[[v]]))
-    ## the codes of the pairs, in turn (C): sorted as the levels of the
-    ## key, with the first row of each level, which gives its components
-    comb <- list(codes = parts[[1L]]$codes, G = parts[[1L]]$G)
-    for (k in seq_along(parts)[-1L]) {
-        r <- .Call(C_xtx_fe_code_pair, comb$codes, comb$G, parts[[k]]$codes, parts[[k]]$G)
-        comb <- list(codes = r[[1L]], G = r[[2L]], first = r[[3L]], n = r[[4L]])
-    }
-    lv <- lapply(parts, function(p) p$levels[p$codes[comb$first]])
-    names(lv) <- vars
-    list(codes = comb$codes, G = comb$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = comb$n)
+## In memory, the groups of a key, a named list of variables (numbers, logical
+## values, text and factors): the code of each row, G, the levels that occur,
+## sorted (a data frame; logical values as integers), and the rows of each (n).
+## Or the number of the first variable with a missing value. The core decides
+## everything (c/src/keys.c).
+xtx_key_groups <- function(key) {
+    out <- .Call(C_xtx_key_groups, key) %||%
+        .Call(C_xtx_key_groups, lapply(key, function(v) if (is.character(v)) enc2utf8(v) else v))
+    if (is.list(out)) out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    out
 }
 
 xtx_p_nested <- function(a, b) {

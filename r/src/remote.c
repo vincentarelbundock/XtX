@@ -44,6 +44,7 @@ static void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
 	    *size = INTEGER(VECTOR_ELT(el, 4)), *fnc = INTEGER(VECTOR_ELT(el, 5));
 	SEXP cm = VECTOR_ELT(el, 6), Cm = VECTOR_ELT(el, 7);
 	int nc = LENGTH(VECTOR_ELT(el, 2));
+	if (nc >= SMAXC) error("internal error: term with too many variables");
 	sterm *T = &D->t[t];
 	if (nc == 0) {
 	    xtx_core_term_intercept(T, off);

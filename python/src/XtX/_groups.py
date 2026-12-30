@@ -74,104 +74,49 @@ def _values(v: Any) -> Any:
 
 
 def _first_seen(a: np.ndarray) -> _Coded:
-    present = np.array([x is not None for x in a.tolist()], dtype=bool)
-    codes = np.full(len(a), -1, dtype=np.int32)
-    c, _, levels = factorize(a[present], "", sort=False)
-    codes[present] = c - 1
-    return _Coded(codes, levels)
+    """Labels (None where missing) as a categorical, its categories in order of first appearance."""
+    values = a.tolist()
+    at = {v: k for k, v in enumerate(dict.fromkeys(v for v in values if v is not None))}
+    codes = np.fromiter((at.get(v, -1) for v in values), dtype=np.int32, count=len(a))
+    return _Coded(codes, _objects(at))
 
 
 def _objects(x: Any) -> np.ndarray:
     return np.fromiter(x, dtype=object, count=len(x))
 
 
-def _compress(codes: np.ndarray, G: int) -> tuple[np.ndarray, np.ndarray]:
-    """Renumber codes 0..G-1 (or -1) to the levels that occur, in order.
-    Returns the new codes (1-based int32) and the old index of each level."""
-    present = np.bincount(codes[codes >= 0], minlength=G) > 0
-    new = np.cumsum(present).astype(np.int32)
-    return np.ascontiguousarray(new[codes]), np.flatnonzero(present)
-
-
-def _code_variable(v: Any, name: str) -> tuple[np.ndarray, int, np.ndarray]:
-    """Codes (int32, 1..G, sorted level order), G and the levels (in code
-    order) of one key variable. Raises on missing values."""
+def _key_variable(v: Any, name: str) -> tuple[Any, Any]:
+    """A key variable as the core takes it, numbers, times or the codes 1..K of ordered values, and the function that
+    gives its levels from those that the core returns."""
     if isinstance(v, _Coded):
-        if (v.codes < 0).any():
-            raise ValueError(_na_msg(name))
-        c, keep = _compress(v.codes, len(v.categories))
-        return c, len(keep), v.categories[keep]
+        return (v.codes.astype(np.int32) + 1, len(v.categories)), lambda k: v.categories[k - 1]
     a = np.asarray(v)
     if a.ndim != 1:
         raise ValueError(f"`key`: variable `{name}` must be a vector.")
+    if a.dtype.kind in "biufmM":  # (booleans give integer levels)
+        return a, lambda k: k if a.dtype.kind == "b" else k.astype(a.dtype)
+    # Other values: equal and in order as Python has them, a missing one with the code 0.
+    values = a.tolist()
+    at = dict.fromkeys(values, 0)
     try:
-        return factorize(a, _na_msg(name))
+        levels = _sorted([u for u in at if not _is_missing(u)])
     except TypeError as e:
         raise ValueError(f"`key`: variable `{name}` has values that cannot be ordered.") from e
+    at.update(zip(levels, range(1, len(levels) + 1)))
+    codes = np.fromiter(map(at.__getitem__, values), dtype=np.int32, count=len(values))
+    levels = _objects(levels) if a.dtype.kind == "O" else np.asarray(levels, dtype=a.dtype)
+    return (codes, len(levels)), lambda k: levels[k - 1]
 
 
-def factorize(a: np.ndarray, missing: str, sort: bool = True) -> tuple[np.ndarray, int, np.ndarray]:
-    """The codes (int32, 1..G) of the values of a vector, G and the levels,
-    sorted (numbers before strings) or in order of first appearance. A
-    missing value is an error, `missing`. Booleans give integer levels."""
-    kind = a.dtype.kind
-    if kind in "mM":
-        if np.isnat(a).any():
-            raise ValueError(missing)
-        codes, G, levels = _factorize_numbers(a.astype(np.int64), missing)
-        levels = levels.astype(a.dtype)
-    elif kind in "biuf":
-        codes, G, levels = _factorize_numbers(a.astype(np.int32) if kind == "b" else a, missing)
-    else:
-        return _factorize_objects(a, missing, sort)
-    if sort or G == 0:
-        return codes, G, levels
-    first = np.empty(G, dtype=np.intp)
-    first[codes[::-1] - 1] = np.arange(len(codes) - 1, -1, -1)  # (the last assignment, the first row, stays)
-    order = np.argsort(first)
-    rank = np.empty(G, dtype=np.int32)
-    rank[order] = np.arange(1, G + 1, dtype=np.int32)
-    return rank[codes - 1], G, levels[order]
-
-
-def _factorize_numbers(a: np.ndarray, missing: str) -> tuple[np.ndarray, int, np.ndarray]:
-    if not a.size:
-        return np.zeros(0, dtype=np.int32), 0, a
-    src = a
-    if a.dtype.kind in "iu" and a.dtype.itemsize >= 4 and a.size:
-        # The core codes integers of up to 32 bits, and reads INT_MIN, a valid value here, as missing.
-        # Wider integers are hashed as doubles, which hold those up to 2^53 exactly; beyond, they are sorted.
-        info, low, high = np.iinfo(np.int32), int(a.min()), int(a.max())
-        if info.min < low and high <= info.max:
-            src = a.astype(np.int32)
-        elif -(2**53) <= low and high <= 2**53:
-            src = a.astype(np.float64)
-        else:
-            levels, codes = np.unique(a, return_inverse=True)
-            return np.ascontiguousarray(codes.reshape(-1) + 1, dtype=np.int32), len(levels), levels
-    res = _core.group_code(np.ascontiguousarray(src))
-    if res is None:
-        raise ValueError(missing)
-    codes, G, vals, _cnt, hashed = res
-    if hashed:  # levels in order of first appearance: sort them
-        order = np.argsort(vals, kind="stable")
-        rank = np.empty(G, dtype=np.int32)
-        rank[order] = np.arange(1, G + 1, dtype=np.int32)
-        codes = rank[codes - 1]
-        vals = vals[order]
-    return np.ascontiguousarray(codes, dtype=np.int32), int(G), vals.astype(a.dtype)
-
-
-def _factorize_objects(a: np.ndarray, missing: str, sort: bool) -> tuple[np.ndarray, int, np.ndarray]:
-    values = a.tolist()
-    levels = list(dict.fromkeys(values))
-    if any(map(_is_missing, levels)):
-        raise ValueError(missing)
-    if sort:
-        levels = _sorted(levels)
-    code = {v: k for k, v in enumerate(levels, 1)}
-    codes = np.fromiter(map(code.__getitem__, values), dtype=np.int32, count=len(values))
-    return codes, len(levels), _objects(levels) if a.dtype.kind == "O" else np.asarray(levels, dtype=a.dtype)
+def factorize(names: list[str], cols: list[Any]) -> tuple[np.ndarray, int, list[np.ndarray]]:
+    """The groups of the rows by the variables of a key: the codes (int32, 1..G), G and the levels of each variable.
+    A missing value is an error. The core decides the rest (keys.c), as in R."""
+    variables, decode = zip(*(_key_variable(c, nm) for nm, c in zip(names, cols)))
+    groups = _core.key_groups(list(variables))
+    if isinstance(groups, int):
+        raise ValueError(_na_msg(names[groups - 1]))
+    codes, G, levels, _counts = groups
+    return codes, G, [f(k) for f, k in zip(decode, levels)]
 
 
 def _is_missing(x: Any) -> bool:
@@ -222,7 +167,7 @@ def _by_codes(by: Any, x: Any) -> tuple[np.ndarray, int, np.ndarray]:
     v, n = _level_values(_values(_variable(x, by, "by") if isinstance(by, str) else by)), x.n
     if v.shape != (n,):
         raise length_error("`by` must have one value", n, v, '`by="name"`')
-    codes, G, labels = factorize(v, _na_msg("by"))
+    codes, G, (labels,) = factorize(["by"], [v])
     return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
 
@@ -531,35 +476,21 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     names, cols = _key_parts(key, x.n)
     if levels is not None:
         return _matched(x, names, cols, levels)
-    codes, G, first, lv = None, 0, None, []
-    for nm, c in zip(names, cols):
-        cj, Gj, vj = _code_variable(c, nm)
-        lv.append((cj, vj))
-        if codes is None:
-            codes, G = cj, Gj
-        else:  # combined codes, in lexicographic order of the pairs
-            codes, G, first, _cnt = _core.group_code_pair(codes, G, cj, Gj)
-    # the level of each variable in each group, from the first row of the group
-    rows = None if first is None else np.asarray(first, dtype=np.intp) - 1
-    data = {nm: vj[np.arange(G) if rows is None else cj[rows] - 1] for nm, (cj, vj) in zip(names, lv)}
-    return Groups(np.ascontiguousarray(codes, dtype=np.int32), G, data, x)
+    codes, G, values = factorize(names, cols)
+    return Groups(codes, G, dict(zip(names, values)), x)
 
 
-def _plain(v: Any) -> np.ndarray:
-    a = v.values() if isinstance(v, _Coded) else np.asarray(v)
-    return a.astype(np.int64) if a.dtype.kind == "b" else a
-
-
-def _find(levels: np.ndarray, a: np.ndarray) -> np.ndarray:
-    """The position of each value of `a` among distinct levels, sorted when they are numbers, or -1."""
-    kinds = levels.dtype.kind, a.dtype.kind
-    if not len(levels):
-        return np.full(len(a), -1, dtype=np.int64)
-    if kinds in (("i", "i"), ("u", "u"), ("f", "f"), ("M", "M"), ("m", "m")):
-        pos = np.minimum(np.searchsorted(levels, a), len(levels) - 1)
-        return np.where(levels[pos] == a, pos, -1)
-    at = {v: k for k, v in enumerate(levels.tolist())}  # (exact between integers and floats)
-    return np.fromiter((at.get(v, -1) for v in a.tolist()), dtype=np.int64, count=len(a))
+def _comparable(a: Any, b: Any) -> tuple[Any, Any]:
+    """The values of a key variable and those of its levels, as the core compares them: numbers with numbers, times
+    with times, and any other as Python compares them, by their codes in the same dictionary."""
+    a, b = (v.values() if isinstance(v, _Coded) else np.asarray(v) for v in (a, b))
+    if a.dtype.kind in "biuf" and b.dtype.kind in "biuf":
+        return a, b
+    if a.dtype.kind == b.dtype.kind and a.dtype.kind in "mM":
+        unit = np.promote_types(a.dtype, b.dtype)
+        return a.astype(unit), b.astype(unit)
+    at = {v: k for k, v in enumerate(dict.fromkeys(v for v in b.tolist() if not _is_missing(v)), 1)}
+    return tuple((np.fromiter((at.get(v, 0) for v in c.tolist()), dtype=np.int32, count=len(c)), len(at)) for c in (a, b))
 
 
 def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
@@ -575,19 +506,11 @@ def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
         raise wrong from None
     if len(lcols) != len(cols):
         raise wrong
-    bad = "`levels` must have no missing values and no repeated rows."
-    # Code the pairs of (values of the first variables, value of the next), among those of the levels.
-    of_level, of_row = np.zeros(G, dtype=np.int64), np.zeros(D.n, dtype=np.int64)
-    for lc, c in zip(map(_plain, lcols), map(_plain, cols)):
-        codes, K, distinct = factorize(lc, bad, sort=lc.dtype.kind in "iufmM")
-        at = _find(distinct, c)
-        pairs, of_level = np.unique(of_level * K + codes - 1, return_inverse=True)
-        of_row = _find(pairs, np.where((of_row < 0) | (at < 0), -1, of_row * K + at))
-    if len(np.unique(of_level)) < G:
-        raise ValueError(bad)
-    position = np.zeros(G + 1, dtype=np.int32)  # (the last entry, 0, is for rows that are not found: -1)
-    position[of_level] = np.arange(1, G + 1, dtype=np.int32)
-    return Groups(position[of_row], G, {nm: _level_values(c) for nm, c in zip(lnames, lcols)}, D)
+    rows, known = zip(*map(_comparable, cols, lcols))
+    codes, problem = _core.key_match(list(rows), list(known))
+    if problem:
+        raise ValueError("`levels` must have no missing values and no repeated rows.")
+    return Groups(codes, G, {nm: _level_values(c) for nm, c in zip(lnames, lcols)}, D)
 
 
 def _level_values(c: Any) -> np.ndarray:

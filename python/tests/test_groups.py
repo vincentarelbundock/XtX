@@ -368,7 +368,7 @@ def test_terms_without_a_level_or_a_column_are_refused():
     from XtX import _core
 
     x, code = np.asfortranarray(np.ones((3, 1))), np.ones(3, dtype=np.int32)
-    ok = lambda terms, p: _core.struct_ok(3, p, terms, 2, 1e6)  # noqa: E731
+    ok = lambda terms, p: _core.struct_ok(_core.Design(3, p, terms), 1e6)  # noqa: E731
     assert ok([(0, 1, [("n", 0, x)])], 1) == 1
     empty = [(0, 1, [("n", 0, x)]), (1, 0, [("f", 1, code, np.zeros((1, 0), order="F"))])]
     assert ok(empty, 1) == 0

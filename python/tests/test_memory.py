@@ -32,7 +32,7 @@ def _calls():
     values = rng.normal(size=n)[rng.integers(0, n, n)]  # codes by hashing
     C = design_matrix("~ x * g", d)
     F = design_matrix("~ g", d)
-    inputs = [w, s, s_inf, y, b, V] + [x for t in D._core_terms() for c in t[2] for x in c if isinstance(x, np.ndarray)]
+    inputs = [w, s, s_inf, y, b, V] + [x for t in D._core_design().terms for c in t[2] for x in c if isinstance(x, np.ndarray)]
     return inputs, {
         "gram": lambda: D.crossprod(weights=w),
         "xty": lambda: D.T @ y,

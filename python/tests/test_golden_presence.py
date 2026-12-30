@@ -12,7 +12,7 @@ REPOSITORY = (ROOT / "r" / "DESCRIPTION").is_file() and (ROOT / "c" / "src").is_
 @pytest.mark.skipif(not REPOSITORY, reason="not the repository layout (standalone checkout)")
 def test_fixtures_present():
     files = {"golden": ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv", "qr_remote.csv",
-                        "qr_remote_data.csv", "plans.txt"),
+                        "qr_remote_data.csv", "plans.txt", "groups.txt"),
              "remote-golden": ("data.csv", "statements.txt", "products.txt"),
              "sql-corpus": ("data.sql", "requests.txt", "names.txt", "fuse.txt", "refuse.txt", "translate.txt")}
     missing = [f"{d}/{f}" for d, names in files.items() for f in names if not (ROOT / "r" / "inst" / d / f).is_file()]

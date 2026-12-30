@@ -27,16 +27,16 @@ for (g in seq_len(G)) {
 }
 expect_identical(dense, unname(ref))
 
-# lookup, nested, pair codes
+# lookup, nested, codes of pairs
 vals <- rnorm(G)
 cc <- c(codes[1:10], NA, 0L, G + 1L)
 expect_identical(.Call(ns$C_xtx_fe_lookup, vals, cc), c(vals[codes[1:10]], NA, NA, NA))
 expect_true(.Call(ns$C_xtx_fe_nested, rep(1:2, each = n / 2), rep(1:6, each = n / 6), 6L))
 expect_false(.Call(ns$C_xtx_fe_nested, b, codes, G))
-p <- .Call(ns$C_xtx_fe_code_pair, codes, G, b, 7L)
+p <- ns$xtx_key_groups(list(a = codes, b = b))
 key <- (codes - 1L) * 7L + b
-expect_identical(p[[1L]], match(key, sort(unique(key))))
-expect_identical(p[[3L]], match(sort(unique(key)), key))
+expect_identical(p$codes, match(key, sort(unique(key))))
+expect_identical(p$levels$b, b[match(sort(unique(key)), key)])
 
 # Mix logical codes, simple terms and compound terms over a partial final block.
 local({
