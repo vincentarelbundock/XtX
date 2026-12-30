@@ -384,6 +384,8 @@ class FormulaicMaterializer(FormulaMaterializer):
         if self.params:
             raise ValueError("`materializer_params` are for lazy frames, and for data in DuckDB or Parquet files.")
         self.data = self.source = _native(self.data)  # (formulaic converts some data)
+        if isinstance(self.source, pd.DataFrame):  # (a view: `d["x"] = ...` or a sort later must not change D.column())
+            self.source = self.source.copy(deep=False)
         super()._init()
 
     def backend(self) -> Any:

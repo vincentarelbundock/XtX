@@ -191,3 +191,12 @@ def test_remote_sql_text_column_keeps_its_type_as_a_key():
     assert np.allclose(np.sort(np.asarray(D.column("CASE WHEN x > -5 THEN k ELSE 0 END") * 1)),
                        np.sort([1e18 + 1, 1e18 + 1, 1e18 + 3, 7.0]))
     c.close()
+
+
+def test_later_changes_of_the_data_do_not_reach_the_design():
+    d = pd.DataFrame({"x": [1.0, 2.0, 4.0], "y": [2.0, 4.0, 8.0]})
+    D = design_matrix("~ x", d)
+    d["x"] = d.x - d.x.mean()
+    d.sort_index(ascending=False, inplace=True)
+    np.testing.assert_array_equal(D.column("x"), np.asarray(D)[:, 1])
+    np.testing.assert_allclose(XtX.qr(D).coef(D.column("y")), [0, 2], atol=1e-14)
