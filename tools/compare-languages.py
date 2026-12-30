@@ -2,6 +2,7 @@
 
     python tools/compare-languages.py            # seeds 0 to 49
     python tools/compare-languages.py 100:400
+    python tools/compare-languages.py 0:5 duckdb sqlite   # fails when it cannot use these databases
 
 It needs both packages, installed or found through PYTHONPATH and R_LIBS, and Rscript on the path. The R package duckdb
 is needed for the tables in DuckDB, and RSQLite for those in SQLite (without one, its cases are left out, with a note).
@@ -9,7 +10,9 @@ is needed for the tables in DuckDB, and RSQLite for those in SQLite (without one
 For each seed, Python draws a data set, a formula that means the same matrix in both languages, and operands. It writes
 them as R code, with every number in hexadecimal, runs each operation of the tables below in both languages, and
 compares the numbers. A result is held to the error bound of a sum, 64 (n + p) eps times the same product of absolute
-values, as in python/tests/test_differential.py. An operation that is an error in one language only is a difference.
+values, as in python/tests/test_differential.py. Every operation must give numbers in both languages, except on data that
+changed or that have a new level, where both must raise the error that says so. The numbers of the two languages come from the
+same C core: that they are right is for the tests of each package.
 A failure prints the seed, the operation in both languages, and the file of R code, which runs on its own.
 
 Left out, because the languages define them differently or only one has them: names of columns, the coding of an
@@ -20,6 +23,7 @@ design_matrix() of a fitted model, from_blocks(), options, and explain().
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,7 +49,8 @@ MEMORY_TERMS = [("poly(z, 2)", "poly(z, 2)"), ("C(f, contr.sum)", "C(f, contr.su
                 ("C(g, contr.helmert)", "C(g, contr.helmert)")]
 
 # Operations: R, Python, and the bound in NumPy, where A is |X|, and ay, aw, ab, aB, aV are the absolute values of the
-# operands. A bound of 0 is for equal numbers. Arrays by group have the groups first in Python and last in R.
+# operands. A bound of 0 is for equal numbers. Arrays by group have the groups first in Python and last in R. A pattern
+# in fourth place is for the formulas with which the operation must be an error: the data changed, or have a new level.
 MEMORY = [
     ("as.matrix(D)", "np.asarray(D)", "0 * A + A.max(0)"),  # (poly() and bs() are accurate to the size of a column)
     ("D %*% b", "D @ b", "A @ ab"),
@@ -91,7 +96,7 @@ MEMORY = [
     ("unlist(design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e), c = crossprod(D, w * e)) }))",
      "flat(XtX.design_fuse(a=lambda: ((y - D @ b) ** 2).sum(), b=lambda: D.T @ (y - D @ b), c=lambda: D.T @ (w * (y - D @ b))))",
      "flat(dict(a=((ay + A @ ab) ** 2).sum(), b=A.T @ (ay + A @ ab), c=A.T @ (aw * (ay + A @ ab))))"),
-    ("design_matrix(D, newlevel, na.action = na.omit) %*% b", "design(D.model_spec, newlevel) @ b", "A @ ab"),
+    ("design_matrix(D, newlevel, na.action = na.omit) %*% b", "design(D.model_spec, newlevel) @ b", "A @ ab", r"\bf\b"),
 ]
 REMOTE = [
     ("crossprod(D)", "D.crossprod()", "A.T @ A"),
@@ -114,8 +119,8 @@ REMOTE = [
      "flat(XtX.design_fuse(a=lambda: ((D.column('y') - D @ b) ** 2).sum(), b=lambda: D.T @ (D.column('y') - D @ b), c=lambda: D.sum()))",
      "flat(dict(a=((ay + A @ ab) ** 2).sum(), b=A.T @ (ay + A @ ab), c=A.sum(0)))"),
     # (the table gains a row with a new level: these are the last operations)
-    ("{ DBI::dbExecute(con, change); rows(D %*% b) }", "(con.execute(change), rows(D @ b))[1]", "(A @ ab).max()"),
-    ("crossprod(D)", "D.crossprod()", "2 * A.T @ A"),
+    ("{ DBI::dbExecute(con, change); rows(D %*% b) }", "(con.execute(change), rows(D @ b))[1]", "(A @ ab).max()", r"\b[fg]\b"),
+    ("crossprod(D)", "D.crossprod()", "0", ""),
 ]
 
 # One line for each result: seed, number of the operation, then the values by rows (or "error" and the message).
@@ -281,23 +286,28 @@ def case(seed, kind, operations):
     s = np.linalg.svd(A / np.where(np.any(A, 0), np.linalg.norm(A, axis=0), 1), compute_uv=False)
     env["kappa"] = 1e3 * s[0] / s[s > 1e-7 * s[0]][-1]
     results = []
-    for i, (r, python, bound) in enumerate(operations):
+    for i, (r, python, bound, *refuse) in enumerate(operations):
         code.append(f"run({seed}, {i}, function() {r})")
         try:
             value = np.ravel(np.asarray(eval(python, env), dtype=float))
         except Exception as e:
             value = f"error {type(e).__name__}: {e}"
-        results.append((value, np.ravel(eval(bound, env)) * 64 * (n + p + 1) * np.finfo(float).eps))
+        refused = bool(refuse and re.search(refuse[0], formula))
+        results.append((value, refused, np.ravel(eval(bound, env)) * 64 * (n + p + 1) * np.finfo(float).eps))
     if kind != "memory":
         code.append("DBI::dbDisconnect(con)")
         con.close()
     return "\n".join(code), results, (formula_r, formula)
 
 
-def differ(r, value, bound):
+def differ(r, value, refused, bound):
     """What differs between the result of R (text) and that of Python, or None."""
-    if isinstance(value, str) or r.startswith("error"):
-        return None if isinstance(value, str) and r.startswith("error") else "an error in one language only"
+    errors = {name: v for name, v in (("R", r), ("Python", value)) if isinstance(v, str) and v.startswith("error")}
+    if refused:
+        good = [name for name, v in errors.items() if re.search("new level|not one of its levels|the design again", v)]
+        return None if len(good) == 2 else "not the error of data that changed in " + " and ".join(k for k in ("R", "Python") if k not in good)
+    if errors:
+        return "an error in " + " and ".join(errors)
     r = np.array([float.fromhex(v) for v in r.split()])
     if r.shape != value.shape:
         return f"{len(r)} numbers in R, {len(value)} in Python"
@@ -309,10 +319,12 @@ def differ(r, value, bound):
     return f"R {r[k]!r}, Python {value[k]!r}, bound {np.broadcast_to(bound, err.shape)[k]:.3g}" if bad.any() else None
 
 
-def main(first=0, last=50):
+def main(first=0, last=50, need=()):
     folder = Path(tempfile.mkdtemp(prefix="xtx-compare-"))
     has = subprocess.run(["Rscript", "-e", 'cat(requireNamespace("duckdb"), requireNamespace("RSQLite"))'], capture_output=True, text=True)
     kinds = ["memory"] + [k for k, ok in zip(("duckdb", "sqlite"), has.stdout.split()) if ok == "TRUE"]
+    if missing := set(need) - set(kinds):
+        sys.exit(f"R does not have the package for {', '.join(sorted(missing))}")
     failures = done = 0
     for kind in kinds:
         operations = MEMORY if kind == "memory" else REMOTE
@@ -324,21 +336,24 @@ def main(first=0, last=50):
         ran = subprocess.run(["Rscript", "--vanilla", str(script)], capture_output=True, text=True)
         if ran.returncode:
             sys.exit(f"{script} failed:\n{ran.stderr[-3000:]}")
-        for line in output.read_text(encoding="utf-8").splitlines():
+        lines = output.read_text(encoding="utf-8").splitlines()
+        if len(lines) != len(cases) * len(operations):
+            sys.exit(f"{script} gave {len(lines)} results, and not {len(cases) * len(operations)}")
+        for line in lines:
             seed, i, r = line.split("\t")
             results, formulas = cases[int(seed)]
-            value, bound = results[int(i)]
-            what, done = differ(r, value, bound), done + 1
+            value, refused, bound = results[int(i)]
+            what, done = differ(r, value, refused, bound), done + 1
             if what:
                 failures += 1
                 print(f"seed {seed}, {kind}: {what}\n  R       {operations[int(i)][0]}    {formulas[0]}\n"
                       f"  Python  {operations[int(i)][1]}    {formulas[1]}")
                 if "error" in what:
-                    print("  " + (value if isinstance(value, str) else r)[:300])
+                    print("".join(f"  {e[:300]}\n" for e in (r, value) if isinstance(e, str) and e.startswith("error")), end="")
     print(f"{done} results of seeds {first} to {last - 1} on {', '.join(kinds)}: {failures} differences"
           + (f". R code: {folder}" if failures else ""))
     return failures > 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(*map(int, sys.argv[1].split(":"))) if len(sys.argv) > 1 else main())
+    sys.exit(main(*map(int, sys.argv[1].split(":")), need=sys.argv[2:]) if len(sys.argv) > 1 else main())

@@ -5,11 +5,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
 
-duckdb = pytest.importorskip("duckdb")
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "remote-golden"
 RTOL = 1e-12

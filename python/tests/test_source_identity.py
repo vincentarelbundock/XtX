@@ -11,9 +11,7 @@ from formulaic import model_matrix
 import XtX
 from XtX import _core
 from XtX._remote_source import _full_path
-from _frames import design_matrix
-
-duckdb = pytest.importorskip("duckdb")
+from _frames import design_matrix, duckdb
 
 
 def _total(D):

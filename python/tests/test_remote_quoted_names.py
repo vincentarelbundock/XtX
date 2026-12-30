@@ -6,9 +6,7 @@ import pytest
 
 import XtX
 from XtX import _core
-from _frames import design_matrix
-
-duckdb = pytest.importorskip("duckdb")
+from _frames import design_matrix, duckdb
 
 
 def test_squares_do_not_depend_on_the_name():

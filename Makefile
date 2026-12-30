@@ -1,12 +1,15 @@
-.PHONY: sync sync-check hooks install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
 CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c c/src/plan.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
-sync: ## Copy the C core (c/) into the R and Python packages
-	@for d in $(CORE_COPIES); do mkdir -p $$d && cp $(CORE_FILES) $$d/; done
+sync: ## Copy the files of the C core (c/) that changed into the R and Python packages
+	@# (an equal copy keeps its date: make and ninja compile again only what a change touches)
+	@set -e; for d in $(CORE_COPIES); do mkdir -p $$d; for f in $(CORE_FILES); do \
+	  to=$$d/$$(basename $$f); cmp -s $$f $$to || { cp $$f $$to; echo "$$f -> $$d"; }; \
+	done; done
 
 sync-check: ## Fail if a copy of the C core differs from c/
 	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \
@@ -32,11 +35,35 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "dask[dataframe]" sqlframe "duckdb>=2" "pyfixest>=0.70"
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "dask[dataframe]" sqlframe "duckdb>=2" sqlalchemy "psycopg[binary]" pymysql cryptography "pyfixest>=0.70"
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
 py-test: sync-check ## Run the Python tests in parallel workers (after checking the copies of the C core)
 	$(PYTHON) -m pytest -n auto python/tests
+
+# The tests of remote designs on PostgreSQL, MySQL and MariaDB, in containers
+# (docker compose) whose images are those of CI, which uses the same targets.
+# R needs RPostgres, RMariaDB and RSQLite. A driver or a server that is
+# missing is an error. databases-up keeps the servers, to run the tests often.
+SERVERS = docker compose -f tools/databases.yml
+
+databases: install ## Start the database servers, run the tests of both packages on them, and remove them
+	$(MAKE) databases-up && $(MAKE) -k test-databases py-test-databases; status=$$?; $(MAKE) databases-down; exit $$status
+
+databases-up: ## Start PostgreSQL, MySQL and MariaDB, and wait until they answer
+	$(SERVERS) up --detach --wait
+
+databases-down: ## Remove the database servers and their data
+	$(SERVERS) down --volumes
+
+test-databases: ## Run the R tests of the databases (after databases-up)
+	Rscript tools/test-databases.R
+
+py-test-databases: ## Run the Python tests of the databases (after databases-up)
+	XTX_TEST_POSTGRES="host=127.0.0.1 port=55432 user=postgres" \
+	XTX_TEST_MYSQL=mysql+pymysql://root@127.0.0.1:53306/test \
+	XTX_TEST_MARIADB=mysql+pymysql://root@127.0.0.1:53307/test \
+	$(PYTHON) -m pytest -ra $(addprefix python/tests/test_,golden_presence.py dialects.py sql_corpus.py sql_semantics.py source_identity.py)
 
 # The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
