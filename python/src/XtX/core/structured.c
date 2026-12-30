@@ -2094,10 +2094,8 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
    threads. */
 /* Rows i0 .. i1 - 1 of the in-place terms of X B, one column of B: o (its
    first row is i0) += sum over a of c[a] x_a[r] (x_a NULL: the intercept, c[a]).  Four columns
-   at a time over a chunk of MULT_CHUNK rows, so that each column is read
-   as one stream and the chunk of o stays in cache; every row is summed in
-   the same order, whatever the chunks and the threads. */
-#define MULT_CHUNK 32768
+   at a time, so that each column is read as one stream and o stays in
+   cache. */
 static void mult_inplace(const double *const *x, const double *c, int m, double *o,
 			 xtx_len i0, xtx_len i1)
 {
@@ -2211,21 +2209,9 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	Bk[t] = alloc_blocks(&S, &DP[t]);
     }
     double *Pd = dense_tables(&S, &DP[0], ptab, K);
-    if (nip > 0) {
-	const double **xs = (const double **) xtx_alloc(nip, sizeof(double *));
-	double *cs = (double *) xtx_alloc((size_t) nip * K, sizeof(double));
-	inplace_columns(&S, inplace, ptab, K, xs, cs);
-	xtx_len nchunks = (S.n + MULT_CHUNK - 1) / MULT_CHUNK;
-	xtx_len c;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-	for (c = 0; c < nchunks; c++) {
-	    xtx_len i0 = c * MULT_CHUNK, i1 = i0 + MULT_CHUNK < S.n ? i0 + MULT_CHUNK : S.n;
-	    for (int k = 0; k < K; k++)
-		mult_inplace(xs, cs + (size_t) nip * k, nip, o + i0 + (xtx_len) k * S.n, i0, i1);
-	}
-    }
+    const double **xs = (const double **) xtx_alloc(nip > 0 ? nip : 1, sizeof(double *));
+    double *cs = (double *) xtx_alloc(nip > 0 ? (size_t) nip * K : 1, sizeof(double));
+    inplace_columns(&S, inplace, ptab, K, xs, cs);
     xtx_len b;
     int blas = nthreads > 1 ? xtx_blas_begin() : 0;
 #ifdef _OPENMP
@@ -2235,6 +2221,8 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	int th = xtx_thread_id();
 	xtx_len i0 = b * BLOCK;
 	int nb = (int) (S.n - i0 < BLOCK ? S.n - i0 : BLOCK);
+	for (int k = 0; k < K && nip > 0; k++)
+	    mult_inplace(xs, cs + (size_t) nip * k, nip, o + i0 + (xtx_len) k * S.n, i0, i0 + nb);
 	mult_rows(&S, &DP[th], Bk[th], ptab, Pd, K, i0, nb, o + i0, S.n);
     }
     if (nthreads > 1) xtx_blas_end(blas);
