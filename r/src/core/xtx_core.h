@@ -678,10 +678,6 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
-   weights, one per computed row. */
-void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		   const double *w, int nthreads, double *o);
 /* Selection for a block of a structured product. pp = parent columns'
    product; na, nb = requested dimensions. Pass entries = -1 first:
    returns -1 only when an estimate of row entries is needed, otherwise
@@ -713,8 +709,8 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
    only (the dense block's NaN and Inf semantics; a column left out never
    counts).  ca: na 0-based columns of A, in any order, repeats allowed
    (NULL: all of them, na = p of A); the same for cb.  B NULL: B = A, and
-   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows,
-   w as in xtx_rows_gram(); grp (NULL: G = 1): one code per computed row,
+   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows: see
+   above; w: NULL or n weights, one per computed row; grp (NULL: G = 1): one code per computed row,
    the block of group g (1 .. G) at o + na nb (g - 1), a row whose code is
    outside 1 .. G left out. */
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,

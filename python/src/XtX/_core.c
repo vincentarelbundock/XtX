@@ -867,7 +867,7 @@ static void do_rows_op(void *v)
     switch (a->op) {
     case 0: xtx_rows_mult(&J, NULL, a->S->n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
-    case 2: xtx_rows_gram(&J, NULL, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, a->S->n, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;

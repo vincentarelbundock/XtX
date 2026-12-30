@@ -1557,7 +1557,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
             first <- g$first
         }
     }
-    out <- do.call(.Call, c(list(C_xtx_jac_gram), jac_args(A), jac_args(B), list(w, first, design_threads())))
+    out <- do.call(.Call, c(list(C_xtx_jac_gram_sel), jac_args(A), jac_args(B), list(NULL, NULL, w, first, NULL, 1L, design_threads())))
     dimnames(out) <- nm
     out
 }

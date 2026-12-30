@@ -1453,7 +1453,7 @@ static double weighted_entry(double w, double x, double y)
 /* Diagonal or matrix-vector reduction of the weighted Gram. Only a
    non-finite weight meets the zero entries (0 * Inf); w x x is formed
    without intermediate overflow or underflow when its magnitudes are
-   exceptional, as in jac_gram_rows(). */
+   exceptional, as in selgram_rows(). */
 static void jac_gram_reduce_rows(const xtx_jrows *J, const int *rows, const double *w, const double *beta, int nrhs,
 			       xtx_len r0, xtx_len r1, scratch *S, double *o)
 {
@@ -1560,90 +1560,6 @@ static void mirror_gram(double *o, int p, int groups)
             }
         }
     }
-}
-
-/* Rows r0 .. r1 - 1 of t(A) %*% diag(w) %*% B, added to o (pa x pb; the
-   upper triangle only when B is missing, sym). */
-static xtx_len jac_gram_rows(const void *ctx, int worker, xtx_len r0, xtx_len r1,
-                             double budget, double *o)
-{
-    const jac_reduction *job = ctx;
-    const xtx_jrows *A = job->A, *B = job->B;
-    const int *rows = job->rows;
-    const double *w = job->w;
-    int sym = B == NULL, pa = A->p;
-    double scan = jac_scan_work(A) + (sym ? 0.0 : jac_scan_work(B));
-    scratch *SA = &job->SA[worker], *SB = sym ? NULL : &job->SB[worker];
-    xtx_len r;
-    for (r = r0; r < r1 && budget > 0; r++) {
-	xtx_len i = row_at(rows, r);
-	double wi = w ? w[r] : 1.0;
-	int badw = !isfinite(wi);
-	int ma = jac_entries(A, i, badw, SA);
-	if (sym) {
-	    if (!badw && any_nonfinite(SA->vals, ma))
-		ma = jac_entries(A, i, 1, SA);
-	    budget -= scan + ma * (ma + 1.0);
-	    const int *c = SA->cols;
-	    const double *v = SA->vals;
-	    int end = product_end(SA->resume, ma, ma);
-	    for (int u = SA->resume; u < end; u++) {
-		int exceptional = w && (exceptional_weight(wi)
-                    || exceptional_entry(v[u]));
-		double wu = w && !exceptional ? wi * v[u] : v[u];
-		for (int t = 0; t < ma; t++) {
-		    if (c[t] < c[u]) continue;
-		    o[c[u] + (xtx_len) c[t] * pa] += exceptional ? weighted_entry(wi, v[u], v[t]) : wu * v[t];
-		}
-	    }
-	    if (end < ma) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	} else {
-	    int mb = jac_entries(B, i, badw, SB);
-	    if (!badw) {
-		int bada = any_nonfinite(SA->vals, ma);
-		int badb = any_nonfinite(SB->vals, mb);
-		if (bada) mb = jac_entries(B, i, 1, SB);
-		if (badb) ma = jac_entries(A, i, 1, SA);
-	    }
-	    budget -= scan + ma + mb + (double) ma * mb;
-	    int end = product_end(SA->resume, ma, mb);
-	    for (int u = SA->resume; u < end; u++) {
-		double wu = w ? wi * SA->vals[u] : SA->vals[u];
-		int cu = SA->cols[u];
-		for (int t = 0; t < mb; t++)
-		    o[cu + (xtx_len) SB->cols[t] * pa] += wu * SB->vals[t];
-	    }
-	    if (end < ma) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	}
-    }
-    return r;
-}
-
-void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		   const double *w, int nthreads_req, double *o)
-{
-    int sym = B == NULL;
-    if (!sym && B->n != A->n) xtx_error("non-conformable arguments");
-    check_rows(rows, n, A->n);
-    int pa = A->p, pb = sym ? A->p : B->p;
-    if (sym && (!w || xtx_core_all_finite(w, n)))
-	A = needed_terms(A, rows, n, NULL, NULL, 1.0, nthreads_req);
-    xtx_len len = (xtx_len) pa * pb;
-    xtx_clear_output(o, len);
-    int T = 1;
-    if (xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS) > 1) {
-        double ma = jac_head_entries(A, rows, n);
-        double mb = sym ? ma : jac_head_entries(B, rows, n);
-        double work = (sym ? 1 : 2) * JAC_ROW_COST + (sym ? ma * (ma + 1) / 2 : ma * mb);
-        T = xtx_reduce_threads(nthreads_req, n, n * work, (double) len);
-    }
-    scratch *SA = alloc_scratch(T, pa, A->nd);
-    scratch *SB = sym ? NULL : alloc_scratch(T, pb, B->nd);
-    jac_reduction job = { A, B, rows, NULL, w, n, 0, SA, SB };
-    jac_reduce(n, T, len, o, jac_gram_rows, &job);
-    if (sym) mirror_gram(o, pa, 1);
 }
 
 /* ------------------------------------------------------------------------
@@ -1882,6 +1798,16 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
     }
 }
 
+/* The selected entries of the row in S, in pos and val; all of them, where
+   they are, when C is NULL. */
+static int row_selection(const colsel *C, const scratch *S, int m, int *pos, double *val,
+			 const int **p, const double **v)
+{
+    *p = C ? pos : S->cols;
+    *v = C ? val : S->vals;
+    return C ? select_entries(C, S->cols, S->vals, m, pos, val) : m;
+}
+
 typedef struct {
     const xtx_jrows *A, *B;
     const colsel *CA, *CB;
@@ -1903,8 +1829,7 @@ typedef struct {
 /* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
    upper triangle only when symmetric).  A row lists every column of a
    factor whose selected entries meet a non-finite selected entry of the
-   other factor or a non-finite weight, as xtx_rows_gram() does with all
-   the columns: the dense block's 0 * Inf. */
+   other factor or a non-finite weight: the dense block's 0 * Inf. */
 static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
                             double budget, double *o)
 {
@@ -1912,8 +1837,10 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
     const selgram *P = job->P;
     scratch *SA = &job->SA[t], *SB = job->SB ? &job->SB[t] : NULL;
     xtx_len b = 2 * job->kk * t;
-    int *pa = job->pos + b, *pb = pa + job->kk;
-    double *va = job->val + b, *vb = va + job->kk;
+    int *posa = job->pos + b, *posb = posa + job->kk;
+    double *vala = job->val + b, *valb = vala + job->kk;
+    const int *pa = posa, *pb;
+    const double *va = vala, *vb;
     int na = P->na, nb = P->nb;
     double scan = P->src ? JAC_ROW_COST : jac_scan_work(P->A);
     if (P->B) scan += jac_scan_work(P->B);
@@ -1933,17 +1860,17 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	int m = 0, ka = na;
 	if (P->src) {
 	    for (int j = 0; j < na; j++) {
-		pa[j] = j;
-		va[j] = P->src[j] ? P->src[j][i] : 1.;
+		posa[j] = j;
+		vala[j] = P->src[j] ? P->src[j][i] : 1.;
 	    }
 	} else {
 	    m = jac_entries(P->A, i, badw, SA);
-	    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	    ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 	}
 	if (P->sym) {
 	    if (!P->src && !badw && any_nonfinite(va, ka)) {
 		m = jac_entries(P->A, i, 1, SA);
-		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 	    }
 	    budget -= m + ka * (ka + 1.0);
 	    int end = product_end(SA->resume, ka, ka);
@@ -1963,24 +1890,24 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	}
 	int kb;
 	if (P->same) {
-	    kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+	    kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
 	    if (!badw && (any_nonfinite(va, ka) || any_nonfinite(vb, kb))) {
 		m = jac_entries(P->A, i, 1, SA);
-		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
-		kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
+		kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
 	    }
 	} else {
 	    int mb = jac_entries(P->B, i, badw, SB);
-	    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+	    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
 	    if (!badw) {
 		int bada = any_nonfinite(va, ka), badb = any_nonfinite(vb, kb);
 		if (bada) {
 		    mb = jac_entries(P->B, i, 1, SB);
-		    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+		    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
 		}
 		if (badb) {
 		    m = jac_entries(P->A, i, 1, SA);
-		    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		    ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
 		}
 	    }
 	    budget -= mb;
@@ -2060,21 +1987,21 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     int same = B == NULL;
     int sym = same && cb == NULL;
     if (same) B = A;
-    if (sym) nb = na;
     if (B->n != A->n) xtx_error("non-conformable arguments");
     check_rows(rows, n, A->n);
     if (!grp) G = 1;
     if (!ca) na = A->p;
-    if (!cb && !sym) nb = B->p;
-    colsel CA = make_colsel(A->p, ca, na);
-    colsel CB = sym ? CA : make_colsel(B->p, cb, nb);
+    if (!cb) nb = sym ? na : B->p;
+    colsel CA, CB;   /* unset when every column is taken */
+    if (ca) CA = make_colsel(A->p, ca, na);
+    if (cb) CB = make_colsel(B->p, cb, nb);
     /* The zeros of one design would meet the entries of another. */
     double times = same && (!w || xtx_core_all_finite(w, n)) ? 1.0 : INFINITY;
-    A = needed_terms(A, rows, n, &CA, same ? &CB : NULL, times, nthreads_req);
-    B = same ? A : needed_terms(B, rows, n, &CB, NULL, INFINITY, nthreads_req);
+    A = needed_terms(A, rows, n, ca ? &CA : NULL, same && cb ? &CB : NULL, times, nthreads_req);
+    B = same ? A : needed_terms(B, rows, n, cb ? &CB : NULL, NULL, INFINITY, nthreads_req);
     xtx_len len = (xtx_len) na * nb * G;
     xtx_clear_output(o, len);
-    selgram P = {A, same ? NULL : B, &CA, &CB, na, nb, sym, same && !sym, rows, grp, w, G,
+    selgram P = {A, same ? NULL : B, ca ? &CA : NULL, cb ? &CB : NULL, na, nb, sym, same && !sym, rows, grp, w, G,
                  sym && ca ? numeric_sources(A, &CA, na) : NULL};
     int T = 1;
     if (xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS) > 1) {

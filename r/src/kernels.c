@@ -323,32 +323,6 @@ SEXP xtx_jac_finite(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     return out;
 }
 
-/* t(A) %*% diag(w) %*% B, where A and B are Jacobians with the same rows
-   (B missing: B = A, and only the upper triangle is accumulated, then
-   mirrored).  w is NULL (all ones) or one weight per computed row.  A
-   row with a non-finite entry or weight lists every column of the other
-   factor (and of itself, when symmetric), so that NA * 0 and Inf * 0 are
-   seen as in the dense product. */
-SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
-		 SEXP b1, SEXP bv1, SEXP bs1, SEXP b2, SEXP bv2, SEXP bs2,
-		 SEXP W, SEXP rows_, SEXP nthreads_)
-{
-    rjac A, B;
-    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
-    int sym = isNull(b1);
-    PROTECT(sym ? R_NilValue : build_jac(&B, b1, bv1, bs1, b2, bv2, bs2));
-    if (!sym && B.J.n != A.J.n) error("non-conformable arguments");
-    R_xlen_t n = nrows_of(rows_, A.J.n);
-    const double *w = isNull(W) ? NULL : REAL_RO(W);
-    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
-    int pa = A.J.p, pb = sym ? A.J.p : B.J.p;
-    SEXP out = PROTECT(allocMatrix(REALSXP, pa, pb));
-    xtx_rows_gram(&A.J, sym ? NULL : &B.J, rows_ptr(rows_), n, w, asInteger(nthreads_),
-		  REAL(out));
-    UNPROTECT(3);
-    return out;
-}
-
 SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb, SEXP n, SEXP entries)
 {
     int use = xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb), asReal(n), asReal(entries));
