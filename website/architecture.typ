@@ -107,6 +107,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks and coefficient refinement],
   [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
   [`sql.c`], [The SQL generator of remote designs (DuckDB): from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
+  [`sqltext.c`], [The SQL of the columns and statistics of a remote design: functions, comparisons, and statistics by group. The packages ask for a text by name (`xtx_sql_text()`)],
   [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values and automatic compression],
 )
 
@@ -187,7 +188,7 @@ Some inputs are code, run with the rights of the R or Python session and of the 
   [Data], [Values and levels], [Values and levels],
 )
 
-Names are always quoted as SQL identifiers (`c/src/sql.c`, `quote_into()`): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
+Names are always quoted as SQL identifiers (`c/include/xtx_sbuf.h`, `quote_into()`): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
 
 In Python a string is a column if a column has exactly that name, and SQL otherwise. A misspelt column name is therefore run as SQL, and usually fails. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
 

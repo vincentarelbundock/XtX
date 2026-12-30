@@ -9,7 +9,6 @@ from ._graph import _Node, _missing
 from ._numpy import unwrap
 from ._remote import RemoteDesign
 from ._remote_columns import design_columns
-from ._remote_dialects import DialectConnection
 from ._remote_groups import RemoteGroups, _Grouped
 
 
@@ -56,18 +55,10 @@ def _scale(design, scales):
 
 
 def _standardize(design, group, means, deviations):
-    from ._statistics import _query
-
     s = deviations.values
     if not isinstance(s, _Grouped) or not isinstance(means.values, _Grouped):
         return (design - group @ means) / (group @ deviations)
-    key, exprs = s.inputs
-
-    def query(source):
-        return _query("mean_sd", exprs, key, None, source, design._filter,
-                      not isinstance(design._con, DialectConnection))
-
     # Both halves reference one lookup node, so the renderer emits one
     # aggregate and one join even when downstream products reuse them.
-    rows = _Grouped(group, query, 2 * s.k, False, "mean_sd", s.nodes, s.inputs).lookup()
+    rows = _Grouped(group, s.exprs, False, "mean_sd", s.nodes, s.key).lookup()
     return (design - rows[:, :s.k]) / rows[:, s.k:]

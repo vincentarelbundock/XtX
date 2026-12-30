@@ -105,10 +105,7 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
         }
         return(n)
     }
-    missing <- sprintf("%s IS NULL", cols)
-    if (!xtx_is_db(xtx_con(fr))) {
-        missing <- c(missing, sprintf("typeof(%s) IN ('FLOAT','DOUBLE') AND isnan(TRY_CAST(%s AS DOUBLE))", cols, cols))
-    }
+    missing <- if (xtx_is_db(xtx_con(fr))) sprintf("%s IS NULL", cols) else xtx_sql_fn("key_missing", cols)
     invalid <- sprintf("CASE WHEN %s THEN 1 ELSE 0 END", paste(missing, collapse = " OR "))
     first <- seq_along(unclass(a)$sql)
     sets <- list(na1 = cols[first])

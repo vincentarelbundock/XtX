@@ -412,68 +412,33 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
     return out;
 }
 
-/* wby8: the statements about missing values, DISTINCT/count queries (one entry
-   point: `op` names the builder, `a` is the list of its arguments; see xtx_sql_text() in R/remote_generate.R).
-   Strings are character vectors, or NULL where the builder allows none. */
-static const char **cstrs(SEXP x, int *n)
+/* A text of the core by name (xtx_sql_text() in core/sqltext.c): `op`, and the list of its arguments, each character,
+   numeric, logical or NULL. */
+SEXP xtx_c_sql_text(SEXP op, SEXP args)
 {
-    int i, m = x == R_NilValue ? 0 : LENGTH(x);
-    const char **out = (const char **) R_alloc((size_t) (m > 0 ? m : 1), sizeof(char *));
-    for (i = 0; i < m; i++) out[i] = cstr(x, i);
-    *n = m;
-    return out;
-}
-
-static const char *cstr0(SEXP x) { return x == R_NilValue ? NULL : cstr(x, 0); }
-
-SEXP xtx_c_sql_text(SEXP op, SEXP a)
-{
-    const char *o = cstr(op, 0);
-    int n1, n2;
-    char *s = NULL;
-    if (strcmp(o, "var_ok") == 0) {
-	const char **sq = cstrs(VECTOR_ELT(a, 2), &n2);
-	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
-	s = xtx_sql_var_ok(asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
-			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
-    } else if (strcmp(o, "within") == 0) {
-        s = xtx_sql_within(xtx_sql_dialect(cstr(VECTOR_ELT(a, 0), 0)), asInteger(VECTOR_ELT(a, 1)),
-                           asInteger(VECTOR_ELT(a, 2)), cstr(VECTOR_ELT(a, 3), 0),
-                           LENGTH(a) > 4 ? asReal(VECTOR_ELT(a, 4)) : 0);
-    } else if (strcmp(o, "all_ok") == 0 || strcmp(o, "filter_ok") == 0) {
-	const char **c = cstrs(VECTOR_ELT(a, 0), &n1);
-	s = o[0] == 'a' ? xtx_sql_all_ok(n1, c) : xtx_sql_filter_ok(n1, c);
-    } else if (strcmp(o, "na_terms") == 0) {
-	const char **c = cstrs(VECTOR_ELT(a, 1), &n1);
-	s = xtx_sql_na_terms(cstr(VECTOR_ELT(a, 0), 0), n1, c);
-    } else if (strcmp(o, "count") == 0) {
-	s = xtx_sql_count(cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)));
-    } else if (strcmp(o, "count_missing") == 0) {
-	s = xtx_sql_count_missing(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
-    } else if (strcmp(o, "condition") == 0) {
-	s = xtx_sql_condition(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), asLogical(VECTOR_ELT(a, 2)) == TRUE,
-			      cstr0(VECTOR_ELT(a, 3)), asLogical(VECTOR_ELT(a, 4)) == TRUE, asLogical(VECTOR_ELT(a, 5)) == TRUE);
-    } else if (strcmp(o, "key_range") == 0) {
-	s = xtx_sql_key_range(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
-    } else if (strcmp(o, "copy") == 0) {
-	s = xtx_sql_copy(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
-    } else if (strcmp(o, "distinct") == 0) {
-	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
-	SEXP binary = LENGTH(a) > 4 ? VECTOR_ELT(a, 4) : R_NilValue;
-	if (binary != R_NilValue && LENGTH(binary) != n1) Rf_error("Expected one collation flag per column.");
-	s = xtx_sql_distinct(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c,
-			     binary == R_NilValue ? NULL : LOGICAL(binary),
-			     cstr0(VECTOR_ELT(a, 3)));
-    } else if (strcmp(o, "tuple") == 0) {
-	const char **f = cstrs(VECTOR_ELT(a, 0), &n1);
-	s = xtx_sql_tuple(n1, f);
-    } else if (strcmp(o, "levels") == 0) {
-	const char **f = cstrs(VECTOR_ELT(a, 2), &n1);
-	s = xtx_sql_levels(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, f, asLogical(VECTOR_ELT(a, 3)) == TRUE);
-    } else {
-	Rf_error("unknown statement");
+    int i, j, rc, n = LENGTH(args);
+    xtx_sql_arg *a = (xtx_sql_arg *) R_alloc((size_t) (n > 0 ? n : 1), sizeof *a);
+    char *s;
+    for (i = 0; i < n; i++) {
+	SEXP e = VECTOR_ELT(args, i);
+	a[i].n = LENGTH(e);
+	a[i].s = NULL;
+	a[i].x = NULL;
+	if (TYPEOF(e) == STRSXP) {
+	    const char **q = (const char **) R_alloc((size_t) (a[i].n + 1), sizeof(char *));
+	    for (j = 0; j < a[i].n; j++) q[j] = cstr(e, j);
+	    a[i].s = q;
+	} else if (e != R_NilValue) {
+	    double *x = (double *) R_alloc((size_t) (a[i].n + 1), sizeof(double));
+	    SEXP v = PROTECT(coerceVector(e, REALSXP));
+	    for (j = 0; j < a[i].n; j++) x[j] = REAL(v)[j];
+	    UNPROTECT(1);
+	    a[i].x = x;
+	}
     }
-    if (!s) Rf_error("out of memory");
+    rc = xtx_sql_text(cstr(op, 0), n, a, &s);
+    if (rc == -2) Rf_error("unknown statement '%s', or arguments that do not fit it", cstr(op, 0));
+    if (rc) Rf_error("out of memory");
     return ScalarString(mkChar(s));
 }
 

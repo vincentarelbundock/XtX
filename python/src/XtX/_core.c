@@ -2528,25 +2528,55 @@ done:
     return out;
 }
 
-typedef struct { int dialect, groups, p; double n; const char *rows; char *out; } within_sql_job;
-static void do_within_sql(void *v)
+typedef struct { const char *op; int n, rc; const xtx_sql_arg *a; char *out; } text_job;
+static void do_text(void *v)
 {
-    within_sql_job *a = v;
-    char *sql = xtx_sql_within(a->dialect, a->groups, a->p, a->rows, a->n);
-    if (sql) a->out = strdup(sql);
+    text_job *j = v;
+    char *s;
+    j->rc = xtx_sql_text(j->op, j->n, j->a, &s);
+    if (j->rc == 0 && !(j->out = strdup(s))) j->rc = -1;
 }
 
-static PyObject *py_sql_within(PyObject *self, PyObject *args)
+/* sql_text(op, *args): a text of the core by name (xtx_sql_text() in core/sqltext.c); each argument a string, a number, a
+   sequence of either, or None. */
+static PyObject *py_sql_text(PyObject *self, PyObject *args)
 {
-    within_sql_job a = {0};
-    const char *name;
-    PyObject *out;
-    if (!PyArg_ParseTuple(args, "siis|d", &name, &a.groups, &a.p, &a.rows, &a.n)) return NULL;
-    a.dialect = xtx_sql_dialect(name);
-    if (run_core(do_within_sql, &a) < 0) return NULL;
-    if (!a.out) return PyErr_NoMemory();
-    out = PyUnicode_FromString(a.out);
-    free(a.out);
+    PyObject *keepl = PyList_New(0), *out = NULL;
+    Py_ssize_t n = PyTuple_GET_SIZE(args) - 1, m;
+    pool P = {0};
+    text_job job = {0};
+    if (!keepl) return NULL;
+    if (n < 0) { PyErr_SetString(PyExc_TypeError, "sql_text(op, ...)"); goto done; }
+    if (!(job.op = str_of(PyTuple_GET_ITEM(args, 0)))) goto done;
+    xtx_sql_arg *a = pool_alloc(&P, (size_t) (n + 1) * sizeof *a);
+    if (!a) goto done;
+    memset(a, 0, (size_t) (n + 1) * sizeof *a);
+    for (Py_ssize_t i = 0; i < n; i++) {
+	PyObject *o = PyTuple_GET_ITEM(args, i + 1);
+	if (o == Py_None) continue;
+	if (PyUnicode_Check(o) || !PySequence_Check(o)) {      /* a scalar as a sequence of one */
+	    PyObject *t = PyTuple_Pack(1, o);
+	    if (!t || PyList_Append(keepl, t) < 0) { Py_XDECREF(t); goto done; }
+	    Py_DECREF(t);
+	    o = t;
+	}
+	if (!(o = seq_of(o, keepl, "expected strings or numbers"))) goto done;
+	m = PySequence_Fast_GET_SIZE(o);
+	if (!m) continue;
+	if (PyUnicode_Check(PySequence_Fast_GET_ITEM(o, 0))) a[i].s = strings_of(&P, keepl, o, &m);
+	else a[i].x = doubles_of(&P, keepl, o, &m);
+	if (!a[i].s && !a[i].x) goto done;
+	a[i].n = (int) m;
+    }
+    job.n = (int) n; job.a = a;
+    if (run_core(do_text, &job) < 0) goto done;
+    if (job.rc == -2) PyErr_Format(PyExc_ValueError, "unknown statement '%s', or arguments that do not fit it", job.op);
+    else if (job.rc) PyErr_NoMemory();
+    else out = PyUnicode_FromString(job.out);
+done:
+    free(job.out);
+    pool_free(&P);
+    Py_DECREF(keepl);
     return out;
 }
 
@@ -2557,27 +2587,6 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "s", &sql)) return NULL;
     ok = xtx_sql_repeatable(sql);
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
-}
-
-typedef struct { const char *name, *from; char *out; } copy_sql_job;
-static void do_copy_sql(void *v)
-{
-    copy_sql_job *a = v;
-    char *sql = xtx_sql_copy(a->name, a->from);
-    if (sql) a->out = strdup(sql);
-}
-
-/* sql_copy(name, source): copy the rows of a table or view to a new temporary table. */
-static PyObject *py_sql_copy(PyObject *self, PyObject *args)
-{
-    copy_sql_job a = {0};
-    PyObject *out;
-    if (!PyArg_ParseTuple(args, "ss", &a.name, &a.from)) return NULL;
-    if (run_core(do_copy_sql, &a) < 0) return NULL;
-    if (!a.out) return PyErr_NoMemory();
-    out = PyUnicode_FromString(a.out);
-    free(a.out);
-    return out;
 }
 
 /* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
@@ -4347,9 +4356,8 @@ static PyMethodDef methods[] = {
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},
     /* e711 */
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
-    {"sql_within", py_sql_within, METH_VARARGS, "Grouped covariance plan for a within Gram."},
+    {"sql_text", py_sql_text, METH_VARARGS, "A statement or expression of the core, by name."},
     {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
-    {"sql_copy", py_sql_copy, METH_VARARGS, "The copy of a table to a temporary table."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Quoted identifiers."},

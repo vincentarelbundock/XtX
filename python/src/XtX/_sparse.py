@@ -98,7 +98,7 @@ def _products(g, h, w, gram, rhs):
     """Return only occupied upper-triangle pairs and/or one RHS per h."""
     from scipy.sparse import csc_matrix
     from ._remote_columns import design_columns, _render_nodes
-    from ._remote_groups import _checked_key, _metadata_from_rows
+    from ._remote_groups import _metadata_from_rows
 
     d = g.design
     k, _ = g._sql_key()
@@ -109,7 +109,8 @@ def _products(g, h, w, gram, rhs):
         x = design_columns(d)
         cols = x._sql
         src = _render_nodes(src, x._nodes)
-    fields = [f"{_checked_key(k)} AS ig", f"{_checked_key(l)} AS ih", f"{w._sql[0]} AS wt"]
+    ig, ih = (_core.sql_text("fn", "key", key) for key in (k, l))
+    fields = [f"{ig} AS ig", f"{ih} AS ih", f"{w._sql[0]} AS wt"]
     fields.extend(f"CAST(({e}) AS DOUBLE) AS x{i}" for i, e in enumerate(cols))
     rows = f"SELECT {', '.join(fields)} FROM ({src}) AS s WHERE {d._filter}"
     # Compute d and b directly from observations, not sums of rounded cell totals.
@@ -142,7 +143,7 @@ def _products(g, h, w, gram, rhs):
     # Every occupied h has a diagonal entry, even when its weights sum to zero.
     levels = df[df["rhs"]] if rhs else df[df["i"] == df["j"]]
     if "_metadata" not in vars(h):
-        keys = levels[["i", "nr"]].rename(columns={"i": "__xtx_g", "nr": "__xtx_n"})
+        keys = levels[["i", "nr"]].rename(columns={"i": "k1", "nr": "n"})
         h._metadata = _metadata_from_rows(keys, h.key, conv)
     g._size = int(levels["ng"].iloc[0]) if len(levels) else 0
     d._remember_n(levels["nr"].sum())

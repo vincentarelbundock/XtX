@@ -2,8 +2,7 @@
 ## lookup, and converting a floating point key to text can lose precision.
 xtx_lazy_stat <- function(x, stat, g, weights) {
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, g, weights))
-    deferred <- inherits(g, "xtx_deferred_groups") && !xtx_is_db(xtx_con(g$design))
-    if (!deferred) xtx_groups_check(g, "by")
+    if (xtx_is_db(xtx_con(g$design)) || !inherits(g, "xtx_deferred_groups")) xtx_groups_check(g, "by")
     key <- g$lazy_key
     if (xtx_is_any_design(x)) {
         xtx_groups_design(xtx_unsub(x), g)
@@ -15,44 +14,42 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
         cn <- xtx_groups_colnames(x)
         z <- xtx_groups_col(x, g, "x")
     }
-    den <- "COUNT(*)"
+    w <- NULL
     if (!is.null(weights)) {
         w <- xtx_groups_col(weights, g, "weights")
         if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         ## SQL division by zero differs across engines.
         if (stat == "mean" && inherits(xtx_con(g$design), "xtx_db")) return(NULL)
-        z <- z * w
-        den <- sprintf("SUM(CAST((%s) AS DOUBLE))", unclass(w)$sql)
     }
+    xtx_group_stat(g, stat, key, z, w, cn)
+}
+
+## A statistic by group, whose statement the core writes (xtx_sql_reduce()
+## in core/sqltext.c). `sql`: the statement for a join or another statement
+## to read, where the database itself refuses a missing key and an invalid
+## weight; `query(source, strict)`: the statement over another relation than
+## the frame, or for as.matrix(), which checks its rows.
+xtx_group_stat <- function(g, stat, key, x, w, cn, constant = FALSE) {
     keys <- unclass(key)$sql
-    if (deferred) {
-        ## Validate only the rows of the design, as part of the grouped query.
-        keys <- sprintf(paste0("CASE WHEN (%s) IS NULL OR (typeof(%s) IN ('FLOAT','DOUBLE') ",
-                               "AND isnan(TRY_CAST((%s) AS DOUBLE))) THEN error('group key has missing values') ",
-                               "ELSE (%s) END"), keys, keys, keys, keys)
+    v <- unclass(x)$sql
+    fr <- xtx_frame_ready(xtx_column_frame(key, x, w), c(keys, v, unclass(w)$sql), prune = TRUE)
+    con <- xtx_con(fr)
+    query <- function(source = sprintf("(%s)", fr$src$select), strict = TRUE) {
+        xtx_sql_text(fr, "reduce", stat, source, fr$filter, keys, v, unclass(w)$sql,
+                     if (xtx_is_db(con)) con$dialect else "duckdb", strict, isTRUE(constant))
     }
-    v <- unclass(z)$sql
-    fr <- xtx_frame_ready(xtx_column_frame(key, z), c(keys, v), prune = TRUE)
-    nested <- any(vapply(xtx_frame_nodes(fr), function(nd) nd$kind == "group", NA))
-    sums <- sprintf("SUM(CAST((%s) AS DOUBLE))", v)
-    if (stat == "mean") sums <- sprintf("(%s / %s)", sums, den)
-    items <- c(
-        sprintf("%s AS k%d", keys, seq_along(keys)),
-        sprintf("CASE WHEN COUNT((%s)) = COUNT(*) THEN %s END AS v%d", v, sums, seq_along(v))
-    )
-    prefix <- sprintf("SELECT %s FROM ", paste(items, collapse = ", "))
-    suffix <- sprintf(" AS s WHERE %s GROUP BY %s", fr$filter, paste(keys, collapse = ", "))
-    sql <- paste0(prefix, "(", fr$src$select, ")", suffix)
-    if (length(cn) != length(v)) cn <- NULL
+    k <- length(v) * (1L + (stat == "mean_sd"))
     structure(
-        list(group = g, sql = sql, k = length(v), cn = cn, nested = nested,
-             prefix = prefix, suffix = suffix, frame = fr, nkeys = length(keys),
-             keys = keys, expressions = v),
+        list(group = g, sql = query(), k = k,
+             cn = if (length(cn) == length(v)) rep(cn, length.out = k),
+             nested = any(vapply(xtx_frame_nodes(fr), function(nd) nd$kind == "group", NA)),
+             query = query, frame = fr, nkeys = length(keys), keys = keys,
+             expressions = if (is.null(w)) v else xtx_sql_fn("*", v, unclass(w)$sql)),
         class = "xtx_group_stat"
     )
 }
 
-## Use the very same validated key, columns and row filter as the mean.
+## Use the very same key, columns and row filter as the mean.
 ## The input to this rewrite is always an unweighted mean of x by g.
 xtx_remote_within <- function(x, g, m) {
     centered <- x - g %*% m
@@ -60,10 +57,8 @@ xtx_remote_within <- function(x, g, m) {
     fr <- m$frame
     con <- xtx_con(fr)
     dialect <- if (xtx_is_db(con)) con$dialect else "duckdb"
-    cols <- sprintf("CAST((%s) AS DOUBLE) AS x%d", m$expressions, seq_len(m$k))
-    rows <- sprintf("SELECT %s AS g, %s FROM (%s) AS s WHERE %s",
-                    m$keys, paste(cols, collapse = ", "), fr$src$select, fr$filter)
-    sql <- xtx_sql_text(fr, "within", dialect, g$G, m$k, rows, xtx_nrows(fr) %||% 0)
+    sql <- xtx_sql_text(fr, "within", dialect, g$G, sprintf("(%s)", fr$src$select), fr$filter, m$keys,
+                        m$expressions, xtx_nrows(fr) %||% 0)
     if (!nzchar(sql)) return(crossprod(centered))
     row <- xtx_query(fr, sql)
     if (!isTRUE(as.logical(row$valid))) return(crossprod(centered))
@@ -102,7 +97,7 @@ xtx_group_join <- function(x) {
     if (x$nested) {
         fr <- x$frame
         cte <- paste0(stem, "_rows")
-        sql <- paste0(x$prefix, cte, x$suffix)
+        sql <- x$query(cte)
     }
     items <- sprintf("l.v%d AS %s", seq_len(x$k), cols)
     cache <- attr(x$group, "group_cache")
@@ -123,7 +118,7 @@ xtx_group_join <- function(x) {
         if (p$kind == "mult" && is.null(p$ref$scale) && nzchar(p$join) && length(p$cols) == 1L) {
             name <- paste0(stem, "_rows")
             nd$shared_input <- list(source = x$frame$src$select, cte = name,
-                                    join = lookup_join(paste0(x$prefix, name, x$suffix)))
+                                    join = lookup_join(x$query(name)))
         }
     }
     if (requested) {
@@ -185,15 +180,17 @@ as.matrix.xtx_group_stat <- function(x, ...) {
     ## Read the grouped relation directly. Its rows are already unique,
     ## so ordering the keys also gives the permutation of the values.
     g <- x$group
-    res <- xtx_query(g$design, x$sql)
-    if (any(res$bad_weight > 0, na.rm = TRUE)) xtx_frequency_error()
+    res <- xtx_query(g$design, x$query(strict = FALSE))
+    if (any(res$bad_weight > 0)) xtx_frequency_error()
     keys <- res[seq_len(x$nkeys)]
     for (j in seq_along(keys)) {
         if (is.factor(keys[[j]])) keys[[j]] <- as.character(keys[[j]])
         if (is.logical(keys[[j]])) keys[[j]] <- as.integer(keys[[j]])
     }
-    ord <- do.call(order, c(unname(as.list(keys)), method = "radix"))
     cache <- attr(g, "group_cache")
+    bad <- which(vapply(keys, anyNA, NA))
+    if (length(bad)) stop(xtx_groups_na_msg(cache$names[bad[1L]] %||% "key"), call. = FALSE)
+    ord <- do.call(order, c(unname(as.list(keys)), method = "radix"))
     if (!is.null(cache)) {
         cache$G <- nrow(keys)
         if (is.null(cache$levels)) {

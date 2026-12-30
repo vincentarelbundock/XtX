@@ -11,15 +11,18 @@ from XtX import _core
 
 
 def test_window_choice_and_missing_products():
-    rows = "SELECT 1 AS g, 1.0 AS x1, 3.0 AS x2 UNION ALL SELECT 1, 3.0, NULL"
+    def within(engine, x, n):
+        rows = "(SELECT 1 AS g, 1.0 AS a, 3.0 AS b UNION ALL SELECT 1, 3.0, NULL)"
+        return _core.sql_text("within", engine, 50000, rows, "1 = 1", "s.g", x, n)
+
     for engine in ("sqlite", "postgres"):
-        assert not _core.sql_within(engine, 50000, 2, rows, 0)
-        assert not _core.sql_within(engine, 50000, 2, rows, 1000000)
-        assert not _core.sql_within(engine, 50000, 3, rows, 100000)
-        assert "PARTITION BY" in _core.sql_within(engine, 50000, 2, rows, 100000)
-    assert not _core.sql_within("sqlite", 50000, 2, rows, 50000)
+        assert not within(engine, ["s.a", "s.b"], 0)
+        assert not within(engine, ["s.a", "s.b"], 1000000)
+        assert not within(engine, ["s.a", "s.b", "s.a"], 100000)
+        assert "PARTITION BY" in within(engine, ["s.a", "s.b"], 100000)
+    assert not within("sqlite", ["s.a", "s.b"], 50000)
     with closing(sqlite3.connect(":memory:")) as con:
-        sql = _core.sql_within("sqlite", 50000, 2, rows, 100000)
+        sql = within("sqlite", ["s.a", "s.b"], 100000)
         assert con.execute(sql).fetchone() == (2, None, None, 1, 2)
 
 

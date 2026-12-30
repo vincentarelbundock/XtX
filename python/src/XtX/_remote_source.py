@@ -86,7 +86,7 @@ class RelationConnection:
         name of a Python variable, but reads a table of that name first. So the variable has a random name."""
         variable = f"{name}_{uuid.uuid4().hex}"
         eval("query(NAME, sql)", {variable: frame, "query": self._relation.query, "NAME": self.NAME,
-                                  "sql": _core.sql_copy(name, variable)})
+                                  "sql": _core.sql_text("copy", name, variable)})
 
 
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):

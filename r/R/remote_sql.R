@@ -43,11 +43,11 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
     ## The domain guards of log and the correction in log1p reuse their
     ## operand. Bind nested guarded expressions once in DuckDB. Each lambda
     ## has only one argument, and its body reads no columns of the source.
-    log_sql <- function(v, f, ...) {
+    log_sql <- function(f, v, ...) {
         if (!xtx_is_db(con) && grepl("CASE WHEN", v, fixed = TRUE)) {
-            return(sprintf("list_transform([%s], lambda xtx_arg: %s)[1]", v, f("xtx_arg", ...)))
+            return(sprintf("list_transform([%s], lambda xtx_arg: %s)[1]", v, xtx_sql_fn(f, "xtx_arg", ...)))
         }
-        f(v, ...)
+        xtx_sql_fn(f, v, ...)
     }
     ## a constant base of log(): a number, its negation, Inf or NaN (where no
     ## column has that name, as model.frame() finds them), NA
@@ -118,20 +118,18 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
             }
             if (is.na(ix) || (nargs == 2L && is.na(ib))) fail("log() with unsupported arguments")
             x <- args[[ix]]
-            ## as R, also at 0, below, and for any base (xtx_sql_log())
+            ## as R, also at 0, below, and for any base (logb)
             if (nargs == 1L) {
-                return(log_sql(tr(x), xtx_sql_rlog))
+                return(log_sql("log", tr(x)))
             }
             b <- const(args[[ib]])
             if (is.null(b)) {
                 fail("log() with a base that is not a number")
             }
-            return(log_sql(tr(x), xtx_sql_log, b))
+            return(log_sql("logb", tr(x), xtx_column_operand(b)))
         }
         if (fn %in% c("log2", "log10", "log1p") && nargs == 1L && is.null(an)) {
-            v <- tr(args[[1L]])
-            if (fn == "log1p") return(log_sql(v, xtx_sql_log1p))
-            return(log_sql(v, xtx_sql_log, if (fn == "log2") 2 else 10))
+            return(log_sql(fn, tr(args[[1L]])))
         }
         if (!is.null(an) && any(an != "")) {
             fail(sprintf("%s() with named arguments", fn))
@@ -149,9 +147,7 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
             return(sprintf("(%s %s %s)", tr(args[[1L]]), fn, tr(args[[2L]])))
         }
         if (fn == "^" && nargs == 2L) {
-            a <- tr(args[[1L]])
-            b <- tr(args[[2L]])
-            return(xtx_sql_pow(a, b, const(args[[2L]]), square = FALSE))
+            return(xtx_sql_fn("pow", tr(args[[1L]]), tr(args[[2L]])))
         }
         fail(sprintf("%s() has no SQL translation", fn))
     }

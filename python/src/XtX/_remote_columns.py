@@ -16,7 +16,6 @@ from __future__ import annotations
 from ._graph import record
 
 import itertools
-import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,7 +24,7 @@ import numpy as np
 from . import _core
 from ._optional import pd
 from ._structure import kron_contrasts
-from ._remote import _quote, _sql_double, _sql_rlog
+from ._remote import _quote, _sql_compare, _sql_double, _sql_fn
 
 _counter = itertools.count(1)
 
@@ -424,10 +423,7 @@ class RemoteColumn:
                 return r if what == "sum" else r / self.k
             # (one CASE that names each column twice, in the missing-value test and in greatest()/least(): the SQL
             # grows linearly with k, where nesting np.maximum would repeat it)
-            d = ["CAST(%s AS DOUBLE)" % e for e in self._sql]
-            miss = " OR ".join("NULLIF(%s, %s) IS NULL" % (x, _NAN) for x in d)
-            sql = "(CASE WHEN %s THEN %s ELSE %s(%s) END)" % (miss, _NAN, "greatest" if what == "max" else "least",
-                                                               ", ".join(d))
+            sql = _sql_fn("greatest" if what == "max" else "least", *self._sql)
             return RemoteColumn(self._design, [sql], self._nodes, vec=True, lgl=self._lgl)
         res = self._aggregates(what).iloc[0]
         n = int(res["n"])
@@ -564,7 +560,7 @@ class RemoteColumn:
 
     def _binary(self, op: str, a: Any, b: Any) -> "RemoteColumn":
         """`a op b`, either a number: R's Ops.design_column, with NumPy's rules for comparisons, np.minimum and
-        np.maximum (see _sql_cmp() and _sql_ext())."""
+        np.maximum (NULL reads as NaN)."""
         sa, na, va = self._operand(a)
         sb, nb, vb = self._operand(b)
         nodes = _merge_nodes(_merge_nodes(self._nodes, na), nb)
@@ -575,14 +571,14 @@ class RemoteColumn:
         sb = sb * k if len(sb) == 1 else sb
         lgl = False
         if op == "**":
-            sql = [_sql_pow(x, y, None if isinstance(b, RemoteColumn) else b) for x, y in zip(sa, sb)]
+            sql = [_sql_fn("power", x, y) for x, y in zip(sa, sb)]
         elif op in _CMP:
-            sql, lgl = [_sql_cmp(op, x, y) for x, y in zip(sa, sb)], True
+            sql, lgl = ["CAST(%s AS DOUBLE)" % _sql_compare(op, x, y) for x, y in zip(sa, sb)], True
         elif op in ("&", "|"):
             _logical(a, b)
             sql, lgl = ["(%s * %s)" % (x, y) if op == "&" else "greatest(%s, %s)" % (x, y) for x, y in zip(sa, sb)], True
         elif op in ("greatest", "least"):
-            sql = [_sql_ext(op, x, y) for x, y in zip(sa, sb)]
+            sql = [_sql_fn(op, x, y) for x, y in zip(sa, sb)]
             # (of two Boolean operands, never missing: Boolean, as numpy's maximum of booleans)
             lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (a, b))
         else:
@@ -726,9 +722,9 @@ class RemoteColumn:
 
     def _test(self, f: str) -> "RemoteColumn":
         """np.isnan (f "isnan": NULL too, as NULL reads as NaN), np.isinf, np.isfinite: a Boolean column."""
-        miss = "TRUE" if f == "isnan" else "FALSE"
-        return RemoteColumn(self._design, ["CAST(COALESCE(%s(CAST(%s AS DOUBLE)), %s) AS DOUBLE)" % (f, s, miss)
-                                           for s in self._sql], self._nodes, vec=self._vec, lgl=True)
+        fn = "missing" if f == "isnan" else f
+        return RemoteColumn(self._design, ["CAST(%s AS DOUBLE)" % _sql_fn(fn, s) for s in self._sql], self._nodes,
+                            vec=self._vec, lgl=True)
 
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
         if method != "__call__" or kwargs:
@@ -751,7 +747,7 @@ class RemoteColumn:
             if ufunc is np.positive:
                 return +self
             if ufunc is np.log:  # (R's log: -Inf at 0, NaN below, where DuckDB's ln() raises)
-                return self._unary(lambda s: _sql_rlog("CAST(%s AS DOUBLE)" % s))
+                return self._unary(lambda s: _sql_fn("log", s))
         return NotImplemented
 
     def __bool__(self) -> bool:
@@ -773,22 +769,7 @@ _BINARY = {np.add: "+", np.subtract: "-", np.multiply: "*", np.true_divide: "/",
            np.less: "<", np.less_equal: "<=", np.greater: ">", np.greater_equal: ">=", np.equal: "==",
            np.not_equal: "!=", np.logical_and: "&", np.logical_or: "|", np.bitwise_and: "&", np.bitwise_or: "|",
            np.maximum: "greatest", np.minimum: "least"}
-_CMP = {"<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "=", "!=": "="}
-_NAN = "CAST('NaN' AS DOUBLE)"
-
-
-def _sql_cmp(op: str, a: str, b: str) -> str:
-    """A comparison with NumPy's rules, 0 or 1 as DOUBLE: False where either side is NaN or NULL (DuckDB orders NaN
-    above every number, with NaN = NaN, and a comparison with NULL is NULL), True there for !=."""
-    t = "COALESCE(NULLIF(CAST(%s AS DOUBLE), %s) %s NULLIF(CAST(%s AS DOUBLE), %s), FALSE)" % (a, _NAN, _CMP[op], b, _NAN)
-    return "CAST(%s%s AS DOUBLE)" % ("NOT " if op == "!=" else "", t)
-
-
-def _sql_ext(fun: str, a: str, b: str) -> str:
-    """np.maximum / np.minimum (DuckDB's greatest / least): NaN where either side is NaN or NULL, as NumPy (greatest()
-    and least() skip NULL, and least() skips NaN)."""
-    return ("(CASE WHEN NULLIF(CAST({a} AS DOUBLE), {n}) IS NULL OR NULLIF(CAST({b} AS DOUBLE), {n}) IS NULL "
-            "THEN {n} ELSE {f}(CAST({a} AS DOUBLE), CAST({b} AS DOUBLE)) END)").format(a=a, b=b, n=_NAN, f=fun)
+_CMP = ("<", "<=", ">", ">=", "==", "!=")
 
 
 def _logical(*xs: Any) -> None:
@@ -797,21 +778,6 @@ def _logical(*xs: Any) -> None:
         if not ((isinstance(x, RemoteColumn) and x._lgl) or isinstance(x, (bool, np.bool_))):
             raise TypeError("&, | and ~ combine Boolean remote columns (comparisons such as `col > 0`) and True or "
                             "False; for a numeric column, compare it first (`col != 0`).")
-
-
-def _sql_pow(a: str, b: str, e2: Any) -> str:
-    """x ** y with R's R_pow() where DuckDB's pow() differs (xtx_sql_pow()): x ** 0 and 1 ** y are 1 for any x and
-    y (NA and NaN included), and a negative base with an infinite power, or -Inf with a power that is not an
-    integer, gives NaN.  A power that is a nonzero integer needs none of this."""
-    if (e2 is not None and _is_number(e2) and math.isfinite(float(e2)) and float(e2) != 0
-            and float(e2) == round(float(e2))):
-        # Only duplicate a double column reference, never arbitrary SQL.
-        if float(e2) == 2 and _core.sql_is_column(a):
-            return f"({a} * {a})"
-        return "pow(%s, %s)" % (a, b)
-    return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
-            "WHEN {a} < 0 AND (isinf(CAST({b} AS DOUBLE)) OR (isinf(CAST({a} AS DOUBLE)) AND {b} <> floor({b}))) "
-            "THEN CAST('NaN' AS DOUBLE) ELSE pow({a}, {b}) END)").format(a=a, b=b)
 
 
 class RemoteColumnT:

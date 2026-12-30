@@ -109,10 +109,15 @@ def _sql_double(x: float) -> str:
     return "CAST('%s' AS DOUBLE)" % s
 
 
-def _sql_rlog(v: str) -> str:
-    # log() as R computes it at 0 and below (DuckDB's raises an error there)
-    return ("(CASE WHEN {0} = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN {0} < 0 THEN CAST('NaN' AS DOUBLE) "
-            "ELSE ln({0}) END)").format(v)
+def _sql_fn(name: str, *args: str) -> str:
+    """A function of SQL expressions, as the core writes it (xtx_sql_fn() in core/sqltext.c)."""
+    return _core.sql_text("fn", name, args)
+
+
+def _sql_compare(op: str, a: str, b: str) -> str:
+    """A comparison of NumPy: a missing value is NaN, which is unequal to every value and neither less nor greater
+    (XTX_SQL_NEVER of xtx_sql_condition() in core/sqltext.c)."""
+    return _core.sql_text("condition", op, a, True, b, True, 2)
 
 
 _UNARY = {"exp": "exp", "sqrt": "sqrt", "abs": "abs"}
@@ -235,15 +240,7 @@ class _Translator:
             if op:
                 return "(%s %s %s)" % (self.tr(e.left), op, self.tr(e.right))
             if isinstance(e.op, ast.Pow):
-                a, b = self.tr(e.left), self.tr(e.right)
-                # NumPy defines both identities even for missing values.
-                # Validate both operands before folding a constant.
-                if ((isinstance(e.right, ast.Constant) and e.right.value == 0)
-                        or (isinstance(e.left, ast.Constant) and e.left.value == 1)):
-                    return "CAST(1 AS DOUBLE)"
-                if isinstance(e.right, ast.Constant):
-                    return f"pow({a}, {b})"
-                return f"(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) ELSE pow({a}, {b}) END)"
+                return _sql_fn("power", self.tr(e.left), self.tr(e.right))
             raise _Untranslatable("an operator that has no translation")
         if isinstance(e, ast.Call):
             fn = e.func
@@ -258,8 +255,8 @@ class _Translator:
                 arg = self.tr(e.args[0])
                 if self.duckdb and "CASE WHEN" in arg:
                     # Keep nested domain guards linear in DuckDB.
-                    return f"list_transform([{arg}], lambda xtx_arg: {_sql_rlog('xtx_arg')})[1]"
-                return _sql_rlog(arg)
+                    return f"list_transform([{arg}], lambda xtx_arg: {_sql_fn('log', 'xtx_arg')})[1]"
+                return _sql_fn("log", arg)
             if name in _UNARY:
                 return "%s(%s)" % (_UNARY[name], self.tr(e.args[0]))
             raise _Untranslatable(f"{name}() has no translation")
@@ -492,7 +489,7 @@ class RemoteDesign(_RemoteRows):
         if self._n is None:
             if _explain.previewing.get():
                 raise _explain.Pending()
-            df = self._query(f"SELECT COUNT(*) AS n FROM ({self._source}) AS s WHERE {self._filter}")
+            df = self._query(_core.sql_text("count", self._source, self._filter))
             self._remember_n(df["n"].iloc[0])
         return self._n
 
@@ -1031,21 +1028,12 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
 
 
 def _var_ok(v: _Var) -> str:
-    """The condition that variable v is present in a row, as the R package writes it."""
-    if v.kind == "factor":
-        cond = "s.%s IS NOT NULL" % _quote([v.col])[0]
-    else:
-        cond = "(%s) IS NOT NULL AND NOT isnan(%s)" % (v.sql, v.sql)
-    return "(%s)" % cond
+    """The condition that variable v is present in a row."""
+    return _core.sql_text("var_ok", 1 if v.kind == "factor" else 3, v.col, v.sql, None)
 
 
 def _filter(vars_: list[_Var]) -> str:
-    cond = []
-    for v in vars_:
-        c = _var_ok(v)
-        if c not in cond:
-            cond.append(c)
-    return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
+    return _core.sql_text("filter_ok", [_var_ok(v) for v in vars_])
 
 
 def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None,

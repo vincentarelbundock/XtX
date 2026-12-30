@@ -647,7 +647,7 @@ Ops.xtx_column <- function(e1, e2) {
             lg <- xtx_column_lgl(e1)
             ## (a number is FALSE where it is 0, as in R: !x is x == 0, NA
             ## where x is NA or NaN)
-            sql <- ifelse(lg, sprintf("(NOT %s)", u$sql), sprintf("(NULLIF(%s, CAST('NaN' AS DOUBLE)) = 0)", u$sql))
+            sql <- ifelse(lg, sprintf("(NOT %s)", u$sql), xtx_sql_compare("==", u$sql, "0", nan_a = TRUE))
             out <- unclass(xtx_column(u$frame, sql, notnull = xtx_operand_notnull(e1) & lg, lgl = TRUE))
             ## (only the negation of a logical column is that column again)
             if (all(lg)) {
@@ -676,7 +676,7 @@ Ops.xtx_column <- function(e1, e2) {
         col <- unclass(if (is.character(e1)) e2 else e1)$sql
         return(xtx_column(
             frame,
-            sprintf("(%s %s %s)", col, if (op == "==") "=" else "<>", xtx_db_string(xtx_con(frame), str)),
+            xtx_sql_compare(op, col, xtx_db_string(xtx_con(frame), str)),
             lgl = TRUE
         ))
     }
@@ -690,44 +690,22 @@ Ops.xtx_column <- function(e1, e2) {
     b <- rep_len(b, k)
     ## Comparisons with NaN are NA in R, but true or false in DuckDB (which
     ## orders NaN above every number and has NaN = NaN): compare with NaN
-    ## made NULL (NULLIF(v, NaN), as NaN = NaN only for NaN, keeps v once in
-    ## the expression), so that NaN or NULL on either side gives NULL.
+    ## made NULL, so that NaN or NULL on either side gives NULL.
     if (op %in% c("==", "!=", "<", ">", "<=", ">=")) {
         ## (two logical operands compare as they are; a logical column
         ## against a number is 0 or 1, as in R)
         la <- rep_len(xtx_operand_lgl(e1), k)
         lb <- rep_len(xtx_operand_lgl(e2), k)
-        nn <- function(v, e, cast) {
-            if (xtx_is_column(e)) {
-                ## (a value stored as text or integer is never NaN)
-                return(ifelse(
-                    cast,
-                    sprintf("CAST(%s AS DOUBLE)", v),
-                    ifelse(
-                        rep_len(!xtx_column_type(e) %in% c("", "double"), k),
-                        v,
-                        sprintf("NULLIF(%s, CAST('NaN' AS DOUBLE))", v)
-                    )
-                ))
-            }
-            if (is.nan(e)) {
-                return("CAST(NULL AS DOUBLE)")
-            }
-            if (is.logical(e) && !is.na(e)) {
-                return(ifelse(la & lb, v, xtx_sql_double(as.numeric(e))))
-            }
-            v
-        }
-        a <- nn(a, e1, la & !lb)
-        b <- nn(b, e2, lb & !la)
-        ## (two logical columns: no NaN to guard)
         both <- la & lb
-        if (any(both)) {
-            if (xtx_is_column(e1)) {
-                a[both] <- rep_len(xtx_column_operand(e1), k)[both]
-            }
-            if (xtx_is_column(e2)) b[both] <- rep_len(xtx_column_operand(e2), k)[both]
+        number <- function(v, e) {
+            if (xtx_is_column(e)) return(sprintf("CAST(%s AS DOUBLE)", v))
+            if (is.nan(e)) return("CAST(NULL AS DOUBLE)")
+            if (is.logical(e) && !is.na(e)) xtx_sql_double(as.numeric(e)) else v
         }
+        convert <- function(v, e, lgl) ifelse(both | (xtx_is_column(e) & !lgl), v, number(v, e))
+        ## (a value stored as text, integer or logical is never NaN)
+        nan <- function(e) if (xtx_is_column(e)) rep_len(xtx_column_type(e) %in% c("", "double"), k) else FALSE
+        sql <- xtx_sql_compare(op, convert(a, e1, la), convert(b, e2, lb), nan(e1) & !la, nan(e2) & !lb)
     }
     if (op %in% c("&", "|")) {
         ## (a number is TRUE where it is not 0, as in R)
@@ -735,7 +713,7 @@ Ops.xtx_column <- function(e1, e2) {
             if (!xtx_is_column(e)) {
                 return(if (is.numeric(e) && !is.na(e)) (if (e != 0) "TRUE" else "FALSE") else v)
             }
-            ifelse(rep_len(xtx_column_lgl(e), k), v, sprintf("(NULLIF(%s, CAST('NaN' AS DOUBLE)) <> 0)", v))
+            ifelse(rep_len(xtx_column_lgl(e), k), v, xtx_sql_compare("!=", v, "0", nan_a = TRUE))
         }
         a <- tr(a, e1)
         b <- tr(b, e2)
@@ -751,13 +729,13 @@ Ops.xtx_column <- function(e1, e2) {
         "-" = ,
         "*" = ,
         "/" = sprintf("(%s %s %s)", a, op, b),
-        "^" = xtx_sql_pow(a, b, e2),
-        "==" = sprintf("(%s = %s)", a, b),
-        "!=" = sprintf("(%s <> %s)", a, b),
+        "^" = xtx_sql_fn("pow", a, b),
+        "==" = ,
+        "!=" = ,
         "<" = ,
         ">" = ,
         "<=" = ,
-        ">=" = sprintf("(%s %s %s)", a, op, b),
+        ">=" = sql,
         "&" = sprintf("(%s AND %s)", a, b),
         "|" = sprintf("(%s OR %s)", a, b),
         stop(sprintf("`%s` is not supported for remote columns.", op), call. = FALSE)
@@ -812,7 +790,7 @@ is.na.xtx_column <- function(x) !xtx_c_present(x)
 is.nan.xtx_column <- function(x) {
     xtx_column(
         unclass(x)$frame,
-        sprintf("COALESCE(isnan(CAST(%s AS DOUBLE)), FALSE)", unclass(x)$sql),
+        xtx_sql_fn("isnan", unclass(x)$sql),
         notnull = TRUE,
         lgl = TRUE
     )
@@ -825,7 +803,7 @@ is.finite.xtx_column <- function(x) xtx_c_is_finite(x)
 is.infinite.xtx_column <- function(x) {
     xtx_column(
         unclass(x)$frame,
-        sprintf("COALESCE(isinf(CAST(%s AS DOUBLE)), FALSE)", unclass(x)$sql),
+        xtx_sql_fn("isinf", unclass(x)$sql),
         notnull = TRUE,
         lgl = TRUE
     )
@@ -853,7 +831,7 @@ Math.xtx_column <- function(x, ...) {
         exp = sprintf("exp(%s)", a),
         sqrt = sprintf("sqrt(%s)", a),
         abs = sprintf("abs(%s)", a),
-        log1p = xtx_sql_log1p(sprintf("CAST(%s AS DOUBLE)", a)),
+        log1p = xtx_sql_fn("log1p", sprintf("CAST(%s AS DOUBLE)", a)),
         expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
             xtx_sql_macro_expm1(unclass(x)$frame)
@@ -884,7 +862,7 @@ Math.xtx_column <- function(x, ...) {
 xtx_column_log <- function(x, base) {
     xv <- sprintf("CAST(%s AS DOUBLE)", unclass(x)$sql)
     if (missing(base)) {
-        return(xtx_column(unclass(x)$frame, xtx_sql_rlog(xv)))
+        return(xtx_column(unclass(x)$frame, xtx_sql_fn("log", xv)))
     }
     if (xtx_is_column(base)) {
         f <- xtx_column_frame(x, base)
@@ -893,103 +871,12 @@ xtx_column_log <- function(x, base) {
         if (!(length(xv) %in% c(1L, k)) || !(length(bv) %in% c(1L, k))) {
             stop("log() of remote columns with different numbers of columns.", call. = FALSE)
         }
-        xv <- rep_len(xv, k)
-        bv <- rep_len(bv, k)
-        sql <- sprintf(
-            "(CASE WHEN %1$s = 10 THEN %2$s WHEN %1$s = 2 THEN %3$s ELSE %4$s / %5$s END)",
-            bv,
-            xtx_sql_rlog(xv, "log10"),
-            xtx_sql_rlog(xv, "log2"),
-            xtx_sql_rlog(xv),
-            xtx_sql_rlog(bv)
-        )
-        return(xtx_column(f, sql))
+        return(xtx_column(f, xtx_sql_fn("logb", xv, bv)))
     }
     if (!(is.numeric(base) || is.logical(base)) || length(base) != 1L || !is.null(dim(base))) {
         stop("log() of a remote column: `base` must be one number or a column of the same design.", call. = FALSE)
     }
-    xtx_column(unclass(x)$frame, xtx_sql_log(xv, base))
-}
-
-## R_log(v) in SQL, `v` a DOUBLE operand (named three times: a short one);
-## `fun` ln, log2 or log10.
-xtx_sql_rlog <- function(v, fun = "ln") {
-    sprintf(
-        "(CASE WHEN %1$s = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN %1$s < 0 THEN CAST('NaN' AS DOUBLE) ELSE %2$s(%1$s) END)",
-        v,
-        fun
-    )
-}
-
-## log(v, base) in SQL as R computes it (see xtx_column_log()), `v` a DOUBLE
-## operand, `base` one number or logical.
-xtx_sql_log <- function(v, base) {
-    base <- as.double(base)
-    if (!is.na(base) && base == 10) {
-        return(xtx_sql_rlog(v, "log10"))
-    }
-    if (!is.na(base) && base == 2) {
-        return(xtx_sql_rlog(v, "log2"))
-    }
-    ## R_log(base), in R (NA is NULL: the result is NA)
-    den <- if (is.na(base) && !is.nan(base)) {
-        "CAST(NULL AS DOUBLE)"
-    } else {
-        xtx_sql_double(
-            if (is.nan(base)) {
-                NaN
-            } else if (base > 0) {
-                log(base)
-            } else if (base == 0) {
-                -Inf
-            } else {
-                NaN
-            }
-        )
-    }
-    sprintf("(%s / %s)", xtx_sql_rlog(v), den)
-}
-
-## log1p(v) in SQL, `v` a DOUBLE operand (named several times: a short
-## one). DuckDB has no log1p(), and ln(1 + v) loses the digits of v near 0:
-## with u = 1 + v rounded, ln(u) * v / (u - 1) is accurate to a few ulps
-## (Goldberg 1991, Theorem 4), and v itself where u rounds to 1. As R: -Inf
-## at -1, NaN below (and at -Inf), Inf at Inf, NaN for NaN, NA for NA.
-xtx_sql_log1p <- function(v) {
-    sprintf(
-        paste(
-            "(CASE WHEN %1$s = -1 THEN CAST('-Infinity' AS DOUBLE)",
-            "WHEN %1$s < -1 THEN CAST('NaN' AS DOUBLE)",
-            "WHEN 1 + %1$s = 1 OR isinf(%1$s) THEN %1$s",
-            "ELSE ln(1 + %1$s) * %1$s / ((1 + %1$s) - 1) END)"
-        ),
-        v
-    )
-}
-
-## x^y in SQL (a, b the SQL of the operands, e2 the R operand y), with R's
-## R_pow() where DuckDB's pow() differs: x^0 and 1^y are 1 for any x and y
-## (NA and NaN included; pow(NULL, 0) is NULL), and a negative base with
-## an infinite power, or -Inf with a power that is not an integer, gives
-## NaN. A power that is a nonzero integer (as y^2) needs none of this.
-xtx_sql_pow <- function(a, b, e2, square = TRUE) {
-    if (!xtx_is_column(e2) && is.numeric(e2) && length(e2) == 1L && is.finite(e2) && e2 != 0 && e2 == round(e2)) {
-        ## Multiplication is safe for a double column reference. Never
-        ## duplicate arbitrary SQL expressions (they may be volatile).
-        if (square && e2 == 2 && all(.Call(C_xtx_c_sql_is_column, a))) {
-            return(sprintf("(%s * %s)", a, a))
-        }
-        return(sprintf("pow(%s, %s)", a, b))
-    }
-    sprintf(
-        paste(
-            "(CASE WHEN %2$s = 0 OR %1$s = 1 THEN CAST(1 AS DOUBLE)",
-            "WHEN %1$s < 0 AND (isinf(CAST(%2$s AS DOUBLE)) OR (isinf(CAST(%1$s AS DOUBLE)) AND %2$s <> floor(%2$s)))",
-            "THEN CAST('NaN' AS DOUBLE) ELSE pow(%1$s, %2$s) END)"
-        ),
-        a,
-        b
-    )
+    xtx_column(unclass(x)$frame, xtx_sql_fn("logb", xv, xtx_column_operand(as.double(base))))
 }
 
 ## pmax/pmin with R's missing values: DuckDB's greatest() and least() skip
@@ -1003,7 +890,7 @@ xtx_c_pmax <- function(x, y) {
     if (is.null(f)) {
         return(pmax(x, y))
     }
-    xtx_sql_pext(f, x, y, "greatest", "<=")
+    xtx_column(f, xtx_sql_fn("greatest", xtx_column_arith(x), xtx_column_arith(y)))
 }
 
 xtx_c_pmin <- function(x, y) {
@@ -1011,40 +898,7 @@ xtx_c_pmin <- function(x, y) {
     if (is.null(f)) {
         return(pmin(x, y))
     }
-    xtx_sql_pext(f, x, y, "least", ">=")
-}
-
-xtx_sql_pext <- function(f, x, y, fun, cmp) {
-    num <- function(v) !xtx_is_column(v) && is.numeric(v) && length(v) == 1L && is.finite(v)
-    a <- xtx_column_arith(x)
-    b <- xtx_column_arith(y)
-    nan <- "CAST('NaN' AS DOUBLE)"
-    if (num(x) || num(y)) {
-        if (num(x)) {
-            cc <- a
-            v <- b
-        } else {
-            cc <- b
-            v <- a
-        }
-        return(xtx_column(
-            f,
-            sprintf("CASE WHEN NULLIF(%1$s, %3$s) %4$s %2$s THEN %2$s ELSE %1$s END", v, cc, nan, cmp)
-        ))
-    }
-    xtx_column(
-        f,
-        sprintf(
-            paste(
-                "CASE WHEN NULLIF(%2$s, %3$s) IS NULL THEN %2$s",
-                "WHEN NULLIF(%1$s, %3$s) IS NULL THEN %1$s ELSE %4$s(%1$s, %2$s) END"
-            ),
-            a,
-            b,
-            nan,
-            fun
-        )
-    )
+    xtx_column(f, xtx_sql_fn("least", xtx_column_arith(x), xtx_column_arith(y)))
 }
 
 ## Internal pmax/pmin for the fits (qpr8), only where the inputs are never
@@ -2326,7 +2180,7 @@ xtx_c_is_finite <- function(x) {
     }
     xtx_column(
         unclass(x)$frame,
-        sprintf("COALESCE(isfinite(CAST(%s AS DOUBLE)), FALSE)", unclass(x)$sql),
+        xtx_sql_fn("isfinite", unclass(x)$sql),
         notnull = TRUE,
         lgl = TRUE
     )
