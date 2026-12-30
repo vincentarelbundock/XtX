@@ -59,6 +59,7 @@ def test_rows_selection_scale_and_new_data():
 
 def test_polars_and_context():
     pl = pytest.importorskip("polars")
+    pytest.importorskip("pyarrow")  # (Polars needs it for the text columns)
     d = _na_frame().reset_index(drop=True)
     dp = pl.from_pandas(d)
     D = design_matrix("y ~ x + z", dp)

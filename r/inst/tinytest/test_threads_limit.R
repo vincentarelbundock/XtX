@@ -41,8 +41,8 @@ run <- function(quota, code) {
     ))
 }
 m <- XtX:::xtx_max_threads()
-if (nzchar(Sys.getenv("OMP_NUM_THREADS")) || m < 6L || !identical(run(100, "cat(1)"), "1")) {
-    exit_file("no control group of this user, or too few processors")
+if (nzchar(Sys.getenv("OMP_NUM_THREADS")) || XtX:::xtx_is_r_check() || m < 6L || !identical(run(100, "cat(1)"), "1")) {
+    exit_file("no control group of this user, too few processors, or R CMD check (one thread by default)")
 }
 expect_identical(run(250, "cat(XtX:::design_threads())"), "2")
 expect_identical(run(250, "options(xtx.threads = 4); cat(XtX:::design_threads())"), "4")
