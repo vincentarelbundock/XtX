@@ -25,6 +25,8 @@
   columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
   missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
   a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
+* A factor made by hand with codes outside its levels gives missing values in
+  `as.matrix()` of a design, as in its products; memory beside the contrasts was read.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
