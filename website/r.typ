@@ -43,7 +43,7 @@ d$wage <- 10 + 0.2 * d$hours + 5 * (d$educ == "graduate") + rnorm(n, sd = 3)
 
 = Making a design
 
-#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$.
+#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$. It does not copy the columns: code that changes values in place, such as `set()` or `:=` on some rows of a `data.table`, changes an existing design too.
 
 ```r
 D <- design_matrix(wage ~ hours * educ, d)
