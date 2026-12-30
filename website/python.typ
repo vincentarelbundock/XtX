@@ -330,6 +330,7 @@ Such a column is lazy: the database computes it when a sum, a product or its val
   [`e.to_frame(keep="id")`], [the values, with columns that identify the rows],
   [`R.filter(R.column("hours") > 40)`], [a design of the rows that satisfy a condition],
   [`R.column("w") * R`], [a design with scaled rows],
+  [`XtX.design_statistic(e * R, "sum", by="firm")`], [the sums of the scores by firm, for clustered standard errors],
   [`XtX.column_stack([R, e])`], [columns side by side, with `Z.T @ Z`, `Z @ b` and `Z.sum(axis=0)`],
   [`XtX.design_groups(R, "firm")`], [a grouping by one column of the table],
 )

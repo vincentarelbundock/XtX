@@ -247,7 +247,7 @@ _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
   ]
 ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. The sums of `e_i x_i` by cluster come from `design_statistic()`, on the scaled design `e * D` in R and with `weights=e` in Python. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. The sums of `e_i x_i` by cluster come from `design_statistic()`, on the scaled design `e * D`. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -291,7 +291,7 @@ h_r = XtX.quadratic_diagonal(Dr, bread_r)   # hat values, a lazy column
 V_hc3 = bread_r @ Dr.crossprod(weights=(e_r / (1 - h_r)) ** 2) @ bread_r
 
 def cluster_meat(by):                                   # with the correction G / (G - 1)
-    S = XtX.design_statistic(Dr, "sum", by=by, weights=e_r).to_numpy()
+    S = XtX.design_statistic(e_r * Dr, "sum", by=by).to_numpy()
     G = S.shape[0]
     return G / (G - 1) * S.T @ S
 V_cl = (n_r - 1) / (n_r - k_r) * bread_r @ cluster_meat("cl") @ bread_r

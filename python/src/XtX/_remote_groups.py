@@ -248,8 +248,7 @@ class RemoteGroupsT:
             if not isinstance(other.group, RemoteGroups):
                 raise TypeError("Use two groupings of the same remote design.")
             return _crosstab(g, other.group, other.weights)
-        if isinstance(other, RemoteScaled) and executing.get() is not None:
-            g._check_design(other._base)
+        if isinstance(other, RemoteScaled):
             return g._statistic(other._base, "sum", other._s)
         if isinstance(other, RemoteDesign):
             return g._statistic(other, "sum", None)

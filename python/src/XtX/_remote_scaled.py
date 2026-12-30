@@ -63,13 +63,14 @@ class RemoteScaled(_RemoteRows):
       ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;
     * ``@ b``: the column ``s * (D @ b)``; :func:`quadratic_diagonal`: diag(S X V X' S), from the
       products ``s * (X u)``, scaled before they are squared;
-    * ``design_statistic(stat)`` without ``by``.
+    * :func:`design_statistic`: also by group, and ``g.T @ S`` for a grouping ``g``, as in the sums of the scores
+      ``e * D`` by cluster.
 
     ``weights`` are independent of the scale (a column or SQL expression of the table, or a column of ``D``);
     ``y``, ``weights`` and the scale are columns of ``D``, and ``column()`` makes columns of ``D``.  A missing
     scale (NULL or NaN) makes the products missing, as a missing weight does.  Arrays and lists are refused: an
-    array has no row alignment with the remote rows.  ``design_statistic(by=...)`` and
-    ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix can
+    array has no row alignment with the remote rows.
+    ``filter()`` is not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix can
     apply the scale to each design column separately when squaring it would overflow or underflow.
 
     Examples
@@ -195,11 +196,8 @@ class RemoteScaled(_RemoteRows):
         return self._base.column(column)
 
     def _statistic(self, stat: str, by: Any, w: Any):
-        if by is not None:
-            raise NotImplementedError("design_statistic(by=) is not available on a scaled remote design; scale "
-                                      "within the statistic instead: weights=s * w.")
-        s = self.mean(weights=w) if stat == "mean" else self.sum(weights=w)
-        return s
+        # (design_statistic() gives the sums by group to the design, with the scale as a weight)
+        return self.mean(weights=w) if stat == "mean" else self.sum(weights=w)
 
     def filter(self, predicate: Any):
         raise NotImplementedError("filter() is not available on a scaled remote design: filter the design, then scale "

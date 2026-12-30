@@ -151,6 +151,9 @@ def test_products(con, formula):
     e, u = r.lhs - R @ np.arange(p), d["y"].to_numpy() - D @ np.arange(p)
     np.testing.assert_allclose((e**2).sum(), (u**2).sum())
     np.testing.assert_allclose(R.crossprod(weights=e**2), D.crossprod(weights=u**2))
+    for stat in ("sum", "mean"):
+        a, b = XtX.design_statistic(e * R, stat, by="g"), XtX.design_statistic(u * D, stat, by="g")
+        np.testing.assert_allclose(a.values[np.argsort(a.index)], b.values[np.argsort(b.index)], atol=1e-8)
 
 
 def test_factor_products(con):

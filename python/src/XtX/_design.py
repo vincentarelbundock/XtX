@@ -1053,21 +1053,23 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
     from ._remote_columns import RemoteColumn
+    from ._statistics import _remote
 
     if isinstance(x, RemoteColumn):
-        from ._statistics import _remote
-
         return _remote(x, stat, by, weights, False)
     if isinstance(x, (RemoteDesign, RemoteScaled)):
-        if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
-            from ._remote_groups import _Grouped
-            values = by._statistic(x, stat, weights)
-            return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
-        if isinstance(by, RemoteGroups):  # (a scaled design: its own error, groups of it are not supported)
-            return x._statistic(stat, by, weights)
-        if by is not None and not isinstance(by, (str, RemoteColumn)):
+        if by is not None and not isinstance(by, (str, RemoteColumn, RemoteGroups)):
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
+        if by is not None and isinstance(x, RemoteScaled):
+            if stat == "mean" or weights is not None:  # (the scale is not in the denominator, and s * w can overflow)
+                return _remote(x, stat, by, weights, False)
+            x, weights = x._base, x._s
+        if isinstance(by, RemoteGroups):
+            from ._remote_groups import _Grouped
+
+            values = by._statistic(x, stat, weights)
+            return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
         return x._statistic(stat, by, weights)
     x = from_array(x)
     wv = _as_weights(weights, x.n)

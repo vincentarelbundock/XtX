@@ -121,10 +121,47 @@ def test_scale_errors(con):
     with pytest.raises(ValueError, match="another remote design"):
         S.T @ D2.column("y")
     with pytest.raises(NotImplementedError):
-        XtX.design_statistic(S, "sum", by="g")
-    with pytest.raises(NotImplementedError):
         S.filter(D.column("x") > 0)
+    with pytest.raises(TypeError, match="For a remote design `by` is a column of the table"):
+        XtX.design_statistic(S, "sum", by=r.g.to_numpy())
+    with pytest.raises(ValueError, match="another remote design"):
+        XtX.design_groups(D2, "g").T @ S
     assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D.__wrapped__
+
+
+@pytest.mark.parametrize("na", [False, True])
+def test_statistics_by_group_of_scaled_rows(con, na):
+    r, D, E = _setup(con, na=na)
+    con.execute("UPDATE d SET w = NULL WHERE id = ?", [int(r.id.iloc[3])])  # (a missing weight or scale: its group)
+    b, wv = np.linspace(-1, 1, D.p), r.w.where(r.id != r.id.iloc[3]).to_numpy()
+    g, lazy, h = XtX.design_groups(D, "g"), XtX.design_groups(D, "g", lazy=True), XtX.design_groups(E, "g")
+    e, ev = D.column("y") - D @ b, r.y.to_numpy() - E @ b
+    for s, sv in ((e, ev), (D.column("w"), wv), (-2.0, np.full(D.n, -2.0))):
+        for stat in ("sum", "mean", "max", "sd"):
+            want = XtX.design_statistic(sv * E, stat, by="g")
+            for by in ("g", g, lazy):
+                got = XtX.design_statistic(s * D, stat, by=by)
+                assert got.columns == want.columns and list(got.index) == list(want.index)
+                _close(got.to_numpy(), want.values)
+        for weights, v in (("w", wv), (D.column("x") > 0, (r.x > 0).to_numpy(float))):
+            for stat in ("sum", "mean"):
+                want = XtX.design_statistic(sv * E, stat, by="g", weights=v).values
+                for by in ("g", g, lazy):
+                    _close(XtX.design_statistic(s * D, stat, by=by, weights=weights).to_numpy(), want)
+        _close(g.T @ (s * D), h.T @ (sv * E))
+        _close(np.asarray(lazy.T @ (s * D)), h.T @ (sv * E))
+        with XtX.design_fuse() as z:
+            z.output(a=g.T @ (s * D), b=XtX.design_statistic(s * D, "sum", by="g").values, c=(s * D).crossprod())
+        _close(z["a"], h.T @ (sv * E))
+        _close(z["b"], h.T @ (sv * E))
+
+
+def test_scaled_sums_by_group_avoid_intermediate_overflow(con):
+    con.execute("CREATE TABLE d AS SELECT 1e-200 AS x, 1e200 AS s, 1e200 AS w, 'a' AS g")
+    D = design_matrix("~ 0 + x", con, table="d")
+    for by in ("g", XtX.design_groups(D, "g")):
+        for stat, want in (("sum", 1e200), ("mean", 1)):
+            np.testing.assert_allclose(XtX.design_statistic(D.column("s") * D, stat, by=by, weights="w").values, [[want]])
 
 
 def test_filter_matches_memory(con):
