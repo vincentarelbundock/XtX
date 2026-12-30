@@ -2,8 +2,8 @@
 ## core/dialect.c). Every statement is written in DuckDB's SQL. The
 ## connection of another database is held as an `xtx_db`, a list with the DBI
 ## connection (`con`), the name of its SQL (`dialect`) and the names of its
-## Boolean and text columns (`state$cols`, with "b" or "t" for each in
-## `state$kinds`), and the functions below, which stand for
+## Boolean, text and numeric columns (`state$cols`, with "b", "t" or "n" for
+## each in `state$kinds`), and the functions below, which stand for
 ## those of DBI everywhere in the package, translate each statement just
 ## before it is sent. With a DuckDB connection they are DBI's functions.
 
@@ -174,7 +174,8 @@ xtx_db_proto <- function(con, select) {
                                  text = character(), integer = integer(), blob = I(list()), double())
         }
     }
-    kinds <- vapply(proto, function(v) if (is.logical(v)) "b" else if (is.character(v)) "t" else "", "")
+    kind <- function(v) if (is.logical(v)) "b" else if (is.character(v)) "t" else if (is.numeric(v)) "n" else ""
+    kinds <- vapply(proto, kind, "")
     con$state$cols <- names(proto)[nzchar(kinds)]
     con$state$kinds <- paste(kinds, collapse = "")
     proto

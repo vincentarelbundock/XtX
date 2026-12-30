@@ -1080,8 +1080,8 @@ int xtx_sql_alpha(int c);
    "mariadb", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
 int xtx_sql_dialect(const char *name);
 /* A statement of the package, in the SQL of a database (a copy); `cols`: the names of the Boolean columns of the
-   source, which some databases do not cast to numbers, and of its text columns, which some compare without case;
-   `kinds`: one character for each, 'b' or 't'.  NULL when memory runs out. */
+   source, which some databases do not cast to numbers, of its text columns, which some compare without case, and of
+   those of numbers, which can hold text in SQLite; `kinds`: one character for each, 'b', 't' or 'n'.  NULL when memory runs out. */
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds);
 
 /* A token of a statement: its kind k (i name, q "name", s string, n number, o operator of two characters, else the

@@ -50,7 +50,8 @@
   lagged` and small, it could keep the three: standard errors were then
   millions of times too large, without a warning. In memory and in a database.
 * In SQLite, text in a numeric column, such as `"NA"` or `""` from a CSV file,
-  is an error that names the column. It counted as 0, without a warning.
+  is an error that names the column. It counted as 0, without a warning. The
+  same inside an expression, such as `DBI::SQL("y * 2")`, and in a `subset`.
 * `crossprod(D, y)`, `colSums(D)` and `gram_diagonal(D)` stay fast for factors
   with many levels. They were 10 to 100 times slower for one factor of more
   than about 2,900 levels, or for two, such as firms and workers, whose

@@ -886,6 +886,20 @@ def test_text_in_a_row_that_a_design_of_sqlite_does_not_use():
         D.filter(D.column("w") == 1).crossprod()
 
 
+def test_text_inside_an_expression_of_sqlite():
+    """The check is at the operands: a value that the user compares with a text first is a number again."""
+    D = model_matrix("~ w", _with_text("y", "NA"), materializer=M, materializer_params={"table": "t"})
+    for sql in ("y * 2", "w - Y", "-y", "(y) / 2", 'exp("y")', "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
+                "CAST(y AS REAL)", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2"):
+        for f in (lambda: D.T @ sql, lambda: D.crossprod(weights=sql)):
+            with pytest.raises(ValueError, match='(?i)Column `y` has the text "NA"'):
+                f()
+    clean = model_matrix("~ w", _with_text("y", 0), materializer=M, materializer_params={"table": "t"})
+    for sql, same in (("coalesce(NULLIF(y, 'NA'), 0) * 2", "y * 2"), ("CASE WHEN y <> 'NA' THEN y * 2 ELSE 0 END", "y * 2"),
+                      ("length(f || y) * 0 + w", "w")):
+        np.testing.assert_allclose(D.T @ sql, clean.T @ same, rtol=1e-14)
+
+
 @pytest.mark.parametrize("column", ["f", "d"])
 def test_a_text_or_date_column_is_not_a_response(column):
     D = model_matrix("~ x", _with_text(), materializer=M, materializer_params={"table": "t"})

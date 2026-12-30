@@ -238,4 +238,26 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
     D <- design_matrix(~x, con, table = "t")
     expect_equal(crossprod(D[with(D, w == 1), ])[1L, 1L], 5)
     expect_error(crossprod(D[with(D, w == 2), ]), "Column `x` has the text")
+    ## (but a text that decides which rows the design uses is an error)
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6)$x), "Column `x` has the text")
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6 & w == 2)$x), "Column `x` has the text")
+    expect_equal(nrow(design_matrices(~w, con, table = "t", subset = x > 6 & w == 1)$x), 3)
+
+    ## In the SQL of a user, the check is at the operands: a value that the
+    ## user compares with a text first is a number again.
+    D <- fill("y", "NA")
+    for (sql in c("y * 2", "w - Y", "-y", "(y) / 2", "exp(\"y\")", "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
+                  "CAST(y AS REAL)", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
+        expect_error(crossprod(D, DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+        expect_error(crossprod(D, weights = DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+    }
+    v <- replace(d$y, 5L, 0)
+    for (e in list(
+        list("coalesce(NULLIF(y, 'NA'), 0) * 2", 2 * v), list("CASE WHEN y <> 'NA' THEN y * 2 ELSE 0 END", 2 * v),
+        list("CASE typeof(y) WHEN 'text' THEN 0 ELSE y + 1 END", replace(v + 1, 5L, 0)),
+        list("length(f || y) * 0 + w", d$w), list("(y = 'NA') + 0", replace(0 * v, 5L, 1)), list("w * 2", 2 * d$w)
+    )) {
+        used <- stats::complete.cases(d[c("x", "k")])
+        expect_equal(crossprod(D, DBI::SQL(e[[1L]]))[1L], sum(e[[2L]][used]), info = e[[1L]])
+    }
 })
