@@ -68,8 +68,7 @@ expect_identical(g$map, match(keys, u))
 expect_identical(g$first, match(u, keys))
 expect_identical(g$counts, tabulate(g$map))
 
-# the bucket count before the search, with a limit below the rows
-# (xtx_fit_groups()): NULL as soon as one numeric column has more distinct
+# the bucket count before the search, with a limit below the rows: NULL as soon as one numeric column has more distinct
 # values than the limit, otherwise the same groups as the search alone
 row_groups_ratio <- function(x, ratio) {
     J <- XtX:::as_jac(design_matrix(~x, data.frame(x = x)))

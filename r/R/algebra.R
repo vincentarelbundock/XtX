@@ -600,11 +600,7 @@ quadratic_diagonal <- function(x, V) {
 ## without groups, only slower. Groups derived from those of the designs
 ## (xtx_groups_from_designs(), no search) are used when they are below the
 ## limit.
-##
-## `max_ratio` (xtx_fit_groups()) replaces that rule by its own: groups only
-## when at most max_ratio * n rows are distinct, the search stopping as soon
-## as that is exceeded, and the failure cached.
-xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE, max_ratio = NULL) {
+xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE) {
     mode <- getOption("xtx.dedup", "auto")
     if (isFALSE(mode) && !force) {
         return(NULL)
@@ -617,22 +613,19 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE, max_rat
     } # an "auto" search gave up; search fully
     if (is.null(g)) {
         n <- nrow(J)
-        rule <- !always && is.null(max_ratio)
         g <- xtx_groups_from_designs(J)
         if (!is.null(g) && !always) {
-            U <- length(g$first)
-            if (rule && U >= xtx_dedup_limit(n, cost)) {
+            if (length(g$first) >= xtx_dedup_limit(n, cost)) {
                 return(NULL)
             }
-            if (!rule && U > max_ratio * n) g <- FALSE
         }
         if (is.null(g)) {
-            if (rule && !xtx_dedup_bound_below(J, xtx_dedup_limit(n, cost))) {
+            if (!always && !xtx_dedup_bound_below(J, xtx_dedup_limit(n, cost))) {
                 return(NULL)
             }
             g <- do.call(
                 .Call,
-                c(list(C_xtx_row_groups), jac_args(J), list(NULL, if (rule || always) 1 else max_ratio))
+                c(list(C_xtx_row_groups), jac_args(J), list(NULL, 1))
             )
             if (is.null(g)) g <- FALSE else names(g) <- c("map", "first")
         }

@@ -411,24 +411,6 @@ static int put_function(trans *x, int i, int lo, int hi)
 	     yes ? ") THEN 0 ELSE 1 END = 1)" : ") THEN 1 ELSE 0 END = 1)");
 	return 1;
     }
-    if (is(x, i, "approx_count_distinct")) {
-	int h = lo;					/* of hash(a, b, ...): of the text of the values */
-	if (in(x, BIT(SPARK))) return 0;
-	put(x, d == TRINO ? "approx_distinct(" : in(x, BIT(SQLSERVER) | BIT(BIGQUERY)) ? "APPROX_COUNT_DISTINCT(" :
-	    "COUNT(DISTINCT ");
-	if (is(x, h, "hash") && x->t[h + 1].k == '(') {
-	    int a = h + 2, end = x->t[h + 1].m, b, first = 1;
-	    for (; a < end; a = b + 1, first = 0) {
-		b = find(x, a, end, ",");
-		if (!first) put(x, in(x, MYSQLS | BIT(SQLSERVER)) ? ", '|', " : " || '|' || ");
-		else if (in(x, MYSQLS | BIT(SQLSERVER))) put(x, "CONCAT(");
-		put_text(x, a, b);
-	    }
-	    if (in(x, MYSQLS | BIT(SQLSERVER))) put(x, ", '')");
-	} else emit(x, lo, hi);
-	put(x, ")");
-	return 1;
-    }
     if (is(x, i, "grouping") && in(x, ONE_GROUPING) && c < hi) {
 	int a, b, first = 1;				/* the bits of GROUPING(a, b, ...), a the highest */
 	put(x, "(");
@@ -469,7 +451,7 @@ static int put_function(trans *x, int i, int lo, int hi)
    ------------------------------------------------------------------------ */
 static int has_aggregate(const trans *x, int lo, int hi)
 {
-    static const char *const f[] = {"sum", "count", "min", "max", "avg", "grouping", "approx_count_distinct", NULL};
+    static const char *const f[] = {"sum", "count", "min", "max", "avg", "grouping", NULL};
     int i, j;
     for (i = lo; i + 1 < hi; i++)
 	if (x->t[i].k == 'i' && x->t[i + 1].k == '(')
@@ -635,11 +617,6 @@ static void emit(trans *x, int lo, int hi)
 		continue;
 	    }
 	    if (is(x, i, "materialized") && is(x, i - 1, "as")) { i++; continue; }
-	    if (is(x, i, "tablesample")) {		/* TABLESAMPLE n ROWS or p% (method) */
-		i++;
-		while (i < hi && !is(x, i, "where")) i = after(x, i);
-		continue;
-	    }
 	    if (x->d == SQLSERVER && (is(x, i, "true") || is(x, i, "false"))) {
 		put(x, is(x, i, "true") ? "(1 = 1)" : "(1 = 0)");
 		i++;

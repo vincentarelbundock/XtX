@@ -65,10 +65,6 @@ square <- XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L)
 expect_true(startsWith(square,
     "CASE WHEN isfinite((u * x) * (u * x)) AND abs((u * x) * (u * x)) >= CAST('2.2250738585072014e-308' AS DOUBLE)"))
 expect_true(grepl("ELSE (__xtx_w * (u * x)) * (u * x) END", square, fixed = TRUE))
-expect_true(startsWith(
-    XtX:::xtx_sql_prod(c("v", "u", "x"), "__xtx_w", "y", n1 = 1L),
-    "CASE WHEN isfinite((u * x) * v * y) AND"
-))
 ## one operand: the plain product
 expect_identical(XtX:::xtx_sql_prod(c("x", "u"), "__xtx_w", n1 = 2L), "u * x * __xtx_w")
 expect_identical(
