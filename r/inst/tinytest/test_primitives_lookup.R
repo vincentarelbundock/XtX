@@ -8,7 +8,6 @@ library(XtX)
 xtx_c_lookup <- XtX:::xtx_c_lookup
 xtx_c_cbind <- XtX:::xtx_c_cbind
 xtx_c_const <- XtX:::xtx_c_const
-xtx_p_column <- XtX:::xtx_p_column
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_p_mult <- XtX:::xtx_p_mult
 xtx_p_groupsum <- XtX:::xtx_p_groupsum
@@ -60,7 +59,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     d$.row <- seq_len(n)
     DBI::dbWriteTable(con, "d", d)
     D <- design_matrix(~x, con, table = "d", na.action = na.pass)
-    rc <- function(sql) xtx_p_column(D, sql)
+    rc <- function(sql) XtX:::xtx_column(D, sql)
     row <- rc("s.\".row\"")
     ## integer codes; values of rows in the database have no order: carry
     ## the row number through the same frame

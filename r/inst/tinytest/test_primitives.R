@@ -11,8 +11,8 @@ xtx_p_crossprod <- XtX:::xtx_p_crossprod
 xtx_p_groupsum <- XtX:::xtx_p_groupsum
 xtx_p_crosstab <- XtX:::xtx_p_crosstab
 xtx_p_quad <- XtX:::xtx_p_quad
-xtx_p_output <- design_output
-xtx_p_column <- XtX:::xtx_p_column
+xtx_p_output <- XtX:::xtx_p_output
+xtx_column <- XtX:::xtx_column
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_colsum <- XtX:::xtx_colsum
 xtx_p_colnorms <- XtX:::xtx_p_colnorms
@@ -53,9 +53,8 @@ expect_true(same(as.matrix(xtx_p_crosstab(codes(d$f), codes(d$g))), unclass(tabl
 expect_true(same(xtx_p_quad(D, V), rowSums((X %*% V) * X)))
 expect_true(same(xtx_colsum(d$y), sum(d$y)))
 expect_true(same(xtx_p_colnorms(X %*% B), sqrt(colSums((X %*% B)^2))))
-expect_identical(xtx_p_column(D, d$y), d$y)
 expect_identical(xtx_p_collect(d$y), d$y)
-out <- xtx_p_output(D, list(a = d$y, b = 2 * d$y))
+out <- xtx_p_output(D, list(a = d$y, b = 2 * d$y), identity)
 expect_inherits(out, "data.frame")
 expect_equal(out$b, 2 * d$y)
 ## columns: the same R code on numbers and on remote columns
@@ -65,8 +64,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     dd <- DBI::dbReadTable(con, "d")
     R <- design_matrix(y ~ x * f + xd, con, table = "d")
     Xr <- as.matrix(design_matrix(y ~ x * f + xd, dd))
-    y <- xtx_p_column(R, 'CAST(s."y" AS DOUBLE)')
-    w <- xtx_p_column(R, 'CAST(s."w" AS DOUBLE)')
+    y <- design_column(R, "y")
+    w <- design_column(R, "w")
     f <- function(y, w) sum(xtx_colsum(exp(y) * w - sqrt(abs(y)) / (1 + w^2)))
     expect_true(same(f(y, w), f(dd$y, dd$w)))
     expect_true(same(xtx_p_crossprod(R), crossprod(Xr)))
@@ -86,14 +85,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(xtx_colsum(XtX:::xtx_c_pnorm(y)), sum(pnorm(dd$y)), 1e-13))
     expect_true(same(xtx_colsum(XtX:::xtx_c_qnorm(w)), sum(qnorm(dd$w)), 1e-13))
     ## row-wise output: a table with the columns of the data
-    tab <- xtx_p_output(R, list(.r = r, .q = q))
+    tab <- xtx_p_output(R, list(.r = r, .q = q), identity)
     o <- as.data.frame(tab)
     expect_true(all(c("y", "x", ".r", ".q") %in% names(o)))
     expect_true(same(sort(o$.r), sort(drop(dd$y - Xr %*% b))))
     ## NA semantics: sums with a NULL are NA
     DBI::dbWriteTable(con, "na", data.frame(y = c(1, NA, 3), x = 1:3))
     Rn <- design_matrix(~x, con, table = "na")
-    expect_true(is.na(xtx_colsum(xtx_p_column(Rn, 'CAST(s."y" AS DOUBLE)'))))
+    expect_true(is.na(xtx_colsum(design_column(Rn, "y"))))
     test_con_done(con)
 }
 
@@ -121,18 +120,18 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     dd <- DBI::dbReadTable(con, "d")
     R <- design_matrix(y ~ x * f + xd, con, table = "d")
     Xr <- as.matrix(design_matrix(y ~ x * f + xd, dd))
-    y <- xtx_p_column(R, 'CAST(s."y" AS DOUBLE)')
-    w <- xtx_p_column(R, 'CAST(s."w" AS DOUBLE)')
-    gr <- xtx_c_codes(xtx_p_column(R, 's."g"'), 7L)
-    fr <- xtx_c_codes(xtx_p_column(R, 'CASE s."f" WHEN \'a\' THEN 1 WHEN \'b\' THEN 2 ELSE 3 END'), 3L)
+    y <- design_column(R, "y")
+    w <- design_column(R, "w")
+    gr <- xtx_c_codes(xtx_column(R, 's."g"'), 7L)
+    fr <- xtx_c_codes(xtx_column(R, 'CASE s."f" WHEN \'a\' THEN 1 WHEN \'b\' THEN 2 ELSE 3 END'), 3L)
     expect_true(same(xtx_p_groupsum(xtx_c_cbind(y, w), gr), rowsum(cbind(dd$y, dd$w), dd$g)))
     expect_true(same(as.vector(as.matrix(xtx_p_crosstab(fr, gr, w))), as.vector(xtabs(w ~ f + g, dd))))
     expect_true(same(design_statistic(w * R, "sum", by = "g"), rowsum(dd$w * Xr, dd$g)))
     ## a group with a missing value sums to NA, as rowsum()
-    yn <- XtX:::xtx_c_ifelse(xtx_p_column(R, 's."g"') == 3, XtX:::xtx_p_column(R, "CAST(NULL AS DOUBLE)"), y)
+    yn <- XtX:::xtx_c_ifelse(xtx_column(R, 's."g"') == 3, xtx_column(R, "CAST(NULL AS DOUBLE)"), y)
     expect_identical(unname(is.na(xtx_p_groupsum(yn, gr)[, 1])), sort(unique(dd$g)) == 3)
     ## subsets: a logical column or a SQL predicate
-    Rs <- xtx_p_subset(R, xtx_p_column(R, 'CAST(s."x" AS DOUBLE)') > 0)
+    Rs <- xtx_p_subset(R, design_column(R, "x") > 0)
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(crossprod(xtx_p_subset(R, DBI::SQL("x > 0"))), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(xtx_colsum(XtX:::xtx_c_on(y, Rs)), sum(dd$y[dd$x > 0])))

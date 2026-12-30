@@ -12,7 +12,6 @@ if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quie
 source("helpers.R")
 library(XtX)
 
-xtx_p_column <- XtX:::xtx_p_column
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_c_cbind <- XtX:::xtx_c_cbind
 xtx_c_ifelse <- XtX:::xtx_c_ifelse
@@ -47,7 +46,7 @@ d <- data.frame(
 con <- test_con()
 DBI::dbWriteTable(con, "d", d)
 R <- design_matrix(y ~ id, con, table = "d")
-col <- function(v) xtx_p_column(R, sprintf('CAST(s."%s" AS DOUBLE)', v))
+col <- function(v) design_column(R, v)
 id <- col("id")
 a <- col("a")
 b <- col("b")
@@ -210,7 +209,7 @@ check(log1p(a), suppressWarnings(log1p(d$a)), "log1p")
 lpv <- c(-1, -1.5, 1e-10, -1e-12, 3e-17, 2.5, 1e300)
 DBI::dbWriteTable(con, "lp", data.frame(y = 1, id = seq_along(lpv), v = lpv))
 Rp <- design_matrix(y ~ id, con, table = "lp")
-m <- xtx_p_collect(xtx_c_cbind(xtx_p_column(Rp, 's."id"'), log1p(xtx_p_column(Rp, 's."v"'))))
+m <- xtx_p_collect(xtx_c_cbind(design_column(Rp, "id"), log1p(design_column(Rp, "v"))))
 expect_equal(m[order(m[, 1]), 2], suppressWarnings(log1p(lpv)), tolerance = 1e-15, info = "log1p near 0")
 
 ## ifelse and counts: a NA test gives NA (ifelse) and does not count

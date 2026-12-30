@@ -318,9 +318,9 @@ DBI::dbWriteTable(con, "dz", transform(d, v = y))
 Dz <- design_matrix(y ~ x * f, con, table = "dz")
 vz <- design_column(Dz, "v")
 qz <- qr(Dz, y = vz)
-out <- design_output(Dz, list(w = vz * 3), design = TRUE) # a design whose data has another `v`? no: `w`
-vw <- design_column(out, DBI::SQL("w"))
-expect_false(identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(vw)))
+vs <- design_column(Dz[DBI::SQL("x > 0"), ], "v") # over other rows
+expect_identical(XtX:::xtx_column_key(vz)$sql, XtX:::xtx_column_key(vs)$sql)
+expect_false(identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(vs)))
 expect_identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(design_column(Dz, "v")))
 k1 <- XtX:::xtx_column_key(col_compute(vz, name = "zz1", nm = "val"))
 k2 <- XtX:::xtx_column_key(col_compute(vz * 2, name = "zz2", nm = "val"))

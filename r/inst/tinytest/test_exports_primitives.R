@@ -1,7 +1,7 @@
 ## The exported functions that fitting code builds on (the fits themselves
-## are in xtx.fit, which tests its own API): design_output(),
-## cbind() and rowSums() of columns, col_compute(table =
-## FALSE), design_statistic() of a list of columns, design_groups(levels =).
+## are in xtx.fit, which tests its own API): cbind() and rowSums() of
+## columns, col_compute(table = FALSE), design_statistic() of a list of
+## columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -41,14 +41,6 @@ expect_equal(
     unname(design_statistic(list(a = col_ifelse(is.na(yn), 0, yn), b = d$y), "sum")),
     c(sum(yn, na.rm = TRUE), sum(d$y))
 )
-
-## ---- design_output() ----
-ref <- lm(y ~ x + f, d, weights = w)
-f <- drop(M %*% coef(ref))
-out <- design_output(M, list(.fitted = f, .resid = d$y - f))
-expect_true(is.data.frame(out))
-expect_equal(out$.fitted, f)
-expect_identical(design_output(M, list(.fitted = f), memory = function(dd) dd$.fitted), f)
 
 ## ---- design_groups(levels =): new rows coded against training levels ----
 g <- design_groups(M, d["a"])
@@ -90,12 +82,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     cond <- ynr > 0
     expect_equal(unname(design_statistic(cond & !is.na(cond), "sum")), sum(yn > 0, na.rm = TRUE))
     expect_true(is.na(design_statistic(cond, "sum")))
-    ## design_output(): a remote table
-    fo <- R %*% coef(lm(y ~ x + f, d))
-    tab <- design_output(R, list(.fitted = fo))
-    expect_inherits(tab, "xtx_remote_table")
-    got <- DBI::dbGetQuery(con, sprintf("SELECT id, \".fitted\" AS v FROM %s ORDER BY id", tab))
-    expect_true(same(got$v, fitted(lm(y ~ x + f, d))))
     ## design_groups(levels =) remotely
     gr <- design_groups(R, "a")
     DBI::dbWriteTable(con, "nd", nd)

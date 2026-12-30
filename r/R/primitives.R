@@ -29,12 +29,8 @@
 ##
 ## with `frame` a xtx_remote (its source `s` holds what the expressions read,
 ## its filter selects its rows) and `sql` a character vector, one SQL
-## expression over `s` per column (k = length(sql)). Columns are made by
-##
-##   xtx_p_column(x, sql)    a column of design x from SQL over its source
-##                         (in memory: `sql` is returned, i.e. pass a vector)
-##   xtx_p_mult(x, B)        products with the design (below)
-##   arithmetic on columns
+## expression over `s` per column (k = length(sql)), and by products with
+## the design (xtx_p_mult(), below) and arithmetic on columns.
 ##
 ## Operations on columns (same R code for both backends):
 ##   +  -  *  /  ^         (numbers recycle; columns must have the same k or 1)
@@ -128,11 +124,8 @@
 ##                            list in its source, so that their SQL reads
 ##                            it; in memory x
 ##   xtx_colsum(col)           sums over rows: a number per column
-##   xtx_c_sums(...)            sums over rows of several columns (one query)
 ##   xtx_p_colnorms(col)        Euclidean norms of the columns
 ##   xtx_nrows(x)              number of rows of a design or column
-##   xtx_engine(x)             "sql" for a remote design, ""
-##                            in memory (for the description of a fit)
 ##   xtx_p_materialize(x, cols = NULL)
 ##                            the design over a copy of its rows: remotely a
 ##                            temporary table of the rows used with every
@@ -152,17 +145,14 @@
 ##                            R expressions (in SQL when translatable, else
 ##                            evaluated in R into a temporary table); returns
 ##                            list(x, cols, evaluated)
-##   xtx_p_output(x, cols, memory, na, design, attrs)
+##   xtx_p_output(x, cols, memory)
 ##                            row-wise results of an algorithm: in memory
 ##                            memory(d), d the data frame of the named
-##                            columns `cols` (one row per row of x; default
-##                            d); remotely a temporary view with the columns
-##                            of the remote data and `cols`, a string of
-##                            class xtx_remote_table (padded by napredict(na),
-##                            with attributes attrs), or with design = TRUE
-##                            the remote design with `cols` added to its
-##                            data. One code path computes the columns; only
-##                            the container differs.
+##                            columns `cols` (one row per row of x);
+##                            remotely a temporary view with the columns of
+##                            the remote data and `cols`, a string of class
+##                            xtx_remote_table. One code path computes the
+##                            columns; only the container differs.
 ##
 ## Remote methods: crossprod, colSums, and products run in the
 ## database; xtx_p_groupsum and
@@ -1101,19 +1091,6 @@ xtx_colsum <- function(x) {
     )
 }
 
-## Sums over rows of several columns (vectors or numbers in memory; one
-## query remotely): a number per argument.
-xtx_c_sums <- function(...) {
-    a <- list(...)
-    if (any(vapply(a, xtx_is_column, NA))) {
-        return(xtx_colsum(do.call(xtx_c_cbind, a)))
-    }
-    vapply(a, function(v) sum(v), 0)
-}
-
-## "sql" for a remote design, "" in memory.
-xtx_engine <- function(x) if (inherits(x, "xtx_remote")) "sql" else ""
-
 xtx_nrows <- function(x) {
     x <- xtx_unsub(x)
     if (inherits(x, "xtx_remote")) {
@@ -1138,17 +1115,6 @@ xtx_p_colnorms <- function(x) {
 }
 
 ## ---- designs ----
-
-xtx_p_column <- function(x, sql) {
-    x <- xtx_unsub(x)
-    if (is.null(sql)) {
-        return(NULL)
-    }
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_column(x, sql))
-    }
-    sql
-}
 
 ## The remote design with the nodes of the columns `cols` (a design, or
 ## columns as xtx_cols_frame() takes them: those their SQL names) rendered
@@ -1185,15 +1151,6 @@ xtx_p_scale <- function(x, s) {
     ## (a logical column scales by 0 or 1)
     x$scale <- xtx_remote_scale_sql(x, DBI::SQL(xtx_column_arith(s)), "*")
     x
-}
-
-## A remote design with the columns `col` added to its source (named nm):
-## its source is a relation derived from the design's (a new root, which
-## carries the nodes of the columns), not a table.
-xtx_with_columns <- function(x, col, nm) {
-    x <- xtx_design_with(x, col, short = FALSE)
-    ext <- xtx_remote_extend(xtx_remote_unscaled(x), stats::setNames(unclass(col)$sql, nm), "column")
-    xtx_frame_set(x, xtx_root_child(ext$src, xtx_frame_root(x), xtx_frame_nodes(x)))
 }
 
 xtx_p_crossprod <- function(x, y = NULL) {
@@ -1373,13 +1330,10 @@ xtx_remote_quad <- function(x, V) {
     xtx_c_rowsums(P2[, seq_along(pos)]) - qn
 }
 
-## Row-wise results: in memory memory(d), d the data frame of the columns
-## (default: d); remotely a table (a temporary view with the columns of the
-## remote data and `cols`), padded by napredict(na) for a fit with
-## na.exclude, with attributes `attrs`; with design = TRUE, the remote
-## design with the columns added to its data (so that they can scale its
-## rows).
-xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, attrs = list()) {
+## Row-wise results: in memory memory(d), d the data frame of the columns;
+## remotely a table (a temporary view with the columns of the remote data
+## and `cols`).
+xtx_p_output <- function(x, cols, memory) {
     x <- xtx_unsub(x)
     if (!inherits(x, "xtx_remote")) {
         return(memory(as.data.frame(lapply(cols, function(v) as.vector(v)))))
@@ -1387,9 +1341,6 @@ xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, 
     taken <- intersect(names(cols), names(x$src$types))
     if (length(taken)) {
         stop(sprintf("The remote data already has a column `%s`.", taken[1L]), call. = FALSE)
-    }
-    if (design) {
-        return(xtx_with_columns(x, do.call(xtx_c_cbind, unname(cols)), names(cols)))
     }
     fr <- xtx_design_with(xtx_remote_unscaled(x), unname(cols))
     srccols <- names(x$src$types)
@@ -1409,54 +1360,7 @@ xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, 
     )
     name <- xtx_tmp_name("xtx_out")
     xtx_execute(fr, sprintf("CREATE TEMPORARY VIEW %s AS %s", xtx_qi(fr, name), sel))
-    out <- stats::napredict(
-        na,
-        structure(name, class = "xtx_remote_table", connection = xtx_db_raw(xtx_con(fr)), holder = fr$src$holder)
-    )
-    for (a in names(attrs)) {
-        attr(out, a) <- attrs[[a]]
-    }
-    out
-}
-
-#' Row-wise results of a design
-#'
-#' `design_output()` returns results with one value per row of a design (such
-#' as fitted values and residuals), on both backends: in memory
-#' `memory(d)`, with `d` the data frame of the columns; for a remote design, a
-#' table in the database (the name of a temporary view, of class
-#' `xtx_remote_table`, with every column of the remote data and the columns
-#' `cols`), padded by [napredict()] with `na` (for instance the `na.action`
-#' of a remote fit of 'xtx.fit' with `na.exclude`), with the attributes `attrs`; with `design = TRUE`, the
-#' remote design with the columns added to its data (so that they can scale
-#' its rows: `crossprod(R, DBI::SQL('".resid"^2') * R)`).
-#'
-#' Names may change before the first release.
-#'
-#' @param x A design (`design_matrix` or remote design).
-#' @param cols A named list of columns of `x` (vectors in memory,
-#'   `design_column()`s remotely) or numbers.
-#' @param memory In memory, a function of the data frame of `cols` that
-#'   returns the result (default: the data frame).
-#' @param na Remotely, the `na.action` whose [napredict()] method pads the
-#'   table (`NULL`: none).
-#' @param design Remotely, return the design with the columns added instead
-#'   of a table.
-#' @param attrs Remotely, attributes of the table returned.
-#' @return In memory, `memory(d)`; remotely a `xtx_remote_table` (or, with
-#'   `design = TRUE`, a remote design).
-#' @examples
-#' d <- data.frame(y = rnorm(10), x = rnorm(10))
-#' D <- design_matrix(y ~ x, d)
-#' f <- drop(D %*% c(0, 1))
-#' head(design_output(D, list(.fitted = f, .resid = d$y - f)))
-#' @noRd
-design_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, attrs = list()) {
-    checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
-    checkmate::assert_list(cols, names = "unique")
-    checkmate::assert_function(memory)
-    checkmate::assert_flag(design)
-    xtx_p_output(x, cols, memory = memory, na = na, design = design, attrs = attrs)
+    structure(name, class = "xtx_remote_table", connection = xtx_db_raw(xtx_con(fr)), holder = fr$src$holder)
 }
 
 ## DuckDB macros for the distribution functions of remote columns, as R
