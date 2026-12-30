@@ -52,9 +52,9 @@
 ##                         qnorm to one ulp)
 ##
 ## NA semantics: SQL NULL is R's NA, IEEE NaN is NaN; arithmetic propagates
-## both as R does (NULL op x is NULL). Sums over rows (xtx_colsum) return NA
-## when a value is NULL, as sum() does, and NaN when a value is NaN.
-## Comparisons with NULL are NULL (R: NA).
+## both as R does (NULL op x is NULL). sum() returns NA when a value is
+## NULL, and NaN when a value is NaN. Comparisons with NULL are NULL (R:
+## NA).
 ##
 ## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_c_dense_codes)
 ## and projections (xtx_c_freeze, col_compute(table = FALSE)) are *nodes*
@@ -122,13 +122,12 @@
 ##   xtx_design_with(x, cols)   the design with the nodes of the columns of a
 ##                            list in its source, so that their SQL reads
 ##                            it; in memory x
-##   xtx_colsum(col)           sums over rows: a number per column
 ##   xtx_p_colnorms(col)        Euclidean norms of the columns
 ##   xtx_nrows(x)              number of rows of a design or column
 ##   xtx_p_subset(x, keep)      the design of the rows where the logical column
 ##                            keep is TRUE (remotely also a DBI::SQL()
 ##                            predicate); a new remote design
-##   xtx_p_resolve(x, exprs, env, logical, data)
+##   xtx_p_resolve(x, exprs, env, logical)
 ##                            columns for the arguments of a fit (response,
 ##                            weights, offset, subset): column names, SQL(),
 ##                            R expressions (in SQL when translatable, else
@@ -143,9 +142,8 @@
 ##                            xtx_remote_table. One code path computes the
 ##                            columns; only the container differs.
 ##
-## Remote methods: crossprod, colSums, and products run in the
-## database; xtx_p_groupsum and
-## xtx_p_crosstab are single GROUP BY queries.
+## Remote methods: crossprod, colSums, and products run in the database;
+## xtx_p_groupsum and xtx_p_crosstab are single GROUP BY queries.
 ##
 ## ---------------------------------------------------------------------------
 ## User-facing operations of a remote design (operator goal: every matrix
@@ -545,21 +543,6 @@ xtx_cols_frame <- function(cols) {
     f
 }
 
-## `cols` (as xtx_cols_frame() takes it) with fun() applied to each column.
-xtx_cols_map <- function(v, fun) {
-    if (xtx_is_column(v)) {
-        return(fun(v))
-    }
-    if (xtx_is_codes(v)) {
-        v$codes <- xtx_cols_map(v$codes, fun)
-        return(v)
-    }
-    if (is.list(v) && is.null(oldClass(v))) {
-        return(lapply(v, xtx_cols_map, fun))
-    }
-    v
-}
-
 xtx_column_frame <- function(...) {
     f <- NULL
     for (v in list(...)) {
@@ -715,15 +698,6 @@ Ops.xtx_column <- function(e1, e2) {
 ## Is an operand logical-valued (per column)? A logical column, TRUE, FALSE.
 xtx_operand_lgl <- function(x) {
     if (xtx_is_column(x)) xtx_column_lgl(x) else is.logical(x) && length(x) == 1L && !is.na(x)
-}
-
-## A column marked as logical (comparisons, &, |, !, is.na() and the like):
-## SQL has no arithmetic on BOOLEAN, so that such a column is cast to DOUBLE
-## when it enters arithmetic (xtx_column_arith()), as R takes TRUE as 1.
-xtx_column_logical <- function(x) {
-    u <- unclass(x)
-    u$lgl <- rep(TRUE, length(u$sql))
-    structure(u, class = "xtx_column")
 }
 
 ## The operand of an arithmetic operator: xtx_column_operand(), with logical
@@ -1043,41 +1017,6 @@ xtx_p_collect <- function(x) {
         )
     )
     if (length(sql) == 1L) res[[1L]] else as.matrix(res)
-}
-
-## ---- sums over rows ----
-
-xtx_colsum <- function(x) {
-    if (!xtx_is_column(x)) {
-        if (is.matrix(x)) {
-            return(colSums(x))
-        }
-        return(sum(x))
-    }
-    sql <- unclass(x)$sql
-    fr <- xtx_frame_ready(unclass(x)$frame, sql)
-    k <- length(sql)
-    nn <- unclass(x)$notnull %||% rep(FALSE, k)
-    items <- c(
-        sprintf("COALESCE(SUM(CAST(%s AS DOUBLE)), 0) AS s%d", sql, seq_len(k)),
-        sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_len(k))[!nn]
-    )
-    res <- xtx_query(
-        fr,
-        sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
-    )
-    vapply(
-        seq_len(k),
-        function(j) {
-            v <- as.double(res[[paste0("s", j)]])
-            if (!nn[j] && as.numeric(res[[paste0("n", j)]]) > 0) {
-                return(NA_real_)
-            }
-            ## (a NaN sum stays, as sum() in memory; it is NULL in SQLite)
-            if (is.na(v)) NaN else v
-        },
-        0
-    )
 }
 
 xtx_nrows <- function(x) {

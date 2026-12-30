@@ -14,7 +14,6 @@ xtx_p_quad <- XtX:::xtx_p_quad
 xtx_p_output <- XtX:::xtx_p_output
 xtx_column <- XtX:::xtx_column
 xtx_p_collect <- XtX:::xtx_p_collect
-xtx_colsum <- XtX:::xtx_colsum
 xtx_p_colnorms <- XtX:::xtx_p_colnorms
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 
@@ -51,7 +50,6 @@ expect_inherits(ct, "dgCMatrix")
 expect_true(same(as.vector(as.matrix(ct)), as.vector(xtabs(w ~ f + g, d))))
 expect_true(same(as.matrix(xtx_p_crosstab(codes(d$f), codes(d$g))), unclass(table(d$f, d$g))))
 expect_true(same(xtx_p_quad(D, V), rowSums((X %*% V) * X)))
-expect_true(same(xtx_colsum(d$y), sum(d$y)))
 expect_true(same(xtx_p_colnorms(X %*% B), sqrt(colSums((X %*% B)^2))))
 expect_identical(xtx_p_collect(d$y), d$y)
 out <- xtx_p_output(D, list(a = d$y, b = 2 * d$y), identity)
@@ -66,7 +64,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Xr <- as.matrix(design_matrix(y ~ x * f + xd, dd))
     y <- design_column(R, "y")
     w <- design_column(R, "w")
-    f <- function(y, w) sum(xtx_colsum(exp(y) * w - sqrt(abs(y)) / (1 + w^2)))
+    f <- function(y, w) sum(exp(y) * w - sqrt(abs(y)) / (1 + w^2))
     expect_true(same(f(y, w), f(dd$y, dd$w)))
     expect_true(same(xtx_p_crossprod(R), crossprod(Xr)))
     expect_true(same(xtx_p_crossprod(R, xtx_p_scale(R, w)), crossprod(Xr, dd$w * Xr)))
@@ -75,15 +73,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## products are columns: residuals, refinement, quadratic forms
     b <- rnorm(ncol(Xr))
     r <- y - xtx_p_mult(R, b)
-    expect_true(same(xtx_colsum(r * r), sum((dd$y - Xr %*% b)^2)))
+    expect_true(same(sum(r * r), sum((dd$y - Xr %*% b)^2)))
     expect_true(same(xtx_p_crossprod(R, r), crossprod(Xr, dd$y - Xr %*% b)))
     ## (pending: binds on the frame of r at its first use with r)
     q <- xtx_p_quad(R, V)
-    expect_true(same(xtx_colsum(q * r), sum(rowSums((Xr %*% V) * Xr) * (dd$y - Xr %*% b))))
+    expect_true(same(sum(q * r), sum(rowSums((Xr %*% V) * Xr) * (dd$y - Xr %*% b))))
     expect_true(same(xtx_p_colnorms(xtx_p_mult(R, B)), sqrt(colSums((Xr %*% B)^2))))
     expect_true(same(sort(xtx_p_collect(r)), sort(drop(dd$y - Xr %*% b))))
-    expect_true(same(xtx_colsum(XtX:::xtx_c_pnorm(y)), sum(pnorm(dd$y)), 1e-13))
-    expect_true(same(xtx_colsum(XtX:::xtx_c_qnorm(w)), sum(qnorm(dd$w)), 1e-13))
+    expect_true(same(sum(XtX:::xtx_c_pnorm(y)), sum(pnorm(dd$y)), 1e-13))
+    expect_true(same(sum(XtX:::xtx_c_qnorm(w)), sum(qnorm(dd$w)), 1e-13))
     ## row-wise output: a table with the columns of the data
     tab <- xtx_p_output(R, list(.r = r, .q = q), identity)
     o <- as.data.frame(tab)
@@ -92,7 +90,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## NA semantics: sums with a NULL are NA
     DBI::dbWriteTable(con, "na", data.frame(y = c(1, NA, 3), x = 1:3))
     Rn <- design_matrix(~x, con, table = "na")
-    expect_true(is.na(xtx_colsum(design_column(Rn, "y"))))
+    expect_true(is.na(sum(design_column(Rn, "y"))))
     test_con_done(con)
 }
 
@@ -143,9 +141,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         logical = "s"
     )
     expect_identical(names(rr$evaluated), "c")
-    expect_true(same(xtx_colsum(rr$cols$a), sum(2 * dd$w)))
-    expect_true(same(xtx_colsum(rr$cols$b), sum(dd$x + 1)))
-    expect_true(same(xtx_colsum(rr$cols$c), sum(dd$x^2 + 1)))
+    expect_true(same(sum(rr$cols$a), sum(2 * dd$w)))
+    expect_true(same(sum(rr$cols$b), sum(dd$x + 1)))
+    expect_true(same(sum(rr$cols$c), sum(dd$x^2 + 1)))
     expect_true(same(crossprod(xtx_p_subset(rr$x, rr$cols$s)), crossprod(Xr[dd$x > 0, ])))
     test_con_done(con)
 }

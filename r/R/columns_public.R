@@ -23,7 +23,7 @@
 ## Every summary is one query, whatever the number of arguments: the
 ## columns are bound together (xtx_c_cbind(), whose frame takes the nodes,
 ## products and lookups, of all of them) and the aggregates of each SQL
-## expression are read in one SELECT, as xtx_colsum() reads its sums.
+## expression are read in one SELECT.
 
 ## ---- aggregates of columns: one query ----
 

@@ -30,7 +30,6 @@ key_complete <- function(key) {
     }
     ok
 }
-xtx_colsum <- XtX:::xtx_colsum
 
 vals <- c(NA, NaN, Inf, -Inf, 0, 1, -2.5)
 g <- expand.grid(a = vals, b = vals)

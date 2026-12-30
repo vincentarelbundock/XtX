@@ -309,41 +309,20 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
     do.call(.Call, c(list(C_xtx_jac_crossprod), jac_args(J), list(W, codes, G, first, design_threads())))
 }
 
-xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
-    n <- nrow(x)
-    checkmate::assert_atomic_vector(group, len = n)
-    checkmate::assert_flag(reorder)
-    ## groups as in rowsum.default()
-    if (anyNA(group)) {
-        warning("missing values for 'group'", call. = FALSE)
-    }
-    gc <- xtx_vector_codes(group, reorder)
-    out <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
-    if (mean) {
-        out <- out / tabulate(gc$codes, nbins = length(gc$levels))
-    }
-    dimnames(out) <- list(as.character(gc$levels), colnames(x))
-    out
-}
-
 ## The codes 1..G of a vector of groups, in the order of rowsum(): the
-## sorted values that occur (reorder = TRUE), or the order of first
-## appearance. Integer codes 1..G with every code present (sorted groups,
-## as with reorder = TRUE) are their own codes: no unique(), sort() or
-## match(), and their counts (rows per group) come with them.
-xtx_vector_codes <- function(group, reorder = TRUE) {
+## sorted values that occur. Integer codes 1..G with every code present are
+## their own codes: no unique(), sort() or match(), and their counts (rows
+## per group) come with them.
+xtx_vector_codes <- function(group) {
     n <- length(group)
-    if (is.integer(group) && reorder && n > 0L) {
+    if (is.integer(group) && n > 0L) {
         r <- range(group, na.rm = FALSE)
         if (!anyNA(r) && r[1L] == 1L && r[2L] <= n) {
             counts <- tabulate(group, nbins = r[2L])
             if (all(counts > 0L)) return(list(codes = group, levels = seq_len(r[2L]), counts = counts))
         }
     }
-    ugroup <- unique(group)
-    if (reorder) {
-        ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
-    }
+    ugroup <- sort(unique(group), na.last = TRUE, method = "quick")
     list(codes = match(group, ugroup), levels = ugroup)
 }
 

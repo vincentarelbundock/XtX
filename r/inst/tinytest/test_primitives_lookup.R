@@ -11,7 +11,6 @@ xtx_c_const <- XtX:::xtx_c_const
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_p_mult <- XtX:::xtx_p_mult
 xtx_p_groupsum <- XtX:::xtx_p_groupsum
-xtx_colsum <- XtX:::xtx_colsum
 
 set.seed(11)
 n <- 200
@@ -78,7 +77,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## a frozen column as a table: same sums, rows of the design only
     Ds <- D[DBI::SQL("code > 2"), ]
     fz <- col_compute(design_column(Ds, DBI::SQL("x + 1")))
-    expect_equal(xtx_colsum(fz), sum(d$x[d$code > 2] + 1))
+    expect_equal(sum(fz), sum(d$x[d$code > 2] + 1))
     expect_true(grepl("^SELECT \\* FROM", unclass(fz)$frame$src$select))
     ## chained on a product: the lookup keeps the columns of the later frame
     ## (both pending: bound one on the other at the first use)
@@ -88,13 +87,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     got <- xtx_p_collect(xtx_c_cbind(row, f))
     expect_equal(got[order(got[, 1]), 2], 0.5 + 2 * d$x + ref_codes)
     ## sums of lookup columns: NA as sum() gives it, grouped sums
-    expect_true(is.na(xtx_colsum(lk)))
+    expect_true(is.na(sum(lk)))
     ok <- xtx_c_lookup(c(1, 1, 1, 1, 1, 1, 1), rc("s.code + 1"))
-    expect_equal(xtx_colsum(ok * rc("s.x")), sum(d$x))
+    expect_equal(sum(ok * rc("s.x")), sum(d$x))
     gs <- xtx_p_groupsum(ok * rc("s.y"), XtX:::xtx_c_codes(rc("s.b"), 4L))
     ref <- rowsum(d$y, d$b)
     expect_equal(unname(gs[, 1]), unname(ref[, 1]))
-    expect_equal(xtx_c_const(lk, 3) |> xtx_colsum(), 3 * n)
+    expect_equal(sum(xtx_c_const(lk, 3)), 3 * n)
     ## integer codes stay integer remotely
     colname <- function(v) gsub("^\\(s\\.|\"|\\)$", "", unclass(v)$sql)
     ci <- xtx_c_lookup(1:7, rc("s.code + 1"))
@@ -148,7 +147,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(byrow(xtx_p_mult(D, c(0, 1)) + lk + lk2), d$x + ref_codes + ref_lv)
     ## a product read on its own, combined with p1 (read with lk)
     p5 <- xtx_p_mult(D, c(1, 0))
-    expect_equal(xtx_colsum(p5), n)
+    expect_equal(sum(p5), n)
     expect_equal(byrow(p1 + p5 + lk), 2 * d$x + 1 + ref_codes)
     s15 <- p1 + p5
     expect_equal(byrow(s15 + p5), 2 * d$x + 2)
@@ -174,8 +173,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(length(nodes(pa)), 1L)
     expect_identical(nodes(2 * pa + 1), nodes(pa))
     pa0 <- pa
-    expect_equal(xtx_colsum(pa), sum(1 + d$x))
-    expect_equal(xtx_colsum(pa * 2), 2 * sum(1 + d$x))
+    expect_equal(sum(pa), sum(1 + d$x))
+    expect_equal(sum(pa * 2), 2 * sum(1 + d$x))
     expect_identical(pa, pa0)
     ## the SQL of a read names each node once, and only the nodes it reads
     pq <- xtx_c_cbind(pa, xtx_p_mult(D, c(0, 1)))
@@ -216,8 +215,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## columns read one by one still combine afterwards
     r1 <- xtx_c_lookup(vals, rc("s.code"))
     r2 <- xtx_p_mult(D, c(0, 1))
-    xtx_colsum(r2)
-    expect_true(is.na(xtx_colsum(r1)))
+    sum(r2)
+    expect_true(is.na(sum(r1)))
     got <- xtx_p_collect(xtx_c_cbind(row, r1 + r2))
     expect_equal(got[order(got[, 1]), 2], ref_codes + d$x)
     expect_equal(nviews(), v0)
