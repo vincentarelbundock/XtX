@@ -1,5 +1,4 @@
 library(XtX)
-suppressWarnings(RNGversion("3.5.0"))
 set.seed(1882)
 
 # Products of two designs: the core chooses between the sums by cell of the

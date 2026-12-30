@@ -2,7 +2,6 @@
 # terms with a single column (two levels) in the dense part, few dense columns
 # in place.
 library(XtX)
-suppressWarnings(RNGversion("3.5.0"))
 set.seed(33)
 near <- function(got, a, b) {
     max(abs(got - crossprod(a, b)) / (crossprod(abs(a), abs(b)) + 1e-300)) < 1e-14

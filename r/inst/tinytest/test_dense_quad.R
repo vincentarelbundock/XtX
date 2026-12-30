@@ -1,7 +1,6 @@
 # diag(X V X') of a matrix and of a design made from one: the core's product
 # by blocks of rows, and the products as written for values out of its bounds.
 library(XtX)
-suppressWarnings(RNGversion("3.5.0"))
 set.seed(3)
 ref <- function(X, V) rowSums((X %*% V) * X)
 near <- function(got, X, V) {
