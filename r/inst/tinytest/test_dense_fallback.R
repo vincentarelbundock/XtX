@@ -61,24 +61,23 @@ for (X in list(D, S)) {
     expect_equal(crossprod(X, w), crossprod(M, w), check.attributes = FALSE)
     expect_equal(crossprod(H, X), crossprod(H, M), check.attributes = FALSE)
     expect_equal(design_statistic(w * X, "sum", by = g), rowsum(w * M, g), check.attributes = FALSE)
+    ## (several groupings: one pass over the rows)
+    by <- list(design_groups(X, data.frame(g = g)), design_groups(X, data.frame(h = w > 1)))
+    s2 <- design_statistic(w * X, "sum", by = by)
+    expect_equal(s2[[1L]], rowsum(w * M, g), check.attributes = FALSE)
+    expect_equal(s2[[2L]], rowsum(w * M, w > 1), check.attributes = FALSE)
     expect_equal(quadratic_diagonal(w * X, V), unname(rowSums(((w * M) %*% V) * (w * M))))
 }
 # a dense-backed and a structured design combine
 expect_equal(as.matrix(w * D - (2 * w) * S), w * M - 2 * w * M, check.attributes = FALSE)
 
-# plain matrices: quadratic_diagonal(), grouped design_statistic(),
-# design_group_sums()
+# plain matrices: quadratic_diagonal(), grouped design_statistic()
 J <- w * M
 expect_identical(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)))
 expect_identical(design_statistic(J, "sum", by = g), rowsum(J, g))
 expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table(g)), check.attributes = FALSE)
 expect_identical(colSums(J), base::colSums(J))
 expect_identical(colMeans(J), base::colMeans(J))
-codes <- structure(list(codes = as.integer(g), G = 3L), class = "xtx_codes")
-expect_equal(
-    XtX:::design_group_sums(M, list(codes), w = w)[[1L]]$S,
-    XtX:::design_group_sums(S, list(codes), w = w)[[1L]]$S
-)
 expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")
 
 # design_matrix(fallback = TRUE)

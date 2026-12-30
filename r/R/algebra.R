@@ -383,12 +383,12 @@ xtx_group_sums_codes <- function(x, codes, G) {
     out <- NULL
     ## A plain design within the bounds of the structured kernels: the
     ## sums by column and group in one pass over the columns (the kernel
-    ## of design_group_sums()), whatever the number of entries per row.
+    ## of xtx_p_colsums_groups()), whatever the number of entries per row.
     ## The row kernel below visits each entry of each row, which costs
     ## several times more when rows are dense (numeric variables).
     if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) && xtx_safe_scale(w)) {
         ws <- if (!identical(w, 1)) xtx_row_vector(w, n)
-        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
+        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))[[1L]]$S
     }
     ## A combination of two designs (D1 - D0, the Jacobian of a
     ## contrast): the sum of its scaled parts, each by the structured
@@ -403,7 +403,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
             out <- Reduce(
                 `+`,
                 lapply(tx, function(t) {
-                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))$gs[[1L]]$S
+                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))[[1L]]$S
                 })
             )
         }
@@ -1288,7 +1288,7 @@ xtx_crossprod_sparse_only <- function(...) {
 ## feed several results (W with several entries in a row). The k-th entry
 ## of each row of W (its "layer") assigns that row to at most one column of
 ## W: a weighted grouping of the rows of the design, whose grouped sums
-## come from the kernels of design_group_sums(), without the dense n x p
+## come from the kernels of xtx_p_colsums_groups(), without the dense n x p
 ## matrix. Rows without a k-th entry go to a group of their own, with
 ## weight 0, which is dropped. Each layer is a pass over all the rows, at
 ## the design's cost per row (the products the structured kernel adds per

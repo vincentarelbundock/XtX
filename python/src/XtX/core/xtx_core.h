@@ -533,14 +533,11 @@ void xtx_core_fill(const sctx *S, int nthreads, double *X);
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
-   (terms with no component skipped), then the K columns of Y.  pairs (np
-   of them, 0-based indices into codes) get the dense G_a x G_b crosstabs
-   of w in cross[q] (zeroed by the caller; NULL when np = 0).  S may have
-   no term (nt = 0; S->n the rows).  Returns Q. */
+   (terms with no component skipped), then the K columns of Y.  S may have
+   no term (nt = 0; S->n the rows).  xtx_core_gsum_rows(): Q - K. */
 int xtx_core_gsum_rows(const sctx *S);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
-			  const double *w, const double *Y, int K, int np, const int *pa,
-			  const int *pb, int nthreads, double **mats, double **cross);
+			  const double *w, const double *Y, int K, int nthreads, double **mats);
 
 /* ------------------------------------------------------------------------
    Contraction: finished products from the moments (contract.c) (3fya).

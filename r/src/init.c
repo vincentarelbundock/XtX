@@ -141,7 +141,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_pair_values", (DL_FUNC) &xtx_pair_values, 5},
     {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
-    {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 9},
+    {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 8},
     {"xtx_fe_code", (DL_FUNC) &xtx_fe_code, 2},
     {"xtx_fe_recode", (DL_FUNC) &xtx_fe_recode, 2},
     {"xtx_fe_nested", (DL_FUNC) &xtx_fe_nested, 3},

@@ -1,8 +1,7 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
 ## = FALSE), crossprod() with weights and a response, qr(D, y =),
-## xtx_c_key(), is.na() of a key, the unexported design_group_sums(), and
-## the remote frame. In memory and on DuckDB, against base R.
+## xtx_c_key(), is.na() of a key, and the remote frame. In memory and on DuckDB, against base R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }

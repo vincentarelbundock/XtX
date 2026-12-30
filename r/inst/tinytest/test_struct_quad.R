@@ -1,7 +1,7 @@
 ## quadratic_diagonal() and grouped column sums through the structured
 ## kernels: the dense columns (intercept, numeric variables) and the terms
 ## with factors are handled separately (xtx_struct_quad(), and the kernel
-## of design_group_sums() for design_statistic(, by =)). Results agree with the
+## of design_statistic(, by =)). Results agree with the
 ## dense computation and with the row kernels up to rounding, and a row's
 ## result does not depend on the other rows.
 if (!at_home()) {

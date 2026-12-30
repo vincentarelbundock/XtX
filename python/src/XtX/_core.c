@@ -401,7 +401,7 @@ typedef struct {
 static void do_gsum(void *v)
 {
     gsum_job *a = v;
-    xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->Y, a->K, 0, NULL, NULL, a->T, a->mats, NULL);
+    xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->Y, a->K, a->T, a->mats);
 }
 
 /* ------------------------------------------------------------------------

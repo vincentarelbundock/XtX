@@ -77,7 +77,7 @@ expect_identical(ct$n, tabulate(ct$codes, ct$G))
 expect_equal(unname(as.list(ct$levels)), unname(as.list(lv)), check.attributes = FALSE)
 
 # ---- sums of the FE fits on several threads (xtx_fe_gsum(),
-# xtx_fe_struct_gsum() with dense crosstabs, xtx_fe_crosstabs()), with
+# xtx_fe_struct_gsum(), xtx_fe_crosstabs()), with
 # chunks of at least 64 rows (XtX:::xtx_min_chunk_rows(), 8192 by default;
 # the structured sums split the rows in blocks of 2048 rows: 4 blocks)
 old_threads <- design_threads()
@@ -132,19 +132,7 @@ for (wt in list(NULL, fd$w)) {
         }
     }
 }
-# the dense crosstabs of the grouped-sums pass: the entries of the sparse
-# kernel, bit for bit (one thread)
 X <- design_matrix(~ x1 + x2, fd)
-design_threads(1)
-for (wt in list(NULL, fd$w)) {
-    r <- ns$xtx_gsums_memory(X, wt, cds, fd$y, list(c(2L, 3L), c(3L, 2L)))
-    s <- .Call(ns$C_xtx_fe_crosstabs, cds$firm$codes, list(cds$t$codes), wt, 300L, 10L, 1L)[[1L]]
-    expect_true(strict_identical(r$ct[[1L]], ns$xtx_ct_matrix(s, 10L, 300L)))
-    s2 <- .Call(ns$C_xtx_fe_crosstabs, cds$t$codes, list(cds$firm$codes), wt, 10L, 300L, 1L)[[1L]]
-    expect_true(strict_identical(r$ct[[2L]], ns$xtx_ct_matrix(s2, 300L, 10L)))
-    # and the grouped sums those of the pass without crosstabs
-    expect_true(strict_identical(r$gs, ns$xtx_gsums_memory(X, wt, cds, fd$y)$gs))
-}
 # grouped sums: one thread as rowsum(); a given number of threads repeats
 W <- cbind(fd$x1, fd$w)
 g1 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 1L)
@@ -154,11 +142,11 @@ expect_true(strict_identical(g4, .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 
 expect_equal(g4, g1, tolerance = 1e-12)
 for (wt in list(NULL, fd$w)) {
     design_threads(4)
-    a <- ns$xtx_gsums_memory(X, wt, cds, fd$y, list(c(2L, 3L)))
-    b <- ns$xtx_gsums_memory(X, wt, cds, fd$y, list(c(2L, 3L)))
+    a <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
+    b <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
     expect_true(strict_identical(a, b))
     design_threads(1)
-    c1 <- ns$xtx_gsums_memory(X, wt, cds, fd$y, list(c(2L, 3L)))
+    c1 <- ns$xtx_gsums_memory(X, wt, cds, fd$y)
     expect_equal(a, c1, tolerance = 1e-12)
 }
 design_threads(old_threads)

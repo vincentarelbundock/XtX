@@ -9,8 +9,7 @@
  *                      with sorted, unique column indices;
  *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments,
  *                      the weights and other columns, for every grouping
- *                      at once, and dense crosstabs of pairs of groupings,
- *                      in one pass;
+ *                      at once, in one pass;
  *  xtx_fe_code():       codes of a grouping variable and rows per level.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
@@ -191,23 +190,14 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
    effect k are contiguous, so that each row touches one or two cache lines
    per effect.  `terms = FALSE` skips the design (row 0 and Y only).
 
-   In the same pass, crosstabs of pairs of fixed effects (`pairs`: NULL or
-   a 2 x P integer matrix of 0-based indices (a, b)) accumulated densely:
-   for each pair the sums of w over the rows of each (a, b) level pair, as
-   the compressed columns (by a) list(p, i, x) of the G_b x G_a matrix
-   (entries with no rows left out; w > 0, so every entry with rows is
-   positive).  Each sum is over its rows in row order, as the sparse
-   kernel (xtx_fe_crosstabs()) has them.
-
    On several threads: fixed row chunks (whole blocks of BLOCK rows), each
    with its own sums, added in chunk order (xtx_reduce_threads()); one
-   thread is the single-threaded pass.  Returns the nk matrices, then the
-   P crosstabs.
+   thread is the single-threaded pass.  Returns the nk matrices.
    ------------------------------------------------------------------------ */
 
 /* (the kernel is xtx_core_struct_gsum(), core/gsum.c) */
 SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP Y_, SEXP terms_,
-		       SEXP pairs_, SEXP nthreads_)
+		       SEXP nthreads_)
 {
     sctx S;
     int use_terms = asLogical(terms_);
@@ -228,8 +218,6 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     int K = isNull(Y_) ? 0 : ncols(Y_);
     const double *Y = K ? REAL_RO(Y_) : NULL;
     if (K && nrows(Y_) != n) error("internal error: one row of Y per row");
-    int np = isNull(pairs_) ? 0 : ncols(pairs_);
-    const int *pr = np ? INTEGER(pairs_) : NULL;
     int Q = xtx_core_gsum_rows(&S) + K;
     const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
     for (int k = 0; k < nk; k++) {
@@ -238,52 +226,14 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	xtx_check_codes(ck, G[k]);
 	codes[k] = INTEGER(ck);
     }
-    int *pa = (int *) R_alloc(np > 0 ? np : 1, sizeof(int)), *pb = (int *) R_alloc(np > 0 ? np : 1, sizeof(int));
-    for (int q = 0; q < np; q++) {
-	pa[q] = pr[2 * q];
-	pb[q] = pr[2 * q + 1];
-	if (pa[q] < 0 || pa[q] >= nk || pb[q] < 0 || pb[q] >= nk) error("internal error: pairs");
-    }
-    SEXP out = PROTECT(allocVector(VECSXP, nk + np));
+    SEXP out = PROTECT(allocVector(VECSXP, nk));
     double **mats = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
     for (int k = 0; k < nk; k++) {
 	SEXP m = SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, Q, G[k]));
 	mats[k] = REAL(m);
 	xtx_clear_output(mats[k], (xtx_len) Q * G[k]);
     }
-    double **cross = (double **) R_alloc(np > 0 ? np : 1, sizeof(double *));
-    for (int q = 0; q < np; q++) {
-	size_t len = (size_t) G[pa[q]] * G[pb[q]];
-	cross[q] = (double *) R_alloc(len > 0 ? len : 1, sizeof(double));
-	xtx_clear_output(cross[q], (xtx_len) len);
-    }
-    xtx_core_struct_gsum(&S, nk, codes, G, w, Y, K, np, pa, pb, asInteger(nthreads_), mats, cross);
-    /* the dense crosstabs, compressed */
-    for (int q = 0; q < np; q++) {
-	int Ga = G[pa[q]], Gb = G[pb[q]];
-	const double *d = cross[q];
-	R_xlen_t nnz = 0, tot = (R_xlen_t) Ga * Gb;
-	for (R_xlen_t e = 0; e < tot; e++) nnz += d[e] != 0.0;
-	if (nnz > INT_MAX) error("the crosstab has too many entries");
-	SEXP pk = PROTECT(allocVector(INTSXP, (R_xlen_t) Ga + 1));
-	SEXP ik = PROTECT(allocVector(INTSXP, nnz));
-	SEXP xk = PROTECT(allocVector(REALSXP, nnz));
-	int *pp = INTEGER(pk), *ii = INTEGER(ik);
-	double *xx = REAL(xk);
-	R_xlen_t e = 0;
-	pp[0] = 0;
-	for (int g = 0; g < Ga; g++) {
-	    const double *dg = d + (size_t) g * Gb;
-	    for (int h = 0; h < Gb; h++)
-		if (dg[h] != 0.0) { ii[e] = h; xx[e++] = dg[h]; }
-	    pp[g + 1] = (int) e;
-	}
-	SEXP ok = SET_VECTOR_ELT(out, nk + q, allocVector(VECSXP, 3));
-	SET_VECTOR_ELT(ok, 0, pk);
-	SET_VECTOR_ELT(ok, 1, ik);
-	SET_VECTOR_ELT(ok, 2, xk);
-	UNPROTECT(3);
-    }
+    xtx_core_struct_gsum(&S, nk, codes, G, w, Y, K, asInteger(nthreads_), mats);
     UNPROTECT(2);
     return out;
 }

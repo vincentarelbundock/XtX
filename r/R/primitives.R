@@ -110,10 +110,6 @@
 ##                            list(S = G x p, n = G sums of the scale, extra =
 ##                            G x k sums of scale * extra); one pass of the
 ##                            structured kernel in memory
-##   xtx_p_fe_sums(x, w, groups, extra, pairs)
-##                            xtx_p_colsums_groups() of w * x and the
-##                            crosstabs of pairs of coded groupings at once
-##                            (fewer passes in memory)
 ##   xtx_c_groupsums(col, groups, total)
 ##                            sums of col within each coded grouping (a G x k
 ##                            matrix each, as xtx_p_groupsum()) and of `total`
@@ -1928,49 +1924,35 @@ xtx_p_colsums_groups <- function(x, groups, extra = NULL) {
             rep_len(as.double(s), nrow(D))
         }
     }
-    xtx_gsums_memory(D, w, groups, extra)$gs
+    xtx_gsums_memory(D, w, groups, extra)
 }
 
-## In memory: the grouped sums of xtx_p_colsums_groups() of design D scaled by
-## w (NULL for 1), and the crosstabs (as xtx_p_crosstab(), sums of w) of the
-## pairs of groupings `pairs` (a list of c(a, b), indices in `groups`: the
-## G_b x G_a matrix of t(crosstab(a, b))) whose dense table is small enough,
-## all in one pass of the structured kernel when it applies; list(gs, ct),
-## ct with NULL for the pairs left out.
-xtx_gsums_memory <- function(D, w, groups, extra = NULL, pairs = list()) {
+## In memory: xtx_p_colsums_groups() of design D scaled by w (NULL for 1).
+xtx_gsums_memory <- function(D, w, groups, extra = NULL) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
-    ct <- vector("list", length(pairs))
     ## (the kernels take a vector as one column: no copy of a double)
     Y <- extra
     if (!is.null(Y) && !is.double(Y)) {
         storage.mode(Y) <- "double"
     }
     if (xtx_colsums_struct_ok(D, G)) {
-        ## dense crosstabs: up to 2^22 cells, and at most two per row
-        dense <- vapply(pairs, function(pr) as.double(G[pr[1L]]) * G[pr[2L]] <= min(2^22, 2 * nrow(D)), NA)
-        pm <- if (any(dense)) matrix(as.integer(unlist(pairs[dense])) - 1L, nrow = 2L)
-        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), Y, TRUE, pm, design_threads())
-        for (q in seq_along(which(dense))) {
-            pr <- pairs[[which(dense)[q]]]
-            ct[[which(dense)[q]]] <- xtx_ct_matrix(M[[length(groups) + q]], G[pr[2L]], G[pr[1L]])
-        }
+        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), Y, TRUE, design_threads())
         ## the rows of the cells before the K extra columns
         q <- nrow(M[[1L]]) - (if (is.null(Y)) 0L else NCOL(Y))
         plan <- xtx_gsum_plan(D)
-        gs <- lapply(seq_along(groups), function(k) {
+        return(lapply(seq_along(groups), function(k) {
             m <- M[[k]]
             list(
                 S = .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan),
                 n = m[1L, ],
                 extra = if (is.null(Y)) NULL else t(m[q + seq_len(NCOL(Y)), , drop = FALSE])
             )
-        })
-        return(list(gs = gs, ct = ct))
+        }))
     }
     one <- w %||% rep(1, nrow(D))
     nt <- design_threads()
-    gs <- lapply(seq_along(groups), function(k) {
+    lapply(seq_along(groups), function(k) {
         J <- as_jac(D)
         W <- matrix(one, ncol = 1L)
         S <- if (jac_kernel_ok(J)) {
@@ -1981,46 +1963,6 @@ xtx_gsums_memory <- function(D, w, groups, extra = NULL, pairs = list()) {
         ns <- .Call(C_xtx_fe_gsum, codes[[k]], G[k], cbind(one, if (!is.null(Y)) one * Y), nt)
         list(S = S, n = ns[, 1L], extra = if (!is.null(Y)) ns[, -1L, drop = FALSE])
     })
-    list(gs = gs, ct = ct)
-}
-
-## The sums of a fit with fixed effects (absorb.R of xtx.fit): the grouped sums of
-## xtx_p_colsums_groups(w * x, groups, extra) (x unscaled, w NULL for 1) and
-## the crosstabs t(xtx_p_crosstab(groups[[b]], groups[[a]], w)) (G_a x G_b
-## sums of w, transposed) for each pair c(a, b) of `pairs`: list(gs, ct).
-## In memory one pass of the structured kernel for the grouped sums and
-## the small crosstabs (dense tables), and one pass for the crosstabs of
-## each grouping a with all its b (xtx_fe_crosstabs(): the rows by level of
-## a); remotely the queries of xtx_p_colsums_groups() and xtx_p_crosstab().
-xtx_p_fe_sums <- function(x, w, groups, extra = NULL, pairs = list()) {
-    if (inherits(x, "xtx_remote") || xtx_is_comb(x)) {
-        gs <- xtx_p_colsums_groups(if (is.null(w)) x else xtx_p_scale(x, w), groups, extra)
-        ct <- lapply(pairs, function(pr) xtx_p_crosstab(groups[[pr[2L]]], groups[[pr[1L]]], w))
-        return(list(gs = gs, ct = ct))
-    }
-    if (!is.null(w)) {
-        w <- as.double(w)
-    }
-    r <- xtx_gsums_memory(x, w, groups, extra, pairs)
-    ## the other crosstabs: one pass per grouping a, for all its b
-    left <- which(vapply(r$ct, is.null, NA))
-    for (a in unique(vapply(pairs[left], `[`, 1L, 1L))) {
-        qs <- left[vapply(pairs[left], `[`, 1L, 1L) == a]
-        bs <- vapply(pairs[qs], `[`, 1L, 2L)
-        cts <- .Call(
-            C_xtx_fe_crosstabs,
-            groups[[a]]$codes,
-            lapply(groups[bs], `[[`, "codes"),
-            w,
-            groups[[a]]$G,
-            vapply(groups[bs], function(g) g$G, 1L),
-            design_threads()
-        )
-        for (j in seq_along(qs)) {
-            r$ct[[qs[j]]] <- xtx_ct_matrix(cts[[j]], groups[[bs[j]]]$G, groups[[a]]$G)
-        }
-    }
-    r
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
