@@ -1620,12 +1620,7 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, k
     cols <- if (!is.null(keep)) names(x$src$types)
     write <- function(kind, name) xtx_execute(x, xtx_sql_text(x, "store", kind, name, x$src$select, x$filter, cols))
     if (overwrite && xtx_is_db(xtx_con(x))) {
-        ## (most of these replace no table in one statement, and the rows can
-        ## come from the table to replace)
-        new <- xtx_tmp_name("xtx_new")
-        write(1, new)
-        if (DBI::dbExistsTable(xtx_db_raw(xtx_con(x)), name)) xtx_execute(x, xtx_sql_text(x, "drop_table", name))
-        xtx_execute(x, xtx_sql_text(x, "rename_table", new, name))
+        xtx_replace_table(x, name, function(new) write(1, new))
     } else {
         write(if (temporary) 0 else 1 + overwrite, name)
     }
@@ -1634,6 +1629,60 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, k
     x$src$base_table <- tn
     x$src$rowid <- TRUE
     x
+}
+
+## Replace the table `name` of a database other than DuckDB, which has one
+## statement for that, by the one that `write` makes under another name (its
+## rows can come from the table replaced). After a failure or an interrupt at
+## any step the table is there as it was, and the new one is not.
+xtx_replace_table <- function(x, name, write) {
+    con <- xtx_con(x)
+    run <- function(...) xtx_execute(x, xtx_sql_text(x, ...))
+    step <- function(what) run("fn", what, NULL)
+    new <- xtx_tmp_name("xtx_new")
+    ## (first: an error if the user's transaction has failed)
+    exists <- DBI::dbExistsTable(xtx_db_raw(con), name)
+    done <- FALSE
+    if (con$dialect %in% c("postgres", "sqlite")) {
+        ## In a transaction of the user, a part of it. PostgreSQL has a
+        ## savepoint only there; in SQLite it starts a transaction elsewhere.
+        part <- tryCatch({step("savepoint"); TRUE}, error = function(e) FALSE)
+        if (!part) step("begin")
+        on.exit(if (!done) try(if (part) {step("rollback_to"); step("release")} else step("rollback"), silent = TRUE))
+        write(new)
+        if (exists) run("delete_table", name)
+        run("rename_table", new, name)
+        step(if (part) "release" else "commit")
+        done <- TRUE
+        return(invisible())
+    }
+    ## (each of these statements is a transaction there)
+    old <- xtx_tmp_name("xtx_old")
+    swaps <- con$dialect %in% c("mysql", "mariadb")
+    moved <- FALSE
+    on.exit(if (!done) {
+        if (moved && swaps) {
+            try(run("swap_table", name, new, old), silent = TRUE)
+        } else if (moved) {
+            try(run("rename_table", name, new), silent = TRUE)
+            try(run("rename_table", old, name), silent = TRUE)
+        }
+        try(run("drop_table", new), silent = TRUE)
+    })
+    write(new)
+    if (exists && swaps) {
+        run("swap_table", name, old, new)
+        moved <- TRUE
+    } else {
+        if (exists) {
+            run("rename_table", name, old)
+            moved <- TRUE
+        }
+        run("rename_table", new, name)
+    }
+    if (exists) run("delete_table", old)
+    done <- TRUE
+    invisible()
 }
 
 ## ---- inputs of the methods of a design ----

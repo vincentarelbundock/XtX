@@ -97,10 +97,16 @@
 * In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
   in an expression on a database matches the rows, and a table whose name has
   accents is found. Products were 0, without a warning.
+* A formula on remote data without `na.action` follows `getOption("na.action")`,
+  as one in memory. It dropped the rows with a missing value even with
+  `"na.fail"` or `"na.pass"`.
+* `design_matrix(fallback = TRUE)` no longer accepts a call that is an error
+  without it: `data` with `newdata`, or `contrasts.arg` or `xlev` with a fitted
+  model.
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
-  with `overwrite = TRUE`, and temporary lookup tables are dropped once nothing
+  with `overwrite = TRUE`, which leaves the old table if it fails, and temporary lookup tables are dropped once nothing
   uses them.
 * On MySQL, products and sums by several groupings work on a design that reads a
   temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
