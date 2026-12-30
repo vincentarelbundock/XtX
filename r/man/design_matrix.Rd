@@ -229,6 +229,9 @@ error: R evaluates it only for DuckDB data.
 infinity: a column of a design that is infinite, such as a division by
 zero, is an error there.
 \item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.
+\item SQLite: a column without a declared type, such as an expression in a view,
+is numeric or text according to its first value.
+\item MySQL before 8.0.19 lacks a statement that XtX uses (\code{VALUES}).
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }
 }
@@ -284,10 +287,11 @@ With \code{na.action = na.omit}, they are dropped.
 
 Products with a remote design are computed in the database. SQL computes
 factors, character and logical columns, numeric columns, interactions,
-\code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text, factor or
-integer column (with the levels R gives them: in numeric order for
-\code{factor()} of an integer column, sorted as text for \code{as.character()}; as
-in memory, \code{factor(x)} drops the unused levels of a factor column),
+\code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text or factor
+column, or of a column of whole numbers of any type (with the levels R
+gives them: in numeric order for \code{factor()} of numbers, sorted as text
+for \code{as.character()}; as in memory, \code{factor(x)} drops the unused levels
+of a factor column),
 and numeric expressions built from \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\link[=I]{I()}}, \code{\link[=log]{log()}}
 (with base 2, 10 or a number), \code{\link[=log2]{log2()}}, \code{\link[=log10]{log10()}}, \code{\link[=exp]{exp()}}, \code{\link[=sqrt]{sqrt()}} and
 \code{\link[=abs]{abs()}}. Any other variable, such as \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}},

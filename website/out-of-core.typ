@@ -90,6 +90,8 @@ What differs from DuckDB:
 - Terms that SQL does not compute, such as `poly()`, are an error in R too.
 - MySQL and MariaDB have no infinity: a term that is infinite, such as a division by zero, is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
+- In SQLite, a column without a declared type, such as an expression in a view, is numeric or text according to its first value.
+- MySQL before 8.0.19 does not work: it lacks the #link("https://dev.mysql.com/doc/refman/8.0/en/values.html")[`VALUES`] statement.
 - SQL expressions that you write are read as DuckDB's, then translated.
 
 = What to know about remote rows

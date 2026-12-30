@@ -263,7 +263,7 @@ Such a column is lazy: the database computes it when a sum, a product or its val
 
 What differs from a data frame:
 
-- SQL computes numeric columns, factors, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()`, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error.
+- SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()`, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error.
 - `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads.
 - These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
 - The table must not change while the design is in use. A new level of a factor is an error.
