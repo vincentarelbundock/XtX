@@ -315,6 +315,18 @@ record_queries <- function(expr) {
 # to XtX; users reach plans through design_matrix(, output = "plan")).
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
+# X'WX, X'Wy and y'Wy, computed together as a fit does: from vectors in
+# memory, or from remote columns, names of columns or SQL in one scan.
+moments <- function(D, y, w = NULL) {
+    if (is.character(y)) y <- design_column(D, y)
+    if (is.character(w)) w <- design_column(D, w)
+    if (is.null(w)) {
+        design_fuse(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
+    } else {
+        design_fuse(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
+    }
+}
+
 # Functions that are internal, and that the tests exercise directly.
 for (.xtx_nm in c(
     "as_design",

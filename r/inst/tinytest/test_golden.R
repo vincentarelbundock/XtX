@@ -71,37 +71,16 @@ golden_bounds <- function(r, y, w) {
     p <- ncol(X)
     G <- crossprod(X)
     Gw <- crossprod(X, abs(w) * X)
-    c(
-        list(
-            xtx = list(G, n),
-            mo_xtx = list(G, n),
-            w_mo_xtx = list(Gw, n),
-            xty = list(crossprod(X, abs(y)), n),
-            mo_xty = list(crossprod(X, abs(y)), n),
-            w_mo_xty = list(crossprod(X, abs(w) * abs(y)), n),
-            colsums = list(colSums(X), n),
-            xb = list(X %*% abs(r$b), p),
-            quad = list(rowSums((X %*% abs(r$V)) * X), p * p)
-        ),
-        if (!x87) golden_moment_bounds(y, w)
-    )
-}
-## The core sums the response moments in long double (as sum() does): the
-## fixtures were written with x87's 64-bit significand, and where long double
-## is another type (double on arm64 macOS, binary128 on Linux arm64) yty and
-## tss are held to the bound of a sum, M from |z| and |z| + |zbar|.
-x87 <- identical(.Machine$longdouble.digits, 64L)
-golden_moment_bounds <- function(y, w) {
-    n <- length(y)
-    ay <- abs(y)
-    aw <- abs(w)
-    yb <- abs(mean(y))
-    ybw <- abs(weighted.mean(y, w))
     list(
-        mo_yty = list(sum(ay * ay), n),
-        w_mo_yty = list(sum(aw * ay * ay), n),
-        mo_tss = list(sum((ay + yb)^2), n),
-        w_mo_tss = list(sum(aw * (ay + ybw)^2), n)
+        xtx = list(G, n),
+        mo_xtx = list(G, n),
+        w_mo_xtx = list(Gw, n),
+        xty = list(crossprod(X, abs(y)), n),
+        mo_xty = list(crossprod(X, abs(y)), n),
+        w_mo_xty = list(crossprod(X, abs(w) * abs(y)), n),
+        colsums = list(colSums(X), n),
+        xb = list(X %*% abs(r$b), p),
+        quad = list(rowSums((X %*% abs(r$V)) * X), p * p)
     )
 }
 golden_gamma <- function(k) {
@@ -177,8 +156,9 @@ for (k in seq_len(nrow(cs))) {
     expect_golden("colsums", colSums(D), r, bounds, info)
     expect_golden("gsum", design_statistic(D, "sum", by = dat$by), r, bounds, info)
     for (pre in c("", "w_")) {
-        mo <- XtX:::xtx_augmented_gram(D, dat$y, if (pre == "w_") dat$w)
-        for (key in c("xtx", "xty", "yty", "tss")) {
+        ## (the Gram matrix of [X y]; `mo_yty` is for Python)
+        mo <- XtX:::xtx_gram_xty(D, dat$y, if (pre == "w_") dat$w)
+        for (key in c("xtx", "xty")) {
             expect_golden(paste0(pre, "mo_", key), mo[[key]], r, bounds, info)
         }
     }

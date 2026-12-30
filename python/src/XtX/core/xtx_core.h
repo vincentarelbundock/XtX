@@ -919,33 +919,6 @@ double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
                      double last, double *out);
 /* end w0a0 */
 
-/* ------------------------------------------------------------------------
-   Response moments (structured.c) (jbye).
-   ------------------------------------------------------------------------ */
-/* begin jbye */
-#include <float.h>
-#include <math.h>
-
-/* A long double sum as R's sum() reports it: +-Inf beyond DBL_MAX.  The
-   moments below accumulate in long double, as R does, so that the hosts
-   return the same bits. */
-static inline double xtx_core_ld_value(long double s)
-{
-    if (s > DBL_MAX) return INFINITY;
-    if (s < -DBL_MAX) return -INFINITY;
-    return (double) s;
-}
-
-/* The response moments of z (n rows, w one weight per row or NULL), in
-   out[0..3]: sum(w z z), sum(w), sum(w z), and sum(w (z - zbar)^2) with
-   zbar = sum(w z) / sum(w) (n for no weights).  Sums in long double, in
-   row order; the last one is a second pass around zbar, in which rows of
-   zero weight and finite z (and zbar) add nothing, and w (z - zbar)^2 is
-   computed as 4 (w h) h, h = z/2 - zbar/2, where z - zbar overflows, and
-   as (w d) d where d^2 would overflow or underflow. */
-void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
-/* end jbye */
-
 /* begin 3x7y */
 /* ------------------------------------------------------------------------
    Remote assembly (assemble.c): X'X, X'y and sums of columns by group of a

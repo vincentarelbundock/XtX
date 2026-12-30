@@ -80,11 +80,11 @@ for (nm in names(cases)) {
     put(nm, "gsum", design_statistic(D, "sum", by = d$by))
     for (wn in c("", "w_")) {
         w <- if (wn == "w_") d$w else NULL
-        mo <- XtX:::xtx_augmented_gram(D, d$y, w)
+        ## (the Gram matrix of [X y], from which design_fuse() can read both)
+        mo <- XtX:::xtx_gram_xty(D, d$y, w)
         put(nm, paste0(wn, "mo_xtx"), mo$xtx)
         put(nm, paste0(wn, "mo_xty"), mo$xty)
-        put(nm, paste0(wn, "mo_yty"), mo$yty)
-        put(nm, paste0(wn, "mo_tss"), mo$tss)
+        put(nm, paste0(wn, "mo_yty"), if (is.null(w)) sum(d$y * d$y) else sum(w * d$y * d$y))
     }
 }
 writeLines(out, file.path(here, "results.txt"))

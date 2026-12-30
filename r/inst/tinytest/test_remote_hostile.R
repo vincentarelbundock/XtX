@@ -61,9 +61,9 @@ for (tb in tabs) {
     )
     ## (each response name once with the odd table name: the names are quoted apart)
     for (z in if (tb == tabs[1]) c("x;DROP TABLE t;--", 'a"b') else 'a"b') {
-        a <- XtX:::xtx_augmented_gram(D, design_column(D, z), weights = design_column(D, "__xtx_w"))
-        b <- XtX:::xtx_augmented_gram(M, d[[z]], weights = w)
-        expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
+        a <- moments(D, z, "__xtx_w")
+        b <- moments(M, d[[z]], w)
+        expect_true(same(unlist(a), unlist(b)), info = paste(info, "moments", z))
     }
     r <- with(D, `my col` - `a"b`)
     expect_true(same(sort(as.vector(r)), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))

@@ -1,17 +1,11 @@
-/* Fused one-pass kernels of the in-memory fitting code (Kata
-   design.matrix#bg3b): each replaces several R vector operations, and the
+/* Kernels in memory that replace several R vector operations, and the
    n-length temporaries between them, by one pass that allocates only its
-   result.  The arithmetic is that of the R expressions they replace, in
-   the same order (one operation per statement, so that no compiler
-   contracts two of them into one rounding), and sums accumulate in long
-   double as sum() does: results are those of the R code. */
+   result (Kata design.matrix#bg3b).  Results are those of the R code. */
 
 #include <R.h>
 #include <Rinternals.h>
-#include <float.h>
 #include <math.h>
 #include <string.h>
-#include <Rmath.h>
 #include "xtx.h"
 
 /* xtx_c_ifelse() in memory: `no` (recycled) with `yes` (recycled) where test
@@ -50,21 +44,6 @@ SEXP xtx_notnan(SEXP x_)
     } else {
 	error("internal error: xtx_notnan() of a non-numeric vector");
     }
-    UNPROTECT(1);
-    return out;
-}
-
-/* The moments of a response in memory (xtx_c_moments()), as its R code sums them:
-   c(sum(wz z), sum(w), sum(wz), sum(w (z - ybar)^2)) with wz = w z (z
-   without weights; then sum(w) is n) and ybar = sum(wz) / sum(w). */
-SEXP xtx_fe_moments(SEXP z_, SEXP w_)
-{
-    R_xlen_t n = XLENGTH(z_);
-    const double *z = REAL_RO(z_);
-    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
-    if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    SEXP out = PROTECT(allocVector(REALSXP, 4));
-    xtx_core_moments(z, w, n, REAL(out));
     UNPROTECT(1);
     return out;
 }

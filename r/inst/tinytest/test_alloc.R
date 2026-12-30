@@ -33,23 +33,9 @@ expect_identical(ns$xtx_c_present(c(1L, NA)), c(TRUE, FALSE))
 expect_identical(ns$xtx_c_present(c(TRUE, NA)), c(TRUE, FALSE))
 expect_identical(ns$xtx_c_present(matrix(c(1, NaN), 1L)), matrix(c(TRUE, FALSE), 1L))
 
-## the moments of a response (xtx_c_moments())
 G <- c(7L, 4L)
 codes <- list(sample.int(7L, n, TRUE), sample.int(4L, n, TRUE))
 zz <- rnorm(n)
-ww <- runif(n)
-nmd <- function(x) stats::setNames(x, seq_along(x))
-for (wt in list(NULL, ww)) {
-    m <- .Call(cl("xtx_fe_moments"), zz, wt)
-    wz <- if (is.null(wt)) zz else wt * zz
-    sw <- if (is.null(wt)) n else sum(wt)
-    expect_identical(m[c(1L, 3L)], c(sum(wz * zz), sum(wz)))
-    expect_identical(m[4L], if (is.null(wt)) sum((zz - sum(wz) / sw)^2) else sum(wt * (zz - sum(wz) / sw)^2))
-    ## the kernel on plain doubles, the generic code on other vectors
-    expect_identical(ns$xtx_c_moments(zz, wt, n), m)
-    expect_identical(m[2L], if (is.null(wt)) 0 else sum(wt))
-    expect_equal(ns$xtx_c_moments(nmd(zz), wt, n), m, tolerance = 1e-15)
-}
 
 ## codes are checked before a kernel indexes by them (out of 1..G, NA)
 for (bad in list(c(codes[[1L]][-1L], 8L), c(codes[[1L]][-1L], 0L), c(codes[[1L]][-1L], NA))) {
@@ -60,18 +46,6 @@ for (bad in list(c(codes[[1L]][-1L], 8L), c(codes[[1L]][-1L], 0L), c(codes[[1L]]
     expect_error(.Call(cl("xtx_fe_recode"), bad, 7:1), "outside 1..G")
 }
 expect_error(.Call(cl("xtx_fe_gsum"), codes[[1L]] + 0, 7L, zz, 1L), "integer")
-if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- test_con()
-    DBI::dbWriteTable(con, "fzc", data.frame(zz = zz, w = ww, c1 = codes[[1L]], c2 = codes[[2L]]))
-    RC <- design_matrix(~1, con, table = "fzc")
-    rcc <- function(nm) ns$xtx_p_column(RC, sprintf('CAST(s."%s" AS DOUBLE)', nm))
-    for (wt in list(NULL, "w")) {
-        wm <- if (!is.null(wt)) ww
-        wr <- if (!is.null(wt)) rcc(wt)
-        expect_equal(ns$xtx_c_moments(rcc("zz"), wr, n), ns$xtx_c_moments(zz, wm, n), tolerance = 1e-12)
-    }
-    test_con_done(con)
-}
 
 ## unused factor levels, and ALTREP variables copied once
 f <- factor(c("a", "b", NA), levels = c("a", "b", "c"))

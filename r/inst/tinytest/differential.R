@@ -533,17 +533,12 @@ operations <- function(case, obj, X, A) {
             )
         },
         moments = function() {
-            mo <- XtX:::xtx_augmented_gram(obj, y, weights = w)
-            r <- all_true(
+            mo <- moments(obj, y, w)
+            all_true(
                 close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                 close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty"),
                 close_to(mo$yty, sum(w * y * y), sum(aw * y * y), tol, "moments yty")
             )
-            if (isTRUE(r) && all(is.finite(w)) && sum(w) > 0) {
-                yb <- sum(w * y) / sum(w)
-                r <- close_to(mo$tss, sum(w * (y - yb)^2), sum(aw * y * y), 4 * tol, "moments tss")
-            }
-            r
         },
         finite = function() {
             if (identical(design_finite(obj), all(is.finite(X)))) TRUE else "design_finite"
@@ -768,7 +763,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)")
         )
         if (mode != "scaled") {
-            mo <- XtX:::xtx_augmented_gram(obj, with(obj, y), weights = with(obj, w)) # (a remote design takes columns, not names)
+            mo <- moments(obj, with(obj, y), with(obj, w))
             r <- c(
                 r,
                 list(
