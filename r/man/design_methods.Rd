@@ -660,16 +660,20 @@ the \code{Math} functions (\code{exp()}, \code{log()} (with a base: a number or 
 \code{sqrt()}, \code{abs()}, \code{log1p()}, \code{expm1()}, \code{log2()}, \code{log10()}, \code{cos()},
 \code{sin()}, \code{tan()}, \code{floor()}, \code{ceiling()}, \code{sign()}, \code{trunc()},
 \code{round(x, digits)} (R's algorithm), \code{signif(x, digits)}, \code{gamma()},
-\code{lgamma()}), \code{ifelse()}, \code{pmin()}, \code{pmax()}, and \code{pnorm()}, \code{qnorm()},
-\code{dnorm()} and \code{pcauchy()} (with \code{mean}/\code{sd} or \code{location}/\code{scale}, and
-\code{lower.tail}). \code{pmax()} of columns known never to be missing (variables
+\code{lgamma()}), \code{ifelse()}, \code{pmin()}, \code{pmax()}, \code{\%in\%} with a vector of
+numbers, strings or dates, a comparison of a date with another or with a
+string such as \code{"2020-01-31"}, and \code{pnorm()}, \code{qnorm()}, \code{dnorm()}, \code{pcauchy()} and
+\code{plogis()} (with \code{mean}/\code{sd} or \code{location}/\code{scale}, and
+\code{lower.tail}; for \code{plogis()}, \code{location} and \code{scale} are numbers). \code{pmax()} of columns known never to be missing (variables
 of the model, after \code{na.omit}, and numbers) is DuckDB's \code{greatest()},
 without the guards that give R's \code{NA} and \code{NaN} otherwise.
 
-An expression that has no translation (a function of yours, say) and that
-uses only columns of the remote data is evaluated in R, batch by batch,
-into a temporary table that the column then reads, with a message; one
-that also uses columns from the calling environment is an error.
+An expression that has no translation (\code{rank(x)}, or a
+function of yours) and that uses only columns of the remote data is
+evaluated in R, on all the rows of the design, into a temporary table that
+the column then reads, with a message; when it gives one value, as
+\code{median(x)}, that value is returned. One that also uses columns from the
+calling environment is an error.
 
 The base generics then work on a remote column as on a vector:
 arithmetic and the functions above build new columns lazily (no query);

@@ -22,20 +22,34 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
     ## Delay lookup to leave unused arguments and user bindings alone.
     delayedAssign("plogis", {
         f <- get("plogis", envir = parent, inherits = TRUE)
-        if (identical(f, stats::plogis)) xtx_graph_plogis else f
+        if (identical(f, stats::plogis)) xtx_plogis else f
     }, assign.env = scope)
     result <- eval(block, scope)
     xtx_graph_run(graph, result)
 }
 
-xtx_graph_plogis <- function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
+## stats::plogis() that takes nodes of a block and remote columns.
+xtx_plogis <- function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
     args <- list(q, location, scale, lower.tail, log.p)
     graph <- xtx_graph_context$current
-    if (is.null(graph) || !any(vapply(args, xtx_graph_node, NA))) {
+    if (!is.null(graph) && any(vapply(args, xtx_graph_node, NA))) {
+        if (identical(args[-1L], list(0, 1, TRUE, FALSE))) args <- args[1L]
+        return(xtx_graph_add(graph, "plogis", xtx_plogis, args))
+    }
+    if (!any(vapply(args, xtx_is_column, NA))) {
         return(stats::plogis(q, location, scale, lower.tail, log.p))
     }
-    if (identical(args[-1L], list(0, 1, TRUE, FALSE))) args <- args[1L]
-    xtx_graph_add(graph, "plogis", stats::plogis, args)
+    one <- function(v) is.numeric(v) && length(v) == 1L && is.finite(v)
+    if (!isFALSE(log.p) || !one(location) || !one(scale) || scale <= 0) {
+        stop(
+            "plogis() of a remote column: `location` and `scale` must be numbers, `scale` positive, and `log.p` FALSE.",
+            call. = FALSE
+        )
+    }
+    if (location != 0 || scale != 1) q <- (q - location) / scale
+    if (!isTRUE(lower.tail)) q <- -q
+    fr <- unclass(q)$frame
+    xtx_column_name(xtx_column(fr, xtx_sql_fn("plogis", xtx_column_arith(q))), unclass(q)$cn)
 }
 
 #' @rdname design_fuse

@@ -1638,6 +1638,18 @@ char *xtx_sql_definitions(void)
     return sb_take(&b);
 }
 
+/* A date constant, from the text YYYY-MM-DD (NULL: another text). */
+char *xtx_sql_date(const char *iso)
+{
+    sbuf b;
+    int i;
+    for (i = 0; i < 10; i++) if (i == 4 || i == 7 ? iso[i] != '-' : iso[i] < '0' || iso[i] > '9') return NULL;
+    if (iso[10]) return NULL;
+    sb_init(&b);
+    sb_printf(&b, "DATE '%s'", iso);
+    return sb_take(&b);
+}
+
 char *xtx_sql_count(const char *select, const char *filter)
 {
     sbuf b;

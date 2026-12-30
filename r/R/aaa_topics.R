@@ -336,16 +336,20 @@
 #' `sqrt()`, `abs()`, `log1p()`, `expm1()`, `log2()`, `log10()`, `cos()`,
 #' `sin()`, `tan()`, `floor()`, `ceiling()`, `sign()`, `trunc()`,
 #' `round(x, digits)` (R's algorithm), `signif(x, digits)`, `gamma()`,
-#' `lgamma()`), `ifelse()`, `pmin()`, `pmax()`, and `pnorm()`, `qnorm()`,
-#' `dnorm()` and `pcauchy()` (with `mean`/`sd` or `location`/`scale`, and
-#' `lower.tail`). `pmax()` of columns known never to be missing (variables
+#' `lgamma()`), `ifelse()`, `pmin()`, `pmax()`, `%in%` with a vector of
+#' numbers, strings or dates, a comparison of a date with another or with a
+#' string such as `"2020-01-31"`, and `pnorm()`, `qnorm()`, `dnorm()`, `pcauchy()` and
+#' `plogis()` (with `mean`/`sd` or `location`/`scale`, and
+#' `lower.tail`; for `plogis()`, `location` and `scale` are numbers). `pmax()` of columns known never to be missing (variables
 #' of the model, after `na.omit`, and numbers) is DuckDB's `greatest()`,
 #' without the guards that give R's `NA` and `NaN` otherwise.
 #'
-#' An expression that has no translation (a function of yours, say) and that
-#' uses only columns of the remote data is evaluated in R, batch by batch,
-#' into a temporary table that the column then reads, with a message; one
-#' that also uses columns from the calling environment is an error.
+#' An expression that has no translation (`rank(x)`, or a
+#' function of yours) and that uses only columns of the remote data is
+#' evaluated in R, on all the rows of the design, into a temporary table that
+#' the column then reads, with a message; when it gives one value, as
+#' `median(x)`, that value is returned. One that also uses columns from the
+#' calling environment is an error.
 #'
 #' The base generics then work on a remote column as on a vector:
 #' arithmetic and the functions above build new columns lazily (no query);
