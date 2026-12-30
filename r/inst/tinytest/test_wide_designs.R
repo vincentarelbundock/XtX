@@ -138,7 +138,10 @@ local({
     key <- sample(3L, n, TRUE)
     invisible(gc())
     cap <- mem.maxVSize()
-    mem.maxVSize(gc()[2L, 2L] + 250) # (MB; the dense matrices take 3200 and 730)
+    ## R ignores a limit below the size that triggers its next collection, which stays large for a few collections
+    ## after another file used much memory in this process.
+    for (i in 1:100) if ((used <- gc())[2L, 4L] < used[2L, 2L] + 250) break
+    mem.maxVSize(used[2L, 2L] + 250) # (MB; the dense matrices take 3200 and 730)
     on.exit(mem.maxVSize(cap))
     expect_error(matrix(0, n, 1000L), "memory|allocate")
 
