@@ -306,39 +306,9 @@ crossprod.xtx_sub <- function(x, y = NULL, ...) {
     if (!is.null(a)) {
         return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
     }
-    ## a block of the Gram matrix of designs in memory: from the selected
-    ## columns when that pays (xtx_sel_pays()), else the columns of the
-    ## full product
-    if (
-        inherits(x, c("xtx_matrix", "xtx_sub")) &&
-            !xtx_is_remote(x) &&
-            (is.null(y) || (inherits(y, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(y)))
-    ) {
-        X <- xtx_unsub(x)
-        Y <- if (is.null(y)) NULL else xtx_unsub(y)
-        cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
-        cy <- if (is.null(y)) {
-            cx
-        } else if (xtx_is_sub(y)) {
-            xtx_sub_cols(y)
-        }
-        same <- is.null(Y) || identical(X, Y)
-        if (!is.null(Y) && nrow(Y) != nrow(X)) {
-            stop("The design matrices must have the same number of rows.", call. = FALSE)
-        }
-        if (
-            xtx_sel_pays(
-                X,
-                if (same) NULL else Y,
-                length(cx %||% seq_len(ncol(X))),
-                length(cy %||% seq_len(ncol(Y %||% X))),
-                symmetric = same && identical(cx, cy)
-            )
-        ) {
-            out <- xtx_gram_sel(X, if (same) NULL else Y, cx, cy)
-            dimnames(out) <- list(colnames(x), colnames(y %||% x))
-            return(out)
-        }
+    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
+    if (is_mem(x) && (is.null(y) || is_mem(y))) {
+        return(xtx_gram_block(x, y))
     }
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)

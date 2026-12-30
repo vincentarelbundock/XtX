@@ -1067,23 +1067,9 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
         )
     }
     cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
-    X <- xtx_unsub(x)
-    Y <- if (is.null(y)) NULL else xtx_unsub(y)
-    cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
-    cy <- if (is.null(y)) {
-        cx
-    } else if (xtx_is_sub(y)) {
-        xtx_sub_cols(y)
-    }
-    if (!is.null(Y) && identical(X, Y)) {
-        Y <- NULL
-        ## (all the columns of the same design: not the symmetric product)
-        if (is.null(cy) && !is.null(cx)) cy <- seq_len(ncol(X))
-    }
-    out <- xtx_gram_groups_loop(X, Y, cx, cy, cg, m, weights)
-    if (is.null(out)) {
-        out <- xtx_gram_sel(X, Y, cx, cy, codes = cg, G = m, weights = weights)
-    }
+    s <- xtx_gram_sides(x, y)
+    out <- xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
+        xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
     dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
     out
 }
@@ -1131,35 +1117,40 @@ xtx_crossprod_weights_memory <- function(w, n) {
     as.double(w)
 }
 
-## t(X) %*% diag(w) %*% Y of designs in memory or columns of them (y NULL:
-## x), w one value per row: a block from the selected columns when that
-## pays (xtx_sel_pays()), else the columns of the full product, as
-## crossprod(x, w * y) computes it.
-xtx_gram_block <- function(x, y, w) {
+## The sides of a product of designs in memory, or of columns of them (y
+## NULL: x), as the designs X and Y and their columns cx and cy (NULL: all).
+## Y is NULL when both sides are columns of the same design.
+xtx_gram_sides <- function(x, y) {
     X <- xtx_unsub(x)
-    Y <- if (is.null(y)) NULL else xtx_unsub(y)
+    Y <- if (!is.null(y)) xtx_unsub(y)
     cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
-    cy <- if (is.null(y)) {
-        cx
-    } else if (xtx_is_sub(y)) {
-        xtx_sub_cols(y)
-    }
+    cy <- if (is.null(y)) cx else if (xtx_is_sub(y)) xtx_sub_cols(y)
     if (!is.null(Y) && nrow(Y) != nrow(X)) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
     if (!is.null(Y) && identical(X, Y)) {
         Y <- NULL
+        ## (all the columns of the same design: not the symmetric product)
+        if (is.null(cy) && !is.null(cx)) cy <- seq_len(ncol(X))
     }
-    px <- seq_len(ncol(X))
-    py <- seq_len(ncol(Y %||% X))
-    block <- !is.null(cx) || !is.null(cy)
-    out <- if (block && xtx_sel_pays(X, Y, length(cx %||% px), length(cy %||% py), w, symmetric = identical(cx, cy))) {
-        xtx_gram_sel(X, Y, cx, cy, weights = w)
-    } else {
-        xtx_gram(X, Y, w)[cx %||% px, cy %||% py, drop = FALSE]
+    list(X = X, Y = Y, cx = cx, cy = cy)
+}
+
+## t(X) %*% diag(w) %*% Y of designs in memory or columns of them (y NULL:
+## x), w one value per row (NULL: 1): a block from the selected columns when
+## that pays (xtx_sel_pays()), else the columns of the full product, as
+## crossprod(X, w * Y) computes it.
+xtx_gram_block <- function(x, y, w = NULL) {
+    s <- xtx_gram_sides(x, y)
+    px <- s$cx %||% seq_len(ncol(s$X))
+    py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
+    block <- !is.null(s$cx) || !is.null(s$cy)
+    if (block && xtx_sel_pays(s$X, s$Y, length(px), length(py), w, symmetric = identical(s$cx, s$cy))) {
+        out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
+        dimnames(out) <- list(colnames(x), colnames(y %||% x))
+        return(out)
     }
-    dimnames(out) <- list(colnames(x), colnames(y %||% x))
-    out
+    xtx_gram(s$X, if (!is.null(y)) xtx_unsub(y), w)[px, py, drop = FALSE]
 }
 
 ## A grouped structured product uses a stable row partition from the
