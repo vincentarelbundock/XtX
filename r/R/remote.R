@@ -182,12 +182,14 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
 ## DuckDB, whose threads and buffers would otherwise be there once per
 ## design, and one for local files, which has other settings. Temporary
 ## tables, macros and open results belong to the connection, and each design
-## has its own. DuckDB stops with the last connection, and a process that was
-## forked has none of its threads: it starts its own.
+## has its own. A process that was forked has none of its threads: it starts
+## its own. DuckDB stops with the last connection, and the next connection
+## starts another, which only the driver of that connection knows.
 xtx_parquet_connect <- function(local) {
     key <- paste(Sys.getpid(), local)
-    if (is.null(xtx_tmp$parquet[[key]])) xtx_tmp$parquet[[key]] <- duckdb::duckdb()
-    DBI::dbConnect(xtx_tmp$parquet[[key]])
+    con <- DBI::dbConnect(xtx_tmp$parquet[[key]] %||% duckdb::duckdb())
+    xtx_tmp$parquet[[key]] <- con@driver
+    con
 }
 
 ## Each product reads the source again: a sample, or a random function,

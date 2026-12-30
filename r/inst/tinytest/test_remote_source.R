@@ -42,9 +42,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) local({
         DBI::dbExecute(con, sprintf("COPY d TO '%s' (FORMAT parquet)", files[i]))
     }
     DBI::dbDisconnect(con, shutdown = TRUE)
-    designs <- lapply(files, function(f) design_matrix(~ x, f))
-    ids <- vapply(designs, function(D) as.numeric(DBI::dbGetQuery(XtX:::xtx_con(D), "SELECT current_connection_id() AS id")$id), 0)
-    expect_identical(anyDuplicated(ids), 0L)
+    ## (the second time, the DuckDB of the first designs has stopped)
+    for (i in 1:2) {
+        designs <- NULL
+        invisible(gc())
+        designs <- lapply(files, function(f) design_matrix(~ x, f))
+        ids <- vapply(designs, function(D) as.numeric(DBI::dbGetQuery(XtX:::xtx_con(D), "SELECT current_connection_id() AS id")$id), 0)
+        expect_identical(anyDuplicated(ids), 0L, info = i)
+    }
     for (i in seq_along(files)) {
         x <- i * c(0.5, 1, 2)
         expect_equal(unname(crossprod(designs[[i]])), crossprod(cbind(1, x)), check.attributes = FALSE)
