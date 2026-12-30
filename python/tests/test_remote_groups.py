@@ -1,5 +1,8 @@
 """Reusable remote groupings: design_groups(RemoteDesign, "column") (kata vkse)."""
 
+import re
+import sqlite3
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -517,3 +520,40 @@ def test_one_statement_for_a_new_grouping(con, key):
         assert g.levels[key].tolist() == rows.index.tolist() and np.array_equal(g.counts, rows)
         assert len(D._log) - before == 1
         np.testing.assert_allclose(out, expected)
+
+
+def test_the_advice_of_the_error_of_a_gram_by_group_works(con):
+    d = _load(con, _frame())
+    D = design_matrix("~ x", con, table="d")
+    with pytest.raises(NotImplementedError, match="design in memory") as e:
+        D.crossprod(by="g")
+    advice = re.search("`(D.filter.*)`", str(e.value))[1]
+    rows = design_matrix("~ x", d[(d["g"] == 1) & d["x"].notna()])
+    np.testing.assert_allclose(eval(advice, {"D": D}), rows.crossprod(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("key", ["[g]", "{'a': g}", "MAP {'a': g}", "CAST(CAST(g AS VARCHAR) AS BLOB)"])
+def test_a_key_whose_values_cannot_be_labels(con, key):
+    _load(con, _frame())
+    con.execute(f"CREATE TABLE e AS SELECT *, {key} AS k2 FROM d")
+    D = design_matrix("~ x", con, table="e")
+    g = XtX.design_groups(D, "k2")
+    for f in (lambda: g.T @ D, lambda: XtX.design_groups(D, "k2").G, lambda: XtX.design_statistic(D, "sd", by="k2")):
+        with pytest.raises(ValueError, match="grouping variable `k2` cannot be the labels"):
+            f()
+    # (a product that does not bring the keys to Python works)
+    y = D.column("y")
+    want = XtX.design_groups(D, "g", lazy=True)
+    g = XtX.design_groups(D, "k2", lazy=True)
+    np.testing.assert_allclose((y - g @ (g.T @ y)).sum(), (y - want @ (want.T @ y)).sum(), rtol=1e-12)
+
+
+def test_a_key_of_numbers_and_text_on_sqlite():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE d (x REAL, g INTEGER)")
+    con.executemany("INSERT INTO d VALUES (?, ?)", [(1, 1), (2, 2), (3, "NA"), (4, 1)])
+    D = design_matrix("~ x", con, table="d")
+    for f in (lambda: XtX.design_groups(D, "g").T @ D, lambda: XtX.design_groups(D, "g").levels,
+              lambda: XtX.design_statistic(D, "sum", by="g"), lambda: XtX.design_statistic(D, "sd", by="g")):
+        with pytest.raises(ValueError, match="grouping variable `g` cannot be the labels of groups: .* numbers and text"):
+            f()

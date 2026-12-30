@@ -10,6 +10,7 @@ from __future__ import annotations
 from ._graph import record, executing, active, requested_counts
 from functools import cached_property
 
+import contextlib
 import datetime
 from decimal import Decimal
 from typing import Any
@@ -367,6 +368,17 @@ def _read_levels(D, key):
     return _metadata_from_rows(df, key, k[1])
 
 
+@contextlib.contextmanager
+def _labels(name: str):
+    """The error of keys that cannot be the labels of groups, where they are compared and sorted."""
+    try:
+        yield
+    except TypeError:
+        raise ValueError(f"The values of the grouping variable `{name}` cannot be the labels of groups: they are lists, "
+                         "structures or bytes, or both numbers and text (SQLite). Group by a column of one simple type, "
+                         "with NULL for a missing value.") from None
+
+
 def _metadata_from_rows(df, key, conv, declared=True):
     """The levels in the rows of a statement and the rows of each.  `declared`: the values of an ENUM type in its order,
     as those of a categorical in a grouping in memory; else sorted, as the labels of a vector `by`."""
@@ -374,8 +386,9 @@ def _metadata_from_rows(df, key, conv, declared=True):
         df["k1"] = pd.Series([conv(v) for v in df["k1"]], index=df.index, dtype=object)
     if df["k1"].isna().any():
         raise ValueError(_na_msg(key))
-    lv = pd.Index(df["k1"].unique())
-    lv = pd.Index(np.asarray((lv if declared else pd.Index(np.asarray(lv))).sort_values()))
+    with _labels(key):
+        lv = pd.Index(df["k1"].unique())
+        lv = pd.Index(np.asarray((lv if declared else pd.Index(np.asarray(lv))).sort_values()))
     if len(lv) != len(df):
         raise ValueError(f"Distinct database keys for `{key}` became indistinguishable in Python.")
     counts = np.zeros(len(lv), dtype=np.int64)

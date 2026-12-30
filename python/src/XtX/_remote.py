@@ -54,6 +54,7 @@ from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
 from ._remote_dialects import dialect_of, driver_error
+from ._remote_groups import _labels
 from ._remote_source import _drop_unused, in_turn
 from ._numpy import unwrap
 from ._optional import F, pd
@@ -861,8 +862,9 @@ class RemoteDesign(_RemoteRows):
         g = nrows[0].keys["__xtx_g"]
         if g.isna().any():
             raise ValueError(_na_msg(name))
-        rows = pd.Series(nrows[1]).groupby(g.reset_index(drop=True), sort=False, observed=True).sum()
-        ug = pd.Index(sorted(rows.index))
+        with _labels(name):
+            rows = pd.Series(nrows[1]).groupby(g.reset_index(drop=True), sort=False, observed=True).sum()
+            ug = pd.Index(sorted(rows.index))
         G = len(ug)
         items = []
         for t, i in titems:
@@ -1019,7 +1021,8 @@ def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
     """The errors of the arguments of ``crossprod`` that only designs in memory take."""
     if by is not None:
         raise NotImplementedError("Gram matrices per group (`by=`) need a design in memory; for a remote design, "
-                                  "compute each group's Gram matrix from its rows: `D.filter(\"g = 1\").crossprod()`.")
+                                  "compute each group's Gram matrix from its rows: "
+                                  "`D.filter(D.column(\"g\") == 1).crossprod()`.")
     if other is None or unwrap(other) is D:
         return
     if not isinstance(other, _RemoteRows):
