@@ -366,7 +366,7 @@ class RemoteDesign(_RemoteRows):
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
     Not supported, unlike the in-memory :class:`Design` (each raises ``NotImplementedError``): row and column
     selection by position, ``design_finite()``, arithmetic between designs, and anything that
-    needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()`` (R's remote designs have most of these).
+    needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()``.
 
     Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever
     characters it holds; any other string (``y``, ``weights``, ``by``, ``z``, and ``D.column()`` when it has no
