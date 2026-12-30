@@ -47,7 +47,7 @@ MEMORY_TERMS = [("poly(z, 2)", "poly(z, 2)"), ("C(f, contr.sum)", "C(f, contr.su
 # Operations: R, Python, and the bound in NumPy, where A is |X|, and ay, aw, ab, aB, aV are the absolute values of the
 # operands. A bound of 0 is for equal numbers. Arrays by group have the groups first in Python and last in R.
 MEMORY = [
-    ("as.matrix(D)", "np.asarray(D)", "A"),
+    ("as.matrix(D)", "np.asarray(D)", "0 * A + A.max(0)"),  # (poly() and bs() are accurate to the size of a column)
     ("D %*% b", "D @ b", "A @ ab"),
     ("D %*% B", "D @ B", "A @ aB"),
     ("crossprod(D, y)", "D.T @ y", "A.T @ ay"),
