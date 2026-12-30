@@ -346,8 +346,11 @@ def _shared(cells: list[_Cell]):
 
 def _stopped(e: BaseException) -> bool:
     """Was a query stopped (Ctrl+C, an interrupt, a timeout), or its connection lost? It must not be sent again."""
-    seen = f"{type(e).__name__} {type(getattr(e, 'orig', None)).__name__} {e}".lower()
-    return any(w in seen for w in ("interrupt", "cancel", "timeout", "timed out", "connection", "shutdown"))
+    e = getattr(e, "orig", None) or e  # (the error of the driver: that of SQLAlchemy has the text of the statement)
+    seen = type(e).__name__
+    if not type(e).__module__.endswith("duckdb"):  # (its types are enough, and its messages quote names and values)
+        seen += f" {e}"
+    return any(w in seen.lower() for w in ("interrupt", "cancel", "timeout", "timed out", "connection", "shutdown"))
 
 
 def _send(cells: list[_Cell]) -> None:

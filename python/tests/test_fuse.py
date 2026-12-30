@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 
 import numpy as np
 import pandas as pd
@@ -354,3 +355,20 @@ def test_labels_of_a_statistic(remote, data):
     assert [v.tolist() for v in out["levels"].values()] == [list("abcd")]
     assert out["columns"] == want.columns
     pd.testing.assert_frame_equal(table, pd.DataFrame(want.values, index=want.index, columns=want.columns))
+
+
+def test_a_name_in_an_error_does_not_stop_a_query():
+    """The error of a column `timeout` is not a timeout: the message and the statement in it are not read."""
+    exc = pytest.importorskip("sqlalchemy.exc")
+
+    from XtX._fuse import _stopped
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT 'cancelled connection' AS timeout")
+    with pytest.raises(duckdb.ConversionException, match="cancelled connection") as e:
+        con.execute('SELECT CAST("timeout" AS DOUBLE) FROM d').fetchall()
+    assert not _stopped(e.value)
+    wrap = exc.OperationalError
+    assert not _stopped(wrap("SELECT connection_id FROM timeout", None, sqlite3.OperationalError("no such column")))
+    assert _stopped(wrap("SELECT 1", None, sqlite3.OperationalError("interrupted")))
+    assert _stopped(duckdb.InterruptException("INTERRUPT Error: Interrupted!"))
