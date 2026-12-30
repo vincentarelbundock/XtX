@@ -57,7 +57,9 @@
   object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
   others stopped. A function that XtX does not know now gets ordinary values.
   Functions of other packages no longer defer their operations: their results
-  are the same, with more queries. A block can contain another block.
+  are the same, with more queries. A block can contain another block. An argument
+  of a function that nothing uses is not evaluated, as elsewhere in R, and a
+  function that the block returns finds the values that it needs.
 * In `design_fuse(a = , b = )`, an expression no longer depends on those beside
   it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
   on a table of 2,000 rows or more stopped with "promise already under

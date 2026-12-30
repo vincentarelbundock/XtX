@@ -140,6 +140,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},
+    {"xtx_block_bindings", (DL_FUNC) &xtx_block_bindings, 3},
+    {"xtx_block_given", (DL_FUNC) &xtx_block_given, 1},
     {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
     {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 6},

@@ -10,7 +10,7 @@
 ##
 ## - `plain(call, vars)`: `call` as it is, once `vars` are computed;
 ## - `value(x)`: the value of a deferred result, for `if`, an index, `$`;
-## - `record(..., .xtx_f, .xtx_op)`: f(...), recorded also when the deferred value is
+## - `record(f, op)(...)`: f(...), recorded also when the deferred value is
 ##   in an argument that R does not look at to choose a method;
 ## - `compute(x)`: record `x` and compute it, inside of a plain call;
 ## - `store(x, target)`: the new part of a list, or of a value;
@@ -292,7 +292,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
                 return(call("if", call("missing", e[[k]]), without, known(e, kind, nm, c(given, as.character(e[[k]])))))
             }
         }
-        as.call(c(list(xtx_block_record), as.list(each(e, rest(e)))[-1L], list(.xtx_f = e[[1L]], .xtx_op = nm)))
+        as.call(c(list(as.call(list(xtx_block_record, e[[1L]], nm))), as.list(each(e, rest(e)))[-1L]))
     }
     go <- function(e) {
         if (!is.call(e)) return(e)
@@ -370,8 +370,11 @@ xtx_block_plain <- function(call, vars = NULL, root = NULL) {
     G <- xtx_graph_context
     env <- parent.frame()
     dots <- startsWith(as.character(vars), "..")
-    if (!is.null(root)) xtx_block_settle(root, env, "environment")
-    if (length(vars)) xtx_block_settle(vars[!dots], env)
+    if (!is.null(root)) xtx_block_settle(root, env, lists = FALSE, strict = TRUE)
+    if (length(vars)) {
+        strict <- xtx_block_strict(substitute(call), env)
+        xtx_block_settle(vars[!dots], env, strict = strict)
+    }
     old <- list(G$current, G$paused)
     if (!is.null(old[[1L]])) {
         on.exit({
@@ -382,7 +385,7 @@ xtx_block_plain <- function(call, vars = NULL, root = NULL) {
         G$current <- NULL
     }
     if (any(dots)) {
-        e <- xtx_block_dots(substitute(call), env)
+        e <- xtx_block_dots(substitute(call), env, strict)
         if (!is.null(e)) return(xtx_block_value(eval(e, env)))
     }
     ## (`a$b <- v`: the list can keep a deferred result)
@@ -418,10 +421,8 @@ xtx_block_store <- function(x, target = 0, dollar = FALSE) {
     if (is.list(target) && !is.object(target) || dollar && is.null(target)) x else xtx_block_run(x)
 }
 
-## (Behind `...`, no argument of the user can match these two names.)
-xtx_block_record <- function(..., .xtx_f, .xtx_op) {
-    f <- .xtx_f
-    op <- .xtx_op
+## (A function of `...` alone: an argument of the user can have any name.)
+xtx_block_record <- function(f, op) function(...) {
     args <- list(...)
     nodes <- vapply(args, xtx_graph_node, NA)
     if (!any(nodes)) {
@@ -451,7 +452,7 @@ xtx_block_pick <- function(nm, test = FALSE) {
         plogis = xtx_plogis,
         helper = xtx_block_helper(f),
         itself = f,
-        function(...) xtx_block_record(..., .xtx_f = f, .xtx_op = own)
+        xtx_block_record(f, own)
     )
 }
 
@@ -469,44 +470,103 @@ xtx_block_own <- function(f) {
 }
 
 ## Compute the deferred variables among `vars`, and leave their values in
-## their place. Searching by type skips an argument that is missing.
-xtx_block_settle <- function(vars, env, modes = c("environment", "list")) {
-    for (mode in modes) {
-        found <- mget(vars, envir = env, mode = mode, ifnotfound = list(NULL), inherits = TRUE)
-        for (nm in names(found)) {
-            x <- found[[nm]]
-            if (is.null(x) || !xtx_block_deferred(x)) next
-            home <- env
-            while (!exists(nm, envir = home, mode = mode, inherits = FALSE)) home <- parent.env(home)
-            base::assign(nm, xtx_block_run(x), envir = home)
+## their place. An argument that nothing has used yet stays so, unless the
+## call needs its value (`strict`), or it only records an operation, which is
+## then shared with the others of the block.
+xtx_block_settle <- function(vars, env, lists = TRUE, strict = FALSE, seen = NULL) {
+    found <- .Call(C_xtx_block_bindings, vars, env, FALSE)
+    for (i in seq_along(found)) {
+        at <- found[[i]]
+        if (is.null(at)) next
+        nm <- vars[[i]]
+        if (length(at) > 1L && !strict) {
+            if (is.null(seen)) seen <- utils::hashtab("identical")
+            if (nm %in% utils::gethash(seen, at[[1L]])) next
+            utils::sethash(seen, at[[1L]], c(nm, utils::gethash(seen, at[[1L]])))
+            if (!xtx_block_unused(at[[2L]], at[[3L]], seen, get(nm, envir = at[[1L]]))) next
+        }
+        x <- get(nm, envir = at[[1L]], inherits = FALSE)
+        if ((lists || !is.list(x)) && xtx_block_deferred(x)) base::assign(nm, xtx_block_run(x), envir = at[[1L]])
+    }
+}
+
+## An argument that nothing has used, with its code and the frame of this
+## code: evaluate it (`now`) if that can only record operations, and say
+## so. Otherwise compute the variables that the code can see.
+xtx_block_unused <- function(code, env, seen, now) {
+    if (is.call(code) && !is.null(xtx_graph_context$current) && xtx_block_quiet(code, env)) {
+        if (tryCatch({now; TRUE}, error = function(e) FALSE)) return(TRUE)
+    }
+    if (is.name(code) || is.call(code)) {
+        words <- unique(all.names(code))
+        xtx_block_settle(words, env, seen = seen)
+        if (any(startsWith(words, ".."))) xtx_block_dots(code, env, seen = seen)
+        found <- .Call(C_xtx_block_bindings, words, env, TRUE)
+        for (i in seq_along(found)) {
+            f <- if (length(found[[i]]) == 1L) get(words[[i]], envir = found[[i]][[1L]])
+            if (is.function(f)) xtx_block_release(f)
         }
     }
+    FALSE
+}
+
+## Is evaluating `code` in `env` without an effect that the user can see?
+xtx_block_quiet <- function(code, env) {
+    if (is.name(code)) {
+        at <- .Call(C_xtx_block_bindings, as.character(code), env, FALSE)[[1L]]
+        return(length(at) < 2L || is.call(at[[2L]]) && xtx_block_quiet(at[[2L]], at[[3L]]))
+    }
+    if (!is.call(code)) return(TRUE)
+    f <- code[[1L]]
+    ours <- function(f) any(vapply(list(xtx_block_record, xtx_block_value, xtx_block_compute), identical, NA, f))
+    fine <- if (is.name(f)) {
+        nm <- as.character(f)
+        nm %in% c("(", "{", "list", "[", "[[", "$") || nm %in% names(xtx_block_table) &&
+            !is.null(xtx_block_own(get0(nm, envir = env, mode = "function")))
+    } else {
+        ours(if (is.call(f)) f[[1L]] else f)
+    }
+    fine && all(vapply(xtx_block_parts(code)[-1L], xtx_block_quiet, NA, env))
+}
+
+## Does a call evaluate each of its arguments, whatever they are?
+xtx_block_strict <- function(e, env) {
+    if (!is.call(e)) return(TRUE)
+    nm <- xtx_block_head(e)
+    (nm == "(" || nzchar(nm) && typeof(get0(nm, envir = env, mode = "function")) == "builtin") &&
+        all(vapply(xtx_block_parts(e)[-1L], xtx_block_strict, NA, env))
 }
 
 ## A function, a formula or an environment in the result of a block outlives
 ## it, with the variables that it sees: compute those of the block. (`outside`,
-## the frame around the block, has no deferred value: its arguments stay lazy.)
-xtx_block_release <- function(x, outside) {
-    seen <- list(outside)
+## the frame around the block, has no deferred value.) An argument that
+## nothing has used is not evaluated: the variables of its code are computed.
+xtx_block_release <- function(x, outside = NULL) {
+    seen <- utils::hashtab("identical")
+    if (!is.null(outside)) utils::sethash(seen, outside, TRUE)
     frames <- function(env) {
         while (!identical(env, globalenv()) && !isNamespace(env) && !identical(env, emptyenv())) {
-            if (any(vapply(seen, identical, NA, env))) return()
-            seen <<- c(seen, list(env))
-            for (nm in setdiff(names(env), "...")) {
-                ## (an argument that was never used can be an error)
-                fine <- tryCatch({
-                    get(nm, envir = env)
-                    TRUE
-                }, error = function(e) FALSE)
-                if (fine) xtx_block_settle(nm, env)
+            if (!is.null(utils::gethash(seen, env))) return()
+            utils::sethash(seen, env, TRUE)
+            vars <- names(env)
+            found <- .Call(C_xtx_block_bindings, vars, env, TRUE)
+            for (i in seq_along(found)) {
+                at <- found[[i]]
+                if (length(at) > 1L) {
+                    frames(at[[3L]])
+                } else if (length(at)) {
+                    xtx_block_settle(vars[[i]], env)
+                    walk(get(vars[[i]], envir = env))
+                }
             }
+            if ("..." %in% vars) for (at in .Call(C_xtx_block_given, env)) if (!is.null(at)) frames(at[[2L]])
             env <- parent.env(env)
         }
     }
     walk <- function(x) {
         if (isS4(x) || any(startsWith(class(x), "xtx_"))) return()
         if (typeof(x) == "closure") frames(environment(x)) else if (is.environment(x)) frames(x)
-        if (is.list(x)) for (v in x) walk(v)
+        if (is.list(x)) for (v in xtx_block_parts(x)) if (is.recursive(v)) walk(v)
         for (v in attributes(x)) if (is.recursive(v)) walk(v)
     }
     walk(x)
@@ -517,11 +577,19 @@ xtx_block_deferred <- function(x) {
 }
 
 ## The code `e` with values in the place of `...` and `..1`, or NULL when
-## these have no deferred value.
-xtx_block_dots <- function(e, env) {
+## these have no deferred value. One that nothing has used stays so, as in
+## xtx_block_settle().
+xtx_block_dots <- function(e, env, strict = FALSE, seen = utils::hashtab("identical")) {
     given <- as.list(eval(quote(substitute(list(...))), env))[-1L]
     empty <- vapply(given, identical, NA, quote(expr = ))
-    late <- vapply(seq_along(given), function(i) !empty[i] && xtx_block_deferred(eval(call("...elt", i), env)), NA)
+    unused <- if (length(given)) .Call(C_xtx_block_given, env)
+    late <- vapply(seq_along(given), function(i) {
+        if (empty[i]) return(FALSE)
+        value <- call("...elt", i)
+        at <- unused[[i]]
+        if (!is.null(at) && !strict && !xtx_block_unused(at[[1L]], at[[2L]], seen, eval(value, env))) return(FALSE)
+        xtx_block_deferred(eval(value, env))
+    }, NA)
     if (!any(late)) return(NULL)
     all <- lapply(seq_along(given), function(i) {
         if (empty[i]) quote(expr = ) else as.call(list(xtx_block_compute, call("...elt", i)))
