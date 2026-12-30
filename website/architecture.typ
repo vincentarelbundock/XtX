@@ -19,7 +19,7 @@ Three choices follow:
 
 + *A design is a description of the matrix.* The dense matrix is built only by `as.matrix()`, and then it is identical to the result of `model.matrix()`.
 + *Products are sums over rows.* $X'X$, $X'y$, column sums and grouped sums are computed from codes and numbers, without the dense matrix.
-+ *Direct products can run where the rows live.* In memory XtX runs C kernels. For DuckDB tables and Parquet files it generates SQL. Row losses need local rows, which `design_reduce()` can supply in batches.
++ *Direct products can run where the rows live.* In memory XtX runs C kernels. For database tables and Parquet files it generates SQL. Functions of rows that SQL cannot compute need local rows, which `design_reduce()` supplies in batches.
 
 = Layers
 
@@ -32,7 +32,7 @@ Three choices follow:
   [Fused operations], [Graph evaluation, row losses and tiled reductions], [`r/R/graph.R`, `r/R/graph_tiles.R`, `r/R/reduce.R`, `r/R/gram_operator.R`, `r/src/tiles.c`, `c/src/tiles.c`, `c/src/cells.c`; Python: `python/src/XtX/_graph.py`, `_tile_plan.py`, `_reduce.py`, `_gram_operator.py`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`],
+  [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
@@ -71,7 +71,7 @@ In memory there are two sets of kernels:
 
 Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too.
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python's `XtX.options()` has no `dedup` yet).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels of the R package compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). Those of the Python package do not.
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads.
 
@@ -79,7 +79,7 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 #site-diagram("crossprod")
 
-The functions are listed in #link("operations.html#products-and-sums")[Operations], and timed in #link("performance.html")[Performance].
+The calls are listed in #link("operations.html#products-and-sums")[R and Python side by side], and timed in #link("performance.html")[Performance].
 
 == Fused operations
 
@@ -105,10 +105,12 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks and coefficient refinement],
+  [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
   [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
-  [`sql.c`], [The SQL generator of remote designs (DuckDB): from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
+  [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
   [`sqltext.c`], [The SQL of the columns and statistics of a remote design: functions, comparisons, and statistics by group. The packages ask for a text by name (`xtx_sql_text()`)],
-  [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values and automatic compression],
+  [`dialect.c`], [The statements in the SQL of other databases],
+  [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values],
 )
 
 #table(
@@ -124,7 +126,7 @@ Each package must build from its own directory, so `r/src/core/` and `python/src
 
 = Out-of-core data
 
-A remote design is made from a DuckDB table or view, or from Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
+A remote design is made from the table or view of a database, or from Parquet files, which DuckDB reads. The rows stay there. Statements are written for DuckDB, and `c/src/dialect.c` translates them just before they are sent to another database. How to use it is in #link("out-of-core.html")[Out-of-core data].
 
 == Primitives
 
@@ -135,16 +137,16 @@ A remote design is made from a DuckDB table or view, or from Parquet files. The 
   [], [*In memory*], [*Remote*],
   [Design], [Class `xtx_matrix`], [Class `xtx_remote`: a source, a plan, and how to compute each variable in SQL],
   [Column], [Numeric vector or matrix], [Class `xtx_column`, made by `with()` and products: SQL expressions over the rows of the design],
-  [Method], [C kernels], [SQL sent to DuckDB],
+  [Method], [C kernels], [SQL sent to the database],
 )
 
-The operations themselves are listed in #link("operations.html")[Operations].
+The calls are listed in #link("operations.html")[R and Python side by side].
 
 == Columns
 
 The remote column is lazy. Arithmetic on it builds SQL, and nothing runs until values or a sum are asked for. `D %*% b` returns a column on a remote design and a vector in memory, so the same expression works on both.
 
-An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`). `with(D, expr)` evaluates the expression with the columns of the data bound to remote columns and `ifelse()`, `pmin()`, `pmax()` and the distribution functions bound to their SQL versions; an expression without a translation is evaluated in R into a temporary table.
+An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in `r/R/with.R`, `r/R/column.R` and `r/R/columns_public.R`. `with(D, expr)` evaluates the expression with the columns of the data bound to remote columns and `ifelse()`, `pmin()`, `pmax()` and the distribution functions bound to their SQL versions; an expression without a translation is evaluated in R into a temporary table.
 
 == Groupings
 
@@ -160,7 +162,7 @@ A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memor
   [`g %*% values`], [The column `values[codes]`],
 )
 
-See #link("operations.html#groupings")[Groupings].
+See #link("operations.html#groups")[Groups].
 
 == SQL engine
 
@@ -168,11 +170,11 @@ For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are
 
 What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
 
-A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, batch by batch, into a column of a temporary table. It is then a column like any other.
+A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, into a column of a temporary table. It is then a column like any other. Only the R package does this, and only with DuckDB.
 
 == Compression
 
-When the data have few patterns, a block can also group by the numeric variables of the design: `design_fuse(compress = TRUE)` in R, `design_fuse(compress=True)` in Python. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells. The option `xtx.remote_compress_max` (`remote_compress_max` in Python) sets the limit of one million cells. In memory the rule is that of repeated rows above (option `xtx.dedup`).
+When the data have few patterns, a block can also group by the numeric variables of the design: `design_fuse(compress = TRUE)` in R, `design_fuse(compress=True)` in Python. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells. The option `xtx.remote_compress_max` (`remote_compress_max` in Python) sets the most cells, one million by default.
 
 == Trusted input
 
@@ -181,7 +183,7 @@ Some inputs are code, run with the rights of the R or Python session and of the 
 #table(
   columns: (auto, 1fr, 1fr),
   [*Input*], [*R*], [*Python*],
-  [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R, batch by batch.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
+  [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
   [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
   [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is not the name of a column (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
   [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
@@ -250,9 +252,10 @@ Abbreviations:
   [sums, means], [SQL], [the scale as a weight], [as plain],
   [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [the scale before squaring], [as plain],
   [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
-  [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [R: yes. Py: —], [as plain],
+  [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. A vector of values is an error], [R: yes. Py: —, use `weights=`], [as plain],
   [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
-  [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
+  // PENDING qr
+  [`qr`], [$X'X$ from SQL, centered by a sample mean], [the scale as a weight], [as plain],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [R: keeps the scale. Py: —], [composes],
   [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [],
@@ -272,6 +275,7 @@ The shared fixtures (`r/inst/golden`) give both packages the same cases. They co
 = Costs
 
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
-- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, center the variable or, in R, use `qr()` instead of solving with `crossprod()`. In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
+- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, use `qr()` instead of solving with `crossprod()`, or center the variable. // PENDING qr
+  In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
-- Out-of-core data must be in DuckDB, or in Parquet files that DuckDB reads.
+- Data out of core must be in a #link("out-of-core.html#other-databases")[database that XtX knows], or in Parquet files.
