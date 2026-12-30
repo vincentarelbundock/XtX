@@ -1,7 +1,7 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
-## = FALSE), augmented_gram(), qr(D, y =), pivoted_chol(), design_subset()
-## (with keep = NULL: the alignment), xtx_c_key(), is.na() of a key,
+## = FALSE), augmented_gram(), qr(D, y =), pivoted_chol(),
+## xtx_c_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
 ## remote frame with

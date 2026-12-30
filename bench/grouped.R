@@ -109,9 +109,8 @@ if (any(c("design_statistic", "group_means") %in% getNamespaceExports("XtX"))) {
     gf <- design_groups(D1col, d["firm"])
     out["sums of D by grouping: 2e3"] <- ms(gsum(D, gf))
     out["sums of D by grouping: 1e5"] <- ms(gsum(D, gi))
+    out["sums of D by 2 groupings"] <- ms(gsum(D, list(gi, gf)))
 }
-out["design_group_sums: 2 groupings"] <- ms(XtX:::design_group_sums(D, list(XtX:::xtx_c_codes(gi$codes, gi$G),
-                                                                            XtX:::xtx_c_codes(d$firm, 2000L))))
 
 ## sparse aggregation: each row in two results
 W <- sparseMatrix(i = c(seq_len(n), sample(n)), j = c(d$firm, sample(2000, n, TRUE)), x = 1, dims = c(n, 2000))

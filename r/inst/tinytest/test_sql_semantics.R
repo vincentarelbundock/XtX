@@ -32,7 +32,7 @@ for (lev in list(c("r", "p", "q"), c("p", "q", "r", "new"), c("new", "r", "q", "
     DBI::dbWriteTable(con, "nd", transform(d, e = factor(as.character(e), levels = lev)), overwrite = TRUE)
     R <- design_matrix(D, con, table = "nd")
     same(by_row(R %*% b), as.matrix(D) %*% b, info = toString(lev))
-    same(by_row(XtX:::col_compute(XtX:::design_columns(R, 3L))), as.matrix(D)[, 3L], info = toString(lev))
+    same(by_row(XtX:::col_compute(XtX:::xtx_design_columns(R[, 3L]))), as.matrix(D)[, 3L], info = toString(lev))
 }
 
 ## predictions with each column of poly()
