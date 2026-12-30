@@ -572,6 +572,42 @@ expect_equal(hit, 2)
 keeps <- function(a) { force(a); function() a }
 expect_equal(design_fuse({ s <- colSums(M); g <- keeps(s); function() g() })(), total)
 expect_equal(design_fuse({ s <- colSums(M); e <- new.env(); e$g <- keeps(s); function() e$g() })(), total)
+## `...`: a plain call reads one element, and the values of the others stay unused
+second <- function(...) is.numeric(..2)
+expect_true(design_fuse({ s <- colSums(M); second(stop("never"), s) }))
+ignores_rest <- function(a, ...) UseMethod("ignores_rest")
+ignores_rest.default <- function(a, ...) "ignored"
+rest <- function(...) ignores_rest(1, ...)
+expect_equal(design_fuse({ s <- colSums(M); rest(s, stop("never")) }), "ignored")
+kept_dots <- function(...) { force(..1); function() ..1 }
+expect_equal(design_fuse({ s <- colSums(M); kept_dots(s, stop("never")) })(), total)
+kept_dots <- function(...) { force(..1); list(last = function() ..3, all = function() list(...), names = function() ...names()) }
+hit <- 0
+out <- design_fuse({ s <- colSums(M); kept_dots(s, b = {hit <<- hit + 1; s * 2}, list(s, 1)) })
+expect_equal(hit, 0)
+expect_equal(out$last(), list(total, 1))
+expect_equal(out$all(), list(total, b = 2 * total, list(total, 1)))
+expect_equal(out$names(), c("", "b", ""))
+expect_equal(hit, 1)
+## Nothing is evaluated early because it looks harmless: a warning, an active binding, a method
+active <- new.env()
+makeActiveBinding("field", function() hit <<- hit + 1, active)
+"+.counted" <- function(e1, e2) hit <<- hit + 1
+counted <- structure(1, class = "counted")
+hit <- 0
+expect_silent(design_fuse({ plain_call(M, sqrt(-1)) }))
+expect_silent(design_fuse({ plain_dots(M, sqrt(-1)) }))
+expect_equal(design_fuse({ plain_call(M, active$field) }), "ignored")
+expect_equal(design_fuse({ plain_dots(M, active$field) }), "ignored")
+expect_equal(design_fuse({ plain_call(M, counted + 1) }), "ignored")
+expect_equal(hit, 0)
+## Arguments and environments that refer to each other in a circle
+circle <- function(X, x = x + 1) { a <- colSums(X); ignores(a, x) }
+expect_equal(design_fuse({ circle(M) }), "ignored")
+circle <- function(X, x = c(y, 1), y = list(x)) { a <- colSums(X); ignores(a, x) }
+expect_equal(design_fuse({ circle(M) }), "ignored")
+circle <- function(X, x = x + 1) { a <- colSums(X); e <- new.env(); e$self <- e; e$f <- function() a; function() e$self$f() }
+expect_equal(design_fuse({ circle(M) })(), total)
 ## Arguments can have any name
 expect_equal(design_fuse({ c(.xtx_f = 1, .xtx_op = 2) }), c(.xtx_f = 1, .xtx_op = 2))
 taken <- unique(unlist(lapply(ls(asNamespace("XtX"), all.names = TRUE, pattern = "^[.]?xtx_(block|graph|defer|fuse)"), function(n) {

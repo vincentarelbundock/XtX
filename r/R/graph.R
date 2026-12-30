@@ -24,7 +24,12 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
     })
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
-    if (entry$functions && length(graph$nodes)) xtx_block_release(result, parent)
+    if (entry$functions && length(graph$nodes)) {
+        ## (`parent`, the frame around the block, has no deferred value)
+        seen <- utils::hashtab("identical")
+        xtx_block_first("", parent, seen)
+        xtx_block_release(result, seen)
+    }
     xtx_graph_run(graph, result)
 }
 
