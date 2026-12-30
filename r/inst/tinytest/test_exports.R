@@ -8,16 +8,15 @@ source("helpers.R")
 library(XtX)
 
 expect_true(all(c("design_matrices", "design_statistic") %in% getNamespaceExports("XtX")))
-expect_false(any("design_parts" %in% getNamespaceExports("XtX")))
+expect_true("design_parts" %in% getNamespaceExports("XtX"))
 
 ## no message names a function that is not exported, which a user cannot call (xtx#yxcr): the string constants
-## of the package against its functions without the internal prefix. (design_parts() is the generic that a
-## method is written for.)
+## of the package against its functions without the internal prefix.
 ns <- asNamespace("XtX")
 fns <- Filter(function(f) is.function(get(f, ns)), ls(ns))
 hidden <- setdiff(
     grep("^(?!xtx_)[a-z][a-z0-9_]*$", fns, value = TRUE, perl = TRUE),
-    c(getNamespaceExports("XtX"), "design_parts")
+    getNamespaceExports("XtX")
 )
 pd <- utils::getParseData(parse(text = unlist(lapply(fns, function(f) deparse(get(f, ns)))), keep.source = TRUE))
 msgs <- pd$text[pd$token == "STR_CONST"]

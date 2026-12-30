@@ -47,11 +47,12 @@ xtx_plan_model <- function(object, ...) {
     checkmate::assert_class(parts$terms, "terms", .var.name = "design_parts()$terms")
     checkmate::assert_list(parts$xlevels, null.ok = TRUE, .var.name = "design_parts()$xlevels")
     checkmate::assert_list(parts$contrasts, null.ok = TRUE, .var.name = "design_parts()$contrasts")
+    checkmate::assert_character(parts$columns, null.ok = TRUE, .var.name = "design_parts()$columns")
     checkmate::assert_flag(parts$drop_intercept, null.ok = TRUE, .var.name = "design_parts()$drop_intercept")
     drop_intercept <- isTRUE(parts$drop_intercept)
     ## (keyed on the levels as given, so that a hit skips the filtering
     ## below; the plan is a function of these pieces either way)
-    key <- list(parts$terms, parts$xlevels, parts$contrasts, drop_intercept)
+    key <- list(parts$terms, parts$xlevels, parts$contrasts, parts$columns, drop_intercept)
     plan <- xtx_plan_cache_get(key)
     if (is.null(plan)) {
         ## levels of variables that are not in the terms (those of another
@@ -62,7 +63,14 @@ xtx_plan_model <- function(object, ...) {
             xlevels <- xlevels[names(xlevels) %in% vnames]
             if (!length(xlevels)) xlevels <- NULL
         }
-        plan <- xtx_new_plan(parts$terms, xlevels, parts$contrasts, NULL, drop_intercept = drop_intercept)
+        plan <- xtx_new_plan(
+            parts$terms,
+            xlevels,
+            parts$contrasts,
+            NULL,
+            drop_intercept = drop_intercept,
+            model = list(columns = parts$columns)
+        )
         xtx_plan_cache_set(key, plan)
     }
     plan
@@ -143,9 +151,19 @@ xtx_plan_for_design <- function(design) {
 ## `data_classes`: the classes of the training variables (the "dataClasses"
 ## attribute of the training model frame's terms), which new data must
 ## match as in predict.lm(); NULL when unknown (no check).
+## `model`: for the plan of a fitted model, list(columns = ), the names of the
+## columns of the fit, which every design of the plan must have.
 ## The plan keeps `inputs`, the names its variables are computed from, for
 ## xtx_data_inputs() on each application.
-xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE, data_classes = attr(tt, "dataClasses")) {
+xtx_new_plan <- function(
+    tt,
+    xlevels,
+    contrasts,
+    data,
+    drop_intercept = FALSE,
+    data_classes = attr(tt, "dataClasses"),
+    model = NULL
+) {
     ttx <- stats::delete.response(tt)
     ## With the response also on the right-hand side (y ~ y + x),
     ## delete.response() leaves a term with no variables. R's C routine
@@ -171,6 +189,7 @@ xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE, d
             lazy = NULL,
             drop_intercept = drop_intercept,
             data_classes = data_classes,
+            model = model,
             inputs = xtx_term_inputs(ttx)
         ),
         class = "xtx_plan"
@@ -213,10 +232,7 @@ print.xtx_plan <- function(x, ...) {
 ## evaluated twice. Everything else model.frame() does (variable names,
 ## xlev, na.action, row names) is unchanged, because the variable names
 ## come from the "variables" attribute, which is untouched.
-##
-## `new`: whether the rows are not those of the fit, so that the levels must
-## be those of the plan (see xtx_check_levels()).
-xtx_apply_general <- function(plan, newdata, na.action, vals = NULL, new = TRUE) {
+xtx_apply_general <- function(plan, newdata, na.action, vals = NULL) {
     tt <- plan$terms
     data <- newdata
     ## (with no variables, as in y ~ 1, there is nothing to reuse, and
@@ -237,14 +253,15 @@ xtx_apply_general <- function(plan, newdata, na.action, vals = NULL, new = TRUE)
     if (!is.null(plan$data_classes)) {
         stats::.checkMFClasses(plan$data_classes, mf)
     }
-    if (new) {
-        xtx_check_levels(tt, mf, plan$xlevels)
+    if (!is.null(plan$model)) {
+        xtx_check_levels(plan, mf)
     }
     d <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     ## the fast path reuses this set-up, so it drops the column too
     if (isTRUE(plan$drop_intercept)) {
         d <- xtx_drop_intercept(d)
     }
+    xtx_check_columns(plan, d)
     d
 }
 

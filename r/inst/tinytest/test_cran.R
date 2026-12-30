@@ -29,6 +29,7 @@ ca <- list(f = "contr.sum")
 expect_identical(as.matrix(design_matrix(fo, d, contrasts.arg = ca)), model.matrix(fo, d, contrasts.arg = ca))
 ## from a fitted model, and on new data
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
+expect_identical(design_parts(fit)$xlevels, fit$xlevels)
 nd <- d[1:7, ]
 expect_identical(
     as.matrix(design_matrix(fit, newdata = nd)),

@@ -272,81 +272,26 @@ expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 obj$parts$terms <- y ~ x
 expect_error(plan_of(obj), "terms")
 
-# without stored levels, new data with a factor or a character variable is an
-# error that names the remedy, also with fallback = TRUE: never the levels
-# of the new data
-remedy <- "design_matrix(design_matrix(formula, train), new)"
-obj <- structure(
-    list(parts = list(terms = terms(~ x + `a b` + lg), xlevels = NULL, contrasts = NULL)),
-    class = "my_model"
-)
+# without the levels or the contrasts, new data with a factor or a character
+# variable is an error that names the remedy, also with fallback = TRUE
 b1 <- data.frame(x = 1:4, ch = c("a", "b", "c", "a"), lg = c(TRUE, FALSE, TRUE, TRUE))
 names(b1)[2L] <- "a b"
-expect_error(design_matrix(plan_of(obj), b1), "levels of `a b`,")
+parts_of <- function(...) structure(list(parts = list(...)), class = "my_model")
+obj <- parts_of(terms = terms(~ x + `a b` + lg), xlevels = NULL, contrasts = list(`a b` = "contr.sum", lg = "contr.sum"))
+for (fb in c(FALSE, TRUE)) {
+    expect_error(design_matrix(obj, newdata = b1, fallback = fb), "contrasts of `a b`, so new")
+    expect_error(design_matrix(obj, newdata = b1, fallback = fb), "design_matrix(design_matrix(formula, train), new)", fixed = TRUE)
+}
+expect_error(design_matrix(plan_of(obj), b1), "contrasts of `a b`, so new")
 b1[["a b"]] <- factor(b1[["a b"]])
-expect_error(design_matrix(plan_of(obj), b1), remedy, fixed = TRUE)
-# (a numeric variable has no levels, and those of a logical one are known)
-obj$parts$terms <- terms(~ x + lg)
-expect_true(strict_identical(as.matrix(design_matrix(plan_of(obj), b1)), model.matrix(~ x + lg, b1)))
-
-no_levels <- function(fit, form, numeric, label) {
-    swapped <- d[1:6, ]
-    swapped$f <- factor(as.character(swapped$f), levels = rev(levels(d$f)))
-    for (new in list(d[1:6, ], swapped)) {
-        expect_error(design_matrix(fit, newdata = new), remedy, fixed = TRUE, info = label)
-        expect_error(design_matrix(fit, newdata = new, fallback = TRUE), remedy, fixed = TRUE, info = label)
-        # the remedy gives the columns of the fit
-        X <- as.matrix(design_matrix(design_matrix(form, d), new))
-        expect_equal(drop(X %*% coef(fit)), as.vector(predict(fit, new)), check.attributes = FALSE, info = label)
-    }
-    X <- as.matrix(design_matrix(numeric, newdata = swapped))
-    expect_equal(drop(X %*% coef(numeric)), as.vector(predict(numeric, swapped)), check.attributes = FALSE, info = label)
-}
-if (requireNamespace("fixest", quietly = TRUE)) {
-    no_levels(fixest::feols(y ~ x + f, d), ~ x + f, fixest::feols(y ~ x + log(z), d), "feols")
-}
-if (requireNamespace("nlme", quietly = TRUE)) {
-    # (nlme stores the levels of factors, and none for `ch`)
-    fit <- nlme::gls(y ~ x + ch, d)
-    expect_error(design_matrix(fit, newdata = d[1:6, ]), "levels of `ch`,", fixed = TRUE)
-    expect_error(design_matrix(fit, newdata = d[1:6, ], fallback = TRUE), "levels of `ch`,", fixed = TRUE)
-    fit <- nlme::lme(y ~ x + ch, random = ~ 1 | g, data = d)
-    expect_error(design_matrix(fit, newdata = d[1:6, ]), "levels of `ch`,", fixed = TRUE)
-}
-
-# the design of the rows of the fit has the levels of its model frame
-obj <- structure(
-    list(model = model.frame(y ~ x + ch, d), parts = list(terms = terms(y ~ x + ch), xlevels = NULL, contrasts = NULL)),
-    class = "my_model"
-)
-expect_equal(as.matrix(design_matrix(obj)), model.matrix(y ~ x + ch, d), check.attributes = FALSE)
-
-# the columns of smooth terms, or of several linear predictors, are not those
-# of a formula: an error, also with fallback = TRUE
-if (requireNamespace("mgcv", quietly = TRUE)) {
-    fit <- mgcv::gam(y ~ s(x) + f, data = d)
-    for (fb in c(FALSE, TRUE)) {
-        expect_error(design_matrix(fit, newdata = nd, fallback = fb), "smooth terms.*lpmatrix")
-    }
-    expect_error(design_matrix(fit), "smooth terms")
-    expect_equal(design_matrix(fit, output = "matrix"), model.matrix(fit))
-    D <- design_matrix(predict(fit, nd, type = "lpmatrix"))
-    expect_equal(drop(D %*% coef(fit)), as.vector(predict(fit, nd)), check.attributes = FALSE)
-    expect_error(
-        design_matrix(mgcv::gam(list(y ~ x, ~ z), family = mgcv::gaulss(), data = d), newdata = nd),
-        "several linear predictors"
-    )
-    fit <- mgcv::gam(y ~ x + f, data = d)
-    check_fit(fit, coef(fit), predict(fit, nd), "gam without smooth terms")
-}
-if (requireNamespace("scam", quietly = TRUE)) {
-    fit <- scam::scam(y ~ s(x, bs = "mpi") + f, data = d)
-    expect_error(design_matrix(fit, newdata = nd), "smooth terms")
-}
-if (requireNamespace("glmmTMB", quietly = TRUE)) {
-    fit <- suppressWarnings(glmmTMB::glmmTMB(y ~ s(x) + f + (1 | g), d))
-    expect_error(design_matrix(fit, newdata = nd), "smooth terms")
-}
+expect_error(design_matrix(obj, newdata = b1), "contrasts of `a b`, so new")
+obj$parts$xlevels <- list(`a b` = letters[1:3])
+expect_true(strict_identical(
+    as.matrix(design_matrix(obj, newdata = b1)),
+    model.matrix(~ x + `a b` + lg, b1, contrasts.arg = obj$parts$contrasts)
+))
+obj$parts["contrasts"] <- list(NULL)
+expect_error(design_matrix(obj, newdata = b1), "contrasts of `a b`, `lg`, so new")
 
 # an intercept-only model: one row per row of the new data
 fit <- lm(y ~ 1, d)
@@ -356,18 +301,6 @@ for (k in 1:2) {
     expect_true(strict_identical(X, reference(p, nd)))
     expect_identical(nrow(X), nrow(nd))
 }
-
-# contrasts the plan does not fix follow options("contrasts") at every call
-obj <- structure(
-    list(parts = list(terms = terms(~ x + f), xlevels = list(f = letters[1:3]), contrasts = NULL)),
-    class = "my_model"
-)
-p <- plan_of(obj)
-invisible(as.matrix(design_matrix(p, nd)))
-old_opts <- options(contrasts = c("contr.sum", "contr.poly"))
-expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
-options(old_opts)
-expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 
 # on first use, each transformation is evaluated once
 n_calls <- 0
@@ -382,7 +315,7 @@ X <- as.matrix(design_matrix(p, nd))
 expect_equal(n_calls, 1)
 expect_false(is.null(p$lazy$fast))
 expect_true(strict_identical(X, reference(p, nd)))
-expect_error(plan_of(structure(list(), class = "not_a_model")), "terms\\(\\) method")
+expect_error(plan_of(structure(list(), class = "not_a_model")), "class \"not_a_model\" are not supported")
 
 # plans of fitted models are memoized on their pieces
 assign("entries", list(), envir = XtX:::xtx_plan_cache)

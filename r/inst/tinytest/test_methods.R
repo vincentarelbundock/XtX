@@ -22,6 +22,7 @@ expect_equal(
         "design_groups",
         "design_matrices",
         "design_matrix",
+        "design_parts",
         "design_statistic",
         "design_sweep",
         "design_reduce",

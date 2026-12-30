@@ -162,7 +162,7 @@ expect_error(design_matrix(Db, train, newdata = b), "`newdata` is for a fitted m
 expect_error(design_matrix(fit, train, newdata = b), "only one of `data` and `newdata`", fixed = TRUE)
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 ## (exported for package developers since jf7f)
-expect_false("design_parts" %in% getNamespaceExports("XtX"))
+expect_true("design_parts" %in% getNamespaceExports("XtX"))
 expect_false("design_plan" %in% getNamespaceExports("XtX"))
 
 ## output = : the design of a fitted model's training rows, plans, matrices

@@ -83,9 +83,8 @@ expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")
 # design_matrix(fallback = TRUE)
 # a design that can be built: unchanged
 expect_identical(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), as.matrix(S))
-# one that cannot (here a fitted class whose design_parts() method fails,
-# while stats can still build its matrix): the dense matrix of
-# predict.lm(), as a design
+# a model that is not supported, or whose method fails, stays an error:
+# nothing says that the matrix of stats is that of the model
 registerS3method(
     "design_parts",
     "xtx_test_broken",
@@ -94,15 +93,11 @@ registerS3method(
 )
 obj <- structure(list(terms = terms(m), xlevels = m$xlevels, contrasts = m$contrasts), class = "xtx_test_broken")
 nd <- d[c(3, 17, 40), ]
-expect_error(design_matrix(obj, newdata = nd), "cannot build")
-fb <- design_matrix(obj, newdata = nd, fallback = TRUE)
-expect_true(inherits(fb, "xtx_matrix"))
-expect_equal(as.matrix(fb), M[c(3, 17, 40), ], check.attributes = FALSE)
-expect_equal(drop(fb %*% coef(m)), unname(predict(m, nd)))
-expect_equal(quadratic_diagonal(fb, V), quadratic_diagonal(S[c(3, 17, 40), ], V))
+expect_error(design_matrix(obj, newdata = nd, fallback = TRUE), "cannot build")
+class(obj) <- "xtx_test_none"
+expect_error(design_matrix(obj, newdata = nd, fallback = TRUE), "not supported")
 # when stats fails too, the original error
-expect_error(design_matrix(obj, newdata = d[, c("y", "f")], fallback = TRUE), "cannot build")
-expect_error(design_matrix(structure(list(), class = "xtx_test_none"), newdata = d, fallback = TRUE), "terms")
+expect_error(design_matrix(y ~ x + nowhere, d, fallback = TRUE), "nowhere")
 expect_error(design_matrix(m, newdata = d, fallback = NA), "fallback")
 # a level that the plan does not know is an error, never a column of its own
 new <- transform(nd, f = factor(c("1", "z", "4")))

@@ -1,13 +1,20 @@
 # XtX 0.0.1.8
 
-* `design_matrix(fit, newdata = )` is an error when the model does not store the
-  levels of a factor or character variable, as with `fixest::feols()`,
-  `rms::ols()`, and `nlme::gls()` with a character variable. The levels of the
-  new data were used, so that categories could be swapped without a warning.
-  `design_matrix(design_matrix(formula, train), new)` codes them as in the fit.
-* `design_matrix()` of a `gam` with smooth terms or several linear predictors is
-  an error. It left out the columns of the smooth terms without a warning. So are
-  the same models of `scam`, `rstanarm` and `glmmTMB`.
+* **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
+  only the classes of models listed in `?design_parts`, each tested against its
+  own `model.matrix()` and `predict()`. Any other model is an error, also with
+  `fallback = TRUE` and on remote data, even if it inherits from `lm` or `glm`.
+  The matrix of new data could be wrong without a warning: `fixest::feols()` and
+  `rms::ols()` took the factor levels of the new data, which swaps categories
+  when their order differs, and a `gam` lost the columns of its smooth terms.
+  Use `design_matrix(design_matrix(formula, train), new)`, or write a method.
+* `design_parts()` is exported: a package, or a user, supports a class of models
+  with a method. A design whose columns are not the coefficients of the fit is an
+  error, and so is a variable whose levels or contrasts the fit does not store,
+  such as a character variable with `nlme::gls()`.
+* `design_matrix(fit, new)` is `design_matrix(fit, newdata = new)`. It went to
+  `model.matrix()`, which needs the response in the new data. `contrasts.arg` and
+  `xlev` with a fitted model are errors.
 * `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
   factor level, as without `fallback`. It returned a matrix with other columns
   than those of the plan.
