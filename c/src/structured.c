@@ -746,15 +746,9 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
         cap_cm += T->nf;
         /* Off-diagonal blocks have size (L*ns) times each preceding
            width. The diagonal shares one factor index. These integer
-           sums are exact through 2^53; preserve the original addition
-           order for larger finite caps. */
+           sums are exact through 2^53, above every cap. */
         double width = (double) T->L * T->ns;
-        if (cap >= 9007199254740992.0 && isfinite(cap)) {
-            for (int s = 0; s < t; s++) {
-                const sterm *U = &S->t[s];
-                total += (double) T->L * U->L * T->ns * U->ns;
-            }
-        } else total += width * previous;
+        total += width * previous;
         total += width * T->ns;
         total += (double) T->L * T->kc;
         previous += width;
