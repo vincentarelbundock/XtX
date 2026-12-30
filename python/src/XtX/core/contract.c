@@ -197,6 +197,13 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
                      const double *beta, double *xb)
 {
     int nt = S->nt, p = S->p;
+    /* A term with one level is numeric below: its contrast has to be a single 1. */
+    for (int t = 0; t < nt; t++) {
+	const sterm *T = &S->t[t];
+	if (T->L != 1) continue;
+	for (int f = 0; f < T->nf; f++)
+	    if (T->fnc[f] != 1 || (T->cmap[f] ? T->cmap[f][0] != 0 : !T->cm[f] || T->cm[f][0] != 1.0)) return 0;
+    }
     int *dcols = (int *) xtx_alloc(at_least_one(p), sizeof(int));
     int qd = xtx_core_dense_columns(S, dcols);
     int *fac = (int *) xtx_alloc(at_least_one(nt), sizeof(int));

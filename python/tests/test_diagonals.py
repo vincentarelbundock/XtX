@@ -156,3 +156,17 @@ def test_remote(data, designs):
                                    rtol=1e-12, atol=1e-12)
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("values", [[2.5], [2.5, -1.0], [1.0], [0.0]])
+@pytest.mark.parametrize("formula", ["~ 0 + x + {}", "~ 0 + {} + f", "~ 0 + {}:x + f"])
+def test_contrast_of_one_level(formula, values):
+    """A factor with one level is a numeric column, whose value is that of its contrast."""
+    rng = np.random.default_rng(5)
+    d = pd.DataFrame({"x": rng.normal(size=20), "g": "a", "f": rng.choice(list("uvw"), 20)})
+    coding = "C(g, contr.custom({" + ", ".join(f"'k{i}': [{v}]" for i, v in enumerate(values)) + "}))"
+    D = design_matrix(formula.format(coding), d)
+    X = np.asarray(D)
+    V = rng.normal(size=(X.shape[1],) * 2)
+    V = V @ V.T
+    np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-12)
