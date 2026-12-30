@@ -13,7 +13,8 @@
 #' `survreg`, and the \pkg{survey} classes that inherit from them),
 #' \pkg{survey} (`svyolr`), \pkg{betareg}, \pkg{estimatr} (`lm_robust`,
 #' `iv_robust`), \pkg{ivreg} and \pkg{AER} (`ivreg`), \pkg{pscl} (`zeroinfl`,
-#' `hurdle`) and \pkg{afex} (`afex_aov`).
+#' `hurdle`) and \pkg{afex} (`afex_aov`). A \pkg{mgcv} `gam` works without
+#' smooth terms: their columns are not those of a formula, and are an error.
 #'
 #' The default method, for other classes, takes the terms from
 #' [stats::terms()]; the levels from an `xlevels` element of the model, or else
@@ -44,7 +45,8 @@
 #'   variables and functions of the formula are looked up.
 #' * `xlevels`: a named list of character vectors, the levels of the
 #'   factors (as in the `xlev` argument of [stats::model.frame()]), or
-#'   `NULL`. Levels of variables that are not in `terms` are ignored.
+#'   `NULL`. Levels of variables that are not in `terms` are ignored. New
+#'   data with a factor or character variable without levels here is an error.
 #' * `contrasts`: a named list as in the `contrasts.arg` argument of
 #'   [stats::model.matrix()] (contrast names or matrices), or `NULL`.
 #' * `drop_intercept` (optional): `TRUE` removes the intercept column after
@@ -88,6 +90,42 @@
 #' @noRd
 design_parts <- function(model, ...) {
     UseMethod("design_parts")
+}
+
+## An error that design_matrix(fallback = TRUE) does not hide: stats would
+## build a matrix here, but not that of the model.
+xtx_refuse <- function(...) {
+    stop(structure(class = c("xtx_refusal", "error", "condition"), list(message = paste0(...), call = NULL)))
+}
+
+## The columns of smooth terms, or of several linear predictors, are not
+## those of the terms that the model stores. `remedy` gives them.
+xtx_refuse_columns <- function(remedy, what = "smooth terms") {
+    xtx_refuse(
+        "The model has ", what, ", whose columns are not those of its formula. ",
+        "Use the matrix that its own package builds: ", remedy, "."
+    )
+}
+
+## The model frame `mf` of new data has the factor levels of the new data for
+## a variable without levels in `xlevels`: the columns would be other ones
+## than those of the fit, or the same with another meaning. (Logical
+## variables always have the levels FALSE and TRUE.)
+xtx_check_levels <- function(tt, mf, xlevels) {
+    ## (the first columns of `mf` are the variables of `tt`, in order; their
+    ## names differ from the row names of "factors" by backticks)
+    fac <- attr(tt, "factors")
+    used <- if (length(fac)) names(mf)[which(rowSums(fac) > 0)]
+    coded <- used[vapply(used, function(v) is.factor(mf[[v]]) || is.character(mf[[v]]), NA)]
+    lost <- setdiff(coded, names(xlevels))
+    if (length(lost)) {
+        xtx_refuse(
+            "The model does not store the levels of ",
+            paste0("`", lost, "`", collapse = ", "),
+            ", so new data cannot be coded as in the fit. Apply the design of the training data instead: ",
+            "design_matrix(design_matrix(formula, train), new)."
+        )
+    }
 }
 
 ## The pieces a model stores, read with `[[` (no partial matching).
@@ -157,6 +195,30 @@ design_parts.lm <- function(model, ...) xtx_parts_stored(model)
 
 #' @exportS3Method
 design_parts.glm <- function(model, ...) xtx_parts_stored(model)
+
+#' @exportS3Method
+design_parts.gam <- function(model, ...) {
+    what <- if (length(model[["smooth"]])) {
+        "smooth terms"
+    } else if (is.list(model[["formula"]])) {
+        "several linear predictors"
+    }
+    if (!is.null(what)) {
+        xtx_refuse_columns("design_matrix(predict(fit, newdata, type = \"lpmatrix\"))", what)
+    }
+    xtx_parts_stored(model)
+}
+
+#' @exportS3Method
+design_parts.scam <- design_parts.gam
+
+#' @exportS3Method
+design_parts.stanreg <- function(model, ...) {
+    if (inherits(model, "gamm4")) {
+        xtx_refuse_columns("design_matrix(model.matrix(fit))")
+    }
+    NextMethod()
+}
 
 #' @exportS3Method
 design_parts.polr <- function(model, ...) xtx_parts_stored(model)
@@ -259,6 +321,9 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
     tt <- info[["terms"]][[component]][["fixed"]]
     if (!inherits(tt, "terms")) {
         stop(sprintf("The model has no fixed effects for component \"%s\".", component), call. = FALSE)
+    }
+    if (length(info[["reTrms"]][[component]][["smooth_info"]])) {
+        xtx_refuse_columns("design_matrix(model.matrix(fit))")
     }
     ## glmmTMB stores only the contrasts the user supplied; the others are
     ## those model.matrix() chose when the model was fitted

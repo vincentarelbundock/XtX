@@ -213,7 +213,10 @@ print.xtx_plan <- function(x, ...) {
 ## evaluated twice. Everything else model.frame() does (variable names,
 ## xlev, na.action, row names) is unchanged, because the variable names
 ## come from the "variables" attribute, which is untouched.
-xtx_apply_general <- function(plan, newdata, na.action, vals = NULL) {
+##
+## `new`: whether the rows are not those of the fit, so that the levels must
+## be those of the plan (see xtx_check_levels()).
+xtx_apply_general <- function(plan, newdata, na.action, vals = NULL, new = TRUE) {
     tt <- plan$terms
     data <- newdata
     ## (with no variables, as in y ~ 1, there is nothing to reuse, and
@@ -233,6 +236,9 @@ xtx_apply_general <- function(plan, newdata, na.action, vals = NULL) {
     ## training, and hands anything else to this path.
     if (!is.null(plan$data_classes)) {
         stats::.checkMFClasses(plan$data_classes, mf)
+    }
+    if (new) {
+        xtx_check_levels(tt, mf, plan$xlevels)
     }
     d <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     ## the fast path reuses this set-up, so it drops the column too

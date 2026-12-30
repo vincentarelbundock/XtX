@@ -104,6 +104,17 @@ expect_equal(quadratic_diagonal(fb, V), quadratic_diagonal(S[c(3, 17, 40), ], V)
 expect_error(design_matrix(obj, newdata = d[, c("y", "f")], fallback = TRUE), "cannot build")
 expect_error(design_matrix(structure(list(), class = "xtx_test_none"), newdata = d, fallback = TRUE), "terms")
 expect_error(design_matrix(m, newdata = d, fallback = NA), "fallback")
+# a level that the plan does not know is an error, never a column of its own
+new <- transform(nd, f = factor(c("1", "z", "4")))
+for (obj in list(design_matrix(y ~ x * f, d, output = "plan"), design_matrix(m, output = "plan"), S)) {
+    expect_error(design_matrix(obj, new), "new level")
+    expect_error(design_matrix(obj, new, fallback = TRUE), "new level")
+}
+expect_error(design_matrix(m, newdata = new, fallback = TRUE), "new level")
+# the dense matrix of a plan has its columns
+plan <- design_matrix(m, output = "plan")
+dense <- XtX:::xtx_fallback_dense(plan, nd[nd$f != "4", ], NULL, NULL, na.pass, NULL, FALSE, list(), environment())
+expect_equal(dense, M[c(3, 17), ], check.attributes = FALSE)
 
 # grouped sums of dense-backed designs (the sparse indicator kernel) agree
 # with rowsum() on the dense matrix: plain, scaled, combined, means, NA

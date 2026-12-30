@@ -36,6 +36,9 @@
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding, as
 #'   [stats::predict()] does. With a formula, a design or a plan it is an
 #'   error: their data is `data`.
+#'   A factor or character variable whose levels the model does not store
+#'   (those of \pkg{fixest}, or a character variable of \pkg{nlme}) is an error:
+#'   use `design_matrix(design_matrix(formula, train), batch)`.
 #'   Omitting both data arguments for a fitted model gives the design of the
 #'   rows it was fit to, from the model frame it stores (see the section
 #'   *The design of a fitted model*).
@@ -56,8 +59,9 @@
 #'   `output = "design"`), return the dense model matrix that stats builds
 #'   for the same request, wrapped as a design (as `design_matrix()` wraps a
 #'   numeric matrix), instead of an error. A
-#'   fitted model with `newdata` follows [stats::predict.lm()]. The error is
-#'   raised if stats fails as well.
+#'   fitted model with `newdata`, or a plan, follows [stats::predict.lm()]. The error is
+#'   raised if stats fails as well, and when the model lacks what new data
+#'   needs, such as the levels of a factor.
 #' @param ... With a fitted model and `newdata`, arguments selecting the model
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
@@ -107,7 +111,9 @@
 #' does not store its frame (fitted with `model = FALSE`, say) is an error:
 #' give the data with `newdata`. The design keeps its plan, so that it can
 #' be reused on new data and given new values of its variables with
-#' `within()` (see [design_methods]).
+#' `within()` (see [design_methods]). The columns of smooth terms (a `gam` of
+#' \pkg{mgcv}) are not those of a formula, and are an error: wrap the matrix of
+#' the model instead, `design_matrix(predict(fit, new, type = "lpmatrix"))`.
 #'
 #' @details
 #' For a formula, `as.matrix(design_matrix(f, d))` is identical to
@@ -388,6 +394,9 @@ design_matrix <- function(
         if (!inherits(out, "error")) {
             return(out)
         }
+        if (inherits(out, "xtx_refusal")) {
+            stop(out)
+        }
         dense <- xtx_fallback_dense(
             object,
             data,
@@ -399,7 +408,10 @@ design_matrix <- function(
             list(...),
             parent.frame()
         )
-        if (is.null(dense)) {
+        if (inherits(dense, "xtx_refusal")) {
+            stop(dense)
+        }
+        if (inherits(dense, "error")) {
             stop(out)
         }
         return(as_design(dense))
@@ -554,23 +566,33 @@ xtx_term_inputs <- function(tt) {
     unique(c(all.vars(attr(tt, "variables")), all.vars(attr(tt, "predvars"))))
 }
 
-## The dense model matrix stats builds for the same request, or NULL: for
-## design_matrix(fallback = TRUE). A fitted model with new data follows
-## stats::predict.lm(); anything else goes to stats::model.matrix().
+## The dense model matrix stats builds for the same request, or the error it
+## raises: for design_matrix(fallback = TRUE). A fitted model with new data
+## and a plan (with the terms, levels and contrasts it holds: stats knows
+## nothing of plans) follow stats::predict.lm(); anything else goes to
+## stats::model.matrix().
 xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, newdata, no_data, dots, env) {
     tryCatch(
         {
-            if (!is.null(newdata) && !inherits(object, c("formula", "terms"))) {
+            if (inherits(object, "xtx_matrix")) {
+                object <- xtx_plan_for_design(object)
+            }
+            plan <- inherits(object, "xtx_plan")
+            if (plan || !is.null(newdata)) {
                 tt <- stats::delete.response(stats::terms(object))
-                mf <- stats::model.frame(tt, newdata, na.action = na.action, xlev = object$xlevels)
-                stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
+                mf <- stats::model.frame(
+                    tt,
+                    if (plan) data else newdata,
+                    na.action = na.action,
+                    xlev = object$xlevels
+                )
+                xtx_check_levels(tt, mf, object$xlevels)
+                X <- stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
+                if (plan && object$drop_intercept) xtx_drop_intercept(as_design(X))$dense else X
             } else {
                 supplied <- list()
                 if (!no_data) {
                     supplied["data"] <- list(data)
-                }
-                if (!is.null(newdata)) {
-                    supplied["data"] <- list(newdata)
                 }
                 if (!is.null(contrasts.arg)) {
                     supplied["contrasts.arg"] <- list(contrasts.arg)
@@ -581,7 +603,7 @@ xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, new
                 xtx_call_stats(object, supplied, dots, env)
             }
         },
-        error = function(e) NULL
+        error = identity
     )
 }
 
@@ -602,7 +624,7 @@ xtx_training_design <- function(object, ...) {
         )
     }
     vals <- lapply(idx, function(i) .subset2(frame, i))
-    design <- xtx_apply_general(plan, frame, stats::na.pass, vals = vals)
+    design <- xtx_apply_general(plan, frame, stats::na.pass, vals = vals, new = FALSE)
     design$plan <- plan
     design
 }

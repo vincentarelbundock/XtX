@@ -1,5 +1,16 @@
 # XtX 0.0.1.8
 
+* `design_matrix(fit, newdata = )` is an error when the model does not store the
+  levels of a factor or character variable, as with `fixest::feols()`,
+  `rms::ols()`, and `nlme::gls()` with a character variable. The levels of the
+  new data were used, so that categories could be swapped without a warning.
+  `design_matrix(design_matrix(formula, train), new)` codes them as in the fit.
+* `design_matrix()` of a `gam` with smooth terms or several linear predictors is
+  an error. It left out the columns of the smooth terms without a warning. So are
+  the same models of `scam`, `rstanarm` and `glmmTMB`.
+* `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
+  factor level, as without `fallback`. It returned a matrix with other columns
+  than those of the plan.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
