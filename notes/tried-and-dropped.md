@@ -57,3 +57,19 @@ identical coefficients.
 A path to a single kernel would be to rescale numeric variables by powers of
 two (exact) before the structured kernel and to lift the cross-moment cap for
 grouped sums, which do not use those moments.
+
+## Automatic compression of remote products (2026-12-29)
+
+**Idea.** Group the rows of a remote design by its distinct input values
+before the products, and decide by a count of the patterns whether it pays
+(option `xtx.remote_compress`).
+
+**Result.** The plain scan already groups by the cells of the factors, so
+compression only adds the numeric values as keys. On DuckDB, `crossprod()` was
+3.6 to 6 times faster with 15 numeric columns and one pattern per 1,000 rows,
+but 4 times slower with two numeric columns, one pattern per 10 rows and 1e6
+rows, and the count of the patterns alone cost about as much as the product.
+
+**Decision.** The option is gone. The user asks for compression where it
+pays, with `design_fuse(compress = TRUE)`. The scripts, results and full
+analysis are in the history of `bench/compression` (last in eb145894).

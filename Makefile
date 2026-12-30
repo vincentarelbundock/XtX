@@ -41,8 +41,8 @@ py-test: sync-check ## Run the Python tests in parallel workers (after checking 
 # The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
 # but are excluded from the build (calepin.toml), and their benchmarks
-# (lm, glm, fixed_effects, bootstrap, bench/ols, bench/compression) run
-# only when named, with xtx.fit installed: make install-fit bench B=lm.
+# (lm, glm, fixed_effects, bootstrap, bench/ols) run only when named, with
+# xtx.fit installed: make install-fit bench B=lm.
 XTX_FIT_DIR ?= ../xtx.fit
 
 install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
