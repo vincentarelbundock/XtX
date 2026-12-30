@@ -259,7 +259,8 @@ static char *product(int n, const char *const *f, const char *w)
     return sb_take(&b);
 }
 
-char *xtx_sql_missing(const char *e)
+/* 1 where expression e is NULL or NaN, else 0, as SQL. */
+static char *missing(const char *e)
 {
     sbuf b;
     sb_init(&b);
@@ -460,6 +461,20 @@ static void set_columns(sbuf *b, const xtx_sqlscan *sc, int n, const int *set)
     }
 }
 
+/* The values of n lists of integers, each once and sorted (malloc'ed; NULL when memory runs out). */
+static int *union_of(int n, const int *const *x, const int *len, int *count)
+{
+    int i, k, m = 0, *out;
+    for (i = 0; i < n; i++) m += len[i];
+    out = (int *) malloc((size_t) (m > 0 ? m : 1) * sizeof(int));
+    if (!out) return NULL;
+    for (i = m = 0; i < n; i++) for (k = 0; k < len[i]; k++) out[m++] = x[i][k];
+    qsort(out, (size_t) m, sizeof(int), cmp_int);
+    for (i = k = 0; i < m; i++) if (!k || out[i] != out[k - 1]) out[k++] = out[i];
+    *count = k;
+    return out;
+}
+
 /* One statement: items i[0..ni) summed within the sets (each sorted). */
 static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *items,
 			  int nsets, const int *const *sets, const int *nset, const int *idx, int *local)
@@ -472,17 +487,7 @@ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *item
     memset(out, 0, sizeof *out);
     sb_init(&b); sb_init(&grp);
     ge = (char **) malloc((size_t) (ni > 0 ? ni : 1) * sizeof(char *));
-    {
-	int tot = 0;
-	for (s = 0; s < nsets; s++) tot += nset[s];
-	keys = (int *) malloc((size_t) (tot > 0 ? tot : 1) * sizeof(int));
-	if (keys) {
-	    int m = 0;
-	    for (s = 0; s < nsets; s++) for (k = 0; k < nset[s]; k++) keys[m++] = sets[s][k];
-	    qsort(keys, (size_t) m, sizeof(int), cmp_int);
-	    for (k = 0; k < m; k++) if (k == 0 || keys[k] != keys[nkeys - 1]) keys[nkeys++] = keys[k];
-	}
-    }
+    keys = union_of(nsets, sets, nset, &nkeys);
     if (!ge || !keys) goto done;
     /* The column in first-use order, and the smallest set with the item's factors. */
     for (a = 0; a < ni; a++) {
@@ -600,17 +605,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     tops = (int **) malloc((size_t) sc->ni * sizeof(int *));
     ntops = (int *) malloc((size_t) sc->ni * sizeof(int));
     sc->st = (sqlstmt *) calloc((size_t) sc->ni, sizeof(sqlstmt));
-    {
-	int tot = 0;
-	for (i = 0; i < sc->ni; i++) tot += sc->nU[i];
-	all = (int *) malloc((size_t) (tot > 0 ? tot : 1) * sizeof(int));
-	if (all) {
-	    int m = 0;
-	    for (i = 0; i < sc->ni; i++) for (k = 0; k < sc->nU[i]; k++) all[m++] = sc->U[i][k];
-	    qsort(all, (size_t) m, sizeof(int), cmp_int);
-	    for (k = 0; k < m; k++) if (k == 0 || all[k] != all[nall - 1]) all[nall++] = all[k];
-	}
-    }
+    all = union_of(sc->ni, (const int *const *) sc->U, sc->nU, &nall);
     if (!sc->istmt || !sc->icol || !sc->iowner || !sets || !nset || !top || !items || !taken || !tops || !ntops ||
 	!sc->st || !all)
 	goto done;
@@ -880,8 +875,8 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 		     strcmp(q->left, q->right) ? " OR __xtx_right IS NULL OR isnan(__xtx_right)" : "",
 		     hasw ? " OR __xtx_w IS NULL OR isnan(__xtx_w)" : "");
 	    ADD(0, NULL, buf, XTX_SQL_ROLE_NAW, 0, 0);
-	} else if (hasw) ADD(0, NULL, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
-	for (k = 0; k < K; k++) ADD(0, NULL, xtx_sql_missing(ye[k]), XTX_SQL_ROLE_NAY, k + 1, 0);
+	} else if (hasw) ADD(0, NULL, missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+	for (k = 0; k < K; k++) ADD(0, NULL, missing(ye[k]), XTX_SQL_ROLE_NAY, k + 1, 0);
 	if (q->sum_y && K) ADD(0, NULL, product(1, (const char *const *) ye, wy), XTX_SQL_ROLE_SY, 0, 0);
 	if (q->gram)
 	    for (i = 0; i < nlive; i++)
@@ -1544,7 +1539,8 @@ char *xtx_sql_filter_ok(int n, const char *const *conds)
     return sb_take(&b);
 }
 
-char *xtx_sql_na_flag(const char *cond)
+/* 0 where `cond` is true (a variable's condition), 1 where it is false or NULL. */
+static char *na_flag(const char *cond)
 {
     sbuf b;
     sb_init(&b);
@@ -1559,7 +1555,7 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds)
     sb_init(&b);
     sb_puts(&b, "SELECT ");
     for (k = 0; k < nt; k++) {
-	char *f = xtx_sql_na_flag(conds[k]);
+	char *f = na_flag(conds[k]);
 	if (!f) { sb_free(&b); return NULL; }
 	if (k) sb_puts(&b, ", ");
 	sb_printf(&b, "SUM(%s) AS __xtx_bad%d", f, k + 1);
@@ -1846,7 +1842,7 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
 	ADD(0, NULL, buf, XTX_SQL_ROLE_TOTALNULL, i + 1, 0);
     }
     ADD(0, NULL, "1", XTX_SQL_ROLE_N, 0, 0);
-    if (hasw) ADD(0, NULL, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+    if (hasw) ADD(0, NULL, missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
     for (i = 0; i < nb; i++) ADD(0, NULL, bn[i], XTX_SQL_ROLE_BAD, q->bad[i], 0);
     for (t = 0; t < g->npart; t++) {
         const sqlpart *p = &g->part[t];

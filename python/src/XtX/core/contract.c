@@ -36,7 +36,7 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
 	int l = T->nrc[f], ka = T->fnc[f];
 	xtx_len R = len / l;
 	double *o = (double *) xtx_alloc(at_least_one(R * ka), sizeof(double));
-	if (T->cm[f]) xtx_core_kron_mode(A, R, l, T->cm[f], ka, NULL, 1, o);
+	if (T->cm[f]) xtx_core_kron_mode(A, R, l, T->cm[f], ka, o);
 	else xtx_core_map_mode(A, R, l, T->cmap[f], ka, o);
 	A = o;
 	len = R * ka;
@@ -109,7 +109,7 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 	    double *ct = (double *) xtx_alloc(at_least_one((xtx_len) l * k), sizeof(double));
 	    for (int j = 0; j < k; j++)
 		for (int a = 0; a < l; a++) ct[j + (xtx_len) k * a] = T->cm[f][a + (xtx_len) l * j];
-	    xtx_core_kron_mode(A, R, k, ct, l, NULL, 1, o);
+	    xtx_core_kron_mode(A, R, k, ct, l, o);
 	}
 	A = o;
 	len = R * l;

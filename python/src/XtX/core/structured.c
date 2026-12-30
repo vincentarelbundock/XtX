@@ -1265,15 +1265,7 @@ static int keyset_id(keyset *K, const uintptr_t *key, int len)
     return K->n - 1;
 }
 
-static void sort_keys(uintptr_t *k, int n)
-{
-    for (int i = 1; i < n; i++) {
-	uintptr_t x = k[i];
-	int j = i;
-	for (; j > 0 && k[j - 1] > x; j--) k[j] = k[j - 1];
-	k[j] = x;
-    }
-}
+static void sort_pair(uintptr_t *k) { if (k[0] > k[1]) { uintptr_t x = k[0]; k[0] = k[1]; k[1] = x; } }
 
 typedef struct {
     int nf;
@@ -1311,7 +1303,7 @@ static int product_key(const sterm *T, xtx_len n, int u, uintptr_t *key)
 	key[q] = (uintptr_t) (T->num[q] + (xtx_len) (u % T->nnc[q]) * n);
 	u /= T->nnc[q];
     }
-    if (T->nn == 2) sort_keys(key, 2);   /* (a product of two commutes) */
+    if (T->nn == 2) sort_pair(key);   /* (a product of two commutes) */
     return T->nn;
 }
 
@@ -1406,11 +1398,11 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted)
 		    key[0] = (uintptr_t) cell;
 		    int ka = product_key(A, S->n, u, key + 1), kb = product_key(B, S->n, v, key + 1 + ka), k = 1 + ka + kb;
 		    if (ka && kb) {
-			if (!weighted && k == 3) sort_keys(key + 1, 2);
+			if (!weighted && k == 3) sort_pair(key + 1);
 			else {
 			    /* the two sides apart, in the order they are multiplied */
 			    uintptr_t e[2] = { (uintptr_t) cid[s][u], (uintptr_t) cid[t][v] };
-			    if (!weighted) sort_keys(e, 2);
+			    if (!weighted) sort_pair(e);
 			    key[1] = 0; key[2] = e[0]; key[3] = e[1];
 			    k = 4;
 			}
@@ -2624,14 +2616,12 @@ int xtx_core_all_finite(const double *v, xtx_len n)
     return 1;
 }
 
-void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka,
-			const double *B, int kb, double *o)
+void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka, double *o)
 {
-    if (!B) kb = 1;
     double *x = (double *) xtx_alloc(R > 0 ? R : 1, sizeof(double));
-    int *ia = (int *) xtx_alloc(ka > 0 ? ka : 1, sizeof(int)), *ib = (int *) xtx_alloc(kb > 0 ? kb : 1, sizeof(int));
+    int *ia = (int *) xtx_alloc(ka > 0 ? ka : 1, sizeof(int)), ib[1];
     double work = 0;
-    kron_mode(X, R, l, A, ka, B, kb, o, x, ia, ib, &work);
+    kron_mode(X, R, l, A, ka, NULL, 1, o, x, ia, ib, &work);
     if (xtx_check_interrupt) xtx_check_interrupt();
 }
 

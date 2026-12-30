@@ -507,11 +507,9 @@ void xtx_core_numeric_block(const sctx *, xtx_len, int, int, double *);
 void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *out);
 
 /* One mode of a product with a Kronecker product of contrasts: X is l x R,
-   A l x ka, B l x kb or NULL (kb = 1); o (R x ka kb) gets
-   sum_a X[a, r] A[a, i] B[a, j] at column i + ka j. */
-void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka,
-			const double *B, int kb, double *o);
-/* xtx_core_kron_mode() with B NULL and A the index map `map` (l ints). */
+   A l x ka; o (R x ka) gets sum_a X[a, r] A[a, i] at column i. */
+void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka, double *o);
+/* xtx_core_kron_mode() with A the index map `map` (l ints). */
 void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka, double *o);
 /* Does every row of the l x k matrix A have at most one non-zero entry?
    Then col[a] (-1 for none) and val[a] for each row. */
@@ -1169,8 +1167,6 @@ char *xtx_sql_vname(int j, int k, int u);
    of numbers has the number itself, __xtx_k<j>, in place of its text. */
 char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
 		   const char *const *exprs, const int *asis, int native);
-/* 1 where expression e is NULL or NaN, else 0, as SQL. */
-char *xtx_sql_missing(const char *e);
 
 /* A scan: many sums of the rows of a base statement at once, each an item
    (set U of factor variables, expression), in few statements.  Statement k
@@ -1290,8 +1286,6 @@ int xtx_sql_has_group_covariance(int dialect);
 char *xtx_sql_all_ok(int n, const char *const *conds);
 /* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */
 char *xtx_sql_filter_ok(int n, const char *const *conds);
-/* 0 where `cond` is true (a variable's condition), 1 where it is false or NULL. */
-char *xtx_sql_na_flag(const char *cond);
 /* Which terms have a missing value in a row used: SUM(flag) AS __xtx_bad<k> for each term's condition (k from 1). */
 char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
 /* Columns that the host computes from the rows of a source.  xtx_sql_eval_copy(): a table of the rows of `select` with a
