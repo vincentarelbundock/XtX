@@ -134,6 +134,12 @@ expect_identical(sum(sums == "count(*)"), 1L)
 one(c("r", "m", "ss", "zz", "nas"))
 one(c("xtx", "ss", "xtwy", "ytwy"))
 one(c("ytwy", "xtx", "xty"))
+## the same variables in another order: the same rows
+same <- lapply(list(~ x + z, ~ z + x), design_matrix, data = con, table = "d", na.action = na.omit)
+q <- queries(res <- design_fuse(a = crossprod(same[[1L]]), b = crossprod(same[[2L]])))
+expect_identical(length(q), 1L)
+expect_equal(res$a, res$b[c(1L, 3L, 2L), c(1L, 3L, 2L)])
+expect_equal(res$a, crossprod(same[[1L]]))
 ## a regression with robust and clustered errors: a query for each round
 fit <- function() {
     design_fuse(

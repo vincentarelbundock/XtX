@@ -281,7 +281,7 @@ struct xtx_sqlscan {
     int *nU, **U;          /* per item: its factor set, sorted */
     char **e;              /* per item: the aggregate expression */
     int *role, *ra, *rb;   /* per item: role of a request */
-    int planned, nst, bad, max_columns, prune_sets;
+    int planned, nst, bad, max_columns, prune_sets, has_sets;
     sqlstmt *st;
     int *istmt, *icol, *iowner;
 };
@@ -294,6 +294,7 @@ xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int n
     if (!sc) return NULL;
     sc->nvar = nvar; sc->nby = nby;
     sc->max_columns = INT_MAX;
+    sc->has_sets = 1;
     sc->base = dupstr(base);
     sc->cells = (int *) malloc((size_t) (nvar > 0 ? nvar : 1) * sizeof(int));
     sc->number = (int *) calloc((size_t) (nvar > 0 ? nvar : 1), sizeof(int));
@@ -314,10 +315,11 @@ int xtx_sql_column_limit(const char *dialect)
     return INT_MAX;
 }
 
-void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect, int independent)
+void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect)
 {
     sc->max_columns = xtx_sql_column_limit(dialect);
-    sc->prune_sets = independent && dialect && !strcmp(dialect, "duckdb");
+    sc->prune_sets = dialect && !strcmp(dialect, "duckdb");
+    sc->has_sets = xtx_sql_has_sets(dialect);
 }
 
 static void scan_clear_plan(xtx_sqlscan *sc)
@@ -428,7 +430,9 @@ static int scan_exprs(const xtx_sqlscan *sc, int *indices)
 
 /* DuckDB computes every aggregate in every grouping set. Split only wide,
    sparse plans: each item needs one (set, expression) pair, so ni bounds
-   the number used. Limit the size of the UNION tree the binder sees. */
+   the number used. Limit the size of the UNION tree the binder sees.
+   (fuse.c does not read the result. Merged with another statement it would
+   compute the unused sums again, which costs more than a second scan.) */
 static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge)
 {
     double slots = (double) nsets * nge;
@@ -580,7 +584,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     int nsets = 0, ntop = 0, nall = 0, nue = 0;
     int **sets = NULL, *nset = NULL, *top = NULL, *all = NULL, *items = NULL, *taken = NULL;
     int **tops = NULL, *ntops = NULL;
-    double ctop = 0;
+    double ctop = 0, one, few, cap = sc->nby ? 256.0 : XTX_TABLE_CAP;	/* cells; the most values of a statement */
     int *idx = NULL, *local = NULL;
     if (sc->planned) return sc->nst;
     scan_clear_plan(sc);
@@ -624,16 +628,20 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
 	if (!inside) top[ntop++] = j;
     }
     for (j = 0; j < ntop; j++) { tops[j] = sets[top[j]]; ntops[j] = nset[top[j]]; ctop += cells_of(sc, ntops[j], tops[j]); }
-    /* one set of all the factors, when that has no more cells than those sets together */
-    if (ntop > 1 && cells_of(sc, nall, all) <= ctop) {
-	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = cells_of(sc, nall, all);
-    }
     idx = malloc((size_t) sc->ni * sizeof(int));
     if (!idx || (nue = scan_exprs(sc, idx)) < 0) goto done;
     local = calloc((size_t) nue + 1, sizeof(int));
     if (!local) goto done;
+    /* One set of all the factors, when it has no more cells than those sets together, or few: the database computes each
+       sum once. Without GROUPING SETS it also reads the rows once, not once for each set. */
+    one = cells_of(sc, nall, all);
+    few = (double) XTX_SCAN_VALUES * (sc->has_sets ? 1 : ntop);
+    if (few > cap) few = cap;
+    if (ntop > 1 && (one <= ctop || (one <= XTX_FEW_CELLS && one * nue <= few))) {
+	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = one;
+    }
     /* (GROUPING() is read as an integer) */
-    if (ctop * (double) nue <= (sc->nby ? 256.0 : XTX_TABLE_CAP) && nall <= 30
+    if (ctop * nue <= cap && nall <= 30
         && nue <= sc->max_columns - sc->nby - nall - (ntop > 1)) {
 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;
@@ -1522,16 +1530,15 @@ char *xtx_sql_all_ok(int n, const char *const *conds)
 char *xtx_sql_filter_ok(int n, const char *const *conds)
 {
     sbuf b;
-    int i, k, m = 0;
+    int i, m = 0;
     const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
     sb_init(&b);
     if (!u) return NULL;
-    /* each condition once, in order, those that are TRUE dropped */
-    for (i = 0; i < n; i++) {
-	if (strcmp(conds[i], "TRUE") == 0) continue;
-	for (k = 0; k < m && strcmp(u[k], conds[i]) != 0; k++) ;
-	if (k == m) u[m++] = conds[i];
-    }
+    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows, and fuse.c
+       compares their text */
+    for (i = 0; i < n; i++) u[i] = conds[i];
+    qsort(u, (size_t) n, sizeof(char *), cmp_bytes);
+    for (i = 0; i < n; i++) if (strcmp(u[i], "TRUE") && (!m || strcmp(u[m - 1], u[i]))) u[m++] = u[i];
     if (!m) sb_puts(&b, "TRUE"); else join_into(&b, m, u, " AND ", 1);
     free(u);
     return sb_take(&b);

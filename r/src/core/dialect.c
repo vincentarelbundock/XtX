@@ -776,6 +776,12 @@ int xtx_sql_dialect(const char *name)
     return -1;
 }
 
+int xtx_sql_has_sets(const char *name)
+{
+    int d = name ? xtx_sql_dialect(name) : DUCKDB;
+    return d < 0 || !(BIT(d) & NO_SETS);
+}
+
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds)
 {
     trans x;

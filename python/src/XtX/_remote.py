@@ -592,9 +592,8 @@ class RemoteDesign(_RemoteRows):
 
     def _scan(self, op: str, req: tuple, guard: bool = False):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
-        independent = _fuse._state.todo is None and not _explain.previewing.get()
         base, sqls, masks, items, roles, sets = _core.sql_request(
-            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent, guard)
+            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), guard)
         results = []
         for df in _fuse.queries(self, sqls, base):
             # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)

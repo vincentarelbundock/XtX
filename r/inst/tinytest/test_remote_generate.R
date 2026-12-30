@@ -21,7 +21,7 @@ expect_identical(
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within
 ## the larger one; one statement with GROUPING SETS; the owner is the smallest set that has the factors
-scan <- function(items, cells = c(3L, 4L, 5L, 2L), by = character()) {
+scan <- function(items, cells = c(300L, 400L, 500L, 2L), by = character()) {
     U <- lapply(items, function(i) as.integer(i[[1L]]))
     e <- vapply(items, function(i) i[[2L]], "")
     .Call(XtX:::C_xtx_c_sql_scan, "SELECT 1", cells, by, U, e)
@@ -39,6 +39,16 @@ expect_identical(
 expect_identical(p$masks[[1L]], c(1L, 6L))
 expect_identical(unname(p$items[, 2L]), c(1L, 1L, 2L)) # columns
 expect_identical(unname(p$items[, 3L]), c(1L, 1L, 2L)) # owners: item 2 (factor 1) sits in the set (1, 2)
+## few cells of all the factors together: one set, whose cells the host adds up (without GROUPING SETS, the
+## rows would be read again for each set)
+few <- scan(list(list(c(1, 2), "x"), list(1, "x"), list(3, "y")), cells = c(3L, 4L, 5L))
+expect_identical(
+    few$sql,
+    paste0(
+        "WITH b AS (SELECT 1) SELECT __xtx_c1, __xtx_c2, __xtx_c3, ",
+        "COALESCE(SUM(x), 0) AS __xtx_m1, COALESCE(SUM(y), 0) AS __xtx_m2 FROM b GROUP BY __xtx_c1, __xtx_c2, __xtx_c3"
+    )
+)
 ## no items, and sums over the whole table (no key: no GROUP BY; 0 over no rows)
 expect_identical(scan(list())$sql, character())
 expect_identical(
