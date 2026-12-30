@@ -36,6 +36,9 @@
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
+* In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
+  in an expression on a database matches the rows, and a table whose name has
+  accents is found. Products were 0, without a warning.
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works and

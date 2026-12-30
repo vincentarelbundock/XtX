@@ -29,7 +29,7 @@ NORET static void core_error(const char *fmt, ...)
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
     cond = PROTECT(Rf_mkNamed(VECSXP, names));
-    SET_VECTOR_ELT(cond, 0, mkString(msg));
+    SET_VECTOR_ELT(cond, 0, ScalarString(Rf_mkCharCE(msg, CE_UTF8)));
     setAttrib(cond, R_ClassSymbol, cls = allocVector(STRSXP, 3));
     for (i = 0; i < 3; i++) SET_STRING_ELT(cls, i, mkChar(classes[i]));
     eval(PROTECT(lang2(install("stop"), cond)), R_BaseEnv);
@@ -155,7 +155,7 @@ SEXP xtx_c_sql_quote(SEXP x)
     for (i = 0; i < n; i++) {
 	char *q = xtx_sql_quote(cstr(x, i));
 	if (!q) core_error("out of memory");
-	SET_STRING_ELT(out, i, mkChar(q));
+	SET_STRING_ELT(out, i, Rf_mkCharCE(q, CE_UTF8));
     }
     UNPROTECT(1);
     return out;
@@ -176,7 +176,7 @@ SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
     for (i = 0; i < n; i++) {
 	char *s = xtx_sql_vname(INTEGER(j)[i], INTEGER(k)[i], INTEGER(u)[i]);
 	if (!s) core_error("out of memory");
-	SET_STRING_ELT(out, i, mkChar(s));
+	SET_STRING_ELT(out, i, Rf_mkCharCE(s, CE_UTF8));
     }
     UNPROTECT(1);
     return out;
@@ -225,7 +225,7 @@ SEXP xtx_c_sql_base(SEXP a, SEXP names, SEXP exprs, SEXP asis)
     if (g) s = xtx_sql_base(g, n, nm, ex, as, 0);
     xtx_sql_free(g);
     if (!s) core_error("out of memory");
-    return ScalarString(mkChar(s));
+    return ScalarString(Rf_mkCharCE(s, CE_UTF8));
 }
 
 /* The plan of a scan as R objects, then the scan freed: list(sql, masks, items (stmt, col, owner),
@@ -284,10 +284,10 @@ static SEXP scan_result(xtx_sqlscan *sc, SEXP a)
 	    for (i = 0; i < 6; i++) SET_STRING_ELT(nm, i, mkChar(names[i]));
 	}
 	setAttrib(out, R_NamesSymbol, nm);
-	SET_VECTOR_ELT(out, 0, ScalarString(mkChar(base)));
+	SET_VECTOR_ELT(out, 0, ScalarString(Rf_mkCharCE(base, CE_UTF8)));
 	sql = allocVector(STRSXP, nst);
 	SET_VECTOR_ELT(out, 1, sql);
-	for (k = 0; k < nst; k++) SET_STRING_ELT(sql, k, mkChar(q[k]));
+	for (k = 0; k < nst; k++) SET_STRING_ELT(sql, k, Rf_mkCharCE(q[k], CE_UTF8));
 	masks = allocVector(VECSXP, nst);
 	SET_VECTOR_ELT(out, 2, masks);
 	for (k = 0; k < nst; k++) {
