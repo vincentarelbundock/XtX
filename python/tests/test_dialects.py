@@ -10,6 +10,7 @@ SQLite always runs.  The others need a server, named by an environment variable:
 
 from __future__ import annotations
 
+import gc
 import locale
 import os
 import sqlite3
@@ -420,6 +421,113 @@ def test_an_engine_leaves_no_transaction_open():
     with pytest.raises(Exception, match="nothing"):
         R.T @ "nothing"
     np.testing.assert_array_equal(R.crossprod(), XX)
+
+
+@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb"])
+def engine(request, tmp_path):
+    """An engine that has one connection, and the garbage collector off: what waits for it keeps the connection."""
+    sa = pytest.importorskip("sqlalchemy")
+    pool = dict(poolclass=sa.pool.QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.1)
+    if request.param == "sqlite":
+        out = sa.create_engine(f"sqlite:///{tmp_path / 'd.db'}", **pool)
+        many = ("REAL", "INTEGER", "BOOLEAN", "TEXT"), '"', "?"
+    elif f"XTX_TEST_{request.param.upper()}" not in os.environ:
+        pytest.skip(f"XTX_TEST_{request.param.upper()} is not set")
+    elif request.param == "postgres":
+        psycopg = pytest.importorskip("psycopg")
+        out = sa.create_engine("postgresql+psycopg://", creator=lambda: psycopg.connect(os.environ["XTX_TEST_POSTGRES"]),
+                               **pool)
+        many = ("DOUBLE PRECISION", "INTEGER", "BOOLEAN", "TEXT"), '"', "%s"
+    else:
+        out = sa.create_engine(os.environ[f"XTX_TEST_{request.param.upper()}"], **pool)
+        many = ("DOUBLE", "INTEGER", "BOOLEAN", "VARCHAR(20)"), "`", "%s"
+    with out.begin() as con:
+        _create(con.exec_driver_sql, con.exec_driver_sql, *many)
+    gc.collect()
+    gc.disable()
+    yield out
+    gc.enable()
+    out.dispose()
+
+
+def _fit(source, formula="y ~ x + g"):
+    return model_matrix(formula, source, materializer=M, materializer_params={"table": DATA})
+
+
+def _fused(D, y):
+    with XtX.design_fuse() as out:
+        out.output(a=D.crossprod(), b=D.sum())
+
+
+def _looked_up(D, y):
+    g = XtX.design_groups(D, "g")
+    return (y - g @ np.arange(4.0)).sum()
+
+
+@pytest.mark.parametrize("use", [
+    lambda D, y: None, lambda D, y: D.crossprod(weights="w"), lambda D, y: D.T @ y, lambda D, y: D.sum(),
+    lambda D, y: ((y - D @ np.ones(D.p))**2).sum(), lambda D, y: D.filter(D.column("x") > 0).crossprod(),
+    lambda D, y: (y * D).crossprod(), lambda D, y: XtX.design_statistic(D, "mean", by="g"), _looked_up, _fused,
+    lambda D, y: XtX.qr(D), lambda D, y: (repr(D), repr(y), D.model_spec, D.n)],
+    ids=["none", "weights", "response", "sum", "residuals", "filter", "scaled", "by", "lookup", "fuse", "qr", "text"])
+def test_an_engine_has_its_connection_back_with_the_design(engine, use):
+    def fit(formula):  # (formulaic reads the variables of this function, among them the design)
+        r = _fit(engine, formula)
+        use(r.rhs, r.lhs)
+
+    for formula in ("y ~ x", "y ~ x + g", "y ~ ."):
+        fit(formula)
+        assert engine.pool.checkedout() == 0
+
+
+def test_an_engine_has_its_connection_back_after_an_error(engine):
+    for formula, params in (("y ~ nothing", {"table": DATA}), ("y ~ x", {"table": "nothing"}), ("y ~ .", {"table": "nothing"})):
+        with pytest.raises(Exception, match="nothing") as error:
+            model_matrix(formula, engine, materializer=M, materializer_params=params)
+        assert engine.pool.checkedout() == 0, error  # (the frames of the error are alive)
+
+
+def test_what_reads_the_rows_of_a_design_keeps_its_connection(engine):
+    n = (_data()["x"].notna()).sum()
+
+    def groups():
+        D = _fit(engine).rhs
+        return XtX.design_groups(D, "g", lazy=True), D.column("x")
+
+    y = _fit(engine).lhs
+    assert np.isfinite(y.sum())
+    z = 2 * y
+    del y
+    assert engine.pool.checkedout() == 1 and np.isfinite(z.sum())
+    del z
+    assert engine.pool.checkedout() == 0
+    g, x = groups()
+    assert np.isfinite(np.asarray(g.T @ x)).all()
+    del x
+    assert g.G == 4 and engine.pool.checkedout() == 1
+    del g
+    assert engine.pool.checkedout() == 0
+    with XtX.design_fuse() as out:
+        out.output(n=_fit(engine).rhs.sum()[0])
+    assert out["n"] == n and engine.pool.checkedout() == 0
+    rows = DialectConnection(engine).execute(f"SELECT id FROM {DATA}")
+    assert engine.pool.checkedout() == 1 and len(rows.fetchall()) == 400
+    del rows
+    assert engine.pool.checkedout() == 0
+
+
+def test_the_connection_of_the_user_stays_as_it_is(engine):
+    with engine.connect() as con:
+        con.exec_driver_sql(f"CREATE TEMPORARY TABLE {OTHER} AS SELECT * FROM {DATA}")
+        con.commit()
+        con.exec_driver_sql(f"DELETE FROM {OTHER} WHERE id >= 100")
+        for _ in range(3):
+            R = model_matrix("~ i", con, materializer=M, materializer_params={"table": OTHER})
+            assert R.crossprod()[0, 0] == 100
+            del R
+        assert con.in_transaction() and not con.closed
+        con.rollback()
+        assert con.exec_driver_sql(f"SELECT COUNT(*) FROM {OTHER}").fetchall() == [(400,)]
 
 
 def test_sqlite_reads_every_column_and_joins_by_an_index():

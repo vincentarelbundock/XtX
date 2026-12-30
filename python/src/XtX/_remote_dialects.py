@@ -8,6 +8,7 @@ as DuckDB's Python driver does.  No driver is imported here: a connection is rec
 from __future__ import annotations
 
 import itertools
+import weakref
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
@@ -59,8 +60,9 @@ def is_database(x: Any) -> bool:
 class _Result:
     """The rows of a statement, with the methods of DuckDB's results that remote designs use."""
 
-    def __init__(self, names: list[str], rows: Iterator[Any]):
+    def __init__(self, names: list[str], rows: Iterator[Any], con: Any = None):
         self._names, self._rows = names, rows
+        self._con = con  # (the rows are read from it: it stays open until they are)
 
     def fetchall(self) -> list[tuple]:
         return [tuple(r) for r in self._rows]
@@ -127,10 +129,14 @@ class DialectConnection:
         self._kinds = ""
         self._engine = self._kind == "alchemy" and not hasattr(con, "exec_driver_sql")
         if self._engine:
-            self._con = con.connect()
+            own = con.connect()
             if _ALCHEMY.get(con.dialect.name) in ("postgres", "mysql", "mariadb"):
                 # The connection lives as long as the design: no transaction stays open between two statements.
-                self._con = self._con.execution_options(isolation_level="AUTOCOMMIT")
+                own = own.execution_options(isolation_level="AUTOCOMMIT")
+            # The engine has it back when nothing refers to this object. The connection itself is in a reference cycle
+            # with its transaction, and would wait for the garbage collector.
+            self._con, self._release = own, weakref.finalize(self, own.close)
+            self._release.atexit = False  # (a forked process that ends has nothing to say to the database)
         self.dialect = dialect or self._find()
         if self.dialect == "sqlserver":
             raise ValueError("Remote designs do not support SQL Server.")
@@ -138,7 +144,7 @@ class DialectConnection:
     def close(self) -> None:
         """Give a connection back to its engine. That of the user stays open."""
         if self._engine:
-            self._con.close()
+            self._release()
 
     def _find(self) -> str:
         con = self._con
@@ -173,13 +179,13 @@ class DialectConnection:
         """The rows of a statement in the SQL of the database."""
         if self._kind == "spark":
             data = self._con.sql(sql)
-            return _Result(list(data.columns), iter(data.collect()))
+            return _Result(list(data.columns), iter(data.collect()), self)
         if self._kind == "bigquery":
             result = self._con.query(sql).result()
-            return _Result([f.name for f in result.schema], (r.values() for r in result))
+            return _Result([f.name for f in result.schema], (r.values() for r in result), self)
         if self._kind == "alchemy":
             result = self._con.exec_driver_sql(sql)
-            return _Result(list(result.keys()), iter(result))
+            return _Result(list(result.keys()), iter(result), self)
         cursor = self._con.cursor()
         cursor.execute(sql)
         names = [d[0].decode() if isinstance(d[0], bytes) else d[0] for d in cursor.description]
@@ -189,7 +195,7 @@ class DialectConnection:
                 yield from chunk
             cursor.close()
 
-        return _Result(names, rows())
+        return _Result(names, rows(), self)
 
     def translate(self, sql: str) -> str:
         return _core.sql_translate(self.dialect, sql, self._names, self._kinds)

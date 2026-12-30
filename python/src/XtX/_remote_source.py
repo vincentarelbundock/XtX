@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 
 from . import _core
-from ._remote_dialects import DialectConnection
+from ._remote_dialects import DialectConnection, is_database
 
 
 def is_parquet_source(data: Any) -> bool:
@@ -108,7 +108,20 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
     return remote_design(spec, RelationConnection(relation), _select=f"SELECT * FROM {RelationConnection.NAME}", **kw)
 
 
-def column_names(data: Any, table: str | None) -> list[str]:
+def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):
+    """remote_design() on a table of a database other than DuckDB. The connection that an engine gives belongs to the
+    design: the engine has it back when the design, its columns and its groupings are gone."""
+    from ._remote import remote_design
+
+    own = DialectConnection(con, dialect)
+    try:
+        return remote_design(spec, own, table, **kw)
+    except BaseException:
+        own.close()
+        raise
+
+
+def column_names(data: Any, table: str | None, dialect: str | None = None) -> list[str]:
     """The names of the columns of a source of remote designs."""
     if is_relation(data):
         return list(data.columns)
@@ -119,9 +132,10 @@ def column_names(data: Any, table: str | None) -> list[str]:
             return list(con.sql(_parquet_select(data)).columns)
     if table is None:
         return []  # (an error of remote_design())
-    if isinstance(data, DialectConnection):
+    if is_database(data):
+        con = DialectConnection(data, dialect)
         try:
-            return list(data.source(table)[1])
+            return list(con.source(table)[1])
         finally:
-            data.close()
+            con.close()
     return list(data.table('"%s"' % table.replace('"', '""')).columns)

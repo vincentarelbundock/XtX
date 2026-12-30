@@ -105,13 +105,24 @@ def test_private_connection_belongs_to_the_design(files):
     import gc
     import weakref
 
+    from formulaic import model_matrix
+
     path, _ = files
-    R = design_matrix("y ~ x", str(path / "*.parquet"))
-    ref = weakref.ref(R._con)
-    R.crossprod()
-    del R
+
+    def fit():  # (formulaic reads the variables of this function, among them the design)
+        R = model_matrix("y ~ x + f", str(path / "*.parquet"), materializer=XtX.FormulaicMaterializer)
+        R.rhs.crossprod()
+        return weakref.ref(R.rhs._con), R.lhs
+
     gc.collect()
-    assert ref() is None
+    gc.disable()
+    try:
+        con, y = fit()
+        assert con() is not None and np.isfinite(y.sum())
+        del y
+        assert con() is None  # (without the garbage collector)
+    finally:
+        gc.enable()
 
 
 # -- X'WX, X'Wy and y'Wy --------------------------------------------------------
