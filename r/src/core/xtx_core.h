@@ -1317,6 +1317,9 @@ char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b,
 char *xtx_sql_copy(const char *name, const char *from);
 /* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
 char *xtx_sql_key_range(const char *key, const char *from);
+/* SQLite: how the first value present in column `name` (raw name) of `select` is stored, "integer", "real", "text" or "blob",
+   for a column without a declared type (an expression in a view or in CREATE TABLE AS). No row if every value is missing. */
+char *xtx_sql_first_type(const char *select, const char *name);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);

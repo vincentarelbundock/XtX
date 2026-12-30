@@ -2559,26 +2559,33 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
 }
 
-typedef struct { const char *name, *from; char *out; } copy_sql_job;
-static void do_copy_sql(void *v)
+/* A statement that the core writes from two strings. */
+typedef struct { char *(*write)(const char *, const char *); const char *x, *y; char *out; } pair_sql_job;
+static void do_pair_sql(void *v)
 {
-    copy_sql_job *a = v;
-    char *sql = xtx_sql_copy(a->name, a->from);
+    pair_sql_job *a = v;
+    char *sql = a->write(a->x, a->y);
     if (sql) a->out = strdup(sql);
 }
 
-/* sql_copy(name, source): copy the rows of a table or view to a new temporary table. */
-static PyObject *py_sql_copy(PyObject *self, PyObject *args)
+static PyObject *pair_sql(PyObject *args, char *(*write)(const char *, const char *))
 {
-    copy_sql_job a = {0};
+    pair_sql_job a = {0};
     PyObject *out;
-    if (!PyArg_ParseTuple(args, "ss", &a.name, &a.from)) return NULL;
-    if (run_core(do_copy_sql, &a) < 0) return NULL;
+    a.write = write;
+    if (!PyArg_ParseTuple(args, "ss", &a.x, &a.y)) return NULL;
+    if (run_core(do_pair_sql, &a) < 0) return NULL;
     if (!a.out) return PyErr_NoMemory();
     out = PyUnicode_FromString(a.out);
     free(a.out);
     return out;
 }
+
+/* sql_copy(name, source): copy the rows of a table or view to a new temporary table. */
+static PyObject *py_sql_copy(PyObject *self, PyObject *args) { return pair_sql(args, xtx_sql_copy); }
+
+/* sql_first_type(select, name): how SQLite stores the first value present in a column. */
+static PyObject *py_sql_first_type(PyObject *self, PyObject *args) { return pair_sql(args, xtx_sql_first_type); }
 
 /* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
 static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
@@ -4350,6 +4357,7 @@ static PyMethodDef methods[] = {
     {"sql_within", py_sql_within, METH_VARARGS, "Grouped covariance plan for a within Gram."},
     {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
     {"sql_copy", py_sql_copy, METH_VARARGS, "The copy of a table to a temporary table."},
+    {"sql_first_type", py_sql_first_type, METH_VARARGS, "The storage type of the first value of a column of SQLite."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Quoted identifiers."},

@@ -1706,6 +1706,18 @@ char *xtx_sql_key_range(const char *key, const char *from)
     return sb_take(&b);
 }
 
+char *xtx_sql_first_type(const char *select, const char *name)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT typeof(s.");
+    quote_into(&b, name);
+    sb_printf(&b, ") AS type FROM (%s) AS s WHERE s.", select);
+    quote_into(&b, name);
+    sb_puts(&b, " IS NOT NULL LIMIT 1");
+    return sb_take(&b);
+}
+
 /* An operand of a condition, with NaN as NULL if `nan`. */
 static void operand_into(sbuf *b, const char *e, int nan)
 {

@@ -25,6 +25,10 @@
   PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena and BigQuery, in
   addition to DuckDB. The SQL for BigQuery has not been run on a server. SQL
   Server is not supported.
+* On SQLite, a column without a declared type, such as an expression in a view
+  or in `CREATE TABLE AS`, is now numeric or text according to its first
+  value, as in Python. It was read as logical, and `crossprod()` was wrong or
+  stopped.
 * On these databases an expression now gives the value it has in DuckDB: a
   quotient of whole numbers has its decimals, `log()` in SQL has base 10,
   and a division by zero is infinite (an error in MySQL and MariaDB) instead

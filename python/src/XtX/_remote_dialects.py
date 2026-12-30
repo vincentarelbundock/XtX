@@ -255,7 +255,6 @@ class DialectConnection:
         return ref, [(c, t or self._sqlite_type(c, ref)) for db, c, t in rows if db == schema]
 
     def _sqlite_type(self, column: str, table: str) -> str:
-        """The type of a column without one (an expression of a view): that of its first value."""
-        q = _identifier(column)
-        rows = self._run(f"SELECT typeof({q}) FROM {table} WHERE {q} IS NOT NULL LIMIT 1").fetchall()
+        """The type of a column without one (an expression in a view or in CREATE TABLE AS): that of its first value."""
+        rows = self._run(_core.sql_first_type("SELECT * FROM " + table, column)).fetchall()
         return rows[0][0] if rows else "real"
