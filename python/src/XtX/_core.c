@@ -2585,6 +2585,27 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
 }
 
+typedef struct { const char *name, *from; char *out; } copy_sql_job;
+static void do_copy_sql(void *v)
+{
+    copy_sql_job *a = v;
+    char *sql = xtx_sql_copy(NULL, a->name, a->from);
+    if (sql) a->out = strdup(sql);
+}
+
+/* sql_copy(name, source): copy the rows of a table or view to a new temporary table. */
+static PyObject *py_sql_copy(PyObject *self, PyObject *args)
+{
+    copy_sql_job a = {0};
+    PyObject *out;
+    if (!PyArg_ParseTuple(args, "ss", &a.name, &a.from)) return NULL;
+    if (run_core(do_copy_sql, &a) < 0) return NULL;
+    if (!a.out) return PyErr_NoMemory();
+    out = PyUnicode_FromString(a.out);
+    free(a.out);
+    return out;
+}
+
 /* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
 static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
 {
@@ -4514,6 +4535,7 @@ static PyMethodDef methods[] = {
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
     {"sql_within", py_sql_within, METH_VARARGS, "Grouped covariance plan for a within Gram."},
     {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
+    {"sql_copy", py_sql_copy, METH_VARARGS, "The copy of a table to a temporary table."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},

@@ -298,8 +298,8 @@ def _literal(v: Any) -> str:
 
 
 def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
-    """Join the values by level. Only a DuckDB connection can register a frame explicitly.
-    A relation's implicit Python variable lookup can silently read a table with the same name."""
+    """Join the values by level: a temporary table in DuckDB, a list of values in another database."""
+    from . import _core
     from ._remote import _sql_double
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
@@ -310,18 +310,21 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     levels = [format(x, "f") if isinstance(x, Decimal) else str(x) for x in g._index] if conv else list(g._index)
     names = ["v%d" % (j + 1) for j in range(v.shape[1])]
     stem = _stem("lk", D._types)
-    if isinstance(D._con, (DialectConnection, RelationConnection)):
+    if isinstance(D._con, DialectConnection):
         rows = ", ".join("(%s, %s)" % (_literal(lv), ", ".join(_sql_double(float(x)) for x in r))
                          for lv, r in zip(levels, v))
         table = "(VALUES %s) AS l(k, %s)" % (rows, ", ".join(names))
     else:
         frame = pd.DataFrame({"k": levels if conv is not None else g._index, **dict(zip(names, v.T))})
-        D._con.register(stem + "_r", frame)
-        try:
-            D._con.execute(f'CREATE TEMPORARY TABLE "{stem}" AS SELECT * FROM "{stem}_r"')
-        finally:
-            D._con.unregister(stem + "_r")
-        table = f'"{stem}" AS l'
+        if isinstance(D._con, RelationConnection):
+            D._con.write(stem, frame)
+        else:
+            D._con.register(stem + "_r", frame)
+            try:
+                D._con.execute(_core.sql_copy(stem, stem + "_r"))
+            finally:
+                D._con.unregister(stem + "_r")
+        table = f"{stem} AS l"
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
     node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k",
                  columns=tuple(out))

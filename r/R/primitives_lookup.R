@@ -153,14 +153,7 @@ xtx_write_temp <- function(con, name, df) {
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    xtx_db_execute(
-        con,
-        sprintf(
-            "CREATE TEMPORARY TABLE %s AS SELECT * FROM %s",
-            xtx_db_quote(con, name),
-            xtx_db_quote(con, reg)
-        )
-    )
+    xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", NULL, list(name, reg)))
     invisible(name)
 }
 

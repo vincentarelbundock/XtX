@@ -1345,6 +1345,8 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
+/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
+char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);

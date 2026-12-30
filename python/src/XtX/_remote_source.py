@@ -6,8 +6,10 @@ Kata e711.
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any
 
+from . import _core
 from ._remote_dialects import DialectConnection
 
 
@@ -78,6 +80,13 @@ class RelationConnection:
 
     def execute(self, sql: str) -> Any:
         return self._relation.query(self.NAME, sql)
+
+    def write(self, name: str, frame: Any) -> None:
+        """Copy a data frame to the temporary table `name`. A relation has no register(): duckdb finds a frame by the
+        name of a Python variable, but reads a table of that name first. So the variable has a random name."""
+        variable = f"{name}_{uuid.uuid4().hex}"
+        eval("query(NAME, sql)", {variable: frame, "query": self._relation.query, "NAME": self.NAME,
+                                  "sql": _core.sql_copy(name, variable)})
 
 
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):

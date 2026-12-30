@@ -1908,6 +1908,17 @@ char *xtx_sql_count_missing(const char *select, const char *expr)
     return sb_take(&b);
 }
 
+char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "CREATE TEMPORARY TABLE ");
+    quote_into(&b, kw, name);
+    sb_puts(&b, " AS SELECT * FROM ");
+    quote_into(&b, kw, from);
+    return sb_take(&b);
+}
+
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias)
 {
