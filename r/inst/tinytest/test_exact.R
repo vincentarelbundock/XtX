@@ -19,6 +19,7 @@ fixed <- list(
     ~ 0 + f1,
     y ~ x1 + y,
     y ~ m * f1,
+    y ~ m * f1 * f2,
     ~ 0 + ch:lg + i1
 )
 for (fo in fixed) {
@@ -37,6 +38,17 @@ mf0 <- stats::model.frame(~ x:f, d0, na.action = stats::na.pass)
 expect_true(strict_identical(as.matrix(design_matrix(~ 0 + x:f, mf0)), stats::model.matrix(~ 0 + x:f, mf0)))
 X0 <- as.matrix(design_matrix(~ 0 + x:f, mf0))
 expect_true(any(X0 == 0 & 1 / X0 < 0, na.rm = TRUE)) # negative zeros are there
+
+# R skips just the part of a name that does not fit. It reserves ten
+# bytes for an unnamed matrix column even when its index has one digit.
+dn <- data.frame(
+    f = factor(1:4, labels = c("a", strrep("b", 4082), strrep("c", 4083), strrep("d", 4095))),
+    m = I(matrix(1:8, 4))
+)
+expect_true(same_outcome(
+    capture(function() as.matrix(design_matrix(~ 0 + f:m, dn))),
+    capture(function() stats::model.matrix(~ 0 + f:m, dn))
+))
 
 # contrasts.arg, xlev, missing data argument
 expect_true(strict_identical(
