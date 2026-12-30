@@ -31,7 +31,8 @@ def _factor(raw, levels):
     # Positions can be sparse (a selection from a much wider design).
     # Avoid allocating a table up to an arbitrary caller-supplied code.
     if levels[-1] > 4 * len(levels) + 256:
-        table = np.asarray(levels)
+        # (one type: NumPy converts int64 with uint64 to float64, where codes beyond 2**53 share a value)
+        table, raw = np.asarray(levels, dtype=np.uint64), raw.astype(np.uint64, copy=False)
         at = np.minimum(np.searchsorted(table, raw), len(levels) - 1)
         ids = np.where(table[at] == raw, at, len(levels)).astype(np.int32)
         ids += 1

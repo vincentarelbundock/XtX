@@ -144,3 +144,14 @@ def test_intercept_in_any_column(order):
     np.testing.assert_array_equal(D.sum(axis=1), X.sum(axis=1))
     np.testing.assert_allclose(XtX.gram_operator(D).mult(b), X.T @ (X @ b))
     np.testing.assert_allclose(XtX.qr(D).fitted(y), X @ np.linalg.lstsq(X, y, rcond=None)[0])
+
+
+@pytest.mark.parametrize("codes, positions", [
+    ([2**60, 2**60 + 1, 2**60 + 1, 5], [2**60, 2**60 + 1]),  # the second level had zeros
+    ([2**63, 2**63 + 1, 5], [5, 2**63]),  # the second row had the level of the first
+    ([2**63, 2**63 + 1, 5], [5, 2**63 + 1]), ([2**64 - 1, 2**64 - 2], [0, 2**64 - 1])])
+def test_codes_beyond_doubles(codes, positions):
+    """Codes such as hashes are compared as integers."""
+    D = XtX.from_blocks([dict(names=["a", "b"], codes=np.array(codes, dtype=np.uint64), positions=positions)],
+                        n=len(codes))
+    np.testing.assert_array_equal(np.asarray(D), [[float(c == p) for p in positions] for c in codes])
