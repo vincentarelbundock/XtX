@@ -23,7 +23,7 @@ for (n in 16:17) {
 ## first branch. Only the owning set may supply a given item's values.
 set.seed(17)
 dat <- data.frame(matrix(rnorm(7000), 700))
-for (i in 1:5) dat[[paste0("g", i)]] <- sample(letters[seq_len(8 - i)], 700, TRUE)
+for (i in 1:5) dat[[paste0("g", i)]] <- sample(letters[seq_len(10 - i)], 700, TRUE)
 f <- reformulate(names(dat))
 dat$w <- runif(700)
 dat[1, 1] <- NA_real_

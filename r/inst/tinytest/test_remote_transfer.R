@@ -4,7 +4,8 @@
 ## proportional to the number of rows, and the sums of a term (a pair of
 ## terms, for X'X) are grouped by the factors of that term, not by all the
 ## factors of the design: what is fetched is bounded by the cells of the
-## terms involved. record_queries() (helpers.R) records every statement and
+## terms involved. (Or by 10,000 cells of all the factors together: one
+## set of so few is faster.) record_queries() (helpers.R) records every statement and
 ## the size of what it returns.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -136,8 +137,9 @@ DBI::dbWriteTable(con, "d2", d2)
 m2 <- DBI::dbReadTable(con, "d2")
 D2 <- design_matrix(D, con, table = "d2")
 M2 <- model.matrix(fo, model.frame(fo, m2, na.action = na.pass, xlev = list(f = levels(m2$f))))
-budget(crossprod(D2, "y"), terms + 1L, 12L, 2L, crossprod(M2, m2$y), "X'y, na.pass")
-budget(colSums(D2), terms + 1L, 8L, 2L, colSums(M2), "colSums, na.pass")
+## (the columns of x and g are missing, which leaves the few cells of f and h)
+budget(crossprod(D2, "y"), Lf * Lh, 12L, 2L, crossprod(M2, m2$y), "X'y, na.pass")
+budget(colSums(D2), Lf * Lh, 8L, 2L, colSums(M2), "colSums, na.pass")
 
 ## with one factor set inside another (f, f:g), the sums of the smaller
 ## come from the cells of the larger: one plain GROUP BY, as few rows as

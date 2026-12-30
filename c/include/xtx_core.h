@@ -1047,6 +1047,10 @@ static inline double xtx_group_size(int groups, int p, int q)
 
 /* A dense table of doubles (64 MiB). Hosts cache these defaults at load. */
 #define XTX_TABLE_CAP 8388608
+/* A statement may group by more keys than its sums need, and the hosts add up the cells, when these are few and have no
+   more values than a scan of the rows is worth (2 MiB). */
+#define XTX_FEW_CELLS 10000
+#define XTX_SCAN_VALUES 262144
 #define XTX_COMPRESS_MAX 1000000
 #define XTX_QR_STEPS 3
 #define XTX_QR_REFINE 64
@@ -1136,6 +1140,7 @@ int xtx_sql_fusible(const char *sql, int base_only);
    Returns 0 on malformed input. */
 int xtx_graph_schedule(int n, int m, const int *graph, int *stage);
 int xtx_sql_column_limit(const char *dialect);
+int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
 xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,
                              const char *dialect);
 void xtx_sql_fusion_free(xtx_sql_fusion *f);

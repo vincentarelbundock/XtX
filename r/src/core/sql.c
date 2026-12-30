@@ -281,7 +281,7 @@ struct xtx_sqlscan {
     int *nU, **U;          /* per item: its factor set, sorted */
     char **e;              /* per item: the aggregate expression */
     int *role, *ra, *rb;   /* per item: role of a request */
-    int planned, nst, bad, max_columns, prune_sets;
+    int planned, nst, bad, max_columns, prune_sets, has_sets;
     sqlstmt *st;
     int *istmt, *icol, *iowner;
 };
@@ -294,6 +294,7 @@ xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int n
     if (!sc) return NULL;
     sc->nvar = nvar; sc->nby = nby;
     sc->max_columns = INT_MAX;
+    sc->has_sets = 1;
     sc->base = dupstr(base);
     sc->cells = (int *) malloc((size_t) (nvar > 0 ? nvar : 1) * sizeof(int));
     sc->number = (int *) calloc((size_t) (nvar > 0 ? nvar : 1), sizeof(int));
@@ -318,6 +319,7 @@ void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect)
 {
     sc->max_columns = xtx_sql_column_limit(dialect);
     sc->prune_sets = dialect && !strcmp(dialect, "duckdb");
+    sc->has_sets = xtx_sql_has_sets(dialect);
 }
 
 static void scan_clear_plan(xtx_sqlscan *sc)
@@ -582,7 +584,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     int nsets = 0, ntop = 0, nall = 0, nue = 0;
     int **sets = NULL, *nset = NULL, *top = NULL, *all = NULL, *items = NULL, *taken = NULL;
     int **tops = NULL, *ntops = NULL;
-    double ctop = 0;
+    double ctop = 0, one, few, cap = sc->nby ? 256.0 : XTX_TABLE_CAP;	/* cells; the most values of a statement */
     int *idx = NULL, *local = NULL;
     if (sc->planned) return sc->nst;
     scan_clear_plan(sc);
@@ -626,16 +628,20 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
 	if (!inside) top[ntop++] = j;
     }
     for (j = 0; j < ntop; j++) { tops[j] = sets[top[j]]; ntops[j] = nset[top[j]]; ctop += cells_of(sc, ntops[j], tops[j]); }
-    /* one set of all the factors, when that has no more cells than those sets together */
-    if (ntop > 1 && cells_of(sc, nall, all) <= ctop) {
-	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = cells_of(sc, nall, all);
-    }
     idx = malloc((size_t) sc->ni * sizeof(int));
     if (!idx || (nue = scan_exprs(sc, idx)) < 0) goto done;
     local = calloc((size_t) nue + 1, sizeof(int));
     if (!local) goto done;
+    /* One set of all the factors, when it has no more cells than those sets together, or few: the database computes each
+       sum once. Without GROUPING SETS it also reads the rows once, not once for each set. */
+    one = cells_of(sc, nall, all);
+    few = (double) XTX_SCAN_VALUES * (sc->has_sets ? 1 : ntop);
+    if (few > cap) few = cap;
+    if (ntop > 1 && (one <= ctop || (one <= XTX_FEW_CELLS && one * nue <= few))) {
+	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = one;
+    }
     /* (GROUPING() is read as an integer) */
-    if (ctop * (double) nue <= (sc->nby ? 256.0 : XTX_TABLE_CAP) && nall <= 30
+    if (ctop * nue <= cap && nall <= 30
         && nue <= sc->max_columns - sc->nby - nall - (ntop > 1)) {
 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;

@@ -25,7 +25,6 @@
 #include <string.h>
 #include "xtx_core.h"
 
-#define CELLS_MAX 10000.0	/* the largest number of cells for which different keys share a statement */
 #define REF '\001'		/* in a normal form: REF id END, an expression (in brackets); ARG id END, the arguments of */
 #define ARG '\003'		/* a function */
 #define END '\002'
@@ -1062,14 +1061,14 @@ static double joint_cells(const group *g, const group *other)
     for (k = 0; k < g->nkey; k++) {
 	if (g->cell[k] < 0) return -1;
 	c *= g->cell[k];
-	if (c > CELLS_MAX) return -1;
+	if (c > XTX_FEW_CELLS) return -1;
     }
     for (i = 0; i < other->nkey; i++) {
 	if (other->cell[i] < 0) return -1;
 	for (k = 0; k < g->nkey && g->key[k] != other->key[i]; k++) { }
 	if (k < g->nkey) continue;
 	c *= other->cell[i];
-	if (c > CELLS_MAX) return -1;
+	if (c > XTX_FEW_CELLS) return -1;
     }
     return c;
 }

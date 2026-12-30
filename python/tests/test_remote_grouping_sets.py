@@ -1,5 +1,8 @@
 """Sparse grouping sets in the remote Gram scan."""
 
+import sqlite3
+from contextlib import closing
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,7 +16,7 @@ duckdb = pytest.importorskip("duckdb")
 def test_sparse_grouping_sets():
     # Unequal level counts put some shared sums outside the first branch.
     rng = np.random.default_rng(49)
-    data = pd.DataFrame({f"g{j}": rng.integers(0, 7 - j, 700).astype(str) for j in range(5)})
+    data = pd.DataFrame({f"g{j}": rng.integers(0, 9 - j, 700).astype(str) for j in range(5)})
     for j in range(10):
         data[f"x{j}"] = rng.normal(size=len(data))
     formula = "~ " + " + ".join(data.columns)
@@ -46,3 +49,25 @@ def test_sparse_grouping_sets():
         narrow = design_matrix("~ g0 + g1 + g2 + g3 + g4 + x0", con, table="d")
         narrow.crossprod()
         assert "GROUP BY GROUPING SETS" in narrow._log[-1]
+
+
+@pytest.mark.parametrize("levels, scans", [(5, 1), (70, 3)])
+def test_scans_of_a_database_without_grouping_sets(levels, scans):
+    # Few cells of all the factors together: one scan, whose cells XtX adds up. Many: a scan for each pair of factors.
+    rng = np.random.default_rng(3)
+    data = pd.DataFrame({name: rng.integers(0, levels, 900).astype(str) for name in "fgh"})
+    data["x"] = rng.normal(size=len(data))
+    data.loc[[2, 5], "f"] = None
+    data.loc[7, "x"] = np.nan
+    formula = "~ f + g + h + x"
+    local = design_matrix(formula, data.dropna())
+    with closing(sqlite3.connect(":memory:")) as con:
+        data.to_sql("d", con, index=False)
+        remote = design_matrix(formula, con, table="d")
+        assert remote.shape == local.shape
+        sent = []
+        con.set_trace_callback(sent.append)
+        gram = remote.crossprod()
+        assert sum(sql.count(" FROM b") for sql in sent) == scans
+        np.testing.assert_allclose(gram, local.crossprod(), atol=1e-10)
+        np.testing.assert_allclose(remote.sum(), local.sum(), atol=1e-10)

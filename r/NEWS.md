@@ -26,6 +26,11 @@
   it sends the statements of the separate calls where merging them would compute
   sums that nobody needs. `design_explain()` shows these statements, also for a
   design whose levels were already read.
+* Remote products of designs with several factors group the rows once by all of
+  them when they have at most 10,000 cells together, and add up the cells.
+  `crossprod()` with five factors of four levels is 1.5 to 5 times as fast on
+  DuckDB, 6 times on PostgreSQL, and 7 to 11 times on SQLite and MariaDB, which
+  read the table again for each pair of factors.
 * DuckDB groups an integer factor of a remote design by its values and not by
   their text. A `factor()` of a `BIGINT`, `DOUBLE` or `DECIMAL` column of whole
   numbers is now computed in the database, and levels above 2^53 stay apart.
