@@ -18,6 +18,10 @@
 * `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
   factor level, as without `fallback`. It returned a matrix with other columns
   than those of the plan.
+* `design_groups(D, key, levels = )` is an error when `levels` has a missing value
+  or two equal rows, as in Python. The first of the two was taken in memory, and
+  a database repeated the rows of `D`. Groups are now coded and matched by the
+  same C code as in Python; matching new rows to levels takes less time.
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
   a database. It was ignored: with `na.fail`, rows with missing values were
   dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.

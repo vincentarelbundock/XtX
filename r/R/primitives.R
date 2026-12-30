@@ -56,7 +56,7 @@
 ## NULL, and NaN when a value is NaN. Comparisons with NULL are NULL (R:
 ## NA).
 ##
-## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_c_dense_codes)
+## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_key_groups)
 ## and projections (xtx_c_freeze) are *nodes*
 ## of the frame of their column: immutable values (the SQL of a product
 ## over the rows of its design; the join of a lookup table, already

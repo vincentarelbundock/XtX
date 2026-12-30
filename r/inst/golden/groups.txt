@@ -1,0 +1,118 @@
+# The groups of a key, the same in R and Python (c/src/keys.c). Tab separated, one case after another:
+# key/known: a variable of the key, or of known groups (type, then values; NA is missing); values: those of the next factor;
+# codes, level, counts: the groups; missing: the first variable with a missing value; match: the known group of each row
+# (0 for none); problem: 1 for a missing known value, 2 for a repeated group, 3 for both.
+case	integers by a table
+key	int	5	3	3	9	5
+codes	2	1	1	3	2
+level	int	3	5	9
+counts	2	2	1
+case	integers that are their own codes
+key	int	2	1	3	3
+codes	2	1	3	3
+level	int	1	2	3
+counts	1	1	2
+case	integers far apart
+key	int	1000000000	-5	7	-2000000000	-5
+codes	4	2	3	1	2
+level	int	-2000000000	-5	7	1000000000
+counts	1	2	1	1
+case	whole doubles
+key	double	4	-2	4	0
+codes	3	1	3	2
+level	double	-2	0	4
+counts	1	1	2
+case	doubles, both zeros the same
+key	double	0.5	-0	0	1e300	-Inf	-2.25	Inf	0.30000000000000004	0.3
+codes	6	3	3	7	1	2	8	5	4
+level	double	-Inf	-2.25	0	0.3	0.30000000000000004	0.5	1e300	Inf
+counts	1	1	2	1	1	1	1	1
+case	logical values are 0 and 1
+key	logical	1	0	1
+codes	2	1	2
+level	int	0	1
+counts	1	2
+case	text by its bytes
+key	text	b	a	é	Z		aa	B	b	zz	日本
+codes	6	4	8	3	1	5	2	6	7	9
+level	text		B	Z	a	aa	b	zz	é	日本
+counts	1	1	1	1	1	2	1	1	1
+case	text that differs after many bytes
+key	text	identifier-000000002	identifier-000000001	identifier-00000000	identifier-0000000010	identifier-000000001	identifi	identifie
+codes	6	4	3	5	4	1	2
+level	text	identifi	identifie	identifier-00000000	identifier-000000001	identifier-0000000010	identifier-000000002
+counts	1	1	1	2	1	1
+case	a factor: its order, and only the levels that occur
+values	y	q	x
+key	factor	x	y	x
+codes	2	1	2
+level	text	y	x
+counts	1	2
+case	two variables, by the first and then the second
+key	text	b	a	b	a
+key	double	2.5	10	-1	10
+codes	3	1	2	1
+level	text	a	b	b
+level	double	10	-1	2.5
+counts	2	1	1
+case	three variables
+key	int	2	1	2	1	2
+key	text	x	x	y	x	x
+key	logical	1	0	0	1	1
+codes	3	1	4	2	3
+level	int	1	1	2	2
+level	text	x	x	x	y
+level	int	0	1	1	0
+counts	1	1	2	1
+case	no rows
+key	int
+codes
+level	int
+counts
+case	a missing double
+key	int	1	2
+key	double	1	NA
+missing	2
+case	a missing text
+key	text	a	NA	b
+missing	1
+case	a missing factor level
+values	a	b
+key	factor	a	NA
+missing	1
+case	integers among doubles
+key	int	1	3	2	7	1
+known	double	3	1	2.5
+match	2	1	0	0	2
+case	doubles among integers
+key	double	1	2.5	NA	3	-0	Inf
+known	int	0	3	1
+match	3	0	0	2	1	0
+case	doubles that differ in the last bit
+key	double	0.3	0.30000000000000004
+known	double	0.30000000000000004	0.1
+match	0	1
+case	text among text
+key	text	a	é	NA	c
+known	text	é	a
+match	2	1	0	0
+case	pairs match in one level only
+key	int	1	1	2	2	5
+key	text	x	y	x	y	x
+known	int	2	1
+known	text	x	y
+match	0	2	1	0	0
+case	a repeated level
+key	int	1	2
+known	int	1	1
+problem	2
+case	a missing level
+key	double	1	2
+known	double	1	NA
+problem	1
+case	a pair repeated, with a missing one
+key	int	1	2
+key	int	1	2
+known	int	1	1	1
+known	int	2	2	NA
+problem	3

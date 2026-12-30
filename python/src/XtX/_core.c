@@ -1792,138 +1792,165 @@ done:
     return r;
 }
 
-typedef struct {
-    int kind; const void *x; npy_intp n; double maxrange; int *codes;
-    int mode, G; int *counts; void *vals;   /* malloc'd, freed by the caller */
-} grp_code_job;
-static void grp_do_code(void *v)
+/* The variables of a key (a list of vectors, the kinds of xtx_key): integers, booleans, floats, dates and time
+   differences, whose missing value is their least one, or a tuple (codes, G) of codes 1..G, int32. `keep` holds
+   the arrays. */
+static xtx_key *key_variables(PyObject *vars, PyObject *keep, npy_intp *n)
 {
-    grp_code_job *s = v;
-    size_t vs = s->kind == XTX_KIND_DOUBLE ? sizeof(double) : sizeof(int);
-    double lo = 0;
-    int R = 0, G;
-    s->mode = xtx_code_scan(s->kind, s->x, s->n, s->maxrange, &lo, &R);
-    if (s->mode == 0) return;
-    if (s->mode == 1) {
-	int *map = (int *) xtx_alloc((size_t) R, sizeof(int));
-	G = xtx_code_direct_count(s->kind, s->x, s->n, lo, R, map);
-	s->counts = (int *) malloc(sizeof(int) * ((size_t) G + 1));
-	s->vals = malloc(vs * ((size_t) G + 1));
-	if (!s->counts || !s->vals) xtx_error("cannot allocate the codes");
-	xtx_code_direct_levels(s->kind, lo, R, map, s->counts, s->vals);
-	xtx_code_direct_fill(s->kind, s->x, s->n, lo, R, G, map, s->codes);
-    } else {
-	xtx_len *first;
-	int *cnt;
-	G = xtx_code_hash(s->kind, s->x, s->n, NULL, s->codes, &first, &cnt);
-	if (G < 0) { s->mode = 0; return; }
-	s->counts = (int *) malloc(sizeof(int) * ((size_t) G + 1));
-	s->vals = malloc(vs * ((size_t) G + 1));
-	if (!s->counts || !s->vals) xtx_error("cannot allocate the codes");
-	memcpy(s->counts, cnt, sizeof(int) * (size_t) G);
-	for (int g = 0; g < G; g++) {
-	    if (s->kind == XTX_KIND_DOUBLE) ((double *) s->vals)[g] = ((const double *) s->x)[first[g]];
-	    else ((int *) s->vals)[g] = ((const int *) s->x)[first[g]];
-	}
+    Py_ssize_t K = PyList_Check(vars) ? PyList_GET_SIZE(vars) : 0;
+    if (K < 1 || K > INT_MAX) {
+	PyErr_SetString(PyExc_ValueError, "a key is a list of variables");
+	return NULL;
     }
-    s->G = G;
+    xtx_key *k = (xtx_key *) PyMem_Calloc(K, sizeof(xtx_key));
+    if (!k) { PyErr_NoMemory(); return NULL; }
+    for (Py_ssize_t j = 0; j < K; j++) {
+	PyObject *v = PyList_GET_ITEM(vars, j);
+	int coded = PyTuple_Check(v), type = NPY_INT32;
+	if (coded && !PyArg_ParseTuple(v, "Oi", &v, &k[j].G)) goto fail;
+	PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(v, NULL, 1, 1, 0, NULL);
+	if (!x) goto fail;
+	char kind = PyArray_DESCR(x)->kind;
+	npy_intp size = PyArray_ITEMSIZE(x);
+	PyArray_Descr *descr;
+	if (coded) {
+	    k[j].kind = XTX_KEY_CODES;
+	} else if (kind == 'm' || kind == 'M') {
+	    k[j].kind = XTX_KEY_INT64;
+	    k[j].na = 1;
+	} else if (kind == 'f') {
+	    k[j].kind = XTX_KEY_DOUBLE;
+	    type = NPY_FLOAT64;
+	} else if (kind == 'b' || (kind == 'i' && size <= 4) || (kind == 'u' && size < 4)) {
+	    k[j].kind = XTX_KEY_INT;
+	} else if (kind == 'i' || (kind == 'u' && size == 4)) {
+	    k[j].kind = XTX_KEY_INT64;
+	    type = NPY_INT64;
+	} else if (kind == 'u') {
+	    k[j].kind = XTX_KEY_UINT64;
+	    type = NPY_UINT64;
+	} else {
+	    Py_DECREF(x);
+	    PyErr_SetString(PyExc_TypeError, "a key variable holds numbers, times or codes");
+	    goto fail;
+	}
+	if (kind == 'm' || kind == 'M') {
+	    descr = PyArray_DESCR(x);
+	    Py_INCREF(descr);
+	} else {
+	    descr = PyArray_DescrFromType(type);
+	}
+	PyArrayObject *y = (PyArrayObject *) PyArray_FromAny((PyObject *) x, descr, 1, 1,
+	    NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_NOTSWAPPED | (kind == 'f' ? NPY_ARRAY_FORCECAST : 0), NULL);
+	Py_DECREF(x);
+	if (!y) goto fail;
+	int kept = PyList_Append(keep, (PyObject *) y);
+	Py_DECREF(y);
+	if (kept < 0) goto fail;
+	if (j == 0) *n = PyArray_DIM(y, 0);
+	if (PyArray_DIM(y, 0) != *n) {
+	    PyErr_SetString(PyExc_ValueError, "key variables of different lengths");
+	    goto fail;
+	}
+	k[j].x = PyArray_DATA(y);
+    }
+    return k;
+fail:
+    PyMem_Free(k);
+    return NULL;
 }
 
-/* group_code(x, maxrange = 0, the limit of the core): the codes of an integer (up to 32 bits), boolean
-   or float vector without missing values: (codes, G, values, counts,
-   hashed), or None for a vector with missing values.  Direct indexing
-   (levels in increasing order of the values) when the values are integers
-   with a range up to maxrange, else hashing (levels in order of first
-   appearance). */
-static PyObject *py_group_code(PyObject *self, PyObject *args)
+/* The results leave the scratch memory of the core in `copy`: the levels of each variable, then the counts. */
+typedef struct { int K; const xtx_key *key; npy_intp n; int *codes; int missing, G; void **copy; } grp_key_job;
+static size_t key_level_size(const xtx_key *k) { return k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES ? sizeof(int) : 8; }
+static void grp_do_key_groups(void *v)
 {
-    PyObject *x_o, *codes = NULL, *res = NULL;
-    double maxrange = 0;
-    if (!PyArg_ParseTuple(args, "O|d", &x_o, &maxrange)) return NULL;
-    PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, NULL, 1, 1, NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
-    if (!x) return NULL;
-    PyArrayObject *y = NULL;
-    char kc = PyArray_DESCR(x)->kind;
-    int isint = (kc == 'b' || kc == 'i' || kc == 'u') && PyArray_ITEMSIZE(x) <= 4 && !(kc == 'u' && PyArray_ITEMSIZE(x) == 4);
-    y = as_array((PyObject *) x, isint ? NPY_INT32 : NPY_FLOAT64, 0, 1);
-    Py_DECREF(x);
-    if (!y) return NULL;
-    npy_intp n = PyArray_DIM(y, 0);
-    codes = grp_new_array(1, &n, NPY_INT32, 0);
-    if (!codes) { Py_DECREF(y); return NULL; }
-    grp_code_job job = {isint ? XTX_KIND_INT : XTX_KIND_DOUBLE, PyArray_DATA(y), n, maxrange,
-		    (int *) grp_ARR_DATA(codes), 0, 0, NULL, NULL};
-    int rc = run_core(grp_do_code, &job);
-    if (rc == 0 && job.mode == 0) {
-	res = Py_None;
-	Py_INCREF(res);
-    } else if (rc == 0) {
-	npy_intp G = job.G;
-	PyObject *vals = grp_new_array(1, &G, isint ? NPY_INT32 : NPY_FLOAT64, 0), *cnt = grp_new_array(1, &G, NPY_INT32, 0);
-	if (vals && cnt) {
-	    memcpy(grp_ARR_DATA(vals), job.vals, (isint ? sizeof(int) : sizeof(double)) * (size_t) G);
-	    memcpy(grp_ARR_DATA(cnt), job.counts, sizeof(int) * (size_t) G);
-	    res = Py_BuildValue("(OiNNO)", codes, job.G, vals, cnt, job.mode == 2 ? Py_True : Py_False);
-	} else {
-	    Py_XDECREF(vals); Py_XDECREF(cnt);
-	}
+    grp_key_job *s = v;
+    xtx_groups g;
+    s->missing = xtx_key_groups(s->K, s->key, s->n, s->codes, &g);
+    if (s->missing) return;
+    s->G = g.G;
+    if (g.same) memcpy(s->codes, s->key[0].x, sizeof(int) * (size_t) s->n);
+    for (int j = 0; j <= s->K; j++) {
+	size_t bytes = (j < s->K ? key_level_size(s->key + j) : sizeof(int)) * (size_t) g.G;
+	s->copy[j] = malloc(bytes ? bytes : 1);
+	if (!s->copy[j]) xtx_error("cannot allocate the levels");
+	memcpy(s->copy[j], j < s->K ? g.levels[j] : (const void *) g.counts, bytes);
     }
-    free(job.counts);
-    free(job.vals);
-    Py_DECREF(y);
-    Py_DECREF(codes);
+}
+
+/* key_groups(key): the groups of the rows from the variables of a key, (codes, G, levels, counts), with the values
+   of each variable in each group (their positions 1..G for codes, integers for times); or the number, from 1, of the
+   first variable with a missing value. */
+static PyObject *py_key_groups(PyObject *self, PyObject *vars)
+{
+    npy_intp n = 0;
+    PyObject *keep = PyList_New(0), *codes = NULL, *levels = NULL, *counts = NULL, *res = NULL;
+    if (!keep) return NULL;
+    grp_key_job job = {0};
+    xtx_key *k = key_variables(vars, keep, &n);
+    if (!k) goto done;
+    job.K = (int) PyList_GET_SIZE(keep);
+    job.key = k;
+    job.n = n;
+    job.copy = (void **) PyMem_Calloc((size_t) job.K + 1, sizeof(void *));
+    codes = grp_new_array(1, &n, NPY_INT32, 0);
+    levels = PyList_New(job.K);
+    if (!job.copy || !codes || !levels) { if (!PyErr_Occurred()) PyErr_NoMemory(); goto done; }
+    job.codes = (int *) grp_ARR_DATA(codes);
+    if (run_core(grp_do_key_groups, &job) < 0) goto done;
+    if (job.missing) { res = PyLong_FromLong(job.missing); goto done; }
+    npy_intp G = job.G;
+    for (int j = 0; j <= job.K; j++) {
+	int kind = j < job.K ? k[j].kind : XTX_KEY_INT;
+	PyObject *a = grp_new_array(1, &G, kind == XTX_KEY_DOUBLE ? NPY_FLOAT64 : kind == XTX_KEY_INT64 ? NPY_INT64 :
+				    kind == XTX_KEY_UINT64 ? NPY_UINT64 : NPY_INT32, 0);
+	if (!a) goto done;
+	memcpy(grp_ARR_DATA(a), job.copy[j], (size_t) PyArray_NBYTES((PyArrayObject *) a));
+	if (j < job.K) PyList_SET_ITEM(levels, j, a);
+	else counts = a;
+    }
+    res = Py_BuildValue("(OiOO)", codes, job.G, levels, counts);
+done:
+    if (job.copy) for (int j = 0; j <= job.K; j++) free(job.copy[j]);
+    PyMem_Free(job.copy);
+    PyMem_Free(k);
+    Py_XDECREF(codes); Py_XDECREF(levels); Py_XDECREF(counts); Py_DECREF(keep);
     return res;
 }
 
-typedef struct { const int *a, *b; int Ga, Gb; npy_intp n; int *codes; int G; int *first, *counts; } grp_pair_job;
-static void grp_do_pair(void *v)
+typedef struct { int K; const xtx_key *key, *level; npy_intp n; int G, problem; int *codes; } grp_match_job;
+static void grp_do_match(void *v)
 {
-    grp_pair_job *s = v;
-    int *first, *cnt;
-    int G = xtx_code_pair(s->a, s->Ga, s->b, s->Gb, s->n, s->codes, &first, &cnt);
-    s->first = (int *) malloc(sizeof(int) * ((size_t) G + 1));
-    s->counts = (int *) malloc(sizeof(int) * ((size_t) G + 1));
-    if (!s->first || !s->counts) xtx_error("cannot allocate the codes");
-    memcpy(s->first, first, sizeof(int) * (size_t) G);
-    memcpy(s->counts, cnt, sizeof(int) * (size_t) G);
-    s->G = G;
+    grp_match_job *s = v;
+    s->problem = xtx_key_match(s->K, s->key, s->n, s->level, s->G, 0, s->codes);
 }
 
-/* group_code_pair(a, Ga, b, Gb): (codes, G, first row (1-based), counts) of
-   the levels of the pairs (a, b), in lexicographic order. */
-static PyObject *py_group_code_pair(PyObject *self, PyObject *args)
+/* key_match(key, levels): the group (1..G, 0 for none) of each row among those with the values `levels`, a vector
+   per variable, and whether a level is missing (1) or repeated (2). */
+static PyObject *py_key_match(PyObject *self, PyObject *args)
 {
-    PyObject *a_o, *b_o, *codes = NULL, *res = NULL;
-    int Ga, Gb;
-    if (!PyArg_ParseTuple(args, "OiOi", &a_o, &Ga, &b_o, &Gb)) return NULL;
-    PyArrayObject *a = as_array(a_o, NPY_INT32, 0, 1), *b = as_array(b_o, NPY_INT32, 0, 1);
-    if (!a || !b) goto done;
-    if (PyArray_NDIM(a) != 1 || PyArray_NDIM(b) != 1 || PyArray_DIM(a, 0) != PyArray_DIM(b, 0)) {
-	PyErr_SetString(PyExc_ValueError, "one code per row");
+    PyObject *key_o, *levels_o;
+    if (!PyArg_ParseTuple(args, "OO", &key_o, &levels_o)) return NULL;
+    PyObject *keep = PyList_New(0), *codes = NULL, *res = NULL;
+    if (!keep) return NULL;
+    npy_intp n = 0, G = 0;
+    xtx_key *l = NULL, *k = key_variables(key_o, keep, &n);
+    if (!k) goto done;
+    l = key_variables(levels_o, keep, &G);
+    if (!l) goto done;
+    if (PyList_GET_SIZE(key_o) != PyList_GET_SIZE(levels_o) || G >= INT_MAX) {
+	PyErr_SetString(PyExc_ValueError, "a key and its levels have the same variables");
 	goto done;
     }
-    {
-	npy_intp n = PyArray_DIM(a, 0);
-	codes = grp_new_array(1, &n, NPY_INT32, 0);
-	if (!codes) goto done;
-	grp_pair_job job = {(const int *) PyArray_DATA(a), (const int *) PyArray_DATA(b), Ga, Gb, n,
-			(int *) grp_ARR_DATA(codes), 0, NULL, NULL};
-	if (run_core(grp_do_pair, &job) == 0) {
-	    npy_intp G = job.G;
-	    PyObject *f = grp_new_array(1, &G, NPY_INT32, 0), *c = grp_new_array(1, &G, NPY_INT32, 0);
-	    if (f && c) {
-		memcpy(grp_ARR_DATA(f), job.first, sizeof(int) * (size_t) G);
-		memcpy(grp_ARR_DATA(c), job.counts, sizeof(int) * (size_t) G);
-		res = Py_BuildValue("(OiNN)", codes, job.G, f, c);
-	    } else {
-		Py_XDECREF(f); Py_XDECREF(c);
-	    }
-	}
-	free(job.first);
-	free(job.counts);
-    }
+    codes = grp_new_array(1, &n, NPY_INT32, 0);
+    if (!codes) goto done;
+    grp_match_job job = {(int) PyList_GET_SIZE(key_o), k, l, n, (int) G, 0, (int *) grp_ARR_DATA(codes)};
+    if (run_core(grp_do_match, &job) == 0) res = Py_BuildValue("(Oi)", codes, job.problem);
 done:
-    Py_XDECREF(a); Py_XDECREF(b); Py_XDECREF(codes);
+    PyMem_Free(k);
+    PyMem_Free(l);
+    Py_XDECREF(codes); Py_DECREF(keep);
     return res;
 }
 
@@ -4102,8 +4129,8 @@ static PyMethodDef methods[] = {
     {"crosstab", py_crosstab, METH_VARARGS, "A weighted crosstab of two codes, as compressed sparse rows."},
     {"group_lookup", py_group_lookup, METH_VARARGS, "values[codes], NaN outside 1..G."},
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},
-    {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
-    {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
+    {"key_groups", py_key_groups, METH_O, "The groups of the rows, from the variables of a key."},
+    {"key_match", py_key_match, METH_VARARGS, "The rows of new data among the levels of a key."},
     {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
     {"accelerate_state", py_accelerate_state, METH_NOARGS, "Whether Accelerate is on one thread here, and whether a kernel has kept it to one since the last call (None: not controlled)."},
     {"threads", py_threads, METH_VARARGS, "The threads to use of those available."},

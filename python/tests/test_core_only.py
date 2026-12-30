@@ -92,12 +92,11 @@ def test_core_without_optional_packages():
     np.array(["2020-01-02", "2019-01-01", "2020-01-02", "2021-01-01"], dtype="datetime64[D]"),
     np.array(["x", 3, "a", 2.5], dtype=object), np.array([], dtype=np.int64), np.array([], dtype=object),
 ])
-@pytest.mark.parametrize("sort", [True, False])
-def test_factorize_against_pandas(values, sort):
+def test_factorize_against_pandas(values):
     pd = pytest.importorskip("pandas")
     a = np.asarray(values)
-    codes, G, levels = factorize(a, "missing", sort)
-    ref, uniques = pd.factorize(a, sort=sort)
+    codes, G, (levels,) = factorize(["v"], [a])
+    ref, uniques = pd.factorize(a, sort=True)
     np.testing.assert_array_equal(codes, ref + 1)
     assert codes.dtype == np.int32 and G == len(uniques)
     assert levels.tolist() == np.asarray(uniques).tolist()

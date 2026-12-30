@@ -13,6 +13,6 @@ REPOSITORY = (ROOT / "r" / "DESCRIPTION").is_file() and (ROOT / "c" / "src").is_
 @pytest.mark.skipif(not REPOSITORY, reason="not the repository layout (standalone checkout)")
 def test_golden_fixtures_present():
     golden = ROOT / "r" / "inst" / "golden"
-    missing = [f for f in ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv", "qr_remote.csv",
-                           "qr_remote_data.csv") if not (golden / f).is_file()]
+    missing = [f for f in ("data.txt", "cases.txt", "results.txt", "scales.csv", "groups.txt", "qr.csv", "gram.csv", "selected.csv",
+                           "qr_remote.csv", "qr_remote_data.csv") if not (golden / f).is_file()]
     assert not missing, f"golden fixtures missing from {golden}: {missing}"

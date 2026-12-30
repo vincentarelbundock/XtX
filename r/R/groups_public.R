@@ -1,5 +1,5 @@
 ## Public groupings (Kata design.matrix#0ncx, tier T2 of pg3k): documented
-## wrappers over the coded groupings of the fitting core (xtx_c_dense_codes(),
+## wrappers over the coded groupings of the fitting core (xtx_key_groups(),
 ## xtx_c_codes(), xtx_p_groupsum(), xtx_p_crosstab(), xtx_c_lookup(),
 ## xtx_p_nested(); see primitives.R and primitives_lookup.R). A grouping
 ## (class design_groups) holds integer codes 1..G of the rows of a design
@@ -121,7 +121,8 @@
 #' @param levels `NULL`, or the levels of a grouping made before (its
 #'   `levels`, a data frame with one column per key variable): the rows of
 #'   `x` are then coded against those levels, as new data against the levels
-#'   of a fit, instead of the levels that occur in `x`. Rows whose key is
+#'   of a fit, instead of the levels that occur in `x`. A missing value or a
+#'   repeated row in `levels` is an error. Rows whose key is
 #'   missing or not among `levels` get the code `NA` (no error): such a
 #'   grouping works with `g %*% values` (`NA` for those rows), not with
 #'   [design_statistic()] or `crossprod()`.
@@ -200,12 +201,10 @@ design_groups <- function(x, key, levels = NULL, lazy = NULL) {
         return(g)
     }
     kd <- xtx_groups_key_memory(x, parts, nms)
-    cd <- xtx_c_dense_codes(kd)
-    lv <- cd$levels
-    names(lv) <- nms
-    rownames(lv) <- NULL
+    cd <- xtx_key_groups(kd)
+    if (!is.list(cd)) stop(xtx_groups_na_msg(nms[cd]), call. = FALSE)
     structure(
-        list(codes = cd$codes$codes, G = as.integer(cd$codes$G), levels = lv, n = nrow(x), design = x),
+        list(codes = cd$codes, G = cd$G, levels = cd$levels, n = nrow(x), design = x),
         class = "xtx_groups"
     )
 }
@@ -587,11 +586,8 @@ xtx_groups_key_memory <- function(x, parts, nms, matched = FALSE) {
                 call. = FALSE
             )
         }
-        if (matched) return(if (is.factor(v)) as.character(v) else v)
-        if (anyNA(v)) {
-            stop(xtx_groups_na_msg(nms[j]), call. = FALSE)
-        }
-        ## (other attributes, such as names, would change the coding path)
+        if (matched) return(v)
+        ## (codes that are the variable itself are not copied: no names)
         if (!is.factor(v) && !is.null(attributes(v))) {
             attributes(v) <- NULL
         }
@@ -772,7 +768,7 @@ xtx_groups_col <- function(col, g, what) {
 ## design_groups(x, key, levels): the rows of x coded against `levels` (a
 ## data frame of the levels of an earlier grouping, one column per key
 ## part), NA for keys that are missing or not among them; as
-## xtx_c_lookup() matches keys to levels (xtx_match_keys() in memory,
+## xtx_c_lookup() matches keys to levels (xtx_key_match() in memory,
 ## a join on the key columns remotely).
 xtx_groups_matched <- function(x, parts, nms, levels, remote) {
     if (!is.data.frame(levels) || ncol(levels) != length(parts)) {
@@ -781,6 +777,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
     lv <- levels
     rownames(lv) <- NULL
     G <- nrow(lv)
+    kd <- if (!remote) xtx_groups_key_memory(x, parts, nms, matched = TRUE)
+    cd <- xtx_key_match(kd %||% lv[0L, , drop = FALSE], lv)
+    if (cd$problem) stop("`levels` must have no missing values and no repeated rows.", call. = FALSE)
     if (remote) {
         kc <- xtx_groups_key_remote(x, parts)
         codes <- xtx_c_lookup(seq_len(G), kc, lv)
@@ -789,10 +788,8 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
             class = "xtx_groups"
         ))
     }
-    kd <- xtx_groups_key_memory(x, parts, nms, matched = TRUE)
-    codes <- xtx_match_keys(kd, lv)
     structure(
-        list(codes = as.integer(codes), G = as.integer(G), levels = lv, n = nrow(x), design = x, matched = TRUE),
+        list(codes = cd$codes, G = as.integer(G), levels = lv, n = nrow(x), design = x, matched = TRUE),
         class = "xtx_groups"
     )
 }

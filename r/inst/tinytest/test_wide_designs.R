@@ -39,11 +39,12 @@ expect_equal(design_statistic(D, "sum", by = g), base::rowsum(as.matrix(D), g))
 ids <- c(1, 1.25, 1, 2, 1.25, NA_real_)
 lv <- data.frame(id = c(1, 2))
 expect_identical(design_groups(D, list(id = ids), lv)$codes, match(ids, lv$id))
-lv <- data.frame(id = c(NA_real_, 2, NaN, 1))
+expect_error(design_groups(D, list(id = ids), data.frame(id = c(NA_real_, 2, NaN, 1))), "no missing values")
+lv <- data.frame(id = c(2, 1))
 for (ids in list(c(1L, NA_integer_, 2L, 3L, 1L, NA_integer_), c(1, NaN, 2, 3, 1, NA))) {
     matched <- design_groups(D, list(id = ids), lv)
-    expect_identical(matched$codes, c(4L, NA_integer_, 2L, NA_integer_, 4L, NA_integer_))
-    expect_identical(group_lookup(10 * seq_len(4), matched), c(40, NA, 20, NA, 40, NA))
+    expect_identical(matched$codes, c(2L, NA_integer_, 1L, NA_integer_, 2L, NA_integer_))
+    expect_identical(group_lookup(10 * 1:2, matched), c(20, NA, 10, NA, 20, NA))
 }
 
 ## Partial last block, different widths, nontrivial numeric matrix terms:

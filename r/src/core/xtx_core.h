@@ -751,7 +751,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
 /* end xrtg */
 
 /* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
+   Groupings: keys (keys.c), grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
    ------------------------------------------------------------------------ */
 /* begin a2yq */
 /* Codes are int32 vectors with values 1..G; the integer NA is INT_MIN (R's
@@ -818,35 +818,44 @@ int xtx_group_nested(const int *a, const int *b, xtx_len n, int Gb);
    is G x K (column-major), out n x K. */
 void xtx_group_lookup(const double *values, xtx_len G, int K, const int *codes, xtx_len n, double na, double *out);
 
-/* Codes of a grouping variable without missing values: kinds of input. */
-#define XTX_KIND_INT 0     /* int32 */
-#define XTX_KIND_DOUBLE 1  /* double */
-#define XTX_KIND_PTR 2     /* an array of pointers (interned strings), equal by address */
+/* The keys of groupings (keys.c).  A key is one or more variables with a value
+   per row, each of a kind that says what x points to.  For XTX_KEY_INT and
+   XTX_KEY_INT64, na: is the least value of the type a missing one?  A NaN is
+   missing.  XTX_KEY_TEXT: pointers to interned texts, equal when the pointers
+   are, `missing` that of a missing one, and text() gives the bytes, UTF-8 and
+   ending in 0.  XTX_KEY_CODES: positions 1..G in values that the host has put
+   in order (a factor), any other number missing. */
+enum { XTX_KEY_INT, XTX_KEY_INT64, XTX_KEY_UINT64, XTX_KEY_DOUBLE, XTX_KEY_TEXT, XTX_KEY_CODES };
+typedef struct {
+    int kind;
+    const void *x;
+    int na;
+    int G;
+    const void *missing;
+    const char *(*text)(const void *);
+} xtx_key;
 
-/* The way to code x (n values): 0 when n == 0, or x has a missing value or is
-   of a kind that cannot be coded directly (NA for ints, NaN for doubles); 1
-   for direct indexing (integer-valued, range R = max - min + 1 no larger than
-   maxrange, 0 for the limit of the core: lo and R are set); 2 for hashing. */
-int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo, int *R);
-/* Direct indexing (scan returned 1): fills map (R ints) with the rows per
-   value and returns the number of levels G. */
-int xtx_code_direct_count(int kind, const void *x, xtx_len n, double lo, int R, int *map);
-/* Then the G values (ints, or doubles for XTX_KIND_DOUBLE) and rows per level
-   in increasing order of the values; map becomes value -> level (1-based). */
-void xtx_code_direct_levels(int kind, double lo, int R, int *map, int *counts, void *vals);
-/* The n codes (when G == R the map is not read). */
-void xtx_code_direct_fill(int kind, const void *x, xtx_len n, double lo, int R, int G, const int *map, int *codes);
-/* Hashing: the n codes in order of first appearance; returns G, with the row
-   (0-based) where each level first appears and its number of rows (scratch),
-   or -1 when a value is missing (na: the missing pointer for XTX_KIND_PTR).
-   Doubles are equal when == (0 and -0). */
-int xtx_code_hash(int kind, const void *x, xtx_len n, const void *na, int *codes, xtx_len **first, int **counts);
-/* out = rank[codes] (rank: Gr ints). */
-void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *out);
-/* Combined codes of the pairs (a, b) that occur, in lexicographic order:
-   fills codes (n ints), returns G, with the first row (1-based) of each level
-   and its number of rows (scratch). */
-int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
+/* The groups of the rows: the combinations of values that occur, sorted by the
+   first variable, then the second and so on, numbers by value, texts by their
+   bytes, codes as they are.  Fills codes (n ints, 1..G) and g, all scratch:
+   the rows of each group, and levels[j], the value of variable j in each: ints
+   (XTX_KEY_INT, XTX_KEY_CODES), int64_t, uint64_t, double, or the row
+   (xtx_len, 0-based) where a text first occurs.  When g->same, the only
+   variable holds the codes already, and `codes` is not written.  Returns 0, or
+   the number (from 1) of the first variable with a missing value. */
+typedef struct { int G, same; const int *counts; const void *const *levels; } xtx_groups;
+int xtx_key_groups(int K, const xtx_key *key, xtx_len n, int *codes, xtx_groups *g);
+
+/* The rows of new data among G known groups, given by the values of each
+   variable in them: codes[i] (n ints) is the first group with the values of
+   row i, or `none` when there is none or a value is missing.  Numbers of any
+   two types are equal when their values are; texts and codes compare only with
+   their own kind (codes: positions in the same values).  Returns the sum of
+   XTX_KEY_MISSING when a known group has a missing value, and XTX_KEY_REPEATED
+   when two are the same. */
+enum { XTX_KEY_MISSING = 1, XTX_KEY_REPEATED = 2 };
+int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, int G, int none, int *codes);
+
 /* Groups of identical rows.  The key columns are nint int32 columns ic[j] and
    ndbl double columns dc[j], n values each: two rows are identical when all
    their key columns have the same bits.  Returns the number U of distinct

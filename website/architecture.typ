@@ -31,7 +31,7 @@ Three choices follow:
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Fused operations], [Graph evaluation, row losses and tiled reductions], [`r/R/graph.R`, `r/R/graph_tiles.R`, `r/R/reduce.R`, `r/R/gram_operator.R`, `r/src/tiles.c`, `c/src/tiles.c`, `c/src/cells.c`; Python: `python/src/XtX/_graph.py`, `_tile_plan.py`, `_reduce.py`, `_gram_operator.py`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
-  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
+  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/keys.c`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`, `_qr_remote.py`],
 )
@@ -103,6 +103,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
   [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; selected quadratic forms, repeated coefficient sums, Gram block selection, stable grouping of row positions, and the Gram diagonal (`xtx_rows_gram_diag()`)],
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
+  [`keys.c`], [The groups of a key: how each variable is coded, the order of the levels, and new data among known levels],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],

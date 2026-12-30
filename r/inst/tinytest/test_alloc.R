@@ -43,7 +43,6 @@ for (bad in list(c(codes[[1L]][-1L], 8L), c(codes[[1L]][-1L], 0L), c(codes[[1L]]
     expect_error(.Call(cl("xtx_fe_crosstabs"), bad, list(codes[[2L]]), NULL, 7L, 4L, 1L), "outside 1..G")
     expect_error(.Call(cl("xtx_fe_crosstabs"), codes[[2L]], list(bad), NULL, 4L, 7L, 1L), "outside 1..G")
     expect_error(.Call(cl("xtx_fe_nested"), codes[[2L]], bad, 7L), "outside 1..G")
-    expect_error(.Call(cl("xtx_fe_recode"), bad, 7:1), "outside 1..G")
 }
 expect_error(.Call(cl("xtx_fe_gsum"), codes[[1L]] + 0, 7L, zz, 1L), "integer")
 

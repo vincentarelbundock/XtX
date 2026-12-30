@@ -229,7 +229,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     test_con_done(con)
 }
 
-## codes of keys of several variables (xtx_fe_code_pair(), in turn): the
+## codes of keys of several variables (xtx_key_groups(), in turn): the
 ## levels that occur, sorted by the first variable, then the next, both
 ## by direct indexing (few pairs) and by hashing (many pairs)
 local({
@@ -246,7 +246,7 @@ local({
         data.frame(a = sample(4000, n, TRUE), b = sample(4000, n, TRUE)),
         data.frame(a = sample(60, n, TRUE), b = round(rnorm(n), 1), c = sample(c(TRUE, FALSE), n, TRUE))
     )) {
-        cd <- XtX:::xtx_fe_code_term(d, names(d))
+        cd <- XtX:::xtx_key_groups(d)
         r <- ref(d)
         expect_identical(cd$codes, r$codes)
         expect_identical(cd$G, r$G)
@@ -258,7 +258,7 @@ local({
     }
 })
 
-## keys matched to known levels (xtx_match_keys()): variable by variable,
+## keys matched to known levels (xtx_key_match()): variable by variable,
 ## against the rows of a data frame of the levels; NA for a missing value
 ## or a key not among the levels, also past 2^52 combinations
 local({
@@ -278,7 +278,7 @@ local({
     new$x[16:20] <- 99
     ref <- function(d, l) match(do.call(paste, c(d, sep = "\r")), do.call(paste, c(l, sep = "\r")))
     for (v in list(c("a", "s"), c("s", "x"), c("a", "x", "b"), c("a", "b", "x", "s"))) {
-        got <- XtX:::xtx_match_keys(new[v], lv[v])
+        got <- XtX:::xtx_key_match(new[v], lv[v])$codes
         want <- ref(new[v], lv[v])
         want[!stats::complete.cases(new[v])] <- NA_integer_
         expect_identical(got, want)
@@ -289,11 +289,11 @@ local({
     n5[1:5, 3] <- -1L
     w5 <- ref(n5, l5)
     expect_true(prod(vapply(l5, function(v) length(unique(v)), 1)) > 2^52)
-    expect_identical(XtX:::xtx_match_keys(n5, l5), w5)
+    expect_identical(XtX:::xtx_key_match(n5, l5)$codes, w5)
     expect_true(all(is.na(w5[1:5])) && !anyNA(w5[-(1:5)]))
     ## integers against doubles: matched on their values
     expect_identical(
-        XtX:::xtx_match_keys(data.frame(a = c(2L, 5L), b = c("u", "v")), data.frame(a = c(5, 2), b = c("v", "u"))),
+        XtX:::xtx_key_match(data.frame(a = c(2L, 5L), b = c("u", "v")), data.frame(a = c(5, 2), b = c("v", "u")))$codes,
         c(2L, 1L)
     )
 })
