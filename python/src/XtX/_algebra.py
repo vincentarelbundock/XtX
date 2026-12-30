@@ -118,15 +118,6 @@ def _parts(x: Any) -> list:
     raise TypeError("`+` and `-` need two designs (a design, a scaled design or a combination of two).")
 
 
-def _positions(D: Design) -> np.ndarray | None:
-    """The positions in its data of the rows of a design (rows kept by na_action, then D[i]), or None."""
-    src = D._src
-    if src is None:
-        return None
-    kept, sel = src[1], src[2]
-    return np.asarray(kept if sel is None else kept[sel])
-
-
 def _same_spec(a: Any, b: Any) -> bool:
     if a is b:
         return True
@@ -245,9 +236,10 @@ def _check_rows(a: Design | None, b: Design | None) -> None:
         return
     if a.n != b.n:
         raise ValueError(f"The designs must have the same rows: they have {a.n} and {b.n}.")
-    pa, pb = _positions(a), _positions(b)
-    checked = pa is not None and pb is not None
-    if checked and not np.array_equal(pa, pb):
+    checked = a._src is not None and b._src is not None
+    # the positions of the rows in the data (None: all of them, in order)
+    pa, pb = (d._src[1] if checked else None for d in (a, b))
+    if pa is not pb and not np.array_equal(*(np.arange(a.n) if k is None else k for k in (pa, pb))):
         raise ValueError("The designs have the same number of rows but not the same rows of their data "
                          "(missing values dropped different rows, or rows were selected differently): "
                          "row i of one would be combined with another observation of the other.")

@@ -190,7 +190,7 @@ class DesignBatches:
         elif n_chunks is not None:
             raise ValueError("`n_chunks` is for a function that reads the batches.")
         if context is None and getattr(design, "_src", None) is not None:
-            context = design._src[3]
+            context = design._src[2]
         # (missing values are kept: the inputs of design_reduce() have the rows of the batch)
         self.model_spec = spec.update(na_action="ignore")
         self._data, self._n_chunks, self._context = data, n_chunks, context

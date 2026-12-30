@@ -166,11 +166,11 @@ class Design(MatrixProtocol):
         # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
         # constructor is, unless XtX allocated it (then marked owned)
         self._shared = dense is not None
-        # what column() reads: (data, positions in it of the rows the design kept, positions among those of the
-        # rows selected by D[i] or None, context); the data by reference, not copied
+        # what column() reads: (data, positions in it of the rows of the design or None for all of them, context); the
+        # data by reference, not copied
         self._src: tuple | None = None
-        if structure is not None and structure.data is not None and structure.kept is not None:
-            self._src = (structure.data, structure.kept, None, structure.context)
+        if structure is not None and structure.data is not None:
+            self._src = (structure.data, structure.kept, structure.context)
 
     # ------------------------------------------------------------------
     # The structure
@@ -575,8 +575,8 @@ class Design(MatrixProtocol):
                 raise ValueError("This design has no data (built from a matrix): use the vectors themselves.")
             raise ValueError("This design has no data to evaluate `expr` on: the rows it kept in the data could "
                              "not be found (a design with a term that formulaic builds densely).")
-        data, kept, sel, context = self._src
-        return _evaluate_column(expr, data, kept if sel is None else kept[sel], context)
+        data, kept, context = self._src
+        return _evaluate_column(expr, data, np.arange(self.n) if kept is None else kept, context)
 
     # ------------------------------------------------------------------
     # Rows: selection and scaling (R: `D[i, ]` and `s * D`)
@@ -651,9 +651,9 @@ class Design(MatrixProtocol):
             index = None
         src = base._src
         if src is not None:
-            src = (src[0], src[1], rows if src[2] is None else src[2][rows], src[3])
+            src = (src[0], rows if src[1] is None else src[1][rows], src[2])
         if base._structure is None:
-            out = Design(dense=np.asfortranarray(base._dense[rows]), names=base.columns, spec=base.model_spec,
+            out = Design(dense=base._dense.T.take(rows, axis=1).T, names=base.columns, spec=base.model_spec,
                          index=index, dtypes=base._dtypes, backend=base._backend)
             out._shared = False  # (a copy)
             out._src = src

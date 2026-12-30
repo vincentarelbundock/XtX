@@ -119,7 +119,7 @@ class Structure:
     index: Any
     backend: Any = None  # narwhals' implementation of the data, if narwhals encoded it
     data: Any = None  # the data the design was built from (by reference: D.column() reads it)
-    kept: Any = None  # positions in `data` of the rows the design kept (after na_action dropped rows)
+    kept: Any = None  # positions in `data` of the rows the design kept (na_action drops others), or None for all
     context: Any = None  # the extra names of the formula, which D.column() expressions see
 
     def column_dtypes(self, output: str) -> list[np.dtype]:

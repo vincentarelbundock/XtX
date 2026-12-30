@@ -225,7 +225,7 @@ def test_copies():
 
     unused = (i for i in range(3))  # (cannot be pickled)
     m = model_matrix("x * f + double(z)", make(), materializer=XtX.FormulaicMaterializer)
-    assert set(m._src[3]) == {"double"} and unused
+    assert set(m._src[2]) == {"double"} and unused
     np.testing.assert_array_equal(m.column("double(x)"), 2 * make().x)
     m = xtx("x * f", make())
     for c in (copy.copy(m), copy.deepcopy(m), pickle.loads(pickle.dumps(m))):
@@ -402,3 +402,39 @@ def test_column_reads_functions_on_polars_data():
     pl = pytest.importorskip("polars")
     D = model_matrix("~ x", pl.DataFrame({"x": [1.0, 2.0], "w": [3.0, 4.0]}), materializer=XtX.FormulaicMaterializer)
     np.testing.assert_array_equal(D.column("log(w) + np.sqrt(x)"), np.log([3.0, 4.0]) + np.sqrt([1.0, 2.0]))
+
+
+@pytest.mark.parametrize("formula", ["x + z", "x * f + poly(z, 2)", "C(f, contr.sum) + x:g"])
+def test_missing_rows_are_dropped_by_position(formula):
+    # rows of two data sets under each other: labels repeat, and only one of the two rows of a label is dropped
+    d = make(40)
+    both = pd.concat([with_missing(d), d])
+    m = xtx(formula, both)
+    np.testing.assert_array_equal(np.asarray(m), np.asarray(xtx(formula, both.reset_index(drop=True))))
+    assert list(m.index) == list(np.delete(both.index, [3, 9]))
+    np.testing.assert_array_equal(m.column("z"), both["z"].to_numpy()[np.delete(np.arange(80), [3, 9])])
+
+
+def test_a_factor_with_one_level_in_polars():
+    pl = pytest.importorskip("polars")
+    m = xtx("x + C(f)", pl.DataFrame({"x": [1.0, 2.0], "f": ["a", "a"]}))
+    assert m.columns == ["Intercept", "x"]
+
+
+def test_the_data_of_a_design_are_not_kept_twice():
+    import gc
+    import tracemalloc
+
+    d = make(20000)
+    xtx("y ~ np.log(z**2) + x", with_missing(d.head(20)))
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        m = xtx("y ~ np.log(z**2) + x", d)
+        held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    assert m.rhs.shape == (20000, 3)
+    assert held < 1.5 * 3 * d["x"].nbytes  # (y, x and the logarithm; no positions of the rows, no evaluated factors)

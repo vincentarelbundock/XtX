@@ -113,12 +113,18 @@ def _dtype(values: Any) -> np.dtype:
         return np.dtype(np.float64)
 
 
-def _drop(values: Any, drop_rows: list[int]) -> Any:
-    if not drop_rows:
+def _take(values: Any, kept: np.ndarray | None) -> Any:
+    """The rows `kept` of a column (None: all), by position. (formulaic drops the others by their labels, which is
+    slow, and fails when the index repeats a label.)"""
+    if kept is None:
         return values
-    if isinstance(values, (pd.Series, pd.Index)):
-        return values.drop(values.index[drop_rows]) if isinstance(values, pd.Series) else values.delete(drop_rows)
-    return np.delete(np.asarray(values), drop_rows, axis=0)
+    if isinstance(values, pd.Series):
+        return values.iloc[kept]
+    if isinstance(values, pd.Index):
+        return values.take(kept)
+    if hasattr(values, "tocsr"):
+        return values.tocsr()[kept]
+    return values[kept] if hasattr(values, "to_numpy") else np.asarray(values)[kept]
 
 
 def _raw(values: Any) -> Any:
@@ -129,7 +135,7 @@ def _raw(values: Any) -> Any:
     return values
 
 
-def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int]):
+def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
     """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
     factor; None for an encoder other than formulaic's contrasts."""
     encoder = ev.metadata.encoder
@@ -138,7 +144,7 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     raw = _raw(ev.values)
     if isinstance(raw, dict):
         return None
-    data = pd.Series(_drop(raw, drop_rows))
+    data = pd.Series(_take(raw, kept))
     if isinstance(data.dtype, pd.CategoricalDtype):
         codes, values = data.cat.codes.to_numpy(), data.dtype.categories
         levels = values
@@ -149,8 +155,10 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     # the real one): it finds the levels, records its state and names the columns
     levels = spec.encoder_state.get(ev.expr, (None, {}))[1].get("categories", levels)
     empty = FactorValues(pd.Series(pd.Categorical([], categories=levels)), metadata=ev.metadata)
+    # ("numpy": a data frame would be split in one pandas Series per level, 12 microseconds each)
     encoded = PandasMaterializer(pd.DataFrame(index=range(0)))._encode_evaled_factor(
-        EvaluatedFactor(factor=ev.factor, values=empty, variables=ev.variables), spec, [], reduced_rank=reduced)
+        EvaluatedFactor(factor=ev.factor, values=empty, variables=ev.variables), spec.update(output="numpy"), [],
+        reduced_rank=reduced)
     state = spec.encoder_state[ev.expr][1]
     if not isinstance(state.get("contrasts"), ContrastsState):
         del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
@@ -186,16 +194,6 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
         # (+ 0.0: a zero is never negative, as in formulaic's product of the dummies and this matrix)
         table[:len(levels)] = contrasts.get_coding_matrix(levels, reduced_rank=reduced).to_numpy() + 0.0
     return codes, levels, table, names, dtypes, None
-
-
-def _kept_positions(nrows: int, drop_rows: Any) -> np.ndarray:
-    """The positions of the rows not in `drop_rows` (a mask: np.setdiff1d sorts, and cost ~24 ms per design at 2e5
-    rows)."""
-    if not len(drop_rows):
-        return np.arange(nrows, dtype=np.intp)
-    keep = np.ones(nrows, dtype=bool)
-    keep[np.asarray(list(drop_rows), dtype=np.intp)] = False
-    return np.flatnonzero(keep).astype(np.intp, copy=False)
 
 
 def _widen(v: Any) -> Any:
@@ -254,7 +252,7 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
                 if kind is Factor.Kind.CATEGORICAL:
                     component = builder.get(ev.expr, sf.reduced)
                     if component is None:
-                        encoding = _categorical(spec, ev, sf.reduced, drop_rows)
+                        encoding = _categorical(spec, ev, sf.reduced, mat.kept(drop_rows))
                         if encoding is None:
                             return None
                         codes, levels, table, names, dtypes, cmap = encoding
@@ -301,7 +299,7 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
         )
 
     return builder.finish(spec=mat._own(spec), index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
-                          kept=_kept_positions(mat.nrows, drop_rows), context=mat.kept_context())
+                          kept=mat.kept(drop_rows), context=mat.kept_context())
 
 
 class FormulaicMaterializer(FormulaMaterializer):
@@ -397,10 +395,34 @@ class FormulaicMaterializer(FormulaMaterializer):
 
         return nw.from_native(self.source, eager_only=True).implementation
 
+    @override
+    def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        try:
+            return super().get_model_matrix(spec, drop_rows, **spec_overrides)
+        finally:  # (formulaic keeps the materializer in a reference cycle: its columns would wait for the collector)
+            self.factor_cache, self.encoded_cache, self._kept = {}, {}, ((), None)
+
+    _kept: tuple = ((), None)
+
+    def kept(self, drop_rows: list[int]) -> np.ndarray | None:
+        """The positions of the rows that are not in `drop_rows`, or None for all the rows (found once for the parts
+        of a formula and their factors)."""
+        if self._kept[0] is not drop_rows:
+            keep = None
+            if len(drop_rows):
+                mask = np.ones(self.nrows, dtype=bool)
+                mask[np.asarray(drop_rows, dtype=np.intp)] = False
+                keep = np.flatnonzero(mask)
+            self._kept = (drop_rows, keep)
+        return self._kept[1]
+
     def kept_index(self, drop_rows: list[int]) -> Any:
-        if not isinstance(self.source, pd.DataFrame):
-            return None
-        return self.source.index.delete(drop_rows) if drop_rows else self.source.index
+        return _take(self.source.index, self.kept(drop_rows)) if isinstance(self.source, pd.DataFrame) else None
+
+    @override
+    def _encode_numerical(self, values: Any, metadata: Any, encoder_state: Any, spec: ModelSpec,
+                          drop_rows: Any) -> Any:
+        return super()._encode_numerical(_take(values, self.kept(drop_rows)), metadata, encoder_state, spec, [])
 
     def kept_context(self) -> dict | None:
         # The context that the design keeps, for D.column(): the dictionary given to formulaic, or, of all
@@ -442,7 +464,7 @@ class FormulaicMaterializer(FormulaMaterializer):
                    spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
                    dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
         D._shared = False  # (formulaic's matrix, built from the data)
-        D._src = (self.source, _kept_positions(self.nrows, drop_rows), None, self.kept_context())
+        D._src = (self.source, self.kept(drop_rows), self.kept_context())
         return D
 
 
