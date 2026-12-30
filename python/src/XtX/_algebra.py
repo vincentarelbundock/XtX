@@ -746,12 +746,10 @@ class DesignCombination(_Algebra):
 
 def _rows_finite(x: Any) -> np.ndarray:
     """For each row of a design or a combination, are all its entries finite?"""
+    if x.n == 0 or x.p == 0 or _bounded(x):
+        return np.ones(x.n, dtype=bool)
     if isinstance(x, DesignCombination):
         return x._finite()
-    if x.n == 0 or x.p == 0:
-        return np.ones(x.n, dtype=bool)
-    if x.structured and (x._scale is None or _core.safe_scale(x._scale)):
-        return np.ones(x.n, dtype=bool)
     d = x._unscaled()
     return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, n_threads(), x._scale).astype(bool)
 
@@ -821,13 +819,10 @@ class DesignColumns(_Algebra):
         if self._bad_rows is not None:
             return self._bad_rows
         P = self._parent
-        other = np.setdiff1d(np.arange(P.p), self._cols)
-        rows = [np.zeros(0, dtype=np.intp)]
-        if other.size and self.n:
-            cand = np.flatnonzero(~_rows_finite(P))
-            for r, Xc in self._blocks(cand):
-                rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
-        out = np.concatenate(rows)
+        out = np.flatnonzero(~_rows_finite(P))
+        if out.size:
+            other = np.setdiff1d(np.arange(P.p), self._cols)
+            out = np.concatenate([r[~np.isfinite(Xc)[:, other].all(axis=1)] for r, Xc in self._blocks(out)])
         if not _shared_storage(P):
             self._bad_rows = out
         return out

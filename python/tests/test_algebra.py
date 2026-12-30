@@ -724,3 +724,13 @@ def test_repeated_repair_blocks():
     narrow = D[:, [0, 0]]
     assert [len(r) for r, _ in narrow._blocks(np.arange(513), 1024)] == [256, 256, 1]
     np.testing.assert_allclose(narrow @ np.full((2, 1024), 1e110), 2e110)
+
+
+def test_columns_of_a_bounded_design_do_not_scan_its_rows(setup, monkeypatch):
+    from XtX import _algebra
+
+    _, _, D, D1, _ = setup
+    J = D1 - D
+    monkeypatch.setattr(XtX.DesignCombination, "_finite", None)  # (not called)
+    close(J[:, [1, 0]] @ np.array([1.0, 2.0]), np.asarray(J)[:, [1, 0]] @ np.array([1.0, 2.0]))
+    assert _algebra._rows_finite(J).all()
