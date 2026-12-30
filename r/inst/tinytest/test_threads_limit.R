@@ -2,6 +2,7 @@ if (!at_home()) exit_file("at home only: not run on CRAN")
 # The core chooses the number of threads: a count (capped), 0 for all, a
 # fraction rounded up; by default half of them, or fewer under a CPU quota.
 library(XtX)
+source("helpers.R")
 threads <- function(n, most) .Call(XtX:::C_xtx_threads, n, most)
 expect_identical(
     vapply(c(0, 0.5, 0.01, 6, 99, 1), threads, 0L, most = 16L),
@@ -12,15 +13,12 @@ expect_true(threads(NA_real_, 16L) %in% 1:8)
 
 ## A package that puts OpenMP on one thread for the whole process: the default follows, a number of the user does not.
 if (!nzchar(Sys.getenv("OMP_THREAD_LIMIT")) && requireNamespace("mgcv", quietly = TRUE)) {
-    code <- paste(
-        "library(XtX); n <- XtX:::xtx_max_threads(); invisible(mgcv::gam(mpg ~ s(wt), data = mtcars)); a <- XtX:::design_threads();",
-        "options(xtx.threads = 2); b <- XtX:::design_threads(); options(xtx.threads = 0); cat(a, b, XtX:::design_threads() == n, n)"
-    )
     after_gam <- function(set) {
-        system2(
-            file.path(R.home("bin"), "Rscript"), c("-e", shQuote(code)), stdout = TRUE, stderr = FALSE,
-            env = c(paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = ":"))), paste0("OMP_NUM_THREADS=", set))
-        )
+        out <- new_process(c(
+            "library(XtX); n <- XtX:::xtx_max_threads(); invisible(mgcv::gam(mpg ~ s(wt), data = mtcars)); a <- XtX:::design_threads()",
+            "options(xtx.threads = 2); b <- XtX:::design_threads(); options(xtx.threads = 0); cat(a, b, XtX:::design_threads() == n, n)"
+        ), c(OMP_NUM_THREADS = set))
+        out[length(out)]
     }
     if (XtX:::xtx_max_threads() > 2L) {
         expect_match(after_gam(""), "^1 2 TRUE")

@@ -105,6 +105,8 @@ jobs:
           working-directory: r
           extra-packages: any::rcmdcheck
           needs: check
+      # setup-r sets it to true, which runs the tests of the default tier
+      - run: echo "NOT_CRAN=false" >> "$GITHUB_ENV"
       - uses: r-lib/actions/check-r-package@v2
         with:
           working-directory: r

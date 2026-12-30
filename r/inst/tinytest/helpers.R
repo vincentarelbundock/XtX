@@ -25,6 +25,19 @@ full_tests <- identical(Sys.getenv("XTX_TESTS"), "full")
 # remote data sources a test runs on: a DuckDB table, plus Parquet in full
 remote_modes <- if (full_tests) c("sql", "parquet") else "sql"
 
+# The output of R code in a new process, with the packages of this one. `env`: environment variables, set here for the
+# call (the argument of system2() for them does nothing on Windows).
+new_process <- function(code, env = character()) {
+    env <- c(env, R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))
+    old <- Sys.getenv(names(env), NA)
+    on.exit(for (nm in names(old)) if (is.na(old[[nm]])) Sys.unsetenv(nm) else do.call(Sys.setenv, as.list(old[nm])))
+    do.call(Sys.setenv, as.list(env))
+    file <- tempfile(fileext = ".R")
+    on.exit(unlink(file), add = TRUE)
+    writeLines(code, file)
+    suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(file), stdout = TRUE, stderr = TRUE))
+}
+
 # Shared DuckDB fixture. test_con() returns the one in-memory DuckDB
 # connection of this R process (opened on first use, closed when the process
 # exits), switched to a new, empty database (ATTACH ':memory:'; USE), so the

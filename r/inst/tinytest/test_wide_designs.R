@@ -126,13 +126,11 @@ for (contrast in c("contr.treatment", "contr.helmert")) {
 }
 
 ## Products of designs too wide to build, under a memory limit: see that file.
-code <- paste(
-    "r <- as.data.frame(tinytest::run_test_file('wide_memory.R', at_home = TRUE, verbose = 0));",
-    "bad <- r[!r$result, ]; cat(sprintf('%s: %s', bad$call, bad$diff), sprintf('%d of %d', sum(r$result), nrow(r)), sep = '\\n')"
-)
-out <- system2(
-    file.path(R.home("bin"), "Rscript"), c("-e", shQuote(code)), stdout = TRUE, stderr = TRUE,
-    env = paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = ":")))
-)
+out <- new_process(c(
+    sprintf("setwd(%s)", deparse(getwd())),
+    "r <- as.data.frame(tinytest::run_test_file('wide_memory.R', at_home = TRUE, verbose = 0))",
+    "bad <- r[!r$result, ]",
+    "cat(sprintf('%s: %s', bad$call, bad$diff), sprintf('%d of %d', sum(r$result), nrow(r)), sep = '\\n')"
+))
 count <- strsplit(out[length(out)], " of ")[[1L]]
 expect_true(length(count) == 2L && count[1L] == count[2L] && as.integer(count[2L]) > 10L, info = paste(out, collapse = "\n"))
