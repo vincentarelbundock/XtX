@@ -450,6 +450,22 @@ for (e in alist(
     round(x = colSums(M), digits = 1), drop(x = crossprod(M, y))
 )) same(e)
 
+## A function given as an argument is not looked at before the block calls it
+unused <- function(fn = stop("unused"), go = FALSE) design_fuse({ if (go) fn(colSums(M)) else 1 })
+expect_equal(list(unused(), unused(), unused(is.numeric, TRUE), unused(sum, TRUE)), list(1, 1, TRUE, sum(colSums(M))))
+expect_error(unused(go = TRUE), "unused")
+unused_in <- function(fn = stop("unused")) {
+    h <- function(v, go) if (go) fn(v) else is.numeric(v)
+    design_fuse({ list(h(colSums(M), FALSE), if (FALSE) fn(1)) })
+}
+expect_equal(list(unused_in(), unused_in()), list(list(TRUE, NULL), list(TRUE, NULL)))
+linked <- function(link) design_fuse({ link(M %*% beta) })
+expect_equal(linked(plogis), plogis(M %*% beta))
+expect_equal(linked(exp), exp(M %*% beta))
+expect_equal(linked(function(v) if (is.numeric(v)) v * 2 else "wrong"), 2 * (M %*% beta))
+named <- function(sum) design_fuse({ sum(M %*% beta) })
+expect_equal(named(3), sum(M %*% beta))
+
 ## A loop rewrites its block once. Code with data in it is not kept
 cache <- XtX:::xtx_block_cache
 kept <- function(expr) {
