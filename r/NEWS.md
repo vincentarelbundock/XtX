@@ -22,6 +22,10 @@
 * Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
   queries respect database column limits and `design_fuse()` checks the
   combined group size before merging scans.
+* `design_fuse()` no longer slows down products of designs with many factors:
+  it sends the statements of the separate calls where merging them would compute
+  sums that nobody needs. `design_explain()` shows these statements, also for a
+  design whose levels were already read.
 * DuckDB groups an integer factor of a remote design by its values and not by
   their text. A `factor()` of a `BIGINT`, `DOUBLE` or `DECIMAL` column of whole
   numbers is now computed in the database, and levels above 2^53 stay apart.

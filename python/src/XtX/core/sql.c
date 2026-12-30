@@ -314,10 +314,10 @@ int xtx_sql_column_limit(const char *dialect)
     return INT_MAX;
 }
 
-void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect, int independent)
+void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect)
 {
     sc->max_columns = xtx_sql_column_limit(dialect);
-    sc->prune_sets = independent && dialect && !strcmp(dialect, "duckdb");
+    sc->prune_sets = dialect && !strcmp(dialect, "duckdb");
 }
 
 static void scan_clear_plan(xtx_sqlscan *sc)
@@ -428,7 +428,9 @@ static int scan_exprs(const xtx_sqlscan *sc, int *indices)
 
 /* DuckDB computes every aggregate in every grouping set. Split only wide,
    sparse plans: each item needs one (set, expression) pair, so ni bounds
-   the number used. Limit the size of the UNION tree the binder sees. */
+   the number used. Limit the size of the UNION tree the binder sees.
+   (fuse.c does not read the result. Merged with another statement it would
+   compute the unused sums again, which costs more than a second scan.) */
 static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge)
 {
     double slots = (double) nsets * nge;

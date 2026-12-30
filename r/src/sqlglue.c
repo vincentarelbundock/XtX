@@ -214,7 +214,7 @@ static SEXP scan_result(xtx_sqlscan *sc, SEXP a)
     int nst, ni, k, i;
     SEXP out, sql, masks, items, roles, sets, nm;
     if (a != R_NilValue)
-        xtx_sqlscan_configure(sc, cstr(VECTOR_ELT(a, 11), 0), asLogical(VECTOR_ELT(a, 12)) == TRUE);
+        xtx_sqlscan_configure(sc, cstr(VECTOR_ELT(a, 11), 0));
     nst = xtx_sqlscan_plan(sc);
     if (nst < 0) { xtx_sqlscan_free(sc); Rf_error("out of memory"); }
     ni = xtx_sqlscan_nitems(sc);

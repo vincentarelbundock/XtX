@@ -30,12 +30,18 @@ def test_sparse_grouping_sets():
             np.testing.assert_allclose(actual, expected, atol=1e-10)
             assert remote._log[-1].count("UNION ALL BY NAME") == 9
 
-        # The ordinary shape is still available to the fusion parser.
+        # design_fuse() sends the same statements, and explain() shows them.
         start = len(remote._log)
-        out = XtX.design_fuse(gram=lambda: remote.crossprod(), sums=lambda: remote.sum())
+        remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
+        apart = remote._log[start:]
+        with XtX.design_fuse() as out:
+            nodes = remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
+            out.output(**dict(zip(("gram", "weighted", "sums"), nodes)))
+            shown = [s["sql"] for s in out.explain(nodes, details=True)["statements"]]
+        assert sorted(remote._log[start + len(apart):]) == sorted(shown) == sorted(apart)
         np.testing.assert_allclose(out["gram"], local.crossprod(), atol=1e-10)
+        np.testing.assert_allclose(out["weighted"], expected, atol=1e-10)
         np.testing.assert_allclose(out["sums"], local.sum(), atol=1e-10)
-        assert all("UNION ALL BY NAME" not in s for s in remote._log[start:])
 
         narrow = design_matrix("~ g0 + g1 + g2 + g3 + g4 + x0", con, table="d")
         narrow.crossprod()

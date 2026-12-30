@@ -78,7 +78,7 @@ xtx_preview <- function(graph, ops, trace) {
             }
             remote <- vapply(args, function(a) inherits(a, c("xtx_remote", "xtx_column")), NA)
             safe <- vapply(args, function(a) {
-                if (inherits(a, "xtx_pending_remote")) return(FALSE)
+                if (!is.null(xtx_pending_schema(a))) return(FALSE)
                 if (inherits(a, c("xtx_column", "xtx_remote"))) return(TRUE)
                 is.null(a) || (is.atomic(a) && !is.object(a))
             }, NA)

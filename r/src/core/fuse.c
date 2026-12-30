@@ -437,7 +437,7 @@ static int read_request(fusion *f, request *r, const char *sql)
     if (i <= 0 || q->n < 8 || !plain(q)) return 0;
     end = q->n;
     if (is(q, 0, "with")) {
-	int open = is(q, 3, "materialized") ? 4 : 3;
+	int open = 3;					/* (not MATERIALIZED: see prune_grouping_sets()) */
 	if (!is(q, 1, "b") || !is(q, 2, "as") || !opens(q, open) || !is(q, open + 1, "select")) return 0;
 	from = find(q, open + 2, q->t[open].m, "from");
 	if (!read_items(f, q, open + 2, from, &r->base, &r->nbase) || !read_from(f, r, from, q->t[open].m) ||

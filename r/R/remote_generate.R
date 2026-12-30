@@ -75,8 +75,7 @@ xtx_sql_args <- function(D, parts = TRUE) {
         lapply(st, function(t) as.character(t$M)),
         lapply(st, function(t) as.numeric(t$strides)),
         vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE),
-        xtx_dialect(D),
-        is.null(xtx_fusing$todo) && is.null(xtx_graph_context$inspect)
+        xtx_dialect(D)
     )
 }
 

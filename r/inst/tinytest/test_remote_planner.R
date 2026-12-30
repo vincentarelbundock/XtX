@@ -36,4 +36,16 @@ expect_true(any(grepl("UNION ALL BY NAME", gram$log$sql, fixed = TRUE)))
 expect_true(any(grepl("UNION ALL BY NAME", weighted$log$sql, fixed = TRUE)))
 expect_equal(gram$value, crossprod(M), tolerance = 1e-10)
 expect_equal(weighted$value, crossprod(M, dat$w[-1L] * M), tolerance = 1e-10)
+
+## design_fuse() sends the same statements, and design_explain() shows them.
+fused <- record_queries(design_fuse({
+    out <- list(gram = crossprod(D), weighted = crossprod(D, weights = "w"))
+    list(plan = design_explain(out, details = TRUE), out = out)
+}))
+sparse <- function(sql) sort(grep("UNION ALL BY NAME", sql, fixed = TRUE, value = TRUE))
+expect_identical(length(sparse(fused$log$sql)), 2L)
+expect_identical(sparse(fused$log$sql), sparse(c(gram$log$sql, weighted$log$sql)))
+expect_identical(fused$value$plan$statements$sql, sparse(gram$log$sql))
+expect_identical(fused$value$plan$pending, 2L) # (it has to look up the type of `w`)
+expect_equal(fused$value$out, list(gram = gram$value, weighted = weighted$value))
 test_con_done(con)

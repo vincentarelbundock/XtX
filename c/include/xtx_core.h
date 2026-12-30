@@ -1208,9 +1208,8 @@ typedef struct xtx_sqlscan xtx_sqlscan;
 xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int nby,
 			     const char *const *by);
 void xtx_sqlscan_free(xtx_sqlscan *sc);
-/* Set the backend output budget and whether independent DuckDB scans can
-   prune unused grouping-set aggregates. Call before planning. */
-void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect, int independent);
+/* The database that the scan is for (default: DuckDB). Call before planning. */
+void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect);
 /* Add an item: the sum of `expr` (0 over no rows) within the cells of the
    variables U.  Returns its id, 0 on failure. */
 int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr);
