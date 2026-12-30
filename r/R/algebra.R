@@ -164,15 +164,14 @@ kernel_ok <- function(d) {
     }
     s <- d$setup
     ## (a property of the set-up: cached where its designs share it)
-    shared <- attr(s, "xtx_shared")
-    if (!is.null(shared$kernel_ok)) {
-        return(shared$kernel_ok)
-    }
-    ok <- s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 32L
-    if (!is.null(shared)) {
-        shared$kernel_ok <- ok
-    }
-    ok
+    xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
+             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 32L)
+}
+
+## `value`, evaluated once and kept in the environment `cache` under `key`
+## (NULL: not kept). For values that are never NULL.
+xtx_memo <- function(cache, key, value) {
+    if (is.null(cache)) value else cache[[key]] %||% (cache[[key]] <- value)
 }
 
 as_jac <- function(x) {
@@ -739,10 +738,7 @@ xtx_dedup_bound_below <- function(J, limit) {
     seen <- list()
     for (d in designs) {
         s <- d$setup
-        memo <- attr(s, "xtx_shared")
-        if (is.null(memo)) {
-            memo <- d$cache
-        }
+        memo <- attr(s, "xtx_shared") %||% d$cache
         for (i in xtx_key_vars(s)) {
             v <- .subset2(d$vars, i)
             if (any(vapply(seen, xtx_same_bits, NA, v))) {
@@ -778,21 +774,10 @@ xtx_dedup_bound_below <- function(J, limit) {
 ## The variables of a set-up that the rows of its designs read: those of a
 ## term with columns, as design_keys() in src/groups.c. Cached with the set-up.
 xtx_key_vars <- function(s) {
-    shared <- attr(s, "xtx_shared")
-    if (!is.null(shared$key_vars)) {
-        return(shared$key_vars)
-    }
-    out <- integer()
-    if (s$nterms > 0L) {
-        k <- seq_len(s$nterms)
-        on <- (k - 1L) != s$rhs_response & s$count > 0L
-        used <- rowSums(s$factors[, on, drop = FALSE] != 0L) > 0L
-        out <- which(used & s$columns != 0L)
-    }
-    if (!is.null(shared)) {
-        shared$key_vars <- out
-    }
-    out
+    xtx_memo(attr(s, "xtx_shared"), "key_vars", {
+        on <- (seq_len(s$nterms) - 1L) != s$rhs_response & s$count > 0L
+        if (any(on)) which(rowSums(s$factors[, on, drop = FALSE] != 0L) > 0L & s$columns != 0L) else integer()
+    })
 }
 
 ## identical() by the bits of the values (0 and -0, NA and NaN differ)
@@ -831,15 +816,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 ## Average number of entries per row over the first rows (a cost estimate),
 ## cached.
 xtx_row_cost <- function(J) {
-    cache <- J$cache
-    if (!is.null(cache) && !is.null(cache$entries)) {
-        return(cache$entries)
-    }
-    m <- do.call(.Call, c(list(C_xtx_jac_entries_mean), jac_args(J), list(256L)))
-    if (!is.null(cache)) {
-        cache$entries <- m
-    }
-    m
+    xtx_memo(J$cache, "entries", do.call(.Call, c(list(C_xtx_jac_entries_mean), jac_args(J), list(256L))))
 }
 
 #' @rdname design_methods

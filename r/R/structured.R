@@ -63,12 +63,10 @@ xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, se
 ## of numeric matrix variables. Keep a distinct key from older serialized
 ## designs that cached full contrast matrices and column maps.
 xtx_struct_info <- function(d) {
-    cache <- attr(d$setup, "xtx_shared") %||% d$cache
-    if (!is.null(cache$struct_cost)) return(cache$struct_cost)
-    size <- .Call(C_xtx_struct_info, d$setup, d$vars)
-    info <- list(width = size[1L], rows = size[2L])
-    if (!is.null(cache)) cache$struct_cost <- info
-    info
+    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "struct_cost", {
+        size <- .Call(C_xtx_struct_info, d$setup, d$vars)
+        list(width = size[1L], rows = size[2L])
+    })
 }
 
 ## t(X) %*% diag(w) %*% X, w NULL or finite. The moments are by cell of
@@ -106,38 +104,15 @@ xtx_struct_mult <- function(d, B) {
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.
 xtx_quad_sparse_rows <- function(d) {
-    if (ncol(d) < 128L) {
-        return(FALSE)
-    }
-    cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) {
-        cache <- d$cache
-    }
-    if (!is.null(cache$quad_sparse)) {
-        return(cache$quad_sparse)
-    }
-    sparse <- .Call(C_xtx_contract_quad_sparse, d$setup, d$vars)
-    if (!is.null(cache)) {
-        cache$quad_sparse <- sparse
-    }
-    sparse
+    ncol(d) >= 128L &&
+        xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
+                 .Call(C_xtx_contract_quad_sparse, d$setup, d$vars))
 }
 
 ## The part of the grouped-sum contraction that depends on the design only (the
 ## non-zero entries of the terms' contrasts), cached like the above.
 xtx_gsum_plan <- function(d) {
-    cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) {
-        cache <- d$cache
-    }
-    if (!is.null(cache$gsum_plan)) {
-        return(cache$gsum_plan)
-    }
-    plan <- .Call(C_xtx_contract_gsum_plan, d$setup, d$vars)
-    if (!is.null(cache)) {
-        cache$gsum_plan <- plan
-    }
-    plan
+    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "gsum_plan", .Call(C_xtx_contract_gsum_plan, d$setup, d$vars))
 }
 
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
