@@ -336,6 +336,8 @@ By default, XtX uses no more threads than the CPU limit of a container allows (L
 `quadratic_diagonal()` of a matrix, or of a design made from one, is about 1.6 times faster.
 `crossprod()` is 3 to 6 times faster with many factors of two levels or logical variables, about 3 times faster on rows sorted by a factor, and 1.3 to 3 times faster for up to 32 numeric columns, alone or with factors, without weights.
 `design_statistic()` computes `"var"` and `"sd"` of values near the largest double in any order of the rows: `sd` of 0, 1e308 and 1e308 could be `Inf`.
+* `options(xtx.threads = )` keeps its number after a call that puts OpenMP on one thread for the
+  rest of the session, as `mgcv::gam()` does. The default still follows that limit.
 
 # XtX 0.0.1.7
 

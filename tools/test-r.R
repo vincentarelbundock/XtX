@@ -22,9 +22,9 @@ files <- c(files[slow], files[!slow])
 # this worker, without a failure: `lost` says so, and is a failure below.
 run <- function(f) {
     suppressPackageStartupMessages(library(XtX))
-    before <- XtX:::xtx_max_threads()
+    before <- XtX:::design_threads()
     results <- as.data.frame(tinytest::run_test_file(f, at_home = TRUE, verbose = 0))
-    after <- XtX:::xtx_max_threads()
+    after <- XtX:::design_threads()
     lost <- if (after != before) sprintf("%s left %d OpenMP threads of %d", basename(f), after, before)
     list(results = results, lost = lost)
 }

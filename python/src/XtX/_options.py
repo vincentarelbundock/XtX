@@ -21,7 +21,7 @@ def _is_number(x: Any) -> bool:
 
 
 def _max_threads() -> int:
-    """The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
+    """The available threads: the processors or OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
     return _core.max_threads()
 
 
@@ -82,8 +82,8 @@ def options(**kwargs: Any) -> dict[str, Any]:
         between 0 and 1 of them (rounded up). The default is half of the
         available threads, rounded up, or fewer in a container with a smaller
         CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. The available
-        threads are those
-        OpenMP reports, capped by the environment variable
+        threads are the processors, or ``OMP_NUM_THREADS`` when it is
+        set, capped by the environment variable
         ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
         the one that imported XtX, one. A larger count is capped.
         ``XtX.options()["threads"]`` is the number in use. Results are the

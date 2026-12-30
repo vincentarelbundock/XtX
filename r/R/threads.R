@@ -19,7 +19,7 @@ xtx_in_fork <- function() {
         tryCatch(isTRUE(get("isChild", envir = asNamespace("parallel"))()), error = function(e) FALSE)
 }
 
-## The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one
+## The available threads: the processors or OpenMP's maximum, capped by OMP_THREAD_LIMIT; one
 ## in a process forked from the one that loaded the package, where OpenMP's
 ## threads do not exist (see r/src/init.c).
 xtx_max_threads <- function() .Call(C_xtx_omp_max_threads)
