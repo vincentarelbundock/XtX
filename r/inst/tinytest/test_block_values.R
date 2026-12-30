@@ -441,6 +441,60 @@ sum_of <- function(M, k) {
 }
 expect_equal(c(sum_of(M, 1), sum_of(M, 2), sum_of(M[, 1:2], 3)), sum(colSums(M)) * c(1, 2, 0) + c(0, 0, 3 * sum(colSums(M)[1:2])))
 
+## The names of the arguments of the user are not those of our functions
+for (e in alist(
+    c(f = 1, op = 2), { a <- colSums(M); c(f = a[["x"]], op = 2, o = a[["z"]]) }, c(.x = sum(M %*% beta), .xtx = 1),
+    { g <- c; a <- sum(M %*% beta); g(f = a, own = 2, nm = 3) }, max(f = 1, op = sum(M %*% beta)),
+    c(x = sum(y), call = 1, vars = 2, root = 3, target = sum(M %*% beta)), diag(x = colSums(M), n = 6),
+    unlist(list(call = sum(M %*% beta), x = 1)), sapply(X = list(f = colSums(M), op = 1), FUN = sum),
+    round(x = colSums(M), digits = 1), drop(x = crossprod(M, y))
+)) same(e)
+
+## A function given as an argument is not looked at before the block calls it
+unused <- function(fn = stop("unused"), go = FALSE) design_fuse({ if (go) fn(colSums(M)) else 1 })
+expect_equal(list(unused(), unused(), unused(is.numeric, TRUE), unused(sum, TRUE)), list(1, 1, TRUE, sum(colSums(M))))
+expect_error(unused(go = TRUE), "unused")
+unused_in <- function(fn = stop("unused")) {
+    h <- function(v, go) if (go) fn(v) else is.numeric(v)
+    design_fuse({ list(h(colSums(M), FALSE), if (FALSE) fn(1)) })
+}
+expect_equal(list(unused_in(), unused_in()), list(list(TRUE, NULL), list(TRUE, NULL)))
+linked <- function(link) design_fuse({ link(M %*% beta) })
+expect_equal(linked(plogis), plogis(M %*% beta))
+expect_equal(linked(exp), exp(M %*% beta))
+expect_equal(linked(function(v) if (is.numeric(v)) v * 2 else "wrong"), 2 * (M %*% beta))
+named <- function(sum) design_fuse({ sum(M %*% beta) })
+expect_equal(named(3), sum(M %*% beta))
+
+## Also in a list, an object, an attribute, a formula, an environment, or made by a helper
+maker <- function(D, never = stop("not used")) {
+    a <- colSums(D)
+    function() a
+}
+passed <- function(a) function() a
+r <- design_fuse({
+    a <- colSums(M)
+    e <- new.env()
+    e$f <- function() a
+    list(
+        inner = list(fun = function() a), object = structure(list(fun = function() a), class = "thing"),
+        attribute = structure(1, fun = function() a), formula = y ~ a, frame = environment(), env = e,
+        made = list(maker(M)), passed = passed(colSums(M)), a = a
+    )
+})
+want <- colSums(M)
+expect_equal(r$inner$fun(), want)
+expect_equal(r$object$fun(), want)
+expect_equal(attr(r$attribute, "fun")(), want)
+expect_equal(get("a", environment(r$formula)), want)
+expect_equal(r$frame$a, want)
+expect_equal(r$env$f(), want)
+expect_equal(r$made[[1]](), want)
+expect_equal(r$passed(), want)
+expect_equal(r$a, want)
+f <- design_fuse({ a <- colSums(M); y ~ a })
+expect_equal(get("a", environment(f)), want)
+
 ## A loop rewrites its block once. Code with data in it is not kept
 cache <- XtX:::xtx_block_cache
 kept <- function(expr) {
@@ -517,3 +571,9 @@ expect_identical(queries(design_fuse({ f <- function(k) sum(y^k); list(f(1), f(2
 expect_identical(queries(design_fuse({ a <- colSums(D); is.numeric(a); is.na(a); a })), 1L)
 options(old)
 DBI::dbDisconnect(con)
+
+# ... and the arguments around the block that it does not use stay lazy
+hit <- 0
+lazy_around <- function(X, unused = hit <<- hit + 1) design_fuse({ a <- colSums(X); function() a })
+expect_equal(lazy_around(design_matrix(~wt, mtcars))(), colSums(design_matrix(~wt, mtcars)))
+expect_equal(hit, 0)
