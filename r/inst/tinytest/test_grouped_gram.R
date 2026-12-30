@@ -26,7 +26,7 @@ q <- design_fuse({
     crossprod(s, s)
 })
 expect_equal(length(log$sql), 1L)
-expect_true(grepl("COUNT(*) AS ng", log$sql[[1L]], fixed = TRUE))
+expect_true(grepl("COUNT(*) AS n FROM", log$sql[[1L]], fixed = TRUE))
 expect_equal(q, z$gram)
 options(old)
 DBI::dbDisconnect(con)

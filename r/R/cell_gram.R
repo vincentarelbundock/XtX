@@ -47,35 +47,12 @@ xtx_cell_reduce <- function(s, j, cols, total) {
     }
     if (!inherits(s, "xtx_group_stat") || j > s$k || any(cols > s$k)) return(ordinary())
     if (is.null(cols)) cols <- seq_len(s$k)
-    d <- sprintf("s.v%d", j)
-    items <- "COUNT(*) AS ng"
-    if (total) {
-        items <- c(items, sprintf("COALESCE(SUM(%s), 0) AS val", d), sprintf("COUNT(%s) AS present", d))
-    } else {
-        p <- length(cols)
-        ij <- which(upper.tri(matrix(FALSE, p, p), diag = TRUE), arr.ind = TRUE)
-        ## Preserve the division before multiplication. Do not evaluate
-        ## sqrt() on a negative value or divide by a zero denominator.
-        ok <- sprintf("%1$s > 0 AND isfinite(%1$s)", d)
-        den <- sprintf("SQRT(CASE WHEN %s THEN %s END)", ok, d)
-        a <- sprintf("(s.v%d / %s)", cols, den)
-        products <- sprintf("%s * %s", a[ij[, 1L]], a[ij[, 2L]])
-        items <- c(items, sprintf("COUNT(CASE WHEN %s THEN 1 END) AS valid", ok),
-                   sprintf("COALESCE(SUM(%s), 0) AS p%d", products, seq_along(products)),
-                   sprintf("COUNT(s.v%d) AS n%d", cols, seq_along(cols)))
-    }
+    fr <- s$group$design
     ## Identical sources let the existing planner combine these statements.
-    sql <- sprintf("SELECT %s FROM (%s) AS s WHERE 1 = 1", paste(items, collapse = ", "), s$sql)
-    row <- xtx_query(s$group$design, sql)
+    row <- xtx_query(fr, xtx_sql_text(fr, "gram", s$sql, if (!total) cols, j))
     cache <- attr(s$group, "group_cache")
-    if (!is.null(cache)) cache$G <- as.integer(row$ng)
-    if (total) return(if (row$present == row$ng) as.double(row$val) else NA_real_)
-    if (row$valid != row$ng) return(ordinary())
-    missing <- as.numeric(row[1L, paste0("n", seq_len(p)), drop = FALSE]) != row$ng
-    values <- as.numeric(row[1L, paste0("p", seq_along(products)), drop = FALSE])
-    values[missing[ij[, 1L]] | missing[ij[, 2L]]] <- NA_real_
-    cn <- s$cn[cols]
-    out <- matrix(0, p, p, dimnames = if (!is.null(cn)) list(cn, cn))
-    out[ij] <- out[ij[, 2:1, drop = FALSE]] <- values
-    out
+    if (!is.null(cache)) cache$G <- as.integer(row$n)
+    if (total) return(if (row$present == row$n) as.double(row$total) else NA_real_)
+    if (row$valid != row$n) return(ordinary())
+    xtx_row_gram(row, length(cols), s$cn[cols])
 }

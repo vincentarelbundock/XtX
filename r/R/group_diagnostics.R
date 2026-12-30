@@ -84,53 +84,26 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
     if (!is.null(previous[[stat]])) return(previous[[stat]])
     keys <- c(unclass(a)$sql, unclass(b)$sql)
     fr <- xtx_frame_ready(xtx_column_frame(a, b), keys)
-    cols <- paste0("k", seq_along(keys))
-    cells <- sprintf("SELECT %s, COUNT(*) AS ncell FROM (%s) AS s WHERE %s GROUP BY %s",
-                     paste(paste(keys, "AS", cols), collapse = ", "), fr$src$select, fr$filter,
-                     paste(unique(keys), collapse = ", "))
-    missing <- if (xtx_is_db(xtx_con(fr))) sprintf("%s IS NULL", cols) else xtx_sql_fn("key_missing", cols)
-    invalid <- sprintf("CASE WHEN %s THEN 1 ELSE 0 END", paste(missing, collapse = " OR "))
-    first <- seq_along(unclass(a)$sql)
-    sets <- list(na1 = cols[first])
-    if (!is.null(h)) sets$na2 <- cols[-first]
-    rank_sql <- function(k) sprintf("DENSE_RANK() OVER (ORDER BY %s)", paste(k, collapse = ", "))
+    row <- xtx_query(fr, xtx_sql_text(fr, "cells", xtx_dialect(fr), sprintf("(%s)", fr$src$select), fr$filter,
+                                      unclass(a)$sql, unclass(b)$sql, stat == "components"))
+    if (any(row$bad != 0, na.rm = TRUE)) stop(xtx_groups_na_msg(c(cache$names, cache2$names)), call. = FALSE)
     if (stat == "components") {
         ## Connectivity needs incidence, not original key values. Transfer
         ## one edge per occupied pair, retaining only scalar summaries.
-        sql <- sprintf("SELECT %s AS i, %s AS j, ncell, %s AS bad FROM (%s) AS cells",
-                       rank_sql(sets$na1), rank_sql(sets$na2), invalid, cells)
-        edges <- xtx_query(fr, sql)
-        if (any(edges$bad != 0)) stop(xtx_groups_na_msg(c(cache$names, cache2$names)), call. = FALSE)
-        i <- as.integer(edges$i)
-        j <- as.integer(edges$j)
-        result <- xtx_group_sizes(as.numeric(edges$ncell))
+        i <- as.integer(row$i)
+        j <- as.integer(row$j)
+        result <- xtx_group_sizes(as.numeric(row$ncell))
         ng <- if (length(i)) max(i) else 0L
         nh <- if (length(j)) max(j) else 0L
         result$components <- xtx_group_components(i, j)
     } else {
-        items <- c("COUNT(*) AS nc", "MIN(ncell) AS lo", "MAX(ncell) AS hi",
-                   "COUNT(CASE WHEN ncell = 1 THEN 1 END) AS ns", sprintf("MAX(%s) AS bad", invalid))
-        ## Composite keys use collision-free ranks instead of concatenation.
-        ranks <- character()
-        if (!is.null(h)) for (nm in names(sets)) {
-            k <- sets[[nm]]
-            if (length(k) == 1L) {
-                items <- c(items, sprintf("COUNT(DISTINCT %s) AS %s", k, nm))
-            } else {
-                ranks <- c(ranks, sprintf("%s AS r%s", rank_sql(k), nm))
-                items <- c(items, sprintf("MAX(r%s) AS %s", nm, nm))
-            }
-        }
-        if (length(ranks)) cells <- sprintf("SELECT *, %s FROM (%s) AS t", paste(ranks, collapse = ", "), cells)
-        row <- xtx_query(fr, sprintf("SELECT %s FROM (%s) AS cells", paste(items, collapse = ", "), cells))
         nc <- as.numeric(row$nc)
-        if (nc && row$bad != 0) stop(xtx_groups_na_msg(c(cache$names, cache2$names)), call. = FALSE)
         result <- list(occupied = nc, singletons = as.numeric(row$ns),
                        min_size = if (nc) as.numeric(row$lo) else 0,
                        max_size = if (nc) as.numeric(row$hi) else 0,
                        balanced = !nc || row$lo == row$hi)
-        ng <- if (is.null(h) || !nc) as.integer(nc) else as.integer(row$na1)
-        nh <- if (is.null(h) || !nc) 0L else as.integer(row$na2)
+        ng <- if (is.null(h) || !nc) as.integer(nc) else as.integer(row$ng)
+        nh <- if (is.null(h) || !nc) 0L else as.integer(row$nh)
     }
     cache$G <- ng
     if (!is.null(h)) {

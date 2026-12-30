@@ -60,11 +60,18 @@ xtx_remote_within <- function(x, g, m) {
     row <- xtx_query(fr, sql)
     if (!isTRUE(as.logical(row$valid))) return(crossprod(centered))
     xtx_remote_set_n(fr, row$nrows)
-    out <- matrix(0, m$k, m$k)
+    xtx_row_gram(row, m$k, unclass(centered)$cn)
+}
+
+## The symmetric matrix whose upper triangle, by column, is in the first
+## columns of a row. n1, ..., if any: the values present in each column of
+## the factor, of the row's n.
+xtx_row_gram <- function(row, k, cn = NULL) {
+    out <- matrix(0, k, k, dimnames = if (!is.null(cn)) list(cn, cn))
     ij <- which(upper.tri(out, diag = TRUE), arr.ind = TRUE)
     out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, seq_len(nrow(ij))])
-    cn <- unclass(centered)$cn
-    if (!is.null(cn)) dimnames(out) <- list(cn, cn)
+    missing <- if ("n1" %in% names(row)) as.numeric(row[1L, paste0("n", seq_len(k))]) != as.numeric(row$n)
+    out[missing, ] <- out[, missing] <- NA_real_
     out
 }
 
@@ -75,8 +82,7 @@ xtx_group_count <- function(g) {
     if (!is.null(cache$G)) return(cache$G)
     if (xtx_is_db(xtx_con(g$design))) return(g$G)
     grouped <- xtx_lazy_stat(1, "sum", g, NULL)
-    sql <- sprintf("SELECT COUNT(*) AS ng FROM (%s) AS grouped_rows", grouped$sql)
-    cache$G <- as.integer(xtx_query(g$design, sql)$ng)
+    cache$G <- as.integer(xtx_query(g$design, xtx_sql_count(g$design, grouped$sql))$n)
     cache$G
 }
 
@@ -150,17 +156,10 @@ crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
         if (inherits(y, "xtx_group_stat")) y <- as.matrix(y)
         return(crossprod(x, y, ...))
     }
-    ij <- which(upper.tri(matrix(FALSE, x$k, x$k), diag = TRUE), arr.ind = TRUE)
-    products <- sprintf("v%d * v%d", ij[, 1L], ij[, 2L])
-    items <- sprintf("CASE WHEN COUNT(%s) = COUNT(*) THEN COALESCE(SUM(%s), 0) END AS p%d",
-                     products, products, seq_along(products))
-    sql <- sprintf("SELECT %s, COUNT(*) AS ng FROM (%s) AS s", paste(items, collapse = ", "), x$sql)
-    row <- xtx_query(x$group$design, sql)
-    out <- matrix(0, x$k, x$k, dimnames = if (!is.null(x$cn)) list(x$cn, x$cn))
+    row <- xtx_query(x$group$design, xtx_sql_text(x$frame, "gram", x$sql, seq_len(x$k)))
     cache <- attr(x$group, "group_cache")
-    if (!is.null(cache)) cache$G <- as.integer(row$ng)
-    out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, seq_along(items)])
-    out
+    if (!is.null(cache)) cache$G <- as.integer(row$n)
+    xtx_row_gram(row, x$k, x$cn)
 }
 
 #' @export

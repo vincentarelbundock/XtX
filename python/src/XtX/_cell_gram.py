@@ -4,6 +4,7 @@ import operator
 
 import numpy as np
 
+from . import _core
 from ._graph import _Node, _missing
 
 
@@ -107,7 +108,7 @@ def gram(graph, ratio):
 
 
 def _reduce(table, j, cols):
-    from ._remote_groups import _Grouped
+    from ._remote_groups import _Grouped, _row_gram
 
     def ordinary():
         a = np.asarray(table)
@@ -118,32 +119,16 @@ def _reduce(table, j, cols):
 
     if not isinstance(table, _Grouped) or table.vec or table.stat != "sum":
         return ordinary()
-    indices = np.arange(table.k)
-    denominator = f"s.v{indices[j] + 1}"
-    items = ["COUNT(*) AS ng", "COALESCE(SUM(s.n), 0) AS nr"]
-    if cols is None:
-        items += [f"COALESCE(SUM({denominator}), 0) AS val", f"COUNT({denominator}) AS present"]
-    else:
-        selected = indices[cols]
-        ok = f"{denominator} > 0 AND isfinite({denominator})"
-        root = f"SQRT(CASE WHEN {ok} THEN {denominator} END)"
-        scaled = [f"(s.v{i + 1} / {root})" for i in selected]
-        a, b = np.triu_indices(len(selected))
-        items.append(f"COUNT(CASE WHEN {ok} THEN 1 END) AS valid")
-        items.extend(f"COALESCE(SUM({scaled[i]} * {scaled[k]}), 0) AS p{q}" for q, (i, k) in enumerate(zip(a, b)))
-        items.extend(f"COUNT(s.v{i + 1}) AS n{q}" for q, i in enumerate(selected))
-    # Identical sources allow sibling reductions to share the same query.
     d = table.g.design
-    row = d._query(f"SELECT {', '.join(items)} FROM ({table.sql}) AS s WHERE 1 = 1").iloc[0]
-    table.g._size = int(row["ng"])
-    d._remember_n(int(row["nr"]))
+    index = np.arange(1, table.k + 1)
+    selected = None if cols is None else index[cols]
+    # Identical sources allow sibling reductions to share the same query.
+    row = d._query(_core.sql_text("gram", table.sql, selected, index[j]))
+    one = row.iloc[0]
+    table.g._size = int(one["n"])
+    d._remember_n(int(one["nr"]))
     if cols is None:
-        return np.float64(row["val"] if row["present"] == row["ng"] else np.nan)
-    if row["valid"] != row["ng"]:
+        return np.float64(one["total"] if one["present"] == one["n"] else np.nan)
+    if one["valid"] != one["n"]:
         return ordinary()
-    out = np.empty((len(selected), len(selected)))
-    missing = np.array([row[f"n{i}"] != row["ng"] for i in range(len(selected))], dtype=bool)
-    values = np.array([row[f"p{i}"] for i in range(len(a))], dtype=float)
-    values[missing[a] | missing[b]] = np.nan
-    out[a, b] = out[b, a] = values
-    return out
+    return _row_gram(row, len(selected))

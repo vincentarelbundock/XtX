@@ -58,6 +58,16 @@ for (bad in list(w0, replace(df$w, 3L, NA_real_), replace(df$w, 3L, Inf))) {
     Du <- design_matrix(~x, con, table = "u")
     expect_error(products(design_groups(Du, "g"), design_groups(Du, "h"), with(Du, w), Du), "finite and nonzero")
 }
+## A row with a missing key is not dropped.
+for (key in c("g", "h")) {
+    bad <- df
+    bad[[key]][6L] <- NA
+    DBI::dbWriteTable(con, "u", bad, overwrite = TRUE)
+    Du <- design_matrix(~x, con, table = "u")
+    for (which in c("gram", "rhs", "both")) {
+        expect_error(products(design_groups(Du, "g"), design_groups(Du, "h"), with(Du, w), Du, which), "missing values")
+    }
+}
 DBI::dbDisconnect(con)
 
 if (requireNamespace("RSQLite", quietly = TRUE)) {

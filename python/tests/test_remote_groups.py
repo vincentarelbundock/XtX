@@ -365,7 +365,7 @@ def test_count_only(con):
         out.output(k=XtX.design_groups(D, "g").G)
     assert out["k"] == 5
     assert len(D._log) == start + 1
-    assert D._log[-1].startswith("SELECT COUNT(*) AS ng")
+    assert D._log[-1].startswith("SELECT COUNT(*) AS n ")
 
 
 # The rows i, i + 3, i + 6, ... of the table have the same key: the labels of the groups with i = 0, 1 and 2, and their order.

@@ -39,7 +39,8 @@
   `DECIMAL`, no longer merge groups or repeat the rows of
   `x - g %*% design_statistic(x, "mean", by = g)`. The levels of such a key are
   strings with all the digits. A `TIME` column can be a key too.
-* A missing group key is an error for every statistic, with one message.
+* A missing group key is an error for every statistic, and for the sparse
+  products of `design_fuse()`, which dropped its rows, with one message.
   Remote sums and means used to give it a row named `NA`, with a warning.
 * `design_statistic(with(D, y), "sum")` and `"mean"` work on a table without
   rows, and `"nobs"` by group on a connection with `bigint = "integer64"`.

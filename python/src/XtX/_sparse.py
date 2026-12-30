@@ -105,45 +105,12 @@ def _products(g, h, w, gram, rhs):
     l, conv = h._sql_key()
     if conv is not None:
         l = _core.sql_text("fn", "text", [l])
-    src = d._source
-    cols = []
-    if rhs:
-        x = design_columns(d)
-        cols = x._sql
-        src = _render_nodes(src, x._nodes)
-    ig, ih = (_core.sql_text("fn", "key", key) for key in (k, l))
-    fields = [f"{ig} AS ig", f"{ih} AS ih", f"{w._sql[0]} AS wt"]
-    fields.extend(f"CAST(({e}) AS DOUBLE) AS x{i}" for i, e in enumerate(cols))
-    rows = f"SELECT {', '.join(fields)} FROM ({src}) AS s WHERE {d._filter}"
-    # Compute d and b directly from observations, not sums of rounded cell totals.
-    indices = range(len(cols))
-    sums = ["CASE WHEN COUNT(wt) = COUNT(*) THEN SUM(wt) END AS n", "COUNT(*) AS nr"]
-    sums.extend(f"CASE WHEN COUNT(x{i}) = COUNT(*) THEN SUM(wt * x{i}) END AS b{i}" for i in indices)
-    cells = (f"SELECT ig, ih, GROUPING(ih) AS total, {', '.join(sums)} FROM ({rows}) AS r "
-             "GROUP BY GROUPING SETS ((ig, ih), (ig))")
-    totals = ("SELECT *, COUNT(*) OVER () AS ng, CASE WHEN isfinite(n) AND n <> 0 THEN n "
-              "ELSE error('Group weight totals must be finite and nonzero') END AS denom "
-              "FROM cells WHERE total = 1")
-    queries = []
-    if gram:
-        # When both products run, count rows on the smaller RHS branch.
-        counts = "NULL AS nr, NULL AS ng" if rhs else "SUM(a.nr) AS nr, MAX(t.ng) AS ng"
-        nulls = "".join(f", NULL AS y{i}" for i in indices)
-        # Divide the right operand first in both orientations. Reflection
-        # alone can be wrong for extremely small or large weights.
-        queries.append(f"SELECT a.ih AS i, c.ih AS j, FALSE AS rhs, {counts}, "
-                       f"SUM(a.n * (c.n / t.denom)) AS v, SUM(c.n * (a.n / t.denom)) AS vt{nulls} "
-                       "FROM cells a JOIN totals t ON a.ig = t.ig JOIN cells c ON a.ig = c.ig "
-                       "WHERE a.total = 0 AND c.total = 0 AND a.ih <= c.ih GROUP BY a.ih, c.ih")
-    if rhs:
-        ys = "".join(f", CASE WHEN COUNT(t.b{i}) = COUNT(*) THEN SUM(a.n * (t.b{i} / t.denom)) END AS y{i}"
-                     for i in indices)
-        queries.append("SELECT a.ih AS i, a.ih AS j, TRUE AS rhs, SUM(a.nr) AS nr, MAX(t.ng) AS ng, "
-                       f"NULL AS v, NULL AS vt{ys} FROM cells a JOIN totals t ON a.ig = t.ig "
-                       "WHERE a.total = 0 GROUP BY a.ih")
-    df = d._query(f"WITH cells AS ({cells}), totals AS ({totals}) " + " UNION ALL ".join(queries))
+    x = w * design_columns(d) if rhs else None
+    cols = x._sql if rhs else []
+    df = d._query(_core.sql_text("sparse", f"({_render_nodes(d._source, x._nodes) if rhs else d._source})", d._filter,
+                                 k, l, w._sql[0], cols, gram))
     # Every occupied h has a diagonal entry, even when its weights sum to zero.
-    levels = df[df["rhs"]] if rhs else df[df["i"] == df["j"]]
+    levels = df[df["rhs"] == 1] if rhs else df[df["i"] == df["j"]]
     if "_metadata" not in vars(h):
         keys = levels[["i", "nr"]].rename(columns={"i": "k1", "nr": "n"})
         h._metadata = _metadata_from_rows(keys, h.key, conv)
@@ -151,15 +118,15 @@ def _products(g, h, w, gram, rhs):
     d._remember_n(levels["nr"].sum())
     s = b = None
     if gram:
-        pairs = df[~df["rhs"]]
+        pairs = df[df["rhs"] == 0]
         i = h._positions(pairs["i"].to_numpy(), conv)
         j = h._positions(pairs["j"].to_numpy(), conv)
-        v = pairs["v"].to_numpy(dtype=float)
+        z = pairs["z"].to_numpy(dtype=float)
         off = i != j
-        vt = pairs["vt"].to_numpy(dtype=float)
-        s = csc_matrix((np.r_[v, vt[off]], (np.r_[i, j[off]], np.r_[j, i[off]])), shape=(h.G, h.G))
+        zt = pairs["zt"].to_numpy(dtype=float)
+        s = csc_matrix((np.r_[z, zt[off]], (np.r_[i, j[off]], np.r_[j, i[off]])), shape=(h.G, h.G))
     if rhs:
         pos = h._positions(levels["i"].to_numpy(), conv)
         b = np.zeros((h.G, len(cols)))
-        b[pos] = levels[[f"y{i}" for i in indices]].to_numpy(dtype=float, na_value=np.nan)
+        b[pos] = levels[[f"v{i + 1}" for i in range(len(cols))]].to_numpy(dtype=float, na_value=np.nan)
     return s, b
