@@ -31,6 +31,8 @@
   designs into dense matrices without a word: XtX runs the function of R whatever
   its text, and warns if it cannot.
 * Loading the package takes a third of the time; the first design does that work.
+* Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
+  (`D[, j] %*% b`, 15 times) are faster on large data.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

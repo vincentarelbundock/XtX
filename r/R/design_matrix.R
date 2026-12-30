@@ -844,7 +844,11 @@ as.matrix.xtx_matrix <- function(x, ...) {
         design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
         return(x$dense)
     }
-    ans <- .Call(C_xtx_fill, x$setup, x$vars, design_threads())
+    vars <- x$vars
+    if (isTRUE(attr(vars, "xtx_repeated"))) {
+        attr(vars, "row.names") <- xtx_row_names(vars)
+    }
+    ans <- .Call(C_xtx_fill, x$setup, vars, design_threads())
     if (!is.null(x$contrasts)) {
         attr(ans, "contrasts") <- x$contrasts
     }
@@ -870,8 +874,23 @@ dimnames.xtx_matrix <- function(x) {
     if (identical(x$path, "dense")) {
         return(dimnames(x$dense))
     }
-    rn <- attr(x$vars, "row.names")
-    list(if (is.null(rn)) NULL else as.character(rn), x$setup$xnames)
+    rn <- if (isTRUE(attr(x$vars, "xtx_repeated"))) xtx_row_names(x$vars) else attr(x$vars, "row.names")
+    list(if (length(rn)) as.character(rn), x$setup$xnames)
+}
+
+## colnames() in this package. That of base R asks a design for its row names
+## too, which are made only then and take far longer than a product.
+colnames <- function(x, ...) {
+    if (xtx_is_sub(x) && !xtx_is_remote(x)) {
+        return(colnames(xtx_sub_of(x))[xtx_sub_cols(x)])
+    }
+    if (!inherits(x, "xtx_matrix")) {
+        return(base::colnames(x, ...))
+    }
+    if (xtx_is_comb(x)) {
+        x <- x$design
+    }
+    if (identical(x$path, "dense")) base::colnames(x$dense) else x$setup$xnames
 }
 
 #' @export
@@ -881,7 +900,7 @@ print.xtx_matrix <- function(x, ...) {
     if (xtx_is_comb(x)) {
         cat(if (is.null(x$design2)) "scaled rows of one design\n" else "combination of two designs\n")
     }
-    xtx_print_columns(dimnames(x)[[2L]])
+    xtx_print_columns(colnames(x))
     invisible(x)
 }
 

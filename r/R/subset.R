@@ -109,7 +109,8 @@ xtx_row_index <- function(i, n) {
     if (length(i) && max(i) > n) {
         stop("Row index out of bounds.", call. = FALSE)
     }
-    list(rows = i, dup = length(i) > n || anyDuplicated(i) > 0L)
+    unique <- if (length(i) <= n) .Call(C_xtx_int_unique, i) else FALSE
+    list(rows = i, dup = if (is.na(unique)) anyDuplicated(i) > 0L else !unique)
 }
 
 ## Rows `rows` (positive, within range) of a design or combination; `dup`:
@@ -143,7 +144,9 @@ xtx_rows <- function(x, rows, dup) {
     vars <- x$vars
     att <- attributes(vars)
     new <- lapply(vars, xtx_var_rows, rows = rows)
-    att[["row.names"]] <- xtx_row_names(.row_names_info(vars, 0L), rows, dup)
+    rn <- xtx_row_names(vars)
+    att[["row.names"]] <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
+    att[["xtx_repeated"]] <- if (dup) TRUE
     attributes(new) <- att
     out$vars <- new
     out
@@ -169,11 +172,11 @@ xtx_var_rows <- function(v, rows) {
     y
 }
 
-## Row names of the selected rows, as `[.data.frame` gives them.
-xtx_row_names <- function(rn, rows, dup) {
-    new <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
-    if (dup) {
-        new <- make.unique(as.character(new))
-    }
-    new
+## The row names of the variables `vars` of a design, as `[.data.frame` gives
+## them after a selection. Those of repeated rows (a bootstrap sample, marked
+## `xtx_repeated`) are made unique here, when they are read: no product reads
+## them, and make.unique() takes far longer than a product.
+xtx_row_names <- function(vars) {
+    rn <- .row_names_info(vars, 0L)
+    if (isTRUE(attr(vars, "xtx_repeated"))) make.unique(as.character(rn)) else rn
 }

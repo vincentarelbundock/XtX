@@ -129,6 +129,7 @@ xtx_pattern_design <- function(pieces) {
     })
     att <- attributes(x$vars)
     att$row.names <- seq_len(x$n)
+    att$xtx_repeated <- NULL
     attributes(vars) <- att
     x$vars <- vars
     x
