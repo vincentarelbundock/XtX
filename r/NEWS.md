@@ -31,6 +31,8 @@
   designs into dense matrices without a word: XtX runs the function of R whatever
   its text, and warns if it cannot.
 * Loading the package takes a third of the time; the first design does that work.
+* Products of a design made from a matrix no longer copy it: `D %*% b` is several times
+  faster, and `quadratic_diagonal()` up to twice as fast.
 * Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with

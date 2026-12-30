@@ -70,10 +70,7 @@ xtx_graph_predictions <- function(batch, shared) {
 # lookups for structured designs, or active columns for general row designs.
 xtx_joint_prediction <- function(x, b, V) {
     if (inherits(x, "xtx_matrix") && identical(x$path, "dense") && is.double(x$dense)) {
-        if (!design_finite(x)) return(NULL)
-        z <- .Call(C_xtx_dense_predict, x, b, V, design_threads())
-        if (is.null(z)) return(NULL)
-        return(list(xb = z$eta, diag_xvxt = z$quadratic))
+        return(.Call(C_xtx_dense_predict, x$dense, b, V, design_threads()))
     }
     if (inherits(x, "xtx_matrix") && nrow(x) && ncol(x)) {
         st <- xtx_struct_single(as_jac(x), b)
@@ -90,7 +87,7 @@ xtx_joint_prediction <- function(x, b, V) {
             }
         }
     }
-    args <- cols <- NULL
+    args <- cols <- g <- NULL
     if (xtx_is_sub(x) && nrow(x) && ncol(x)) {
         J <- as_jac(xtx_sub_of(x))
         # A repeated or permuted subset uses the parent's projection order.
@@ -103,10 +100,11 @@ xtx_joint_prediction <- function(x, b, V) {
     if (is.null(cols)) {
         if (!inherits(x, "xtx_matrix") || !jac_kernel_ok(J <- as_jac(x))) return(NULL)
         args <- jac_args(J)
+        # Rows that repeat are computed once.
+        if (!xtx_is_comb(x)) g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
     }
-    if (!is.null(args))
-        return(do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, NULL, design_threads()))))
-    NULL
+    z <- do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, g$first, design_threads())))
+    if (is.null(g)) z else lapply(z, `[`, g$map)
 }
 
 ## Execute a compiled local row graph. NULL tells the scheduler to keep

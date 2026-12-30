@@ -8,7 +8,7 @@ import numpy as np
 
 from . import _core, _ops
 from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra, _bounded, _jspec
-from ._design import Design, Transposed, _dense_gram, _is_symmetric, quadratic_diagonal
+from ._design import Design, Transposed, _is_symmetric, quadratic_diagonal
 from ._diagonals import gram_diagonal
 from ._graph import _Node, _missing
 from ._numpy import unwrap
@@ -16,24 +16,26 @@ from ._options import n_threads
 
 
 def _normal_equations(x: Design, Y: np.ndarray, w: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
-    """X'WX and X'WY for an unscaled design and safe operands."""
+    """X'WX and X'WY for an unscaled structured design and safe operands."""
     p = x.p
-    if x.structured:
-        G = _ops.gram(x, w, Y)
-    else:
-        G = np.zeros((p + Y.shape[1],) * 2)
-        for i0, i1, X in _ops.dense_chunks(x):
-            G += _dense_gram(np.column_stack([X, Y[i0:i1]]), None if w is None else w[i0:i1])
+    G = _ops.gram(x, w, Y)
     return G[:p, :p].copy(order="F"), G[:p, p:].copy(order="F")
 
 
-def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """X b and diag(X V X'), which share the look-up of each row's terms."""
-    if (isinstance(x, Design) and x._scale is None and x.structured and _core.safe_product(V)
-            and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
-        ans = _core.contract_predict(x.n, x.p, x._core_terms(), b, V, float(_ops.QUAD_CAP), n_threads())
-        if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
-            return ans
+    if isinstance(x, Design):
+        if x._scale is not None and x._can_fold_scale(V) and x._can_fold_scale(b):
+            ans = _predict(x._unscaled(), b, V)
+            return ans and (x._scale * ans[0], x._scale**2 * ans[1])
+        if x._structure is None:
+            dense = x._scale is None and x._dense.flags.f_contiguous
+            return _core.dense_quad(x._dense, V, x._threads(), b) if dense else None
+        if (x._scale is None and x.structured and _core.safe_product(V)
+                and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
+            ans = _core.contract_predict(x.n, x.p, x._core_terms(), b, V, float(_ops.QUAD_CAP), n_threads())
+            if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
+                return ans
     outer = None
     if isinstance(x, DesignCombination) and x._outer is not None:
         if x._fold(V) and x._fold(b):
@@ -128,7 +130,7 @@ def normal_pairs(nodes, tiled):
         for diag in diagonals.get(key, ()):
             copies[diag.number] = diag, gram
         if (gram.value is not _missing or id(d) not in responses or type(d) is not Design
-                or d._scale is not None or (w is not None and w.ndim != 1)):
+                or d._scale is not None or not d.structured or (w is not None and w.ndim != 1)):
             continue
         parts, width = [], 0
         for node in responses[id(d)]:
@@ -182,10 +184,12 @@ def prediction_pairs(nodes):
         x, pred = predictions[key]
         diag = diagonals[key]
         b, V = _value(pred.args[1]), _value(diag.args[1])
-        if (not x.n or not x.p or (type(x) is Design and x._structure is None)
-                or not _array(b) or b.shape not in ((x.p,), (x.p, 1))
+        if (not x.n or not x.p or not _array(b) or b.shape not in ((x.p,), (x.p, 1))
                 or not _array(V) or V.shape != (x.p, x.p)
                 or not _core.safe_product(b) or not _core.safe_product(V) or not _bounded(x)):
             continue
-        xb, diag.value = _predict(x, b.reshape(-1), V)
+        ans = _predict(x, b.reshape(-1), V)
+        if ans is None:
+            continue
+        xb, diag.value = ans
         pred.value = xb if b.ndim == 1 else xb[:, None]
