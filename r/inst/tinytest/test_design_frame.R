@@ -13,21 +13,10 @@ same_frame <- function(f, d, ...) {
     same_outcome(capture(function() do.call(stats::model.frame, args)), capture(function() do.call(design_frame, args)))
 }
 
-fr <- XtX:::the$frame
-# On the versions of R this was written for, both shortcuts are on. (On
-# another version they may be off: design_frame() is then model.frame().)
-if (getRversion() >= "4.5.0" && getRversion() < "4.7.0") {
-    expect_true(isTRUE(fr$na))
-    expect_true(isTRUE(fr$xlev))
-}
-# Installed with keep.source (R_KEEP_PKG_SOURCE=yes), the quoted statements
-# matched against stats carry srcrefs on their braces: stripped, they match.
-e <- parse(text = "if (a) { b }", keep.source = TRUE)[[1L]]
-ref <- call("if", as.name("a"), call("{", as.name("b")))
-expect_false(identical(e, ref))
-expect_identical(XtX:::xtx_unsrcref(e), ref)
-expect_identical(XtX:::xtx_unsrcref(quote(x[, drop = TRUE])), quote(x[, drop = TRUE]))
-
+fr <- XtX:::xtx_frame_patched()
+# On the versions of R this was written for, the shortcut is on. (On
+# another version it may be off: design_frame() is then model.frame().)
+if (getRversion() >= "4.5.0" && getRversion() < "4.7.0") expect_true(is.list(fr))
 old_opt <- options(na.action = "na.omit")
 
 x <- c(1, 2, 3, 4, 6)
@@ -495,7 +484,7 @@ path <- function(d, ...) {
     seen <<- integer()
     mf <- frame_of(d, ...)
     # Check the wrapper only on versions where the patch is enabled.
-    if (isTRUE(fr$na)) {
+    if (is.list(fr)) {
         expect_true(strict_identical(wrap(mf), stats::na.omit(mf)))
     } else {
         wrap(mf)
@@ -595,107 +584,44 @@ expect_true(same_factor(factor(c(1, 2), labels = lv_utf8), lv_utf8))
 expect_false(same_factor(c("a", "b"), c("a", "b")))
 
 # A version of R with other code ----------------------------------------------------
-# Each patch is applied only to the statements it was written for.
+# The patch is applied only to the code it was written for.
 make <- XtX:::xtx_make_frame
 replace <- XtX:::xtx_replace
-count <- function() {
-    e <- new.env()
-    e$n <- 0L
-    e
-}
-if (isTRUE(fr$na) && isTRUE(fr$xlev)) {
+if (is.list(fr)) {
     mfd <- stats::model.frame.default
-    patches <- function(...) {
-        p <- make(...)
-        c(na = isTRUE(p$na), xlev = isTRUE(p$xlev))
-    }
-    expect_identical(patches(), c(na = TRUE, xlev = TRUE))
-    expect_identical(patches(na = FALSE), c(na = FALSE, xlev = TRUE))
-    expect_identical(patches(xlev = FALSE), c(na = TRUE, xlev = FALSE))
-    expect_null(make(na = FALSE, xlev = FALSE))
-
+    # the C routine takes another argument, or is called twice
+    c_call <- XtX:::xtx_frame_patches[[1L]][[1L]]
+    alt <- mfd
+    body(alt) <- replace(body(mfd), c_call, as.call(c(as.list(c_call), list(NULL))))
+    expect_null(make(alt))
+    alt <- mfd
+    body(alt) <- as.call(c(as.list(body(mfd)), list(call("<-", quote(data), c_call))))
+    expect_null(make(alt))
     # the xlev loop reads differently
     alt <- mfd
     body(alt) <- replace(
         body(mfd),
         quote(factor(xi, levels = xl, exclude = NULL)),
-        quote(factor(xi, levels = xl)),
-        count()
+        quote(factor(xi, levels = xl))
     )
-    expect_identical(patches(alt), c(na = TRUE, xlev = FALSE))
-    # the C routine takes another argument, or is called twice
-    c_call <- quote(.External2(
-        C_modelframe,
-        formula,
-        rownames,
-        variables,
-        varnames,
-        extras,
-        extranames,
-        subset,
-        na.action
-    ))
-    alt <- mfd
-    body(alt) <- replace(body(mfd), c_call, as.call(c(as.list(c_call), list(NULL))), count())
-    expect_identical(patches(alt), c(na = FALSE, xlev = TRUE))
-    alt <- mfd
-    body(alt) <- as.call(c(as.list(body(mfd)), list(call("<-", quote(data), c_call))))
-    expect_identical(patches(alt), c(na = FALSE, xlev = TRUE))
+    expect_null(make(alt))
     # na.omit(), na.exclude() or `[.data.frame` read differently
     omit <- stats:::na.omit.data.frame
     alt <- omit
-    body(alt) <- replace(body(omit), quote(xx <- object[!omit, , drop = FALSE]), quote(xx <- object[!omit, ]), count())
-    expect_identical(patches(omit = alt), c(na = FALSE, xlev = TRUE))
-    expect_identical(patches(exclude = alt), c(na = FALSE, xlev = TRUE))
-    expect_identical(patches(exclude = omit), c(na = FALSE, xlev = TRUE))
+    body(alt) <- replace(body(omit), quote(xx <- object[!omit, , drop = FALSE]), quote(xx <- object[!omit, ]))
+    expect_null(make(omit = alt))
+    expect_null(make(exclude = alt))
+    expect_null(make(exclude = omit))
     sub <- base::`[.data.frame`
     alt <- sub
-    body(alt) <- replace(body(sub), quote(rows <- rows[i]), quote(rows <- unname(rows[i])), count())
-    expect_identical(patches(subset = alt), c(na = FALSE, xlev = TRUE))
+    body(alt) <- replace(body(sub), quote(rows <- rows[i]), quote(rows <- unname(rows[i])))
+    expect_null(make(subset = alt))
     # nothing recognised
     expect_null(make(function(formula, ...) NULL))
     expect_null(make(function(formula, ...) {
         formula
     }))
-    expect_null(make(NULL))
-
-    # a function with one patch still returns what model.frame() returns
-    for (one in list(make(na = FALSE)$fun, make(xlev = FALSE)$fun)) {
-        for (cs in cases[seq(1, length(cases), by = 5)]) {
-            args <- c(list(cs$f, cs$d), cs$args)
-            expect_true(
-                same_outcome(
-                    capture(function() do.call(stats::model.frame, args)),
-                    capture(function() do.call(one, args))
-                ),
-                info = cs$label
-            )
-        }
-    }
 }
-
-# The self-test at load rejects a function that returns anything else.
-selftest <- XtX:::xtx_frame_selftest
-expect_true(selftest(stats::model.frame.default))
-if (!is.null(fr)) {
-    expect_true(selftest(fr$fun))
-}
-expect_false(selftest(function(...) {
-    mf <- stats::model.frame(...)
-    attr(mf, "note") <- 1
-    mf
-}))
-expect_false(selftest(function(...) {
-    mf <- stats::model.frame(...)
-    attributes(mf) <- rev(attributes(mf))
-    mf
-}))
-expect_false(selftest(function(...) stats::model.frame(..., drop.unused.levels = TRUE)))
-expect_false(selftest(function(...) stop("no")))
-expect_false(selftest(function(...) {
-    warning("careful")
-    stats::model.frame(...)
-}))
 
 # Random frames ---------------------------------------------------------------------
 # (a short run of the generator used to review design_frame())

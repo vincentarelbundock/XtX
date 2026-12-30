@@ -63,7 +63,6 @@ xtx_prep <- function() {
     the$table_cap <- defaults[[1L]]
     the$compress_max <- defaults[[2L]]
     the$group_max <- defaults[[3L]]
-    the$frame <- tryCatch(xtx_init_frame(), error = function(e) NULL)
 }
 
 ## Returns list(t, data, rho, contrasts), or NULL when the preparation code
