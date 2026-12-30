@@ -517,10 +517,7 @@ typedef struct {
     int *cols;
     double *vals;
     int *where;   /* p entries, all -1 between calls */
-    int *pcols;   /* the entries of the second design pending (p) */
-    double *pvals;
     int resume;   /* first unfinished outer product index of the current row */
-    int aligned;  /* jac_aligned(), -1 before the first row */
 } scratch;
 
 static scratch *alloc_scratch(int nthreads, int p, int nd)
@@ -531,88 +528,13 @@ static scratch *alloc_scratch(int nthreads, int p, int nd)
 	S[t].cols = (int *) xtx_alloc(cap, sizeof(int));
 	S[t].vals = (double *) xtx_alloc(cap, sizeof(double));
 	S[t].where = NULL;
-	S[t].pcols = NULL;
-	S[t].pvals = NULL;
-	S[t].aligned = -1;
 	S[t].resume = 0;
 	if (nd == 2) {
 	    S[t].where = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
 	    for (int j = 0; j < p; j++) S[t].where[j] = -1;
-	    S[t].pcols = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
-	    S[t].pvals = (double *) xtx_alloc(p > 0 ? p : 1, sizeof(double));
 	}
     }
     return S;
-}
-
-/* Do the two designs have the same terms' columns: the same number of
-   terms, term t on the same columns in both, the terms in the order of
-   their columns and disjoint?  A column of term t of one design can then
-   only be listed by term t of the other. */
-static int jac_aligned(const xtx_jrows *J)
-{
-    if (J->nd != 2) return 0;
-    const xtx_rows *a = J->d[0], *b = J->d[1];
-    if (a->nterm != b->nterm) return 0;
-    int next = 0;
-    for (int t = 0; t < a->nterm; t++) {
-	const rterm *A = &a->term[t], *B = &b->term[t];
-	if (A->off != B->off || A->count != B->count || A->off < next) return 0;
-	next = A->off + A->count;
-    }
-    return 1;
-}
-
-/* jac_entries() for aligned designs, term by term: the same entries in the
-   same order, with the same arithmetic.  Term t of the first design gives
-   its entries in place, the matching entries of the second are added to
-   them, and the others wait (pcols, pvals) to come after every entry of the
-   first design, in the second design's order. */
-static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double scale0,
-			       int f1, double scale1, scratch *S)
-{
-    const xtx_rows *d0 = J->d[0], *d1 = J->d[1];
-    const double *s0 = J->s[0], *s1 = J->s[1];
-    int p = J->p, *cols = S->cols, *where = S->where;
-    double *vals = S->vals;
-    int *tc = cols + p;      /* the second design's term (the first takes at most p) */
-    double *tv = vals + p;
-    int m = 0, pend = 0;
-    for (int t = 0; t < d0->nterm; t++) {
-	int m1 = term_entries(d0, t, i, f0, cols + m, vals + m);
-	if (s0) {
-	    for (int u = m; u < m + m1; u++) vals[u] = scale0 * vals[u];
-	}
-	int m2 = term_entries(d1, t, i, f1, tc, tv);
-	if (s1) {
-	    for (int u = 0; u < m2; u++) tv[u] = scale1 * tv[u];
-	}
-	if (m1 == 1 && m2 == 1 && cols[m] == tc[0]) {
-	    vals[m] = vals[m] + tv[0];
-	} else if (m2 > 0) {
-	    for (int u = 0; u < m2; u++) where[tc[u]] = u;
-	    for (int u = m; u < m + m1; u++) {
-		int k = where[cols[u]];
-		if (k >= 0) {
-		    vals[u] = vals[u] + tv[k];
-		    where[cols[u]] = -2;
-		}
-	    }
-	    for (int u = 0; u < m2; u++) {
-		if (where[tc[u]] != -2) {
-		    S->pcols[pend] = tc[u];
-		    S->pvals[pend++] = tv[u];
-		}
-		where[tc[u]] = -1;
-	    }
-	}
-	m += m1;
-    }
-    for (int u = 0; u < pend; u++) {
-	cols[m + u] = S->pcols[u];
-	vals[m + u] = S->pvals[u];
-    }
-    return m + pend;
 }
 
 /* Row i of the Jacobian, each column at most once.  The value of a column
@@ -625,14 +547,6 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     const double *s0 = J->s[0];
     double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
     int f0 = force || !isfinite(scale0);
-    if (J->nd == 2) {
-	if (S->aligned < 0) S->aligned = jac_aligned(J);
-	if (S->aligned) {
-	    const double *s1 = J->s[1];
-	    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
-	    return jac_entries_aligned(J, i, f0, scale0, force || !isfinite(scale1), scale1, S);
-	}
-    }
     int m = row_entries(J->d[0], i, f0, cols, vals);
     if (s0) {
 	for (int u = 0; u < m; u++) vals[u] = scale0 * vals[u];
@@ -927,6 +841,24 @@ static const xtx_rows *keep_terms(const xtx_rows *K, const char *need, int kept)
 	R->scan_work += K->term[t].work;
     }
     return R;
+}
+
+/* Do the two designs have the same terms' columns: the same number of
+   terms, term t on the same columns in both, the terms in the order of
+   their columns and disjoint?  A column of term t of one design can then
+   only be listed by term t of the other. */
+static int jac_aligned(const xtx_jrows *J)
+{
+    if (J->nd != 2) return 0;
+    const xtx_rows *a = J->d[0], *b = J->d[1];
+    if (a->nterm != b->nterm) return 0;
+    int next = 0;
+    for (int t = 0; t < a->nterm; t++) {
+	const rterm *A = &a->term[t], *B = &b->term[t];
+	if (A->off != B->off || A->count != B->count || A->off < next) return 0;
+	next = A->off + A->count;
+    }
+    return 1;
 }
 
 /* need[t]: does a product of the n rows of J need term t? It does when the
