@@ -484,9 +484,10 @@ xtx_block_settle <- function(vars, env, modes = c("environment", "list")) {
 }
 
 ## A function, a formula or an environment in the result of a block outlives
-## it, with the variables that it sees: compute these.
-xtx_block_release <- function(x) {
-    seen <- list()
+## it, with the variables that it sees: compute those of the block. (`outside`,
+## the frame around the block, has no deferred value: its arguments stay lazy.)
+xtx_block_release <- function(x, outside) {
+    seen <- list(outside)
     frames <- function(env) {
         while (!identical(env, globalenv()) && !isNamespace(env) && !identical(env, emptyenv())) {
             if (any(vapply(seen, identical, NA, env))) return()

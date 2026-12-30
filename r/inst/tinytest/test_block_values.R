@@ -571,3 +571,9 @@ expect_identical(queries(design_fuse({ f <- function(k) sum(y^k); list(f(1), f(2
 expect_identical(queries(design_fuse({ a <- colSums(D); is.numeric(a); is.na(a); a })), 1L)
 options(old)
 DBI::dbDisconnect(con)
+
+# ... and the arguments around the block that it does not use stay lazy
+hit <- 0
+lazy_around <- function(X, unused = hit <<- hit + 1) design_fuse({ a <- colSums(X); function() a })
+expect_equal(lazy_around(design_matrix(~wt, mtcars))(), colSums(design_matrix(~wt, mtcars)))
+expect_equal(hit, 0)
