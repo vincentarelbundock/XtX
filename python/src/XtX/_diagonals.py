@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._algebra import DesignColumns, DesignCombination, _Algebra, _terms
+from ._algebra import DesignColumns, DesignCombination, _Algebra, _jspec
 from ._design import Design, _as_weights
 from ._options import n_threads
 from ._graph import record
@@ -25,18 +25,6 @@ _GRAM_DIAG = 6
 
 def _is_design(x: Any) -> bool:
     return isinstance(x, (Design, _Algebra))
-
-
-def _side(x: Any) -> tuple:
-    """A design or a combination without an outer scale as the joint design of the kernels: (terms, scale, terms2,
-    scale2)."""
-    if isinstance(x, DesignCombination):
-        (d1, s1), (d2, s2) = x._parts
-        return _terms(d1), s1, _terms(d2), s2
-    s = x._scale
-    if s is not None:
-        s = np.ascontiguousarray(np.broadcast_to(np.asarray(s, dtype=np.float64), (x.n,)))
-    return _terms(x._unscaled()), s, None, None
 
 
 @record
@@ -87,10 +75,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         out = _struct_gram_diag(x, w)
         if out is not None:
             return out
-    t, s, t2, s2 = _side(x)
-    if t2 is None:
-        return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, n_threads(), s)
-    return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, n_threads(), s, t2, s2)
+    return _core.rows(_GRAM_DIAG, _jspec(x, None), w, None, 1, n_threads())
 
 
 def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
@@ -102,7 +87,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
         w = _core.scale_product(x._scale, x._scale, w)
     if w is not None:
         w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
-    out = _core.gram_diag(x.n, x.p, x._unscaled()._core_terms(), w, n_threads())
+    out = _core.gram_diag(x._unscaled()._core_design(), w, n_threads())
     return out if _core.all_finite(out) else None
 
 

@@ -1159,7 +1159,7 @@ xtx_p_columns <- function(x, cols) {
         dimnames(out) <- dn
         return(out)
     }
-    out <- .Call(C_xtx_fill_columns, x$setup, x$vars, cols)
+    out <- .Call(C_xtx_fill_columns, x, cols)
     ## Two NaN operands can propagate different payloads in the full
     ## interaction fill, which expands successive columns in place.
     if (anyNA(out)) {
@@ -1204,10 +1204,7 @@ xtx_p_quad <- function(x, V) {
             }
         }
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
-        q <- do.call(
-            .Call,
-            c(list(C_xtx_jac_predict), jac_args(J), list(NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads()))
-        )$diag_xvxt
+        q <- .Call(C_xtx_jac_predict, J, NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads())$diag_xvxt
         return(if (is.null(g)) q else q[g$map])
     }
     xtx_remote_quad(x, V)
@@ -1457,8 +1454,8 @@ xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
     if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), design_threads())
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m)))
+        M <- .Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads())
+        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D, m)))
     }
     one <- w %||% rep(1, nrow(D))
     J <- as_jac(D)
@@ -1472,7 +1469,7 @@ xtx_gsums_memory <- function(D, w, groups) {
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
-    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D$setup, D$vars, as.integer(G))
+    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D, as.integer(G))
 }
 
 ## ---- more column functions (requested by the GLM work) ----
@@ -1656,7 +1653,7 @@ finite_rows <- function(x) {
     if (!jac_kernel_ok(J)) {
         return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
     }
-    do.call(.Call, c(list(C_xtx_jac_finite), jac_args(J), list(design_threads())))
+    .Call(C_xtx_jac_finite, J, design_threads())
 }
 
 ## The rows of a remote design where its columns `cols` are finite.
@@ -1678,7 +1675,7 @@ xtx_p_min_nonzero <- function(x) {
     for (t in terms) {
         d <- t$design
         b <- if (kernel_ok(d)) {
-            .Call(C_xtx_min_nonzero, d$setup, d$vars)
+            .Call(C_xtx_min_nonzero, d)
         } else {
             X <- as.matrix(d)
             a <- abs(X[X != 0 & is.finite(X)])

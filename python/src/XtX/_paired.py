@@ -31,7 +31,7 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
     """X b and diag(X V X'), which share the look-up of each row's terms."""
     if (isinstance(x, Design) and x._scale is None and x.structured and _core.safe_product(V)
             and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
-        ans = _core.contract_predict(x.n, x.p, x._core_terms(), b, V, float(_ops.QUAD_CAP), n_threads())
+        ans = _core.contract_predict(x._core_design(), b, V, float(_ops.QUAD_CAP), n_threads())
         if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
             return ans
     outer = None
@@ -40,7 +40,7 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
             outer = x._outer
         else:
             x = x._distributed()
-    xb, q = _core.rows_predict(x.n, _jspec(x, None), b, V, n_threads())
+    xb, q = _core.rows_predict(_jspec(x, None), b, V, n_threads())
     return (xb, q) if outer is None else (outer * xb, outer**2 * q)
 
 

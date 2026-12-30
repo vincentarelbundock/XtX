@@ -175,12 +175,13 @@ class Design(MatrixProtocol):
     def _threads(self) -> int:
         return n_threads()
 
-    def _core_terms(self) -> list:
-        terms = self._cache.get("core_terms")
-        if terms is None:
-            terms = [t.core() for t in self._structure.terms]
-            self._cache["core_terms"] = terms
-        return terms
+    def _core_design(self) -> Any:
+        """The design as the kernels read it, checked when it is made."""
+        core = self._cache.get("core")
+        if core is None:
+            core = _core.Design(self.n, self.p, [t.core() for t in self._structure.terms])
+            self._cache["core"] = core
+        return core
 
     @property
     def structured(self) -> bool:
@@ -201,7 +202,7 @@ class Design(MatrixProtocol):
             return 0
         ok = self._cache.get("struct_ok")
         if ok is None:
-            ok = _core.struct_ok(self.n, self.p, self._core_terms(), self._structure.nvar, _core.TABLE_CAP)
+            ok = _core.struct_ok(self._core_design(), _core.TABLE_CAP)
             self._cache["struct_ok"] = ok
         return ok
 
@@ -211,7 +212,7 @@ class Design(MatrixProtocol):
         if self._dense is not None:
             return self._dense[i0:i1]
         if i0 == 0 and i1 == self.n:
-            return _core.fill(self.n, self.p, self._core_terms(), self._threads())
+            return _core.fill(self._core_design(), self._threads())
         terms = []
         for t in self._structure.terms:
             off, count, comps = t.core()
@@ -222,7 +223,7 @@ class Design(MatrixProtocol):
                 else:
                     sub.append(("n", c[1], np.asfortranarray(c[2][i0:i1])))
             terms.append((off, count, sub))
-        return _core.fill(i1 - i0, self.p, terms, self._threads())
+        return _core.fill(_core.Design(i1 - i0, self.p, terms), self._threads())
 
     # ------------------------------------------------------------------
     # Conversions
@@ -370,7 +371,7 @@ class Design(MatrixProtocol):
         if self._dense is not None or not (s is None or _core.all_finite(s)):
             return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
         # int64 indices beyond int32
-        indptr, indices, data = _core.sparse(self.n, self.p, self._core_terms(), False, self._threads())
+        indptr, indices, data = _core.sparse(self._core_design(), False, self._threads())
         if s is not None:
             data = s[indices] * data
         if data.dtype != dtype:

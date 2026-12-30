@@ -9,7 +9,7 @@ check_cap <- function(D, levels, numeric_width, contrasts) {
     pairs <- outer(width, width)
     cap <- sum(pairs[lower.tri(pairs)]) +
         sum(levels * numeric_width^2) + sum(levels * contrasts)
-    scan <- function(limit) .Call(XtX:::C_xtx_struct_ok, D$setup, D$vars, limit, NULL)
+    scan <- function(limit) .Call(XtX:::C_xtx_struct_ok, D, limit, NULL)
     ok <- function(limit) scan(limit)[[1L]]
     expect_false(ok(cap - 1))
     expect_true(ok(cap))

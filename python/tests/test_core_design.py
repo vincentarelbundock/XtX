@@ -1,0 +1,77 @@
+"""The design object of the C core: everything about a design is checked when it is made."""
+
+import copy
+import pickle
+
+import numpy as np
+import pytest
+
+from XtX import _core
+
+N = 4
+X = np.asfortranarray(np.arange(8.0).reshape(N, 2))
+CODES = np.array([1, 2, 3, 1], dtype=np.int32)
+MAP = np.array([-1, 0, 1], dtype=np.int32)
+TERMS = [(0, 1, []), (1, 2, [("n", 0, X)]), (3, 2, [("f", 1, CODES, (MAP, 2))])]
+
+
+def one(*component):
+    return (N, 2, [(0, 2, [component])])
+
+
+@pytest.mark.parametrize("args", [
+    (N, 5, None), (N, 5, tuple(TERMS)), (N, 5, [1]), (N, 5, [(0, 1)]), (N, 1, [(0, 1, ())]),
+    (N, 6, TERMS), (N, 4, TERMS), (N + 1, 5, TERMS), (-1, 5, TERMS), (N, -1, []), (N, 5, TERMS[::-1]),
+    (N, 3, [(0, 3, [])]), (N, 3, [(0, 3, [("n", 0, X)])]), (N, 2, [(0, 2, [("n", 0, X)] * 40)]),
+    one("n", 0), one("n", -1, X), one("n", 2**31 - 1, X), one("n", "0", X), one("n", 0, X[:3]), one("n", 0, "x"), one(0, 0, X),
+    one("f", 1, CODES[:3], (MAP, 2)), one("f", 1, CODES, (MAP, 1)), one("f", 1, CODES, (MAP + 1, 2)), one("f", 1, CODES, MAP),
+    one("f", 1, CODES, (MAP, -1)), one("f", 1, CODES, np.ones((3, 3))), one("f", 1, CODES),
+])
+def test_a_wrong_design_is_an_error(args):
+    with pytest.raises((TypeError, ValueError, OverflowError)):
+        _core.Design(*args)
+
+
+def test_the_kernels_take_a_design_and_operands_of_its_size():
+    D = _core.Design(N, 5, TERMS)
+    small = _core.Design(3, 1, [(0, 1, [])])
+    w, b, V = np.ones(N), np.ones(5), np.eye(5)
+    joint = (D, None, None, None, None)
+    plan = _core.gop_plan(D, 5, 2)
+    ones = np.ones(N, dtype=np.int32)
+    calls = {
+        "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram": (D, w, None, 1), "gram_diag": (D, w, 1),
+        "cross": (D, D, w, 1), "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
+        "contract_predict": (D, b, V, 1e6, 1), "contract_quad_sparse": (D,), "contract_gsum": (D, np.ones((6, 1))),
+        "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, None, w, None, 1, 1), "quad_sel": ((D, None, None, None, [1]), V[:1, :1], None, 1),
+        "needed_terms": (joint, 1.0), "rows_predict": (joint, b, V, 1), "gram_many": (joint, w, b, 1),
+        "gop_plan": (D, 5, 2), "gop_build": (D, plan, 1, w, b, None, b),
+        "tile_expr": (D, None, np.zeros((1, 3), dtype=np.intc), (w,), 0, -1, -1, 1),
+    }
+    for name, args in calls.items():
+        kernel = getattr(_core, name)
+        kernel(*args)
+        for k, a in enumerate(args):
+            others = [None, TERMS, "D", small] if a is D else [TERMS, (small, *joint[1:]), (D, w[1:], *joint[2:]), (D, None, small, None, None),
+                                                               (D, None, None, w, None), joint[:4]] if a is joint else []
+            if name == "needed_terms" and a is joint:  # (no operand to disagree with)
+                others.remove((small, *joint[1:]))
+            for other in others:
+                if other is None and name in ("gop_plan", "gop_build") or a is D and other is small and name in (
+                        "fill", "sparse", "struct_ok", "contract_quad_sparse", "tile_expr"):
+                    continue
+                with pytest.raises((TypeError, ValueError)):
+                    kernel(*args[:k], other, *args[k + 1:])
+
+
+def test_a_design_keeps_what_it_checked():
+    # the arrays outlive the list, and a later change of the index map cannot send a kernel out of its buffers
+    codes, columns, terms = CODES.copy(), MAP.copy(), []
+    terms.append((0, 2, [("f", 0, codes, (columns, 2))]))
+    D = _core.Design(N, 2, terms)
+    want = _core.fill(D, 1)
+    for E in (copy.copy(D), copy.deepcopy(D), pickle.loads(pickle.dumps(D))):
+        np.testing.assert_array_equal(_core.fill(E, 1), want)
+    columns[:] = 10**6
+    del codes, terms[:]
+    np.testing.assert_array_equal(_core.fill(D, 1), want)

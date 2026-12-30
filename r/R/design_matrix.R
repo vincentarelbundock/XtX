@@ -844,13 +844,14 @@ as.matrix.xtx_matrix <- function(x, ...) {
         design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
         return(x$dense)
     }
-    vars <- x$vars
-    if (isTRUE(attr(vars, "xtx_repeated"))) {
-        attr(vars, "row.names") <- xtx_row_names(vars)
+    contrasts <- x$contrasts
+    if (isTRUE(attr(x$vars, "xtx_repeated"))) {
+        x <- list(setup = x$setup, vars = x$vars)
+        attr(x$vars, "row.names") <- xtx_row_names(x$vars)
     }
-    ans <- .Call(C_xtx_fill, x$setup, vars, design_threads())
-    if (!is.null(x$contrasts)) {
-        attr(ans, "contrasts") <- x$contrasts
+    ans <- .Call(C_xtx_fill, x, design_threads())
+    if (!is.null(contrasts)) {
+        attr(ans, "contrasts") <- contrasts
     }
     ans
 }

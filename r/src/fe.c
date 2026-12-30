@@ -123,10 +123,10 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
 
 /* Structured grouped sums (the kernel is xtx_core_struct_gsum(),
    core/gsum.c): one Q x G matrix per code vector. */
-SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
+SEXP xtx_fe_struct_gsum(SEXP x, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
 {
     sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
+    PROTECT(build_sctx(&S, x));
     R_xlen_t n = S.n;
     int nk = LENGTH(codes_);
     if (LENGTH(G_) != nk) error("internal error: one G per code vector");

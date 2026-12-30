@@ -10,7 +10,7 @@ from _frames import design_matrix
 import XtX
 from XtX import quadratic_diagonal
 from XtX import _core
-from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _jspec, _terms
+from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _core_design, _jspec
 
 
 def bits(a):
@@ -59,31 +59,31 @@ def products(J, rng):
     return out
 
 
-def unaligned(terms, n, p):
-    """The same terms with an empty term at the end: the designs no longer have the same terms, so the
+def unaligned(D):
+    """The same terms of a _core.Design with an empty term at the end: the designs no longer have the same terms, so the
     kernels list every joint row the general way, with the same entries in the same order."""
-    return terms + [(p, 0, [("n", 0, np.zeros((n, 0)))])]
+    _, (n, p, terms) = D.__reduce__()
+    return _core.Design(n, p, terms + [(p, 0, [("n", 0, np.zeros((n, 0)))])])
 
 
 def without_skip(monkeypatch, f):
     """f() with every term of every combination listed."""
-    def spec(n, s):
-        p, t1, *rest = s
-        return (p, unaligned(t1, n, p) if rest[1] is not None else t1, *rest)
+    def spec(s):
+        return s if s[2] is None else (unaligned(s[0]), *s[1:])
 
     rows, quad_sel, gram_sel, predict = _core.rows, _core.quad_sel, _core.gram_sel, _core.rows_predict
     with monkeypatch.context() as m:
-        m.setattr(_core, "rows", lambda op, n, p, t1, *a: rows(op, n, p, unaligned(t1, n, p) if len(a) > 5 else t1, *a))
-        m.setattr(_core, "quad_sel", lambda n, s, *a: quad_sel(n, spec(n, s), *a))
-        m.setattr(_core, "gram_sel", lambda n, a, b, *r: gram_sel(n, spec(n, a), b and spec(n, b), *r))
-        m.setattr(_core, "rows_predict", lambda n, s, *a: predict(n, spec(n, s), *a))
+        m.setattr(_core, "rows", lambda op, s, *a: rows(op, spec(s), *a))
+        m.setattr(_core, "quad_sel", lambda s, *a: quad_sel(spec(s), *a))
+        m.setattr(_core, "gram_sel", lambda a, b, *r: gram_sel(spec(a), b and spec(b), *r))
+        m.setattr(_core, "rows_predict", lambda s, *a: predict(spec(s), *a))
         return f()
 
 
 def left_out(J, op, A=None):
     """The positions of the terms that the product `op` with operand `A` leaves out."""
     times = 1.0 if op == _GRAM else J.p * float(np.abs(A).max()) if op == _QUAD else -1.0
-    return set(np.flatnonzero(~_core.needed_terms(J.n, _jspec(J, None), times)))
+    return set(np.flatnonzero(~_core.needed_terms(_jspec(J, None), times)))
 
 
 def check_skip_bits(monkeypatch, J, seed=0):
@@ -225,9 +225,9 @@ def test_cancellation_unchanged():
 # ----------------------------------------------------------------------
 
 
-def rows_both(op, n, p, t1, t2, A=None, s1=None, s2=None, grp=None, G=1, T=1):
-    a = _core.rows(op, n, p, t1, A, grp, G, T, s1, t2, s2)
-    b = _core.rows(op, n, p, unaligned(t1, n, p), A, grp, G, T, s1, t2, s2)
+def rows_both(op, d1, d2, A=None, s1=None, s2=None, grp=None, G=1, T=1):
+    a = _core.rows(op, (d1, s1, d2, s2, None), A, grp, G, T)
+    b = _core.rows(op, (unaligned(d1), s1, d2, s2, None), A, grp, G, T)
     return a, b
 
 
@@ -244,7 +244,7 @@ def test_aligned_joint_rows_bits(seed):
         d1.loc[[4, 20], "x"] = np.nan
     D1, D0 = design_matrix(D, d1), design_matrix(D, d)
     p = D.p
-    t1, t0 = _terms(D1), _terms(D0)
+    d1, d0 = _core_design(D1), _core_design(D0)
     b, B = rng.normal(size=(p, 1)), rng.normal(size=(p, 3))
     W = rng.uniform(size=(n, 2))
     A = rng.normal(size=(p, p))
@@ -259,7 +259,7 @@ def test_aligned_joint_rows_bits(seed):
                      (_GRAM, W[:, 0].copy()), (_GRAM, None), (_QUAD, np.asfortranarray(V)),
                      (_FINITE, None), (_DENSE, None), (_CROSSPROD, W[:, 0] * W[:, 1])]
             for op, X in cases:
-                a, r = rows_both(op, n, p, t1, t0, X, s1, s2, T=T)
+                a, r = rows_both(op, d1, d0, X, s1, s2, T=T)
                 same_bits(a, r)
-            a, r = rows_both(_CROSSPROD, n, p, t1, t0, np.asfortranarray(W), s1, s2, grp, 3, T)
+            a, r = rows_both(_CROSSPROD, d1, d0, np.asfortranarray(W), s1, s2, grp, 3, T)
             same_bits(a, r)

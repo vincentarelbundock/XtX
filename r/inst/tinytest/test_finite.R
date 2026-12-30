@@ -55,17 +55,6 @@ D3 <- design_matrix(~ x * f, d3)
 M3 <- as.matrix(D3)
 for (b in list(c(1, 2, Inf, 4), c(1, NA, 3, 4), c(1, 2, 3, 4))) {
     J3 <- XtX:::as_jac(D3)
-    o <- .Call(
-        XtX:::C_xtx_jac_mult,
-        XtX:::jac_args(J3)[[1]],
-        XtX:::jac_args(J3)[[2]],
-        XtX:::jac_args(J3)[[3]],
-        NULL,
-        NULL,
-        NULL,
-        matrix(b, ncol = 1),
-        NULL,
-        1L
-    )
+    o <- .Call(XtX:::C_xtx_jac_mult, J3, matrix(b, ncol = 1), NULL, 1L)
     expect_equal(drop(o), drop(unname(M3) %*% b))
 }

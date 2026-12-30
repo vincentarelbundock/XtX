@@ -6,12 +6,12 @@
 #include "xtx.h"
 #include "structured.h"
 
-/* setup: NULL for a matrix without terms. */
-SEXP xtx_gop_plan(SEXP setup, SEXP vars, SEXP size, SEXP moments)
+/* x: NULL for a matrix without terms. */
+SEXP xtx_gop_plan(SEXP x, SEXP size, SEXP moments)
 {
     sctx S;
-    int terms = !isNull(setup), *plan;
-    PROTECT(terms ? build_sctx(&S, setup, vars) : R_NilValue);
+    int terms = !isNull(x), *plan;
+    PROTECT(terms ? build_sctx(&S, x) : R_NilValue);
     xtx_len len = xtx_core_gop_plan(terms ? &S : NULL, asInteger(size), asInteger(moments), &plan);
     SEXP out = PROTECT(allocVector(INTSXP, len));
     memcpy(INTEGER(out), plan, (size_t) len * sizeof(int));
@@ -21,11 +21,11 @@ SEXP xtx_gop_plan(SEXP setup, SEXP vars, SEXP size, SEXP moments)
 
 /* list(numbers, diag(X'WX), X' rhs or NULL), or NULL when a sum is not
    finite. diag: needed when the products read the rows. */
-SEXP xtx_gop_build(SEXP plan, SEXP setup, SEXP vars, SEXP solver, SEXP weights, SEXP ridge, SEXP rhs, SEXP diag)
+SEXP xtx_gop_build(SEXP plan, SEXP x, SEXP solver, SEXP weights, SEXP ridge, SEXP rhs, SEXP diag)
 {
     sctx S;
     int kind = INTEGER_RO(plan)[XTX_GOP_KIND], p = INTEGER_RO(plan)[XTX_GOP_NCOL], nrhs = isNull(rhs) ? 0 : ncols(rhs);
-    PROTECT(kind ? build_sctx(&S, setup, vars) : R_NilValue);
+    PROTECT(kind ? build_sctx(&S, x) : R_NilValue);
     if (!isReal(ridge) || length(ridge) != p || (kind && ((nrhs && (!isReal(rhs) || nrows(rhs) != S.n)) ||
                                     (!isNull(weights) && (!isReal(weights) || XLENGTH(weights) != S.n)))) ||
         (!kind && (!isReal(diag) || length(diag) != p)))

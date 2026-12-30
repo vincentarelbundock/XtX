@@ -139,7 +139,7 @@ xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
 ## the dense matrix of a combination
 xtx_comb_dense <- function(x) {
     if (jac_kernel_ok(x)) {
-        J <- do.call(.Call, c(list(C_xtx_jac_dense), jac_args(x), list(design_threads())))
+        J <- .Call(C_xtx_jac_dense, x, design_threads())
         ## with a NaN anywhere, use R's arithmetic, whose NaN payloads
         ## (NA or NaN) the kernel cannot guarantee to reproduce
         if (is.null(attr(J, "xtx_nan"))) {
@@ -181,11 +181,6 @@ as_jac <- function(x) {
     J <- xtx_combine(x)
     J$cache <- x$cache # a design's groups are those of its plain combination
     J
-}
-
-## The arguments of the row kernels for J (NULL for no design)
-jac_args <- function(J) {
-    list(J$design$setup, J$design$vars, J$scale, J$design2$setup, J$design2$vars, J$scale2)
 }
 
 jac_kernel_ok <- function(J) {
@@ -235,10 +230,7 @@ xtx_mult <- function(x, beta) {
         out <- as.matrix(J) %*% B
     } else {
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
-        out <- do.call(
-            .Call,
-            c(list(C_xtx_jac_mult), jac_args(J), list(B, if (is.null(g)) NULL else g$first, design_threads()))
-        )
+        out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
     }
     unname(out)
@@ -291,7 +283,7 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
         first <- g$first
         if (!is.null(codes)) codes <- codes[first]
     }
-    do.call(.Call, c(list(C_xtx_jac_crossprod), jac_args(J), list(W, codes, G, first, design_threads())))
+    .Call(C_xtx_jac_crossprod, J, W, codes, G, first, design_threads())
 }
 
 ## The codes 1..G of a vector of groups, in the order of rowsum(): the
@@ -575,7 +567,7 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
             if (!always && !xtx_dedup_bound_below(J, limit)) {
                 return(NULL)
             }
-            g <- do.call(.Call, c(list(C_xtx_row_groups), jac_args(J)))
+            g <- .Call(C_xtx_row_groups, J)
             names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
@@ -784,7 +776,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 ## Average number of entries per row over the first rows (a cost estimate),
 ## cached.
 xtx_row_cost <- function(J) {
-    xtx_memo(J$cache, "entries", do.call(.Call, c(list(C_xtx_jac_entries_mean), jac_args(J), list(256L))))
+    xtx_memo(J$cache, "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
 }
 
 #' @rdname design_methods
@@ -1440,23 +1432,8 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         codes <- codes[keep]
         w <- w[keep]
     }
-    do.call(
-        .Call,
-        c(
-            list(C_xtx_jac_gram_sel),
-            jac_args(A),
-            jac_args(B),
-            list(
-                if (is.null(cx)) NULL else as.integer(cx),
-                if (sym || is.null(cy)) NULL else as.integer(cy),
-                w,
-                rows,
-                codes,
-                as.integer(G),
-                design_threads()
-            )
-        )
-    )
+    .Call(C_xtx_jac_gram_sel, A, B, if (is.null(cx)) NULL else as.integer(cx),
+          if (sym || is.null(cy)) NULL else as.integer(cy), w, rows, codes, as.integer(G), design_threads())
 }
 
 xtx_direct_numeric <- function(x) {
@@ -1509,7 +1486,7 @@ xtx_cross <- function(x, y) {
     w <- if (!is.null(tx$scale) || !is.null(ty$scale)) {
         xtx_row_vector(xtx_scale_product(tx$scale %||% 1, ty$scale %||% 1), nrow(x))
     }
-    .Call(C_xtx_cross, tx$design$setup, tx$design$vars, ty$design$setup, ty$design$vars, w, the$table_cap, design_threads())
+    .Call(C_xtx_cross, tx$design, ty$design, w, the$table_cap, design_threads())
 }
 
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
@@ -1572,7 +1549,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
             first <- g$first
         }
     }
-    out <- do.call(.Call, c(list(C_xtx_jac_gram_sel), jac_args(A), jac_args(B), list(NULL, NULL, w, first, NULL, 1L, design_threads())))
+    out <- .Call(C_xtx_jac_gram_sel, A, B, NULL, NULL, w, first, NULL, 1L, design_threads())
     dimnames(out) <- nm
     out
 }

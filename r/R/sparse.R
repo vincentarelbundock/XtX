@@ -12,7 +12,7 @@ xtx_sparse <- function(x) {
         return(methods::as(methods::as(X, "generalMatrix"), "CsparseMatrix"))
     }
     ## from the row entries, O(n + nnz + p)
-    parts <- do.call(.Call, c(list(C_xtx_jac_sparse), jac_args(J), list(design_threads())))
+    parts <- .Call(C_xtx_jac_sparse, J, design_threads())
     d <- dim(x)
     dn <- dimnames(x)
     if (is.null(dn[[1L]]) && is.null(dn[[2L]])) {

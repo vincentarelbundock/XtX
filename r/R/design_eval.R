@@ -79,7 +79,7 @@ xtx_joint_prediction <- function(x, b, V) {
         st <- xtx_struct_single(as_jac(x), b)
         if (!is.null(st) && xtx_safe_product(V) &&
             !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V))) {
-            ans <- .Call(C_xtx_contract_predict, st$design$setup, st$design$vars, b, V,
+            ans <- .Call(C_xtx_contract_predict, st$design, b, V,
                          the$table_cap, design_threads())
             if (!is.null(ans)) {
                 if (!is.null(st$scale)) {
@@ -90,23 +90,20 @@ xtx_joint_prediction <- function(x, b, V) {
             }
         }
     }
-    args <- cols <- NULL
+    J <- cols <- NULL
     if (xtx_is_sub(x) && nrow(x) && ncol(x)) {
-        J <- as_jac(xtx_sub_of(x))
+        parent <- as_jac(xtx_sub_of(x))
         # A repeated or permuted subset uses the parent's projection order.
         # Keep its existing cancellation behavior.
-        if (!is.unsorted(xtx_sub_cols(x), strictly = TRUE) && !is.null(xtx_struct_single(J, b))) {
+        if (!is.unsorted(xtx_sub_cols(x), strictly = TRUE) && !is.null(xtx_struct_single(parent, b))) {
             cols <- xtx_sub_cols(x)
-            args <- jac_args(J)
+            J <- parent
         }
     }
     if (is.null(cols)) {
         if (!inherits(x, "xtx_matrix") || !jac_kernel_ok(J <- as_jac(x))) return(NULL)
-        args <- jac_args(J)
     }
-    if (!is.null(args))
-        return(do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, NULL, design_threads()))))
-    NULL
+    .Call(C_xtx_jac_predict, J, cols, b, V, NULL, design_threads())
 }
 
 ## Execute a compiled local row graph. NULL tells the scheduler to keep

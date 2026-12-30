@@ -25,22 +25,23 @@ CHUNK = _core.DENSE_CHUNK
 
 def xty(D, Y):
     """X'Y (p x K); Y None: the column sums (p x 1)."""
-    return _core.contract_xty(D.n, D.p, D._core_terms(), Y, D._threads())
+    return _core.contract_xty(D._core_design(), Y, D._threads())
 
 
 def gram(D, w=None, Y=None):
     """[X Y]' diag(w) [X Y]."""
-    return _core.gram(D.n, D.p, D._core_terms(), w, Y, D._threads())
+    return _core.gram(D._core_design(), w, Y, D._threads())
 
 
 def mult(D, B):
     """X B (n x K), B p x K."""
-    return _core.contract_mult(D.n, D.p, D._core_terms(), B, D._threads())
+    return _core.contract_mult(D._core_design(), B, D._threads())
 
 
 def quad(D, V):
     """diag(X V X') (n), or None when the tables would be too large."""
-    return _core.contract_quad(D.n, D.p, D._core_terms(), V, float(QUAD_CAP), D._threads())
+    out = _core.contract_predict(D._core_design(), None, V, float(QUAD_CAP), D._threads())
+    return None if out is None else out[1]
 
 
 def quad_sparse_rows(D):
@@ -48,15 +49,15 @@ def quad_sparse_rows(D):
     xtx_quad_sparse_rows(): a wide design with few non-zeros per row.)"""
     ok = D._cache.get("quad_sparse")
     if ok is None:
-        ok = _core.contract_quad_sparse(D.n, D.p, D._core_terms())
+        ok = _core.contract_quad_sparse(D._core_design())
         D._cache["quad_sparse"] = ok
     return ok
 
 
 def gsum(D, codes, G, w=None):
     """Sums of the columns of X by group (G x p), weighted by w; None when the core prefers the row entries."""
-    cells = _core.gsum(D.n, D.p, D._core_terms(), codes, G, w, D._threads())
-    return None if cells is None else _core.contract_gsum(D.n, D.p, D._core_terms(), cells)
+    cells = _core.gsum(D._core_design(), codes, G, w, D._threads())
+    return None if cells is None else _core.contract_gsum(D._core_design(), cells)
 
 
 def dense_chunks(D, chunk=CHUNK):

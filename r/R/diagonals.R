@@ -57,7 +57,7 @@ gram_diagonal <- function(x, weights = NULL) {
         g <- if (!is.null(st)) xtx_struct_gram_diag(st, weights)
         g %||%
             if (jac_kernel_ok(J)) {
-                do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(weights, NULL, design_threads())))
+                .Call(C_xtx_jac_gram_diag, J, weights, NULL, design_threads())
             } else {
                 X <- as.matrix(J)
                 if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
@@ -76,7 +76,7 @@ gram_diagonal <- function(x, weights = NULL) {
 xtx_struct_gram_diag <- function(st, w) {
     ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
     ww <- xtx_row_vector(ww, nrow(st$design))
-    out <- .Call(C_xtx_struct_gram_diag, st$design$setup, st$design$vars, ww, design_threads())
+    out <- .Call(C_xtx_struct_gram_diag, st$design, ww, design_threads())
     if (xtx_all_finite(out)) out else NULL
 }
 
