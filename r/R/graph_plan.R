@@ -92,11 +92,14 @@ xtx_plan_value <- function(x, graph = NULL) {
 ## The record of an operation: its kind, whether it sums over rows, and its
 ## inputs.
 xtx_plan_record <- function(graph, op, args, scan) {
-    deps <- unique(xtx_graph_refs(args, graph)) - 1L
+    deps <- unique(xtx_graph_refs(args, graph))
+    deps <- if (is.null(deps)) integer() else deps - 1L
     kind <- xtx_plan_kind(op, args)
     if (is.null(kind)) return(c(0L, scan, length(deps), deps))
-    inputs <- vapply(kind[[2L]], xtx_plan_number, 1L, graph = graph, USE.NAMES = FALSE)
-    inputs <- c(inputs, setdiff(deps, inputs))
+    operands <- kind[[2L]]
+    inputs <- integer(length(operands))
+    for (i in seq_along(operands)) inputs[i] <- xtx_plan_number(graph, operands[[i]])
+    inputs <- c(inputs, deps[match(deps, inputs, 0L) == 0L])
     c(the$plan$kind[[kind[[1L]]]], scan, length(inputs), inputs)
 }
 
@@ -108,7 +111,8 @@ xtx_plan_shared <- function(graph, record) {
     if (!record[1L] || length(outside) == length(inputs)) return(FALSE)
     if (record[1L] == the$plan$kind[["lookup"]]) return(TRUE)
     number <- the$plan$type[c("double", "integer", "logical")]
-    all(vapply(graph$about[outside], function(a) a[1L] %in% number && !a[2L], NA))
+    for (about in graph$about[outside]) if (about[2L] || !about[1L] %in% number) return(FALSE)
+    TRUE
 }
 
 ## The stages and the steps of the block. `state` has one number for each
