@@ -27,9 +27,9 @@ class RemoteGroups:
 
     The counterpart of :class:`Groups` for a :class:`RemoteDesign`: the groups are the values of one column
     of the design's table, among the rows of the design, sorted (numbers in increasing order, strings by code
-    point, the values of an ENUM type as it declares them, as :func:`design_groups` and ``design_statistic(D, by="column")`` order them).  The levels are read
-    once, when first needed; every operation then groups in the database and returns its results in
-    the order of ``levels``:
+    point, the values of an ENUM type as it declares them; ``design_statistic(D, by="column")`` sorts those by
+    value).  The levels are read once, when first needed; every operation then groups in the database and
+    returns its results in the order of ``levels``:
 
     * ``design_statistic(D, "sum" | "mean", by=g, weights=...)``: sums or means of the columns of the design
       within each group, an array in the order of the levels (the statements of ``by="column"``);

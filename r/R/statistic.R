@@ -83,7 +83,9 @@
 #'   [design_groups()], a list of groupings (the statistic within each of
 #'   them), in memory a vector of groups with
 #'   one value per row (any atomic type, as for [rowsum()]), for a remote
-#'   design a column name or a `DBI::SQL()` expression.
+#'   design a column name or a `DBI::SQL()` expression. The groups are sorted
+#'   (see *Levels and their order* in [design_groups()]) and a missing key is an
+#'   error.
 #' @param weights `NULL`, or weights: one column over the rows of `x`, in the same
 #'   form as a column `x` (in memory a numeric vector with one value per
 #'   row; for a remote design a remote column, a column name or a

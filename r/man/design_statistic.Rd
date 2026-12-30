@@ -27,7 +27,9 @@ one of the grouping diagnostics described above.}
 \code{\link[=design_groups]{design_groups()}}, a list of groupings (the statistic within each of
 them), in memory a vector of groups with
 one value per row (any atomic type, as for \code{\link[=rowsum]{rowsum()}}), for a remote
-design a column name or a \code{DBI::SQL()} expression.}
+design a column name or a \code{DBI::SQL()} expression. The groups are sorted
+(see \emph{Levels and their order} in \code{\link[=design_groups]{design_groups()}}) and a missing key is an
+error.}
 
 \item{weights}{\code{NULL}, or weights: one column over the rows of \code{x}, in the same
 form as a column \code{x} (in memory a numeric vector with one value per

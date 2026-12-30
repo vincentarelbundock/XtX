@@ -59,7 +59,9 @@
 #' columns, in the order that the type declares. Every statistic of a remote
 #' design has its groups in this order, also with `by` the name of a column.
 #' Numbers that R would round, such as `BIGINT` values from 2^53, keep their
-#' groups apart: their levels are strings with all the digits.
+#' groups apart: their levels are strings with all the digits. A character
+#' vector given as `by` for a design in memory is sorted in the locale of the
+#' session instead, as [rowsum()] does.
 #'
 #' @section Missing keys:
 #' Every row of the design must have a group: a key with a missing value

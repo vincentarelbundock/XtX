@@ -979,11 +979,13 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         components of the bipartite graph linking the two groupings.
     by
         None, or one group label per row (an array, a pandas Series, a
-        polars Series): then one row of results per group, the groups in
-        sorted order. Or a :class:`Groups` made by :func:`design_groups`
-        on this design (rows in the order of its levels). For a remote
-        design: a column of the table, a SQL expression (a string), a
-        column of the design, or a :class:`RemoteGroups` made by
+        polars Series): then one row of results per group, sorted by value
+        (also a categorical; strings with upper case before lower case).
+        A missing label is an error. Or a :class:`Groups` made by
+        :func:`design_groups` on this design (rows in the order of its
+        levels). For a remote design: a column of the table, a SQL
+        expression (a string) or a column of the design, sorted by value
+        (also an ENUM), or a :class:`RemoteGroups` made by
         :func:`design_groups` on this design.
     weights
         Optional row weights w: ``"sum"`` is sum(w x) and ``"mean"`` is
