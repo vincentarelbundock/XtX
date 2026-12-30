@@ -50,7 +50,7 @@
 #'   [is.finite()], [is.infinite()] and the functions of the `Math` group
 #'   (`exp()`, `log()` with a base (a number or a column), `sqrt()`, `abs()`, ...), with R's
 #'   missing values (SQL `NULL` is `NA`, and `NaN` stays `NaN`).
-#'   `col_ifelse()`, `col_pmin()` and `col_pmax()` combine columns, and
+#'   `col_ifelse()` combines columns, and
 #'   `sum()`, `mean()`, `min()`, `range()`, `any()`, ... summarize them, in
 #'   one query (see `column_arithmetic`), and [design_statistic()] gives the
 #'   sums or means of several columns at once, or within groups.

@@ -45,17 +45,16 @@
 ##                         (Math group; log(x, base) with a number or a
 ##                         column as base, as R: xtx_column_log())
 ##   xtx_c_pmin xtx_c_pmax xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
-##   xtx_c_const(like, value) xtx_c_lgamma xtx_c_round (half to even)
+##   xtx_c_const(like, value)
 ##   xtx_c_is_finite (NaN-safe) xtx_c_present (not NA or NaN: !is.na)
 ##   xtx_c_on(col, x) (the column carried over to design x, made from its own)
-##   xtx_c_count(cond, negate) (1 where cond is TRUE, to sum)
 ##   xtx_c_freeze(col, table) (computed once: remotely a projection node;
 ##                         with table = TRUE, a temporary table of the rows
 ##                         used with the columns of the source and the values)
 ##   xtx_c_pnorm xtx_c_qnorm xtx_c_dnorm xtx_c_pcauchy
 ##                         (remotely the DuckDB macros of xtx_sql_macros(), as
 ##                         R computes them: pnorm/dnorm/pcauchy to rounding,
-##                         qnorm to one ulp; xtx_c_mexpm1m(u) = -expm1(-u))
+##                         qnorm to one ulp)
 ##
 ## NA semantics: SQL NULL is R's NA, IEEE NaN is NaN; arithmetic propagates
 ## both as R does (NULL op x is NULL). Sums over rows (xtx_colsum) return NA
@@ -871,7 +870,7 @@ xtx_column_log <- function(x, base) {
 ## NaN (that of y where both are missing, as R's pmax takes the later
 ## missing argument). NULLIF(v, NaN) is NULL where v is NA or NaN. With a
 ## finite number on one side, the column is kept where it is missing or
-## beyond the number. (The fits use xtx_fast_pmax/xtx_fast_pmin, below.)
+## beyond the number.
 xtx_c_pmax <- function(x, y) {
     f <- xtx_column_frame(x, y)
     if (is.null(f)) {
@@ -888,40 +887,17 @@ xtx_c_pmin <- function(x, y) {
     xtx_column(f, xtx_sql_fn("least", xtx_column_arith(x), xtx_column_arith(y)))
 }
 
-## Internal pmax/pmin for the fits (qpr8), only where the inputs are never
-## missing: remotely DuckDB's greatest() and least(), which name each
-## operand once. The CASE of xtx_c_pmax/xtx_c_pmin repeats its operand, and the
-## links nest them around eta inside the pnorm/dnorm macros, which repeat
-## their argument again (a small probit fit: 1.3 s -> 3.4 s). They give
-## pmax/pmin wherever no input is NA or NaN (greatest() skips NULL; least()
-## skips NULL and NaN); each use states why its inputs are not. In memory:
-## pmax/pmin.
+## pmax where the inputs are never missing (qpr8): remotely DuckDB's
+## greatest(), which names each operand once and gives pmax wherever no
+## input is NA or NaN (it skips NULL). The CASE of xtx_c_pmax repeats its
+## operand, and fits nest it around eta inside the pnorm/dnorm macros,
+## which repeat their argument again (a small probit fit: 1.3 s -> 3.4 s).
 xtx_fast_pmax <- function(x, y) {
     f <- xtx_column_frame(x, y)
     if (is.null(f)) {
         return(pmax(x, y))
     }
     xtx_column(f, sprintf("greatest(%s, %s)", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-xtx_fast_pmin <- function(x, y) {
-    f <- xtx_column_frame(x, y)
-    if (is.null(f)) {
-        return(pmin(x, y))
-    }
-    xtx_column(f, sprintf("least(%s, %s)", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-## Internal log for the fits (qpr8), only where x is positive by
-## construction (or NULL): remotely DuckDB's ln(), which names x once (the
-## CASE of log(), R's log of 0 and of negative numbers, names it three
-## times; at 0 and below, ln() gives -Inf and NaN in DuckDB 2.0 but older
-## versions refuse them). In memory: log().
-xtx_fast_log <- function(x) {
-    if (!xtx_is_column(x)) {
-        return(log(x))
-    }
-    xtx_column(unclass(x)$frame, sprintf("ln(CAST(%s AS DOUBLE))", unclass(x)$sql))
 }
 
 ## (in memory a numeric vector: `no` with `yes` where test is TRUE and NA
@@ -1070,7 +1046,6 @@ xtx_c_pnorm <- function(x) xtx_c_macro(x, stats::pnorm, "xtx_pnorm")
 xtx_c_qnorm <- function(x) xtx_c_macro(x, stats::qnorm, "xtx_qnorm")
 xtx_c_dnorm <- function(x) xtx_c_macro(x, stats::dnorm, "xtx_dnorm")
 xtx_c_pcauchy <- function(x) xtx_c_macro(x, stats::pcauchy, "xtx_pcauchy")
-xtx_c_mexpm1m <- function(x) xtx_c_macro(x, function(u) -expm1(-u), "xtx_mexpm1m")
 
 ## The values of a column in R (remotely: all its rows; for small data).
 xtx_p_collect <- function(x) {
@@ -1486,8 +1461,8 @@ design_output <- function(x, cols, memory = identity, na = NULL, design = FALSE,
 
 ## DuckDB macros for the distribution functions of remote columns, as R
 ## computes them (from the GLM work, kata/402b-glm): xtx_pnorm, xtx_qnorm
-## (one ulp), xtx_dnorm, xtx_pcauchy and xtx_mexpm1m(u) = -expm1(-u). Created
-## once per connection. The four distributions give NULL for NULL and NaN
+## (one ulp), xtx_dnorm and xtx_pcauchy. Created once per connection. They
+## give NULL for NULL and NaN
 ## for NaN, as R gives NA and NaN (DuckDB orders NaN above every number:
 ## x > 0 holds for it).
 ## The macro of expm1() of a remote column, created at its first use on a
@@ -1692,15 +1667,11 @@ xtx_sql_macros <- function(D) {
         x1
     )
     pc <- "CASE WHEN abs(x) > 1 THEN (CASE WHEN x > 0 THEN 1 - atan(1 / x) / pi() ELSE -atan(1 / x) / pi() END) ELSE 0.5 + atan(x) / pi() END"
-    ## -expm1(-u) for u >= 0, Kahan's trick: (1 - w) u / -ln(w), w = exp(-u)
-    em <- "CASE WHEN u > 40 THEN 1.0 WHEN exp(-u) = 1 THEN u ELSE (1 - exp(-u)) * u / (-ln(exp(-u))) END"
-
     for (m in list(
         c("xtx_pnorm", "x", pn),
         c("xtx_qnorm", "p", qn),
         c("xtx_dnorm", "x", dn),
-        c("xtx_pcauchy", "x", pc),
-        c("xtx_mexpm1m", "u", em)
+        c("xtx_pcauchy", "x", pc)
     )) {
         xtx_execute(D, sprintf("CREATE OR REPLACE TEMP MACRO %s(%s) AS (%s)", m[1L], m[2L], m[3L]))
     }
@@ -1936,21 +1907,6 @@ xtx_c_const <- function(like, value) {
     xtx_column(unclass(like)$frame, xtx_sql_double(value))
 }
 
-xtx_c_lgamma <- function(x) {
-    if (!xtx_is_column(x)) {
-        return(lgamma(x))
-    }
-    xtx_column(unclass(x)$frame, sprintf("lgamma(%s)", xtx_column_arith(x)))
-}
-
-## round half to even, as R's round(x)
-xtx_c_round <- function(x) {
-    if (!xtx_is_column(x)) {
-        return(round(x))
-    }
-    xtx_column(unclass(x)$frame, sprintf("round_even(%s, 0)", xtx_column_arith(x)))
-}
-
 ## is.finite, NaN-safe (in DuckDB, NaN = NaN and NaN > 0 are true)
 xtx_c_is_finite <- function(x) {
     if (!xtx_is_column(x)) {
@@ -1989,24 +1945,6 @@ xtx_c_present <- function(x) {
         sprintf("COALESCE(NOT isnan(CAST(%s AS DOUBLE)), FALSE)", sql)
     )
     xtx_column(unclass(x)$frame, one, notnull = TRUE, lgl = TRUE)
-}
-
-## The rows where a logical column is TRUE (with negate, where it is not
-## TRUE: FALSE or missing), as a column to sum: 1 or 0. In memory a logical
-## vector, which sums as 0/1.
-xtx_c_count <- function(cond, negate = FALSE) {
-    if (!xtx_is_column(cond)) {
-        if (anyNA(cond)) {
-            cond <- !is.na(cond) & cond
-        }
-        return(if (negate) !cond else cond)
-    }
-    sql <- unclass(cond)$sql
-    xtx_column(
-        unclass(cond)$frame,
-        sprintf(if (negate) "CASE WHEN %s THEN 0 ELSE 1 END" else "CASE WHEN %s THEN 1 ELSE 0 END", sql),
-        notnull = TRUE
-    )
 }
 
 ## A column computed once. Remotely, without `table`: a node whose columns

@@ -1,7 +1,6 @@
 ## Column arithmetic for package developers (Kata design.matrix#tapx): the
 ## Summary group, mean(), round/signif/trunc/gamma/lgamma on remote columns,
-## and the exported helpers col_ifelse(), col_pmin(), col_pmax(),
-## design_statistic() of columns. Each result on a DuckDB table is compared with base R on the
+## col_ifelse(), pmin() and pmax() in with(), design_statistic() of columns. Each result on a DuckDB table is compared with base R on the
 ## same values in memory (where a column is a plain vector), over NA, NaN,
 ## Inf and -Inf. Only exported functions (and base R, DBI) are called.
 if (!at_home()) {
@@ -14,8 +13,8 @@ source("helpers.R")
 library(XtX)
 
 expect_true("design_statistic" %in% getNamespaceExports("XtX"))
-expect_false(any(c("col_ifelse", "col_pmin", "col_pmax") %in% getNamespaceExports("XtX")))
-expect_false(any(c("col_sums", "group_sums", "group_means", "design_group_sums") %in% getNamespaceExports("XtX")))
+expect_false(any("col_ifelse" %in% getNamespaceExports("XtX")))
+expect_false(any(c("col_sums", "group_sums", "group_means") %in% getNamespaceExports("XtX")))
 
 ## Values whose sums and products are exact in any order, so that remote
 ## results are identical() to R's.
@@ -305,22 +304,20 @@ expect_identical(col_ifelse(d$a > 0, 1L, 0L), as.double(ifelse(d$a > 0, 1L, 0L))
 expect_identical(col_ifelse(c(TRUE, NA, FALSE), c(1, 2, 3), 0), c(1, NA, 0))
 expect_identical(col_ifelse(logical(), 1, 0), numeric())
 
-## col_pmin() and col_pmax(): pmin()/pmax() with R's missing values
-for (f in c("col_pmin", "col_pmax")) {
-    fun <- match.fun(f)
-    base <- match.fun(sub("col_", "", f))
-    check(fun(a, b), base(d$a, d$b), paste0(f, "(a, b)"))
-    check(fun(b, a), base(d$b, d$a), paste0(f, "(b, a)"))
-    for (cc in list(0, 1, -2.5, Inf, -Inf, NA, NaN)) {
-        check(fun(a, cc), base(d$a, cc), sprintf("%s(a, %s)", f, cc))
-        check(fun(cc, a), base(cc, d$a), sprintf("%s(%s, a)", f, cc))
-    }
-    expect_identical(fun(d$a, d$b), base(d$a, d$b))
-    expect_identical(fun(2, 3), base(2, 3))
+## pmin() and pmax() in with(): R's missing values
+check(with(R, pmin(a, b)), pmin(d$a, d$b), "pmin(a, b)")
+check(with(R, pmin(b, a)), pmin(d$b, d$a), "pmin(b, a)")
+check(with(R, pmax(a, b)), pmax(d$a, d$b), "pmax(a, b)")
+check(with(R, pmax(b, a)), pmax(d$b, d$a), "pmax(b, a)")
+for (cc in list(0, 1, -2.5, Inf, -Inf, NA, NaN)) {
+    check(with(R, pmin(a, cc)), pmin(d$a, cc), sprintf("pmin(a, %s)", cc))
+    check(with(R, pmin(cc, a)), pmin(cc, d$a), sprintf("pmin(%s, a)", cc))
+    check(with(R, pmax(a, cc)), pmax(d$a, cc), sprintf("pmax(a, %s)", cc))
+    check(with(R, pmax(cc, a)), pmax(cc, d$a), sprintf("pmax(%s, a)", cc))
 }
 ## nested clamps, and on a multi-column column
-check(col_pmax(col_pmin(a, 2), -1), pmax(pmin(d$a, 2), -1), "clamp")
-P2 <- as.data.frame(col_pmax(Pr[, 1:2], 3), keep = "id", nm = c("p1", "p2"))
+check(with(R, pmax(pmin(a, 2), -1)), pmax(pmin(d$a, 2), -1), "clamp")
+P2 <- as.data.frame(with(R, pmax(Pr[, 1:2], 3)), keep = "id", nm = c("p1", "p2"))
 P2 <- P2[order(P2$id), ]
 expect_identical(unname(cbind(P2$p1, P2$p2)), pmax(Pm[, 1:2], 3))
 
@@ -356,16 +353,16 @@ expect_identical(design_statistic(list(x = col_ifelse(is.na(a), 0, a)), "sum"), 
 ## ---- errors: columns of two designs, vectors with remote columns, designs ----
 R2 <- design_matrix(y ~ id, con, table = "d")
 a2 <- design_column(R2, "a")
-expect_error(col_pmin(a, a2), "different remote designs")
-expect_error(col_pmax(a, a2), "different remote designs")
+expect_error(with(R, pmin(a, a2)), "different remote designs")
+expect_error(with(R, pmax(a, a2)), "different remote designs")
 expect_error(col_ifelse(a > 0, a2, 0), "different remote designs")
 expect_error(design_statistic(list(a, a2), "sum"), "different remote designs")
 expect_error(sum(a, a2), "different remote designs")
-expect_error(col_pmin(a, d$b), "combine only with numbers")
+expect_error(with(R, pmin(a, d$b)), "cannot be paired")
 expect_error(col_ifelse(a > 0, d$b, 0), "combine only with numbers")
 expect_error(sum(a, "x"), "combine only with numbers")
-expect_error(col_pmin(R, 1), "is a design")
-expect_error(col_pmin("x", 1), "must be a column or a number")
+expect_error(col_ifelse(a > 0, R, 1), "is a design")
+expect_error(col_ifelse(a > 0, "x", 1), "must be a column or a number")
 expect_error(col_ifelse("x", 1, 0), "logical")
 expect_error(sum(a, foo = 1), "unknown argument")
 
@@ -405,7 +402,7 @@ huber_step <- function(D, b, k = 1.345) {
     e <- col_compute(y - drop(D %*% b))
     s <- sqrt(sum(e^2) / (nrow(D) - ncol(D)))
     u <- abs(e) / s
-    w <- col_pmin(1, k / u)
+    w <- col_ifelse(u > k, k / u, 1)
     b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
     list(
         coef = b1,

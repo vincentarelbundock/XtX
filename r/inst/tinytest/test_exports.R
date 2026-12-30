@@ -22,7 +22,7 @@ hidden <- setdiff(
 pd <- utils::getParseData(parse(text = unlist(lapply(fns, function(f) deparse(get(f, ns)))), keep.source = TRUE))
 msgs <- pd$text[pd$token == "STR_CONST"]
 named <- vapply(hidden, function(h) any(grepl(paste0("\\b", h, "\\("), msgs)), NA)
-expect_true(length(hidden) > 20L && length(msgs) > 1000L)
+expect_true(length(hidden) > 10L && length(msgs) > 1000L)
 expect_identical(hidden[named], character())
 
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))

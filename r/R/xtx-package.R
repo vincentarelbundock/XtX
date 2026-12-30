@@ -29,10 +29,8 @@
 ## the GLM families on columns, the absorption of fixed effects and
 ## their C kernels (the solver of the reduced system, the fused kernels of
 ## the fits) are in xtx.fit, internals xf_*. XtX keeps the designs, their
-## products and decompositions, columns, groupings and remote designs, and
-## has an internal function for each operation xtx.fit is written with:
-## bare group codes and keys (group_codes.R), and col_math(). See NAMESPACE
-## for the public API.
+## products and decompositions, columns, groupings and remote designs. See
+## NAMESPACE for the public API, the only one that xtx.fit calls.
 
 #' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'

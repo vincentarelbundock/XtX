@@ -16,7 +16,6 @@ xtx_p_column <- XtX:::xtx_p_column
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_c_cbind <- XtX:::xtx_c_cbind
 xtx_c_ifelse <- XtX:::xtx_c_ifelse
-xtx_c_count <- XtX:::xtx_c_count
 xtx_c_present <- XtX:::xtx_c_present
 xtx_c_is_finite <- XtX:::xtx_c_is_finite
 xtx_c_key <- XtX:::xtx_c_key
@@ -217,10 +216,9 @@ expect_equal(m[order(m[, 1]), 2], suppressWarnings(log1p(lpv)), tolerance = 1e-1
 ## ifelse and counts: a NA test gives NA (ifelse) and does not count
 check(xtx_c_ifelse(a > 0, a, 7), xtx_c_ifelse(d$a > 0, d$a, 7), "ifelse")
 check(xtx_c_ifelse(a == b, 1, 0), xtx_c_ifelse(d$a == d$b, 1, 0), "ifelse ==")
-check(xtx_c_count(a > b), xtx_c_count(d$a > d$b), "count")
-check(xtx_c_count(a > b, negate = TRUE), xtx_c_count(d$a > d$b, negate = TRUE), "count negate")
-expect_equal(xtx_colsum(xtx_c_count(a != 0)), sum(xtx_c_count(d$a != 0)))
-expect_equal(xtx_colsum(xtx_c_count(is.na(a))), sum(is.na(d$a)))
+expect_equal(sum(a > b, na.rm = TRUE), sum(d$a > d$b, na.rm = TRUE))
+expect_equal(sum(a != 0, na.rm = TRUE), sum(d$a != 0, na.rm = TRUE))
+expect_equal(sum(is.na(a)), sum(is.na(d$a)))
 
 ## complete keys: NaN is missing in both (complete.cases); a text or
 ## integer key only NA

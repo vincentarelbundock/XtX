@@ -149,6 +149,5 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(xtx_colsum(rr$cols$b), sum(dd$x + 1)))
     expect_true(same(xtx_colsum(rr$cols$c), sum(dd$x^2 + 1)))
     expect_true(same(crossprod(xtx_p_subset(rr$x, rr$cols$s)), crossprod(Xr[dd$x > 0, ])))
-    expect_true(same(XtX:::xtx_p_collect(XtX:::xtx_c_lgamma(w))[1:3], lgamma(dd$w[1:3])))
     test_con_done(con)
 }

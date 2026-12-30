@@ -1,6 +1,6 @@
 ## The exported functions that fitting code builds on (the fits themselves
 ## are in xtx.fit, which tests its own API): design_output(),
-## col_const(), cbind() and rowSums() of columns, col_compute(table =
+## cbind() and rowSums() of columns, col_compute(table =
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
 if (!at_home()) {
@@ -31,10 +31,7 @@ d$a[1] <- 99L
 
 M <- design_matrix(y ~ x + f, d)
 
-## ---- columns: col_const(), cbind(), rowSums(), col_compute(table = FALSE) ----
-expect_identical(col_const(M, 2), rep(2, n))
-expect_identical(col_const(d$y, 0), rep(0, n))
-expect_error(col_const(M, 1:2))
+## ---- columns: cbind(), rowSums(), col_compute(table = FALSE) ----
 expect_identical(col_compute(d$y, table = FALSE), d$y)
 ## missing values propagate; col_ifelse(is.na(v), 0, v) drops them, per column
 yn <- d$y
@@ -76,7 +73,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     yr <- design_column(R, "y")
     wr <- design_column(R, "w")
     ## columns
-    expect_equal(sum(col_const(R, 2)), 2 * n)
     cb <- cbind(yr, 1, wr)
     expect_equal(dim(cb), c(n, 3L))
     expect_true(same(sum(rowSums(cb)), sum(d$y + 1 + d$w)))

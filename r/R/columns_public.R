@@ -1,10 +1,9 @@
 ## Column arithmetic for package developers (Kata design.matrix#tapx, tier
 ## T1 of the pg3k decision): base generics on the public column type
 ## (Summary group, mean, the Math cases round/signif/trunc/gamma/lgamma
-## that primitives.R does not cover) and the exported helpers col_ifelse(),
-## col_pmin() and col_pmax(), thin wrappers of xtx_c_ifelse(), xtx_c_pmin()
-## and xtx_c_pmax(). The sums of several columns in one query
-## (xtx_column_sums()) serve design_statistic() (statistic.R).
+## that primitives.R does not cover) and col_ifelse(), the ifelse() of
+## with(). The sums of several columns in one query (xtx_column_sums())
+## serve design_statistic() (statistic.R).
 ##
 ## In memory a column is a plain numeric vector, so base R applies and the
 ## helpers call base R (or the xtx_c_ function, which in memory computes as
@@ -122,10 +121,9 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #' in memory a column is a numeric vector, and remotely a `design_column`
 #' has methods for the same functions, which compute in the database and
 #' return the same values as base R on the vector. Together with
-#' `col_ifelse()`, `col_pmin()` and `col_pmax()`, which cover what base R
-#' cannot dispatch on, and [design_statistic()] for the sums or means of
-#' several columns in one query, the same code runs on a data frame and on
-#' a database table.
+#' `col_ifelse()`, which covers what base R cannot dispatch on, and
+#' [design_statistic()] for the sums or means of several columns in one
+#' query, the same code runs on a data frame and on a database table.
 #'
 #' @section Base generics on remote columns:
 #' * Arithmetic and comparisons (`+`, `-`, `*`, `/`, `^`, `==`, `<`, ...,
@@ -155,8 +153,7 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #' `NA`, else `NaN` (as base R: an `NA` trumps a `NaN`), and with no value
 #' left, `Inf` or `-Inf` with base R's warning. `any()` and `all()` are
 #' three-valued, a `NaN` counting as `NA`. `col_ifelse()` gives `NA` where
-#' the test is `NA`; `col_pmin()` and `col_pmax()` give `NA` or `NaN`
-#' where either value is, as `pmin()` and `pmax()`.
+#' the test is `NA`.
 #'
 #' Remote values are doubles: a logical remote column (a comparison) sums
 #' to a double, where base R gives an integer, and `as.vector()` returns it
@@ -171,15 +168,10 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #'   it is `FALSE`, `NA` where it is `NA`; `yes` and `no` are columns or
 #'   numbers. In memory as [ifelse()], but always a double vector, without
 #'   the attributes of `test`.
-#' * `col_pmin(a, b)`, `col_pmax(a, b)`: the parallel minimum and maximum of
-#'   two columns, or of a column and a number, as [pmin()] and [pmax()].
 #' * The sums of several columns in one query are
 #'   `design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0,
 #'   z)), "sum")` (see [design_statistic()]): one value per column, named
 #'   after the list. Missing values are replaced first with `col_ifelse()`.
-#' * `col_const(like, value)`: a constant column with the rows of `like` (a
-#'   column or a design): `rep(value, n)` in memory (names may change before
-#'   the first release).
 #' * `cbind(...)`: columns side by side, one column with several columns
 #'   (numbers recycle), as `cbind()` of vectors in memory; `x[, j]` selects
 #'   them again.
@@ -199,26 +191,19 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #' @param missing For `col_ifelse()`: `NULL` (default: a missing `test` gives a
 #'   missing value, as [ifelse()]), or one number, the value where `test` is
 #'   missing.
-#' @param yes,no,a,b Columns (vectors in memory, `design_column`s remotely)
+#' @param yes,no Columns (vectors in memory, `design_column`s remotely)
 #'   or numbers.
 #' @param ... For `cbind()`, columns or numbers. For the methods, as in base
 #'   R.
-#' @param checked For `col_pmin()` and `col_pmax()`: `TRUE` (default)
-#'   follows [pmin()] and [pmax()] on missing values (`NA` or `NaN` if either
-#'   operand is). `FALSE` is for operands known to have no missing values:
-#'   remotely plain `least()` and `greatest()`, whose SQL is shorter; in
-#'   memory the same values.
-#' @param like A column, or a design: the rows of the constant column.
-#' @param value One number.
 #' @param deparse.level Not used.
 #' @param na.rm For the `Summary` methods and `mean()`, drop `NA` and `NaN`
 #'   values (as base R). For `rowSums()`, only the default.
 #' @param dims For `rowSums()`, only the default.
 #' @param x A remote column.
 #' @param trim Only `0` is supported for a remote column.
-#' @return `col_ifelse()`, `col_pmin()`, `col_pmax()`: a column (a double
-#'   vector in memory, a `design_column` remotely). The `Summary` methods and `mean()`: a number, two for
-#'   `range()`, a logical value for `any()` and `all()`.
+#' @return `col_ifelse()`: a column (a double vector in memory, a
+#'   `design_column` remotely). The `Summary` methods and `mean()`: a number,
+#'   two for `range()`, a logical value for `any()` and `all()`.
 #' @examples
 #' d <- data.frame(y = c(1, 4, 6, 2, 8, 3), x = c(0, 1, 1, 2, 3, 3))
 #' D <- design_matrix(y ~ x, d)
@@ -229,7 +214,6 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #' range(z, na.rm = TRUE)
 #' mean(round(y / 4, 1))
 #' design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)), "sum")
-#' col_pmax(y, 3)
 #'
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
@@ -242,7 +226,6 @@ xtx_summary_aggregates <- function(args, what, na.rm) {
 #'     range(zr, na.rm = TRUE)
 #'     mean(round(yr / 4, 1))
 #'     design_statistic(list(n = !is.na(zr), total = col_ifelse(is.na(zr), 0, zr)), "sum")
-#'     sort(as.vector(col_pmax(yr, 3)))
 #'     DBI::dbDisconnect(con)
 #' }
 #' @name column_arithmetic
@@ -641,7 +624,7 @@ xtx_math_sql <- function(x, generic, ...) {
     )
 }
 
-## ---- exported helpers ----
+## ---- ifelse() of columns ----
 
 #' @noRd
 col_ifelse <- function(test, yes, no, missing = NULL) {
@@ -667,59 +650,6 @@ col_ifelse <- function(test, yes, no, missing = NULL) {
     xtx_col_check(yes, "yes")
     xtx_col_check(no, "no")
     xtx_c_ifelse(test, yes, no)
-}
-
-#' @noRd
-col_pmin <- function(a, b, checked = TRUE) {
-    checkmate::assert_flag(checked)
-    xtx_col_check(a, "a")
-    xtx_col_check(b, "b")
-    if (checked) xtx_c_pmin(a, b) else xtx_fast_pmin(a, b)
-}
-
-#' @noRd
-col_pmax <- function(a, b, checked = TRUE) {
-    checkmate::assert_flag(checked)
-    xtx_col_check(a, "a")
-    xtx_col_check(b, "b")
-    if (checked) xtx_c_pmax(a, b) else xtx_fast_pmax(a, b)
-}
-
-#' Functions of a column that base R cannot dispatch on
-#'
-#' `col_math()` applies to a column, in memory or remote, one of the
-#' functions that GLM families need and that have no generic in base R:
-#' the standard distribution functions, and forms of `log()` and
-#' `1 - exp(-x)` for values in a known range. See `column_arithmetic` for
-#' the arithmetic of columns.
-#'
-#' Names may change before the first release.
-#'
-#' @param x A column: a numeric vector in memory, a `design_column()`
-#'   remotely.
-#' @param fun `"pnorm"`, `"qnorm"`, `"dnorm"` and `"pcauchy"` (the standard
-#'   distributions, as [stats::pnorm()] and the others compute them);
-#'   `"log_positive"`, the natural logarithm of values known to be positive
-#'   (remotely without the guards of `log()` at zero and below), and
-#'   `"lgamma_positive"`, `lgamma()` of values known to be positive (remotely
-#'   without the guard of `lgamma()` at zero, whose SQL names its argument
-#'   three times).
-#' @return A column (a double vector in memory, a `design_column` remotely).
-#' @examples
-#' col_math(c(-1, 0, 1), "pnorm")
-#' @noRd
-col_math <- function(x, fun = c("pnorm", "qnorm", "dnorm", "pcauchy", "log_positive", "lgamma_positive")) {
-    fun <- match.arg(fun)
-    xtx_col_check(x, "x")
-    switch(
-        fun,
-        pnorm = xtx_c_pnorm(x),
-        qnorm = xtx_c_qnorm(x),
-        dnorm = xtx_c_dnorm(x),
-        pcauchy = xtx_c_pcauchy(x),
-        log_positive = xtx_fast_log(x),
-        lgamma_positive = xtx_c_lgamma(x)
-    )
 }
 
 ## col_ifelse() with a value where the test is missing. In memory, the
@@ -820,17 +750,6 @@ xtx_column_sums <- function(cols, narm) {
         },
         0
     )
-}
-
-#' @noRd
-col_const <- function(like, value) {
-    checkmate::assert_number(value, na.ok = TRUE)
-    if (
-        !xtx_is_column(like) && !inherits(like, c("xtx_matrix", "xtx_remote")) && !is.numeric(like) && !is.logical(like)
-    ) {
-        stop("`like` must be a column or a design.", call. = FALSE)
-    }
-    xtx_c_const(like, value)
 }
 
 ## An argument of the helpers: a remote column, or a numeric or logical

@@ -1,6 +1,5 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
-## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
-## = FALSE), crossprod() with weights and a response, qr(D, y =),
+## no internal function of XtX): the functions of with(), crossprod() with weights and a response, qr(D, y =),
 ## xtx_c_key(), is.na() of a key, and the remote frame. In memory and on DuckDB, against base R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -25,20 +24,8 @@ d <- data.frame(
 d$a[c(3, 50)] <- NA
 D <- design_matrix(y ~ x + f, d)
 
-## ---- col_math(), col_pmin(), col_pmax() ----
-u <- seq(-2, 2, length.out = 21)
-expect_identical(col_math(u, "pnorm"), pnorm(u))
-expect_identical(col_math(plogis(u), "qnorm"), qnorm(plogis(u)))
-expect_identical(col_math(u, "dnorm"), dnorm(u))
-expect_identical(col_math(u, "pcauchy"), pcauchy(u))
-expect_identical(col_math(exp(u), "log_positive"), log(exp(u)))
-expect_error(col_math(u, "nope"))
 expect_identical(col_ifelse(c(TRUE, NA, FALSE), 1, 2, missing = 9), c(1, 9, 2))
-expect_error(col_math(D, "pnorm"), "not a column")
-expect_identical(col_pmax(u, 0, checked = FALSE), pmax(u, 0))
-expect_identical(col_pmin(u, 0, checked = FALSE), pmin(u, 0))
-expect_identical(col_pmax(c(1, NA), 0), pmax(c(1, NA), 0))
-expect_error(col_pmax(u, 0, checked = NA))
+expect_error(col_ifelse(D, 1, 2, missing = 9))
 
 ## ---- X'WX, X'Wy and y'Wy together (moments(), in helpers.R) ----
 m <- moments(D, d$y, d$w)
@@ -120,10 +107,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     yr <- design_column(R, "y")
     wr <- design_column(R, "w")
     xr <- design_column(R, "x")
-    ## col_math(), unchecked extremes
-    expect_true(same(sum(col_math(xr, "pnorm")), sum(pnorm(d$x))))
-    expect_true(same(sum(col_math(xr, "dnorm")), sum(dnorm(d$x))))
-    expect_true(same(sum(col_math(exp(xr), "log_positive")), sum(d$x)))
+    ## distributions and extremes
+    expect_true(same(sum(with(R, pnorm(x))), sum(pnorm(d$x))))
+    expect_true(same(sum(with(R, dnorm(x))), sum(dnorm(d$x))))
+    expect_true(same(sum(log(exp(xr))), sum(d$x)))
     ## expm1() near zero, both signs, as R (not exp(x) - 1); a number times a logical column
     tiny <- xr * 1e-10
     expect_true(same(sum(expm1(tiny)), sum(expm1(d$x * 1e-10)), 1e-12))
@@ -134,8 +121,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     tn <- col_ifelse(xr > 0, NA, xr) > -1
     expect_true(same(sum(col_ifelse(tn, 1, 0, missing = 0)), sum(d$x <= 0 & d$x > -1)))
     expect_true(same(sum(col_ifelse(tn, 1, 0, missing = 5)), sum(d$x <= 0 & d$x > -1) + 5 * sum(d$x > 0)))
-    expect_true(same(sum(col_pmax(xr, 0, checked = FALSE)), sum(pmax(d$x, 0))))
-    expect_true(same(sum(col_pmin(xr, 0, checked = FALSE)), sum(pmin(d$x, 0))))
+    expect_true(same(sum(with(R, pmax(x, 0))), sum(pmax(d$x, 0))))
+    expect_true(same(sum(with(R, pmin(x, 0))), sum(pmin(d$x, 0))))
     ## the moments
     mr <- moments(R, yr, wr)
     for (k in names(m)) expect_true(same(mr[[k]], m[[k]], 1e-8), info = k)
@@ -397,13 +384,12 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     test_con_done(con)
 }
 
-## col_math(, "lgamma_positive"): lgamma() of positive values, in memory and remotely
-expect_identical(col_math(c(1, 2.5, 10), "lgamma_positive"), lgamma(c(1, 2.5, 10)))
+## lgamma() of a remote column
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "dl", data.frame(u = c(1, 2.5, 10, 100)))
     Rl <- design_matrix(~u, con, table = "dl")
-    expect_equal(sum(col_math(design_column(Rl, "u"), "lgamma_positive")), sum(lgamma(c(1, 2.5, 10, 100))))
+    expect_equal(sum(lgamma(design_column(Rl, "u"))), sum(lgamma(c(1, 2.5, 10, 100))))
     test_con_done(con)
 }
 

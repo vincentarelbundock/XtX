@@ -331,11 +331,7 @@ moments <- function(D, y, w = NULL) {
 for (.xtx_nm in c(
     "as_design",
     "col_compute",
-    "col_const",
     "col_ifelse",
-    "col_math",
-    "col_pmax",
-    "col_pmin",
     "design_column",
     "design_frame",
     "design_output",
