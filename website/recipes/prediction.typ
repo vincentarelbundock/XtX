@@ -80,7 +80,7 @@ Xn.iloc[:, :6]
   ]
 ]
 
-A fitted model works too, and gives the same result (in R only: Python has no designs of fitted models):
+A fitted model works too, and gives the same result, when its class is listed in #link("../reference/r/design_parts.html")[`design_parts()`], such as `lm` or `glm` (in R only: Python has no designs of fitted models):
 
 ```r
 fit <- lm(y ~ poly(x1, 2) + f1 + f2, d)

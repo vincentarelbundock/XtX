@@ -200,7 +200,8 @@ design_matrix(formula, con, table = "recent")
 
 Each product reads the rows again, so that they must stay the same. A
 DuckDB view that draws a sample or calls a random function is an error:
-store its rows in a table first. A product whose scan counts another
+store its rows in a table first. So is a DuckDB view when a temporary table
+or view made later hides a table that it reads. A product whose scan counts another
 number of rows than an earlier one is an error too. Other changes are not
 seen: rows modified in place, or a random view of another database.
 
@@ -240,6 +241,10 @@ zero, is an error there.
 is numeric or text according to its first value. Text in a numeric column,
 such as \code{"NA"} or \code{""} from a CSV file, is an error: store \code{NULL} for a
 missing value.
+\item MySQL cannot read a temporary table twice in one statement. On a table
+that you made with \verb{CREATE TEMPORARY TABLE}, a product that groups by
+several sets of factors can stop with "Can't reopen table": use an
+ordinary table.
 \item MySQL before 8.0.19 lacks a statement that XtX uses (\code{VALUES}).
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }
