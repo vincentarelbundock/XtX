@@ -1,15 +1,16 @@
 [build-system]
 build-backend = "mesonpy"
-requires = ["meson-python>=0.16", "meson>=1.4", "numpy>=2.0"]
+requires = ["meson-python>=0.18", "meson>=1.4", "numpy>=2.0"]
 
 [project]
 name = "XtX"
-version = "0.0.5"
+version = "0.0.6.dev0"
 description = "Fast and memory-efficient algebra on model matrices"
 readme = "README.md"
 license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 authors = [{ name = "Vincent Arel-Bundock" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["numpy>=2.0", "scipy>=1.15"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -18,15 +19,15 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-formula = ["pandas>=2.2.2", "formulaic>=1.2.1,<2"]
-remote = ["duckdb>=2.0", "pandas>=2.2.2", "formulaic>=1.2.1,<2"]
+formula = ["pandas>=2.2.2", "formulaic>=1.2.1,<2", "interface-meta>=1.2.2", "narwhals>=1.40"]
+remote = ["duckdb>=2.0", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "interface-meta>=1.2.2", "narwhals>=2.8"]
 
 [project.urls]
 Homepage = "https://vincentarelbundock.github.io/XtX"
 Source = "https://github.com/vincentarelbundock/XtX"
 
 [dependency-groups]
-test = ["pytest>=8", "pytest-xdist>=3", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "polars>=1.0", "duckdb>=2.0", "dask[dataframe]", "sqlframe", "sqlalchemy", "psycopg[binary]", "pymysql"]
+test = ["pytest>=8", "pytest-xdist>=3", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "polars>=1.1", "duckdb>=2.0", "dask[dataframe]", "sqlframe", "sqlalchemy", "psycopg[binary]", "pymysql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -35,15 +36,15 @@ testpaths = ["tests"]
 # `uvx cibuildwheel python` from the root of the repository, with docker or
 # podman for the Linux wheels).
 [tool.cibuildwheel]
-build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+build = "cp311-* cp312-* cp313-* cp314-*"
 archs = ["auto64"]
 build-frontend = "build[uv]"
 # OpenMP is required: without it, meson's auto would build one-thread wheels
 config-settings = { setup-args = "-Dopenmp=enabled" }
 # Every build is tested, in a fresh environment; the full matrix of Pythons
 # runs in python.yml, so here only the oldest and the newest.
-test-skip = "cp311-* cp312-* cp313-*"
-test-requires = ["pytest", "pytest-xdist", "polars", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "pyarrow", "duckdb>=2; python_version >= '3.11'"]
+test-skip = "cp312-* cp313-*"
+test-requires = ["pytest", "pytest-xdist", "polars", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "pyarrow", "duckdb>=2"]
 # First, the wheel runs on several threads. Then the tests, from a temporary
 # directory, so that `import XtX` finds the installed wheel (no `cd`: on
 # Windows, cmd's cd does not change the drive); the tests find the golden

@@ -1,6 +1,6 @@
 # The Python package for PyPI: the sdist and the wheels, built with
 # cibuildwheel (configured in python/pyproject.toml, [tool.cibuildwheel]) and
-# tested in a fresh environment, for CPython 3.10 to 3.14 on
+# tested in a fresh environment, for CPython 3.11 to 3.14 on
 #   Linux x86_64 and aarch64 (manylinux and musllinux),
 #   macOS x86_64 and arm64 (OpenMP: R's runtime, bundled; macOS 11 and later),
 #   Windows AMD64 (MSVC).

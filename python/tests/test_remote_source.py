@@ -460,6 +460,8 @@ def test_what_takes_turns():
 
 @pytest.mark.parametrize("source", ["name", "table"])
 def test_reduce_refuses_the_rows_of_another_statement(source, monkeypatch):
+    if source == "table":
+        pytest.importorskip("pyarrow")  # (DuckDB gives the rows of a relation in batches through it)
     monkeypatch.setattr(_reduce, "_BATCH_ROWS", 2048)
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT range AS x FROM range(300000)")
