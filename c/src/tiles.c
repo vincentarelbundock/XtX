@@ -19,6 +19,10 @@ struct xtx_tiles {
     const sctx *design;
     const double *beta, *offset;
     double *eta;
+    /* A map with optional varying slopes. Group zero is the reference. */
+    const sterm *group, *interaction;
+    const double *slope;
+    int slope_col, groups;
     const xtx_reductions *extra;
     int direct_info;             /* read supplied weights and RHS in place */
     const xtx_reductions *fused; /* extra products gathered with the upper triangle */
@@ -37,13 +41,14 @@ struct xtx_tiles {
 };
 typedef struct xtx_tiles plan;
 
-/* One classifier for dense panels and sparse products. An index-coded
-   layout accumulates derivatives without ever materializing indicator
-   columns. */
+/* One classifier for dense panels, per-group moments and sparse
+   products. A general index-coded layout can accumulate derivatives
+   without ever materializing indicator columns. */
 static int layout(plan *a, const sctx *s)
 {
     a->design = s;
     sctx *mapped = NULL;
+    int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
         if (t->L < 0 || t->nf > 1 || t->nn > 1) return 0;
@@ -71,10 +76,38 @@ static int layout(plan *a, const sctx *s)
                 mapped->t[j].cmap[0] = col;
                 t = mapped->t+j;
             }
-            if (t->nn && t->nnc[0] != 1) return 0;
-            a->indexed = 1;
-        } else if (t->nn && t->nnc[0] != t->count) return 0;
+            if (t->nn) {
+                if (t->nnc[0] != 1) return 0;
+                slopes++;
+                a->interaction = t;
+            } else {
+                factors++;
+                a->group = t;
+            }
+        } else if (t->nn) {
+            if (t->nnc[0] != t->count) return 0;
+            numeric += t->count;
+            a->slope = t->num[0];
+            a->slope_col = t->off;
+        } else {
+            intercept++;
+            first |= !t->off;
+        }
     }
+    if (!factors && !slopes) return 1;
+    const sterm *f = a->group, *i = a->interaction;
+    /* group_tile() and expand() read the coefficient of one intercept, in the first column. */
+    if (intercept == 1 && first && factors == 1 && numeric == slopes && slopes <= 1 &&
+        (!i || (i->fvar[0] == f->fvar[0] && i->fsel[0] == f->fsel[0] &&
+                i->num[0] == a->slope && i->count == f->count && i->off > f->off &&
+                i->off > a->slope_col && i->nrc[0] == f->nrc[0] &&
+                (i->cmap[0] == f->cmap[0] ||
+                 !memcmp(i->cmap[0],f->cmap[0],i->nrc[0]*sizeof(int)))))) {
+        a->groups = f->count + 1;
+        return 1;
+    }
+    a->group = NULL;
+    a->indexed = 1;
     return 1;
 }
 
@@ -82,7 +115,7 @@ static void size_panel(plan *a)
 {
     xtx_len width = 1+a->order;
     if (a->V) width++;
-    if (!a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
+    if (!a->group && !a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
     a->rows = xtx_block_rows(width,XTX_BLAS_PANEL);
     if (a->pass) a->rows = BLOCK; /* that of its kernels */
     if (a->rows > a->n) a->rows = (int)a->n;
@@ -93,7 +126,7 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
 {
     a->V = V;
     a->quadratic = out;
-    if (a->indexed)
+    if (a->group || a->indexed)
         a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
 }
@@ -306,6 +339,67 @@ static int group_index(const sterm *f, xtx_len r)
     return k < 0 ? 0 : k+1;
 }
 
+/* One set of first and second moments per group. No per-worker p^2
+   storage, even when the caller requests the full information matrix. */
+static double group_tile(const plan *a, xtx_len first, int m, double *buf, double *mom)
+{
+    const sterm *f = a->group;
+    const double *b = a->beta;
+    double *e = buf, *g = a->order ? e+m : NULL, *h = a->order==2 ? g+m : NULL;
+    if (extra_h(a)) h = e+(1+a->order)*m;
+    if (b) for (int i = 0; i < m; i++) {
+        xtx_len r = first+i;
+        int k = group_index(f,r);
+        if (k < 0 || k >= a->groups) return NAN;
+        double z = b[0];
+        if (k && (!a->slope || f->off < a->slope_col)) z += b[f->off+k-1];
+        if (a->slope) {
+            double x = a->slope[r];
+            z += x*b[a->slope_col];
+            if (k && f->off > a->slope_col) z += b[f->off+k-1];
+            if (k) z += x*b[a->interaction->off+k-1];
+        }
+        e[i] = z;
+    }
+    double value = evaluate(a,first,m,e,g,h,NULL);
+    if (!isfinite(value)) return value;
+    const double *score = b ? g : NULL;
+    if (g) for (int i = 0; i < m; i++) {
+        xtx_len r = first+i;
+        int k = group_index(f,r);
+        if (k < 0 || k >= a->groups) return NAN;
+        double *u = mom + 5*(xtx_len)k;
+        if (score) u[0] += score[i];
+        if (h) u[2] += h[i];
+        if (a->slope) {
+            double x = a->slope[r];
+            if (score) u[1] += x*score[i];
+            if (h) { u[3] += x*h[i]; u[4] += x*(x*h[i]); }
+        }
+    }
+    return value;
+}
+
+static void expand(const plan *a, const double *mom, double *grad, double *H)
+{
+    xtx_zero(grad,a->p);
+    if (H) xtx_zero(H,(xtx_len)a->p*a->p);
+    int d = a->slope ? 2 : 1;
+    for (int k = 0; k < a->groups; k++, mom+=5) {
+        int ix[4] = {0,a->slope_col,0,0};
+        if (k) {
+            ix[d] = a->group->off+k-1;
+            if (d==2) ix[3] = a->interaction->off+k-1;
+        }
+        int count = k ? 2*d : d;
+        for (int j = 0; j < count; j++) {
+            grad[ix[j]] += mom[j%d];
+            if (H) for (int l = 0; l < count; l++)
+                H[ix[j]+(xtx_len)ix[l]*a->p] += mom[2+j%d+l%d];
+        }
+    }
+}
+
 /* Plain matrix-vector products require model-column addition order.
    Use the same term traversal in the transpose direction for mixed
    index-coded designs. Invalid codes and exceptional values ask the
@@ -439,7 +533,7 @@ static double structured_tile(const plan *a, xtx_len first, int m, double *e)
 
 typedef struct {
     long double value;
-    double *buf, *grad, *H;
+    double *buf, *grad, *H, *mom;
     int *cols;
 } worker;
 
@@ -463,7 +557,8 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
         int m = end-i < a->rows ? (int)(end-i) : a->rows;
         w->value += a->pass ? structured_tile(a,i,m,w->buf) :
                     a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
-                    numeric_tile(a,i,m,w->buf,w->grad,w->H);
+                    a->group ? group_tile(a,i,m,w->buf,w->mom)
+                        : numeric_tile(a,i,m,w->buf,w->grad,w->H);
     }
 }
 
@@ -505,11 +600,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int order = a.order;
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
-    if (!fn && !z && !a.V && beta && a.design) a.indexed = 1;
+    if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
     /* Without factors, the Hessian is the product of a dense matrix with
        itself: numeric_tile() computes one half of it, with dsyrk(). */
     if (a.structured && beta && fn && !a.V && by_row &&
-        (a.general || a.indexed || order < 2)) {
+        (a.general || a.group || a.indexed || order < 2)) {
+        a.group = NULL;
         a.indexed = 0;
         a.pass = xtx_row_pass_new(a.design,beta);
         if (H) a.gram = xtx_gram_sum_new(a.design);
@@ -541,24 +637,28 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
     xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
-    double work = a.indexed || a.pass ? 32 : p + ng + nh, acc = (double)(ng+nh), more = 0;
+    xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
+    double work = a.group || a.indexed || a.pass ? 32 : p + ng + nh, acc = (double)(a.group ? nm : ng+nh), more = 0;
     if (a.pass) work += xtx_row_pass_work(a.pass,&acc);
     if (a.gram) work += xtx_gram_sum_work(a.gram,&more);
     work *= a.n;
     int T = xtx_reduce_threads(threads,a.n,work,acc+more);
     T = xtx_worker_count(T,xtx_block_count(a.n,a.rows));
-    double **G = ng ? xtx_chunk_acc(g,T,ng) : NULL;
-    double **B = nh ? xtx_chunk_acc(H,T,nh) : NULL;
+    double **G = !a.group && ng ? xtx_chunk_acc(g,T,ng) : NULL;
+    double **B = !a.group && nh ? xtx_chunk_acc(H,T,nh) : NULL;
+    double **M = nm ? xtx_chunk_acc((double *)xtx_alloc(nm,sizeof(double)),T,nm) : NULL;
     worker *w = (worker *)xtx_alloc(T,sizeof(worker));
-    double *panels = a.buffer && !a.indexed && size <= PTRDIFF_MAX/T
+    double *panels = a.buffer && !a.group && !a.indexed && size <= PTRDIFF_MAX/T
         ? a.buffer(a.owner,size*T) : NULL;
     for (int t = 0; t < T; t++) {
         w[t].cols = row_scratch ? xtx_alloc(p,sizeof(int)) : NULL;
         w[t].buf = panels ? panels + t*size : (double *)xtx_alloc(size,sizeof(double));
         w[t].grad = G ? G[t] : NULL;
         w[t].H = B ? B[t] : NULL;
+        w[t].mom = M ? M[t] : NULL;
         if (G) xtx_zero(G[t],ng);
         if (B) xtx_zero(B[t],nh);
+        if (M) xtx_zero(M[t],nm);
     }
     if (a.pass) xtx_row_pass_begin(a.pass,T);
     if (a.gram) xtx_gram_sum_begin(a.gram,T);
@@ -569,6 +669,10 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (B) mirror_upper(H,p);
     if (a.pass && g) xtx_row_pass_end(a.pass,g);
     if (a.gram) xtx_gram_sum_end(a.gram,H);
+    if (M) {
+        xtx_combine(M,T,nm);
+        expand(&a,M[0],g,H);
+    }
     double value = 0;
     for (int t = 0; t < T; t++) value += (double)w[t].value;
     return value;
@@ -603,7 +707,7 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
                    const double *beta, const double *w, int nrhs, double *out)
 {
     plan *a = xtx_tiles_new(S,matrix,n,p,1,0);
-    if (!a || a->indexed) return 0;
+    if (!a || a->group || a->indexed) return 0;
     xtx_len width = (xtx_len)p + nrhs;
     int rows = xtx_block_rows(width,XTX_BLAS_PANEL);
     if (rows > n) rows = (int)n;
