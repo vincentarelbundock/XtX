@@ -236,6 +236,22 @@ def test_remote_quadratic_extreme_diagonal(con):
     np.testing.assert_allclose(np.asarray(q), [0.], atol=1e-12)
 
 
+@pytest.mark.parametrize("formula", ["~ z + x", "~ big + rate", "~ big + I(big**2) + rate", "~ sec + z"])
+def test_quadratic_diagonal_units(con, formula):
+    # variables of very different sizes: eigenvectors of V itself lose the small variances
+    r = np.random.default_rng(1)
+    n = 200
+    d = pd.DataFrame({"i": np.arange(n), "z": r.normal(size=n), "x": r.normal(size=n), "big": np.exp(r.normal(size=n) + 27),
+                      "rate": r.uniform(0, 1e-4, n), "sec": 1.7e9 + r.integers(0, 10**6, n)})
+    con.execute("CREATE OR REPLACE TABLE units AS SELECT * FROM d")
+    D = design_matrix(formula, d)
+    Ri = np.linalg.inv(np.linalg.qr(np.asarray(D), mode="r"))
+    want = np.sum((np.asarray(D) @ Ri)**2, axis=1)
+    got = quadratic_diagonal(design_matrix(formula, con, table="units"), Ri @ Ri.T)
+    got = got.to_frame(keep="i").set_index("i").sort_index().to_numpy()[:, 0]
+    np.testing.assert_allclose(got, want, rtol=1e-6)
+
+
 def test_powers_of_the_infinities():
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT i, v::DOUBLE AS v FROM (VALUES (0, '-inf'), (1, '-4'), (2, '0'), (3, '9'), "

@@ -1051,18 +1051,27 @@ def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteCol
         zero = zero * scale
     if V.shape[1] == 0:
         return zero
-    # Bound the spectrum before symmetrizing and restore scale after sqrt.
-    factor = 2.**512 if np.max(np.abs(V)) >= np.finfo(float).max / max(2, len(V)) else 1.
-    if factor != 1.:
-        V = V / factor
-    w, U = np.linalg.eigh((V + V.T) / 2)
+    # The eigenvalues are found to rounding of the largest one only, which loses the others when the variables have
+    # different scales (a year and its square, a time in seconds). V = diag(s) C diag(s), with s the square roots of
+    # its diagonal, leaves the decomposition of a matrix with a unit diagonal, whatever the units of the variables.
+    top = np.sqrt(np.max(np.abs(V)))
+    if top == 0:
+        return zero
+    s = np.sqrt(np.abs(np.diag(V)))
+    s = np.where(s > 0, s, top)
+    with np.errstate(over="ignore"):
+        C = V / s[:, None] / s
+    if not np.max(np.abs(C)) < 1e300:  # (V is not a covariance matrix)
+        s = np.full(len(V), top)
+        C = V / top / top
+    w, U = np.linalg.eigh((C + C.T) / 2)
     w, U = w[::-1], U[:, ::-1]  # (decreasing, as R's eigen())
     pos = np.flatnonzero(w > 0)
     neg = np.flatnonzero(w < 0)
     keep = np.concatenate([pos, neg])
     if not keep.size:
         return zero
-    L = U[:, keep] * (np.sqrt(np.abs(w[keep])) * np.sqrt(factor))
+    L = s[:, None] * U[:, keep] * np.sqrt(np.abs(w[keep]))
     P = design_mult(D, L, None)
     if scale is not None:
         P = scale * P
