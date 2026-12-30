@@ -1,0 +1,299 @@
+#import "/.calepin/calepin.typ" as calepin
+#show: calepin.document
+
+#set document(title: [XtX in R])
+#metadata((title: "Guide for R")) <website-metadata>
+
+#calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+options(width = 82)
+```
+]
+
+#title()
+
+`XtX` computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The #link("python.html")[guide for Python] does the same for that language, and a #link("operations.html")[table] puts the two side by side.
+
+= Installation
+
+```r
+#| eval: false
+# install.packages("remotes")
+remotes::install_github("vincentarelbundock/XtX/r")
+```
+
+Parquet files and databases also need the packages DBI and duckdb.
+
+The examples use the wages of 2,000 workers in 100 firms:
+
+```r
+library(XtX)
+set.seed(1)
+n <- 2000
+d <- data.frame(
+    id = seq_len(n),
+    hours = round(rnorm(n, 38, 6)),
+    educ = sample(c("college", "graduate", "school"), n, TRUE),
+    firm = sample(100, n, TRUE),
+    w = runif(n, 0.5, 2))
+d$wage <- 10 + 0.2 * d$hours + 5 * (d$educ == "graduate") + rnorm(n, sd = 3)
+```
+
+= Making a design
+
+#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$.
+
+```r
+D <- design_matrix(wage ~ hours * educ, d)
+D
+identical(as.matrix(D), model.matrix(wage ~ hours * educ, d))
+```
+
+`as.matrix(D)` builds the dense matrix, and `as(D, "CsparseMatrix")` the sparse one. The products below form neither. `dim(D)` and `colnames(D)` give the size and the column names. Rows with a missing value are left out, as in `model.matrix()`.
+
+*Response and weights.* A design is only $X$. #link("reference/r/design_matrices.html")[`design_matrices()`] takes the arguments of `lm()` and returns a list with the design `x`, the response `y`, `weights` and `offset`, all on the rows that remain after `subset` and `na.action`:
+
+```r
+m <- design_matrices(wage ~ hours * educ, d, weights = w, subset = hours > 30)
+dim(m$x)
+length(m$y)
+```
+
+*New data.* Give a design in place of the formula. The new rows are coded with the levels, the contrasts and the parameters of transformations, such as those of `poly()`, of the first data. A fitted model works too:
+
+```r
+new <- data.frame(hours = c(30, 40), educ = "school")
+as.matrix(design_matrix(D, new))
+fit <- lm(wage ~ hours * educ, d)
+D_new <- design_matrix(fit, newdata = new)
+```
+
+When new data come in many batches, prepare the coding once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, new)` for each batch.
+
+*From a matrix.* `design_matrix(X)` makes a design from a numeric matrix, which has the same operations but saves nothing.
+
+= Products
+
+The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row.
+
+#table(
+  columns: (1fr, 1fr),
+  align: (left, left),
+  [*Call*], [*Result*],
+  [`D %*% b`], [$X b$, for a vector or a matrix `b`],
+  [`crossprod(D)`], [$X^top X$],
+  [`crossprod(D, y)`], [$X^top y$, for a vector or a matrix `y`],
+  [`crossprod(D, weights = w)`], [$X^top W X$],
+  [`crossprod(w * D, y)`], [$X^top W y$],
+  [`crossprod(D, Z)`], [$X^top Z$, for two designs on the same rows],
+  [`crossprod(D[, 1:2], D[, "hours"])`], [a block of $X^top X$, without the rest],
+  [`crossprod(D, by = g)`], [$X^top X$ within each group, a $p times p times G$ array],
+  [`colSums(D)`, `colMeans(D)`, `rowSums(D)`, `rowMeans(D)`], [sums and means],
+  [`gram_diagonal(D, weights = w)`], [the diagonal of $X^top W X$],
+  [`quadratic_diagonal(D, V)`], [the diagonal of $X V X^top$],
+  [`design_finite(D)`], [whether every entry is finite],
+)
+
+With `by`, `groups` selects some of the groups by their number, and `max_size` limits the number of values of the result (default $10^8$).
+
+= Predictions and standard errors
+
+The variance of the prediction $x_i^top beta$ is $x_i^top V x_i$, with $V$ the covariance matrix of the coefficients. #link("reference/r/quadratic_diagonal.html")[`quadratic_diagonal()`] computes it for every row:
+
+```r
+yhat <- drop(D_new %*% coef(fit))
+se <- sqrt(quadratic_diagonal(D_new, vcov(fit)))
+cbind(yhat, se)
+```
+
+`within()` gives new values to the variables of a design. Transformations of these variables, such as `poly(hours, 2)`, are computed again with their first parameters. The difference of two designs is a design as well, so the effect of ten more hours for each worker and its standard error are:
+
+```r
+effect <- within(D, hours <- hours + 10) - D
+b <- drop(effect %*% coef(fit))
+se <- sqrt(quadratic_diagonal(effect, vcov(fit)))
+head(cbind(b, se), 3)
+```
+
+See #link("recipes/prediction.html")[Predictions] for average effects.
+
+= Least squares
+
+`qr()` gives the QR decomposition from $X^top X$, with the pivoting rule of `lm()`. The functions of base R take the result: `qr.coef()`, `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`, `qr.R()` and `solve()`.
+
+```r
+q <- qr(D)
+q$rank
+beta <- qr.coef(q, d$wage)
+all.equal(beta, coef(fit))
+```
+
+A redundant column has the coefficient `NA`, as in `lm()`. `qr.Q()` and `qr.qty()` return the first `rank` columns or rows, and the signs of $Q$ and $R$ can differ from those of `qr(as.matrix(D))`. For weighted least squares, scale the rows of both sides by the square root of the weights: `qr.coef(qr(sqrt(w) * D), sqrt(w) * y)`.
+
+When no column is redundant, `solve(crossprod(D), crossprod(D, y))` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
+
+= Sums by group
+
+#link("reference/r/design_statistic.html")[`design_statistic()`] gives one number per column, or per group and column. The statistics are `"sum"`, `"mean"`, `"var"`, `"sd"`, `"min"`, `"max"`, `"nobs"` (values that are not missing) and `"varying"` (whether the column varies within groups). `by` has one value per row:
+
+```r
+design_statistic(D, "mean", by = d$educ, weights = d$w)
+```
+
+The sums of the scores $e_i x_i$ by firm give the standard errors clustered by firm:
+
+```r
+scores <- design_statistic(residuals(fit) * D, "sum", by = d$firm)
+bread <- solve(crossprod(D))
+sqrt(diag(bread %*% crossprod(scores) %*% bread))
+```
+
+*Groupings.* #link("reference/r/design_groups.html")[`design_groups()`] sorts the rows into groups once, for several uses, from one or more key variables. It stands for the matrix with one indicator column per group:
+
+```r
+g <- design_groups(D, d["firm"])
+g
+all.equal(crossprod(g, D), design_statistic(D, "sum", by = g))
+```
+
+The key is a data frame, a list, or a vector that is not character: a character vector names variables of the formula. A missing key is an error. A grouping has these operations:
+
+#table(
+  columns: (1fr, 1fr),
+  align: (left, left),
+  [*Call*], [*Result*],
+  [`crossprod(g, x)`], [sums by group of a design or of columns],
+  [`crossprod(w * g, x)`], [weighted sums],
+  [`g %*% values`], [the value of its group for each row],
+  [`crossprod(g1, g2)`], [the number of rows of each pair of groups, sparse],
+  [`design_statistic(g, "counts")`], [the number of rows of each group],
+  [`g$levels`, `g$codes`, `g$G`], [the groups, the number of the group of each row, how many groups],
+)
+
+To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
+
+= Rows, columns and scales
+
+Each of these gives a design, with every operation of this page:
+
+#table(
+  columns: (1fr, 1fr),
+  align: (left, left),
+  [*Call*], [*Result*],
+  [`D[i, ]`], [some rows, by number or logical vector],
+  [`D[, j]`], [some columns, by number, name or logical vector],
+  [`w * D`, `D / w`, `-D`], [rows multiplied by a number, or by one number per row],
+  [`D1 - D0`, `s1 * D1 + s0 * D0`], [the sum or difference of two designs with the same columns],
+  [`within(D, hours <- 0)`], [new values of variables],
+)
+
+A combination holds at most two designs. Two functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, and `cbind(D, y)` adds columns.
+
+= Several results at once
+
+#link("reference/r/design_fuse.html")[`design_fuse()`] runs a block of ordinary code, and computes its products together. In memory this avoids storing intermediate vectors. In a database it saves queries.
+
+```r
+z <- design_fuse({
+    e <- d$wage - D %*% beta
+    list(rss = sum(e^2), meat = crossprod(D, weights = e^2))
+})
+sqrt(diag(bread %*% z$meat %*% bread))   # robust standard errors
+```
+
+The value of the block is that of its last expression. Results can also be named, and then used by later ones: `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty))`. See #link("fused-operations.html")[Fused operations].
+
+#link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
+
+```r
+read <- function(i) d[(500 * i - 499):(500 * i), ]
+s <- design_matrix(~ hours * educ, read, n_chunks = 4, prototype = d)
+z <- design_reduce(s, function(X, y) {
+    list(xtx = crossprod(X), xty = crossprod(X, y))
+}, "wage")
+all.equal(drop(solve(z$xtx, z$xty)), beta)
+```
+
+For iterative solvers on wide designs, #link("reference/r/gram_operator.html")[`gram_operator()`] multiplies $X^top W X$ by a vector without storing it: `A <- gram_operator(D, weights = w)`, then `A$mult(v)`.
+
+= Databases and Parquet files
+
+Give a path, or a connection and the name of a table, in place of the data frame. The rows stay where they are, and the database computes the products:
+
+```r
+con <- DBI::dbConnect(duckdb::duckdb())
+DBI::dbWriteTable(con, "workers", d)
+R <- design_matrix(wage ~ hours * educ, con, table = "workers")
+R
+all.equal(crossprod(R), crossprod(D))
+all.equal(qr.coef(qr(R), "wage"), beta, check.attributes = FALSE)
+```
+
+`table` can also be a view, for the rows of a query. Parquet files need no connection: `design_matrix(wage ~ hours * educ, "data/*.parquet")`. DuckDB reads the files. PostgreSQL, MySQL, SQLite and #link("out-of-core.html#other-databases")[others] work through their DBI connections.
+
+Database rows have no order, so a vector of R cannot be matched with them. Give the name of a column, a `DBI::SQL()` expression, or a column of the design made by `with()`:
+
+```r
+y <- with(R, wage)
+e <- y - R %*% beta
+e
+z <- design_fuse({
+    list(rss = sum(e^2), meat = crossprod(R, weights = e^2))
+})
+z$rss
+head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)
+```
+
+Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, `log()`, `exp()`, `ifelse()`, `pmin()`, `pmax()`, `pnorm()`, `plogis()`, `%in%` and other functions, comparisons of dates, `sum()`, `mean()`, `min()` and `max()`. In memory, `with(D, wage)` is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.
+
+#table(
+  columns: (1fr, 1fr),
+  align: (left, left),
+  [*Call*], [*Result*],
+  [`as.vector(e)`], [the values, in the order in which the database sends them],
+  [`as.data.frame(e, keep = "id")`], [the values, with columns that identify the rows],
+  [`with(R, wage^2, compute = TRUE)`], [a column stored in a temporary table, or in a permanent one with `compute = "name"`],
+  [`R[with(R, hours > 40), ]`], [a design of the rows that satisfy a condition],
+  [`with(R, w) * R`], [a design with scaled rows],
+  [`cbind(R, y)`], [columns side by side, with `crossprod()`, `%*%` and `colSums()`],
+  [`design_groups(R, "firm")`], [a grouping by one or more columns of the table],
+  [`design_matrix(fit, con, table = "workers")`], [the design of a model fitted in R, to predict in the database],
+  [`as.matrix(R)`], [the matrix, up to 100,000 rows unless `force = TRUE`],
+)
+
+What differs from a data frame:
+
+- SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()` or `cut()`, on every row, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error. `addNA()` is always an error.
+- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = with(R, wage))` saves the query of `qr.coef()`.
+- These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
+- The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+DBI::dbDisconnect(con, shutdown = TRUE)
+```
+]
+
+= Options
+
+`options(xtx.threads = 4)` sets an option, and `NULL` restores its default.
+
+#table(
+  columns: (auto, auto, 1fr),
+  align: (left, left, left),
+  [*Option*], [*Default*], [*Meaning*],
+  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. See #link("performance.html#threads")[Threads].],
+  [`xtx.dedup`], [`"auto"`], [Whether products are computed once for equal rows: `"auto"`, `TRUE` or `FALSE`. The results are the same.],
+  [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
+  [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],
+  [`xtx.remote_max_rows`], [`1e5`], [The most rows that `as.matrix()` reads from a database without `force = TRUE`.],
+  [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
+)
+
+= What the R package does not have
+
+- A design from factor codes, without a formula (`from_blocks()` in Python).
+- The rows of a query without a view.
+- Formulas other than those of R. The Python package uses formulaic, whose column names and transformations differ, so that the same formula can give another matrix.

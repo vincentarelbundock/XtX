@@ -334,11 +334,11 @@ def _colkind(ty: str) -> str:
 
 
 class RemoteDesign(_RemoteRows):
-    """A model matrix whose rows are in a DuckDB table.
+    """A model matrix whose rows are in a database or in Parquet files.
 
-    Built from a formula with ``materializer=XtX.FormulaicMaterializer`` when the data are a DuckDB
-    connection (with ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is
-    never formed: the database sums, by cell of the factors' levels, the
+    Built from a formula with ``materializer=XtX.FormulaicMaterializer`` when the data are a DuckDB relation
+    (``con.table("d")``), a connection to DuckDB or another database (with
+    ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is never formed: the database sums, by cell of the factors' levels, the
     products that are needed, and the C core assembles them into
 
     * ``D.crossprod(weights=None)``: X'WX (p x p);
@@ -366,7 +366,7 @@ class RemoteDesign(_RemoteRows):
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
     Not supported, unlike the in-memory :class:`Design` (each raises ``NotImplementedError``): row and column
     selection by position, ``design_finite()``, arithmetic between designs, and anything that
-    needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()`` (R's remote designs have most of these).
+    needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()``.
 
     Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever
     characters it holds; any other string (``y``, ``weights``, ``by``, ``z``, and ``D.column()`` when it has no

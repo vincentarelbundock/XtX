@@ -6,14 +6,14 @@
 #let _n(pos, kind, title, width: 106pt, ..args) = _n0(pos, kind, title, width: width, ..args)
 
 #let _crossprod = _diagram(
-  _n((1.5, 0), "op", [`crossprod(D)`, `crossprod(D, w * D)`], detail: [$X' W X$, a $p times p$ matrix in R], width: 150pt, name: <call>),
+  _n((1.5, 0), "op", [`crossprod(D)`, `crossprod(D, w * D)`], detail: [$X' W X$, a $p times p$ matrix], width: 150pt, name: <call>),
   _n((1.5, 1), "dec", [Remote design?], name: <rem>),
   _n((1, 2), "dec", [Structured kernels?], detail: [finite inputs, no overflow, $<= 2^23$ moments], name: <st>),
   _n((0, 2), "res", [Structured kernel], detail: [one pass: $w N_s N_t$ summed by factor cell; contrasts applied to the sums], name: <sk>, width: 110pt),
   _n((1, 3), "dec", [Row kernels?], detail: [design from a formula, $<= 32$ variables in a term], name: <rk>),
   _n((0, 3), "res", [Dense algebra], detail: [on `as.matrix(D)`], name: <dense>, width: 100pt),
-  _n((1, 4), "res", [Row kernel], detail: [on the distinct rows if `xtx.dedup` is `TRUE`, or `"auto"` with $>= 4$ entries per row and $<=$ half the rows distinct; else on every row], name: <rw>, width: 160pt),
-  _n((2.3, 2), "res", [One statement], detail: [`GROUP BY GROUPING SETS` over the factor cells of each pair of terms; contrasts in R], name: <gs>),
+  _n((1, 4), "res", [Row kernel], detail: [in R, on the distinct rows if `xtx.dedup` is `TRUE`, or `"auto"` when finding them costs less than it saves; else on every row], name: <rw>, width: 160pt),
+  _n((2.3, 2), "res", [One statement], detail: [`GROUP BY GROUPING SETS` over the factor cells of each pair of terms; contrasts applied in memory], name: <gs>),
   _sec((<sk>, <st>, <rk>, <dense>, <rw>), [Memory]),
   _sec((<gs>,), [Database]),
   _e(<call>, <rem>),
@@ -31,7 +31,7 @@
 )
 
 #let _alt = (
-  crossprod: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, on the distinct rows when the option xtx.dedup finds few of them; otherwise dense algebra. For a remote design: one statement with GROUP BY GROUPING SETS over the factor cells of each pair of terms, with the contrasts applied in R.",
+  crossprod: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, in R on the distinct rows when the option xtx.dedup finds that this saves time; otherwise dense algebra. For a remote design: one statement with GROUP BY GROUPING SETS over the factor cells of each pair of terms, with the contrasts applied in memory.",
 )
 
 #let site-diagram(which) = context {

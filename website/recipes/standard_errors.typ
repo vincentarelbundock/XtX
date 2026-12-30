@@ -93,7 +93,7 @@ np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
   ]
 ]
 
-For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. To request both predictions and standard errors from XtX, see #link("../fused-operations.html")[Fused operations].
+For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. The predictions are `D %*% coef(fit)` in R and `D @ beta` in Python, from the same design.
 
 #bench("predict_se")
 
@@ -247,7 +247,7 @@ _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
   ]
 ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. In R, `e * D` also scales the rows of the design by that column, for the scores of the clusters. A remote Python design has no row scaling, so the residual, a lazy column of the design, weights the products instead. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. The sums of `e_i x_i` by cluster come from `design_statistic()`, on the scaled design `e * D` in R and with `weights=e` in Python. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

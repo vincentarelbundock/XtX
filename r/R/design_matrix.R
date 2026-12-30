@@ -30,7 +30,8 @@
 #'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
 #'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
 #'   as the model does are `newdata`. A database connection (with
-#'   `table`) or Parquet paths give a remote design: see [design_matrix()].
+#'   `table`) or Parquet paths give a remote design: see the section
+#'   *Remote data*.
 #' @param newdata For a fitted model only, a new batch of observations:
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding, as
 #'   [stats::predict()] does. With a formula, a design or a plan it is an
@@ -61,7 +62,7 @@
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
 #'   otherwise ignored, as in `model.matrix.default()`. For remote data,
-#'   `engine` and `chunk_size` (see [design_matrix()]); any other argument
+#'   `engine` and `chunk_size` (see the section *Remote data*); any other argument
 #'   is then an error, unless `object` is a fitted model.
 #'
 #' @return With a reader or Arrow input, a replayable stream for [design_reduce()].
@@ -191,6 +192,9 @@
 #'   infinity: a column of a design that is infinite, such as a division by
 #'   zero, is an error there.
 #' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.
+#' * SQLite: a column without a declared type, such as an expression in a view,
+#'   is numeric or text according to its first value.
+#' * MySQL before 8.0.19 lacks a statement that XtX uses (`VALUES`).
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
 #' @section Levels, rows and new data of remote data:
@@ -239,10 +243,11 @@
 #' @section What SQL computes for remote data:
 #' Products with a remote design are computed in the database. SQL computes
 #' factors, character and logical columns, numeric columns, interactions,
-#' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text, factor or
-#' integer column (with the levels R gives them: in numeric order for
-#' `factor()` of an integer column, sorted as text for `as.character()`; as
-#' in memory, `factor(x)` drops the unused levels of a factor column),
+#' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text or factor
+#' column, or of a column of whole numbers of any type (with the levels R
+#' gives them: in numeric order for `factor()` of numbers, sorted as text
+#' for `as.character()`; as in memory, `factor(x)` drops the unused levels
+#' of a factor column),
 #' and numeric expressions built from `+`, `-`, `*`, `/`, `^`, [I()], [log()]
 #' (with base 2, 10 or a number), [log2()], [log10()], [exp()], [sqrt()] and
 #' [abs()]. Any other variable, such as [stats::poly()], [splines::ns()],
@@ -287,7 +292,7 @@
 #' M <- design_matrix(X)
 #' M %*% c(1, 2, 3, 4)
 #'
-#' # a remote design: the rows stay in DuckDB
+#' # a remote design: the rows stay in the database
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 #'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))

@@ -1,528 +1,177 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Operations])
-#metadata((title: "Operations")) <website-metadata>
-
-
-#calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
-
-#calepin.chunk(echo: false, results: "hide")[
-```r
-options(width = 200)
-```
-]
+#set document(title: [R and Python side by side])
+#metadata((title: "R and Python side by side")) <website-metadata>
 
 #title()
 
-This page lists what works on a design matrix `D`, in R and in Python code in tabs. The last section compares the two packages in one table: what each has, and what only one of them has.
+This page gives the call for each operation in both languages. The guides for #link("r.html")[R] and #link("python.html")[Python] explain them, with examples.
 
-None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("performance.html")[Performance] times them.
+In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matrix, `y` and `w` hold one number per row, `b` one number per column, and `V` is a covariance matrix. `g` and `h` are groupings. In Python, `M` is `XtX.FormulaicMaterializer`.
 
-= Building a design
+#let equivalents(..cells) = table(
+  columns: (1fr, 1.6fr, 1.6fr),
+  align: (left, left, left),
+  table.header([], [*R*], [*Python*]),
+  ..cells.pos(),
+)
 
-A design is built from a formula and a data frame. New data are coded as the training data were: the same columns, factor levels, contrasts and parameters of transformations such as `poly()`. For many batches of new data, prepare the coding once and reuse it.
+= Making a design
 
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D <- design_matrix(y ~ x * f, d)             # from a formula and data
-design_matrix(D, nd)                         # new rows, coded as for training
-spec <- design_matrix(D, output = "plan")    # prepare once,
-design_matrix(spec, nd)                      #   reuse per batch
-design_matrix(X)                             # a dense numeric matrix, as a design
-m <- design_matrices(y ~ x * f, d, weights = w)  # aligned design, response and weights
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-from formulaic import model_matrix
-
-m = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
-D, y = m.rhs, m.lhs                          # the design and the response, on the same rows
-w = D.column("w")                            # other variables on these rows: weights, offsets
-D.model_spec.get_model_matrix(nd)            # new rows, coded as for training
-XtX.from_array(X)                            # a dense numeric matrix, as a design
-XtX.from_blocks(blocks, n=n)                 # factor codes and numeric columns, without a formula
-```
-]
-  ]
-]
-
-The dense matrix, and the sparse one, are identical, bit for bit, to those of `model.matrix()` in R and of formulaic's `model_matrix()` in Python:
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-as.matrix(D)                       # the dense matrix, identical to model.matrix()
-as(D, "CsparseMatrix")             # the sparse matrix, from the same non-zero values
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-np.asarray(D); D.to_numpy()        # the dense matrix, identical to formulaic's
-D.to_sparse(); D.to_sparse("csr")  # the sparse matrix (SciPy, float64), from the same
-                                   #   non-zero values, without the dense one
-D.to_formulaic()                   # formulaic's ModelMatrix, with its dtypes and
-D.to_formulaic("sparse")           #   model spec (pandas, polars, numpy or sparse)
-```
-]
-  ]
-]
-
-One difference from formulaic is deliberate. The Python package computes in float64, and converts numeric variables to float64 before it multiplies them in an interaction, where formulaic multiplies in the variables' own dtypes. Interactions of narrow integer (`int8`, `uint8`, `int16`) or `float32` columns can therefore differ: `int8` 100 times 100 is 10000 in `XtX`, and 16 (wrapped around) in formulaic; `float32` 100 times 1.23 is 123.00000190734863, not 123.0. `D.to_formulaic()`, `D.to_sparse()`, the products, subsets and designs of new data all use these float64 values; in `D.to_formulaic()`, a column that is a product involving a numeric variable is always float64, and a column that is one factor's own values keeps formulaic's dtype. Expressions such as `I(a * b)`, and terms scaled by a constant (`a:2`), are evaluated by formulaic in the data's dtypes.
-
-In R, #link("reference/r/design_matrices.html")[`design_matrices()`] returns a list of `x`, `y`, `weights` and `offset` for the same rows after applying `subset` and `na.action`. Use #link("reference/r/design_matrix.html")[`design_matrix()`] when you need only the design.
-
-In Python, formulaic builds the design, and `XtX.FormulaicMaterializer` tells it to make one of `XtX`. A formula with a response gives `m.lhs` and `m.rhs`, both of them designs, on the rows where neither has a missing value. `D.column(expr)` gives other variables on the rows of the design. Select rows of the data frame before you build the design. The options are those of formulaic, such as `na_action` and `context`. See #link("python/formulaic.html")[Formulas with formulaic].
+#equivalents(
+  [Formula and data frame], [`design_matrix(~ x * f, d)`], [`model_matrix("~ x * f", d, materializer=M)`],
+  [With the response], [`m <- design_matrices(y ~ x * f, d)` \ `m$x`, `m$y`], [`m = model_matrix("y ~ x * f", d, materializer=M)` \ `m.rhs`, `m.lhs`],
+  [Weights on the same rows], [`design_matrices(y ~ x * f, d, weights = w)$weights`], [`D.column("w")`],
+  [Some rows of the data], [`design_matrices(y ~ x * f, d, subset = x > 0)$x`], [`model_matrix("~ x * f", d[d.x > 0], materializer=M)`],
+  [Numeric matrix], [`design_matrix(X)`], [`XtX.from_array(X)`],
+  [Factor codes, no formula], [none], [`XtX.from_blocks(blocks, n=n)`],
+  [New data], [`design_matrix(D, new)`], [`D.model_spec.get_model_matrix(new)`],
+  [New data, fitted model], [`design_matrix(fit, newdata = new)`], [none],
+  [Coding, kept for later], [`design_matrix(D, output = "plan")`], [`D.model_spec`],
+  [New values of a variable], [`within(D, x <- 0)`], [`D.model_spec.get_model_matrix(d.assign(x=0))`],
+  [Data in pieces], [`design_matrix(~ x * f, read, n_chunks = 4, prototype = d)`], [`XtX.from_batches(D, read, n_chunks=4)`],
+  [Size], [`dim(D)`], [`D.shape`],
+  [Column names], [`colnames(D)`], [`D.columns`],
+  [Variable of the formula], [`with(D, x)`], [`D.column("x")`],
+  [Dense matrix], [`as.matrix(D)`], [`np.asarray(D)`],
+  [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()`],
+)
 
 = Products and sums
 
-Products and sums with a design are computed from the factor codes and numeric variables, without the dense matrix. They agree with the dense computation up to floating point rounding.
+#equivalents(
+  [$X b$], [`D %*% b`], [`D @ b`],
+  [$A X$], [`A %*% D`], [`A @ D`],
+  [$X^top X$], [`crossprod(D)`], [`D.crossprod()`],
+  [$X^top y$], [`crossprod(D, y)`], [`D.T @ y`],
+  [$X^top W X$], [`crossprod(D, weights = w)`], [`D.crossprod(weights=w)`],
+  [$X^top W y$], [`crossprod(w * D, y)`], [`D.T @ (w * y)`],
+  [$X^top Z$, two designs], [`crossprod(D, Z)`], [`D.T @ Z`],
+  [$X^top W Z$, two designs], [`crossprod(D, Z, weights = w)`], [`D.crossprod(Z, weights=w)`],
+  [Block of $X^top X$], [`crossprod(D[, 1:2], D[, 3:4])`], [`D[:, 0:2].crossprod(D[:, 2:4])`],
+  [$X^top X$ of each group], [`crossprod(D, by = d$firm)`], [`D.crossprod(by=d.firm)`],
+  [Column sums], [`colSums(D)`], [`D.sum()`],
+  [Column means], [`colMeans(D)`], [`D.mean()`],
+  [Weighted column sums], [`colSums(w * D)`], [`D.sum(weights=w)`],
+  [Weighted column means], [`design_statistic(D, "mean", weights = w)`], [`D.mean(weights=w)`],
+  [Row sums], [`rowSums(D)`], [`D.sum(axis=1)`],
+  [Diagonal of $X^top W X$], [`gram_diagonal(D, weights = w)`], [`XtX.gram_diagonal(D, weights=w)`],
+  [Diagonal of $X V X^top$], [`quadratic_diagonal(D, V)`], [`XtX.quadratic_diagonal(D, V)`],
+  [$X^top W X b$, without $X^top W X$], [`gram_operator(D, weights = w)$mult(b)`], [`XtX.gram_operator(D, weights=w).mult(b)`],
+  [Whether all entries are finite], [`design_finite(D)`], [`XtX.design_finite(D)`],
+)
 
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D %*% B                            # X B
-crossprod(D)                       # X'X, an ordinary matrix
-crossprod(D, w)                    # X'w
-crossprod(D, weights = w)          # the weighted X'WX
-crossprod(D[, I], D[, J], weights = w)  # a block of X'WX, without the full product
-crossprod(D, Z, weights = w)       # X'WZ of two designs on the same rows
-crossprod(D, weights = w, by = g)  # X_g'W_g X_g of each group: a p x p x G array
-colSums(D); colMeans(D)            # column sums and means
-rowSums(D); rowMeans(D)            # row sums and means
-```
-]
-  ]
+= Rows, columns and scales
 
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-D @ B                              # X B
-A @ D                              # A X
-D.crossprod()                      # X'X
-D.T @ Y                            # X'Y (R's crossprod(D, w) is D.T @ w)
-D.crossprod(weights=w)             # the weighted X'WX
-D[:, I].crossprod(D[:, J], weights=w)  # a block of X'WX, without the full product
-D.crossprod(Z, weights=w)          # X'WZ of two designs on the same rows (also D.T @ Z)
-D.crossprod(weights=w, by=g)       # X_g'W_g X_g of each group: a (G, p, p) array
-D.sum(); D.mean()                  # column sums and means
-D.sum(weights=w)                   # weighted column sums
-D.sum(axis=1); D.mean(axis=1)      # row sums and means
-```
-]
-  ]
-]
+#equivalents(
+  [Some rows], [`D[c(1, 3), ]`], [`D[[0, 2]]`],
+  [Some columns], [`D[, c("x", "fb")]`], [`D[:, ["x", "f[T.b]"]]`],
+  [Scaled rows], [`w * D`], [`w * D`],
+  [Combination of two designs], [`D - 2 * Z`], [`D - 2 * Z`],
+  [Columns side by side], [`cbind(D, y)`], [`XtX.column_stack([D, y])`],
+  [Columns minus numbers], [`design_sweep(D, colMeans(D))`], [`XtX.design_sweep(D, D.mean())`],
+)
 
-A block of the Gram matrix, `crossprod(D[, I], D[, J])`, keeps the requested order and repeats. When the design is wide (the block at most a sixteenth of $X'X$, and $X'X$ with more entries than $4 n a$, $a$ the entries of a row), or when the full product would not take the structured kernels, it is computed from the entries of the selected columns, row by row, without the $p times p$ product: with treatment contrasts on a factor of 20,000 levels, a block of a few columns costs a pass over the rows instead of a $20,000 times 20,000$ matrix. Otherwise it is the full product at the selected columns. Two designs on the same rows in the same order (other formulas on the same data, combinations, columns) give their cross-Gram $X' W Z$ without forming either. Remotely, a block is the Gram matrix of the design at the columns (one scan), and the cross-Gram of two different remote designs is an error.
+= Groups
 
-With `by` (a grouping, or one label per row), `crossprod()` gives the Gram matrix of each group from one pass over the rows (or, for a few large groups of a structured design, averaging 2,000 rows or more, the structured product of each group's rows): `G` blocks of $p times q$, in the order of the groups' levels, each with all the columns (a group without a level of a factor has zeros there). Their sum is $X' W Z$, and $X' W X$ minus the block of a group is the Gram matrix without that group (leave-one-group-out). `groups =` (R: codes `1..G`; Python: 0-based positions) computes a batch of groups, and `max_size` (default $10^8$ values) stops a result of more than `max_size` values with an error that gives its size. In memory only.
+#equivalents(
+  [Sums by group], [`design_statistic(D, "sum", by = d$firm)`], [`XtX.design_statistic(D, "sum", by=d.firm)`],
+  [Weighted means by group], [`design_statistic(D, "mean", by = d$firm, weights = w)`], [`XtX.design_statistic(D, "mean", by=d.firm, weights=w)`],
+  [Grouping], [`design_groups(D, d["firm"])`], [`XtX.design_groups(D, d["firm"])`],
+  [Grouping by two variables], [`design_groups(D, d[c("firm", "year")])`], [`XtX.design_groups(D, d[["firm", "year"]])`],
+  [Sums from a grouping], [`crossprod(g, D)`], [`g.T @ D`],
+  [Weighted sums], [`crossprod(w * g, D)`], [`g.T @ (w * D)`],
+  [Rows per group], [`design_statistic(g, "counts")`], [`g.counts`],
+  [Rows per pair of groups], [`crossprod(g, h)`], [`g.T @ h`],
+  [Value of its group, for each row], [`g %*% seq_len(g$G)`], [`g @ np.arange(1, g.G + 1)`],
+  [Column minus its group means], [`y - g %*% design_statistic(y, "mean", by = g)`], [`y - g @ (g.T @ y / g.counts)`],
+  [Whether one grouping is nested in another], [`design_statistic(g, "nested", by = h)`], [`XtX.design_statistic(g, "nested", by=h)`],
+)
 
-Reference: #link("reference/r/design_methods.html")[Base R methods].
+= Least squares
 
-= Summaries
+#equivalents(
+  [Decomposition], [`q <- qr(D)`], [`q = XtX.qr(D)`],
+  [Coefficients], [`qr.coef(q, y)`], [`q.coef(y)`],
+  [Fitted values], [`qr.fitted(q, y)`], [`q.fitted(y)`],
+  [Residuals], [`qr.resid(q, y)`], [`q.resid(y)`],
+  [$Q^top y$], [`qr.qty(q, y)`], [`q.qty(y)`],
+  [$Q$], [`qr.Q(q)`], [`q.Q()`],
+  [$R$], [`qr.R(q)`], [`q.R()`],
+  [Rank], [`q$rank`], [`q.rank`],
+  [Order of the columns], [`q$pivot`, from 1], [`q.pivot`, from 0],
+  [Weighted coefficients], [`qr.coef(qr(sqrt(w) * D), sqrt(w) * y)`], [`XtX.qr(np.sqrt(w) * D).coef(np.sqrt(w) * y)`],
+)
 
-These functions compute what estimators need most often: sums and means by group, the moments of a least squares problem, the variance of each prediction (or of the difference between two), the weighted sums of squares of the columns, and a check that every entry is finite.
+= Several results at once
 
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-design_statistic(D, "sum", by = g)                 # sums or means, by group
-design_statistic(D, "sum", by = g, weights = w)    #   weighted sums
-design_statistic(D, "mean", by = g, weights = w)   #   weighted means
-design_fuse({
-    list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y), ytwy = sum(w * y^2))
-})
-quadratic_diagonal(D, V)                          # diag(X V X')
-quadratic_diagonal(D1 - D0, V)                    # variances of differences
-gram_diagonal(D, weights = w)                     # colSums(w * X^2)
-design_finite(D)                                   # are all entries finite?
-```
-]
-  ]
+#equivalents(
+  [Block of code], [`design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e)) })`], [`with XtX.design_fuse() as out: e = y - D @ b; out.output(a=(e ** 2).sum(), b=D.T @ e)`],
+  [Named results], [`design_fuse(a = crossprod(D), b = solve(a, crossprod(D, y)))`], [`XtX.design_fuse(a=lambda: D.crossprod(), b=lambda a: np.linalg.solve(a, D.T @ y))`],
+  [Value or plan of `x`, inside a block], [`design_compute(x)`, `design_explain(x)`], [`out.compute(x)`, `out.explain(x)`],
+  [Sum over batches], [`design_reduce(s, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(s, lambda X, y: X.T @ y, "y")`],
+)
 
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-XtX.design_statistic(D, "sum", by=g)               # sums or means, by group
-XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
-XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
-with XtX.design_fuse() as out:
-    out.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y), ytwy=(w * y**2).sum())
-XtX.quadratic_diagonal(D, V)                       # diag(X V X')
-XtX.quadratic_diagonal(D1 - D0, V)                 # variances of differences
-XtX.gram_diagonal(D, weights=w)                    # (w[:, None] * X**2).sum(0)
-XtX.design_finite(D)                               # are all entries finite?
-```
-]
-  ]
-]
+Here `s` is the design of data in pieces.
 
-`design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, remotely, a column name.
+= Databases and Parquet files
 
-`quadratic_diagonal(D, V)` computes the diagonal of $X V X^top$ for any square `V` of the right size. For the variance of a difference between predictions, pass `D1 - D0` to include their covariance. On remote designs, the result is a lazy column.
+`con` is a connection to DuckDB with the table `t`, and `R` the design of `y ~ x * f` for this table. A vector cannot be matched with the rows of a database. In R, a string is the name of a column, and SQL is marked with `DBI::SQL()`. In Python, a string is a column if one has that name, and SQL otherwise.
 
-`gram_diagonal(D, weights = w)` computes the diagonal of $X^top W X$ using memory of order $p$. It accepts negative weights. Omit the weights for the column sums of squares. Both functions accept scaled rows, combinations and column subsets.
+#equivalents(
+  [Table], [`design_matrix(y ~ x * f, con, table = "t")`], [`model_matrix("~ x * f", con.table("t"), materializer=M)`],
+  [Table of another database], [`design_matrix(y ~ x * f, con, table = "t")`], [`model_matrix("~ x * f", con, materializer=M, materializer_params={"table": "t"})`],
+  [Parquet files], [`design_matrix(y ~ x * f, "data/*.parquet")`], [`model_matrix("~ x * f", "data/*.parquet", materializer=M)`],
+  [Rows of a query], [none: make a view], [`model_matrix("~ x * f", con.sql("SELECT * FROM t WHERE x > 0"), materializer=M)`],
+  [$X^top X$], [`crossprod(R)`], [`R.crossprod()`],
+  [$X^top y$], [`crossprod(R, "y")`], [`R.T @ "y"`],
+  [$X^top W X$], [`crossprod(R, weights = "w")`], [`R.crossprod(weights="w")`],
+  [With an expression], [`crossprod(R, DBI::SQL("y * w"))`], [`R.T @ "y * w"`],
+  [Column means], [`colMeans(R)`], [`R.mean()`],
+  [Sums by group], [`design_statistic(R, "sum", by = "firm")`], [`XtX.design_statistic(R, "sum", by="firm")`],
+  [Grouping], [`design_groups(R, "firm")`], [`XtX.design_groups(R, "firm")`],
+  [Grouping by two variables], [`design_groups(R, c("firm", "year"))`], [none],
+  [Column of the table], [`with(R, y)`], [`R.column("y")`],
+  [Residuals, as a column], [`with(R, y) - R %*% b`], [`R.column("y") - R @ b`],
+  [Conditional column], [`with(R, ifelse(x > 0, y, 0))`], [`XtX.where(R.column("x") > 0, R.column("y"), 0)`],
+  [Larger of two values], [`with(R, pmax(y, 0))`], [`np.maximum(R.column("y"), 0)`],
+  [Sum of a column], [`sum(with(R, y))`], [`R.column("y").sum()`],
+  [Some rows], [`R[with(R, x > 0), ]`], [`R.filter(R.column("x") > 0)`],
+  [Some columns], [`R[, c("x", "fb")]`], [none],
+  [Scaled rows], [`with(R, w) * R`], [`R.column("w") * R`],
+  [Columns side by side], [`cbind(R, with(R, y))`], [`XtX.column_stack([R, R.column("y")])`],
+  [Diagonal of $X V X^top$, as a column], [`quadratic_diagonal(R, V)`], [`XtX.quadratic_diagonal(R, V)`],
+  [Values of a column], [`as.data.frame(with(R, y), keep = "id")`], [`R.column("y").to_frame(keep="id")`],
+  [Column stored in a table], [`with(R, y^2, compute = TRUE)`], [none],
+  [Rows of the matrix], [`as.matrix(R)`], [none],
+  [Coefficients], [`qr.coef(qr(R), "y")`], [`XtX.qr(R).coef("y")`],
+  [Coefficients, with one query less], [`qr.coef(qr(R, y = with(R, y)), "y")`], [`XtX.qr(R, y="y").coef("y")`],
+  [Compressed block], [`design_fuse({ crossprod(R) }, compress = TRUE)`], [`with XtX.design_fuse(compress=True) as out: out.output(a=R.crossprod())`],
+  [Sum over batches], [`design_reduce(R, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(R, lambda X, y: X.T @ y, "y")`],
+  [Design of a fitted model], [`design_matrix(fit, con, table = "t")`], [none],
+  [Terms that SQL cannot compute, such as `poly()`], [evaluated in R (DuckDB only)], [none],
+)
 
-Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/quadratic_diagonal.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
-
-= Fused operations
-
-Use #link("fused-operations.html")[`design_fuse()`] to combine ordinary expressions, such as the gradient and Hessian of a logistic regression. For repeated products, reuse the design and rebuild the Gram operator when the weights change.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-m <- design_matrices(y ~ x * f, d)
-X <- m$x
-step <- design_fuse({
-    p <- plogis(X %*% b)
-    curvature <- p * (1 - p)
-    list(gradient = crossprod(X, p - m$y), hessian = crossprod(X, curvature * X))
-})
-A <- gram_operator(X, weights = w, ridge = 1)  # X'WX + ridge, never stored in full
-A$mult(v)                                    #   its product with v
-s <- design_matrix(~ x * f, read, n_chunks = 10, prototype = d)  # rows from read(1), ...
-design_reduce(s, function(X, y) crossprod(X, y), "y")  # a sum over the batches
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-m = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
-from scipy.special import expit
-X, y = m.rhs, np.ravel(m.lhs)
-with XtX.design_fuse() as step:
-    p = expit(X @ b)
-    step.output(gradient=X.T @ (p - y), hessian=X.crossprod(weights=p * (1 - p)))
-A = XtX.gram_operator(m.rhs, weights=w, ridge=1)  # X'WX + ridge, never stored in full
-A.mult(v)                                    #   its product with v
-s = XtX.from_batches(m.rhs, read, n_chunks=10)  # rows from read(0), ..., coded as those of m.rhs
-XtX.design_reduce(s, lambda X, y: X.T @ y, "y")  # a sum over the batches
-```
-]
-  ]
-]
-
-#link("reference/r/gram_operator.html")[`gram_operator()`] multiplies by a weighted Gram without storing the full matrix, for iterative solvers on wide designs. #link("reference/r/design_reduce.html")[`design_reduce()`] adds the results of a function over batches of rows, from a reader, Arrow data or a database.
+Neither language has these for a remote design: rows by number, new values of variables, combinations of two designs, products of two designs, `crossprod()` by group, `gram_operator()` and `design_finite()`.
 
 = Options
 
-The two packages have the same settings, under the same names: the R option `xtx.threads` is `threads` in `XtX.options()`, which returns the previous values of the options it sets, as `options()` does in R.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-options(xtx.threads = 4)     # an integer, 0 for all, or a fraction
-                             #   of them; the default is half
-old <- options(xtx.threads = 1)
-options(old)                 # the previous values
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-XtX.options(threads=4)       # an integer, 0 for all, or a fraction
-                             #   of them; the default is half
-XtX.options()                # every option; "threads" is the number in use
-old = XtX.options(threads=1)
-XtX.options(**old)           # the previous values
-```
-]
-  ]
-]
-
-#table(
-  columns: (auto, auto, auto, 1fr),
-  align: (left, left, left, left),
-  [*R*], [*Python*], [*Default*], [],
-  [`xtx.threads`], [`threads`], [half of the available threads], [The threads of the dense matrix, the products and the grouped sums: a count, `0` for all of them, or a fraction of them. Results are identical for a given number of threads, whatever the machine: see #link("performance.html#threads")[Threads].],
-  [`xtx.dedup`], [--], [`"auto"`], [Whether the kernels compute once per distinct row: `"auto"`, `TRUE` or `FALSE`. See #link("recipes/algebra.html#repeated-rows")[Repeated rows].],
-  [`xtx.structured`], [--], [`TRUE`], [`FALSE` turns off the kernels that use the structure of the columns: the products are then computed row by row.],
-  [`xtx.chunk_size`], [--], [`250000`], [Out of core: the rows per batch when a variable is evaluated in R.],
-  [`xtx.remote_max_rows`], [--], [`1e5`], [Out of core: the most rows that `as.matrix()` collects without `force = TRUE`.],
-  [`xtx.remote_compress_max`], [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
+#equivalents(
+  [Threads], [`options(xtx.threads = 4)`], [`XtX.options(threads=4)`],
+  [Most distinct rows of a compressed block], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
+  [Compute once for equal rows], [`options(xtx.dedup = "auto")`], [none],
+  [Use the structure of the columns], [`options(xtx.structured = TRUE)`], [none],
+  [Rows per batch, for variables evaluated in R in batches], [`options(xtx.chunk_size = 250000)`], [none],
+  [Most rows that `as.matrix()` reads from a database], [`options(xtx.remote_max_rows = 1e5)`], [none],
 )
 
-A dash means that the Python package has no such setting: its kernels do not group repeated rows, it has no switch for the structured kernels, and its remote designs neither evaluate variables in Python nor collect their rows.
+= What differs behind the same call
 
-= Rows and scaling
+- *Formulas.* R follows `model.matrix()`, and Python formulaic's `model_matrix()`. The names of the columns differ (`fb` and `f[T.b]`), and so do the transformations: `splines::ns()` in R, `bs()` and `cr()` in Python.
+- *Counting.* Batches, columns and the argument `groups` count from 1 in R and from 0 in Python. The `codes` of a grouping start at 1 in both.
+- *Missing results.* `NA` in R is `nan` in Python.
+- *Arrays by group.* `crossprod()` with `by` gives a $p times p times G$ array in R and a $(G, p, p)$ array in Python.
+- *Results by group.* `design_statistic()` gives a matrix with named rows in R. In Python it gives an object with `values`, `index` and `columns`.
 
-A design can be subset by rows and scaled by row, without forming the matrix: the variables are subset, and a scale is carried and applied by every product. The results are designs, and the matrix of a subset is identical, bit for bit, to the same rows of the dense matrix.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D[i, ]                             # a design of the selected rows (1-based, negative drops)
-c * D; D / k; -D                   # row scaling by a number or one value per row
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-D[i]                               # a design of the selected rows (0-based; slice,
-                                   #   integers or booleans; repeats allowed)
-c * D; D / k; -D                   # row scaling by a number or one value per row
-D[:, j]; D[i, j]                   # columns, by position, name, slice or mask
-D1 - D0; s1 * D1 - s0 * D0         # arithmetic between two designs
-```
-]
-  ]
-]
-
-Weights are a row scale: `crossprod(D, weights = w)`, `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. In both languages `weights` goes by name, with designs on both sides: the weighted `X'Wy` of a vector is `crossprod(w * D, y)` in R and `D.T @ (w * y)` in Python. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
-
-In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `gram_diagonal()`, `quadratic_diagonal()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `quadratic_diagonal` of `D1 - D0` has its cross terms. The two designs must have the same columns, the same model spec (one design and `design_matrix(D, data)` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
-
-Reference: #link("reference/r/design_methods.html")[Base R methods].
-
-= QR decomposition
-
-`qr()` decomposes a design without forming $X$ or $Q$, from $X'X$, with the pivoting rule of `lm()`. The usual functions take the result in R, and the Python result has the same methods.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-q <- qr(D)                         # QR decomposition, without forming X or Q
-qr.coef(q, y)                      # also qr.fitted(), qr.resid(), qr.qty(),
-                                   #   qr.qy(), qr.Q(), qr.R(), solve()
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-q = XtX.qr(D)                      # QR decomposition, without forming X or Q
-q.coef(y)                          # also q.fitted(), q.resid(), q.qty(), q.qy(),
-                                   #   q.Q(), q.R(), q.solve(); q.rank, q.pivot
-```
-]
-  ]
-]
-
-Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. The Python result differs from R's in three ways: `q.pivot` is 0-based, `q.coef()` gives `nan` where R gives `NA`, and a design whose squares overflow or underflow is rescaled by powers of two, where R falls back to the dense QR. A design made from a numeric matrix is also centered before the factorization in Python, which R does not do. #link("architecture.html#least-squares")[Architecture] explains how the decomposition works.
-
-Reference: #link("reference/r/design_methods.html")[QR decomposition].
-
-= Groupings
-
-A grouping gives each row the number $1..G$ of its group, from one or more key variables, for fixed-effect and cluster computations. It is the $n times G$ indicator matrix of its groups, and the matrix operators work on it without forming that matrix.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-g <- design_groups(D, key)  # key: values in memory, a column name remotely
-crossprod(g, x)             # G x k sums of a design or columns, by group
-crossprod(w * g, x)         #   weighted
-crossprod(g1, g2)           # sparse G1 x G2 row counts
-g %*% values                # each row gets the value of its group
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
-                                #   remotely, the name of a column: a RemoteGroups
-g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
-XtX.design_statistic(D, "sum", by=g)   # the same, with the names of the groups (also "mean", weights=)
-g1.T @ g2                       # sparse G1 x G2 row counts
-g @ values                      # each row gets the value of its group
-```
-]
-  ]
-]
-
-A grouping in memory has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python, which also has `counts`; the codes are `1..G` in both); Python's remote `RemoteGroups` has `G`, `levels`, `counts`, `n` and `design`, and no codes. Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]` in memory and `D.filter(~np.isnan(D.column("cl")))` remotely). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python, in memory, the key is given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping. On a remote design, Python's key is the name of one column of the table and the grouping a `RemoteGroups`: its levels (and `counts`) are read once, in the sorted order of `design_statistic(D, by="g")`, and the operations then group in the database, without fetching the rows' keys. It supports `g.T @ D`, `g.T @ y` (a column, a SQL expression or a column of the design), `g1.T @ g2`, `g @ values` (a lazy column) and `design_statistic(D, by=g)`, not `levels=` or several key variables, and it works only with the design it was made on.
-
-Reference: #link("reference/r/design_groups.html")[design_groups].
-
-= Columns
-
-A column holds one value per row: a numeric vector in memory, and remotely a lazy SQL expression that nothing evaluates until a summary, a product or the values are asked for. A product with coefficients or a row sum returns one, and `with()` in R and `D.column()` in Python make others from expressions of the variables. An estimator written with columns and products runs unchanged on a data frame and on a database table: see #link("recipes/m_estimation.html")[M-estimation] and #link("recipes/demeaning.html")[Demeaning].
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D %*% beta; rowSums(D)              # columns of predictions and row sums
-quadratic_diagonal(D, V)  # diag(X V X'), a column
-with(D, y)                          # a variable of the data, as a column
-with(D, ifelse(y > 0, log(y), NA))  # any R expression, SQL remotely,
-with(D, pmin(r, 0) + pnorm(eta))    #   ifelse(), pmin(), pnorm() included
-x + y; x * 2; x > 0                 # arithmetic and comparisons: a column
-exp(x); log(x); round(x)            # math functions, also lgamma() and others
-is.na(x)                            # NA and NaN, as in R
-sum(x); mean(x); range(x)           # summaries, also min(), max(), any(), all()
-as.vector(x); as.data.frame(x)      # read the values into R
-Z <- cbind(D, y, x)                 # designs and columns side by side
-crossprod(Z); crossprod(Z, w * Z)   # matrix algebra, also crossprod(Z, D),
-Z %*% b; colSums(Z); Z[, "y"]       #   t(Z) %*% x, colMeans(), rowSums()
-D - Z                               # the columns of a design minus Z
-with(D, x, compute = TRUE)          # store a remote column in a temp table
-with(D, x, compute = "t")           #   or in a permanent one
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-D @ b; D.sum(axis=1)                # columns of predictions and row sums
-XtX.quadratic_diagonal(D, V)  # diag(X V X'), a column
-D.column("y")                       # a variable of the data, as a column
-D.column("y - 2 * x")               # an expression of the variables (numpy
-                                    #   functions, I(), the design's context)
-x + y; x * 2                        # arithmetic of columns of one design
-(x > 0) & ~np.isnan(y)              # comparisons: Boolean columns
-np.maximum(x, 0); XtX.where(x > 0, x, y)  # selection (np.minimum too)
-x.sum(); np.mean(x); x.min()        # summaries, also max(); remotely one query
-np.exp(x); np.log(x); np.sqrt(x)    # also abs(); log(0) is -Inf, as in R
-Z = XtX.column_stack([D, y, x])     # designs and columns side by side
-Z.T @ Z; Z.T @ (w[:, None] * Z)     # matrix algebra, also Z.T @ D, y @ x
-Z @ b; Z.sum(axis=0); Z[:, 0]
-D - Z                               # the columns of a design minus Z
-np.asarray(x); x.to_numpy()         # read the values (remotely, one query)
-x.to_frame(keep="id")               #   with columns of the data, to match them
-```
-]
-  ]
-]
-
-In memory a Python column is a numpy vector, in the order of `np.asarray(D)`. Remotely it is a `RemoteColumn`, and `D.column(expr)` translates the expression to SQL; a string that is not a formula term is used as SQL text, where `log()` is DuckDB's base-10 logarithm. A numpy array does not combine with a remote column, which has no order. A remote column gives what numpy gives on the values that `to_numpy()` reads, where SQL `NULL` is read as `nan`: a comparison with `nan` or `NULL` is `False` (`!=`: `True`), so a Boolean column is never missing, enters arithmetic as 0 and 1, and combines with `&`, `|` and `~`; a missing value makes `sum()`, `mean()`, `min()` and `max()` `nan`, as `np.sum()` (replace it first: `XtX.where(np.isnan(x), 0, x).sum()`).
-
-`cbind()` and `XtX.column_stack()` make a matrix of columns: a dense matrix in memory, and remotely a lazy column with several columns, whose products are one query each. A design enters by its columns, one per factor level, so the products of the design itself (`crossprod(D)`, `crossprod(D, y)`) stay the faster ones for a factor with many levels.
-
-In R, missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `NaN`, and the summaries give `NA` where base R does. Remotely, an R expression without a SQL translation (a function of yours) is evaluated in R, batch by batch, with a message. Columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `compute`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("out-of-core.html#columns")[Columns]).
-
-Reference: #link("reference/r/design_methods.html")[Base R methods].
-
-= New values of variables
-
-A design can be given new values of its variables, with the coding of the training data. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so the product of the new design with the coefficients gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]).
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D0 <- within(D, x <- 0)            # new values of variables, same set-up
-D0 %*% beta                        # the predictions at x = 0
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-D0 = D.model_spec.get_model_matrix(d.assign(x=0))  # new values of variables, same set-up
-D0 @ beta                          # the predictions at x = 0
-```
-]
-  ]
-]
-
-Both work in memory only. In Python, the new data are a data frame, also for a design built from a database.
-
-= Out of core
-
-Designs can also be built from DuckDB tables or Parquet files. The rows stay in the database, where products and sums run, and only small tables come back.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(eval: false)[
-```r
-D <- design_matrix(y ~ x + g, con, table = "d")   # a DuckDB connection
-D <- design_matrix(y ~ x + g, "path/*.parquet")   # or Parquet files
-crossprod(D); colSums(D)                          # computed in the database
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(eval: false)[
-```python
-M = XtX.FormulaicMaterializer
-D = model_matrix("~ x + g", con.table("d"), materializer=M)      # a DuckDB table or query
-D = model_matrix("~ x + g", "path/*.parquet", materializer=M)    # or Parquet files
-D.crossprod(); D.sum()                               # computed in the database
-```
-]
-  ]
-]
-
-See #link("out-of-core.html")[Out-of-core data], and the table below for what works remotely in each language.
-
-= R only
-
-These have no Python equivalent (see the table below).
-
-#calepin.chunk(eval: false)[
-```r
-design_matrix(fit, newdata = nd)             # the design of a fitted model
-spec <- design_matrix(fit, output = "plan")  # prepare once, reuse per batch
-options(xtx.dedup = "auto")                  # repeated rows: "auto", TRUE or FALSE
-```
-]
-
-A fitted model gives the design of new data with its own coding: the columns, factor levels and transformations that it uses for prediction. When a design has far fewer distinct rows than rows, as combinations of designs such as `D1 - D0` often do, `xtx.dedup` lets the kernels compute once per distinct row, with results identical bit for bit (see #link("recipes/algebra.html#repeated-rows")[Repeated rows]); designs built from a formula rarely need it.
-
-Reference: #link("reference/r/design_methods.html")[Base R methods].
-
-= R and Python
-
-The two packages compute products with the same C kernels, and split the work the same way for a given number of threads (see #link("architecture.html#shared-c-core")[Shared C core]). A dash means that the package has no equivalent.
-
-#table(
-  columns: (auto, 1fr, 1fr),
-  align: (left, left, left),
-  [], [*R*], [*Python*],
-  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)` (data frames that Narwhals knows), `XtX.from_array(X)`, `XtX.from_blocks()`],
-  [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
-  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `gram_diagonal()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `gram_diagonal()`, `quadratic_diagonal()`, `design_finite()`],
-  [Losses and repeated products], [`design_fuse()`, `gram_operator()`], [`design_fuse()`, `gram_operator()`],
-  [Batches], [`design_reduce()` on local, remote, reader and Arrow data], [`design_reduce()`; `XtX.from_batches(D, read, n_chunks=)`: a reader receives a 0-based batch number],
-  [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
-  [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
-  [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
-  [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is values or, remotely, one column name],
-  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries, `cbind()`, `crossprod()`, `%*%`], [`D.column(expr)`: `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt`, `abs`],
-  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.model_spec.get_model_matrix(d.assign(x=0))`, `D.model_spec.get_model_matrix(nd)`],
-  [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
-  [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
-  [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
-  [Repeated rows], [`options(xtx.dedup)`], [--],
-  [Options], [`options(xtx.threads = )` and five others], [`XtX.options(threads=)` and one other, with the names of R's; see #link("#options")[Options]],
-  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables, views and queries (`con.table(name)`, `con.sql(query)`) and Parquet paths],
-  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_fuse()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_fuse()`; weights and responses may be columns],
-  [Out of core: columns], [`with(D, expr)`, `D %*% b`, `cbind()`, `crossprod()`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
-  [Out of core: compression], [`design_fuse(compress = TRUE)`], [`design_fuse(compress=True)`],
-  [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
-  [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
-  [Out of core: transformations], [`poly()`, splines evaluated by R], [--],
-)
-
-The formula languages differ. The R package's reference is `stats::model.matrix()`, and the Python package's is formulaic's `model_matrix()`. They differ in their column names, in the default treatment of a numeric factor, in `C()`, and in the transformations available: formulaic has `bs()` and `cr()` where R has `splines::ns()`. The same formula need not give the same matrix in both languages.
+The products use the same C code in both languages: see #link("architecture.html#shared-c-core")[Architecture].

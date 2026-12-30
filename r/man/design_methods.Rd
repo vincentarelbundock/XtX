@@ -511,7 +511,11 @@ design with those variables centered, when that is an exact linear
 transform \verb{X T} of the design (\code{R} is then \code{R~ T^-1}); the columns kept
 and their order still come from \verb{X'X}. A dense design whose first column
 is all ones has its other columns centered on their means (weighted by
-the squared row scales).
+the squared row scales). For a remote design, \verb{X'X} and \verb{X'y} are sums
+computed by the database. Its variables far from zero are centered whenever
+such a transform exists, with constants from a sample of 2000 rows, and the
+coefficients are refined from these sums. When the design is still badly conditioned, they are
+refined from the rows, with one query per step.
 
 \strong{Agreement with \code{qr()}.} Results agree with those of
 \code{qr(as.matrix(x))} up to floating point rounding, not bit for bit. On
@@ -580,7 +584,7 @@ data are used from the calling environment (\code{d$id}). For a remote
 design (see \code{\link[=design_matrix]{design_matrix()}}), the same expression becomes a lazy SQL
 expression over the rows of the design, which nothing evaluates until
 its values are asked for. So the same code runs on a data frame and on a
-DuckDB table:
+database table:
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{eta <- D \%*\% beta                    # a vector in memory, a column remotely
 r   <- with(D, y - exp(eta))
@@ -601,6 +605,12 @@ columns of the remote data (or a \code{DBI::SQL()} expression). Do not solve
 with \verb{X'X} for columns that are nearly collinear, such as a year and its
 square: the coefficients keep few digits, fewer on more rows. Use
 \code{qr.coef(qr(D), "y")}, which centers the variables in the database.
+\item \code{qr(D)}: the response of its methods is the name of a column, a
+\code{DBI::SQL()} expression or a remote column.
+\code{qr.coef()} and \code{qr.qty()} return their values. \code{qr.fitted()}, \code{qr.resid()},
+\code{qr.qy()} and \code{qr.Q()} write a temporary table, with the columns of the
+remote data: read it with \code{as.data.frame()}. For residuals that stay an
+expression, use \code{with(D, y - D \%*\% b)}.
 \item Scaled rows: \code{"w" * D} (a column name), \code{DBI::SQL("1 / v") * D} (an
 expression over the columns), \code{2 * D}, \code{D / "w"} and \code{-D} scale each
 row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and
@@ -749,9 +759,7 @@ are inputs, so these are an error when not assigned. A design without
 that record (that of a fitted model, or of a model frame) is checked
 instead: a variable whose values in the design the inputs do not give is
 an error, but a value in the environment that gives them by coincidence
-(\code{w} with \code{x} all 0) is taken for the column. Interactions follow their variables. This is a change: earlier versions did not compute again the
-variables computed from a variable of the model frame, so that
-\code{within(D, x <- 0)} kept \code{I(x^2)} at its old values. The other
+(\code{w} with \code{x} all 0) is taken for the column. Interactions follow their variables. The other
 variables are shared, not copied, so designs of the same model at many
 values of a few variables (counterfactual predictions over a grid, say)
 cost little more than the products with them.

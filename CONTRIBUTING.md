@@ -105,7 +105,7 @@ The public options are the same in both packages, under the same names: the R op
 - R: `xtx.threads`, `xtx.dedup`, `xtx.structured`, `xtx.chunk_size`, `xtx.remote_max_rows`, `xtx.remote_compress_max`. The section Options of `?XtX` (`r/R/xtx-package.R`) is the one place that gives the default and the meaning of each; the other help pages point to it.
 - Python: `threads`, `remote_compress_max`. The others have nothing to set there (no grouping of repeated rows in the products, no switch for the structured kernels, no variable evaluated in Python and no rows collected for a remote design).
 
-A new public option goes in that section, in `XtX.options()` when Python implements it, and in the table of the Operations page of the website. `r/inst/tinytest/test_options.R` fails when the R code reads an option that is neither in that section nor in the list below, and `python/tests/test_options.py` when a Python option is not an R option with the same default.
+A new public option goes in that section, in `XtX.options()` when Python implements it, and in the tables of options of the website (`website/r.typ`, `website/python.typ` and `website/operations.typ`). `r/inst/tinytest/test_options.R` fails when the R code reads an option that is neither in that section nor in the list below, and `python/tests/test_options.py` when a Python option is not an R option with the same default.
 
 ### Developer options
 
@@ -126,7 +126,7 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
 - Python: docstrings (numpydoc sections); examples in them run as doctests in `python/tests/test_docs.py`, with the examples of both READMEs.
 - `README.md` and `python/README.md`: update them in the same commit as a public change.
-- Website: `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
+- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
 
 ## Benchmarks
 

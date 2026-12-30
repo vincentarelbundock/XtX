@@ -1,8 +1,8 @@
 # XtX
 
-`XtX` builds model matrices from a formula and data, and computes with them without forming the dense matrix. A design keeps the factor codes, the numeric variables and the contrasts; products, sums and quadratic forms are computed from them directly, skipping the zeros of the dummy columns. The dense matrix, when you ask for it, is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python. Products and sums agree with the dense computation up to floating point rounding.
+`XtX` computes with the model matrix of a formula without building it: cross-products, predictions and their standard errors, sums by group, least squares. A design keeps the factor codes, the numeric variables and the contrasts, and the results are computed from them. The data can be a data frame, Parquet files or a database table. The dense matrix, when you ask for it, is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python. Products and sums agree with the dense computation up to floating point rounding.
 
-The R and Python packages share the same C kernels (`c/`). Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/XtX>
+The R and Python packages share the same C code (`c/`). Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/XtX>
 
 ## R
 
@@ -39,41 +39,7 @@ design_statistic(D, "mean", by = dat$am)
 options(xtx.threads = 4)
 ```
 
-### Building iterative estimators in R
-
-For one Newton step in logistic regression, compute the gradient and
-Hessian together. On supported designs, `design_fuse()` evaluates the
-row expressions in blocks and returns only the two small products.
-
-```r
-m <- design_matrices(am ~ wt + hp, dat)
-X <- m$x
-b <- numeric(ncol(X))
-step <- design_fuse({
-    p <- plogis(X %*% b)
-    w <- p * (1 - p)
-    list(gradient = crossprod(X, p - m$y),
-         hessian = crossprod(X, w * X))
-})
-trial <- b - drop(solve(step$hessian, step$gradient))
-```
-
-See [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html)
-for weighted products, grouped scores and custom loss functions.
-
-Use `gram_operator()` to apply weighted crossproducts and a preconditioner to one or several directions.
-For example, the two columns below share the same design and weights.
-
-```r
-Y <- cbind(mpg = dat$mpg, time = dat$qsec)
-w <- 1 + dat$am
-A <- gram_operator(D, weights = w, ridge = 0.5, rhs = w * Y)
-direction <- A$precondition(A$transpose)
-product <- A$mult(direction)
-```
-
-See the [multi-response ridge example and benchmarks](notes/gram-many/README.md)
-for a complete solver using only the public R API.
+The [guide for R](https://vincentarelbundock.github.io/XtX/r.html) covers least squares, groups, databases and the other operations.
 
 ## Python
 
@@ -120,4 +86,8 @@ XtX.design_statistic(D, "sum", by=df["g"])
 XtX.options(threads=4)
 ```
 
-The [website](https://vincentarelbundock.github.io/XtX/operations.html#r-and-python) compares what the two packages do, function by function. See [`python/README.md`](python/README.md) for the Python package. To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) covers least squares, groups, databases and the other operations.
+
+## More
+
+The website has a [table of equivalents](https://vincentarelbundock.github.io/XtX/operations.html) between the two languages, recipes for whole estimators, and the reference pages. To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).

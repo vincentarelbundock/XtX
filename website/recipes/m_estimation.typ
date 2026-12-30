@@ -14,7 +14,7 @@ options(width = 200)
 
 #title()
 
-An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the design, so the whole estimator is written once with the #link("../operations.html#columns")[columns] of `XtX` and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages in R, and duckdb in Python. The Python code is the same on both, because a remote column and a NumPy vector are used in the same expressions; the one difference is that Python has no `pmin()` of columns, so the Huber weight `min(1, c / |e|)` is written `c / max(c, |e|)` with `max(a, b) = (a + b + |a - b|) / 2`.
+An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the design, so the whole estimator is written once with columns of the design and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages in R, and duckdb in Python. The code is the same on both, because a remote column and a vector are used in the same expressions.
 
 For an example of combining a loss and its derivatives, see #link("../fused-operations.html#a-logistic-regression-step")[A logistic regression step].
 
@@ -70,7 +70,7 @@ D_db = model_matrix("~ x + f", con, materializer=XtX.FormulaicMaterializer,
 
 = Huber regression
 
-The loop starts from least squares. Each step scales the residuals by their median absolute deviation, gives the rows with large residuals the Huber weights `pmin(1, k * s / abs(e))`, and solves the weighted normal equations, until the coefficients stop changing. In R, `with(D, ..., compute = TRUE)` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). The median of the residuals is computed in R or NumPy, from their values (`np.asarray(e)` reads the residuals of a remote column).
+The loop starts from least squares. Each step scales the residuals by their median absolute deviation, gives the rows with large residuals the Huber weights $min(1, k s \/ |e|)$, and solves the weighted normal equations, until the coefficients stop changing. In R, `with(D, ..., compute = TRUE)` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). The median of the residuals is computed in R or NumPy, from their values (`np.asarray(e)` reads the residuals of a remote column).
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -106,7 +106,7 @@ def huber(D, k=1.345, tol=1e-8, maxit=50):
     for it in range(1, maxit + 1):
         e = D.column("y") - D @ b
         c = k * np.median(np.abs(np.asarray(e))) / 0.6745  # k times the MAD scale
-        w = 2 * c / (c + abs(e) + abs(c - abs(e)))         # Huber weights min(1, c / |e|)
+        w = np.minimum(1, c / abs(e))                      # Huber weights
         b1 = np.linalg.solve(D.crossprod(weights=w), D.T @ (w * y))
         if np.max(np.abs(b1 - b)) < tol:
             break

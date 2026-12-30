@@ -34,28 +34,31 @@ fold = true
   target = "index.typ"
 
   [[sidebar.section.item]]
+  target = "r.typ"
+
+  [[sidebar.section.item]]
+  target = "python.typ"
+
+  [[sidebar.section.item]]
   target = "operations.typ"
+
+[[sidebar.section]]
+title = "Topics"
 
   [[sidebar.section.item]]
   target = "fused-operations.typ"
 
   [[sidebar.section.item]]
-  target = "terminology.typ"
+  target = "out-of-core.typ"
 
   [[sidebar.section.item]]
   target = "performance.typ"
 
   [[sidebar.section.item]]
-  target = "out-of-core.typ"
+  target = "terminology.typ"
 
   [[sidebar.section.item]]
   target = "architecture.typ"
-
-[[sidebar.section]]
-title = "Python"
-
-  [[sidebar.section.item]]
-  target = "python/formulaic.typ"
 
 [[sidebar.section]]
 title = "Recipes"

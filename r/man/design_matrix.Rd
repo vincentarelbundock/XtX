@@ -33,7 +33,8 @@ reader function (see \code{n_chunks}), or a data frame as in
 new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
 it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
 as the model does are \code{newdata}. A database connection (with
-\code{table}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
+\code{table}) or Parquet paths give a remote design: see the section
+\emph{Remote data}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -45,7 +46,7 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}); any other argument
+\code{engine} and \code{chunk_size} (see the section \emph{Remote data}); any other argument
 is then an error, unless \code{object} is a fitted model.}
 
 \item{newdata}{For a fitted model only, a new batch of observations:
@@ -228,6 +229,9 @@ error: R evaluates it only for DuckDB data.
 infinity: a column of a design that is infinite, such as a division by
 zero, is an error there.
 \item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.
+\item SQLite: a column without a declared type, such as an expression in a view,
+is numeric or text according to its first value.
+\item MySQL before 8.0.19 lacks a statement that XtX uses (\code{VALUES}).
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }
 }
@@ -283,10 +287,11 @@ With \code{na.action = na.omit}, they are dropped.
 
 Products with a remote design are computed in the database. SQL computes
 factors, character and logical columns, numeric columns, interactions,
-\code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text, factor or
-integer column (with the levels R gives them: in numeric order for
-\code{factor()} of an integer column, sorted as text for \code{as.character()}; as
-in memory, \code{factor(x)} drops the unused levels of a factor column),
+\code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text or factor
+column, or of a column of whole numbers of any type (with the levels R
+gives them: in numeric order for \code{factor()} of numbers, sorted as text
+for \code{as.character()}; as in memory, \code{factor(x)} drops the unused levels
+of a factor column),
 and numeric expressions built from \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\link[=I]{I()}}, \code{\link[=log]{log()}}
 (with base 2, 10 or a number), \code{\link[=log2]{log2()}}, \code{\link[=log10]{log10()}}, \code{\link[=exp]{exp()}}, \code{\link[=sqrt]{sqrt()}} and
 \code{\link[=abs]{abs()}}. Any other variable, such as \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}},
@@ -332,7 +337,7 @@ as.matrix(D_new)
 M <- design_matrix(X)
 M \%*\% c(1, 2, 3, 4)
 
-# a remote design: the rows stay in DuckDB
+# a remote design: the rows stay in the database
 if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
