@@ -316,7 +316,7 @@ def _centering(x: Design):
         if x._scale is not None:
             Dsh = Dsh._scaled(x._scale)
         Gs = np.asarray(Dsh.crossprod(), dtype=np.float64)
-        return T, (lambda B: Dsh @ B), (lambda Y: Dsh.T @ Y), Gs
+        return T, Dsh.__matmul__, Dsh.T.__matmul__, Gs
     w = None if x._scale is None else x._scale**2
     c = base.sum(weights=w) / (x.n if w is None else w.sum())
     if not np.all(np.isfinite(c)):
@@ -441,7 +441,7 @@ class DesignQR:
         self._centered = centered
         # a remote design: X'X, and the function that gives X'Y
         self._G = G
-        self._xty = xty if xty is not None else lambda Y: x.T @ Y
+        self._xty = xty if xty is not None else x.T.__matmul__  # (a method, not a lambda, which pickle refuses)
 
     def __repr__(self) -> str:
         return f"<XtX.DesignQR: {self.design.n} x {self.design.p} design, rank {self.rank}>"
