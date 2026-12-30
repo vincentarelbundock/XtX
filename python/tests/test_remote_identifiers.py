@@ -42,26 +42,26 @@ def test_sqlite_source_in_ctes(name):
 
 
 @pytest.mark.parametrize("context", [0, {}, {"a": 1}])
-def test_sqlite_dot_expansion_reuses_metadata(context):
+def test_sqlite_dot_expansion_reads_the_current_columns(context):
     with closing(sqlite3.connect(":memory:")) as con:
         con.execute('CREATE TABLE "My Table" (x INTEGER)')
         con.execute('INSERT INTO "My Table" VALUES (3)')
-        statements = []
-        con.set_trace_callback(statements.append)
         D = model_matrix("~ .", con, context=context, materializer=XtX.FormulaicMaterializer,
                          materializer_params={"table": "My Table"})
         assert D.columns == ["Intercept", "x"]
-        assert sum("pragma_table_info(" in sql for sql in statements) == 1
+        # A materializer that read the columns before a change and is still alive.
+        held = XtX.FormulaicMaterializer(con, context, table="My Table")
+        assert list(held.data_context) == ["x"]
         # A traceback can keep the failed parser alive across a schema change.
         with pytest.raises(FormulaSyntaxError) as error:
             model_matrix("~ . + (", con, context=context, materializer=XtX.FormulaicMaterializer,
                          materializer_params={"table": "My Table"})
-        statements.clear()
         con.execute('ALTER TABLE "My Table" ADD COLUMN y REAL')
         other = model_matrix("~ .", con, context=context, materializer=XtX.FormulaicMaterializer,
                              materializer_params={"table": "My Table"})
         assert other.columns == ["Intercept", "x", "y"]
-        assert sum("pragma_table_info(" in sql for sql in statements) == 1
+        for m in (XtX.FormulaicMaterializer(con, context, table="My Table"), held):
+            assert m.get_model_matrix("~ .").columns == ["Intercept", "x", "y"]
         assert error.traceback
 
 

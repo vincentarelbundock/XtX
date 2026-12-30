@@ -126,7 +126,6 @@ class DialectConnection:
         self._con, self._kind = con, _driver(con) or "dbapi"
         self._names: list[str] = []  # the Boolean and text columns, and "b" or "t" for each
         self._kinds = ""
-        self._source: tuple[str, str, dict[str, str]] | None = None
         if self._kind == "alchemy" and not hasattr(con, "exec_driver_sql"):  # an engine
             self._con = con.connect()
         self.dialect = dialect or self._find()
@@ -189,9 +188,7 @@ class DialectConnection:
         return self._run(self.translate(sql))
 
     def source(self, table: str) -> tuple[str, dict[str, str]]:
-        """Resolve a table once per materializer, including when formulaic asks for its columns first."""
-        if self._source is not None and self._source[0] == table:
-            return self._source[1], self._source[2]
+        """The rows of a table as a statement, and the type of each column."""
         if "\0" in table:
             raise ValueError("`table` has an embedded null character.")
         parts = table.split(".")
@@ -206,9 +203,7 @@ class DialectConnection:
         kinds = {"BOOLEAN": "b", "VARCHAR": "t"}
         self._names = [c for c, t in out.items() if t in kinds]
         self._kinds = "".join(kinds[out[c]] for c in self._names)
-        select = "SELECT * FROM " + ref
-        self._source = table, select, out
-        return select, out
+        return "SELECT * FROM " + ref, out
 
     def _columns(self, ref: str, name: str) -> list[tuple[str, str]]:
         quoted = self.translate("SELECT * FROM " + ref)[len("SELECT * FROM "):]
