@@ -788,7 +788,8 @@ xtx_column_sums <- function(cols, narm) {
         seq_len(k),
         function(j) {
             v <- as.double(res[[paste0("s", j)]])
-            if (cnt[j] && as.numeric(res[[paste0("n", j)]]) > 0) {
+            ## (NULL: no rows)
+            if (cnt[j] && isTRUE(as.numeric(res[[paste0("n", j)]]) > 0)) {
                 return(NA_real_)
             }
             if (is.na(v)) NaN else v
