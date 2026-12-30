@@ -30,17 +30,6 @@ void xtx_core_col_norms(xtx_len nr, xtx_len nc, const double *v, double *o)
     }
 }
 
-/* The mean as R's mean() computes it, in two passes. */
-static long double center_mean(xtx_len n, const double *x)
-{
-    long double s = 0.0, t = 0.0;
-    for (xtx_len i = 0; i < n; i++) s += x[i];
-    s /= n;
-    if (!isfinite((double) s)) return s;
-    for (xtx_len i = 0; i < n; i++) t += x[i] - s;
-    return s + t / n;
-}
-
 double xtx_center_shift(xtx_len n, const double *x)
 {
     if (n < 1) return 0.0;
