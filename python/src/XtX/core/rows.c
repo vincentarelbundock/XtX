@@ -73,8 +73,10 @@ int xtx_max_threads(void)
     int most = 1;
 #ifdef _OPENMP
     const char *set = getenv("OMP_NUM_THREADS");
+    long given = set ? strtol(set, NULL, 10) : 0; /* (the first of a list: the outer level) */
+    if (given < 1 || given > INT_MAX) given = omp_get_num_procs();
     most = omp_get_max_threads();
-    if (!(set && *set) && omp_get_num_procs() > most) most = omp_get_num_procs();
+    if (given > most) most = (int) given;
 #endif
     const char *limit = getenv("OMP_THREAD_LIMIT");
     long m = limit ? strtol(limit, NULL, 10) : 0;
