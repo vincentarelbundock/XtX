@@ -10,7 +10,8 @@ source("helpers.R")
 library(XtX)
 
 old_threads <- design_threads()
-old_opts <- options(xtx.dedup = FALSE)
+# (xtx.threads: at the end tinytest restores the value that the first options() of the file finds)
+old_opts <- options(xtx.dedup = FALSE, xtx.threads = old_threads)
 
 set.seed(42)
 n <- 40000
