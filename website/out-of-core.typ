@@ -90,6 +90,7 @@ What differs from DuckDB:
 - Terms that SQL does not compute, such as `poly()`, are an error in R too.
 - MySQL and MariaDB have no infinity: a term that is infinite, such as a division by zero, is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
+- SQLite has no `NaN`. With infinite values in the data, a product of infinity and zero is left out of a sum there, where the other databases give `NaN`.
 - In SQLite, a column without a declared type, such as an expression in a view, is numeric or text according to its first value.
 - MySQL before 8.0.19 does not work: it lacks the #link("https://dev.mysql.com/doc/refman/8.0/en/values.html")[`VALUES`] statement.
 - SQL expressions that you write are read as DuckDB's, then translated.
@@ -100,7 +101,7 @@ What differs from DuckDB:
 - *Missing values.* Rows with a missing value in a variable of the formula are left out, as in memory. In a column of the table, a missing value makes a sum `NA` in R and `nan` in Python.
 - *Groups.* All statistics have their groups in the same order: numbers by value, text in the C locale (upper case before lower case), and a DuckDB `ENUM` as its type declares it. In Python the declared order is that of `design_groups(R, "e")`, while `design_statistic(R, by="e")` sorts the values. A missing key is an error, also in the products of `design_fuse()`: select the rows that have one first. In R, a key that would be rounded, such as a `BIGINT` from $2^53$ or a `DECIMAL` with many digits, has text levels with all the digits.
 - *Strings.* Where a column is expected, a string is its name in R, and SQL is marked with `DBI::SQL()`. In Python, a string that is a single name is a column, and any other string is SQL, unless a column has exactly that name. In such SQL, `log()` has base 10: write `ln()`. A name that is not a column is an error that says so, in both languages, also when only the case differs, as `"WAGE"` for `wage`. Formulas and SQL are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
-- *Changes.* Each product reads the table again, so its rows must stay the same while the design is in use. A product that counts another number of rows than an earlier one is an error, and so is a new level of a factor. Changes that keep the number of rows are not seen. A DuckDB view or query that draws a sample or calls a random function is an error: store its rows in a table first.
+- *Changes.* Each product reads the table again, so its rows must stay the same while the design is in use. A product that counts another number of rows than an earlier one is an error, and so is a new level of a factor in a product, a sum or a mean. Other changes that keep the number of rows are not seen. A DuckDB view or query that draws a sample or calls a random function is an error: store its rows in a table first.
 - *Connections.* Designs and columns are valid while the connection is open. In R, `with(D, expr, compute = "name")` stores a column in a permanent table.
 - *Rounding.* Results agree with those in memory up to rounding. With infinite values in the data, `NaN` and infinity can appear in other places than in memory. For nearly collinear columns, use `qr()` instead of solving with $X^top X$.
 

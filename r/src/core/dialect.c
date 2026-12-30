@@ -424,6 +424,11 @@ static int put_function(trans *x, int i, int lo, int hi)
 	put(x, " END)");
 	return 1;
     }
+    if (d == SQLITE && is(x, i, "sqrt")) {	/* (some builds stop where the result is NaN, which is NULL there) */
+	wrap(x, "sqrt(CASE WHEN (", lo, hi, ") >= 0 THEN ");
+	wrap(x, "", lo, hi, " END)");
+	return 1;
+    }
     /* A sum that is NaN is NULL in SQLite, but total() of no rows is 0.  The product makes MySQL and MariaDB look at
        the result of the sum: one that overflows is 0 there without it. */
     if (d == SQLITE && is(x, i, "coalesce") && is(x, lo, "sum") && x->t[lo + 1].k == '(' && x->t[lo + 1].m == c - 1 &&

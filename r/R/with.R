@@ -92,10 +92,12 @@ xtx_with_functions <- function() {
         }
     }
     ## Functions with no SQL translation. Without a method, some would take
-    ## the column for the list that it is, and return numbers.
+    ## the column for the list that it is.
     none <- c(
-        "nchar", "nzchar", "duplicated", "unique", "format", "as.numeric", "as.double", "as.integer", "as.character",
-        "as.logical", "median", "quantile", "sd", "var", "cor"
+        "nchar", "nzchar", "duplicated", "anyDuplicated", "unique", "format", "as.numeric", "as.double", "as.integer",
+        "as.character", "as.logical", "median", "quantile", "sd", "var", "cor", "c", "rep", "t", "unlist", "is.numeric",
+        "is.double", "is.integer", "is.character", "is.logical", "is.factor", "is.vector", "is.atomic", "is.list", "class",
+        "typeof", "mode"
     )
     none <- lapply(stats::setNames(none, none), function(name) {
         f <- get(name, asNamespace("stats"))
@@ -187,6 +189,32 @@ xtx_with_functions <- function() {
     ))
 }
 
+## The functions of the caller (not of a package) that expression `e` names,
+## as copies in which `fns` replace the functions of R of the same name, and
+## so on in the functions that they call. A name is `fns`' only where it
+## means the function of R in `env`.
+xtx_with_closures <- function(e, env, fns) {
+    ns <- asNamespace("stats")
+    out <- new.env(parent = env)
+    for (nm in unique(all.names(e))) {
+        f <- get0(nm, env)
+        if (!is.function(f)) next
+        if (!is.null(fns[[nm]])) {
+            if (identical(f, get(nm, ns))) assign(nm, fns[[nm]], envir = out)
+        } else if (typeof(f) == "closure" && !isNamespace(topenv(environment(f)))) {
+            local({
+                f <- f
+                ## (a promise: `f` can call itself)
+                delayedAssign(nm, {
+                    environment(f) <- xtx_with_closures(as.call(c(quote(list), formals(f), body(f))), environment(f), fns)
+                    f
+                }, assign.env = out)
+            })
+        }
+    }
+    out
+}
+
 xtx_with_remote <- function(x, e, env) {
     D <- xtx_remote_unscaled(x)
     types <- D$src$types
@@ -208,11 +236,7 @@ xtx_with_remote <- function(x, e, env) {
         col
     })
     names(cols) <- used
-    ## (a function of the caller with one of these names is the caller's)
-    fns <- xtx_with_functions()
-    ns <- asNamespace("stats")
-    fns <- fns[vapply(names(fns), function(f) identical(get0(f, env, mode = "function"), get(f, ns)), NA)]
-    ev <- list2env(c(fns, cols), parent = env)
+    ev <- list2env(cols, parent = xtx_with_closures(e, env, xtx_with_functions()))
     ## (warnings of an attempt that fails say nothing about the result)
     warned <- list()
     out <- tryCatch(

@@ -1269,7 +1269,8 @@ xtx_p_output <- function(x, cols, memory) {
     )
     name <- xtx_tmp_name("xtx_out")
     xtx_execute(fr, sprintf("CREATE TEMPORARY VIEW %s AS %s", xtx_qi(fr, name), sel))
-    structure(name, class = "xtx_remote_table", connection = xtx_db_raw(xtx_con(fr)), holder = fr$src$holder)
+    structure(name, class = "xtx_remote_table", connection = xtx_db_raw(xtx_con(fr)),
+              holder = list(fr$src$holder, fr$src$stored, xtx_frame_nodes(fr)))
 }
 
 ## DuckDB macros for the distribution functions of remote columns, as R
@@ -1813,7 +1814,16 @@ xtx_store <- function(frame, exprs, name = NULL, overwrite = FALSE) {
     fr <- xtx_frame_ready(xtx_remote_unscaled(frame), exprs)
     root <- xtx_frame_root(fr)
     nodes <- xtx_frame_nodes(fr)
-    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), name = name, overwrite = overwrite)
+    ## (a temporary table goes once no frame has its `stored`)
+    if (is.null(name)) {
+        name <- xtx_tmp_name("xtx_mat")
+        stored <- list2env(list(con = xtx_con(fr)), parent = emptyenv())
+    } else {
+        stored <- NULL
+    }
+    tab <- xtx_remote_to_table(xtx_remote_extend(fr, exprs, "column"), name, !is.null(stored), overwrite)
+    if (!is.null(stored)) xtx_drop_later(stored, name)
+    tab$src$stored <- stored
     xtx_frame_set(fr, xtx_root_child(tab$src, root, nodes))
 }
 
@@ -1821,9 +1831,9 @@ xtx_store <- function(frame, exprs, name = NULL, overwrite = FALSE) {
 ## every column of the frame; the design's filter stays valid on them).
 ## (`name`: a permanent table of that name instead, replaced if
 ## `overwrite`, for the public col_compute())
-xtx_remote_to_table <- function(x, name = NULL, overwrite = FALSE) {
-    tn <- xtx_qi(x, name %||% xtx_tmp_name("xtx_mat"))
-    create <- if (is.null(name)) {
+xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE) {
+    tn <- xtx_qi(x, name)
+    create <- if (temporary) {
         "CREATE TEMPORARY TABLE"
     } else if (overwrite) {
         "CREATE OR REPLACE TABLE"

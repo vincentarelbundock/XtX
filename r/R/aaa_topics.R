@@ -353,10 +353,11 @@
 #' `plogis()` (with `mean`/`sd` or `location`/`scale`, and
 #' `lower.tail`; for `plogis()`, `location` and `scale` are numbers). `pmax()` of columns known never to be missing (variables
 #' of the model, after `na.omit`, and numbers) is DuckDB's `greatest()`,
-#' without the guards that give R's `NA` and `NaN` otherwise.
+#' without the guards that give R's `NA` and `NaN` otherwise. The database
+#' orders text by its bytes: `g > "a"` has a translation only in the C locale.
 #'
 #' An expression that has no translation (`rank(x)`, or a
-#' function of yours) and that uses only columns of the remote data is
+#' function of yours that calls `rank()`) and that uses only columns of the remote data is
 #' evaluated in R, on all the rows of the design, into a temporary table that
 #' the column then reads, with a message; when it gives one value, as
 #' `median(x)`, that value is returned. One that also uses columns from the

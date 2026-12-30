@@ -348,7 +348,7 @@ xtx_factor_call <- function(e, types, env = NULL) {
     ) {
         return(NULL)
     }
-    list(col = col, text = fn == "as.character", used = fn == "factor")
+    list(col = col, text = fn == "as.character", used = fn == "factor" || (fn == "as.factor" && types[[col]] != "factor"))
 }
 
 xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
@@ -651,12 +651,16 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
         if (is.null(lv) || drop_unused || isTRUE(v$used)) {
             ## (as.character(x): a character variable, whose levels are the
             ## values that occur, sorted as text)
+            ## (factor(x) or as.factor(x) in the formula: also the values only in
+            ## rows left out, as in model.frame())
+            every <- isTRUE(v$used) && !identical(D$filter, "TRUE")
+            rows <- if (every) list(src = D$src, filter = "TRUE") else D
             x <- if (xtx_is_number(D, v)) {
-                labels <- if (!moved) v$found
-                labels <- labels %||% xtx_number_labels(xtx_remote_numbers(D, v$col))
+                labels <- if (!moved && !every) v$found
+                labels <- labels %||% xtx_number_labels(xtx_remote_numbers(rows, v$col))
                 factor(labels, levels = labels)
             } else {
-                D$cache$cell_levels[[match(v$name, names(D$vars))]] %||% xtx_remote_distinct(D, v$col)[[1L]]
+                (if (!every) D$cache$cell_levels[[match(v$name, names(D$vars))]]) %||% xtx_remote_distinct(rows, v$col)[[1L]]
             }
             used <- levels(droplevels(as.factor(if (isTRUE(v$text)) as.character(x) else x)))
             if (!is.null(v$contrasts) && length(used) < length(lv)) {

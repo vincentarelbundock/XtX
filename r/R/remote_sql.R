@@ -731,6 +731,12 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
                 return(condition(fn, day(args[[1L]], 1), day(args[[2L]], 1), filter))
             }
             if (text(args[[1L]]) != text(args[[2L]])) fail("mixed text and numeric comparison")
+            ## (the database orders text by its bytes, and R by its locale;
+            ## a factor has no order)
+            if (text(args[[1L]]) && !fn %in% c("==", "!=") && (!Sys.getlocale("LC_COLLATE") %in% c("C", "POSIX", "C.UTF-8") ||
+                any(types[intersect(all.vars(e), names(types))] == "factor"))) {
+                fail("R orders text by its locale")
+            }
             return(condition(fn, operand(args[[1L]]), operand(args[[2L]]), filter))
         }
         if (fn == "%in%" && length(args) == 2L) {

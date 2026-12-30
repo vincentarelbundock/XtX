@@ -679,10 +679,11 @@ string such as \code{"2020-01-31"}, and \code{pnorm()}, \code{qnorm()}, \code{dn
 \code{plogis()} (with \code{mean}/\code{sd} or \code{location}/\code{scale}, and
 \code{lower.tail}; for \code{plogis()}, \code{location} and \code{scale} are numbers). \code{pmax()} of columns known never to be missing (variables
 of the model, after \code{na.omit}, and numbers) is DuckDB's \code{greatest()},
-without the guards that give R's \code{NA} and \code{NaN} otherwise.
+without the guards that give R's \code{NA} and \code{NaN} otherwise. The database
+orders text by its bytes: \code{g > "a"} has a translation only in the C locale.
 
 An expression that has no translation (\code{rank(x)}, or a
-function of yours) and that uses only columns of the remote data is
+function of yours that calls \code{rank()}) and that uses only columns of the remote data is
 evaluated in R, on all the rows of the design, into a temporary table that
 the column then reads, with a message; when it gives one value, as
 \code{median(x)}, that value is returned. One that also uses columns from the

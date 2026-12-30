@@ -181,3 +181,11 @@ methods::setMethod(DBI::dbGetInfo, "XtXFakeOdbc", function(dbObj, ...) list(dbms
 expect_error(design_matrix(~x, methods::new("XtXFakeOdbc"), table = "d"), "do not support SQL Server")
 methods::removeMethod(DBI::dbGetInfo, "XtXFakeOdbc")
 methods::removeClass("XtXFakeOdbc")
+
+## The root of a negative number drops the row (some builds of SQLite stop there).
+if (requireNamespace("RSQLite", quietly = TRUE)) local({
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(con))
+    DBI::dbWriteTable(con, "d", data.frame(x = c(-1, 0, 4, 9)))
+    expect_equal(unname(crossprod(design_matrix(~ sqrt(x), con, table = "d"))), crossprod(cbind(1, c(0, 2, 3))))
+})

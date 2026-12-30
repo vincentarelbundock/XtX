@@ -69,7 +69,7 @@ expect_equal(fit$b, beta)
 expect_equal(fit$rss, sum(e^2))
 expect_equal(chol2inv(fit$R), unname(solve(crossprod(X, d$w * X))))
 
-## A fresh layout learns its marginal levels in the same scan as the
+## A fresh layout learns the levels of its columns in the same scan as the
 ## products. Preserve numeric factor ordering, exclude incomplete rows,
 ## and reuse both the column layout and the count after the block.
 DBI::dbExecute(con, "CREATE OR REPLACE TABLE comp_levels AS
@@ -90,7 +90,8 @@ for (formula in list(~ z * f + factor(k) + flag, ~ 0 + f + as.character(k) + z,
     expect_equal(colnames(D2), colnames(ref))
     expect_equal(nrow(D2), nrow(ref))
     options(old)
-    expect_equal(length(log$sql), 1L)
+    ## (factor(k) also has the values that occur only in incomplete rows)
+    expect_equal(length(log$sql), 1L + any(all.names(formula) == "factor"))
     expect_equal(ans$A, crossprod(ref))
     expect_equal(ans$b, crossprod(ref, d2$y[complete.cases(d2)]))
     expect_null(D2$cache$cell_levels)

@@ -93,3 +93,91 @@ expect_equal(sum(design_fuse({ plogis(D %*% b, 1, 2, lower.tail = FALSE) })), su
 expect_error(with(D, plogis(u, log.p = TRUE)), "plogis\\(\\) of a remote column")
 
 DBI::dbDisconnect(con, shutdown = TRUE)
+
+## Functions of the caller see the values of a column, not the column.
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(x = c(1, 2, 2, 9), g = c("a", "bb", "B", "a"), e = factor(c("u", "u", "V", "V")))
+    DBI::dbWriteTable(con, "d", d)
+    D <- design_matrix(~ x, con, table = "d")
+    values <- function(v) if (inherits(v, "xtx_column")) as.data.frame(v)[[1L]] else v
+    ev <- function(e) sort(as.numeric(suppressMessages(values(eval(bquote(with(D, .(e))))))))
+    distinct <- function(v) length(unique(v))
+    twice <- function(v) if (is.numeric(v)) 2 * v else nchar(v)
+    outer <- function(v) twice(v) + 1
+    fact <- function(v, k) if (k == 0) v * 0 + 1 else k * fact(v, k - 1)
+    for (e in expression(
+        distinct(x), twice(x), twice(g), outer(g), fact(x, 3), is.numeric(x), is.numeric(g), length(c(x, 1)), anyDuplicated(x)
+    )) {
+        expect_equal(ev(e), sort(as.numeric(eval(e, d))), info = deparse(e))
+    }
+    ## (without such a function, in SQL, with the functions that have a translation)
+    p <- function(v) pmin(pnorm(v), 0.9) * ifelse(v > 1, 2, 3)
+    expect_silent(z <- with(D, p(x)))
+    expect_equal(sort(values(z)), sort(p(d$x)))
+    ## (a variable and a function of the caller with the names of functions of R)
+    c <- 2
+    nchar <- function(v) v + 1
+    expect_equal(ev(quote(nchar(x) * c)), sort((d$x + 1) * 2))
+
+    ## The order of text is that of R's locale, and a factor has none.
+    old <- Sys.getlocale("LC_COLLATE")
+    on.exit(Sys.setlocale("LC_COLLATE", old), add = TRUE)
+    for (locale in c("C", "en_US.UTF-8")) {
+        if (!nzchar(suppressWarnings(Sys.setlocale("LC_COLLATE", locale)))) next
+        for (e in expression(g > "a", g <= "b", "a" < g, !(g >= "b"), g == "a" | g < "B")) {
+            expect_equal(ev(e), sort(as.numeric(eval(e, d))), info = paste(locale, deparse(e)))
+            m <- suppressMessages(eval(bquote(design_matrices(y ~ x, con, table = "e", subset = .(e))), list(con = {
+                DBI::dbWriteTable(con, "e", cbind(d, y = 1:4), overwrite = TRUE)
+                con
+            })))
+            expect_equal(nrow(m$x), sum(eval(e, d)), info = paste("subset", locale, deparse(e)))
+        }
+    }
+    expect_equal(suppressWarnings(sum(with(D, e > "a"), na.rm = TRUE)), 0)
+
+    ## A stored column has its table as long as something reads it.
+    tables <- function() {
+        invisible(gc())
+        invisible(crossprod(design_matrix(~ x, con, table = "d")))
+        sum(startsWith(DBI::dbGetQuery(con, "SELECT table_name FROM duckdb_tables()")$table_name, "xtx_mat"))
+    }
+    for (i in 1:5) v <- with(D, x * i, compute = TRUE)
+    kept <- D[v > 5, ]
+    scaled <- D * v
+    rm(v)
+    expect_true(tables() >= 1L)
+    expect_equal(unname(crossprod(kept)), crossprod(cbind(1, d$x)[d$x > 1, ]))
+    expect_equal(unname(crossprod(scaled)), crossprod(cbind(1, d$x) * 5 * d$x))
+    rm(kept, scaled)
+    expect_equal(tables(), 0L)
+})
+
+## factor(x) has the values of all rows, as in model.frame().
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(x = c(1, 2, 3, NA), i = c(1L, 1L, 2L, 3L), k = c(1, 1, 2, 3), s = c("a", "a", "b", "c"))
+    d$e <- factor(c("u", "u", "V", "W"), levels = c("u", "V", "W", "Z"))
+    DBI::dbWriteTable(con, "d", d)
+    for (f in c(~ x + factor(i), ~ x + factor(k), ~ x + factor(s), ~ x + factor(e), ~ x + e, ~ x + s, ~ x + as.factor(i))) {
+        D <- design_matrix(f, con, table = "d")
+        M <- model.matrix(f, d)
+        expect_identical(colnames(D), colnames(M), info = deparse(f))
+        expect_equal(crossprod(D), crossprod(M), info = deparse(f))
+    }
+})
+
+## A block scales some columns of a design by a vector made in it.
+local({
+    d <- data.frame(x = c(1, 2, 4), z = c(3, 1, 0), y = c(1, 0, 2))
+    D <- design_matrix(~ x + z, d)[, 1:2]
+    y <- d$y
+    r <- drop(y - as.matrix(D) %*% c(1, 2))
+    out <- design_fuse({
+        e <- y - D %*% c(1, 2)
+        crossprod(drop(e) * D)
+    })
+    expect_equal(out, crossprod(r * as.matrix(D)), check.attributes = FALSE)
+})

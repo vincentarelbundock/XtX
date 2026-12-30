@@ -7,6 +7,19 @@
 * `any()` and `all()` of a remote column work on a table without rows: they
   give `FALSE` and `TRUE` as in memory, and used to fail.
   `design_statistic(x, "mean")` of remote columns takes one query, not two.
+* The temporary table of `with(D, expr, compute = TRUE)` also goes once
+  nothing refers to it.
+* A function of yours in `with(D, f(x))` on a remote design gives the result
+  that it has in memory when it calls `nchar()`, `unique()`, `is.numeric()`,
+  `c()` or a similar function of R: it is then evaluated in R. The result
+  could be wrong without a warning, as could `with(D, is.numeric(x))`. The
+  functions that have a SQL translation also have it there.
+* `factor(x)` and `as.factor(x)` in the formula of a remote design have the levels of
+  `model.matrix()` when a value occurs only in rows left out for a missing
+  value of another variable.
+* `design_fuse()` computes `e * D[, j]` for a vector `e` made in the block.
+* In SQLite, the square root of a negative number drops the row, as in the
+  other databases. It was an error with RSQLite.
 * The designs of Parquet files share one private DuckDB. Each used to start
   its own, with as many threads as the machine has cores.
 * `qr.coef()` on a remote design keeps its accuracy when the design is badly

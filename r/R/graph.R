@@ -333,7 +333,7 @@ xtx_graph_call <- function(node) {
     if (node$op == "*" && length(args) == 2L) {
         for (i in 1:2) {
             x <- args[[i]]
-            if (is.matrix(x) && ncol(x) == 1L && inherits(args[[3L - i]], "xtx_matrix")) {
+            if (is.matrix(x) && ncol(x) == 1L && xtx_is_any_design(args[[3L - i]])) {
                 args[[i]] <- drop(x)
             }
         }
