@@ -126,10 +126,10 @@ xtx_gsum_plan <- function(d) {
 ## which have a few non-zero entries per row. The dense part goes through a
 ## matrix product, block of rows by block of rows; the terms with factors
 ## read small tables: the symmetric part of V contracted with their
-## contrasts (see xtx_core_quad() in src/contract.c). The split follows
+## contrasts (see xtx_core_predict() in src/contract.c). The split follows
 ## from the terms of the formula, not from a threshold on the density of
 ## the rows.
 xtx_struct_quad <- function(d, V, cap = the$table_cap) {
     storage.mode(V) <- "double"
-    .Call(C_xtx_contract_quad, d$setup, d$vars, V, cap, design_threads())
+    .Call(C_xtx_contract_predict, d$setup, d$vars, NULL, V, cap, design_threads())$diag_xvxt
 }

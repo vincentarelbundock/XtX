@@ -109,23 +109,6 @@ SEXP xtx_symmetric(SEXP V)
     return ScalarLogical(1);
 }
 
-/* diag(J V t(J)), V finite.  When a column of the row's projection J V
-   could overflow, the whole row is computed densely, so that 0 * Inf
-   gives NaN as in the dense computation. */
-SEXP xtx_jac_quad(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-		 SEXP s2, SEXP V, SEXP rows_, SEXP nthreads_)
-{
-    rjac R;
-    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
-    R_xlen_t n = nrows_of(rows_, R.J.n);
-    int p = R.J.p;
-    if (nrows(V) != p || ncols(V) != p) error("'V' must be a %d x %d matrix", p, p);
-    SEXP out = PROTECT(allocVector(REALSXP, n));
-    xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
-}
-
 /* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
    columns, w NULL (ones) or one weight per computed row, any values. */
 SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
@@ -280,24 +263,26 @@ static int *selected_cols(SEXP cols)
     return c;
 }
 
-/* General contrasts, interactions and scaled or combined designs. */
+/* list(xb = J b, diag_xvxt = diag(J V t(J))) for the columns `cols` (1-based;
+   NULL: all, of the rows `rows_`), V finite; b NULL: no xb.  When a column of
+   the row's projection J V could overflow, the whole row is computed densely,
+   so that 0 * Inf gives NaN as in the dense computation. */
 SEXP xtx_jac_predict(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-                     SEXP s2, SEXP cols, SEXP b, SEXP V, SEXP nthreads_)
+                     SEXP s2, SEXP cols, SEXP b, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     int p = isNull(cols) ? R.J.p : LENGTH(cols);
-    if (!isReal(b) || XLENGTH(b)!=p || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
+    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=p)) || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
         error("Invalid prediction arguments");
-    const char *names[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
-    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,R.J.n));
-    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,R.J.n));
+    R_xlen_t n = nrows_of(rows_, R.J.n);
+    SEXP out = PROTECT(prediction(n, b));
+    double *q = REAL(VECTOR_ELT(out,1)), *xb = isNull(b) ? NULL : REAL(VECTOR_ELT(out,0));
+    const double *beta = isNull(b) ? NULL : REAL_RO(b);
     if (isNull(cols))
-        xtx_rows_predict(&R.J,NULL,R.J.n,REAL_RO(V),asInteger(nthreads_),REAL(q),REAL_RO(b),REAL(xb));
+        xtx_rows_predict(&R.J,rows_ptr(rows_),n,REAL_RO(V),asInteger(nthreads_),q,beta,xb);
     else
-        xtx_rows_predict_sel(&R.J,selected_cols(cols),p,REAL_RO(V),NULL,asInteger(nthreads_),
-                             REAL(q),REAL_RO(b),REAL(xb));
+        xtx_rows_predict_sel(&R.J,selected_cols(cols),p,REAL_RO(V),NULL,asInteger(nthreads_),q,beta,xb);
     UNPROTECT(2);
     return out;
 }
@@ -310,19 +295,6 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
     double *tmp = square ? (double *) R_alloc(p ? p : 1, sizeof(double)) : NULL;
     xtx_collapse(p, selected_cols(cols), nrows(B), REAL_RO(B), ncols(B), tmp, REAL(out));
     UNPROTECT(1);
-    return out;
-}
-
-SEXP xtx_jac_quad_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
-                      SEXP cols, SEXP V, SEXP nthreads_)
-{
-    int k = LENGTH(cols);
-    if (!isMatrix(V) || nrows(V) != k || ncols(V) != k) error("non-conformable arguments");
-    rjac A;
-    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
-    SEXP out = PROTECT(allocVector(REALSXP, A.J.n));
-    xtx_rows_quad_sel(&A.J, selected_cols(cols), k, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
     return out;
 }
 

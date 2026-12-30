@@ -626,7 +626,7 @@ xtx_groups_from_designs <- function(J) {
 ## (U) as it leaves the caches. Measured in December 2026 on one core of
 ## an x86-64 machine (taskset, one thread, little other load), with 1e6
 ## rows and U from 50 to 1e6, against the quadratic row kernel
-## (C_xtx_jac_quad), in ns per row for the search and per unit of `cost`
+## (C_xtx_jac_predict), in ns per row for the search and per unit of `cost`
 ## for the kernel:
 ##   U                 1e3   3e3   1e4   2e4   5e4   1e5   2e5  4.3e5  1e6
 ##   ~ x1 * f, search    8    11    10    13    16    19    25    39    31

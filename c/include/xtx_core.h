@@ -558,15 +558,14 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
 
-/* o = diag(X V X') (n), V p x p finite.  Returns 0, leaving o untouched,
-   when the tables of the factors' terms would hold more than `cap` doubles
+/* o = diag(X V X') (n), V p x p finite, and xb = X b unless b is NULL.
+   Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
    (the caller then uses a row kernel). */
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *b, double *xb);
-int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
 
 /* Is the design wide with few non-zeros per row, so that a row kernel
-   beats xtx_core_quad()?  The maximum support over all levels, so that
+   beats xtx_core_predict()?  The maximum support over all levels, so that
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
@@ -657,14 +656,12 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
-/* o = diag(J V J') (n) for a finite p x p V. */
+/* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
-/* Prediction and its quadratic form share one set of active entries. */
+/* out = diag(J V J') (n) for a finite p x p V, and xb = J b unless b is NULL. */
 void xtx_rows_predict(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
                       int nthreads, double *out, const double *b, double *xb);
-void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
-		   int nthreads, double *o);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
@@ -692,9 +689,8 @@ void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int b
    using p doubles of scratch. Matrices are column-major. */
 void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
                   double *tmp, double *out);
-/* Diagonal of J[, cols] V J[, cols]' for k selected columns only. */
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out);
+/* The same for the k selected columns J[, cols], each row times outer[i]
+   unless outer is NULL. */
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out,
                           const double *b, double *xb);

@@ -1207,8 +1207,8 @@ xtx_p_quad <- function(x, V) {
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
         q <- do.call(
             .Call,
-            c(list(C_xtx_jac_quad), jac_args(J), list(V, if (is.null(g)) NULL else g$first, design_threads()))
-        )
+            c(list(C_xtx_jac_predict), jac_args(J), list(NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads()))
+        )$diag_xvxt
         return(if (is.null(g)) q else q[g$map])
     }
     xtx_remote_quad(x, V)

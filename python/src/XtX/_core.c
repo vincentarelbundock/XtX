@@ -868,7 +868,7 @@ static void do_rows_op(void *v)
     case 0: xtx_rows_mult(&J, NULL, a->S->n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, a->S->n, a->A, NULL, 1, a->T, (double *) a->out); break;
-    case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    case 3: xtx_rows_predict(&J, NULL, a->S->n, a->A, a->T, (double *) a->out, NULL, NULL); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
@@ -1170,7 +1170,7 @@ static void do_subset(void *v)
     if (a->design) {
         xtx_jrows J;
         jspec_rows(a->design, a->n, &J);
-        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out);
+        xtx_rows_predict_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out, NULL, NULL);
     } else {
         double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
         xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
@@ -1356,7 +1356,7 @@ static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a
 typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
 typedef struct { const sctx *S; const double *V; double cap; int T, ok; double *o; } cquad_job;
-static void do_cquad(void *v) { cquad_job *a = v; a->ok = xtx_core_quad(a->S, a->V, a->cap, a->T, a->o); }
+static void do_cquad(void *v) { cquad_job *a = v; a->ok = xtx_core_predict(a->S, a->V, a->cap, a->T, a->o, NULL, NULL); }
 typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
 static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
 

@@ -188,11 +188,6 @@ static void matprod(int m, int n, int k, const double *A, int lda, const double 
     else xtx_dgemm("N", "N", m, n, k, one, A, lda, B, ldb, zero, C, m);
 }
 
-int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o)
-{
-    return xtx_core_predict(S,V,cap,nthreads,o,NULL,NULL);
-}
-
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *beta, double *xb)
 {

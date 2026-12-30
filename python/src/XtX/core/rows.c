@@ -1220,12 +1220,6 @@ static double entries_predict(const int *cols, const double *vals, int n, const 
     return quad_row(cols,vals,n,V,p);
 }
 
-void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
-		   int nthreads_req, double *o)
-{
-    xtx_rows_predict(J,rows,n,v,nthreads_req,o,NULL,NULL);
-}
-
 void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
                       int nthreads_req, double *o, const double *b, double *xb)
 {
@@ -1709,12 +1703,6 @@ static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k
     *cols = left;
     *C = make_colsel(J->p, left, m);
     return m;
-}
-
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out)
-{
-    xtx_rows_predict_sel(J,cols,k,V,outer,nthreads,out,NULL,NULL);
 }
 
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,

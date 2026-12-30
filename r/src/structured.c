@@ -384,31 +384,28 @@ SEXP xtx_contract_mult(SEXP setup, SEXP vars, SEXP B_, SEXP nthreads_)
     return out;
 }
 
-/* diag(X V X') for a finite p x p double V, or NULL when the tables would
-   hold more than cap doubles. */
-SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_)
+/* list(xb, diag_xvxt) of n values each; no xb when b is NULL. */
+SEXP prediction(R_xlen_t n, SEXP b)
 {
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    if (!isReal(V_) || !isMatrix(V_) || nrows(V_) != S.p || ncols(V_) != S.p)
-	error("non-conformable arguments");
-    SEXP out = PROTECT(allocVector(REALSXP, S.n));
-    int ok = xtx_core_quad(&S, REAL_RO(V_), asReal(cap_), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return ok ? out : R_NilValue;
+    const char *names[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    if (!isNull(b)) SET_VECTOR_ELT(out,0,allocVector(REALSXP,n));
+    SET_VECTOR_ELT(out,1,allocVector(REALSXP,n));
+    UNPROTECT(1);
+    return out;
 }
 
+/* prediction() of X b and diag(X V X') for a finite p x p double V, or NULL
+   when the tables would hold more than cap doubles. */
 SEXP xtx_contract_predict(SEXP setup, SEXP vars, SEXP b, SEXP V, SEXP cap, SEXP threads)
 {
     sctx S;
     PROTECT(build_sctx(&S,setup,vars));
-    if (!isReal(b) || XLENGTH(b)!=S.p || !isReal(V) || !isMatrix(V) ||
+    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=S.p)) || !isReal(V) || !isMatrix(V) ||
         nrows(V)!=S.p || ncols(V)!=S.p) error("Invalid prediction arguments");
-    const char *names[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
-    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,S.n));
-    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,S.n));
-    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(q),REAL_RO(b),REAL(xb));
+    SEXP out = PROTECT(prediction(S.n, b));
+    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(VECTOR_ELT(out,1)),
+                              isNull(b) ? NULL : REAL_RO(b), isNull(b) ? NULL : REAL(VECTOR_ELT(out,0)));
     UNPROTECT(2);
     return ok ? out : R_NilValue;
 }
