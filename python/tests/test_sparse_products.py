@@ -70,15 +70,9 @@ def test_remote(engine, outputs):
         d = model_matrix("~0+x+y", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
         g, h = [XtX.design_groups(d, k) for k in ("g", "h")]
         w = d.column("w")
-        start = len(d._log)
         result = _run(d, g, h, w, outputs)
-        if engine == "duckdb" and "N" not in outputs:
-            assert len(d._log) == start + 1
-            assert d._log[-1].count("GROUPING SETS") == 1
-            assert "_metadata" not in vars(g)
-            assert (g.G, h.G) == (20, 4)
-            np.testing.assert_array_equal(h.counts, [25] * 4)
-            assert len(d._log) == start + 1
+        assert (g.G, h.G) == (20, 4)
+        np.testing.assert_array_equal(h.counts, [25] * 4)
         _check(result, _reference(x, a, b, weights))
 
 
@@ -92,7 +86,7 @@ def test_guard_scale(issue):
         con.execute(f"CREATE TABLE d AS SELECT 1 g, 1 h, 1.0 w, 1 x UNION ALL SELECT 1, 2, {field}, 3")
         d = model_matrix("~0+x", con.table("d"), materializer=XtX.FormulaicMaterializer)
         g, h = [XtX.design_groups(d, k) for k in ("g", "h")]
-        with pytest.raises(duckdb.InvalidInputException, match="finite and nonzero"):
+        with pytest.raises(ValueError, match="finite and nonzero"):
             _run(d, g, h, d.column("w"))
 
 

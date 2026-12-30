@@ -161,9 +161,9 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     ``g @ M`` stays constant within g through scalar arithmetic, allowing a subsequent
     ``design_statistic(..., "varying", by=g)`` to skip regrouping while checking for missing values.
 
-    On DuckDB, use the same weight column w for a weighted sparse crosstab,
-    its row totals and the weighted sums of X. Use an explicit column axis
-    for the divisor so that division scales rows::
+    A weighted crosstab of two groupings is a SciPy sparse matrix, and its
+    products run locally. Use an explicit column axis for the divisor so
+    that division scales rows::
 
         with XtX.design_fuse() as out:
             N = g.T @ (w * h)
@@ -171,12 +171,7 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
             b = g.T @ (w * X)
             out.output(S=N.T @ (N / d[:, None]), B=N.T @ (b / d[:, None]))
 
-    These products can share one query when g and h group X. Only occupied
-    pairs of h levels and the rows of B need to come back. S is a SciPy
-    sparse matrix. Group weight totals must be finite and nonzero. Pairing
-    the h levels within a g level can be expensive for large groups. To
-    multiply locally instead, request N, d and b as outputs and perform
-    the products after the block. Other databases use local sparse products.
+    Group weight totals must be finite and nonzero.
 
     With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed
     together:

@@ -423,12 +423,11 @@ class Scope(dict):
         from ._remote_groups import RemoteGroups
         from ._remote_scaled import RemoteScaledTransposed
 
-        if (isinstance(a, _Node) and a.name == "transpose" and isinstance(b, _Node)
-                and b.name == "divide" and a.graph is b.graph is self and not self.closed):
-            from ._sparse import product
+        if (isinstance(a, _Node) and a.name == "transpose" and a.args[0] is b
+                and b.name == "divide" and a.graph is self and not self.closed):
             from ._cell_gram import gram
 
-            result = gram(self, b) if a.args[0] is b else product(self, a.args[0], b)
+            result = gram(self, b)
             if result is not None:
                 return result
         if isinstance(a, _Node) and a.name == "transpose" and a.args[0] is b and b.name == "subtract":
@@ -524,10 +523,6 @@ class Scope(dict):
                     from ._paired import finish_grams, normal_pairs
 
                     copies = normal_pairs(nodes, tiled_products)
-                    if any(n.name == "sparse_product" for n in nodes):
-                        from ._sparse import paired_products
-
-                        paired_products(nodes)
                     if scores:
                         for n in nodes:
                             if n.fun is not operator.matmul:

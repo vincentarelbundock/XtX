@@ -139,8 +139,6 @@ def explain(scope, value, operations, analyze):
         report["optimizations"].append("grouped standardization")
     if any(name == "within_gram" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("within-group Gram")
-    if any(name == "sparse_product" and stage >= 0 for _, name, stage in operations):
-        report["optimizations"].append("sparse grouped product")
     if any(name == "cell_gram" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("compressed Gram")
     if analyze:
