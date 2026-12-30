@@ -60,6 +60,29 @@ def test_remote(engine):
         _check(d, g, x, codes, True)
 
 
+@pytest.mark.parametrize("stat", ["sd", "max", "mean"])
+@pytest.mark.parametrize("columns", [1, 2])
+@pytest.mark.parametrize("remote", [False, True])
+def test_any_statistic_of_each_column(stat, columns, remote):
+    pd = pytest.importorskip("pandas")
+    model_matrix = pytest.importorskip("formulaic").model_matrix
+    rng = np.random.default_rng(3)
+    d = pd.DataFrame({"g": np.arange(60) % 5, "x": rng.uniform(1, 2, 60), "z": rng.uniform(3, 4, 60)})
+    if remote:
+        con = pytest.importorskip("duckdb").connect()
+        con.register("d", d)
+    formula = "~0+x" + "+z" * (columns - 1)
+    D = model_matrix(formula, con.table("d") if remote else d, materializer=XtX.FormulaicMaterializer)
+    g = XtX.design_groups(D, "g")
+    with XtX.design_fuse() as out:
+        Z = D / (g @ XtX.design_statistic(D, stat, by=g))
+        out.output(gram=Z.T @ Z, sums=g.T @ Z)
+    x = d[["x", "z"][:columns]]
+    z = x / x.groupby(d["g"]).transform("std" if stat == "sd" else stat)
+    np.testing.assert_allclose(out["gram"], z.T @ z)
+    np.testing.assert_allclose(np.asarray(out["sums"]), z.groupby(d["g"]).sum())
+
+
 def test_unrelated_lookups_stay_separate():
     duckdb = pytest.importorskip("duckdb")
     from formulaic import model_matrix

@@ -135,7 +135,7 @@ def explain(scope, value, operations, analyze):
             report["optimizations"].append("tiled row expressions")
     if any(scope.nodes[i].fun is _constant_varying for i, _, stage in operations if stage >= 0):
         report["optimizations"].append("within-group constancy")
-    if any(name in ("standardize", "grouped_scale") and stage >= 0 for _, name, stage in operations):
+    if any(name == "standardize" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("grouped standardization")
     if any(name == "within_gram" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("within-group Gram")

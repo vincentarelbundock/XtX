@@ -128,6 +128,22 @@ def _within(x, g, means):
     return out
 
 
+def _divide_entries(x, s):
+    """D / (g @ design_statistic(D, stat, by=g)): each entry by the statistic of its column in the group of its row.
+    One statistic for each row scales the rows of the design, as it does outside of a block."""
+    from ._design import Design
+    from ._numpy import unwrap
+    from ._remote import RemoteDesign
+    from ._remote_columns import design_columns
+
+    x = unwrap(x)
+    if isinstance(x, RemoteDesign) and 1 < x.p == getattr(s, "k", 1):
+        x = design_columns(x)
+    elif isinstance(x, Design) and x.p > 1 and np.shape(s) == x.shape:
+        x = np.asarray(x)
+    return x / s
+
+
 def _constant_group(name, fun, args, kw):
     """A broadcast is constant within its key, even when its value is missing."""
     if name == "lookup":
@@ -226,7 +242,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         if self.name == "design_sweep":
             x = self.args[0] if self.args else self.kw["x"]
             return x.shape if hasattr(x, "shape") else np.shape(x)
-        if self.name in ("input", "inv", "standardize", "grouped_scale"):
+        if self.name in ("input", "inv", "standardize"):
             return self.args[0].shape
         if self.name == "transpose":
             return self.args[0].shape[::-1]
@@ -441,6 +457,8 @@ class Scope(dict):
             result = transform(self, x, y)
             if result is not None:
                 return result
+            if not isinstance(x, _Node):
+                return self.add("divide", _divide_entries, (x, y), {})
         return self.add("divide", operator.truediv, (x, y), {})
 
     def product(self, a, b):

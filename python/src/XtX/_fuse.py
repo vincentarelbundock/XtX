@@ -164,8 +164,9 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
 
     For unweighted group means M and sample standard deviations S of the same design X,
     ``(X - g @ M) / (g @ S)`` can share one grouped subquery and join. Choose columns with
-    positive group standard deviations before dividing. Omit the intercept. A lookup
-    ``g @ M`` stays constant within g through scalar arithmetic, allowing a subsequent
+    positive group standard deviations before dividing. Omit the intercept. A design can also be divided
+    by another statistic of each of its columns, as in ``X / (g @ XtX.design_statistic(X, "max", by=g))``.
+    A lookup ``g @ M`` stays constant within g through scalar arithmetic, allowing a subsequent
     ``design_statistic(..., "varying", by=g)`` to skip regrouping while checking for missing values.
 
     A weighted crosstab of two groupings is a SciPy sparse matrix, and its

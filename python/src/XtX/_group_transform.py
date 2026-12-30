@@ -1,14 +1,11 @@
-"""Recognize grouped scaling and standardization inside a fusion scope."""
+"""Recognize grouped standardization inside a fusion scope."""
 
 from inspect import signature
 
-import numpy as np
-
-from ._design import Design, design_statistic
+from ._design import design_statistic
 from ._graph import _Node, _missing
 from ._numpy import unwrap
 from ._remote import RemoteDesign
-from ._remote_columns import design_columns
 from ._remote_groups import RemoteGroups, _Grouped
 
 
@@ -36,8 +33,6 @@ def transform(graph, x, scale):
     if sd is None:
         return None
     design, deviations = sd
-    if unwrap(x) is design and isinstance(design, (Design, RemoteDesign)):
-        return graph.add("grouped_scale", _scale, (design, scale), {})
     if (not isinstance(group, RemoteGroups) or not isinstance(design, RemoteDesign)
             or not isinstance(x, _Node) or x.name != "subtract" or x.value is not _missing
             or unwrap(x.args[0]) is not design or scale.value is not _missing):
@@ -45,13 +40,6 @@ def transform(graph, x, scale):
     means = _lookup(x.args[1], group, "mean")
     if means is not None and means[0] is design and x.args[1].value is _missing:
         return graph.add("standardize", _standardize, (design, group, means[1], deviations), {})
-
-
-def _scale(design, scales):
-    # A matrix of group standard deviations divides element by element.
-    # Ordinary design division is reserved for a single scale per row.
-    x = design_columns(design) if isinstance(design, RemoteDesign) else np.asarray(design)
-    return x / scales
 
 
 def _standardize(design, group, means, deviations):
