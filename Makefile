@@ -5,8 +5,11 @@
 CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
-sync: ## Copy the C core (c/) into the R and Python packages
-	@for d in $(CORE_COPIES); do mkdir -p $$d && cp $(CORE_FILES) $$d/; done
+sync: ## Copy the files of the C core (c/) that changed into the R and Python packages
+	@# (an equal copy keeps its date: make and ninja compile again only what a change touches)
+	@set -e; for d in $(CORE_COPIES); do mkdir -p $$d; for f in $(CORE_FILES); do \
+	  to=$$d/$$(basename $$f); cmp -s $$f $$to || { cp $$f $$to; echo "$$f -> $$d"; }; \
+	done; done
 
 sync-check: ## Fail if a copy of the C core differs from c/
 	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \

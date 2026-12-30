@@ -10,12 +10,12 @@
 ## Working on the core
 
 ```bash
-make sync         # copy c/ into r/src/core and python/src/XtX/core
+make sync         # copy the files of c/ that changed into r/src/core and python/src/XtX/core
 make sync-check   # fail if a copy differs from c/
 make hooks        # once per clone: git refuses a commit whose staged core copies differ from c/
 ```
 
-After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. After a change to a header (`*.h`), delete the stale objects before reinstalling the R package: `find r/src -name '*.o' -delete -o -name '*.so' -delete`.
+After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. The next installation compiles only what changed, and everything after a change to a header (`*.h`).
 
 A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `python/src/XtX/_core.c`) provides scratch memory, errors and BLAS, and describes a design to the core as a list of terms. The files of the core and what they hold are listed on the architecture page of the website.
 
