@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 # diag(X V X') of a matrix and of a design made from one: the core's product
 # by blocks of rows, and the products as written for values out of its bounds.
 library(XtX)

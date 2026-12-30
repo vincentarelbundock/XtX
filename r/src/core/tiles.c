@@ -535,6 +535,7 @@ typedef struct {
     long double value;
     double *buf, *grad, *H, *mom;
     int *cols;
+    xtx_sums sums;
 } worker;
 
 typedef struct { const plan *a; worker *w; } job;
@@ -559,7 +560,9 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
                     a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
                     a->group ? group_tile(a,i,m,w->buf,w->mom)
                         : numeric_tile(a,i,m,w->buf,w->grad,w->H);
+        xtx_sums_add(&w->sums,m);
     }
+    if (last) xtx_sums_end(&w->sums);
 }
 
 double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
@@ -659,6 +662,19 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         if (G) xtx_zero(G[t],ng);
         if (B) xtx_zero(B[t],nh);
         if (M) xtx_zero(M[t],nm);
+        /* The sums that gather one row at a time; the others add the sums of a tile. */
+        double *part[6];
+        xtx_len len[6];
+        int m = 0;
+        if (M) { part[m] = M[t]; len[m++] = nm; }
+        if (G && a.indexed) { part[m] = G[t]; len[m++] = ng; }
+        if (B && a.indexed) { part[m] = B[t]; len[m++] = nh; }
+        if (z && z->scores) { part[m] = z->scores; len[m++] = p*z->groups; }
+        if (z && (a.indexed || a.group)) {
+            if (z->transpose && z->transpose != g) { part[m] = z->transpose; len[m++] = p*z->nrhs; }
+            if (z->diagonal) { part[m] = z->diagonal; len[m++] = p; }
+        }
+        xtx_sums_init(&w[t].sums,xtx_chunk_start(a.n,T,t+1,a.rows)-xtx_chunk_start(a.n,T,t,a.rows),32,m,part,len);
     }
     if (a.pass) xtx_row_pass_begin(a.pass,T);
     if (a.gram) xtx_gram_sum_begin(a.gram,T);

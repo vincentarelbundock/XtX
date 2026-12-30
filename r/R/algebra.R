@@ -99,6 +99,7 @@ xtx_row_vector <- function(w, n) {
 
 xtx_scale <- function(x, s) {
     n <- nrow(x)
+    s <- xtx_as_number(s)
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }
@@ -202,6 +203,7 @@ xtx_jac_matrix <- function(J) {
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
+    beta <- xtx_as_number(beta)
     if (is.matrix(beta)) {
         checkmate::assert_matrix(beta, mode = "numeric", nrows = p, any.missing = FALSE)
     } else {
@@ -226,7 +228,10 @@ xtx_mult <- function(x, beta) {
             identical(getOption("matprod"), "default")
     ) {
         out <- .Call(C_xtx_scaled_dense_mult, J$design$dense, J$scale, B)
-        if (!is.null(out)) return(out)
+        if (!is.null(out)) {
+            if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+            return(out)
+        }
     }
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J, B))) {
@@ -247,16 +252,25 @@ xtx_mult <- function(x, beta) {
         )
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
     }
-    unname(out)
+    out <- unname(out)
+    if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+    out
+}
+
+## Logical values as 0 and 1, as base R takes them in a product.
+xtx_as_number <- function(x) {
+    if (is.logical(x)) storage.mode(x) <- "double"
+    x
 }
 
 ## t(X) %*% W: a p x K matrix.
 xtx_crossprod <- function(x, w) {
     n <- nrow(x)
+    w <- xtx_as_number(w)
     if (is.matrix(w)) {
-        checkmate::assert_matrix(w, mode = "numeric", nrows = n)
+        checkmate::assert_matrix(w, mode = "numeric", nrows = n, .var.name = "y")
     } else {
-        checkmate::assert_numeric(w, len = n)
+        checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
     J <- as_jac(x)
     W <- w
@@ -815,6 +829,7 @@ xtx_left_mult <- function(M, x) {
             call. = FALSE
         )
     }
+    M <- xtx_as_number(M)
     if (!is.numeric(M) || inherits(M, c("xtx_matrix", "xtx_sub", "xtx_column"))) {
         stop("Only `design %*% beta` and `M %*% design` are supported, with `beta` and `M` numeric.", call. = FALSE)
     }
@@ -840,6 +855,7 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
         ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
         ## is the form of a Jacobian pulled back through a linear map (a
         ## contrast matrix W with one row per row of the design).
+        x <- xtx_as_number(x)
         if (!inherits(y, "xtx_matrix") || !is.numeric(x)) {
             stop(
                 "Only `crossprod(design, w)`, `crossprod(w, design)` and `crossprod(design, design)` are supported.",
@@ -1178,6 +1194,7 @@ print.xtx_t <- function(x, ...) {
     if (tx && !ty) {
         return(crossprod(x$design, y))
     }
+    x <- xtx_as_number(x)
     if (ty && !tx && is.numeric(x) && !is.object(x)) {
         if (xtx_is_remote(y$design)) {
             stop(

@@ -238,16 +238,20 @@ import(stats)
 importClassesFrom(Matrix,CsparseMatrix)
 importClassesFrom(Matrix,dgCMatrix)
 importClassesFrom(Matrix,sparseMatrix)
-importFrom(Matrix,qr.Q)
-importFrom(Matrix,qr.coef)
-importFrom(Matrix,qr.fitted)
-importFrom(Matrix,qr.qty)
-importFrom(Matrix,qr.qy)
-importFrom(Matrix,qr.resid)
-importFrom(methods,as)
-importFrom(methods,new)
-importFrom(methods,setAs)
-importFrom(methods,setMethod)
-importFrom(methods,setOldClass)
+importFrom(Matrix,
+  qr.Q,
+  qr.coef,
+  qr.fitted,
+  qr.qty,
+  qr.qy,
+  qr.resid
+)
+importFrom(methods,
+  as,
+  new,
+  setAs,
+  setMethod,
+  setOldClass
+)
 importMethodsFrom(methods,coerce)
 useDynLib(XtX, .registration = TRUE, .fixes = "C_")

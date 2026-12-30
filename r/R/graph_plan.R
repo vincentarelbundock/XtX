@@ -159,7 +159,7 @@ xtx_step_rows <- function(ids, get, nodes) {
     label <- function(x) {
         if (!xtx_graph_node(x)) return(colnames(x))
         if (!is.null(x$value)) return(colnames(x$value))
-        if (x$op != "%*%") for (a in x$args) if (!is.null(l <- label(a))) return(l)
+        for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- label(a))) return(l)
     }
     dimnames(z$rhs) <- list(cn, label(nodes[[ids[2L] + 1L]]$args[[2L]]))
     if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
@@ -211,7 +211,10 @@ xtx_step_predict <- function(ids, nodes) {
         is.object(V) || !is.matrix(V) || !is.numeric(V) || any(dim(V) != p) || !all(is.finite(V))) return(NULL)
     storage.mode(V) <- "double"
     z <- xtx_joint_prediction(x, as.double(b), V)
-    if (!is.null(z)) list(ids, list(matrix(z$xb, ncol = 1L), z$diag_xvxt))
+    if (is.null(z)) return(NULL)
+    xb <- matrix(z$xb, ncol = 1L)
+    if (!is.null(colnames(b))) colnames(xb) <- colnames(b)
+    list(ids, list(xb, z$diag_xvxt))
 }
 
 ## The same Gram matrix as another operation, or its diagonal.

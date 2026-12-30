@@ -5,6 +5,7 @@ import threading
 import numpy as np
 import pandas as pd
 import pytest
+from formulaic import model_matrix
 
 import XtX
 from XtX import _reduce, _remote, _remote_source
@@ -477,3 +478,22 @@ def test_reduce_refuses_the_rows_of_another_statement(source, monkeypatch):
 
     with pytest.raises((RuntimeError, duckdb.Error), match="Another statement ran|open result"):
         XtX.design_reduce(D, f)
+
+
+def test_table_of_a_schema():
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA s; CREATE TABLE s.d AS SELECT range::DOUBLE AS x FROM range(5)")
+
+    def total(table, formula="~ 0 + x"):
+        return model_matrix(formula, con, materializer=XtX.FormulaicMaterializer,
+                            materializer_params={"table": table}).crossprod()
+
+    assert total("s.d") == 30
+    assert total("memory.s.d") == 30
+    assert total("s.d", "~ 0 + .") == 30
+    # the table with that whole name comes first
+    con.execute('CREATE TABLE "s.d" AS SELECT 1.0 AS x')
+    assert total("s.d") == 1
+    assert total("s.d", "~ 0 + .") == 1
+    with pytest.raises(duckdb.CatalogException):
+        total("s.nope")

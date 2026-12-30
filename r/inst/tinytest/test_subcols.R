@@ -172,7 +172,7 @@ local({
     within <- D[, c(2, 2)] %*% b
     beyond <- D[, c(2, 2)] %*% (1e200 * b)
     expect_identical(attributes(within), attributes(beyond))
-    expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * unname(b)))
+    expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * b))
 })
 
 ## columns of a design without column names (a numeric matrix without

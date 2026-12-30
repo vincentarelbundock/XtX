@@ -9,12 +9,16 @@
 #   (XTX_TESTS=full) and a build without OpenMP (XTX_OPENMP=no).
 # databases: remote designs on PostgreSQL, MySQL and MariaDB, the servers of
 #   the job of the same name in python.yml.
+# Every week too, for changes in R-devel.
 name: R
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  # Mondays: R-devel and the packages of CRAN change without a push here
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -65,12 +69,24 @@ jobs:
           working-directory: r
           extra-packages: any::rcmdcheck
           needs: check
+      # When the check hangs: what each R process does after 20 minutes.
+      - name: Watch for a hang (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          nohup bash -c 'sleep 1200; for p in $(pgrep -f "exec/R"); do ps -o pid,etime,command -p $p; sample $p 2; done' > "$RUNNER_TEMP/stacks.txt" 2>&1 &
       # rcmdcheck builds the tarball, then checks it (installing from it).
       - uses: r-lib/actions/check-r-package@v2
+        timeout-minutes: 25
         with:
           working-directory: r
           args: 'c("--no-manual")'
           upload-snapshots: false
+      - name: Where it stopped
+        if: failure() || cancelled()
+        shell: bash
+        run: |
+          find . "$RUNNER_TEMP" -name 'tinytest.Rout*' -exec tail -c 6000 {} \; || true
+          cat "$RUNNER_TEMP/stacks.txt" 2>/dev/null | head -c 200000 || true
 
   # What CRAN runs: test_cran.R only, one thread, and no NOTE.
   cran:

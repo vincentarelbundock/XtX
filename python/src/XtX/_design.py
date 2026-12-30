@@ -905,8 +905,9 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
 
     Returns
     -------
-    An array with one value per row, or a lazy column for a remote design. Use :func:`design_fuse` to share work with
-    ``x @ b``.
+    numpy.ndarray or RemoteColumn
+        An array with one value per row, or a lazy column for a remote design. Use :func:`design_fuse` to share work
+        with ``x @ b``.
 
     Examples
     --------

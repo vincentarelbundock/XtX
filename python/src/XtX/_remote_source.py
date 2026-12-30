@@ -192,6 +192,15 @@ def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: s
     return remote_design(spec, DialectConnection(con, dialect), table, **kw)
 
 
+def find_table(run: Any, name: list[str]) -> list[Any]:
+    """The rows of DuckDB's catalog that a name stands for. A name with dots that is no table, as ``"s.d"``, is table
+    ``d`` of schema ``s``, as in the other databases."""
+    found = run(_core.sql_text("catalog", name)) if name else []
+    if not found and len(name) == 1 and name[0].count(".") in (1, 2):
+        found = run(_core.sql_text("catalog", name[0].split(".")))
+    return found
+
+
 def column_names(data: Any, table: str | None, dialect: str | None = None) -> list[str]:
     """The names of the columns of a source of remote designs."""
     if is_relation(data):
@@ -205,4 +214,5 @@ def column_names(data: Any, table: str | None, dialect: str | None = None) -> li
         return []  # (an error of remote_design())
     if is_database(data):
         return list(DialectConnection(data, dialect).source(table)[1])
-    return list(data.table('"%s"' % table.replace('"', '""')).columns)
+    found = find_table(lambda q: data.execute(q).fetchall(), [table])
+    return list(data.table(".".join(_core.sql_quote(found[0][:-1] if len(found) == 1 else [table]))).columns)

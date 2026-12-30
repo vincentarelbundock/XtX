@@ -134,6 +134,22 @@ expect_equal(used(), right)
 DBI::dbCommit(con)
 expect_equal(used(), right)
 
+## A temporary table that hides one table of a view, in place of one that
+## hid another: as many as before.
+run(con, "CREATE TABLE one AS SELECT 1.0 AS x FROM range(5)")
+run(con, "CREATE TABLE two AS SELECT 2.0 AS x FROM range(5)")
+run(con, "CREATE VIEW pair AS SELECT one.x AS x, two.x AS z FROM one, two")
+run(con, "CREATE TEMP TABLE one AS SELECT 10.0 AS x FROM range(5)")
+B <- design_matrix(~ x + z, con, table = "pair")
+expect_equal(unname(colSums(B)), c(25, 250, 50))
+run(con, "DROP TABLE temp.one")
+run(con, "CREATE TEMP TABLE two AS SELECT 20.0 AS x FROM range(5)")
+expect_error(colSums(B), "make the design again")
+run(con, "DROP TABLE temp.two")
+run(con, "CREATE TEMP TABLE one AS SELECT 10.0 AS x FROM range(5)")
+expect_equal(unname(colSums(B)), c(25, 250, 50))
+run(con, "DROP TABLE temp.one")
+
 ## ---- a filtered design ----
 ## rank() has no SQL: its values are stored next to the rows of the filter.
 b <- c(-3, 2)

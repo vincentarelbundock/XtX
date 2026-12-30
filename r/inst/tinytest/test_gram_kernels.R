@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 # X'X and X'y where the core chooses another loop: rows sorted by the factors,
 # terms with a single column (two levels) in the dense part, few dense columns
 # in place.

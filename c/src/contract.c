@@ -516,7 +516,7 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
    Each column of a term is one product of its components' values, so its
    square is the product of their squares.
    ------------------------------------------------------------------------ */
-typedef struct { const sctx *S; const double *w; double **acc; int **F; double **N; const xtx_len *at; xtx_len len; } gdiag_job;
+typedef struct { const sctx *S; const double *w; double **acc; int **F; double **N; const xtx_len *at; xtx_len len; xtx_sums *sums; } gdiag_job;
 
 static double sum_wxx(const double *w, const double *x, int nb)
 {
@@ -534,7 +534,6 @@ static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, 
     const sctx *S = J->S;
     double *acc = J->acc[t], *N = J->N[t];
     int *F = J->F[t];
-    (void) last;
     if (first) xtx_zero(acc, J->len);
     for (xtx_len i0 = start; i0 < end; i0 += BLOCK) {
 	int nb = (int) (end - i0 < BLOCK ? end - i0 : BLOCK);
@@ -552,7 +551,9 @@ static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, 
 		else for (int r = 0; r < nb; r++) Mu[F[r]] += w ? w[r] : 1.0;
 	    }
 	}
+	xtx_sums_add(&J->sums[t], nb);
     }
+    if (last) xtx_sums_end(&J->sums[t]);
 }
 
 void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out)
@@ -569,7 +570,8 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
     }
     int T = xtx_reduce_threads(nthreads, S->n, (double) S->n * work, (double) len);
     double *buf = (double *) xtx_alloc(at_least_one(len), sizeof(double));
-    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), (int **) xtx_alloc(T, sizeof(int *)), (double **) xtx_alloc(T, sizeof(double *)), at, len };
+    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), (int **) xtx_alloc(T, sizeof(int *)), (double **) xtx_alloc(T, sizeof(double *)), at, len, NULL };
+    J.sums = xtx_sums_new(S->n, T, work, J.acc, len);
     for (int t = 0; t < T; t++) {
 	J.F[t] = (int *) xtx_alloc(BLOCK, sizeof(int));
 	J.N[t] = (double *) xtx_alloc((size_t) BLOCK * ns, sizeof(double));

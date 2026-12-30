@@ -958,42 +958,17 @@ unsupported <- list(
         "Contains missing values"
     )
 )
-known <- c(
+known <- if (!is.null(con)) {
     list(
         entry(
-            "the names of the columns are lost",
-            c("D %*% B", "tcrossprod(D, t(B))"),
-            "alone",
-            "^in memory",
-            "^names"
-        ),
-        entry(
-            "the names of the columns are lost",
-            'g %*% design_statistic(cbind(x, y), "mean", by = g)',
-            "alone",
-            problem = "^names"
+            "a column in SQL has a name of class SQL",
+            "^design_statistic\\([yz], \"[^v]",
+            "columns as SQL",
+            "^on DuckDB",
+            "SQL"
         )
-    ),
-    if (!is.null(con)) {
-        list(
-            entry(
-                "sum and mean of a column by the name of a key",
-                "^(design_statistic\\(([yz], \"(sum|mean)|cbind)|y - |crossprod\\(cbind|\\{ M)",
-                "by the key",
-                "^on DuckDB",
-                "must be a design"
-            ),
-            entry(
-                "a column in SQL has a name of class SQL",
-                "^design_statistic\\([yz], \"[^v]",
-                "columns as SQL",
-                "^on DuckDB",
-                "SQL"
-            ),
-            entry("the names of the columns are lost", "qr.coef(q, cbind(x, y))", "alone", "^on DuckDB", "^names")
-        )
-    }
-)
+    )
+}
 
 ## ---------------------------------------------------------------------------
 ## The loop

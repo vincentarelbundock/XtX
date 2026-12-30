@@ -78,6 +78,8 @@ int xtx_max_threads(void)
 }
 
 #ifdef __linux__
+#define GROUP_PATH 4096  /* (strict C has no PATH_MAX) */
+
 /* Up to two numbers of a file ("max", no limit, reads as none). */
 static int read_numbers(const char *file, double *a, double *b)
 {
@@ -93,7 +95,7 @@ static int read_numbers(const char *file, double *a, double *b)
 static double group_quota(const char *root, const char *controller, char *path, int v2)
 {
     double least = INFINITY;
-    char file[2 * PATH_MAX + 128];
+    char file[2 * GROUP_PATH + 128];
     for (;;) {
 	double quota = -1, period = 0;
 	int k;
@@ -121,7 +123,7 @@ double xtx_cpu_quota(const char *groups, const char *root)
 #ifdef __linux__
     FILE *f = fopen(groups, "r");
     if (!f) return least;
-    char line[PATH_MAX + 128];
+    char line[GROUP_PATH + 128];
     while (fgets(line, sizeof line, f)) {  /* number:controllers:path */
 	line[strcspn(line, "\n")] = 0;
 	char *names = strchr(line, ':'), *path = names ? strchr(names + 1, ':') : NULL;
@@ -232,6 +234,60 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
         }
         if (step < blocks) xtx_check_interrupt();
     }
+}
+
+void xtx_sums_init(xtx_sums *S, xtx_len rows, double work, int count, double *const *part, const xtx_len *len)
+{
+    double cells = 0;
+    memset(S, 0, sizeof *S);
+    for (int a = 0; a < count; a++) cells += (double) len[a];
+    double every = ceil(fmax(1.0, 128.0 * cells / fmax(1.0, work) / BLOCK)) * BLOCK;
+    if (!(cells > 0) || !(every < (double) rows)) return;
+    S->every = (xtx_len) every;
+    S->count = count;
+    S->part = (double **) xtx_alloc((size_t) count, sizeof(double *));
+    S->total = (double **) xtx_alloc((size_t) count, sizeof(double *));
+    S->len = (xtx_len *) xtx_alloc((size_t) count, sizeof(xtx_len));
+    double *buf = (double *) xtx_alloc((size_t) cells, sizeof(double));
+    for (int a = 0; a < count; a++) {
+	S->part[a] = part[a];
+	S->total[a] = buf;
+	S->len[a] = len[a];
+	buf += len[a];
+    }
+}
+
+static void sums_flush(xtx_sums *S)
+{
+    for (int a = 0; a < S->count; a++) {
+	double *restrict total = S->total[a], *restrict part = S->part[a];
+	xtx_len len = S->len[a], j;
+	if (!S->started) for (j = 0; j < len; j++) total[j] = 0.0;
+	for (j = 0; j < len; j++) total[j] += part[j];
+	for (j = 0; j < len; j++) part[j] = 0.0;
+    }
+    S->started = 1;
+    S->rows = 0;
+}
+
+void xtx_sums_add(xtx_sums *S, xtx_len rows)
+{
+    if (S->every && (S->rows += rows) >= S->every) sums_flush(S);
+}
+
+void xtx_sums_end(xtx_sums *S)
+{
+    if (!S->started) return;
+    sums_flush(S);
+    for (int a = 0; a < S->count; a++) memcpy(S->part[a], S->total[a], sizeof(double) * (size_t) S->len[a]);
+}
+
+xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len)
+{
+    xtx_sums *S = (xtx_sums *) xtx_alloc((size_t) T, sizeof(xtx_sums));
+    for (int t = 0; t < T; t++)
+	xtx_sums_init(&S[t], xtx_chunk_start(rows, T, t + 1, 1) - xtx_chunk_start(rows, T, t, 1), work, 1, &acc[t], &len);
+    return S;
 }
 
 #define DENSE_BLOCK 64
@@ -1168,34 +1224,31 @@ typedef xtx_len (*jac_batch_fn)(const void *ctx, int t, xtx_len start, xtx_len e
 static void jac_reduce(xtx_len n, int T, xtx_len len, double *o, jac_batch_fn run, const void *ctx)
 {
     double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
-    if (T == 1) {
-        xtx_len i = 0;
-        while (i < n) {
-            i = run(ctx, 0, i, n, budget, o);
-            if (i < n) xtx_check_interrupt();
-        }
-        return;
-    }
     double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
     xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
     for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
     int first = 1;
     for (;;) {
         int t, more = 0;
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static) reduction(|:more)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
 #endif
         for (t = 0; t < T; t++) {
             xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
             if (first && t > 0) xtx_zero(acc[t], len);
-            if (next[t] < end)
-                next[t] = run(ctx, t, next[t], end, budget, acc[t]);
+            if (next[t] < end) {
+                xtx_len from = next[t];
+                next[t] = run(ctx, t, from, from + xtx_sums_room(&sums[t], end - from), budget, acc[t]);
+                xtx_sums_add(&sums[t], next[t] - from);
+            }
             more |= next[t] < end;
         }
         if (!more) break;
-        xtx_check_interrupt();
+        if (xtx_check_interrupt) xtx_check_interrupt();
         first = 0;
     }
+    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
     xtx_combine(acc, T, len);
 }
 
@@ -1591,19 +1644,21 @@ static void gram_reduce(const xtx_jrows *J, const int *rows, xtx_len n, const do
 	T = xtx_reduce_threads(nthreads_req, n, work*nrhs, (double) len);
     }
     scratch *S = alloc_scratch(T, p, J->nd);
-    if (T == 1) {
-	jac_gram_reduce_rows(J, rows, w, beta, nrhs, 0, n, S, o);
-	return;
-    }
     double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
     int t;
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
     for (t = 0; t < T; t++) {
 	if (t > 0) xtx_zero(acc[t], len);
-	jac_gram_reduce_rows(J, rows, w, beta, nrhs, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
-			   &S[t], acc[t]);
+	xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
+	for (xtx_len i = xtx_chunk_start(n, T, t, 1), m; i < end; i += m) {
+	    m = xtx_sums_room(&sums[t], end - i);
+	    jac_gram_reduce_rows(J, rows, w, beta, nrhs, i, i + m, &S[t], acc[t]);
+	    xtx_sums_add(&sums[t], m);
+	}
+	xtx_sums_end(&sums[t]);
     }
     xtx_combine(acc, T, len);
 }

@@ -366,7 +366,7 @@ con.close()
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. See #link("performance.html#threads")[Threads].],
+  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
   [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress=True)` and `design_reduce(compress=True)` may have.],
 )
 

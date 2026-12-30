@@ -36,6 +36,17 @@
 * A `design_fuse()` block takes less time in memory: the gradient of a loss alone, as
   `crossprod(D, plogis(D %*% b) - y)`, half as much on 100,000 rows, and a block of
   1,000 rows up to a third less. A repeated expression is computed once.
+* Sums of millions of rows lose fewer digits: the error of `X'X`, `X'y` and sums by
+  group of 1e7 rows was up to 9e-11, and is now 2e-14.
+* Products take a logical vector or matrix as 0 and 1, as in base R:
+  `crossprod(D, y > 0)`, `D %*% keep`, `keep * D`. They were errors.
+* `D %*% B`, `tcrossprod(D, B)` and `g %*% M` keep the column names of the matrix,
+  in memory and on a database.
+* `design_statistic(with(R, y), "sum", by = "g")`, on a database, accepts the name of a
+  column in `by` for sums and means too.
+* On a DuckDB connection with `bigint = "integer64"`, a BIGINT column is a number: it can be
+  a weight, a response or a variable of the formula in SQL.
+* A design whose connection is closed, or that comes from another session, says so.
 * Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with
@@ -102,10 +113,16 @@
 * In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
   in an expression on a database matches the rows, and a table whose name has
   accents is found. Products were 0, without a warning.
+* A formula on remote data without `na.action` follows `getOption("na.action")`,
+  as one in memory. It dropped the rows with a missing value even with
+  `"na.fail"` or `"na.pass"`.
+* `design_matrix(fallback = TRUE)` no longer accepts a call that is an error
+  without it: `data` with `newdata`, or `contrasts.arg` or `xlev` with a fitted
+  model.
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
-  with `overwrite = TRUE`, and temporary lookup tables are dropped once nothing
+  with `overwrite = TRUE`, which leaves the old table if it fails, and temporary lookup tables are dropped once nothing
   uses them.
 * On MySQL, products and sums by several groupings work on a design that reads a
   temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
@@ -312,6 +329,7 @@
 By default, XtX uses no more threads than the CPU limit of a container allows (Linux), unless `OMP_NUM_THREADS` is set: `crossprod()` took 1.7 times as long, and `X %*% b` 3 times, with a limit of 2 CPUs on 16 processors.
 `quadratic_diagonal()` of a matrix, or of a design made from one, is about 1.6 times faster.
 `crossprod()` is 3 to 6 times faster with many factors of two levels or logical variables, about 3 times faster on rows sorted by a factor, and 1.3 to 3 times faster for up to 32 numeric columns, alone or with factors, without weights.
+`design_statistic()` computes `"var"` and `"sd"` of values near the largest double in any order of the rows: `sd` of 0, 1e308 and 1e308 could be `Inf`.
 
 # XtX 0.0.1.7
 

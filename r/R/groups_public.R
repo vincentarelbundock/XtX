@@ -379,6 +379,7 @@ group_lookup <- function(values, g) {
     if (NROW(values) != g$G) {
         stop(sprintf("`values` must have one value (row) per group: %d, not %d.", g$G, NROW(values)), call. = FALSE)
     }
+    nm <- colnames(values)
     if (is.matrix(values)) {
         dimnames(values) <- NULL
         storage.mode(values) <- "double"
@@ -386,7 +387,11 @@ group_lookup <- function(values, g) {
         values <- as.double(values)
     }
     ## (a remote grouping: the values join on its key)
-    if (is.null(cache)) xtx_c_lookup(values, xtx_groups_codes(g)) else xtx_c_lookup(values, cache$key, g$levels)
+    out <- if (is.null(cache)) xtx_c_lookup(values, xtx_groups_codes(g)) else xtx_c_lookup(values, cache$key, g$levels)
+    if (is.null(nm)) return(out)
+    if (xtx_is_column(out)) return(xtx_column_name(out, nm))
+    colnames(out) <- nm
+    out
 }
 
 #' @noRd

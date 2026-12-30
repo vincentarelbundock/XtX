@@ -70,23 +70,33 @@ typedef struct {
     double **acc;
     xtx_len n;
     int G, k, column_threads, stride;
+    xtx_sums *sums;   /* per worker, or per column */
 } group_job;
+
+static void group_rows(const group_job *job, int t, int k, const double *w, xtx_len start, xtx_len end, int last, double *o)
+{
+    for (xtx_len i = start, m; i < end; i += m) {
+	m = xtx_sums_room(&job->sums[t], end - i);
+	gsum_rows(job->codes, job->n, job->G, k, w, job->stride, i, i + m, o);
+	xtx_sums_add(&job->sums[t], m);
+    }
+    if (last) xtx_sums_end(&job->sums[t]);
+}
 
 static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
     const group_job *job = ctx;
-    (void) last;
     if (job->column_threads > 1) {
         int j;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(job->column_threads) schedule(dynamic, 1)
 #endif
         for (j = 0; j < job->k; j++)
-            gsum_rows(job->codes, job->n, job->G, 1, job->w + (xtx_len) j * (job->stride ? 1 : job->n),
-                      job->stride, start, end, job->acc[0] + (xtx_len) j * job->G);
+            group_rows(job, j, 1, job->w + (xtx_len) j * (job->stride ? 1 : job->n), start, end, last,
+                       job->acc[0] + (xtx_len) j * job->G);
     } else {
         if (first && t > 0) xtx_zero(job->acc[t], (xtx_len) job->G * job->k);
-        gsum_rows(job->codes, job->n, job->G, job->k, job->w, job->stride, start, end, job->acc[t]);
+        group_rows(job, t, job->k, job->w, start, end, last, job->acc[t]);
     }
 }
 
@@ -107,7 +117,15 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     if (Tc > 1 && cost_col <= cost_row) T = 1;
     else Tc = 1;
     double **acc = T > 1 ? xtx_chunk_acc(o, T, len) : &o;
-    group_job job = { codes, w, acc, n, G, k, Tc, row_major ? k : 0 };
+    group_job job = { codes, w, acc, n, G, k, Tc, row_major ? k : 0, NULL };
+    if (Tc > 1) {
+	job.sums = (xtx_sums *) xtx_alloc(k, sizeof(xtx_sums));
+	for (int j = 0; j < k; j++) {
+	    double *column = o + (xtx_len) j * G;
+	    xtx_len size = G;
+	    xtx_sums_init(&job.sums[j], n, 1, 1, &column, &size);
+	}
+    } else job.sums = xtx_sums_new(n, T, k, acc, len);
     xtx_reduce_batches(n, T, 1, 1, Tc > 1 ? cost_col : k, group_batch, &job);
     xtx_combine(acc, T, len);
 }
@@ -120,12 +138,12 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
    so that a large offset costs nothing, with sums in pairs of doubles. */
 typedef struct {
     double x0;     /* the first value */
-    double m, me;  /* the sum of x - x0, then their mean (m) */
+    double m, me;  /* the sum of x - x0, then their mean (m), of scaled values with SHRINK */
     double s, se;  /* the sum of the squared deviations from the mean */
 } stat_cell;
 
 struct xtx_stat {
-    int op, G, p, pass, counted;
+    int op, G, p, pass, squares, counted;   /* squares: the pass is over the squares */
     double na, *out;
     double *count;        /* rows, or frequencies, per group (var and sd) */
     stat_cell *cell;      /* G x p (var and sd) */
@@ -173,7 +191,7 @@ void xtx_stat_columns(xtx_stat *A, int p, double *out)
 {
     size_t cells = (size_t) A->G * (size_t) p;
     A->counted = A->pass > 0;
-    A->pass = 0;
+    A->pass = A->squares = 0;
     A->p = p;
     A->out = out;
     if (A->cell) memset(A->cell, 0, cells * sizeof(stat_cell));
@@ -206,20 +224,25 @@ static inline double two_sum(double a, double b, double *e)
 }
 
 /* The passes over the rows of var and sd.  The sums of a run of rows of one
-   group stay in registers: sorted rows, or no groups. */
-static void stat_mean(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell, unsigned char *flag)
+   group stay in registers: sorted rows, or no groups.  With `again`, only
+   the groups with SHRINK, whose sums were out of range: every value is
+   scaled down before the subtractions, which can overflow too. */
+static inline void stat_mean(const int *codes, xtx_len m, const double *x, const double *w, stat_cell *cell,
+			     unsigned char *flag, int again)
 {
+    const double scale = again ? 1 / STAT_SCALE : 1;
     for (xtx_len i = 0; i < m;) {
 	int code = codes ? codes[i] : 1;
 	stat_cell *c = cell + (code - 1);
 	unsigned char *known = flag + (code - 1);
+	if (again && !(*known & SHRINK)) { i++; continue; }
 	double x0 = c->x0, s = c->m, se = c->me;
 	do {
 	    double f = w ? w[i] : 1, d, e, r;
 	    if (!f) continue;
 	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
 	    if (!*known) { *known = SEEN; x0 = x[i]; }
-	    d = two_sum(x[i], -x0, &e);
+	    d = again ? two_sum(x[i] * scale, -x0 * scale, &e) : two_sum(x[i], -x0, &e);
 	    s = two_sum(s, f * d, &r);
 	    se += r + f * e;
 	} while (++i < m && (!codes || codes[i] == code));
@@ -235,17 +258,17 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 	int code = codes ? codes[i] : 1, kind = flag[code - 1];
 	if (again && !(kind & (SHRINK | GROW))) { i++; continue; }
 	stat_cell *c = cell + (code - 1);
-	double x0 = c->x0, mean = c->m, s = c->s, se = c->se;
-	double scale = kind & GROW ? STAT_SCALE : kind & SHRINK ? 1 / STAT_SCALE : 1;
+	double down = kind & SHRINK ? 1 / STAT_SCALE : 1, up = kind & GROW ? STAT_SCALE : 1;
+	double x0 = c->x0 * down, mean = c->m, s = c->s, se = c->se;
 	int varies = 0;
 	do {
 	    double f = w ? w[i] : 1, d, e, r, u;
 	    if (!f) continue;
-	    d = two_sum(x[i], -x0, &e);
+	    d = two_sum(x[i] * down, -x0, &e);
 	    d = two_sum(d, -mean, &u);
-	    d = (d + (e + u)) * scale;
+	    d = (d + (e + u)) * up;
 	    varies |= d != 0;
-	    s = two_sum(s, f * (d * d), &r);
+	    s = two_sum(s, (f * d) * d, &r);   /* (d * d alone can leave the range) */
 	    se += r;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->s = s; c->se = se;
@@ -267,8 +290,10 @@ void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx
 	    for (xtx_len i = 0; i < m; i++)
 		if (!isnan(x[i])) out[codes ? codes[i] - 1 : 0]++;
 	} else if (!A->count) stat_range(A->op, codes, m, x, A->na, out, A->flag + at);
-	else if (!A->pass) stat_mean(codes, m, x, w, A->cell + at, A->flag + at);
-	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->pass > 1);
+	/* (two calls: each is compiled for its case) */
+	else if (!A->pass) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 0);
+	else if (!A->squares) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 1);
+	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->squares > 1);
     }
 }
 
@@ -279,25 +304,38 @@ int xtx_stat_next(xtx_stat *A)
 	for (xtx_len g = 0; g < cells; g++)
 	    if (A->flag[g] && !(A->flag[g] & UNKNOWN)) A->out[g] = (A->flag[g] & VARIES) != 0;
     if (!A->count) return 0;
-    if (A->pass == 0) {
-	for (xtx_len g = 0; g < cells; g++)
-	    if (A->flag[g]) A->cell[g].m = (A->cell[g].m + A->cell[g].me) / A->count[g % A->G];
-	A->pass = 1;
-	return 1;
-    }
-    if (A->pass == 1) {
-	int again = 0;
+    int again = 0;
+    if (!A->pass++) {
+	/* a sum out of range depends on the order of the rows */
 	for (xtx_len g = 0; g < cells; g++) {
 	    stat_cell *c = A->cell + g;
-	    if (!(A->flag[g] & VARIES) || A->flag[g] & UNKNOWN) continue;
+	    if (!A->flag[g] || A->flag[g] & UNKNOWN || isfinite(c->m + c->me)) continue;
+	    A->flag[g] |= SHRINK;
+	    c->m = c->me = 0;
+	    again = 1;
+	}
+	if (again) return 1;
+    }
+    if (!A->squares++) {
+	for (xtx_len g = 0; g < cells; g++)
+	    if (A->flag[g]) A->cell[g].m = (A->cell[g].m + A->cell[g].me) / A->count[g % A->G];
+	return 1;
+    }
+    if (A->squares == 2) {
+	for (xtx_len g = 0; g < cells; g++) {
+	    stat_cell *c = A->cell + g;
+	    if (!(A->flag[g] & VARIES) || A->flag[g] & (UNKNOWN | SHRINK)) continue;
 	    double s = c->s + c->se;
 	    if (s >= 0x1p-900 && s <= 0x1p1000) continue;
 	    A->flag[g] |= s < 1 ? GROW : SHRINK;
-	    c->s = c->se = 0;
+	    if (!(s < 1)) c->m /= STAT_SCALE;
 	    again = 1;
 	}
-	A->pass = 2;
-	if (again) return 1;
+	if (again) {
+	    for (xtx_len g = 0; g < cells; g++)
+		if (A->flag[g] & (SHRINK | GROW)) A->cell[g].s = A->cell[g].se = 0;
+	    return 1;
+	}
     }
     for (xtx_len g = 0; g < cells; g++) {
 	double n = A->count[g % A->G], s = A->cell[g].s + A->cell[g].se;
@@ -366,6 +404,7 @@ struct xtx_crosstab {
     int **mark;         /* per thread: a marker (level of a + 1) over b_k */
     xtx_len **pos;      /* ... and a position */
     ct_entry **tmp;     /* sorting buffers for the largest level */
+    double **total;     /* the sums of a long row, NULL when none is longer than BLOCK */
 };
 
 #define CT_ROW(P, t) ((P)->sorted ? (t) : (xtx_len) (P)->ord[t])
@@ -425,6 +464,9 @@ xtx_crosstab *xtx_crosstab_begin(const int *a, xtx_len n, int Ga, int K, const i
     P->tmp = (ct_entry **) xtx_alloc((size_t) T, sizeof(ct_entry *));
     for (int t = 0; t < T; t++)
 	P->tmp[t] = mmax > 32 ? (ct_entry *) xtx_alloc((size_t) mmax, sizeof(ct_entry)) : NULL;
+    P->total = (double **) xtx_alloc((size_t) T, sizeof(double *));
+    for (int t = 0; t < T; t++)
+	P->total[t] = mmax > BLOCK ? (double *) xtx_alloc((size_t) Gmax, sizeof(double)) : NULL;
     return P;
 }
 
@@ -471,9 +513,13 @@ void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int 
     for (t = 0; t < T; t++) {
 	int *mk = P->mark[t];
 	xtx_len *ps = P->pos[t];
+	double *total = P->total[t];
 	for (int g = 0; g <= P->Gb[k]; g++) mk[g] = 0;
 	for (int g = lv[t]; g < lv[t + 1]; g++) {
-	    xtx_len e0 = pp[g], e = e0;
+	    xtx_len e0 = pp[g], e = e0, cells = pp[g + 1] - e0;
+	    /* long rows in two levels, as xtx_sums */
+	    xtx_len every = w && total && start[g + 1] - start[g] > (cells > 16 ? 128 * cells : BLOCK) ? (cells > 16 ? 128 * cells : BLOCK) : 0;
+	    if (every) xtx_zero(total, cells);
 	    for (xtx_len q = start[g]; q < start[g + 1]; q++) {
 		xtx_len i = CT_ROW(P, q);
 		int bi = bk[i];
@@ -485,7 +531,10 @@ void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int 
 		    e++;
 		}
 		xx[ps[bi]] += w ? w[i] : 1.0;
+		if (every && (q - start[g] + 1) % every == 0)
+		    for (xtx_len c = 0; c < e - e0; c++) { total[c] += xx[e0 + c]; xx[e0 + c] = 0.0; }
 	    }
+	    if (every) for (xtx_len c = 0; c < cells; c++) xx[e0 + c] += total[c];
 	    ct_sort(jj + e0, xx + e0, e - e0, P->tmp[t]);
 	}
     }

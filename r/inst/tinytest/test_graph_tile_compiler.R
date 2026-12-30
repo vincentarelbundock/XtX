@@ -134,3 +134,10 @@ expect_identical(design_fuse({
       length(tile_plans(list(gradient, e, sum(abs(e))))))
 }), c(1L, 1L, 0L))
 expect_equal(design_fuse({crossprod(D, sign(D %*% beta - target))}), crossprod(D, sign(residual)))
+
+## The column name of the coefficients is that of the products made in one pass.
+beta <- matrix(seq_len(ncol(D)) / 10, dimnames = list(NULL, "k"))
+V <- diag(ncol(D))
+expect_equal(design_fuse({
+    list(D %*% beta, quadratic_diagonal(D, V), crossprod(D, exp(D %*% beta)), crossprod(D, D %*% beta - cbind(q = target)))
+}), list(D %*% beta, quadratic_diagonal(D, V), crossprod(D, exp(D %*% beta)), crossprod(D, D %*% beta - cbind(q = target))))

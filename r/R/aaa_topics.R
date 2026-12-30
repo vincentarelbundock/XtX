@@ -297,9 +297,11 @@
 #'   `DBI::SQL()` expression or a remote column. `qr(D, y = "wage")` computes
 #'   `X'y` in the query of `X'X`, for one or more column names, so that
 #'   `qr.coef(q, "wage")` sends no other. `qr.coef()` and `qr.qty()` return their values. `qr.fitted()`, `qr.resid()`,
-#'   `qr.qy()` and `qr.Q()` write a temporary table, with the columns of the
-#'   remote data: read it with `as.data.frame()`. For residuals that stay an
-#'   expression, use `with(D, y - D %*% b)`.
+#'   `qr.qy()` and `qr.Q()` make a temporary view (a temporary table on MySQL
+#'   and MariaDB), with the columns of the remote data: read it with
+#'   `as.data.frame()`. The view is not dropped: it stays until the connection
+#'   closes, and until then PostgreSQL refuses to drop the table that it reads.
+#'   For residuals without a view, use `with(D, y - D %*% b)`.
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
 #'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
 #'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
@@ -472,6 +474,12 @@
 #' the rows of two tables): store one column made from both. In memory,
 #' `compute` is ignored.
 #'
+#' With `overwrite = TRUE`, DuckDB, PostgreSQL, SQLite, MySQL and MariaDB
+#' replace the table in one step: other sessions see the old table or the new
+#' one. Spark, Trino and BigQuery do not. The new table is written under
+#' another name, then the two are renamed: for a moment no table has the
+#' name, and a query of another session can fail.
+#'
 #' @section Lifetime of a remote column:
 #' A remote column is valid while its connection is open: the temporary
 #' tables it reads live in the session of that connection. To keep values
@@ -543,6 +551,7 @@
 #'   table name.
 #' @param trim Only `0` is supported for a remote column.
 #' @param deparse.level Not used.
+#' @param recursive Not used.
 #' @param ... Not used (an extra argument to `colSums()` and friends is an
 #'   error), except: for `crossprod()`, `weights`, `by`, `groups` and
 #'   `max_size`, by name (see *Products and sums*); for `cbind()`, columns, designs

@@ -253,6 +253,8 @@ one row or column.}
 
 \item{deparse.level}{Not used.}
 
+\item{recursive}{Not used.}
+
 \item{trim}{Only \code{0} is supported for a remote column.}
 
 \item{tol}{For \code{qr()}, the tolerance for detecting aliased columns, as in
@@ -630,9 +632,11 @@ square: the coefficients keep few digits, fewer on more rows. Use
 \code{DBI::SQL()} expression or a remote column. \code{qr(D, y = "wage")} computes
 \verb{X'y} in the query of \verb{X'X}, for one or more column names, so that
 \code{qr.coef(q, "wage")} sends no other. \code{qr.coef()} and \code{qr.qty()} return their values. \code{qr.fitted()}, \code{qr.resid()},
-\code{qr.qy()} and \code{qr.Q()} write a temporary table, with the columns of the
-remote data: read it with \code{as.data.frame()}. For residuals that stay an
-expression, use \code{with(D, y - D \%*\% b)}.
+\code{qr.qy()} and \code{qr.Q()} make a temporary view (a temporary table on MySQL
+and MariaDB), with the columns of the remote data: read it with
+\code{as.data.frame()}. The view is not dropped: it stays until the connection
+closes, and until then PostgreSQL refuses to drop the table that it reads.
+For residuals without a view, use \code{with(D, y - D \%*\% b)}.
 \item Scaled rows: \code{"w" * D} (a column name), \code{DBI::SQL("1 / v") * D} (an
 expression over the columns), \code{2 * D}, \code{D / "w"} and \code{-D} scale each
 row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and
@@ -814,6 +818,12 @@ the rows of the design, each with the columns of the data and the values
 each stored separately do not combine (the database has no key to align
 the rows of two tables): store one column made from both. In memory,
 \code{compute} is ignored.
+
+With \code{overwrite = TRUE}, DuckDB, PostgreSQL, SQLite, MySQL and MariaDB
+replace the table in one step: other sessions see the old table or the new
+one. Spark, Trino and BigQuery do not. The new table is written under
+another name, then the two are renamed: for a moment no table has the
+name, and a query of another session can fail.
 }
 
 \section{Lifetime of a remote column}{

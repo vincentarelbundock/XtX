@@ -34,7 +34,7 @@ xtx_make_prep <- function(f = get("model.matrix.default", envir = asNamespace("s
     ok <- is.list(out) && inherits(out$t, "terms") && is.environment(out$rho) && is.list(out$data) &&
         identical(names(out$data), c("x", "f")) && is.factor(out$data[[2L]]) &&
         identical(attr(out, "contrasts"), list(f = contr))
-    if (ok) compiler::cmpfun(f)
+    if (ok) f
 }
 
 ## The function of xtx_make_prep(), built by the first design, not when the
