@@ -817,7 +817,7 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
 /* Select outputs on one immutable instruction stream. Walking backwards
    marks the operands of each live instruction before visiting them. */
 int xtx_bind_rows(xtx_bound_rows *bound, xtx_len n, int nodes, const int *ops,
-                  int inputs, int g, int h, int sum)
+                  int inputs, int h, int g, int sum)
 {
     if (!bound) return 0;
     xtx_row_program *p = &bound->code;

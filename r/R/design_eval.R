@@ -37,14 +37,3 @@ xtx_joint_prediction <- function(x, b, V) {
     z <- .Call(C_xtx_jac_predict, J, cols, b, V, g$first, design_threads())
     if (is.null(g)) z else lapply(z, `[`, g$map)
 }
-
-## Execute a compiled local row graph. NULL tells the scheduler to keep
-## ordinary R evaluation, including its warnings and missing-value rules.
-xtx_graph_tile_eval <- function(X, beta, ops, inputs, roots) {
-    if (xtx_is_remote(X) || xtx_is_sub(X) ||
-        !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
-    z <- .Call(C_xtx_graph_tiles, X, beta, ops, inputs, roots, nrow(X), design_threads())
-    if (is.null(z)) return(NULL)
-    list(gram = z$info, rhs = if (roots[[1L]] >= 0L) matrix(z$gradient, ncol = 1L),
-         value = if (roots[[3L]] >= 0L) z$value)
-}

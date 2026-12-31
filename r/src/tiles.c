@@ -147,6 +147,21 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         return R_NilValue;
     }
 
+    if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
+    const double *b = isNull(beta) ? NULL : REAL_RO(beta);
+    if (program) {
+        /* Rows have fixed result slots, independent of the callback API. */
+        const char *names[] = {"gram","cross","sum",""};
+        SEXP out = PROTECT(Rf_mkNamed(VECSXP,names)); np++;
+        double *H = order == 2 ? REAL(SET_VECTOR_ELT(out,0,allocMatrix(REALSXP,a.p,a.p))) : NULL;
+        double *g = order ? REAL(SET_VECTOR_ELT(out,1,allocVector(REALSXP,a.p))) : NULL;
+        double value = xtx_expr_run(tiles,b,threads,program,g,H);
+        if (program->code.g < 0) SET_VECTOR_ELT(out,1,R_NilValue);
+        if (program->code.sum >= 0) SET_VECTOR_ELT(out,2,ScalarReal(value));
+        UNPROTECT(np);
+        return R_FINITE(value) ? out : R_NilValue;
+    }
+
     if ((keep_q || !isNull(V)) &&
         (!isReal(V) || !isMatrix(V) || nrows(V)!=a.p || ncols(V)!=a.p))
         error("Invalid quadratic form");
@@ -195,17 +210,9 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         double *q = keep_q ? REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n))) : NULL;
         xtx_tiles_quadratic(tiles,REAL_RO(V),q);
     }
-    if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
-    const double *b = isNull(beta) ? NULL : REAL_RO(beta);
-    double value = program
-        ? xtx_expr_run(tiles,b,threads,program,g,H)
-        : xtx_tiles_collect(tiles,b,
+    double value = xtx_tiles_collect(tiles,b,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
         diagonal || curvature || z.by || !objective ? &z : NULL);
-    if (program && !R_FINITE(value)) {
-        UNPROTECT(np);
-        return R_NilValue;
-    }
     SET_VECTOR_ELT(out,0,ScalarReal(value));
     UNPROTECT(np);
     return out;
@@ -267,7 +274,7 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* Both producers supply flat triples and roots (gradient, Gram, sum).
+/* Both producers supply flat triples and roots (Gram, cross, sum).
    An absent root is -1. The core checks all instruction references. */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
                      SEXP rows, SEXP threads)

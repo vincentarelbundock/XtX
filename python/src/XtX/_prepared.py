@@ -34,15 +34,6 @@ def _column(value, length, name):
     raise ValueError(f"Input {name!r} must be a numeric vector of length {length}.")
 
 
-def _bind(a):
-    """Preserve missing values for the core to check on selected paths."""
-    if type(a) is float:  # Literal from the compiler.
-        return a
-    if np.ma.isMaskedArray(a):
-        a = a.astype(np.float64, copy=False).filled(np.nan)
-    return np.asarray(a, dtype=np.float64)
-
-
 def _freeze(a):
     # A subclass can override copy(). Own both the payload and any mask.
     data = np.array(a, copy=True, subok=False)
@@ -349,15 +340,9 @@ def _own_rows(X, fixed=None):
             names = labels if outputs is None else _names(outputs, "Outputs")
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            roots = [-1, -1, -1]
-            for name in names:
-                slot = slots[name]
-                roots[slot] = program.roots[slot]
-            h, g, total = roots
-            b = None if beta is None else _bind(_column(values[beta], p, beta))
-            inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
-            args = tuple(_bind(inputs[-3 - i]) for i in program.inputs)
-            result = _core.tile_expr(matrix, b, program.ops, args, g, h, total, n_threads())
+            b = None if beta is None else _column(values[beta], p, beta)
+            outside = (matrix, b) + frozen + tuple(_column(values[k], n, k) for k in rows) + literals
+            result = program.execute(matrix, lambda i: outside[-1 - i], n_threads(), tuple(map(slots.get, names)))
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

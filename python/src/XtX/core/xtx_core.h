@@ -554,7 +554,7 @@ enum {
 typedef struct {
     int nodes, ops[3 * XTX_EXPR_MAX];
     int inputs, slots[XTX_EXPR_MAX], uses_eta;
-    int g, h, sum;
+    int h, g, sum;
 } xtx_row_program;
 /* The executor uses the compiler's triples directly. Each call supplies
    a real or integer buffer per slot and selects the dependencies of
@@ -579,7 +579,7 @@ static inline int xtx_row_arity(int op)
    Snapshot the host triples and check references before running workers.
    Return zero on malformed instructions or invalid dimensions. */
 int xtx_bind_rows(xtx_bound_rows *, xtx_len n, int nodes, const int *ops,
-                  int inputs, int g, int h, int sum);
+                  int inputs, int h, int g, int sum);
 /* Run a checked row program. Return NaN for invalid operands or results.
    Retry tiny derivative multipliers in bands for all programs. */
 double xtx_expr_run(const xtx_tiles *, const double *beta, int threads,
@@ -1285,7 +1285,7 @@ enum {
     XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
     XTX_STEP_CONSTANT,		/* the operations XTX_OP_VARYING whose X has one value by group; comes first */
     XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
-    XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions g, h and total (-1: none),
+    XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions h, g and total (-1: none),
                                    the dimensions of the response, 1 for a sum of logicals, the number of inputs,
                                    the inputs, the instructions (three numbers each) */
     XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */

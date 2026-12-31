@@ -67,17 +67,12 @@ xtx_own_rows <- function(X, fixed = list()) {
                 stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
             }
             selected <- plan$outputs[outputs]
-            roots <- plan$roots
-            roots[!names(roots) %in% selected] <- -1L
             inputs <- c(fixed, values[rows], plan$constants)
-            ans <- .Call(C_xtx_graph_tiles, X, b, plan$ops, inputs[plan$slots],
-                         roots, n, design_threads())
+            ans <- xtx_run_rows(X, b, plan, inputs[plan$slots], n, selected)
             if (is.null(ans)) {
                 stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
             }
-            out <- ans[selected]
-            names(out) <- outputs
-            out
+            setNames(ans[selected], outputs)
         }
     }
 }

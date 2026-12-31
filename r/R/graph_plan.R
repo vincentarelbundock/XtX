@@ -147,17 +147,26 @@ xtx_constant_varying <- function(x, stat, by, weights) {
 ## Both a block and a prepared function receive the same rows step.
 xtx_row_code <- function(ids) {
     k <- ids[11L]
-    list(outputs = ids[c(2L, 1L, 3L)], roots = setNames(ids[6:8], c("gradient", "info", "value")),
+    list(outputs = ids[1:3], roots = ids[6:8],
          slots = ids[11L + seq_len(k)], ops = ids[-seq_len(11L + k)])
+}
+
+## Roots and results are in Gram, cross-product, sum order.
+xtx_run_rows <- function(X, b, code, inputs, n = nrow(X), selected = NULL) {
+    roots <- code$roots
+    if (!is.null(selected)) roots[-selected] <- -1L
+    .Call(C_xtx_graph_tiles, X, b, code$ops, inputs, roots, n, design_threads())
 }
 
 ## X'diag(h)X, X'g and a sum of expressions of the rows, in one pass.
 xtx_step_rows <- function(ids, get, nodes) {
     if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(NULL)
     X <- get(ids[4L])
+    if (xtx_is_remote(X) || xtx_is_sub(X) ||
+        !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
     b <- if (!is.na(ids[5L])) as.double(get(ids[5L]))
     code <- xtx_row_code(ids)
-    z <- xtx_graph_tile_eval(X, b, code$ops, lapply(code$slots, get), code$roots)
+    z <- xtx_run_rows(X, b, code, lapply(code$slots, get))
     if (is.null(z)) return(NULL)
     cn <- colnames(X)
     ## The name of a response is that of the first operand that has one.
@@ -166,10 +175,13 @@ xtx_step_rows <- function(ids, get, nodes) {
         if (!is.null(x$value)) return(colnames(x$value))
         for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- label(a))) return(l)
     }
-    if (!is.null(z$rhs)) dimnames(z$rhs) <- list(cn, label(nodes[[ids[2L] + 1L]]$args[[2L]]))
+    if (!is.null(z$cross)) {
+        yn <- label(nodes[[ids[2L] + 1L]]$args[[2L]])
+        z$cross <- matrix(z$cross, ncol = 1L, dimnames = list(cn, yn))
+    }
     if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
-    if (ids[10L]) z$value <- as.integer(z$value)
-    xtx_step_values(ids[1:3], z)
+    if (ids[10L]) z$sum <- as.integer(z$sum)
+    xtx_step_values(code$outputs, z)
 }
 
 xtx_step_values <- function(ids, values) {

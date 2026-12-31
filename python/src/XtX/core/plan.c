@@ -456,7 +456,7 @@ static void write_rows(program *A, int a, int b, int sum)
     plan *P = A->P;
     const xtx_row_program *code = &A->builder.code;
     int at = begin(P, XTX_STEP_ROWS);
-    int head[] = {a, b, sum, A->design, code->uses_eta ? A->coef : NONE, code->g, code->h, code->sum,
+    int head[] = {a, b, sum, A->design, code->uses_eta ? A->coef : NONE, code->h, code->g, code->sum,
                   A->ndim, A->logical, code->inputs};
     for (size_t j = 0; j < sizeof head / sizeof *head; j++) put(&P->out, head[j]);
     for (int j = 0; j < code->inputs; j++) put(&P->out, code->slots[j]);

@@ -3806,7 +3806,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     expr_job job = {0};
     (void) self;
     if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
+                          &PyTuple_Type, &inputs, &h, &g, &sum, &threads)) return NULL;
     /* args pins the capsule, which owns the validated array. */
     if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
         x = PyCapsule_GetPointer(x, dense_snapshot_name);
@@ -3830,7 +3830,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         job.program.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
     if (!xtx_bind_rows(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, g, h, sum) ||
+                       (int) count, h, g, sum) ||
         (job.program.code.uses_eta && b == Py_None)) goto done;
     if (D) job.S = &D->S;
     else if (job.validated_dense) job.matrix = (const double *) PyArray_DATA((PyArrayObject *) x);

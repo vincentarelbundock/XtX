@@ -158,6 +158,14 @@ def _vector(x):
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
 
 
+def _row_operand(x):
+    if not isinstance(x, np.ndarray):
+        return float(x)
+    if np.ma.isMaskedArray(x):
+        x = np.ma.asarray(x, dtype=np.float64).filled(np.nan)
+    return _vector(x)
+
+
 class RowProgram(NamedTuple):
     outputs: tuple[int, int, int]
     design: int
@@ -168,10 +176,17 @@ class RowProgram(NamedTuple):
     inputs: tuple[int, ...]
     ops: np.ndarray
 
+    def execute(self, matrix, get, threads, selected=(0, 1, 2)):
+        roots = (root if i in selected else -1 for i, root in enumerate(self.roots))
+        b = None if self.beta == NONE else get(self.beta)
+        inputs = tuple(_row_operand(get(i)) for i in self.inputs)
+        return _core.tile_expr(matrix, None if b is None else _row_operand(b), self.ops,
+                               inputs, *roots, threads)
+
 
 def decode_rows(ids):
     """Decode a planner step. Outputs and roots follow tile_expr's result order."""
-    gram, cross, total, x, b, g, h, value, ndim, logical, k, *rest = ids
+    gram, cross, total, x, b, h, g, value, ndim, logical, k, *rest = ids
     ops = np.asarray(rest[k:], dtype=np.intc).reshape(-1, 3)
     return RowProgram((gram, cross, total), x, b, (h, g, value), ndim, bool(logical), tuple(rest[:k]), ops)
 
@@ -179,17 +194,22 @@ def decode_rows(ids):
 def rows(ids, get):
     """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
     from ._explain import tiled as note
-    from ._tiled import tiled
 
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
     program = decode_rows(ids)
     gram, cross, total = program.outputs
-    h, g, value = program.roots
-    inputs = [_vector(v) if isinstance(v, np.ndarray) else float(v) for v in map(get, program.inputs)]
-    beta = None if program.beta == NONE else _vector(get(program.beta))
-    ans = tiled(get(program.design), beta, program.ops, inputs, g=g, h=h, total=value)
+    d = unwrap(get(program.design))
+    if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
+        return None
+    if d._dense is not None and d._dense.flags.f_contiguous:
+        matrix = d._dense
+    elif d.structured:
+        matrix = d._core_design()
+    else:
+        return None
+    ans = program.execute(matrix, get, d._threads())
     if ans is None:
         return None
     note()

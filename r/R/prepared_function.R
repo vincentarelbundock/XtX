@@ -118,7 +118,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
     plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), NULL, outside, numeric())
     code <- xtx_row_code(plan[[2L]][[1L]][-1L])
     code$slots <- -code$slots - 2L
-    code$outputs <- setNames(names(code$roots)[match(outputs, code$outputs)], labels)
+    code$outputs <- setNames(match(outputs, code$outputs), labels)
     code$constants <- literals$outside
     code
 }
