@@ -1333,8 +1333,9 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
    cancellation can erase the entire result, redo just that entry.
    Cauchy-Schwarz bounds the sum of absolute terms by the product
    of the column norms under |w|. For nonnegative weights the Gram
-   diagonal already supplies those norms. This is a screening rule,
-   not a relative error bound for the extended recomputation. */
+   diagonal usually supplies those norms. A diagonal formed from
+   subnormal products can round to zero even for a nonzero column.
+   Reconstruct its norm before screening incident off-diagonals. */
 static long double *column_norms(const xtx_row_design *d, const double *w, const double *gram)
 {
     xtx_len n = d->n, p = d->p;
@@ -1342,7 +1343,7 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
     for (xtx_len j = 0; j < p; j++) {
         const double *x = d->matrix+j*n;
         long double scale = 0;
-        if (gram) scale = gram[j+j*p];
+        if (gram && (!w || gram[j+j*p] >= n * DBL_MIN)) scale = gram[j+j*p];
         else for (xtx_len i = 0; i < n; i++)
             scale += (w ? (long double)fabs(w[i]) : 1)*x[i]*x[i];
         norm[j] = sqrtl(scale);
@@ -1361,9 +1362,12 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
     const long double *left = column_norms(a,w,gram);
     const long double *right = a == b ? left : column_norms(b,w,NULL);
     long double tol = ((long double)n+2)*DBL_EPSILON;
+    /* A sum of n individually underflowing products may be representable.
+       Check that absolute range as well as the relative cancellation bound. */
+    double tiny = w ? n * DBL_MIN : 0;
     for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
         double *cell = out+k+j*a->p;
-        if (!left[k] || !right[j] || fabs(*cell) > tol*left[k]*right[j]) continue;
+        if (!left[k] || !right[j] || (fabs(*cell) > tiny && fabs(*cell) > tol*left[k]*right[j])) continue;
         const double *x = a->matrix+k*n, *y = b->matrix+j*n;
         long double sum = 0, error = 0;
         for (xtx_len i = 0; i < n; i++)

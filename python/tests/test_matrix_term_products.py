@@ -97,3 +97,21 @@ def test_matrix_term_rejects_unsupported_prepared_range():
     for X in (matrix_term(Z), XtX.from_array(Z)):
         with pytest.raises(ValueError, match="range"):
             XtX.design_prepare(products, X, coefficients=None, rows=("w", "u"))
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).maxexp <= 1024 or np.finfo(np.longdouble).nmant <= 52,
+                    reason="The repair needs extended exponent and mantissa ranges.")
+def test_underflowed_diagonal_does_not_mask_cancellation():
+    a = 2.**-27
+    Z = np.asfortranarray([[2.**-240 * (1-a), 2.**240 * (1+a)], [2.**-240, -2.**240]])
+    w = np.full(2, 2.**-596)
+    for A in (matrix_term(Z), XtX.from_array(Z)):
+        step = XtX.design_prepare(products, A, coefficients=None, rows=("w", "u"))
+        for gram in ((A.T @ (w[:, None] * A)), step(w=w, u=w)["gram"]):
+            assert gram[0, 0] == 0.
+            assert gram[0, 1] == gram[1, 0] == -2.**-650
+    # Four individually unrepresentable contributions sum to DBL_TRUE_MIN.
+    tiny = np.full((4, 1), 2.**-240)
+    weights = np.full(4, 2.**-596)
+    for A in (matrix_term(tiny), XtX.from_array(tiny)):
+        check_products(A, weights, np.zeros(4), np.array([[2.**-1074]]), np.zeros(1), exact=True)

@@ -11,6 +11,10 @@ xtx_row_code <- function(ids) {
 }
 
 xtx_primitive <- function(X, op, value, Y = NULL) {
+    ## A matrix term needs no structured regrouping. Its values may be
+    ## within dense product bounds even when structured scans decline.
+    if (inherits(X, "xtx_matrix")) X <- xtx_matrix_term(X) %||% X
+    if (inherits(Y, "xtx_matrix")) Y <- xtx_matrix_term(Y) %||% Y
     designs <- if (is.null(Y)) list(X) else list(X, Y)
     code <- the$plan$primitive[[op]]
     xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), allow_overflow = op == "weighted")[[1L]]

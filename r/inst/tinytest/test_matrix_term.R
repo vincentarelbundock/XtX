@@ -94,6 +94,22 @@ local({
         expect_identical(unname(ans$gram), matrix(c(0, 2^-899, 2^-899, 0), 2L))
     }
 
+    if (.Machine$longdouble.digits > 53 && .Machine$longdouble.max.exp > 1024) {
+        ## A zero diagonal can conceal cancellation in the off-diagonal.
+        Z <- cbind(2^-240 * c(1 - 2^-27, 1), 2^240 * c(1 + 2^-27, -1))
+        u <- rep(2^-596, 2L)
+        for (X in list(design_matrix(~ 0 + Z, frame(Z)), design_matrix(Z))) {
+            for (ans in list(moments(X, u), bind(X)(w = u))) {
+                expect_identical(unname(ans$gram[1, 2]), -2^-650)
+            }
+        }
+        X <- design_matrix(~ 0 + Z, frame(matrix(2^-240, 4L, 1L)))
+        u <- rep(2^-596, 4L)
+        for (ans in list(moments(X, u), bind(X)(w = u))) {
+            expect_identical(as.vector(ans$gram), 2^-1074)
+        }
+    }
+
     ## Isolate both logistic tails so an absolute tolerance cannot hide
     ## a zero in the score or on the diagonal.
     logistic <- function(X, b, y) {
