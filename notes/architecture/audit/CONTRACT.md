@@ -1,5 +1,9 @@
 # Numerical checks and performance after capture removal
 
+See [the follow-up on factor accumulation](FACTORS.md) for newer
+factor timings and the change to the worker merge. This comparison
+records the earlier builds named below.
+
 **Keep the stronger sums and keep the PR in draft.** Full R fits improved
 over the previous draft. A warm step on two factors at five million rows
 still takes 2.38 times main in R and 2.80 times main in Python. The

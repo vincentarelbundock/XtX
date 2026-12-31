@@ -7,7 +7,7 @@ three risks. This is a proposed release contract with regression tests.
 [Issue #43](https://github.com/vincentarelbundock/XtX/issues/43) remains
 open for portability, wider conditioning and backend coverage.
 
-See the [current checks, tradeoffs and timings](CONTRACT.md).
+See the [factor follow-up](FACTORS.md) and [checks across backends](CONTRACT.md).
 
 ## What to require
 
@@ -37,8 +37,10 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
   cannot recover it. The general path and mapped indicator sums now retain addition
   residuals through the worker merge. Unit indicators and plain sums
   can keep two doubles together and retry a range failure in a wider
-  accumulator. Numeric mapped products and dense scores now retain an
-  addition correction alongside the wide sum.
+  accumulator. Eligible indexed numeric products accumulate the rounded
+  value and multiplication residual separately through the worker merge.
+  Other numeric mapped products and dense scores retain an addition
+  correction alongside the wide sum.
 * A second discrepancy was visible only through ordinary dispatch. The R
   score and Python weighted factor Gram could lose a unit even at `1e16`.
   The first R fix sent one vector through the stronger path. That made

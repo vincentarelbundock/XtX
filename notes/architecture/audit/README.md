@@ -1,6 +1,7 @@
 # Architecture review and deletion plan
 
-See the [latest measurements and accuracy checks](CONTRACT.md).
+See the [latest factor measurements](FACTORS.md) and the
+[broader accuracy checks](CONTRACT.md).
 The figures below describe the earlier builds named here.
 
 **Implemented on the architecture branch.** Read the

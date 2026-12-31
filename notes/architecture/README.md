@@ -1,7 +1,8 @@
 # Prepare ordinary estimator functions
 
-Read the [numerical and performance update](audit/CONTRACT.md) for
-the latest fit timings, warm steps and remaining accuracy limits.
+Read the [factor measurements](audit/FACTORS.md) for the latest fits
+and warm calls. The [broader numerical review](audit/CONTRACT.md)
+covers dense operations, DuckDB and remaining accuracy limits.
 The [removal report](audit/RETIREMENT.md) covers the migration from
 dynamic capture and changes in code size. The [implementation audit](audit/README.md) records the
 earlier decision and alternatives.
