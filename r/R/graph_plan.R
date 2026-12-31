@@ -147,7 +147,7 @@ xtx_constant_varying <- function(x, stat, by, weights) {
 ## Both a block and a prepared function receive the same rows step.
 xtx_row_code <- function(ids) {
     k <- ids[11L]
-    list(roots = setNames(ids[6:8], c("gradient", "info", "value")),
+    list(outputs = ids[c(2L, 1L, 3L)], roots = setNames(ids[6:8], c("gradient", "info", "value")),
          slots = ids[11L + seq_len(k)], ops = ids[-seq_len(11L + k)])
 }
 

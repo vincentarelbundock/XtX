@@ -18,7 +18,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
                  "%*%", "return", "list", "sum", "crossprod")
     ## The external slots -1 and -2 are reserved for X and b even
     ## without a projection. Row inputs precede scalar literals.
-    bindings <- setNames(as.list(-2L - seq_along(columns)), columns)
+    bindings <- c(list(X = -1L), setNames(as.list(-2L - seq_along(columns)), columns))
     checked <- character()
     head_of <- function(x) {
         if (!is.call(x) || is.object(x) || !is.symbol(x[[1L]])) stop("Expected a direct call to a supported function.")
@@ -41,7 +41,9 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         name
     }
 
-    records <- constants <- list()
+    records <- list()
+    literals <- new.env(parent = emptyenv())
+    literals$outside <- literals$about <- list()
     projected <- FALSE
     emit <- function(kind, ...) {
         ## Evaluate children before numbering their parent, exactly as a
@@ -59,9 +61,8 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
             return(bindings[[key]])
         }
         if ((is.integer(x) || is.double(x)) && length(x) == 1L && is.null(attributes(x))) {
-            i <- length(constants) + 1L
-            constants[[i]] <<- as.double(x)
-            return(-2L - length(columns) - i)
+            if (!is.finite(x)) stop("Expected a finite numeric literal.")
+            return(xtx_plan_number(literals, as.double(x)) - 2L - length(columns))
         }
         op <- head_of(x)
         if (length(x) == 2L) {
@@ -101,32 +102,23 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
     if (!length(labels) || !valid(labels) || anyDuplicated(labels)) {
         stop("Return a list of distinct, named reductions using ASCII names of 1 to 63 bytes.")
     }
-    outputs <- setNames(character(length(labels)), labels)
+    outputs <- integer(length(labels))
     for (i in seq_along(labels)) {
         z <- code[[i + 1L]]
         op <- head_of(z)
-        if (op == "sum" && length(z) == 2L) {
-            outputs[i] <- "value"
+        outputs[i] <- if (op == "sum" && length(z) == 2L) {
             emit("sum", row(z[[2L]]))
         } else if (op == "crossprod" && length(z) == 3L && identical(z[[2L]], quote(X))) {
-            rhs <- z[[3L]]
-            if (is.call(rhs) && head_of(rhs) == "*" && length(rhs) == 3L &&
-                (identical(rhs[[2L]], quote(X)) || identical(rhs[[3L]], quote(X)))) {
-                outputs[i] <- "info"
-                rhs <- rhs[[if (identical(rhs[[2L]], quote(X))) 3L else 2L]]
-                emit("gram", -1L, row(rhs))
-            } else {
-                outputs[i] <- "gradient"
-                emit("cross", -1L, row(rhs))
-            }
+            emit("cross", -1L, row(z[[3L]]))
         } else stop("Expected sum(v), crossprod(X, u) or crossprod(X, X * w) for ", labels[i], ".")
     }
     if (!is.null(coefficient) && !projected) stop("Expected a projection of the design onto its coefficient vector.")
-    plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), NULL,
-                  as.double(unlist(constants)), as.integer(length(columns)))
+    outside <- c(the$plan$type[["design"]], 2, 0, 0, 0, 0,
+                 rep(xtx_plan_value(numeric()), 1L + length(columns)), unlist(literals$about))
+    plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), NULL, outside, numeric())
     code <- xtx_row_code(plan[[2L]][[1L]][-1L])
     code$slots <- -code$slots - 2L
-    code$outputs <- outputs
-    code$constants <- constants
+    code$outputs <- setNames(names(code$roots)[match(outputs, code$outputs)], labels)
+    code$constants <- literals$outside
     code
 }

@@ -319,32 +319,22 @@ SEXP xtx_graph_names(void)
     return out;
 }
 
-/* A block supplies state and six fields per value (type, rank, rows,
-   columns, design, weights). A closed function supplies NULL state,
-   literal values and a column count. Both return list(stages, steps). */
+/* Both blocks and closed functions (NULL state) supply six fields per
+   value: type, rank, rows, columns, design, weights. */
 SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
 {
-    int closed = isNull(state);
-    if (!isInteger(graph) || !isReal(outside) ||
-        (closed ? isArray(graph) || isObject(graph) || isArray(outside) || isObject(outside) ||
-                  !isInteger(value) || isObject(value) || isArray(value) || XLENGTH(value) != 1
-                : !isInteger(state) || !isReal(value) || LENGTH(outside) % 6 || XLENGTH(value) != 6 * XLENGTH(state)))
-        error("Invalid graph");
-    int n = closed ? 0 : LENGTH(state), size = 0, count = 0, *plan;
+    if (!isInteger(graph) || !(isNull(state) || isInteger(state)) || !isReal(outside) ||
+        !isReal(value) || LENGTH(outside) % 6) error("Invalid graph");
+    int n = isNull(state) ? 0 : LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
+    if (XLENGTH(value) != 6 * (R_xlen_t)n) error("Invalid graph");
+    xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
+    read_values(outside, k, v);
+    read_values(value, n, v + k);
     SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
     SET_VECTOR_ELT(out, 0, stage);
-    char msg[256] = "Invalid graph";
-    if (closed) {
-        plan = xtx_plan_function(LENGTH(graph), INTEGER_RO(graph), INTEGER_ELT(value,0),
-                                 LENGTH(outside), REAL_RO(outside), &size, msg);
-    } else {
-        int k = LENGTH(outside) / 6;
-        xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
-        read_values(outside, k, v);
-        read_values(value, n, v + k);
-        plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
-    }
-    if (!plan) error("%s",msg);
+    int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), isNull(state) ? NULL : INTEGER_RO(state),
+                         k, v, v + k, 1, INTEGER(stage), &size);
+    if (!plan) error("Invalid graph");
     int *copy = (int *) R_alloc(size, sizeof(int)); /* (an error in allocVector() frees nothing) */
     memcpy(copy, plan, (size_t) size * sizeof(int));
     free(plan);

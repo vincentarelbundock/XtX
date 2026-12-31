@@ -3526,46 +3526,28 @@ static PyObject *plan_ints(const int *x, int n)
     return out;
 }
 
-/* plan(graph, state, outside, values) -> (stages, steps). A closed function
-   supplies None as state, then literal values and a column count. */
+/* plan(graph, state, outside, values) -> (stages, steps). Closed functions use None for state. */
 static PyObject *py_plan(PyObject *self, PyObject *args)
 {
     PyObject *graph, *state, *outside, *values, *steps = NULL, *out = NULL;
-    if (!PyArg_ParseTuple(args, "O!OO!O", &PyList_Type, &graph, &state, &PyList_Type, &outside, &values))
+    if (!PyArg_ParseTuple(args, "O!OO!O!", &PyList_Type, &graph, &state, &PyList_Type, &outside, &PyList_Type, &values))
         return NULL;
-    int closed = state == Py_None;
-    if (closed ? !PyLong_CheckExact(values) : !PyList_Check(state) || !PyList_Check(values))
-        return PyErr_Format(PyExc_TypeError, "Invalid graph arguments");
-    Py_ssize_t m = PyList_GET_SIZE(graph), n = closed ? 0 : PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
-    if (m > INT_MAX / 4 || n > INT_MAX / 4 || (closed ? k > XTX_EXPR_MAX : k > INT_MAX / 4 || PyList_GET_SIZE(values) != n))
+    if (state != Py_None && !PyList_Check(state)) return PyErr_Format(PyExc_TypeError, "Invalid graph state");
+    Py_ssize_t m = PyList_GET_SIZE(graph), n = state == Py_None ? 0 : PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
+    if (m > INT_MAX / 4 || n > INT_MAX / 4 || k > INT_MAX / 4 || PyList_GET_SIZE(values) != n)
         return PyErr_Format(PyExc_ValueError, "Invalid graph");
     int *mem = malloc((size_t) (m + 2 * n + 1) * sizeof(int)), *plan = NULL, size = 0;
-    xtx_value *v = NULL;
-    if (!mem) return PyErr_NoMemory();
+    xtx_value *v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
+    if (!mem || !v) { PyErr_NoMemory(); goto done; }
     for (Py_ssize_t i = 0; i < m + n; i++) {
 	long x = PyLong_AsLong(i < m ? PyList_GET_ITEM(graph, i) : PyList_GET_ITEM(state, i - m));
 	if (x == -1 && PyErr_Occurred()) goto done;
 	mem[i] = x > INT_MAX || x < INT_MIN ? INT_MAX : (int) x; /* (refused below) */
     }
-    char msg[256] = "Invalid graph";
-    if (closed) {
-        long columns = PyLong_AsLong(values);
-        if (PyErr_Occurred()) goto done;
-        if (columns < 0 || columns > INT_MAX) { PyErr_SetString(PyExc_ValueError, msg); goto done; }
-        double literals[XTX_EXPR_MAX];
-        for (Py_ssize_t i = 0; i < k; i++) {
-            PyObject *x = PyList_GET_ITEM(outside, i);
-            if (!PyFloat_Check(x)) { PyErr_SetString(PyExc_TypeError, "Expected float literals"); goto done; }
-            literals[i] = PyFloat_AS_DOUBLE(x);
-        }
-        plan = xtx_plan_function((int)m, mem, (int)columns, (int)k, literals, &size, msg);
-    } else {
-        v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
-        if (!v) { PyErr_NoMemory(); goto done; }
-        if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
-        plan = xtx_plan((int) n, (int) m, mem, mem + m, (int) k, v, v + k, 0, mem + m + n, &size);
-    }
-    if (!plan) { PyErr_SetString(PyExc_ValueError, msg); goto done; }
+    if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
+    plan = xtx_plan((int) n, (int) m, mem, state == Py_None ? NULL : mem + m,
+                    (int) k, v, v + k, 0, mem + m + n, &size);
+    if (!plan) { PyErr_SetString(PyExc_ValueError, "Invalid graph"); goto done; }
     if (!(steps = PyList_New(0))) goto done;
     for (int i = 1; i < size; i += plan[i] + 1) {
 	PyObject *one = plan_ints(plan + i + 1, plan[i]);

@@ -15,7 +15,7 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import KIND, STEP, decode_rows
+from ._plan import KIND, STEP, TYPE, Values, decode_rows
 
 
 def _names(value, what):
@@ -156,22 +156,18 @@ class _Function:
         self.inputs = ("X", *columns) if beta is None else ("X", beta, *columns)
         # Planner operands -1 and -2 name X and beta, even if beta is absent.
         # Fixed and dynamic row columns precede literals in the input tuple.
-        self.ncolumns = len(columns)
-        self.values = {name: -3 - i for i, name in enumerate(columns)}
+        self.outside = [(TYPE["design"], 2, 0, 0, 0, 0)] + [(TYPE["double"], 1, 0, 1, 0, 0)] * (1 + len(columns))
+        self.values = {"X": -1, **{name: -3 - i for i, name in enumerate(columns)}}
         self.reductions = {}
         self.graph = []
         self.nodes = 0
-        self.literals = []
-        self.scalars = set()
+        self.literals = Values()
         self.project = None
 
     def emit(self, op, *args):
         index = self.nodes
         self.graph.extend((KIND[op], 0, len(args), *args))
         self.nodes += 1
-        # Validate assigned reductions even when they are never returned.
-        if all(arg in self.scalars for arg in args):
-            self.scalars.add(index)
         return index
 
     def binding(self, name):
@@ -202,10 +198,12 @@ class _Function:
                 _fail(node, "numeric literal is out of range")
             if not math.isfinite(value) or value != node.value:
                 _fail(node, "numeric literal is not representable as a finite double")
-            slot = -3 - self.ncolumns - len(self.literals)
-            self.literals.append(value)
-            self.scalars.add(slot)
-            return slot
+            return self.literals.number(value) - len(self.outside)
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2:
+            rows, axis = node.slice.elts
+            if (isinstance(rows, ast.Slice) and rows.lower is rows.upper is rows.step is None
+                    and isinstance(axis, ast.Constant) and axis.value is None):
+                return self.emit("column", self.row(node.value))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return self.emit("negative", self.row(node.operand))
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Lt):
@@ -233,29 +231,10 @@ class _Function:
         if isinstance(node, ast.Call) and self.call(node) == "sum":
             if node.keywords or len(node.args) != 1:
                 _fail(node, "np.sum expects one row expression")
-            root = self.row(node.args[0])
-            if root in self.scalars:
-                _fail(node, "a sum requires a row vector")
-            return "sum", root
+            return "sum", self.row(node.args[0])
         if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.MatMult)
                 and isinstance(node.left, ast.Attribute) and node.left.attr == "T" and _name(node.left.value, "X")):
-            rhs = node.right
-            if isinstance(rhs, ast.BinOp) and isinstance(rhs.op, ast.Mult) and (
-                    _name(rhs.left, "X") or _name(rhs.right, "X")):
-                w = rhs.right if _name(rhs.left, "X") else rhs.left
-                if isinstance(w, ast.Subscript) and isinstance(w.slice, ast.Tuple) and len(w.slice.elts) == 2:
-                    rows, axis = w.slice.elts
-                    if (isinstance(rows, ast.Slice) and rows.lower is rows.upper is rows.step is None
-                            and isinstance(axis, ast.Constant) and axis.value is None):
-                        weight = self.row(w.value)
-                        if weight in self.scalars:
-                            _fail(w, "a scalar cannot be indexed as a row vector")
-                        return "gram", self.emit("column", weight)
-                _fail(w, "row weights require an explicit column axis: w[:, None] * X")
-            root = self.row(rhs)
-            if root in self.scalars:
-                _fail(node, "a transpose product requires a row vector")
-            return "cross", root
+            return "cross", self.row(node.right)
         return None
 
     def outputs(self, node):
@@ -307,12 +286,12 @@ class _Function:
         outputs = {}
         for name, op, root in results:
             outputs[name] = self.emit(op, root) if op == "sum" else self.emit(op, -1, root)
-        _, steps = _core.plan(self.graph, None, self.literals, self.ncolumns)
+        _, steps = _core.plan(self.graph, None, self.outside + self.literals.about, [])
         if len(steps) != 1 or steps[0][0] != STEP["rows"]:
             raise ValueError("Expected one row reduction step.")
         program = decode_rows(steps[0][1:])
         slots = {name: program.outputs.index(node) for name, node in outputs.items()}
-        return slots, tuple(self.literals), program
+        return slots, tuple(self.literals.values), program
 
 
 def _compile(fun, beta, columns):

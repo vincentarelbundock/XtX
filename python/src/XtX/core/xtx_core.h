@@ -1300,16 +1300,13 @@ enum {
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */
 const char *xtx_plan_name(int table, int k);
-/* Compile a closed row calculation from the same records as a block.
-   External operands -1 and -2 denote the design and coefficients. Row
-   vectors follow, then numeric literals. Return an ordinary plan with
-   one ROWS step, or NULL with a diagnostic in error[256]. */
-int *xtx_plan_function(int size, const int *graph, int columns, int literals,
-                       const double *values, int *size_out, char *error);
 /* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
    a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
-   even for algebra, odd for sums over the rows. */
+   even for algebra, odd for sums over the rows.
+   With state NULL, infer the node count and require one row step for all
+   declared reductions. No stage or value arrays are needed. External -1
+   and -2 denote design and coefficients. Zero extents denote symbolic sizes. */
 int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
               const xtx_value *value, int recycle, int *stage, int *size);
 int xtx_sql_column_limit(const char *dialect);
