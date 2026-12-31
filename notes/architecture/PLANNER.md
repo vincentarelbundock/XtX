@@ -18,19 +18,39 @@ a row expression now applies to both interfaces.
    to earlier operations or valid inputs. Blocks discover eligible work
    while scheduling. Prepared functions declare the available reductions
    once and use placeholder dimensions until binding.
-3. `recognize` identifies each reduction from its operands. For example,
-   both hosts describe a weighted product as a cross-product with a scaled
-   design. Only C needs to identify the symmetric Gram operation.
-   `compile_rows` visits the weighted product,
-   transpose product and scalar sum in the same order, irrespective of
-   declaration order. The dependency walk emits the instructions and
-   assigns slots. `write_rows` emits the same step for both callers.
+3. `reduction` identifies reductions from their operands. A product
+   with a scaled design can be a symmetric Gram or a rectangular block
+   between two designs. The compiler walks the dependencies and assigns
+   instruction slots. An `ETA` instruction names both the design and the
+   coefficient vector for a projection.
 4. Each host has one entry to the executor, `xtx_run_rows` in R and
-   `RowProgram.execute` in Python. The plan, root indices and results use
-   the same order throughout (Gram, cross-product, sum). A prepared function
-   keeps that step and supplies the requested result indices on each call.
-   The [executor](../../c/src/tiles.c) marks the instructions needed by
-   those results, including whether to project the design.
+   `RowProgram.execute` in Python. The host maps output labels to records
+   using the result node. A call selects the records it needs.
+
+## Collections of reductions
+
+**Unverified draft.** There are no measurements for this change. A step
+holds a collection of reductions. Each record contains six fields in order.
+
+| Field | Meaning |
+|---|---|
+| `resultNode` | Graph node that receives the answer |
+| `leftDesignIndex` | Design on the left of a transpose product |
+| `rightDesignIndex` | Design scaled by the row expression in a weighted product |
+| `root` | Final instruction for the row expression |
+| `ndim` | Rank of the row expression |
+| `logical` | Whether the row expression is logical |
+
+A sum needs no design, a score needs the left design, and a weighted
+product needs both. For the [Gaussian example](README.md#gaussian-location-and-log-scale),
+two projections feed six reductions. The signed mixed block uses the
+first design on the left and the second on the right. The log likelihood
+alone needs both projections and none of the matrix accumulators.
+
+The single-threaded general reference executor walks the rows once and updates the
+selected reductions together. Eligible single-design steps use the
+existing tile kernel. The planner can therefore describe a collection
+without requiring a specialized kernel for every combination of outputs.
 
 Only blocks need scheduling. A function declares its results up front.
 The compiler checks graph references throughout and lowers only expressions
@@ -78,7 +98,7 @@ See the [two examples](README.md#products-without-a-predictor).
 Existing blocks can run a weighted Gram, a sum or both on tiles without
 also requesting a score. This matters for an optimizer asking only for a
 trial objective. The planner still leaves intermediates visible to other
-consumers intact. An unsupported block can fall back to the host.
+consumers intact. The host can evaluate supported algebra that does not fit a tile pass.
 
 ## What the change costs
 
@@ -124,16 +144,11 @@ The [fuller measurements and suite counts](CONSOLIDATION.md) predate
 this compiler change. We did not repeat the full suites or the large
 fit timing grid on this revision.
 
-## Remaining architecture
+## What remains to verify
 
-The R and Python syntax readers are still separate. Prepared functions
-store up to seven compact output variants in host objects. The numerical
-executor checks the selected instructions on binding. One design, at
-most one projection and one reduction of each kind remain the limits.
-The existing planner also schedules host operations and SQL. This work
-keeps those capabilities.
-
-The next architectural test is whether one compiled graph can serve
-multiple execution strategies. Compare a host array calculation with a
-tile pass for the same selected outputs, including line searches that
-only need a sum. Keep input ownership and numerical guarantees fixed.
+The measurements above concern the earlier single-design prototype.
+For collections, compare each output and subsets against the same
+function on dense matrices. Check the two scores and all Hessian
+blocks against finite differences, including the orientation of a
+rectangular mixed block. Where both executors apply, compare their
+results and costs with the same inputs and selected outputs.

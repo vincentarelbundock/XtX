@@ -1,9 +1,9 @@
 # Prepare ordinary estimator functions
 
-This private experiment targets repeated evaluations on one in-memory
-design. Write the estimator's mathematics in R or Python, run it on a
-dense matrix to check the result, then prepare the **same function**
-for a local XtX design. Choose the required outputs at each call.
+This private experiment targets repeated evaluations on in-memory designs
+that share the same observations. Write the estimator's mathematics in
+R or Python, run it on dense matrices, then prepare the **same function**
+for local XtX designs. Choose the required outputs at each call.
 
 **Breaking change in the draft**. R braced blocks now accept straight-line
 algebra. Put helper calls and control flow outside the block. The named
@@ -104,20 +104,108 @@ step = prepare(products, X, coefficients=None, rows=("w", "y"))
 step(w=np.ones(len(y)), y=y, outputs="gram")
 ```
 
+## Gaussian location and log scale
+
+**Unverified draft.** These examples illustrate the collection interface.
+We have no measurements for it. Both designs describe the same rows in
+the same order. The first predicts the mean and the second predicts the
+log standard deviation. The functions return the log likelihood including
+the normalizing constant, both scores and the three distinct blocks of
+the observed Hessian. The mixed weight changes sign with the residual.
+The lower left block is the transpose of `H12`.
+
+```r
+library(XtX)
+options(xtx.threads = 1L)
+
+location_scale <- function(X1, X2, b1, b2, y) {
+    mu <- as.vector(X1 %*% b1)
+    s <- as.vector(X2 %*% b2)
+    e <- y - mu
+    prec <- exp(-2 * s)
+    u <- e * prec
+    q <- e * u
+    w <- -2 * u
+    v <- -0.9189385332046727 - s - 0.5 * q
+    list(value = sum(v),
+         score1 = crossprod(X1, u), score2 = crossprod(X2, q - 1),
+         H11 = crossprod(X1, X1 * (-prec)),
+         H12 = crossprod(X1, X2 * w),
+         H22 = crossprod(X2, X2 * (-2 * q)))
+}
+
+x <- seq(-1, 1, length.out = 20)
+M1 <- cbind(1, x, x * x)
+M2 <- cbind(1, x)
+response <- sin(3 * x)
+b1 <- c(0, 0.5, 0)
+b2 <- c(0, 0.1)
+dense <- location_scale(M1, M2, b1, b2, response)
+designs <- list(X1 = design_matrix(M1), X2 = design_matrix(M2))
+evaluate <- XtX:::xtx_prepare_rows(location_scale, designs,
+                                    fixed = list(y = response),
+                                    coefficients = c("b1", "b2"))
+all_results <- evaluate(b1 = b1, b2 = b2)
+trial <- evaluate(b1 = b1, b2 = b2, outputs = "value")
+```
+
+Save the Python example in a source file.
+
+```python
+import numpy as np
+import XtX
+from XtX._prepared import prepare
+
+XtX.options(threads=1)
+
+def location_scale(X1, X2, b1, b2, y):
+    mu = X1 @ b1
+    s = X2 @ b2
+    e = y - mu
+    prec = np.exp(-2 * s)
+    u = e * prec
+    q = e * u
+    w = -2 * u
+    v = -0.9189385332046727 - s - 0.5 * q
+    return dict(value=np.sum(v),
+                score1=X1.T @ u, score2=X2.T @ (q - 1),
+                H11=X1.T @ ((-prec)[:, None] * X1),
+                H12=X1.T @ (w[:, None] * X2),
+                H22=X2.T @ ((-2 * q)[:, None] * X2))
+
+x = np.linspace(-1, 1, 20)
+M1 = np.column_stack((np.ones(20), x, x * x))
+M2 = np.column_stack((np.ones(20), x))
+response = np.sin(3 * x)
+b1 = np.array([0., 0.5, 0.])
+b2 = np.array([0., 0.1])
+dense = location_scale(M1, M2, b1, b2, response)
+designs = dict(X1=XtX.from_array(M1), X2=XtX.from_array(M2))
+evaluate = prepare(location_scale, designs, fixed={"y": response},
+                   coefficients=("b1", "b2"))
+all_results = evaluate(b1=b1, b2=b2)
+trial = evaluate(b1=b1, b2=b2, outputs="value")
+```
+
 ## Contract
 
-- Declare the design as `X` and the coefficient vector as `b` or specify
-  a different name with `coefficients`. Pass fixed columns once in `fixed`.
-  Declare other row vectors by name with `rows`. All are required, named
-  inputs on every prepared call except the fixed data and design.
+- A single design defaults to `X` and one coefficient vector named `b`.
+  One design can take several coefficient vectors. For several designs,
+  pass a named list in R or a mapping in Python. Use each declared
+  coefficient in a projection. The projection determines its width. The hosts check row counts. The caller
+  must ensure the row order matches.
+- Pass fixed columns once in `fixed`. Declare other row vectors by name
+  with `rows`. Supply all dynamic inputs by name on every prepared call.
 - Use ordinary vectors of length `p` for coefficients and `n` for rows.
   A column matrix can change broadcasting in NumPy or fail in R and is
   rejected. Use double precision for dense comparisons. XtX converts
   numeric inputs to doubles for arithmetic, including integers, without
   emulating host integer overflow, narrow dtypes or array subclasses.
 - By default the step returns every output in declaration order. Select
-  any nonempty subset by name. Output shapes are a scalar, a length-`p`
-  vector and a symmetric `p` by `p` matrix. R's single-column score is
+  any nonempty subset by name. A sum is a scalar. A score has one entry
+  per column of its design. A weighted product has one row per column of
+  the left design and one column per column of the right design. Only a
+  same-design product is necessarily symmetric. R's single-column score is
   returned as a vector and array labels are omitted. Results are owned
   independently of subsequent calls.
 - The design and fixed data are snapshotted. Changing the originals
@@ -160,7 +248,7 @@ function syntax, so even an unsupported function can incur a copy.
 The front ends read a restricted, straight-line subset of ordinary host
 syntax. Neither invokes the estimator during preparation. Use simple
 assignments to fresh names and finish with a named list or dictionary of
-reductions. Use at most one projection and one reduction of each kind.
+reductions. Several outputs may use the same kind of reduction.
 Output labels are ASCII identifiers up to 63 bytes.
 
 | Operation | R | Python |
@@ -174,6 +262,7 @@ Output labels are ASCII identifiers up to 63 bytes.
 | Scalar reduction | `sum(v)` | `np.sum(v)` |
 | Score | `crossprod(X, u)` | `X.T @ u` |
 | Weighted Gram | `crossprod(X, X * w)` | `X.T @ (w[:, None] * X)` |
+| Mixed product | `crossprod(X1, X2 * w)` | `X1.T @ (w[:, None] * X2)` |
 
 Arbitrary helpers, control flow, masked function names, implicit captures,
 defaults and variadic parameters are outside the contract. The R front
@@ -199,19 +288,18 @@ The instruction numbers and input slots stay fixed across calls. The limits are 
 row instructions and 128 inputs and constants combined. No model name
 or distribution family enters the compiler.
 
-The [tile interpreter](../../c/src/tiles.c) executes those same instruction
-triples. It copies and checks the active program before workers start
-because both hosts can supply mutable instructions. It binds each active
-column once per call. Blocks and prepared functions use the same C
-executor, projection order and product range checks. Dense weighted
-reductions share the same numerical update with ordinary same-design
-weighted products. A value-only call has no derivative buffers. A gradient
-needs no Gram buffer. Hessian-only requests still use a scratch gradient
-in the second-order tile interface. A dead projection can use a zero
-coefficient placeholder. Dense tiles skip the multiplication in this
-case. Workers check the range of each borrowed dense tile at execution.
-The live dense snapshot has already passed the same range check. Changing
-coefficients and active row inputs still go through the executor's checks.
+Each projection identifies a design and a coefficient vector. A reduction
+identifies its row expression and the designs used for its output. The
+general reference executor evaluates active expressions for each row
+and accumulates the selected reductions in one pass. Eligible single-design
+steps use the existing [tile kernel](../../c/src/tiles.c). These paths
+share a plan. Their numerical behavior and speed have yet to be compared.
+
+The following numerical details describe the earlier single-design tile
+path. Dense weighted reductions share the ordinary same-design update.
+A value-only call has no derivative buffers. A gradient needs no Gram
+buffer. Hessian-only requests still use a scratch gradient in the
+second-order tile interface.
 
 The estimator author chooses the loss, signs and statistical domain.
 For example, explicitly mask a zero-weight predictor before an exponential
