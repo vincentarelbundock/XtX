@@ -162,3 +162,49 @@ if (.Machine$longdouble.digits > 53) local({
         expect_identical(z$g, c(1, 0, 1))
     }
 })
+
+## A complete factor supplies the intercept in scores, symmetric Grams
+## and either axis of a rectangular product. A retry must preserve the
+## reduction order of an independent result sharing these designs.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 131072L
+    i <- seq_len(n)
+    d <- data.frame(x = as.double(i %% 5L - 2L),
+                    f = factor(rep_len(c("a", "b", "c", "a", "c"), n)),
+                    g = factor(i %% 7L))
+    d$x[1:5] <- 1
+    products <- function(X, Z, u, w) {
+        list(score = crossprod(X, u), gram = crossprod(X, X * u),
+             xz = crossprod(X, Z * w), zx = crossprod(Z, X * w))
+    }
+    X <- design_matrix(~ x + f + g, d)
+    Z <- design_matrix(~ g + x * f, d)
+    bind <- design_compile(products, designs = c("X", "Z"), rows = c("u", "w"), coefficients = NULL)
+    step <- bind(list(X = X, Z = Z))
+    w <- as.double(i %% 9L - 4L)
+    ref <- products(model.matrix(~ x + f + g, d), model.matrix(~ g + x * f, d), w, w)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        z <- step(u = w, w = w)
+        for (key in names(ref)) expect_identical(as.vector(z[[key]]), as.vector(ref[[key]]))
+
+        ## Rounding either level before combining the margins loses 2^-34.
+        u <- numeric(n)
+        u[c(1L, 4L, n)] <- c(2^20, 2^-34, -2^20)
+        small <- step(u = u, w = u)
+        for (key in names(small)) expect_identical(small[[key]][1], 2^-34)
+
+        ## Grouping the extremes by level can erase the unit even in
+        ## extended precision. The wide retry must use the original rows.
+        u[] <- 0
+        u[1:5] <- c(1e40, 1, -1e40, 1e20, -1e20)
+        wide <- step(u = u, w = w)
+        expect_identical(wide$score[1:2], c(1, 1))
+        expect_identical(wide$gram[1:2, 1], c(1, 1))
+        expect_identical(wide$xz, z$xz)
+        expect_identical(wide$zx, z$zx)
+        expect_identical(wide$gram, step(u = u, w = w, outputs = "gram")$gram)
+    }
+})

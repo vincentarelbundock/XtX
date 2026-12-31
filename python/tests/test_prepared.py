@@ -945,3 +945,47 @@ def test_factor_product_precision_is_independent_of_output_selection():
         np.testing.assert_array_equal(both["H"], step(b=b, u=u, w=w, outputs="H")["H"])
     signed = step(b=b, u=u, w=u)
     assert signed["H"][0, 2] == score[2]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_factor_margins_keep_compensation_across_retries(threads):
+    def products(X, Z, u, w):
+        return dict(score=X.T @ u, gram=X.T @ (u[:, None] * X),
+                    xz=X.T @ (w[:, None] * Z), zx=Z.T @ (w[:, None] * X))
+
+    previous = XtX.options(threads=threads)
+    try:
+        n = 131072
+        i = np.arange(1, n + 1)
+        x = i % 5 - 2.
+        x[:5] = 1
+        d = pd.DataFrame(dict(x=x, f=pd.Categorical(np.resize(list("abcac"), n)),
+                              g=pd.Categorical(i % 7)))
+        X = design_matrix("~ x + f + g", d)
+        Z = design_matrix("~ g + x * f", d)
+        plan = design_compile(products, designs=("X", "Z"), rows=("u", "w"), coefficients=None)
+        step = plan.bind({"X": X, "Z": Z})
+        w = i % 9 - 4.
+        expected = products(np.asarray(X), np.asarray(Z), w, w)
+        got = step(u=w, w=w)
+        for k in expected:
+            np.testing.assert_array_equal(got[k], expected[k])
+
+        # The rounded level totals alone cannot recover the intercept.
+        u = np.zeros(n)
+        u[[0, 3, -1]] = [2.**20, 2.**-34, -2.**20]
+        for value in step(u=u, w=u).values():
+            assert value.flat[0] == 2.**-34
+
+        # The wide retry needs row order for these extremes. Its change
+        # of layout must leave both rectangular products untouched.
+        u.fill(0)
+        u[:5] = [1e40, 1., -1e40, 1e20, -1e20]
+        wide = step(u=u, w=w)
+        np.testing.assert_array_equal(wide["score"][:2], [1., 1.])
+        np.testing.assert_array_equal(wide["gram"][:2, 0], [1., 1.])
+        for k in ("xz", "zx"):
+            np.testing.assert_array_equal(wide[k], got[k])
+        np.testing.assert_array_equal(wide["gram"], step(u=u, w=w, outputs="gram")["gram"])
+    finally:
+        XtX.options(**previous)

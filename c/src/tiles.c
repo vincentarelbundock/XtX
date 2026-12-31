@@ -795,13 +795,13 @@ typedef struct {
 typedef struct {
     const sterm *term;
     int col, *index;
-    int shift;
+    int shift, full;   /* full adds a bucket for the omitted level */
     const double *value;
 } row_column;
 
 typedef struct {
     row_column *columns;
-    int active, intercept;
+    int active, intercept, first;  /* first term needed for products */
     const xtx_rows *terms;
     int *index, *count;
     double *value;
@@ -811,7 +811,7 @@ enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
 
 /* A mapped design may also appear in a product with a general
    design. Choose storage per contraction, not across the whole program. */
-static void column_panel(row_panel *x, const plan *q, int block)
+static void column_panel(row_panel *x, const plan *q, int block, int threads)
 {
     x->active = q->active;
     x->intercept = -1;
@@ -833,22 +833,39 @@ static void column_panel(row_panel *x, const plan *q, int block)
             } else shift = -1;
         }
         for (int k = 0; k < (t->nf ? 1 : t->count); k++) {
-            *c++ = (row_column){t,t->off+k,t->nf ? xtx_alloc(block,sizeof(int)) : NULL,shift,
+            *c++ = (row_column){t,t->off+k,t->nf ? xtx_alloc(block,sizeof(int)) : NULL,shift,0,
                                 t->nn ? t->num[0]+q->n*k : NULL};
+        }
+    }
+    /* The intercept is the sum of the indicators including the omitted
+       level. Trade its slot for that level in one factor. Predictions
+       still read the original coefficients in their original order. */
+    if (x->intercept != 0 || x->columns[0].col != 0 || x->columns[0].index || x->columns[0].value) return;
+    /* Bound the cost of summing level margins across a Gram by a
+       row scan. Use only this design and the requested thread budget
+       so that selecting other results cannot change the choice. */
+    int workers = xtx_worker_count(threads,q->n);
+    for (int k = 1; k < x->active; k++) {
+        row_column *f = x->columns+k;
+        if (f->index && !f->value && f->shift == 1 &&
+            (double)f->term->nrc[0]*q->p*workers <= q->n) {
+            x->first = f->full = 1;
+            break;
         }
     }
 }
 
 static inline int cell_width(const row_column *a)
 {
-    return a->index ? a->term->count : 1;
+    return a->index ? a->term->count + a->full : 1;
 }
 
 /* One rectangle per pair of terms, one vector for the self-product of
-   a mapped term. A binary diagonal with an intercept needs no cells. */
+   a mapped term. The complete partition supplies its own diagonal.
+   The other binary diagonals are copied from their intercept products. */
 static inline xtx_len pair_size(const row_column *a, const row_column *b, int intercept)
 {
-    if (a == b && a->index) return !a->value && intercept >= 0 ? 0 : cell_width(a);
+    if (a == b && a->index) return !a->full && !a->value && intercept >= 0 ? 0 : cell_width(a);
     return (xtx_len)cell_width(a)*cell_width(b);
 }
 
@@ -910,12 +927,24 @@ static inline void add_dot(dot_pair *sum, dot_pair *error, double a, double b, d
     *sum = next;
 }
 
-static ROW_INLINE int packed_product(const double *x, const double *w, const int *idx, int m,
+static ROW_INLINE int packed_product(const row_column *a, const row_column *b,
+                          const double *x, const double *w, int m,
                           long double *dst, long double *error, xtx_len size, int last, const row_pass *pass)
 {
     dot_pair *s = (dot_pair *)dst, *c = (dot_pair *)error;
-    for (int i = 0; i < m; i++) if (idx[i] >= 0)
-        add_dot(s+idx[i],c+idx[i],w[i],x[i],pass->min_term,pass->max_term);
+    if (a->index && b->index) {
+        xtx_len rows = cell_width(a);
+        for (int i = 0; i < m; i++) {
+            int l = a->index[i], r = b->index[i];
+            if (l < 0 || r < 0) continue;
+            xtx_len at = l+rows*r;
+            add_dot(s+at,c+at,w[i],x[i],pass->min_term,pass->max_term);
+        }
+    } else {
+        const int *idx = a->index ? a->index : b->index;
+        for (int i = 0; i < m; i++) if (idx[i] >= 0)
+            add_dot(s+idx[i],c+idx[i],w[i],x[i],pass->min_term,pass->max_term);
+    }
     if (last) for (xtx_len i = 0; i < size; i++)
         if (!isfinite(s[i][0]) || !isfinite(s[i][1]) || !isfinite(c[i][0]) || !isfinite(c[i][1])) return 0;
     return 1;
@@ -929,9 +958,9 @@ static ROW_INLINE int packed_product(const double *x, const double *w, const int
 
 static inline int indexed_dot(const row_column *a, const row_column *b)
 {
-    /* Exactly one index and one numeric factor, besides the weight. */
-    return (a->index != NULL) != (b->index != NULL) &&
-           (a->value != NULL) != (b->value != NULL);
+    /* A second index (for example a varying slope against a factor)
+       changes the address of a product, never its precision. */
+    return (a->index || b->index) && (a->value != NULL) != (b->value != NULL);
 }
 
 typedef struct {
@@ -943,12 +972,13 @@ typedef struct {
 
 /* Keep both parts separate until after the worker merge. An early
    conversion back to one wide value can undo compensation where
-   equal and opposite products straddle a worker boundary. */
-static double merge_cell(const row_totals *r, xtx_len pos, int paired)
+   equal and opposite products straddle a worker or level boundary.
+   An intercept margin visits the same unrounded cells as its levels. */
+static double merge_cells(const row_totals *r, xtx_len pos, int paired, xtx_len count, int stride)
 {
     long double sum = 0, err = 0, low = 0, rem = 0;
-    for (int t = 0; t < r->workers; t++) {
-        const long double *p = r->part[t]+r->offset+pos;
+    for (xtx_len i = 0; i < count; i++) for (int t = 0; t < r->workers; t++) {
+        const long double *p = r->part[t]+r->offset+pos+i*stride;
         if (paired) {
             double s[2], c[2];
             memcpy(s,p,sizeof s);
@@ -973,19 +1003,29 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
                             const row_totals *totals, double *out)
 {
     xtx_len pos = 0;
-    for (int j = 0; j < y->active; j++) {
+    for (int j = y->first; j < y->active; j++) {
         const row_column *b = y->columns+j;
-        for (int k = 0; k < (x == y ? j+1 : x->active); k++) {
+        for (int k = x->first; k < (x == y ? j+1 : x->active); k++) {
             const row_column *a = x->columns+k;
             xtx_len size = pair_size(a,b,x->intercept);
             if (out && size) {
-                double *z = out+a->col+(xtx_len)width*b->col;
                 int paired = totals->paired && indexed_dot(a,b);
-                if (a == b) {
-                    for (xtx_len i = 0; i < size; i++) z[i+i*width] = merge_cell(totals,pos+i,paired);
-                } else {
-                    int rows = cell_width(a);
-                    for (xtx_len i = 0; i < size; i++) z[i%rows+i/rows*width] = merge_cell(totals,pos+i,paired);
+                int rows = cell_width(a);
+                for (xtx_len i = 0; i < size; i++) {
+                    /* Bucket zero of a complete factor maps to the
+                       intercept. Sum the column, row or whole rectangle
+                       when one or both axes request that margin. */
+                    int u = (int)(i%rows), v = a == b ? u : (int)(i/rows);
+                    int left = a->full && !u, right = b->full && !v;
+                    int row = left ? 0 : a->col+(u-a->full);
+                    int col = right ? 0 : b->col+(v-b->full);
+                    double z;
+                    if (left) z = merge_cells(totals,pos+i,paired,right ? size : rows,1);
+                    else if (right) z = merge_cells(totals,pos+i,paired,cell_width(b),rows);
+                    else z = merge_cells(totals,pos+i,paired,1,1);
+                    if (x == y && row > col) out[col+(xtx_len)width*row] = z;
+                    else out[row+(xtx_len)width*col] = z;
+                    if (a == b && a->full && u) out[(xtx_len)width*col] = z;
                 }
             }
             pos += size;
@@ -1010,10 +1050,10 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
         }
         if (bad) return 0;
     }
-    for (int j = 0; j < y->active; j++) {
+    for (int j = y->first; j < y->active; j++) {
         const row_column *b = y->columns+j;
         const double *v = b->value ? b->value+first : NULL;
-        for (int k = 0; k < (x == y ? j+1 : x->active); k++) {
+        for (int k = x->first; k < (x == y ? j+1 : x->active); k++) {
             const row_column *a = x->columns+k;
             const double *u = a->value ? a->value+first : NULL;
             xtx_len size = pair_size(a,b,x->intercept);
@@ -1022,7 +1062,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
             int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
                          LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
             if (pass->paired && packed && indexed_dot(a,b)) {
-                if (!packed_product(u ? u : v,w,a->index ? a->index : b->index,m,dst,error,size,last,pass)) return 0;
+                if (!packed_product(a,b,u ? u : v,w,m,dst,error,size,last,pass)) return 0;
             } else if (!a->index && !b->index) {
                 if (simple) {
                     weight_sum cell;
@@ -1095,11 +1135,11 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                     } else if (coef->real && !c->value) {
                         const double *beta = coef->real+c->col;
                         for (int i = 0; i < m; i++) {
-                            int k = c->index[i];
+                            int k = c->index[i]-c->full;
                             if (k >= 0) z[i] += beta[k];
                         }
                     } else for (int i = 0; i < m; i++) {
-                        int k = c->index[i];
+                        int k = c->index[i]-c->full;
                         if (k >= 0) z[i] += (c->value ? c->value[first+i] : 1) *
                             (coef->real ? coef->real[c->col+k] : coef->integer[c->col+k]);
                     }
@@ -1203,7 +1243,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                     unsigned lo = (unsigned)(1-term->adj[0]), top = (unsigned)term->nrc[0], bad = 0;
                     if (c->shift >= 0) {
                         int *restrict index = c->index;
-                        int shift = c->shift;
+                        int shift = c->shift-c->full;
                         for (int i = 0; i < m; i++) {
                             unsigned level = (unsigned)code[i]-lo;
                             bad |= level >= top;
@@ -1403,7 +1443,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (!codes) for (int j = 0; j < nd; j++) {
         if (!p.gather[j] || !d[j].S || !d[j].validated) continue;
         plan q = {.n=n,.p=d[j].p};
-        if (layout(&q,d[j].S)) column_panel(base+j,&q,block);
+        if (layout(&q,d[j].S)) column_panel(base+j,&q,block,threads);
     }
     /* Retain computed dense weights only within a shared budget.
        Mixed contractions also need general rows of any mapped operand. */
@@ -1474,10 +1514,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             row_panel *x = panels+(size_t)t*nd+j;
             *x = base[j];
             if (x->columns) {
-                if (t) {
+                if (t || x->first) {
                     x->columns = xtx_alloc(x->active,sizeof(row_column));
                     memcpy(x->columns,base[j].columns,x->active*sizeof(row_column));
-                    for (int i = 0; i < x->active; i++)
+                    if (t) for (int i = 0; i < x->active; i++)
                         if (x->columns[i].index) x->columns[i].index = xtx_alloc(block,sizeof(int));
                 }
                 if (!p.unpack[j]) continue;
@@ -1507,6 +1547,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             int t = worker;
             xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
             row_panel *local = panels+(size_t)t*nd;
+            /* A wide retry also restores row order for intercepts.
+               Grouping extreme magnitudes by level can erase a unit
+               even in extended precision. The two layouts have equal
+               size, and base retains the layout of successful outputs. */
+            if (replay) for (int j = 0; j < nd; j++) if (local[j].first) {
+                local[j].first = 0;
+                for (int i = 0; i < local[j].active; i++) local[j].columns[i].full = 0;
+            }
             unsigned char retry[XTX_EXPR_MAX] = {0};
             if (replay) for (int k = 0; k < nr; k++) if (wide[k]) {
                 xtx_len length = p.offset[k+1]-p.offset[k];
@@ -1547,8 +1595,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             row_panel unit = {.columns=&one,.active=1};
             size = (xtx_len)d[a].p*(b < 0 ? 1 : d[b].p);
             if (b >= 0) xtx_zero(out[k],size);
-            column_cells(panels+a,b < 0 ? &unit : panels+b,d[a].p,&totals,out[k]);
-        } else for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cell(&totals,j,0);
+            const row_panel *layout = wide[k] ? panels : base;
+            column_cells(layout+a,b < 0 ? &unit : layout+b,d[a].p,&totals,out[k]);
+        } else for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cells(&totals,j,0,1,1);
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
             if (panels[a].columns && panels[a].intercept >= 0) {
