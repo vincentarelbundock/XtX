@@ -83,11 +83,13 @@ The calls are listed in #link("operations.html#products-and-sums")[R and Python 
 
 == Fused operations
 
-#link("fused-operations.html")[`design_fuse()`] records dependencies between operations on designs and evaluates the requested results. For example, a logistic regression step can share the predictor between a gradient and a Hessian.
+A #link("fused-operations.html")[`design_fuse()`] block records dependencies between operations on designs and evaluates the requested results. For example, a logistic regression step can share the predictor between a gradient and a Hessian.
 
 On supported local designs, a `design_fuse()` block can evaluate a predictor, row arithmetic, two crossproducts and an optional scalar sum together. The packages translate supported operations into instructions for the shared C evaluator. It computes a block of rows at a time and accumulates the products without returning full predictor and weight vectors. Expressions that need those vectors as outputs can use the ordinary graph operations.
 
-For remote designs, `design_fuse()` evaluates each ready operation until it asks the database for a sum. That query waits, and the next operation is evaluated, until none is left. An operation that uses the result of another starts when that result is there (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). The core then reads the waiting statements (`c/src/fuse.c`). It puts together those with the same source and the same filter, numbers their expressions so that a sum that appears twice is computed once, and says which columns each operation reads. Factors with at most 10,000 cells together share a statement, and the host adds the cells up for each operation. Operations with more cells share one only if they need the same groups: else each keeps its own statement, because DuckDB would compute every sum for every group. A statement that does not have the form of the package's own sums is sent as it is.
+In the named form of `design_fuse()`, R evaluates expressions and Python calls keyword functions in the order supplied. Later operations can use earlier results (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). Separate remote operations issue separate statements, even when they read the same rows. XtX no longer merges SQL text.
+
+A captured block can share a query when the planner combines the requested reductions into one mathematical program before generating SQL. For DuckDB this is experimental. Enable it with `options(xtx.sql_rows = TRUE)` in R or the environment variable `XTX_SQL_ROWS=1` in Python. The Python block path requires a common design object. Operations outside the supported program use their ordinary methods. DuckDB decides how many scans a statement needs.
 
 The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native callers. Its callback receives a zero-based starting row, a tile of predictors, optional quadratic forms and buffers for the requested derivatives. The callback returns a sum over the tile. It must be safe to run on worker threads and must avoid the R API. The caller handles unsupported layouts and chooses the optimization steps.
 
@@ -107,10 +109,9 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
-  [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
   [`plan.c`], [The plan of a `design_fuse()` block: what to run, in what order and in which pass over the rows],
   [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, one `GROUP BY` of all the factors or `GROUPING SETS` under a cap on the cells, identifier quoting and the keys of the results],
-  [`sqltext.c`], [The SQL of the columns and statistics of a remote design: functions, comparisons, and statistics by group. The packages ask for a text by name (`xtx_sql_text()`)],
+  [`sqltext.c`], [SQL for remote columns and statistics (`xtx_sql_text()`) and DuckDB queries for shared row programs (`xtx_rows_sql`)],
   [`dialect.c`], [The statements in the SQL of other databases],
   [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values],
 )

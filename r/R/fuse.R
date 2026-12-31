@@ -46,8 +46,8 @@
 #' If the count is unknown, `nrow(D)` inside a block is a deferred result.
 #' Read the row count before the block if a condition needs it immediately.
 #' Factors and data-dependent transformations can require earlier queries.
-#' When both grouped scores and their cross-product are outputs, the block
-#' can compute the cross-product from the scores already returned to R.
+#' Requesting both grouped scores and their cross-product can require
+#' an additional query.
 #'
 #' @section In-memory weighted products:
 #' A block can evaluate a linear prediction, row arithmetic, a weighted

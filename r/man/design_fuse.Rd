@@ -4,7 +4,7 @@
 \alias{design_fuse}
 \alias{design_compute}
 \alias{design_explain}
-\title{Compute several operations with fewer scans}
+\title{Compute a block of algebra or a sequence of named results}
 \usage{
 design_fuse(..., compress = FALSE)
 
@@ -36,39 +36,18 @@ The last value of a block, or a named list with the value of each
 argument, in order. \code{design_compute()} returns the requested value and
 \code{design_explain()} returns a data frame by default. With \code{details} or
 \code{analyze} it returns a list of operations, database statements, selected
-optimizations and pending operation identifiers. If some named expressions
-fail, the error of the first.
+optimizations and pending operation identifiers. Evaluation of named
+arguments stops at the first error.
 }
 \description{
-Pass a block in braces or name the operations individually. A block
-returns its last expression, often a list. XtX records operations on
-designs, groupings, remote columns and their results. Only the operations
-needed for the requested results run. Plain R arithmetic runs as usual.
+A block in braces returns its last expression, often a list. XtX records
+operations on designs, groupings, remote columns and their results.
+Only the operations needed for the requested results run. Plain R
+arithmetic runs as usual.
 }
 \details{
-In the named form, give operations as named arguments. On a remote
-design, those that sum over the same rows share queries. The results are
-those of the operations called one by one.
-
-Operations inside \code{design_fuse()} are
-written as they would be alone, and may use several designs, columns and
-groupings of the same data.
-
-Each argument is evaluated until it first needs a sum from the
-database. When all of them have, the sums are computed together:
-\itemize{
-\item only operations on the same rows (the same table and the same filter, which
-leaves out the rows with missing values of a design) can share a query;
-\item a sum that several operations of a query need, such as the number of rows
-or an entry of \verb{X'X}, is computed once;
-\item sums by the factors of the designs share a query if there are at most
-10,000 combinations of their levels. With more, those by the same factors
-share one, and the others are separate, since one query would compute sums
-that no operation reads: \verb{X'X} of a design with several factors needs their
-pairs, and \verb{X'y} each factor;
-\item sums by a grouping (\code{by}) share a query with other sums by the same
-grouping and the same factors. The others are separate queries.
-}
+Named arguments run in order. An expression can refer to earlier
+results by name. Each database operation sends its own queries.
 }
 \section{Blocks}{
 
@@ -109,8 +88,8 @@ at construction. A product can supply the row count in the same scan.
 If the count is unknown, \code{nrow(D)} inside a block is a deferred result.
 Read the row count before the block if a condition needs it immediately.
 Factors and data-dependent transformations can require earlier queries.
-When both grouped scores and their cross-product are outputs, the block
-can compute the cross-product from the scores already returned to R.
+Requesting both grouped scores and their cross-product can require
+an additional query.
 }
 
 \section{In-memory weighted products}{
@@ -140,7 +119,7 @@ For example, \code{sum((y - D \%*\% b)^2)} needs counts and the sums of \code{y}
 number of cells cannot exceed \code{xtx.remote_compress_max}. When a new DuckDB
 design uses SQL predictors, the grouped scan can also supply the factor
 levels. Requesting column names or width first can trigger separate
-level queries. Explicit evaluation starts a new batch.
+level queries. Explicit evaluation can require another scan.
 Unsupported operations, including returning individual residuals, fail.
 Raw moments can lose precision for nearly perfect fits or large offsets.
 Use the default in those cases.
@@ -173,23 +152,14 @@ fit$gram[4, 4] <- fit$yy
 
 \section{Named arguments}{
 
-With data in memory, named operations run one after the other.
-}
+In \code{design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty), rss = sum((y - D \%*\% b)^2))}, the third expression
+uses the first two results. The fourth uses the coefficient vector \code{b}.
 
-\section{Results that use other results}{
-
-An expression can use the results of earlier arguments by their names. In
-\code{design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty), rss = sum((y - D \%*\% b)^2))}, \code{b} waits for \code{xtx} and \code{xty}, and \code{rss} waits
-for \code{b}. The sums that are ready at the same time are computed together, so
-this takes two queries.
-
-A name refers to an earlier argument if there is one, and otherwise to a
-variable: \code{y = sum(y^2)} uses the variable \code{y}, and the arguments after it
-that name \code{y} use the sum. Columns inside of \code{with()} come first, as always.
-
-A step inside of an expression is not seen. \code{sum((y - mean(y))^2)} needs two
-queries and runs the second alone. Write \verb{m = mean(y), tss = sum((y - m)^2)}
-to share both. Operations that write a temporary table do so alone.
+A name refers to an earlier argument if there is one, and otherwise to
+a variable in the caller. For example, \code{y = sum(y^2)} uses the caller's
+\code{y}. Later expressions see the sum. Columns inside \code{with()} take
+precedence as usual. Call \code{design_fuse()} directly when one named
+expression uses another.
 }
 
 \examples{
@@ -220,7 +190,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "cars", mtcars)
     D <- design_matrix(~ wt + am, con, table = "cars")
     mpg <- with(D, mpg)
-    # least squares with robust standard errors, in two queries
+    # Least squares with robust standard errors
     z <- design_fuse(
         xtx = crossprod(D),
         xty = crossprod(D, mpg),

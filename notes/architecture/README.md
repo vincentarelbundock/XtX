@@ -1,7 +1,7 @@
 # Prepare ordinary estimator functions
 
 **Private draft.** The [earlier checks and timings](PIPELINE.md) predate
-the `then` interface, storage changes and schedule simplification.
+the `then` interface, storage changes and retirement of SQL text merging.
 This revision has not been built or tested.
 
 Write an ordinary function and call it on
@@ -11,9 +11,16 @@ all rows or separately by group. At each call, choose which answers to
 return. The examples below illustrate the intended contract.
 
 R braced blocks now accept straight-line algebra. Put helper calls and
-control flow outside the block. The named form of `design_fuse()` keeps
-its existing scheduler. [The common planner](PLANNER.md) explains
-how blocks and prepared functions share row instructions.
+control flow outside the block. R named expressions and Python keyword
+callbacks in `design_fuse()` run directly in the order supplied. Later
+operations can use earlier results. Their SQL statements run separately.
+
+[The common planner](PLANNER.md) explains how captured blocks and
+prepared functions share row instructions. Enable the experimental
+DuckDB block path with `options(xtx.sql_rows = TRUE)` in R or
+`XTX_SQL_ROWS=1` in Python. Prepared DuckDB functions already use that
+renderer. Only reductions in a common mathematical program share a
+query. XtX no longer merges independently generated SQL statements.
 
 ## R
 

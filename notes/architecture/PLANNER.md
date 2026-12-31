@@ -88,8 +88,9 @@ the requested work. DuckDB chooses its physical plan. SQL uses its own
 aggregate arithmetic. The renderer serves prepared reductions and
 opt-in DuckDB blocks. Use `options(xtx.sql_rows = TRUE)` in R or the
 environment variable `XTX_SQL_ROWS=1` in Python for the block experiment.
-The latter requires a common design object. Layouts that need discovery,
-unsupported expressions and other databases retain the existing route.
+The Python block path requires a common design object. For layouts that
+need discovery, unsupported expressions and other databases, blocks
+evaluate the operations through their ordinary host methods.
 Execution errors propagate after query submission. The cancellation issue
 in [the earlier measurements](PIPELINE.md) remains open.
 
@@ -127,9 +128,23 @@ intermediate a caller needs. Such a pass stays with the host.
 
 The separate score step and its downloaded-score cache are gone.
 Requesting both a grouped table and its product may now cost an extra
-query. The scheduler still handles host calls, grouping metadata,
-within-group constancy and query batching. The legacy SQL merger remains
-for operations that have no row representation.
+query. The scheduler still handles host calls, grouping metadata and
+within-group constancy.
+
+## Named calls and SQL generation
+
+R named expressions and Python keyword callbacks in `design_fuse()`
+run directly in argument order. An operation can use results already
+computed by earlier arguments. For example, separate named calls for
+a Gram matrix and a score issue their own queries even if both use
+the same table and filter.
+
+XtX no longer queues SQL strings for inspection and merging. Sharing
+happens before SQL generation, when a single mathematical program
+describes several reductions. This distinction also applies inside a
+block. If two operations run separately, their statements stay separate.
+The DuckDB block switches above affect only eligible captured programs.
+They leave named evaluation unchanged.
 
 ## Ownership
 

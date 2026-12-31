@@ -1,18 +1,23 @@
 # Shared row execution
 
-## Unverified changes through 3c2fcde2
+## SQL planning after 900221f6
 
-The [pipeline guide](PLANNER.md) describes the current implementation.
-An ordinary second function replaces the clustered-score switch. The
-same compiler now builds ordinary operation templates, prepared steps
-and the row portions of blocks. A design can retain a validated snapshot
-for subsequent bindings. The DuckDB block route remains opt-in.
+The [pipeline guide](PLANNER.md) describes the current draft. The core
+no longer parses generated SQL to rediscover and merge reductions.
+Both hosts run the remaining calls in dependency order. Named calls
+run in order and each sends its own queries.
 
-The production directories counted below gained 3,381 lines and lost
-2,367 relative to bcdb4323, a net increase of 1,014. Compared directly
-with main at 4f94fb5e, the net increase is 1,289 lines. The branch has
-not achieved the size goal. The results below are historical and do
-not validate these changes.
+Reusing an identical expression and sharing a scan between different
+reductions are separate capabilities. A compiled DuckDB row program can
+emit several selected products in one statement. Calls outside that
+program may now need more scans. Live DuckDB block compilation remains
+opt-in because of cancellation risk. Grouping by different keys stays
+separate. No current scan counts or numerical results have been verified.
+
+Excluding generated C copies, the production directories below lost
+2,220 net lines since f0889088. They are 1,206 lines smaller than
+bcdb4323 and 931 lines smaller than main at 4f94fb5e. Earlier timings
+and checks below predate these changes.
 
 ## Measurements at aeecb1ba
 
