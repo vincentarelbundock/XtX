@@ -175,8 +175,8 @@ def workload(folder, layout, n, p, XtX):
             return lambda: repeat_operator(X, w, B, XtX)
         if op == "logstep":
             if XtX:
-                step = XtX.design_prepare(logstep, X, rows="outcome")
-                return lambda: step(b=b, outcome=outcome)
+                step = XtX.design_prepare(logstep, X, fixed={"outcome": outcome})
+                return lambda: step(b=b)
             return lambda: logstep(X, b, outcome)
         raise ValueError(f"Unknown operation {op}")
 

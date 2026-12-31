@@ -4,8 +4,8 @@ Run from the repository root on Linux. The runner expects the study's archived
 `.arch/study/final` build, the repository Python virtual environment with NumPy,
 SciPy, pandas and Formulaic, and R with Matrix and microbenchmark. To recreate
 a missing archive, use `bash notes/architecture/study/build.sh <revision> final`
-with the revision in the published metadata. The build script requires a fresh
-destination. The runner checks the archived source manifest before measuring.
+with the revision in the published metadata. For the initial publication the archived package
+revision was `d01018a9`. The build script requires a fresh destination. The runner checks the archived source manifest before measuring.
 
 ```sh
 ulimit -c 0
@@ -40,7 +40,12 @@ The shared study generator starts each case with seed 4601. Mixed uses a
 normal column, a binary column and a balanced factor with p − 2 levels.
 Interaction crosses the normal column with a factor of p / 2 levels. Both
 include an intercept and use treatment coding. Continuous uses p normal
-columns without an intercept. All methods read identical column-major input
+columns without an intercept. Each host uses the formula `~ 0 + Z` with
+one matrix-valued predictor. This measures a formula design throughout.
+The study wraps an existing numeric matrix directly, which can select
+different kernels even at identical dimensions.
+
+All methods read identical column-major input
 files, including weights uniform on [0.1, 1.1], eight normal responses and
 64 balanced groups. Seed 4602 supplies the prediction coefficients, positive
 definite quadratic matrix, binary outcomes and Poisson counts.
@@ -56,8 +61,12 @@ sums of squares. Dense conversion can reuse an existing matrix. Centering
 subtracts column means. Sparse conversion requests compressed sparse columns.
 
 QR solves for the first four responses. The logistic step returns the score
-and information at the first prediction vector with no penalty. Full logistic
-and Poisson fits start at zero, penalize every coefficient including any
+and information at the first prediction vector with no penalty. Both
+XtX bindings fix the outcome during preparation and pass the coefficients
+at evaluation. The published step timings come from a separate rerun of
+all four methods after aligning that choice.
+
+Full logistic and Poisson fits start at zero, penalize every coefficient including any
 intercept with unit ridge, and require the maximum absolute Newton update to
 fall below 1e-8 within 40 iterations. See the operation descriptions in
 `run.py` and the implementations in `panel.R` and `panel.py`.
