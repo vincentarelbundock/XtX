@@ -1,5 +1,8 @@
 # How much simpler is XtX?
 
+This report covers the executor through `a6159ccc`. The [next round](PLANNER.md)
+removed the separate recipe compiler and made the projection optional.
+
 **The draft has one fewer instruction format, two fewer host interfaces
 for grouped sums, and one numerical policy for row programs.** This is
 a local improvement. The branch as a whole still costs more to maintain

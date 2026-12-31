@@ -7,8 +7,10 @@ for a local XtX design. Choose the required outputs at each call.
 
 The current public API, block planner and SQL paths stay in place.
 Preparation takes a function. It accepts no text specification.
-[Consolidation and latest measurements](CONSOLIDATION.md) describes
-which code has been retired and which responsibilities remain separate.
+[The common planner](PLANNER.md) covers the removal of the separate
+recipe compiler and the measured tradeoff for single-output blocks.
+[Earlier consolidation](CONSOLIDATION.md) covers the executor and
+grouped sums.
 [Comparison with main](COMPARISON.md) covers complete fits, ordinary
 products and the effect of reusing validated data and repeated expressions.
 [First results](RESULTS.md) include one-time costs, warm

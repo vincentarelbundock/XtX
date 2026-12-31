@@ -1,0 +1,103 @@
+# One compiler for blocks and prepared functions
+
+**Both interfaces now give the planner the same kind of graph.** The
+separate recipe compiler is gone. A change to how a reduction consumes
+a row expression now applies to both interfaces.
+
+## Where to look
+
+1. The R and Python syntax readers check an ordinary function without
+   invoking it. They emit numbered operations using the block planner's
+   vocabulary. The hosts keep the user's output names and the data.
+2. In [plan.c](../../c/src/plan.c), `read_graph` checks that operands point
+   to earlier operations or valid inputs. Blocks discover eligible work
+   while scheduling. Prepared functions declare the available reductions
+   once and use placeholder dimensions until binding.
+3. Both routes enter `compile_rows`. It visits the weighted product,
+   transpose product and scalar sum in the same order, irrespective of
+   declaration order. The dependency walk emits the instructions and
+   assigns slots for the active operands. The [executor](../../c/src/tiles.c)
+   binds the inputs and runs those instructions.
+4. The C [parity test](../../tools/test-recipe.c) passes one graph to the
+   two entry points. It asks for all seven nonempty output combinations.
+   After mapping external inputs to their slots, it checks the same roots,
+   dependencies and byte-for-byte identical instructions for each request.
+
+In `45cbc404` we removed the separate C recipe source language, operation
+name lookup, constant and label protocol, and independent routine for
+pruning and renumbering instructions. Some of the former file's contents
+moved into the planner. In `f8478c7c` we made the reductions independent
+in blocks. In `59eff3f1` we made the traversal and its order common to
+both entry points. The three changes together added 401 and removed 457
+maintained production lines relative to `9ac8a120`. Across the whole
+draft the net increase from `bcdb4323` is 1,307 lines. Counts include
+the bindings and build changes, with the shared core counted once.
+
+## What users gain
+
+A prepared function can compute weighted products, scores and sums from
+supplied columns alone. It no longer needs a dummy coefficient argument.
+See the [two examples](README.md#products-without-a-predictor).
+
+Existing blocks can run a weighted Gram, a sum or both on tiles without
+also requesting a score. This matters for an optimizer asking only for a
+trial objective. The planner still leaves intermediates visible to other
+consumers intact. An unsupported block can fall back to the host.
+
+## What the change costs
+
+We timed existing blocks computing either the sum of `exp(Xb)` or a
+weighted Gram with those same weights. The design has an intercept, one
+numeric variable and a factor with 20 levels, on 200,000 rows. Each cell
+shows median milliseconds in 31 rounds after two warm-ups. We alternated
+outputs, checked every answer against a dense matrix and ran main
+(`4f94fb5e`) and the draft (`59eff3f1`) in separate processes.
+
+| Host | Threads | Sum on main → draft | Gram on main → draft |
+|---|---:|---:|---:|
+| R | 1 | 1.490 → 1.087 | 2.238 → 1.627 |
+| R | 4 | 1.434 → 0.423 | 1.787 → 0.631 |
+| Python | 1 | 0.348 → 0.872 | 0.762 → 1.121 |
+| Python | 4 | 0.331 → 0.464 | 0.627 → 0.601 |
+
+All scaled errors were below 1.9 × 10⁻¹⁵. [Raw timings](roots.tsv)
+include every measured call. To repeat the comparison, load each build
+separately as in the [comparison instructions](COMPARISON.md#reproduction).
+Set `BUILD` to the loaded revision and run [roots.R](roots.R) and
+[roots.py](roots.py) separately inside the thread loop.
+
+The results show why the compiler and the execution choice should be
+separate. The new path saved time in R. In Python the scalar-only
+calculation took 2.5 times as long at one thread. NumPy's array math
+is one plausible reason. This comparison changes the entire build
+and does not isolate the cause. The experimental branch still selects
+the tiled path for these cases. A decision to use it by default needs
+further evidence.
+
+## Scope of verification
+
+The focused checks covered 1,035 R results and 135 Python tests. Both
+languages verified the exact requested outputs on dense and factor
+designs and checked that a tiled pass actually ran. Sanitizer checks
+covered the common compiler and 35,000 generated planner graphs.
+Cross-language checks covered 532 entries per thread count. Logistic
+and Poisson optimization kept their iteration and rejection counts,
+with maximum scaled differences below 3.2 × 10⁻¹⁴.
+
+The [fuller measurements and suite counts](CONSOLIDATION.md) predate
+this compiler change. We did not repeat the full suites or the large
+fit timing grid on this revision.
+
+## Remaining architecture
+
+The R and Python syntax readers are still separate. Prepared functions
+store up to seven compact output variants in host objects. The numerical
+executor checks the selected instructions on binding. One design, at
+most one projection and one reduction of each kind remain the limits.
+The existing planner also schedules host operations and SQL. This work
+keeps those capabilities.
+
+The next architectural test is whether one compiled graph can serve
+multiple execution strategies. Compare a host array calculation with a
+tile pass for the same selected outputs, including line searches that
+only need a sum. Keep input ownership and numerical guarantees fixed.
