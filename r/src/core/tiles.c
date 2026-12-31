@@ -932,8 +932,20 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 xtx_zero(z,m);
                 for (int t = 0; t < x->active; t++) {
                     const row_column *c = x->columns+t;
-                    for (int i = 0; i < m; i++) {
-                        int k = c->index ? c->index[i] : 0;
+                    if (!c->index) {
+                        double val = coef->real ? coef->real[c->col] : coef->integer[c->col];
+                        if (c->value) {
+                            const double *num = c->value+first;
+                            for (int i = 0; i < m; i++) z[i] += num[i]*val;
+                        } else for (int i = 0; i < m; i++) z[i] += val;
+                    } else if (coef->real && !c->value) {
+                        const double *beta = coef->real+c->col;
+                        for (int i = 0; i < m; i++) {
+                            int k = c->index[i];
+                            if (k >= 0) z[i] += beta[k];
+                        }
+                    } else for (int i = 0; i < m; i++) {
+                        int k = c->index[i];
                         if (k >= 0) z[i] += (c->value ? c->value[first+i] : 1) *
                             (coef->real ? coef->real[c->col+k] : coef->integer[c->col+k]);
                     }
@@ -1032,11 +1044,16 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 for (int t = 0; t < x->active; t++) {
                     row_column *c = x->columns+t;
                     if (!c->index) continue;
+                    const sterm *term = c->term;
+                    const int *code = term->code[0]+at, *map = term->cmap[0];
+                    unsigned lo = (unsigned)(1-term->adj[0]), top = (unsigned)term->nrc[0], bad = 0;
                     for (int i = 0; i < m; i++) {
-                        int k = group_index(c->term,at+i);
-                        if (k < 0 || k > c->term->count) return 0;
-                        c->index[i] = k-1;
+                        unsigned level = (unsigned)code[i]-lo;
+                        int idx = map[level < top ? level : 0];
+                        bad |= (level >= top) | (idx >= term->count);
+                        c->index[i] = idx;
                     }
+                    if (bad) return 0;
                 }
                 continue;
             }
