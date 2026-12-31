@@ -328,21 +328,7 @@ xtx_column_products <- function(x, y = NULL) {
 #' @rdname design_methods
 #' @method crossprod xtx_column
 #' @export
-crossprod.xtx_column <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        if (!is.null(a$weights) || !is.null(a$by)) {
-            stop(
-                "`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
-                call. = FALSE
-            )
-        }
-        x <- a$x
-        y <- a$y
-    }
+crossprod.xtx_column <- xtx_crossprod_method(function(x, y) {
     if (!xtx_is_column(x) || !(is.null(y) || xtx_is_column(y))) {
         stop(
             "`crossprod(x, y)` of remote columns needs `y` to be columns of the same design, not a vector in memory.",
@@ -351,7 +337,7 @@ crossprod.xtx_column <- function(x, y = NULL, ...) {
     }
     xtx_column_valid(x)
     xtx_column_products(x, y)
-}
+}, columns = TRUE)
 
 #' @rdname design_methods
 #' @export
@@ -411,34 +397,16 @@ methods::setOldClass("xtx_column")
 
 #' @rdname design_methods
 #' @export
-setMethod("colSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_stat_columns(x, "sum")
-})
+setMethod("colSums", "xtx_column", xtx_summary_method("colSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_stat_columns(x, "mean")
-})
+setMethod("colMeans", "xtx_column", xtx_summary_method("colMeans"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_c_rowsums(x)
-})
+setMethod("rowSums", "xtx_column", xtx_summary_method("rowSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_c_rowsums(x) / xtx_ncols(x)
-})
+setMethod("rowMeans", "xtx_column", xtx_summary_method("rowMeans"))

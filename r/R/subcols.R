@@ -88,10 +88,10 @@ xtx_sub_bad <- function(x) {
     env$bad
 }
 
-## f(r, Xc, pos) for the rows `rows` of the parent of x, about 2 MiB at a
+## f(r, Xc, pos) for the rows `rows` of x (or its parent), about 2 MiB at a
 ## time: r = rows[pos], Xc their dense rows (all the parent's columns).
 xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
-    P <- xtx_sub_of(x)
+    P <- xtx_unsub(x)
     step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x), output_width))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
@@ -299,14 +299,7 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @method crossprod xtx_sub
 #' @export
-crossprod.xtx_sub <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
+crossprod.xtx_sub <- xtx_crossprod_method(function(x, y) {
     is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
     if (is_mem(x) && (is.null(y) || is_mem(y))) {
         return(xtx_gram_block(x, y))
@@ -329,7 +322,7 @@ crossprod.xtx_sub <- function(x, y = NULL, ...) {
         return(crossprod(x, Y)[, cy, drop = FALSE])
     }
     t(crossprod(y, x))
-}
+})
 
 #' @export
 chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
@@ -409,40 +402,13 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
     xtx_qr_factor(x, tol, function() NULL)
 }
 
-setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    colSums(xtx_sub_of(x))[xtx_sub_cols(x)]
-})
+setMethod("colSums", "xtx_sub", xtx_summary_method("colSums"))
 
-setMethod("colMeans", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    colMeans(xtx_sub_of(x))[xtx_sub_cols(x)]
-})
+setMethod("colMeans", "xtx_sub", xtx_summary_method("colMeans"))
 
-setMethod("rowSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    out <- xtx_sub_mult(x, rep(1, ncol(x)))
-    if (xtx_is_remote(x)) xtx_column_label(out, ".rowsum") else xtx_sub_rowvec(out, x)
-})
+setMethod("rowSums", "xtx_sub", xtx_summary_method("rowSums"))
 
-setMethod("rowMeans", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    out <- xtx_sub_mult(x, rep(1 / ncol(x), ncol(x)))
-    if (xtx_is_remote(x)) xtx_column_label(out, ".rowmean") else xtx_sub_rowvec(out, x)
-})
-
-## A row-wise result in memory as rowSums() of a design gives it.
-xtx_sub_rowvec <- function(out, x) {
-    out <- as.vector(out)
-    names(out) <- rownames(x)
-    out
-}
+setMethod("rowMeans", "xtx_sub", xtx_summary_method("rowMeans"))
 
 setAs("xtx_sub", "CsparseMatrix", function(from) {
     methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
@@ -468,8 +434,8 @@ xtx_sub_finite_rows <- function(x) {
     }
     fr <- finite_rows(P)
     cand <- which(!fr)
-    if (length(cand)) {
-        fr[cand] <- rowSums(!is.finite(as.matrix(P[cand, ])[, cols, drop = FALSE])) == 0
-    }
+    if (length(cand)) xtx_sub_blocks(x, cand, function(r, Xc, pos) {
+        fr[r] <<- rowSums(!is.finite(Xc[, cols, drop = FALSE])) == 0
+    })
     fr
 }

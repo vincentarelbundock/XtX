@@ -1371,17 +1371,7 @@ as.matrix.xtx_remote <- function(x, force = FALSE, ...) as.matrix(xtx_remote_col
 
 #' @method crossprod xtx_remote
 #' @export
-crossprod.xtx_remote <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    ## crossprod() is a primitive: its dispatch drops argument names, so
-    ## that `crossprod(D, weights = "w")` arrives as `y = "w"`: they are
-    ## read from the call (`by` is refused there for a remote design)
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
+crossprod.xtx_remote <- xtx_crossprod_method(function(x, y) {
     if (xtx_is_column(x)) {
         return(t(crossprod(y, x)))
     }
@@ -1430,7 +1420,7 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     out <- xtx_sql_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE, response_gram = FALSE)$xty
     colnames(out) <- yc$names %||% colnames(y)
     out
-}
+})
 
 xtx_remote_colsums <- function(x, by, mean, weights = NULL) {
     if (!is.null(weights)) {
@@ -1456,37 +1446,19 @@ setOldClass(c("xtx_pending_remote", "xtx_remote"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, FALSE)
-})
+setMethod("colSums", "xtx_remote", xtx_summary_method("colSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, TRUE)
-})
+setMethod("colMeans", "xtx_remote", xtx_summary_method("colMeans"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1, x$p)), ".rowsum")
-})
+setMethod("rowSums", "xtx_remote", xtx_summary_method("rowSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1 / x$p, x$p)), ".rowmean")
-})
+setMethod("rowMeans", "xtx_remote", xtx_summary_method("rowMeans"))
 
 ## The rows of a remote design where a logical remote column, or a
 ## DBI::SQL() predicate over its data, is TRUE (see xtx_p_subset()). Numeric

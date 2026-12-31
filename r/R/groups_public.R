@@ -883,16 +883,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' @rdname design_groups
 #' @method crossprod xtx_groups
 #' @export
-crossprod.xtx_groups <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    ## (crossprod(D, by = g): the grouping arrives as `y`, see
-    ## xtx_crossprod_args())
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
+crossprod.xtx_groups <- xtx_crossprod_method(function(x, y) {
     if (!inherits(x, "xtx_groups")) {
         stop("Only `crossprod(grouping, x)` is supported, with the grouping first.", call. = FALSE)
     }
@@ -911,7 +902,7 @@ crossprod.xtx_groups <- function(x, y = NULL, ...) {
     }
     x$weights <- NULL
     design_statistic(y, "sum", by = x, weights = w)
-}
+})
 
 #' @rdname design_groups
 #' @export

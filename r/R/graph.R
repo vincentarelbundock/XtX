@@ -77,17 +77,9 @@ xtx_defer <- function(op, args, scan = FALSE) {
     xtx_graph_add(graph, op, get(op, mode = "function"), args, scan)
 }
 
-xtx_defer_cross <- function(call, args, env) {
-    parsed <- xtx_crossprod_args(call, args, env)
-    if (!is.null(parsed)) args <- Filter(Negate(is.null), parsed)
-    xtx_defer("crossprod", args, TRUE)
-}
-
 #' @method crossprod xtx_graph_node
 #' @export
-crossprod.xtx_graph_node <- function(x, y = NULL, ...) {
-    xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-}
+crossprod.xtx_graph_node <- xtx_crossprod_method(NULL)
 
 #' @export
 `%*%.xtx_graph_node` <- function(x, y) xtx_defer("%*%", list(x, y))
@@ -120,10 +112,13 @@ chol.xtx_graph_node <- function(x, ...) xtx_defer("chol", list(x, ...))
 #' @export
 t.xtx_graph_node <- function(x) xtx_defer("t", list(x))
 
-## Base diag() asks for shape and dimnames before subsetting. Carry the
-## axes of common matrix products so those questions need no database I/O.
+## Only infer axes when the block asks for them. Common products can
+## supply dimensions and names without running a database query.
 xtx_graph_axes <- function(x) {
-    if (xtx_graph_node(x)) return(x$axes)
+    if (xtx_graph_node(x)) {
+        if (!exists("axes", x, inherits = FALSE)) x$axes <- xtx_graph_shape(x$op, x$args)
+        return(x$axes)
+    }
     if (inherits(x, c("xtx_deferred_groups", "xtx_pending_remote"))) return(NULL)
     if (inherits(x, "xtx_groups")) return(list(n = c(x$n, x$G), dn = list(NULL, NULL)))
     if (inherits(x, "xtx_remote")) {
@@ -160,15 +155,15 @@ xtx_graph_shape <- function(op, args) {
 
 #' @export
 dim.xtx_graph_node <- function(x) {
-    n <- x$axes$n
+    n <- xtx_graph_axes(x)$n
     if (is.null(n) || anyNA(n)) dim(design_compute(x)) else n
 }
 
 #' @export
-dimnames.xtx_graph_node <- function(x) x$axes$dn %||% dimnames(design_compute(x))
+dimnames.xtx_graph_node <- function(x) xtx_graph_axes(x)$dn %||% dimnames(design_compute(x))
 
 #' @export
-is.matrix.xtx_graph_node <- function(x) !is.null(x$axes) || is.matrix(design_compute(x))
+is.matrix.xtx_graph_node <- function(x) !is.null(xtx_graph_axes(x)) || is.matrix(design_compute(x))
 
 #' @export
 `names<-.xtx_graph_node` <- function(x, value) {
@@ -274,14 +269,7 @@ xtx_graph_call <- function(node) {
         }
     }
     tryCatch({
-        ## Keep lazy objects out of literal calls. Rlang inspects their
-        ## dimensions when building a traceback, which can issue a query
-        ## while the driver is still reporting an error on the same connection.
-        call_args <- args
-        for (i in seq_along(args)) {
-            if (!identical(args[[i]], quote(expr = ))) call_args[[i]] <- substitute(args[[k]], list(k = i))
-        }
-        value <- do.call(node$fun, call_args)
+        value <- xtx_call_values(node$fun, args)
         ## Refer to demeaned columns by name in subsequent sweeps.
         if (node$op == "-" && length(args) == 2L && xtx_is_column(value) &&
             xtx_graph_node(node$args[[2L]]) && node$args[[2L]]$op == "%*%" &&
@@ -345,22 +333,22 @@ xtx_graph_execute <- function(graph, result, roots, plan, preview = FALSE) {
     call <- function(i, fallback = FALSE) {
         if (done[i]) return(invisible(NULL))
         node <- nodes[[i]]
-        if (fallback) for (j in xtx_graph_refs(node$args, graph)) call(j, TRUE)
+        if (fallback) for (j in node$refs) call(j, TRUE)
         node$value <- if (preview) xtx_preview_call(node, graph, trace) else xtx_graph_call(node)
         done[i] <<- TRUE
     }
     for (ids in steps[names(steps) == "rows"]) {
         code <- xtx_row_code(ids)
-        several <- if (!preview) xtx_step_rows(code, get, nodes)
-        if (is.null(several)) {
-            for (i in code$results[1L, ] + 1L) call(i, TRUE)
+        targets <- code$results[1L, ] + 1L
+        values <- if (!preview) xtx_step_rows(code, get, nodes)
+        if (is.null(values)) {
+            for (i in targets) call(i, TRUE)
         } else {
-            for (k in seq_along(several[[1L]])) {
-                i <- several[[1L]][k] + 1L
-                node <- nodes[[i]]
-                node$value <- several[[2L]][[k]]
-                done[i] <- TRUE
+            for (k in seq_along(targets)) {
+                node <- nodes[[targets[k]]]
+                node$value <- values[[k]]
             }
+            done[targets] <- TRUE
             if (!is.null(trace)) trace$tiled <- TRUE
         }
     }
@@ -437,7 +425,7 @@ as.vector.xtx_graph_node <- function(x, mode = "any") as.vector(design_compute(x
 
 #' @export
 length.xtx_graph_node <- function(x) {
-    if (!is.null(x$axes)) prod(dim(x)) else length(design_compute(x))
+    if (!is.null(xtx_graph_axes(x))) prod(dim(x)) else length(design_compute(x))
 }
 
 #' @export

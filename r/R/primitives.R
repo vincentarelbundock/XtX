@@ -1699,7 +1699,11 @@ finite_rows <- function(x) {
     checkmate::assert_class(x, "xtx_matrix")
     J <- as_jac(x)
     if (!jac_kernel_ok(J)) {
-        return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
+        out <- logical(nrow(x))
+        xtx_sub_blocks(x, seq_along(out), function(r, Xc, pos) {
+            out[r] <<- rowSums(!is.finite(Xc)) == 0
+        })
+        return(out)
     }
     .Call(C_xtx_jac_finite, J, design_threads())
 }

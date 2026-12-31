@@ -24,7 +24,7 @@ xtx_trace_statement <- function(trace, sql, result = NULL) {
 xtx_preview_call <- function(node, graph, trace) {
     allowed <- c("cell_gram", "cell_sum", "group_standardize", "crossprod", "cbind", "sum", "mean", "colMeans", "colSums", "design_sweep",
                  "design_statistic", "gram_diagonal", "quadratic_diagonal", "+", "-", "*", "^", "/")
-    refs <- graph$nodes[xtx_graph_refs(node$args, graph)]
+    refs <- graph$nodes[node$refs]
     if (!node$op %in% allowed || any(vapply(refs, function(x) !x$done && is.null(x$value), NA))) {
         trace$pending <- c(trace$pending, node$id)
         return(NULL)

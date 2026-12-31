@@ -52,15 +52,23 @@ xtx_block_adapter <- function(op, f) {
 xtx_block_subset <- function(x, ...) {
     if (xtx_graph_node(x)) return(x[...])
     args <- as.list(substitute(list(...)))[-1L]
-    refs <- args
     for (i in seq_along(args)) {
         if (identical(args[[i]], quote(expr = ))) next
         value <- ...elt(i)
         if (xtx_graph_node(value)) value <- design_compute(value)
         args[i] <- list(value)
-        refs[[i]] <- substitute(args[[k]], list(k = i))
     }
-    do.call("[", c(list(quote(x)), refs))
+    xtx_call_values(`[`, c(list(x), args))
+}
+
+## Keep lazy values out of literal calls. Inspecting a driver's traceback
+## can otherwise trigger a second query while the first one is failing.
+xtx_call_values <- function(fun, args) {
+    refs <- args
+    for (i in seq_along(args)) {
+        if (!identical(args[[i]], quote(expr = ))) refs[[i]] <- substitute(args[[k]], list(k = i))
+    }
+    do.call(fun, refs)
 }
 
 ## Never expose the environment used to represent a pending operation.

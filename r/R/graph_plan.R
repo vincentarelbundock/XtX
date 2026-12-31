@@ -105,8 +105,8 @@ xtx_plan_value <- function(x, graph = NULL) {
 
 ## A block also keeps the R call in case a kernel declines the operation.
 xtx_plan_record <- function(graph, op, args, scan, fun) {
-    deps <- unique(xtx_graph_refs(args, graph))
-    deps <- if (is.null(deps)) integer() else deps - 1L
+    refs <- unique(xtx_graph_refs(args, graph))
+    deps <- refs - 1L
     kind <- xtx_plan_kind(op, args)
     operands <- kind[[2L]]
     inputs <- integer(length(operands))
@@ -114,9 +114,8 @@ xtx_plan_record <- function(graph, op, args, scan, fun) {
     inputs <- c(inputs, deps[match(deps, inputs, 0L) == 0L])
     id <- xtx_plan_emit(graph, kind[[1L]], inputs, scan, op) + 1L
     if (id <= length(graph$nodes)) return(graph$nodes[[id]])
-    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
+    node <- list2env(list(id = id, op = op, fun = fun, args = args, refs = refs, graph = graph, done = FALSE), parent = emptyenv())
     class(node) <- "xtx_graph_node"
-    node$axes <- xtx_graph_shape(op, args)
     graph$nodes[[id]] <- node
     node
 }
@@ -277,5 +276,5 @@ xtx_step_rows <- function(code, get, nodes) {
             dimnames(z[[i]]) <- list(colnames(designs[[left]]), colnames(designs[[right]]))
         }
     }
-    list(code$results[1L, ], z)
+    z
 }
