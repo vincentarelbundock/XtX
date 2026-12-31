@@ -27,6 +27,15 @@ changes to DuckDB and rectangular products are outside this fit. At
 five million rows the total gap fell from 59.45 to 26.88 ms. The setup
 medians differ by 12.88 ms. Differences of medians describe scale only.
 
+[A second run](contract-reverse.tsv) reversed the order using the final
+production code at `60be59d5` and the same main reference trace. At 200k
+the draft took 23.00 ms and main took 41.19 ms. At 5M the draft took
+462.89 ms and main took 444.50 ms. Across both runs the draft took
+about 44% less time at 200k and 4–6% more time at 5M. Peak RSS for the
+entire process across all 18 fits was 252 vs 253 MiB at 200k and 714
+vs 708 MiB at 5M, draft first in each pair. Each row of the second file
+carries that process-wide peak, measured with GNU time.
+
 All three builds converged in six and five iterations respectively, with
 two rejections at both sizes and 15 and 13 evaluations. Maximum absolute
 coefficient difference from main stayed below `4e-16`. Separate logistic
@@ -129,18 +138,29 @@ to double and ordinary SQL aggregates remain limitations. Other dialects
 and systems where long double equals double remain open in
 [issue #43](https://github.com/vincentarelbundock/XtX/issues/43).
 
+## Verification
+
+The final R run recorded 28,936 checks in 160 files with zero failures.
+Python reported 4,805 passes, 344 skips and 83 warnings. The independent
+[estimator tests](../validation/README.md) passed in both languages in
+memory and on DuckDB. The [downstream rehearsal](../downstream/README.md)
+used a disposable copy of XtX.fit. Core synchronization passed.
+
 ## Reproduce
 
 Linux x86-64, AMD Ryzen AI 7 PRO 450, GCC 15.3, R 4.5.3 and Python
 3.15.3. Use one process at a time with `ulimit -c 0`, CPUs 0, 2, 4, 6
 and four XtX and BLAS threads. Each build ran separately, main first.
 Medians on one host can move with load, CPU frequency and garbage
-collection. The previous draft warm runs were a separate follow-up.
+collection. The second full-fit comparison reversed the order.
+The previous draft warm runs were a separate follow-up.
 
 - For [fit.R](../fit.R), run `--time 200000 matched --reference` on main
   with the XtX.fit objective available. Reuse its `XTX_TRACE` file for
   both drafts, dropping `--reference`. Repeat with a fresh trace at
-  5,000,000. Use the documented one-thread mode for the trial traces.
+  5,000,000. For the second comparison run the draft with the existing
+  trace first, then main writing a fresh trace. Record the peak RSS of
+  each process with GNU time (`%M` in KiB). Use the one-thread mode for the trial traces.
 - For warm calls use the [benchmark workers](Benchmarks.md) from
   `da3c1a3c`, which still accept `METHODS=block`. Use `METHODS=prepared`
   on the drafts and `OUTPUTS=full` for both. Use 101 repetitions at
