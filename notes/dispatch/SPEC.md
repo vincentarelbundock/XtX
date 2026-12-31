@@ -140,11 +140,13 @@ Return a design that keeps the structure of `X` when the other pieces are numeri
 
 ### 5.4 Weighted cross-products: gate G1
 
-Make separate calls good enough that nobody misses a joint one. The step is `eta <- X %*% b`, the host's arithmetic for `w` and `u`, `crossprod(X, weights = w)` and `crossprod(X, u)`.
+Vincent's decision on 2026-12-31 supersedes the original timing boundary. For G1 precompute b, w and u outside the clock. Time only X %*% b, crossprod(X, weights = w) and crossprod(X, u), or Python equivalents. Compare those same three outputs in each reference block. Keep host arithmetic outside both sides of the limit because R runs it serially.
+
+Report the full step first alongside both blocks. Attribute the gap to host arithmetic, weighted Gram and separate passes, distinguishing measured components from residual estimates. The full step is `eta <- X %*% b`, the host's arithmetic for `w` and `u`, `crossprod(X, weights = w)` and `crossprod(X, u)`.
 
 - Sizes: 200,000 rows with one factor of 100 levels, and with 100 + 30 levels, plus a numeric; dense 20,000 x 128, 4,000 x 512, 200,000 x 10. R and Python, 1 and 4 threads, equal explicit XtX and BLAS budgets, warm calls, at least seven repetitions, alternating order. Compare medians of elapsed times, with identical inputs and constructors within each language.
 - Reference: the faster of the `design_fuse()` block of `main` and that of PR #37 at `ccb4a2b5`.
-- **G1 passes if the separate step takes at most 1.25 times the reference in every cell**, with accuracy at least that of `main`. Signed and zero weights, and cancellation, stay correct.
+- **G1 passes if the three separate XtX calls together take at most 1.25 times the reference in every cell**, with accuracy at least that of `main`. Signed and zero weights, and cancellation, stay correct.
 - First find where the 18 ms go. Suspects: validation passes, range scans, copies between row and column order, tile dispatch, serial mirroring, BLAS threads competing with XtX workers. PR #37 has relevant work in `3e57c24d`, `ad293812` and the tile engine: take the kernel, not the scheduling.
 - The numerical rules, thresholds and routes stay in `c/`. No tuned constant for one machine.
 

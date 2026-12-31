@@ -23,3 +23,5 @@ R install flagged a stale QR caller. Updated primitives_lookup.R in the QR commi
 ## 2. Contracts before dispatch changes
 
 New tinytest file 256 checks and pytest file 21 tests green with explicit known failures. Exclude QR's extra moments attribute only. Python row scaling already works on the database when followed by a reduction. Its audit attempted np.asarray of an uncollected relation. Retain existing route tests while G1 is unresolved. More contrast, two-way and new-data cases to add.
+
+Vincent changed G1 during phase 3. Precompute b, w, u on both sides and compare the same three XtX results. Serial host arithmetic stays in the full report only, first with a gap breakdown. Earlier g1-base.txt is full step evidence, not a verdict on revised G1. Keep the 1.25 limit, all sizes, thread budgets, accuracy and removal condition.
