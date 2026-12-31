@@ -52,6 +52,13 @@ selected reductions together. Eligible single-design steps use the
 existing tile kernel. The planner can therefore describe a collection
 without requiring a specialized kernel for every combination of outputs.
 
+For a live block, the scheduler groups eligible reductions that share a
+design, numeric column or intermediate expression. It follows dependencies
+backwards, stops at already computed inputs and ignores scalar constants.
+An intermediate requested separately must stay available to its caller.
+A component that cannot preserve that boundary stays with the ordinary
+block scheduler.
+
 Only blocks need scheduling. A function declares its results up front.
 The compiler checks graph references throughout and lowers only expressions
 reachable from those results. Unused assignments no longer get a separate

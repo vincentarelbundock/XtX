@@ -38,7 +38,7 @@ const char *xtx_plan_name(int table, int k)
 typedef struct { int *x, n, cap, bad; } ints;
 
 typedef struct {
-    int n, recycle, max;         /* max: the last stage */
+    int n, recycle, max, outsides; /* max: the last stage */
     const int *graph, *state;
     const xtx_value *outside, *value;
     int *stage, *at;
@@ -475,6 +475,14 @@ static int row_program(plan *P, const int *ids, int n)
     return 1;
 }
 
+/* Row expressions form connected components through intermediate
+   operations and designs. A shared scalar is no reason to fuse passes. */
+static int component(int *parent, int k)
+{
+    while (parent[k] != k) k = parent[k];
+    return k;
+}
+
 static int plan_row_programs(plan *P)
 {
     int ids[XTX_EXPR_MAX], n = 0;
@@ -483,10 +491,37 @@ static int plan_row_programs(plan *P)
         if (n == XTX_EXPR_MAX) return 0;
         ids[n++] = i;
     }
-    if (row_program(P,ids,n)) return 1;
-    if (P->state && n > 1)
-        for (int i = 0; i < n; i++) if (product_to_plan(P,ids[i])) row_program(P,ids+i,1);
-    return 0;
+    if (!P->state || n < 2) return row_program(P,ids,n);
+
+    /* The host can run unsupported reductions separately. Only eligible
+       roots participate in the reverse walk. References are signed. */
+    int *storage = calloc((size_t)P->n + P->outsides,sizeof(int));
+    if (!storage) return 0;
+    int *owner = storage + P->outsides, parent[XTX_EXPR_MAX];
+    for (int k = 0; k < n; k++) {
+        program probe = {.P=P,.n=-1,.mark=++P->marks};
+        parent[k] = reduction(&probe,ids[k]) ? k : -1;
+        if (parent[k] >= 0) owner[ids[k]] = k+1;
+    }
+    for (int i = P->n-1; i >= 0; i--) {
+        if (!owner[i] || has(P,i,XTX_OP_DONE)) continue;
+        int k = owner[i]-1;
+        for (int j = 0; j < arity(P,i); j++) {
+            int x = input(P,i,j);
+            const xtx_value *v = known(P,x);
+            if (v && !is_design(v->type) && (!v->ndim || !is_number(v->type))) continue;
+            if (owner[x]) parent[component(parent,k)] = component(parent,owner[x]-1);
+            else owner[x] = k+1;
+        }
+    }
+    free(storage);
+    for (int k = 0; k < n; k++) if (parent[k] == k) {
+        int group[XTX_EXPR_MAX], count = 0;
+        for (int j = 0; j < n; j++)
+            if (parent[j] >= 0 && component(parent,j) == k) group[count++] = ids[j];
+        row_program(P,group,count);
+    }
+    return 1;
 }
 
 /* ---- X' diag(w) X with X' diag(w) Y, from shared moments ---- */
@@ -854,7 +889,7 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
     }
     int *mem = malloc(((size_t) n * PARTS + 1) * sizeof(int)), *out = NULL;
     if (!mem) return NULL;
-    plan P = {.recycle = recycle, .graph = graph, .state = state, .outside = outside, .value = value,
+    plan P = {.outsides = outsides, .recycle = recycle, .graph = graph, .state = state, .outside = outside, .value = value,
               .stage = stage, .at = mem, .copy = mem + n, .use = mem + 2 * (size_t) n, .over = mem + 3 * (size_t) n,
               .partner = mem + 4 * (size_t) n, .late = mem + 5 * (size_t) n, .work = mem + 6 * (size_t) n,
               .mark = mem + 7 * (size_t) n, .memo = mem + 8 * (size_t) n, .hold = mem + 9 * (size_t) n};
