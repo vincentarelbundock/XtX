@@ -760,8 +760,8 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
             if (integers) integer = integers[a];
             a = lengths[a] != 1;
         } else {
-            if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM || a < 0 || a >= j) return 0;
-            if ((op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM) ? (b < 0 || b >= j) : b != -1) return 0;
+            int arity = xtx_row_arity(op);
+            if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
         }
         /* A nonfinite operand necessarily makes these results nonfinite.
            A check on any such path covers the input, even if another

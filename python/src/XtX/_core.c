@@ -3771,7 +3771,7 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
 
 /* Bind only the columns read by this output subset. Renumber the inputs
    once at preparation so even a strided, unused vector needs no copy. */
-static PyObject *recipe_variant(const xtx_recipe_variant *v)
+static PyObject *recipe_variant(const xtx_row_program *v)
 {
     npy_intp dims[] = {v->nodes, 3};
     PyObject *ops = PyArray_EMPTY(2, dims, NPY_INT, 0);

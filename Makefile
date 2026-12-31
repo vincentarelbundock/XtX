@@ -24,7 +24,7 @@ FUZZ_GRAPHS ?= 5000000
 FUZZ_PLAN = $(or $(TMPDIR),/tmp)/xtx-fuzz-plan
 
 fuzz-plan: ## Random graphs for the planner of design_fuse(), with ASan and UBSan
-	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c -o $(FUZZ_PLAN)
+	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c c/src/recipe.c -o $(FUZZ_PLAN)
 	ASAN_OPTIONS=detect_leaks=0 $(FUZZ_PLAN) $(FUZZ_GRAPHS)
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)

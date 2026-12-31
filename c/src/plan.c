@@ -247,27 +247,13 @@ static void sweep(plan *P)
 
 /* ---- One pass over the rows: X' diag(h) X, X' g and a sum of row expressions ---- */
 
-typedef struct { int step, type, ndim; } term;
+typedef xtx_row_term term;
 typedef struct {
     plan *P;
     xtx_len n, k;
-    int design, coef, eta, nodes, inputs, mark;
-    int type[XTX_EXPR_MAX], ndim[XTX_EXPR_MAX], code[3 * XTX_EXPR_MAX], from[XTX_EXPR_MAX];
+    int design, coef, mark;
+    xtx_row_builder builder;
 } program;
-
-static int emit(program *A, int op, int a, int b, int type, int ndim, term *out)
-{
-    int s = A->nodes;
-    if (s == XTX_EXPR_MAX) return 0;
-    A->code[3 * s] = op;
-    A->code[3 * s + 1] = a;
-    A->code[3 * s + 2] = b;
-    A->type[s] = type;
-    A->ndim[s] = ndim;
-    A->nodes++;
-    *out = (term) {s, type, ndim};
-    return 1;
-}
 
 /* A vector of n numbers, or a matrix with one column. */
 static int is_column(const xtx_value *v, xtx_len n)
@@ -282,22 +268,15 @@ static int compile(program *A, int i, int depth, term *out)
     const xtx_value *v = known(P, i);
     if (v) {
         if ((!is_number(v->type) && v->type != XTX_VALUE_LOGICAL) || (v->ndim && !is_column(v, A->n))) return 0;
-        for (int j = 0; j < A->nodes; j++)
-            if (A->code[3 * j] == XTX_EXPR_INPUT && A->from[A->code[3 * j + 1]] == i) {
-                *out = (term) {j, A->type[j], A->ndim[j]};
-                return 1;
-            }
-        if (A->inputs == XTX_EXPR_MAX) return 0;
-        A->from[A->inputs] = i;
-        return emit(A, XTX_EXPR_INPUT, A->inputs++, -1, v->type, v->ndim, out);
+        return xtx_row_load(&A->builder, XTX_EXPR_INPUT, i, v->type, v->ndim, out);
     }
     if (P->mark[i] == A->mark) {
         int s = P->memo[i] / 3;
-        *out = (term) {s, A->type[s], P->memo[i] % 3};
+        *out = A->builder.terms[s];
+        out->ndim = P->memo[i] % 3;
         return 1;
     }
     int op = kind(P, i), n = arity(P, i);
-    term a, b;
     if (depth++ > XTX_EXPR_MAX || !pending(P, i) || P->copy[i] >= 0 || P->stage[i] != 0) return 0;
     if (op == XTX_OP_SAME && n == 1) {
         if (!compile(A, input(P, i, 0), depth, out)) return 0;
@@ -309,19 +288,13 @@ static int compile(program *A, int i, int depth, term *out)
         const xtx_value *u = known(P, c);
         if (!is_column(u, A->k) || !is_number(u->type) || (A->coef != NONE && A->coef != c)) return 0;
         A->coef = c;
-        if (A->eta >= 0) *out = (term) {A->eta, XTX_VALUE_DOUBLE, u->ndim};
-        else if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, u->ndim, out)) return 0;
-        A->eta = out->step;
-    } else if (op >= XTX_EXPR_NEG && op <= XTX_EXPR_SIGN) {
-        if (n != 1 || !compile(A, input(P, i, 0), depth, &a) || !a.ndim || a.type != XTX_VALUE_DOUBLE ||
-            !emit(A, op, a.step, -1, a.type, a.ndim, out)) return 0;
-    } else if ((op >= XTX_EXPR_ADD && op <= XTX_EXPR_POW) || op == XTX_EXPR_LT) {
-        if (n != 2 || !compile(A, input(P, i, 0), depth, &a) || !compile(A, input(P, i, 1), depth, &b)) return 0;
-        /* A vector with a column is an n x n matrix in NumPy. The arithmetic of integers can overflow. */
-        if ((!a.ndim && !b.ndim) || (!P->recycle && a.ndim && b.ndim && a.ndim != b.ndim) ||
-            (a.type != XTX_VALUE_DOUBLE && b.type != XTX_VALUE_DOUBLE)) return 0;
-        if (!emit(A, op, a.step, b.step, op == XTX_EXPR_LT ? XTX_VALUE_LOGICAL : XTX_VALUE_DOUBLE,
-                  a.ndim > b.ndim ? a.ndim : b.ndim, out)) return 0;
+        if (!xtx_row_load(&A->builder, XTX_EXPR_ETA, -1, XTX_VALUE_DOUBLE, u->ndim, out)) return 0;
+    } else if (op >= XTX_EXPR_ADD && op <= XTX_EXPR_LT && n == xtx_row_arity(op)) {
+        term a, b = {-1,0,0};
+        int mode = P->recycle ? XTX_ROWS_R : XTX_ROWS_NUMPY;
+        if (!compile(A, input(P, i, 0), depth, &a) ||
+            (n == 2 && !compile(A, input(P, i, 1), depth, &b)) ||
+            !xtx_row_apply(&A->builder, mode, op, a, b, out)) return 0;
     } else return 0;
     P->memo[i] = 3 * out->step + out->ndim;
     P->mark[i] = A->mark;
@@ -347,7 +320,7 @@ static int related(plan *P, int mark)
 static int row_program(plan *P, int a, int b)
 {
     int d, w, y, by = NONE, dg, wg = NONE;
-    program A = {.P = P, .coef = NONE, .eta = -1, .mark = ++P->marks};
+    program A = {.P = P, .coef = NONE, .mark = ++P->marks};
     if (!response(P, b, &d, &w, &y) || w != NONE || !is_design(type_of(P, d))) return 0;
     if (a >= 0 && (!gram(P, a, &dg, &wg, &by) || dg != d || wg == NONE)) return 0;
     const xtx_value *X = known(P, d);
@@ -359,7 +332,8 @@ static int row_program(plan *P, int a, int b)
     if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && !is_number(h.type)))) return 0;
     if (!compile(&A, y, 0, &g) || !g.ndim || !is_number(g.type)) return 0;
     /* A response alone with no operations needs no row program. */
-    if (a < 0 && A.nodes == A.inputs) return 0;
+    xtx_row_program *code = &A.builder.code;
+    if (a < 0 && code->nodes == code->inputs) return 0;
     int sum = related(P, A.mark), n = P->n;
     if (sum >= 0 && (!compile(&A, input(P, sum, 0), 0, &s) || !s.ndim || s.type == XTX_VALUE_INTEGER)) return 0;
     /* What a program computes is not kept: nothing else may need it. (compile() did not meet diag(w) X, so that one is
@@ -373,11 +347,15 @@ static int row_program(plan *P, int a, int b)
                 for (int j = 0; j < arity(P, k); j++) uses -= input(P, k, j) == i;
         if (uses) return 0;
     }
+    code->g = g.step;
+    code->h = h.step;
+    code->sum = s.step;
     int at = begin(P, XTX_STEP_ROWS);
-    int head[] = {a, b, sum, d, A.coef, g.step, h.step, s.step, g.ndim, s.type == XTX_VALUE_LOGICAL, A.inputs};
+    int head[] = {a, b, sum, d, A.coef, code->g, code->h, code->sum,
+                  g.ndim, s.type == XTX_VALUE_LOGICAL, code->inputs};
     for (size_t j = 0; j < sizeof head / sizeof *head; j++) put(&P->out, head[j]);
-    for (int j = 0; j < A.inputs; j++) put(&P->out, A.from[j]);
-    for (int j = 0; j < 3 * A.nodes; j++) put(&P->out, A.code[j]);
+    for (int j = 0; j < code->inputs; j++) put(&P->out, code->slots[j]);
+    for (int j = 0; j < 3 * code->nodes; j++) put(&P->out, code->ops[j]);
     end(P, at);
     if (a >= 0) P->over[a] = 1;
     if (sum >= 0) P->over[sum] = 1;

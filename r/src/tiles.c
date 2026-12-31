@@ -233,7 +233,7 @@ SEXP xtx_snapshot(SEXP x)
 
 /* Keep the graph's instruction format. Remap input slots once per output
    set, so inactive columns need not even materialize in the R process. */
-static SEXP recipe_code(const xtx_recipe_variant *v)
+static SEXP recipe_code(const xtx_row_program *v)
 {
     const char *labels[] = {"ops", "roots", "slots", "uses_beta", ""};
     SEXP code = PROTECT(Rf_mkNamed(VECSXP, labels));

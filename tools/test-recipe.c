@@ -22,7 +22,7 @@ static int check(const xtx_recipe_source *src)
     }
     assert(r.outputs >= 1 && r.outputs <= 3);
     for (int mask = 1; mask < (1 << r.outputs); mask++) {
-        const xtx_recipe_variant *v = &r.variants[mask];
+        const xtx_row_program *v = &r.variants[mask];
         assert(v->nodes > 0 && v->nodes <= XTX_EXPR_MAX);
         int roots[] = {v->sum,v->g,v->h};
         int seen[XTX_EXPR_MAX] = {0}, eta = 0, count = 0;
@@ -50,8 +50,34 @@ static int check(const xtx_recipe_source *src)
     return 1;
 }
 
+/* Both forms of capture share this instruction emitter. An n by 1
+   column and a vector cannot be combined as a row operation in NumPy.
+   And a captured integer product must stay in the host. */
+static void builder_checks(void)
+{
+    xtx_row_builder b = {0};
+    xtx_row_term x, y, z, a;
+    assert(xtx_row_load(&b,XTX_EXPR_INPUT,-3,XTX_VALUE_INTEGER,1,&x));
+    assert(xtx_row_load(&b,XTX_EXPR_INPUT,-3,XTX_VALUE_INTEGER,1,&y));
+    assert(b.code.inputs == 1 && x.step == y.step);
+    assert(!xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_MUL,x,y,&z));
+    assert(xtx_row_load(&b,XTX_EXPR_ETA,-1,XTX_VALUE_DOUBLE,2,&a));
+    assert(xtx_row_load(&b,XTX_EXPR_ETA,-1,XTX_VALUE_DOUBLE,2,&z));
+    assert(b.code.nodes == 2 && a.step == z.step);
+    assert(!xtx_row_apply(&b,XTX_ROWS_NUMPY,XTX_EXPR_SUB,a,x,&z));
+    assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_SUB,a,x,&z));
+    assert(z.ndim == 2 && z.type == XTX_VALUE_DOUBLE);
+    assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_LT,a,x,&z));
+    assert(z.type == XTX_VALUE_LOGICAL);
+    assert(xtx_row_load(&b,XTX_EXPR_INPUT,7,XTX_VALUE_DOUBLE,0,&a));
+    assert(!xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_ADD,a,a,&z));
+    assert(xtx_row_apply(&b,XTX_ROWS_PREPARED,XTX_EXPR_ADD,a,a,&z));
+    assert(z.ndim == 0);
+}
+
 int main(void)
 {
+    builder_checks();
     const xtx_recipe_source source = {
         .nodes = 7, .inputs = 2, .outputs = 3,
         .op = {"project","column","log","column","sub","constant","mul"},

@@ -546,22 +546,37 @@ typedef struct {
     int nodes, uses_eta, g, h, sum;
     xtx_expr_step steps[XTX_EXPR_MAX];
 } xtx_expr_program;
-/* Private, in-memory reduction prototype. Each output occupies a bit in
-   declaration order. Each variant maps its compact input operands through
-   slots to the supplied columns (fixed then dynamic), followed by
-   scalar constants. All indices are zero based. */
-#define XTX_RECIPE_NAME 64
+/* Both captured blocks and prepared functions emit the same program.
+   Slots map each compact input operand to a host or recipe input.
+   The three roots are zero based, with -1 for absent results. */
 typedef struct {
     int nodes, ops[3 * XTX_EXPR_MAX];
     int inputs, slots[XTX_EXPR_MAX], uses_eta;
-    int g, h, sum;  /* -1 for absent */
-} xtx_recipe_variant;
+    int g, h, sum;
+} xtx_row_program;
+typedef struct { int step, type, ndim; } xtx_row_term;
+typedef struct {
+    xtx_row_program code;
+    xtx_row_term terms[XTX_EXPR_MAX];
+} xtx_row_builder;
+enum { XTX_ROWS_PREPARED, XTX_ROWS_R, XTX_ROWS_NUMPY };
+static inline int xtx_row_arity(int op)
+{
+    if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
+    return op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
+}
+int xtx_row_load(xtx_row_builder *, int op, int slot, int type, int ndim, xtx_row_term *);
+int xtx_row_apply(xtx_row_builder *, int mode, int op, xtx_row_term, xtx_row_term, xtx_row_term *);
+
+/* A prepared function selects up to three reductions in declaration order.
+   Fixed and dynamic columns precede the constants in the input list. */
+#define XTX_RECIPE_NAME 64
 typedef struct {
     int outputs, constants;
     char names[3][XTX_RECIPE_NAME];
     int kinds[3]; /* 0 for sum, 1 for transpose, 2 for contract */
     double values[XTX_EXPR_MAX];
-    xtx_recipe_variant variants[8]; /* index by nonempty output mask */
+    xtx_row_program variants[8]; /* index by nonempty output mask */
 } xtx_recipe;
 /* Zero-based, topologically ordered operands. A column indexes the
    declared inputs and a constant contains its literal value in a.
