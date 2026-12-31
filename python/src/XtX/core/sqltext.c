@@ -1147,3 +1147,119 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     return *out ? 0 : !strncmp(op, "fn", 2) || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ||
            !strcmp(op, "macro") ? -2 : -1;
 }
+
+/* One DuckDB statement for a dependency slice. Assign each expression
+   a name at its dependency depth so that repeated operands never require
+   recursively expanding SQL text. Only the innermost SELECT sees source
+   identifiers. The other levels use generated names exclusively. */
+static int row_operation(sbuf *sql, int op, int left, int right)
+{
+    char a[24], b[24];
+    snprintf(a,sizeof a,"v%d",left);
+    snprintf(b,sizeof b,"v%d",right);
+    const char *args[] = {a,b};
+    switch (op) {
+    case XTX_EXPR_ADD: fill(sql,"($1 + $2)",args); break;
+    case XTX_EXPR_SUB: fill(sql,"($1 - $2)",args); break;
+    case XTX_EXPR_MUL: fill(sql,"($1 * $2)",args); break;
+    case XTX_EXPR_DIV: fill(sql,"($1 / $2)",args); break;
+    case XTX_EXPR_NEG: fill(sql,"(-$1)",args); break;
+    case XTX_EXPR_LT: fill(sql,"CAST(($1 < $2) AS DOUBLE)",args); break;
+    case XTX_EXPR_MAXIMUM: fill(sql,"greatest($1,$2)",args); break;
+    case XTX_EXPR_EXPIT:
+        fill(sql,"CASE WHEN $1 < 0 THEN exp($1)/(1+exp($1)) ELSE 1/(1+exp(-$1)) END",args);
+        break;
+    case XTX_EXPR_EXPM1:
+        fill(sql,"CASE WHEN $1 > 40 THEN exp($1) WHEN exp($1) = 1 THEN $1 "
+                 "WHEN exp($1) - 1 = -1 THEN -1.0 ELSE (exp($1)-1)*$1/ln(exp($1)) END",args);
+        break;
+    default: {
+        const char *name = op == XTX_EXPR_PLOGIS ? "plogis" : xtx_plan_name(0,op);
+        if (op == XTX_EXPR_ABS) name = "abs";
+        if (!name) return 0;
+        for (size_t i = 0; i < sizeof functions / sizeof *functions; i++)
+            if (functions[i].name && !strcmp(name,functions[i].name) && functions[i].n == xtx_row_arity(op)) {
+                fill(sql,functions[i].sql,args);
+                return 1;
+            }
+        return 0;
+    }
+    }
+    return 1;
+}
+
+char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
+                   int nc, const int *lengths, const char *const *inputs,
+                   int nodes, const int *ops, int nr, const int *results)
+{
+    xtx_row_selection use;
+    if (!xtx_row_dependencies(&use,nd,nc,nodes,ops,nr,results) ||
+        !source || !widths || !design_columns || (nc && (!lengths || !inputs))) return NULL;
+    size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
+    for (int j = 0; j < nd; j++) {
+        if (widths[j] < 1) return NULL;
+        dx[j+1] = dx[j]+widths[j];
+    }
+    for (int j = 0; j < nc; j++) {
+        if (lengths[j] < 1) return NULL;
+        cx[j+1] = cx[j]+lengths[j];
+    }
+    int depth[XTX_EXPR_MAX] = {0}, last = 0;
+    sbuf q = {0};
+    sb_puts(&q,"WITH xtx_stage0 AS (SELECT 1 AS anchor");
+    for (int j = 0; j < nd; j++) if (use.design[j])
+        for (int k = 0; k < widths[j]; k++)
+            sb_printf(&q,", CAST((%s) AS DOUBLE) AS x%d_%d",design_columns[dx[j]+k],j,k);
+    for (int j = 0; j < nodes; j++) if (use.live[j]) {
+        int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        if (op == XTX_EXPR_INPUT) {
+            if (lengths[a] != 1) goto fail;
+            sb_printf(&q,", CAST((%s) AS DOUBLE) AS v%d",inputs[cx[a]],j);
+        } else if (op == XTX_EXPR_ETA) {
+            if (lengths[b] != widths[a]) goto fail;
+            depth[j] = 1;
+        } else depth[j] = 1 + (b >= 0 && depth[b] > depth[a] ? depth[b] : depth[a]);
+        if (depth[j] > last) last = depth[j];
+    }
+    sb_printf(&q," FROM (%s) AS s)",source);
+    for (int t = 1; t <= last; t++) {
+        sb_printf(&q,", xtx_stage%d AS (SELECT *",t);
+        for (int j = 0; j < nodes; j++) if (use.live[j] && depth[j] == t) {
+            int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+            sb_puts(&q,", ");
+            if (op == XTX_EXPR_ETA) {
+                for (int k = 0; k < widths[a]; k++)
+                    sb_printf(&q,"%sx%d_%d * CAST((%s) AS DOUBLE)",k ? " + " : "",a,k,inputs[cx[b]+k]);
+            } else if (!row_operation(&q,op,a,b)) goto fail;
+            sb_printf(&q," AS v%d",j);
+        }
+        sb_printf(&q," FROM xtx_stage%d)",t-1);
+    }
+    /* A SQL aggregate would silently discard NULL rows. Check every live
+       expression, including inputs hidden by a later comparison or mask. */
+    sb_puts(&q," SELECT CASE WHEN count(*) = 0 THEN 0.0 WHEN bool_and(coalesce(TRUE");
+    for (int j = 0; j < nodes; j++) if (use.live[j]) sb_printf(&q," AND isfinite(v%d)",j);
+    for (int j = 0; j < nd; j++) if (use.design[j])
+        for (int k = 0; k < widths[j]; k++) sb_printf(&q," AND isfinite(x%d_%d)",j,k);
+    sb_puts(&q,", FALSE)) THEN ");
+    size_t pos = 0;
+    for (int j = 0; j < nr; j++) {
+        int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
+        int rows = a < 0 ? 1 : widths[a], cols = b < 0 ? 1 : widths[b];
+        for (int col = 0; col < cols; col++) for (int row = 0; row < rows; row++) {
+            int swap = a == b && row > col;
+            if (pos) sb_puts(&q,", ");
+            sb_printf(&q,"coalesce(sum(v%d",root);
+            if (a >= 0) sb_printf(&q," * x%d_%d",a,swap ? col : row);
+            if (b >= 0) sb_printf(&q," * x%d_%d",b,swap ? row : col);
+            sb_puts(&q,"),0.0)");
+            if (!pos) sb_puts(&q," ELSE error('Non-finite prepared row expression') END");
+            sb_printf(&q," AS r%zu",pos++);
+        }
+    }
+    sb_printf(&q," FROM xtx_stage%d",last);
+    return sb_keep(&q);
+fail:
+    sb_free(&q);
+    return NULL;
+}

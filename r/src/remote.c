@@ -8,6 +8,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 #include <R.h>
@@ -347,4 +348,50 @@ SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
     }
     UNPROTECT(1);
     return out;
+}
+
+/* One vector of checked SQL expressions per design or input. Derive
+   lengths here so the generator never reads past a host vector. */
+static const char **row_sql_parts(SEXP parts, int *lengths)
+{
+    int n = LENGTH(parts), size = 0;
+    for (int i = 0; i < n; i++) {
+        SEXP x = VECTOR_ELT(parts,i);
+        if (TYPEOF(x) != STRSXP || !XLENGTH(x) || XLENGTH(x) > INT_MAX - size)
+            error("Invalid prepared SQL columns");
+        size += lengths[i] = LENGTH(x);
+    }
+    const char **out = (const char **) R_alloc(size ? size : 1, sizeof(char *));
+    int pos = 0;
+    for (int i = 0; i < n; i++) {
+        SEXP x = VECTOR_ELT(parts,i);
+        for (int j = 0; j < lengths[i]; j++) {
+            SEXP expr = STRING_ELT(x,j);
+            if (expr == NA_STRING) error("Missing SQL column");
+            out[pos++] = translateCharUTF8(expr);
+        }
+    }
+    return out;
+}
+
+static SEXP row_sql_string(void *sql)
+{
+    return ScalarString(mkCharCE((const char *)sql, CE_UTF8));
+}
+
+SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP results)
+{
+    if (TYPEOF(source) != STRSXP || XLENGTH(source) != 1 || STRING_ELT(source,0) == NA_STRING ||
+        TYPEOF(designs) != VECSXP || !XLENGTH(designs) || XLENGTH(designs) > XTX_EXPR_MAX ||
+        TYPEOF(inputs) != VECSXP || XLENGTH(inputs) > XTX_EXPR_MAX ||
+        !isInteger(ops) || isArray(ops) || !XLENGTH(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
+        !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > 6*XTX_EXPR_MAX ||
+        XLENGTH(results)%6) error("Invalid prepared SQL arguments");
+    int widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
+    const char **cols = row_sql_parts(designs,widths);
+    const char **values = row_sql_parts(inputs,lengths);
+    char *sql = xtx_rows_sql(translateCharUTF8(STRING_ELT(source,0)), LENGTH(designs), widths, cols,
+                             LENGTH(inputs), lengths, values, LENGTH(ops)/3, INTEGER_RO(ops),
+                             LENGTH(results)/6, INTEGER_RO(results));
+    return sql ? R_ExecWithCleanup(row_sql_string,sql,free,sql) : R_NilValue;
 }

@@ -3800,6 +3800,73 @@ static int row_records(PyArrayObject *a, int width, int *dest)
     return n;
 }
 
+/* Each group is a tuple of SQL expressions. The arguments own the
+   immutable strings until the core returns. */
+static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
+{
+    Py_ssize_t total = 0;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(groups); i++) {
+        PyObject *fields = PyTuple_GET_ITEM(groups, i);
+        if (!PyTuple_Check(fields) || !PyTuple_GET_SIZE(fields) || PyTuple_GET_SIZE(fields) > INT_MAX - total) {
+            PyErr_SetString(PyExc_ValueError, "Expected a nonempty tuple of SQL expressions");
+            return NULL;
+        }
+        widths[i] = (int)PyTuple_GET_SIZE(fields);
+        total += widths[i];
+    }
+    const char **strings = pool_alloc(P, (size_t)total * sizeof(*strings));
+    if (!strings) return NULL;
+    int at = 0;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(groups); i++) {
+        PyObject *fields = PyTuple_GET_ITEM(groups, i);
+        for (int j = 0; j < widths[i]; j++)
+            if (!(strings[at++] = str_of(PyTuple_GET_ITEM(fields, j)))) return NULL;
+    }
+    return strings;
+}
+
+typedef struct {
+    const char *source, **designs, **inputs;
+    int nd, nc, nodes, nr, widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
+    char *sql;
+} row_sql_job;
+
+static void do_rows_sql(void *v)
+{
+    row_sql_job *a = v;
+    a->sql = xtx_rows_sql(a->source, a->nd, a->widths, a->designs, a->nc, a->lengths,
+                          a->inputs, a->nodes, a->ops, a->nr, a->results);
+}
+
+static PyObject *py_rows_sql(PyObject *self, PyObject *args)
+{
+    PyObject *designs, *columns, *out = NULL;
+    PyArrayObject *ops, *results;
+    pool P = {0};
+    row_sql_job job = {0};
+    (void)self;
+    if (!PyArg_ParseTuple(args, "sO!O!O!O!", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &results)) return NULL;
+    job.nodes = row_records(ops, 3, job.ops);
+    job.nr = row_records(results, 6, job.results);
+    if (!job.nodes || !job.nr || !PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
+        PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid row SQL program");
+    job.nd = (int)PyTuple_GET_SIZE(designs);
+    job.nc = (int)PyTuple_GET_SIZE(columns);
+    job.designs = row_sql_fields(&P, designs, job.widths);
+    if (!job.designs) goto done;
+    job.inputs = row_sql_fields(&P, columns, job.lengths);
+    if (!job.inputs || run_core(do_rows_sql, &job) < 0) goto done;
+    if (job.sql) out = PyUnicode_FromString(job.sql);
+    else PyErr_SetString(PyExc_ValueError, "Cannot translate this row program to DuckDB SQL");
+done:
+    free(job.sql);
+    pool_free(&P);
+    return out;
+}
+
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     PyObject *designs, *columns, *out = NULL, *results = NULL;
@@ -4356,6 +4423,7 @@ static PyMethodDef methods[] = {
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
+    {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
