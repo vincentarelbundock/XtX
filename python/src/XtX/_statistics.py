@@ -30,7 +30,7 @@ def _chunks(x):
     from ._design import Design
 
     matrix = x._matrix_view() if isinstance(x, Design) else None
-    if matrix is not None and matrix.flags.f_contiguous:
+    if matrix is not None and matrix.flags.f_contiguous and matrix.flags.aligned:
         yield 0, x.n, matrix
     elif hasattr(x, "_fill_rows"):
         yield from _ops.dense_chunks(x)
