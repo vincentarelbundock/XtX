@@ -105,3 +105,21 @@ def test_extreme_scaled_entry_does_not_erase_a_representable_product():
         w = np.array([-2.**(1000 * k)])
         for G in (X.T @ (w[:, None] * X), X.crossprod(weights=w)):
             assert G[0, 1] == G[1, 0] == w[0]
+
+
+def test_last_panel_rejected_even_after_retry():
+    from XtX import _core
+
+    # Dead projection, only a weighted Gram. No invalid panel can be
+    # dropped if other workers succeed or a prepared call retries.
+    M = np.ones((65539, 3), order="F")
+    ops = np.array([[2, 0, -1]], dtype=np.intc)
+    for prepared in (False, True):
+        for invalid in (np.nan, 1e-300, 1e300):
+            M[-1, -1] = invalid
+            assert _core.tile_expr(M, None, ops, (1.,), -1, 0, -1,
+                                   XtX.options()["threads"], prepared) is None
+        M[-1, -1] = 1.
+        gram, _, _ = _core.tile_expr(M, None, ops, (1.,), -1, 0, -1,
+                                      XtX.options()["threads"], prepared)
+        np.testing.assert_array_equal(gram, np.full((3, 3), len(M)))

@@ -33,6 +33,7 @@ struct xtx_tiles {
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
     xtx_gram_sum *gram;   /* and X'diag(h)X, for a Hessian */
     int worker;
+    const xtx_expr_program *expr;
     xtx_tile_callback fn;
     const void *context;
 };
@@ -348,8 +349,13 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *scaled = borrow ? panel : buf + a->scratch;
     if (a->direct_info)
         return weighted_tile(m,p,X,ld,a->extra->weights+first,scaled,H,1) ? 0 : NAN;
-    const xtx_expr_program *expr = a->fn == xtx_tile_expr ? a->context : NULL;
-    if (a->beta && (!expr || expr->uses_eta || a->eta || a->offset))
+    /* Check the borrowed inputs where they are consumed. Both hosts
+       used to scan the whole dense matrix before starting workers. */
+    const xtx_expr_program *expr = a->expr;
+    if (expr && a->matrix)
+        for (int j = 0; j < p; j++)
+            if (!xtx_core_safe_product(X+(xtx_len)j*ld,m)) return NAN;
+    if (a->beta && (!expr || expr->uses_eta))
         xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
@@ -956,13 +962,6 @@ static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
     return (double)total;
 }
 
-double xtx_tile_expr(const void *context, xtx_len first, int n,
-                     const double *eta, const double *q, double *g, double *h)
-{
-    (void)q;
-    return evaluate_expr(context,first,n,eta,g,h,-1);
-}
-
 typedef struct {
     const xtx_expr_program *program;
     int band;
@@ -976,45 +975,57 @@ static double tile_part(const void *context, xtx_len first, int n,
     return evaluate_expr(part->program,first,n,eta,g,h,part->band);
 }
 
-static double recipe_pass(const xtx_tiles *tiles, const double *beta, int threads,
-                          xtx_tile_callback fn, const void *context, double *g, double *H)
+static double expr_pass(const xtx_tiles *tiles, const double *beta, int threads,
+                        int band, double *g, double *H)
 {
+    recipe_part part = {tiles->expr, band};
     void *mark = xtx_mark();
-    double value = xtx_tiles_run(tiles,beta,NULL,threads,fn,context,NULL,g,H);
+    double value = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,g,H);
     xtx_release(mark);
     return value;
 }
 
-/* Private recipes have no host evaluator to fall back to. Retry a
-   failed step in bounded bands. Domain and overflow errors still fail.
-   Never retry an ordinary block, or allocate a Gram for lower orders. */
-double xtx_recipe_run(const xtx_tiles *tiles, const double *beta, int threads,
-                      const xtx_expr_program *program, double *g, double *H)
+/* Ordinary blocks have a host fallback. Prepared functions can retry
+   a failed step in bounded bands. Domain and overflow errors still fail. */
+double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
+                    const xtx_expr_program *program, double *g, double *H, int prepared)
 {
-    /* For numeric terms, using row_pass for orders 0/1 and a packed
-       BLAS projection for order 2 changes the predictor under cancellation.
-       Hold both the addition order and the panel height fixed. */
+    if (!tiles || !program || !program->nodes || program->n != tiles->n ||
+        (program->uses_eta && !beta) || (program->g >= 0 && !g) || (program->h >= 0 && !H))
+        return NAN;
+    xtx_len p = tiles->p, nh = H ? p*p : 0;
+    if (beta) {
+        if (!xtx_core_safe_product(beta,p)) return NAN;
+    } else {
+        /* A non-null coefficient pointer selects the callback path.
+           Numeric tiles skip the unused projection. */
+        double *zero = xtx_alloc(p,sizeof(double));
+        xtx_zero(zero,p);
+        beta = zero;
+    }
     plan layout = *tiles;
-    if (!layout.general && !layout.group && !layout.indexed) {
+    layout.expr = program;
+    /* For prepared numeric terms, keep projection order and panel height
+       fixed when selecting outputs, even under cancellation. */
+    if (prepared && !layout.general && !layout.group && !layout.indexed) {
         layout.structured = 0;
-        int rows = xtx_block_rows((xtx_len)layout.p + 3,XTX_BLAS_PANEL);
+        int rows = xtx_block_rows(p+3,XTX_BLAS_PANEL);
         if (layout.rows > rows) layout.rows = rows;
     }
-    tiles = &layout;
-    double value = recipe_pass(tiles,beta,threads,xtx_tile_expr,program,g,H);
-    if (isfinite(value) || !g) return value;
-    recipe_part part = {program, 0};
-    value = recipe_pass(tiles,beta,threads,tile_part,&part,g,H);
-    if (!isfinite(value)) return NAN;
-    xtx_len p = tiles->p, nh = H ? p*p : 0;
-    double *dg = xtx_alloc(p,sizeof(double));
-    double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
-    for (part.band = 1; part.band <= 2; part.band++) {
-        double v = recipe_pass(tiles,beta,threads,tile_part,&part,dg,dH);
-        if (!isfinite(v)) return NAN;
-        int shift = -shifts[part.band];
-        for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],shift);
-        for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],shift);
+    double value = expr_pass(&layout,beta,threads,-1,g,H);
+    if (!isfinite(value) && prepared && g) {
+        value = expr_pass(&layout,beta,threads,0,g,H);
+        if (!isfinite(value)) return NAN;
+        double *dg = xtx_alloc(p,sizeof(double));
+        double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
+        for (int band = 1; band <= 2; band++) {
+            double v = expr_pass(&layout,beta,threads,band,dg,dH);
+            if (!isfinite(v)) return NAN;
+            for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],-shifts[band]);
+            for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],-shifts[band]);
+        }
     }
+    if (!isfinite(value) || (g && !xtx_core_all_finite(g,p)) ||
+        (H && !xtx_core_all_finite(H,nh))) return NAN;
     return value;
 }

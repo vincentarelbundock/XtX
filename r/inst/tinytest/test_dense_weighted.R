@@ -79,3 +79,23 @@ local({
         expect_identical(G[1, 2], 3 * (5 * w))
     }
 })
+
+local({
+    old <- options(xtx.threads = 4L)
+    on.exit(options(old))
+    ## A constant weight with no active projection still needs a safe
+    ## design on every worker, including the final partial panel.
+    M <- matrix(1, 65539L, 3L)
+    run <- function(prepared) {
+        .Call(XtX:::C_xtx_graph_tiles, M, NULL, matrix(c(2L, 1L, 0L), 1L),
+              list(1), c(1L, 0L, 0L), nrow(M), 4L, prepared)
+    }
+    for (prepared in c(FALSE, TRUE)) {
+        for (x in c(NaN, 1e-300, 1e300)) {
+            M[nrow(M), 3L] <- x
+            expect_null(run(prepared))
+        }
+        M[nrow(M), 3L] <- 1
+        expect_equal(run(prepared)$info, matrix(nrow(M), 3L, 3L))
+    }
+})

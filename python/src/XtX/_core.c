@@ -3867,23 +3867,10 @@ typedef struct {
 static void do_expr(void *v)
 {
     expr_job *a = v;
-    if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
-        (a->b && !xtx_core_safe_product(a->b, a->p))) return;
     xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
     if (!tiles) return;
-    /* A non-null beta selects the callback path, even without an ETA instruction. */
-    const double *beta = a->b;
-    if (!beta) {
-        double *zero = xtx_alloc(a->p, sizeof(double));
-        xtx_zero(zero, a->p);
-        beta = zero;
-    }
-    a->value = a->prepared
-        ? xtx_recipe_run(tiles, beta, a->threads, &a->program, a->rhs, a->gram)
-        : xtx_tiles_run(tiles, beta, NULL, a->threads, xtx_tile_expr, &a->program,
-                             NULL, a->rhs, a->gram);
-    a->ok = isfinite(a->value) && (!a->rhs || xtx_core_all_finite(a->rhs, a->p)) &&
-        (!a->gram || xtx_core_all_finite(a->gram, (xtx_len) a->p * a->p));
+    a->value = xtx_expr_run(tiles, a->b, a->threads, &a->program, a->rhs, a->gram, a->prepared);
+    a->ok = isfinite(a->value);
 }
 
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)

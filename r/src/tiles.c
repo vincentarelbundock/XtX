@@ -44,17 +44,13 @@ static int namespace_int(const char *fun, SEXP x)
     return ans;
 }
 
-static int product_range(SEXP x)
-{
-    return isReal(x) && xtx_core_safe_product(REAL_RO(x), XLENGTH(x));
-}
-
 static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
-                      SEXP rhs, SEXP weights, SEXP V, int keep_q, int prepared)
+                      SEXP rhs, SEXP weights, SEXP V, int keep_q,
+                      const xtx_expr_program *program, int prepared)
 {
-    int objective = !isNull(beta), structured = 0;
+    int objective = program || !isNull(beta), structured = 0;
     struct { int n, p; const double *matrix; } a = {0};
     const sctx *design = NULL;
     sctx s;
@@ -66,15 +62,14 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         if (isReal(dense) && isMatrix(dense)) x = dense;
     }
     if (isMatrix(x) && isReal(x)) {
-        if (fn == xtx_tile_expr && !product_range(x)) return R_NilValue;
         a.n = nrows(x);
         a.p = ncols(x);
         a.matrix = REAL_RO(x);
     } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design"))) {
         SEXP setup = xtx_field(x,"setup");
         if (isNull(setup) || !length(xtx_field(x,"vars"))) return R_NilValue;
-        structured = fn && namespace_int("xtx_struct_ok",x) == 1;
-        if (fn == xtx_tile_expr && !structured) return R_NilValue;
+        structured = (fn || program) && namespace_int("xtx_struct_ok",x) == 1;
+        if (program && !structured) return R_NilValue;
         /* Skip general interactions before constructing the term context.
            They may exceed the component limit of the structured kernels. */
         SEXP factors = VECTOR_ELT(setup,XTX_SETUP_FACTORS);
@@ -92,21 +87,14 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         design = &s;
     } else return R_NilValue;
     if (!a.n || !a.p) { UNPROTECT(np); return R_NilValue; }
-    if (fn == xtx_tile_expr) {
-        const xtx_expr_program *program = context;
-        if (program->n != a.n || (objective && XLENGTH(beta) != a.p) ||
-            (!objective && program->uses_eta)) {
-            UNPROTECT(np);
-            return R_NilValue;
-        }
-        /* A missing predictor still needs the callback reductions. */
-        if (!objective) {
-            beta = PROTECT(allocVector(REALSXP,a.p)); np++;
-            xtx_zero(REAL(beta),a.p);
-            objective = 1;
-        }
+    /* Reject inconsistent input shapes before allocating a possible
+       p by p result, including a missing active projection. */
+    if (program && (program->n != a.n || (isNull(beta) ? program->uses_eta :
+                   XLENGTH(beta) != a.p))) {
+        UNPROTECT(np);
+        return R_NilValue;
     }
-    if (order < 0 || order > 2 || (objective && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
+    if (order < 0 || order > 2 || (!isNull(beta) && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
         (!isNull(offset) && (!isReal(offset) || XLENGTH(offset)!=a.n)))
         error("Invalid tile arguments");
     xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
@@ -165,11 +153,16 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         xtx_tiles_quadratic(tiles,REAL_RO(V),q);
     }
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
-    double value = prepared
-        ? xtx_recipe_run(tiles,REAL_RO(beta),threads,context,g,H)
-        : xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
+    const double *b = isNull(beta) ? NULL : REAL_RO(beta);
+    double value = program
+        ? xtx_expr_run(tiles,b,threads,program,g,H,prepared)
+        : xtx_tiles_collect(tiles,b,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
         diagonal || curvature || z.by || !objective ? &z : NULL);
+    if (program && !R_FINITE(value)) {
+        UNPROTECT(np);
+        return R_NilValue;
+    }
     SET_VECTOR_ELT(out,0,ScalarReal(value));
     UNPROTECT(np);
     return out;
@@ -182,13 +175,13 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!fn) error("Missing tile callback");
     if (!threads) threads = namespace_int("design_threads",NULL);
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,0);
+                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,NULL,0);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,0);
+                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,NULL,0);
 }
 
 /* Copy numeric payloads into ordinary storage. An ALTREP duplicate can
@@ -333,7 +326,7 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
     if (!isInteger(ops) || !isMatrix(ops) || ncols(ops)!=3 ||
         nrows(ops)<1 || nrows(ops)>XTX_EXPR_MAX || TYPEOF(inputs)!=VECSXP ||
         XLENGTH(inputs)>XTX_EXPR_MAX || !isInteger(roots) || XLENGTH(roots)!=3 ||
-        (!isNull(beta) && !product_range(beta))) return R_NilValue;
+        (!isNull(beta) && !isReal(beta))) return R_NilValue;
     int n = asInteger(rows), nodes = nrows(ops), count = length(inputs);
     const int *op = INTEGER_RO(ops), *r = INTEGER_RO(roots);
     if (n<1 || r[0]<0 || r[1]<0 || r[2]<0 || !(r[0] || r[1] || r[2])) return R_NilValue;
@@ -364,20 +357,9 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
        engine also uses a scratch gradient, zero when the RHS is absent. */
     int prepared = asLogical(recipe) == TRUE;
     int order = r[0] ? 2 : r[1] || !prepared ? 1 : 0;
-    SEXP out = PROTECT(tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
-                                xtx_tile_expr,&program,0,0,R_NilValue,0,
-                                R_NilValue,R_NilValue,R_NilValue,0,prepared));
-    if (!isNull(out)) {
-        for (int k = 0; k < length(out); k++) {
-            SEXP result = VECTOR_ELT(out, k);
-            if (!xtx_core_all_finite(REAL_RO(result), XLENGTH(result))) {
-                out = R_NilValue;
-                break;
-            }
-        }
-    }
-    UNPROTECT(1);
-    return out;
+    return tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
+                     NULL,NULL,0,0,R_NilValue,0,R_NilValue,R_NilValue,R_NilValue,0,
+                     &program,prepared);
 }
 
 SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
