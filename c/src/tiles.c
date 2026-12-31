@@ -861,6 +861,22 @@ static inline void add_term(long double *total, long double *error, long double 
     *total = sum;
 }
 
+/* Unit indicators add the original double without multiplication.
+   Keep both parts through the merge. If a partial sum exceeds double
+   range, rerun only this output using the wide accumulator. */
+typedef struct { double sum, correction; } weight_sum;
+
+static inline void add_weight(long double *dst, double w)
+{
+    weight_sum cell;
+    memcpy(&cell,dst,sizeof(cell));
+    double x = cell.sum;
+    double sum = x+w, z = sum-x;
+    cell.sum = sum;
+    cell.correction += (x-(sum-z))+(w-z);
+    memcpy(dst,&cell,sizeof(cell));
+}
+
 /* Size and scatter in the same order. The worker buffers never contain
    the structural zeros of a factor diagonal or the reflected triangle. */
 static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
@@ -887,9 +903,9 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
     return pos;
 }
 
-static void column_product(const row_panel *x, const row_panel *y,
+static int column_product(const row_panel *x, const row_panel *y,
                           const double *w, long double *dst, xtx_len first, int m,
-                          long double *error)
+                          long double *error, int packed, int last)
 {
     for (int j = 0; j < y->active; j++) {
         const row_column *b = y->columns+j;
@@ -919,10 +935,14 @@ static void column_product(const row_panel *x, const row_panel *y,
                     sum += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                 *dst = sum;
             } else {
-                int simple = !u && !v;
+                int unit = !u && !v;
+                int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
+                             LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
                 if (a == b || !a->index || !b->index) {
                     const int *idx = a->index ? a->index : b->index;
                     if (simple) {
+                        for (int i = 0; i < m; i++) if (idx[i] >= 0) add_weight(dst+idx[i],w[i]);
+                    } else if (unit) {
                         for (int i = 0; i < m; i++) if (idx[i] >= 0) add_term(dst+idx[i],error+idx[i],w[i]);
                     } else for (int i = 0; i < m; i++) if (idx[i] >= 0)
                         dst[idx[i]] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
@@ -932,15 +952,24 @@ static void column_product(const row_panel *x, const row_panel *y,
                         int l = a->index[i], r = b->index[i];
                         if (l < 0 || r < 0) continue;
                         long double *cell = dst+l+rows*r;
-                        if (simple) add_term(cell,error+(cell-dst),w[i]);
+                        if (simple) add_weight(cell,w[i]);
+                        else if (unit) add_term(cell,error+(cell-dst),w[i]);
                         else *cell += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                     }
+                }
+                if (simple && last) for (xtx_len i = 0; i < size; i++) {
+                    weight_sum cell;
+                    memcpy(&cell,dst+i,sizeof(cell));
+                    if (!isfinite(cell.sum) || !isfinite(cell.correction)) return 0;
+                    dst[i] = cell.sum;
+                    error[i] = cell.correction;
                 }
             }
             dst += size;
             error += size;
         }
     }
+    return 1;
 }
 
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
@@ -1055,8 +1084,9 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 /* A missing design contributes the scalar one. Sums, transpose products,
    symmetric and rectangular products therefore share the same loop. */
 static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
-                    xtx_len first, xtx_len end, int block)
+                    xtx_len first, xtx_len end, int block, unsigned char *retry, int replay)
 {
+    int status = 1;
     int unit_count = 1, unit_index = 0;
     double unit_value = 1, tmp[XTX_EXPR_MAX][EXPR_ROWS];
     const double *v[XTX_EXPR_MAX];
@@ -1107,6 +1137,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         }
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
+            if (replay && !retry[k]) continue;
             const int *r = p->results + 6*k;
             int a = r[1], b = r[2];
             if (p->route[k] == COPY_ROWS) {
@@ -1129,7 +1160,12 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             xtx_len width = a < 0 ? 1 : p->design[a].p;
             if (p->route[k] == MAPPED) {
                 long double *dst = acc+p->offset[k];
-                column_product(x,y,v[r[3]],dst,at,m,dst+(p->offset[k+1]-p->offset[k])/2);
+                xtx_len len = p->offset[k+1]-p->offset[k];
+                if (!column_product(x,y,v[r[3]],dst,at,m,dst+len/2,!replay,at+m == end)) {
+                    memset(dst,0,len*sizeof(*dst));
+                    retry[k] = 1;
+                    status = -1;
+                }
                 continue;
             }
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
@@ -1151,7 +1187,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         }
         at += m;
     }
-    return 1;
+    return status;
 }
 
 /* Prepared results must be finite even if the weighted kernel itself
@@ -1316,7 +1352,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         int t = worker;
         xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
         row_panel *local = panels+(size_t)t*nd;
-        ok &= run_rows(&p,local,part[t],first,end,block);
+        unsigned char retry[XTX_EXPR_MAX] = {0};
+        int rc = run_rows(&p,local,part[t],first,end,block,retry,0);
+        if (rc < 0) rc = run_rows(&p,local,part[t],first,end,block,retry,1);
+        ok &= rc;
     }
     if (!ok) return 0;
     for (int k = 0; k < nr; k++) {
