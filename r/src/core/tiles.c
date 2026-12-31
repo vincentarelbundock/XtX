@@ -995,6 +995,16 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
     return 1;
 }
 
+/* Prepared results must be finite even if the weighted kernel itself
+   completed. Ordinary algebra can fall back to host overflow semantics. */
+static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
+{
+    void *mark = xtx_mark();
+    int done = xtx_dense_weighted(d->matrix,d->n,d->p,w,threads,out);
+    xtx_release(mark);
+    return done && xtx_core_all_finite(out,(xtx_len)d->p*d->p);
+}
+
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G, int use_dense)
@@ -1041,7 +1051,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (nr == 1 && ops[3*root] == XTX_EXPR_INPUT) {
                 const xtx_row_input *w = columns+ops[3*root+1];
                 if (w->real && w->length == n &&
-                    xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[k])) return 1;
+                    dense_reduction(d+a,w->real,threads,out[k])) return 1;
             } else if ((double)n*sizeof(double) <= budget) {
                 p.weights[k] = xtx_alloc(n,sizeof(double));
                 budget -= (double)n*sizeof(double);
@@ -1086,10 +1096,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int k = 0; k < nr; k++) {
         int a = results[6*k+1], b = results[6*k+2];
         if (p.weights[k]) {
-            void *mark = xtx_mark();
-            int done = xtx_dense_weighted(d[a].matrix,n,d[a].p,p.weights[k],threads,out[k]);
-            xtx_release(mark);
-            if (!done) {
+            if (!dense_reduction(d+a,p.weights[k],threads,out[k])) {
                 /* Retry just this contraction with the extended accumulator. */
                 xtx_row_input w = {p.weights[k],NULL,n};
                 int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0,2,0};

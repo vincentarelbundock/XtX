@@ -96,13 +96,14 @@ local({
     ## Isolate the last value so a skipped tiny contribution is visible.
     M <- matrix(1, 65539L, 3L)
     M[, 3L] <- 0
-    run <- function(M) {
-        .Call(XtX:::C_xtx_graph_tiles, list(M), list(1), c(2L, 0L, -1L),
+    run <- function(M, w = 1) {
+        .Call(XtX:::C_xtx_graph_tiles, list(M), list(w), c(2L, 0L, -1L),
               c(0L, 0L, 0L, 0L, 2L, 0L), 4L, NULL, 1L)
     }
     for (x in c(NaN, Inf, 1e300)) {
         M[nrow(M), 3L] <- x
         expect_null(run(M))
+        expect_null(run(M, rep(1, nrow(M))))
     }
     for (x in c(1e-300, 1)) {
         M[nrow(M), 3L] <- x

@@ -124,6 +124,7 @@ def test_last_panel_checks_invalid_inputs_and_result_overflow():
 
     for invalid in (np.nan, np.inf, 1e300):
         assert run(invalid) is None
+        assert _core.tile_expr((M,), (np.ones(len(M)),), ops, results, threads) is None
     for last in (1e-300, 1.):
         gram, = run(last)
         np.testing.assert_array_equal(gram, [[len(M), len(M), last],
