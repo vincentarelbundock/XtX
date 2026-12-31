@@ -43,8 +43,10 @@ xtx_joint_prediction <- function(x, b, V) {
 xtx_graph_tile_eval <- function(X, beta, ops, inputs, roots) {
     if (xtx_is_remote(X) || xtx_is_sub(X) ||
         !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
+    if (is.matrix(roots) && inherits(X, "xtx_matrix")) X <- X$dense %||% X
     z <- .Call(C_xtx_graph_tiles, X, beta, ops, inputs, roots, nrow(X), design_threads())
+    if (is.matrix(roots)) return(z)
     if (is.null(z)) return(NULL)
-    list(gram = z$info, rhs = matrix(z$gradient, ncol = 1L),
-         value = if (roots[[3L]]) z$value)
+    c(list(gram = z$info, rhs = matrix(z$gradient, ncol = 1L),
+           value = if (roots[[3L]]) z$value), attr(z, "stored", exact = TRUE))
 }

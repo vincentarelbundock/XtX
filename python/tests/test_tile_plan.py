@@ -25,10 +25,8 @@ def step(d, y, b, *, explicit=False, keep=False):
         repeat = out.explain(targets, analyze=True)
         out.output(**targets)
     assert LABEL not in repeat["optimizations"]
-    assert (LABEL in preview["optimizations"]) == (not keep)
-    # When p is requested the preview cannot inline it. After p is
-    # materialized, a structured design can tile the remaining products.
-    assert (LABEL in report["optimizations"]) == (not keep or d.structured)
+    assert LABEL in preview["optimizations"]
+    assert LABEL in report["optimizations"]
     return out
 
 
@@ -195,3 +193,36 @@ def test_boolean_semantics():
         assert LABEL not in out.explain(out.outputs, analyze=True)["optimizations"]
     assert isinstance(out["count"], np.integer)
     np.testing.assert_equal(out["gradient"], [-6.])
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("bad", [False, True])
+def test_multiple_registers(threads, bad):
+    n = 70007
+    x = np.linspace(-1., 1., n)
+    y = np.cos(x)[::-1]
+    if bad:
+        y[-1] = np.nan
+    X = np.column_stack([np.ones(n), x]).copy(order="F")
+    d = XtX.from_array(X)
+    b = np.array([.5, -.25])
+    old = XtX.options(threads=threads)
+    try:
+        with XtX.design_fuse() as out:
+            eta = d @ b
+            mu = expit(eta)
+            w = mu*(1-mu)
+            targets = dict(eta=eta, mu=mu, w=w, information=d.crossprod(weights=w),
+                           score=d.T @ (y-mu), loss=np.sum(eta*y))
+            assert LABEL in out.explain(targets, details=True)["optimizations"]
+            assert (LABEL in out.explain(targets, analyze=True)["optimizations"]) == (not bad)
+            out.output(**targets)
+    finally:
+        XtX.options(**old)
+    eta = X @ b
+    mu = expit(eta)
+    w = mu*(1-mu)
+    ref = dict(eta=eta, mu=mu, w=w, information=X.T @ (w[:, None]*X),
+               score=X.T @ (y-mu), loss=np.sum(eta*y))
+    for name, expected in ref.items():
+        np.testing.assert_allclose(out[name], expected, atol=1e-9)

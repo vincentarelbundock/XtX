@@ -27,7 +27,7 @@ static const xtx_value outside[OUTSIDE] = {
     {XTX_VALUE_INTEGER, 1, 100, 1, 0, 0}, {XTX_VALUE_DOUBLE, 2, 100, 2, 0, 0}, {XTX_VALUE_LOGICAL, 1, 100, 1, 0, 0}};
 
 static unsigned long long seed = 1, start;
-static long graph_number, steps_seen[16], repeated;
+static long graph_number, steps_seen[XTX_STEP_CONTRACTION+1], repeated;
 static int n, m, plans, graph[MOST * 8], at[MOST], state[MOST], stage[MOST];
 static xtx_value value[MOST];
 
@@ -76,7 +76,7 @@ static void operation(int i, int k, int inputs, int a, int b)
 /* Anything: any kind, with any inputs. */
 static void draw_any(int i)
 {
-    int k = draw(XTX_OP_ROW_COUNT + 1), inputs = draw(8) ? 1 + draw(2) : draw(4);
+    int k = draw(XTX_OP_RIGHT_TRANSPOSE + 1), inputs = draw(8) ? 1 + draw(2) : draw(4);
     at[i] = m;
     graph[m++] = k;
     graph[m++] = draw(5) == 0;
@@ -91,7 +91,7 @@ static void draw_product(int i, int few, int *vectors, int *nv, int *scaled, int
     int d = few ? few > 1 ? DENSE : D : -1 - draw(2), swap = draw(2), many = few && *nv >= 0 && draw(2);
     int v = draw(3) && *nv ? vectors[draw(*nv)] : many ? PICK(X_VECTOR, WHOLE, WHOLE) : PICK(X_VECTOR, WHOLE, -9);
     int u = draw(2) && *nv ? vectors[draw(*nv)] : PICK(X_VECTOR, NUMBER, WHOLE), vector = 0;
-    switch (i ? few ? PICK(1, 1, 1, 2, 3, 4, 4, 4, 6, 7, 8, 9, 10) : draw(11) : 0) {
+    switch (i ? few ? PICK(1, 1, 1, 2, 3, 4, 4, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15) : draw(16) : 0) {
         case 0: operation(i, XTX_OP_PRODUCT, 2, d, BETA); vector = 1; break;
         case 1: operation(i, few ? PICK(XTX_EXPR_MUL, XTX_EXPR_ADD) : XTX_EXPR_ADD + draw(5), 2, v, u); vector = 1; break;
         case 2: operation(i, XTX_EXPR_NEG + draw(9), 1, v, 0); vector = 1; break;
@@ -106,6 +106,11 @@ static void draw_product(int i, int few, int *vectors, int *nv, int *scaled, int
         case 8: operation(i, PICK(XTX_OP_SUM, XTX_OP_MEAN), 1, *ns ? scaled[draw(*ns)] : v, 0); break;
         case 9: operation(i, PICK(XTX_OP_GRAM, XTX_OP_GRAM_DIAGONAL), 2, d, NUMBER); break;
         case 10: operation(i, XTX_OP_SUM, 1, v, 0); break;
+        case 11: operation(i, XTX_OP_COLSUM, 1, d, 0); break;
+        case 12: operation(i, PICK(XTX_OP_DIAGONAL, XTX_OP_SELECTION), 1, i - 1, 0); break;
+        case 14: operation(i, XTX_OP_RIGHT_TRANSPOSE, 2, i - 1, d); break;
+        case 15: operation(i, XTX_OP_TRANSPOSE, 1, i - 1, 0); break;
+        case 13: operation(i, XTX_OP_SOLVE, 2, 0, v); break;
     }
     if (vector) vectors[(*nv)++] = i;
     state[i] = few ? kind(i) >= XTX_OP_CROSS && draw(5) : draw(3) == 0;
@@ -128,12 +133,46 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
         steps_seen[step]++;
         switch (step) {
             case XTX_STEP_AGAIN: return 1;
+            case XTX_STEP_SELECTION:
+                NEED(a[0], "missing selection design");
+                for (int j = 1; j < len; j++) set[sets++] = a[j];
+                own = sets;
+                break;
+            case XTX_STEP_CONTRACTION:
+                NEED(a[1], "missing left matrix"); NEED(a[2], "missing right design");
+                set[sets++] = a[0];
+                own = 1;
+                break;
+            case XTX_STEP_DIAGONAL:
+                NEED(a[1], "missing diagonal design"); NEED(a[2], "missing diagonal weights");
+                set[sets++] = a[0];
+                break;
+            case XTX_STEP_PANEL: {
+                NEED(a[0], "missing panel design"); NEED(a[1], "missing coefficients");
+                int n = a[3], k = a[2], offset = 4 + 4*n;
+                if (n < 2 || n > MOST || offset + k > len) fail("bad panel", -1, p, size);
+                for (int j = 0; j < k; j++) NEED(a[offset+j], "missing panel input");
+                int nodes = (len - offset - k) / 3;
+                for (int j = 0; j < n; j++) {
+                    int root = a[4+2*n+j], op = a[4+n+j];
+                    if (root >= nodes || root < -1 || (root == -1 && op != XTX_OP_COLSUM && op != XTX_OP_GRAM_DIAGONAL))
+                        fail("bad panel root", a[4+j], p, size);
+                    set[sets++] = a[4+j];
+                }
+                own = sets;
+                break;
+            }
             case XTX_STEP_ROWS: {
-                int nodes = (len - 11 - a[10]) / 3;
+                int off = 12 + 3*a[11], nodes = (len - off - a[10]) / 3;
                 if (a[5] < 0 || a[5] >= nodes || a[6] >= nodes || a[7] >= nodes) fail("no such instruction", a[1], p, size);
                 NEED(a[3], "the design is missing");
                 NEED(a[4], "the coefficients are missing");
-                for (int j = 0; j < a[10]; j++) NEED(a[11 + j], "an input of the program is missing");
+                for (int j = 0; j < a[10]; j++) NEED(a[off + j], "an input of the program is missing");
+                for (int j = 0; j < a[11]; j++) {
+                    int root = a[12 + a[11] + j];
+                    if (root < 0 || root >= nodes) fail("bad register", a[1], p, size);
+                    set[sets++] = a[12+j];
+                }
                 for (int j = 0; j < 3; j++) if (a[j] >= 0) set[sets++] = a[j];
                 own = sets;
                 break;
@@ -152,6 +191,14 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
                 }
                 break;
             case XTX_STEP_PREDICT: INPUTS(a[0]); INPUTS(a[1]); set[0] = a[0]; set[1] = a[1]; sets = own = 2; break;
+            case XTX_STEP_SOLVE:
+                for (int j = 0; j < len; j++) {
+                    if (len < 2 || kind(a[j]) != XTX_OP_SOLVE || arity(a[j]) != 2 ||
+                        input(a[j], 0) != input(a[0], 0)) fail("invalid solve group", a[j], p, size);
+                    INPUTS(a[j]);
+                    set[sets++] = a[j];
+                }
+                break;
             case XTX_STEP_CALL: INPUTS(a[0]); set[sets++] = a[0]; break;
             case XTX_STEP_SCORES: for (int j = 1; j < len; j += 2) NEED(a[j], "the scores are missing"); break;
             case XTX_STEP_TOGETHER: for (int j = 0; j < len; j++) { INPUTS(a[j]); set[sets++] = a[j]; } break;
@@ -229,7 +276,7 @@ int main(int argc, char **argv)
         }
     }
     printf("%ld graphs, at most %d plans, %ld operations computed again\n", graphs, most, repeated);
-    for (int k = XTX_STEP_AGAIN; k <= XTX_STEP_COLLECT; k++) printf("%s %ld  ", xtx_plan_name(2, k), steps_seen[k]);
+    for (int k = XTX_STEP_AGAIN; k <= XTX_STEP_CONTRACTION; k++) printf("%s %ld  ", xtx_plan_name(2, k), steps_seen[k]);
     puts("");
     return 0;
 }

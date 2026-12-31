@@ -72,6 +72,8 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         else:
             x = x._distributed()
     if isinstance(x, Design):
+        if x._structure is None and x._scale is None and w is None:
+            return np.einsum("ij,ij->j", x._dense, x._dense)
         out = _struct_gram_diag(x, w)
         if out is not None:
             return out

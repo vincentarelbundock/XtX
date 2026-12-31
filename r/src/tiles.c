@@ -191,17 +191,20 @@ SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 
 /* The graph uses one-based instruction and input indices (zero for
    absent operands), and orders the roots as optional Gram, RHS, optional sum.
-   The core callback writes the RHS first, then the Gram weights. */
+   The core callback writes the RHS first, then the Gram weights.
+   A matrix instead describes a panel with one output per row. Its columns
+   are operation kinds and zero-based expression roots (-1 for ones). */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
                      SEXP rows, SEXP threads)
 {
+    int panel = isMatrix(roots);
     if (!isInteger(ops) || !isMatrix(ops) || ncols(ops)!=3 ||
-        nrows(ops)<1 || nrows(ops)>XTX_EXPR_MAX || TYPEOF(inputs)!=VECSXP ||
-        XLENGTH(inputs)>XTX_EXPR_MAX || !isInteger(roots) || XLENGTH(roots)!=3 ||
+        (!panel && nrows(ops)<1) || nrows(ops)>XTX_EXPR_MAX || TYPEOF(inputs)!=VECSXP ||
+        XLENGTH(inputs)>XTX_EXPR_MAX || !isInteger(roots) || (panel ? ncols(roots)!=2 || nrows(roots)<1 || nrows(roots)>XTX_EXPR_MAX : XLENGTH(roots)<3 || XLENGTH(roots)>3+XTX_EXPR_MAX) ||
         (!isNull(beta) && !product_range(beta))) return R_NilValue;
     int n = asInteger(rows), nodes = nrows(ops), count = length(inputs);
     const int *op = INTEGER_RO(ops), *r = INTEGER_RO(roots);
-    if (n<1 || r[0]<0 || r[1]<1 || r[2]<0) return R_NilValue;
+    if (n<1 || (!panel && (r[0]<0 || r[1]<1 || r[2]<0))) return R_NilValue;
     int code[3*XTX_EXPR_MAX];
     const double *values[XTX_EXPR_MAX] = {0};
     const int *integers[XTX_EXPR_MAX] = {0};
@@ -221,14 +224,55 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
         else return R_NilValue;
         lengths[i] = XLENGTH(v);
     }
-    xtx_expr_program program;
+    xtx_expr_program program = {0};
+    if (panel) {
+        if (nodes && !xtx_expr_init(&program,n,nodes,code,count,values,integers,lengths,-1,-1,-1))
+            return R_NilValue;
+        int p, np = 0, outputs = nrows(roots);
+        if (!xtx_panel_inputs(&program,outputs,r,r+outputs)) return R_NilValue;
+        sctx S;
+        const double *matrix = NULL;
+        if (isMatrix(x) && isReal(x) && nrows(x)==n) {
+            p = ncols(x);
+            matrix = REAL_RO(x);
+        } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design")) &&
+                   namespace_int("xtx_struct_ok",x)==1) {
+            PROTECT(build_sctx(&S,x)); np++;
+            p = S.p;
+        } else return R_NilValue;
+        if (!isNull(beta) && XLENGTH(beta)!=p) { UNPROTECT(np); return R_NilValue; }
+        SEXP out = PROTECT(allocVector(VECSXP,outputs)); np++;
+        double *dest[XTX_EXPR_MAX];
+        for (int i = 0; i < outputs; i++) {
+            xtx_len size = xtx_panel_length(r[i],n,p);
+            if (!size) { UNPROTECT(np); return R_NilValue; }
+            dest[i] = REAL(SET_VECTOR_ELT(out,i,allocVector(REALSXP,size)));
+        }
+        int ok = xtx_panel_run(matrix ? NULL : &S,matrix,n,p,isNull(beta) ? NULL : REAL_RO(beta),
+                               &program,outputs,r,r+outputs,dest,asInteger(threads));
+        UNPROTECT(np);
+        return ok ? out : R_NilValue;
+    }
     if (!xtx_expr_init(&program,n,nodes,code,count,values,integers,lengths,
                        r[1]-1,r[0]-1,r[2]-1))
         return R_NilValue;
+    int keep = length(roots)-3;
+    double *stores[XTX_EXPR_MAX] = {0};
+    SEXP saved = R_NilValue;
+    if (keep) {
+        saved = PROTECT(allocVector(VECSXP,keep));
+        program.stores = stores;
+        for (int i = 0; i < keep; i++) {
+            int k = r[3+i];
+            if (k < 1 || k > nodes || stores[k-1]) { UNPROTECT(1); return R_NilValue; }
+            stores[k-1] = REAL(SET_VECTOR_ELT(saved,i,allocVector(REALSXP,n)));
+        }
+    }
     SEXP out = PROTECT(xtx_eval_v4(x,beta,R_NilValue,r[0] ? 2 : 1,0,asInteger(threads),
                                    xtx_tile_expr,&program,0,0,R_NilValue,0,R_NilValue,0));
     if (!isNull(out) && !R_FINITE(asReal(VECTOR_ELT(out,0)))) out = R_NilValue;
-    UNPROTECT(1);
+    if (keep && !isNull(out)) setAttrib(out,install("stored"),saved);
+    UNPROTECT(1+(keep>0));
     return out;
 }
 

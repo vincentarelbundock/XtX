@@ -161,3 +161,19 @@ expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
 expect_identical(cnt(as.double(1:100), 10), 11)
 expect_equal(cnt(factor(c("a", NA), levels = c("a", "b", "c")), Inf, nlevs = 3L), 4)
 
+
+# Only integer row counts can determine whether an exact search is attempted.
+# Check both sides of the transition, including ties and large dimensions.
+limit <- XtX:::xtx_dedup_limit
+hash_cost <- XtX:::xtx_dedup_hash_cost
+expect_identical(limit(0L, Inf), 0)
+expect_identical(limit(1L, Inf), 0)
+expect_identical(limit(100L, 22), 50)
+expect_identical(limit(.Machine$integer.max, Inf), as.double(.Machine$integer.max))
+for (n in c(2L, 64L, 10000L, 100000L, .Machine$integer.max)) {
+    for (cost in c(0, 11, 11.5, 25, 49, 1000, Inf)) {
+        pays <- function(k) k < n * (1 - hash_cost(k) / cost)
+        u <- limit(n, cost)
+        expect_true(if (u == 0) !pays(1) else pays(u - 1) && !pays(u))
+    }
+}

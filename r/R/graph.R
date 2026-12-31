@@ -350,7 +350,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     requested <- seq_along(nodes) %in% roots
     if (explain) {
         plan <- xtx_plan_request(graph, result)
-        graph$tiled <- "rows" %in% names(plan$steps)
+        graph$tiled <- any(c("rows", "panel") %in% names(plan$steps))
         return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
                           stage = plan$stages, output = requested))
     }
@@ -387,14 +387,22 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             step <- names(plan)[s]
             ids <- plan[[s]]
             at <- ids + 1L # (the places in `nodes`)
-            if (!step %in% c("rows", "gram", "predict", "copy")) {
+            if (!step %in% c("rows", "panel", "gram", "predict", "copy", "selection", "contraction")) {
                 switch(step,
                     again = ask <- TRUE,
                     counts = context$counts <- lapply(
                         Filter(function(x) x$op == "group_count", nodes[at]),
                         function(x) attr(x$args[[1L]], "group_cache")
                     ),
+                    solve = {
+                        ans <- xtx_step_solves(nodes[at])
+                        for (k in seq_along(at)) {
+                            set(at[k], if (is.null(ans)) xtx_graph_call(nodes[[at[k]]]) else ans[[k]])
+                        }
+                        ans <- NULL
+                    },
                     call = set(at, xtx_graph_call(nodes[[at]])),
+                    diagonal = set(at[1L], gram_diagonal(get(ids[2L]), if (!is.na(ids[3L])) get(ids[3L]))),
                     scores = for (k in seq(1L, length(at), 2L)) {
                         if (!inherits(nodes[[at[k + 1L]]]$value, "xtx_group_stat")) next
                         set(at[k], crossprod(collect(at[k + 1L])))
@@ -423,6 +431,9 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                 next
             }
             several <- switch(step,
+                contraction = xtx_step_contraction(ids, get),
+                selection = xtx_step_selection(ids, get, nodes),
+                panel = xtx_step_panel(ids, get, nodes),
                 rows = xtx_step_rows(ids, get, nodes),
                 gram = xtx_step_gram(ids, get),
                 predict = xtx_step_predict(ids, nodes),
@@ -430,14 +441,14 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             )
             if (is.null(several)) {
                 ## The rest of the plan needs these: run them apart.
-                own <- switch(step, rows = 1:3, predict = 1:2, 1L)
+                own <- switch(step, selection = seq_along(ids)[-1L], panel = 4L + seq_len(ids[4L]), rows = c(1:3, 12L + seq_len(ids[12L])), predict = 1:2, 1L)
                 declined[at[own[ids[own] >= 0L]]] <- TRUE
                 ask <- TRUE
                 break
             }
             for (k in seq_along(several[[1L]])) set(several[[1L]][k] + 1L, several[[2L]][[k]])
             trace <- context$inspect
-            if (step == "rows" && !is.null(trace)) trace$tiled <- TRUE
+            if (step %in% c("rows", "panel") && !is.null(trace)) trace$tiled <- TRUE
         }
         if (!ask) break
     }

@@ -2003,7 +2003,7 @@ static int xty_inplace(const sterm *T)
 /* sum of x[r] * y[r] (x NULL: of y[r]) over r < nb, in four chains (eight
    measured slower), in the same order on any number of threads (blocks
    are fixed) */
-static double block_dot(const double *x, const double *y, int nb)
+double xtx_block_dot(const double *x, const double *y, int nb)
 {
     double s[4] = {0, 0, 0, 0};
     int r = 0;
@@ -2066,7 +2066,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 	if (!Y) {
 	    for (xtx_len i0 = i0s; i0 < i1; i0 += BLOCK) {
 		int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-		M[0] += T->nn ? block_dot(NULL, T->num[0] + i0, nb) : (double) nb;
+		M[0] += T->nn ? xtx_block_dot(NULL, T->num[0] + i0, nb) : (double) nb;
 	    }
 	    continue;
 	}
@@ -2074,7 +2074,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 	    const double *y = Y + (xtx_len) k * S->n, *x = T->nn ? T->num[0] + (xtx_len) u * S->n : NULL;
 	    for (xtx_len i0 = i0s; i0 < i1; i0 += BLOCK) {
 		int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-		M[u + (xtx_len) ns * k] += block_dot(x ? x + i0 : NULL, y + (i0 - i0s), nb);
+		M[u + (xtx_len) ns * k] += xtx_block_dot(x ? x + i0 : NULL, y + (i0 - i0s), nb);
 	    }
 	}
     }

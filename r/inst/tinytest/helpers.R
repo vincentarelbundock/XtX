@@ -424,8 +424,10 @@ plan_text <- function(code) {
         s <- steps[[k]]
         step <- names(steps)[k]
         name <- function(ids) ifelse(ids < 0L, "none", kind[pmax(ids, 0L) + 1L])
+        if (step == "diagonal") return(paste(step, name(s[1L])))
+        if (step == "panel") return(paste(c(step, name(s[4L + seq_len(s[4L])])), collapse = " "))
         if (step == "rows") {
-            program <- c(s[6:11], s[-seq_len(11L + s[11L])])
+            program <- c(s[6:11], s[-seq_len(12L + 3L*s[12L] + s[11L])])
             return(paste(c(step, name(s[1:3]), if (is.na(s[5L])) "alone" else "predicts", program), collapse = " "))
         }
         if (step == "gram") {

@@ -50,11 +50,21 @@ def _lower(name, fun, args, kw):
             return "lookup", args
         if type(a) in (Transposed, TransposedAlgebra):
             return "cross", (a.design, b)
+        if (isinstance(a, _Node) and type(b) is Transposed and type(b.design) is Design
+                and not a.graph.compress):
+            return "right_transpose", (a, b.design)
         return "product", args
     if name == "crossprod" and n == 1 and kw.keys() <= {"weights"}:
         w = kw.get("weights")
         return "gram", args if w is None else (*args, w)
-    if fun is gram_diagonal.__wrapped__ and n == 1:
+    if fun is Design.sum.__wrapped__ and n in (1, 2) and kw.keys() <= ({"axis"} if n == 1 else set()):
+        axis = args[1] if n == 2 else kw.get("axis", 0)
+        if type(axis) is int and axis == 0:
+            return "colsum", args[:1]
+    if (fun is np.diag or fun is np.diagonal) and n == 1 and not kw and isinstance(args[0], _Node):
+        if not args[0].graph.compress:
+            return "diagonal", args
+    if fun is gram_diagonal.__wrapped__ and n == 1 and kw.keys() <= {"weights"}:
         w = kw.get("weights")
         return "gram_diagonal", args if w is None else (*args, w)
     if fun is quadratic_diagonal.__wrapped__ and n == 2 and not kw:
@@ -69,9 +79,17 @@ def _lower(name, fun, args, kw):
     if name in ("group_count", "row_count"):
         return name, ()
     if fun is operator.getitem:
-        key = args[1]  # (w[:, None])
+        key = args[1]
+        if isinstance(args[0], _Node) and not args[0].graph.compress:
+            pair = key if type(key) is tuple else (key, slice(None))
+            if (len(pair) == 2 and any(type(k) is int for k in pair) and
+                    all(type(k) is int or (type(k) is slice and k.start is k.stop is k.step is None) for k in pair)):
+                return "selection", args[:1]
+        # (w[:, None])
         column = type(key) is tuple and len(key) == 2 and type(key[0]) is slice and key[0] == slice(None) and key[1] is None
         return ("column", args[:1]) if column else None
+    if fun is np.linalg.solve and n == 2 and not kw and isinstance(args[0], _Node):
+        return "solve", args
     if name == "expit" and n == 1 and not kw:
         from scipy.special import expit
 
@@ -122,7 +140,11 @@ class Values:
         if not isinstance(x, (Design, DesignCombination, DesignColumns)) or not all(x.shape):
             return None
         if type(x) is Design and x._scale is None:
-            return TYPE["dense" if x._structure is None else "design"], 2, *x.shape, 0, 0
+            kind = "dense"
+            if x._structure is not None:
+                numeric = all(c.kind == "n" for t in x._structure.terms for c in t.components)
+                kind = "numeric" if numeric else "design"
+            return TYPE[kind], 2, *x.shape, 0, 0
         if type(x) is Design and outside:
             return TYPE["scaled"], 2, *x.shape, self.number(x._unscaled()), self.number(x._scale)
         return TYPE["combined"], 2, *x.shape, 0, 0
@@ -143,8 +165,10 @@ def record(values, name, fun, args, kw, scan, refs):
     inputs = [values.number(x) for x in operands]
     inputs += [i for i in refs if i not in inputs]
     row = [kind, int(scan), len(inputs), *inputs]
+    if kind == KIND["selection"]:
+        return row, None  # selectors remain in the host node
     outside = [values.about[-1 - i] for i in inputs if i < 0]
-    if len(outside) == len(inputs) or (kind != KIND["lookup"] and
+    if kind == KIND["solve"] or len(outside) == len(inputs) or (kind != KIND["lookup"] and
                                        not all(v and v[0] in _NUMBERS and not v[1] for v in outside)):
         return row, None
     # (functions of one kind can differ: x.sum() is np.sum(x) for an array, but not for a design)
@@ -153,28 +177,82 @@ def record(values, name, fun, args, kw, scan, refs):
 
 # ---- The steps that compute several operations. None when a kernel refuses the data. ----
 
+def solves(ids, nodes):
+    """Default real host solves with one matrix. A refusal preserves call and error order."""
+    a = nodes[ids[0]].args[0].value
+    if type(a) is not np.ndarray or a.dtype != np.float64 or a.ndim != 2 or not a.shape[0] or a.shape[0] != a.shape[1]:
+        return None
+    rhs = []
+    for i in ids:
+        b = nodes[i].args[1]
+        if isinstance(b, _Node):
+            b = b.value
+        if (type(b) is not np.ndarray or b.dtype != np.float64 or b.ndim not in (1, 2)
+                or b.shape[0] != a.shape[0] or not b.size):
+            return None
+        rhs.append(b)
+    if not _core.all_finite(a) or not all(_core.all_finite(b) for b in rhs):
+        return None
+    try:
+        with np.errstate(all="raise"):
+            x = np.linalg.solve(a, np.column_stack(rhs))
+        if not _core.all_finite(x):
+            return None
+        out = []
+        j = 0
+        for b in rhs:
+            k = j + (1 if b.ndim == 1 else b.shape[1])
+            out.append(x[:, j:k].reshape(b.shape).copy())
+            j = k
+        return out
+    except (MemoryError, FloatingPointError, np.linalg.LinAlgError):
+        return None
+
+
 def _vector(x):
     """A vector or a single column of numbers, as contiguous doubles."""
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
 
 
-def rows(ids, get):
-    """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
+def _run_program(get, x, b, k, rest, **roots):
     from ._explain import tiled as note
     from ._tiled import tiled
 
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
-    gram, cross, total, x, b, g, h, value, ndim, logical, k, *rest = ids
     inputs = [_vector(v) if isinstance(v, np.ndarray) else float(v) for v in map(get, rest[:k])]
     code = np.array(rest[k:], dtype=np.intc).reshape(-1, 3)
-    ans = tiled(get(x), None if b == NONE else _vector(get(b)), code, inputs, g=g, h=h, total=value)
+    ans = tiled(get(x), None if b == NONE else _vector(get(b)), code, inputs, **roots)
+    if ans is not None:
+        note()
+    return ans
+
+
+def panel(ids, get):
+    """Share one numeric row panel among the requested outputs."""
+    x, b, k, m, *rest = ids
+    targets, kinds = rest[:m], rest[m:2*m]
+    roots, dims = rest[2*m:3*m], rest[3*m:4*m]
+    ans = _run_program(get, x, b, k, rest[4*m:], panel=np.array([kinds, roots], dtype=np.intc))
     if ans is None:
         return None
-    note()
-    A, B, s = ans
+    return {i: v[:, None] if rank == 2 else v if rank else v[0]
+            for i, v, rank in zip(targets, ans, dims)}
+
+
+def rows(ids, get):
+    """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
+    gram, cross, total, x, b, g, h, value, ndim, logical, k, m, *rest = ids
+    stores = np.array(rest[m:2*m], dtype=np.intc) if m else None
+    ans = _run_program(get, x, b, k, rest[3*m:], g=g, h=h, total=value, panel=stores)
+    if ans is None:
+        return None
+    A, B, s = ans[:3]
     out = {cross: B if ndim == 1 else B[:, None]}
+    if m:
+        for i, rank, v in zip(rest[:m], rest[2*m:3*m], ans[3]):
+            out[i] = v if rank == 1 else v[:, None]
     if gram >= 0:
         out[gram] = A
     if total >= 0:
@@ -279,8 +357,78 @@ def copy(ids, get, nodes):
     """The same Gram matrix as another operation, or its diagonal, in an array of its own."""
     i, source = ids
     G = get(source)
-    if nodes[i].fun is gram_diagonal.__wrapped__:
+    if nodes[i].fun is operator.getitem:
+        return {i: G[nodes[i].args[1]].copy()}
+    if G.ndim == 2 and nodes[i].fun in (gram_diagonal.__wrapped__, np.diag, np.diagonal):
         G = G.diagonal()
         if not np.isfinite(G).all():
             return None
     return {i: G.copy(order="K")}
+
+
+def contraction(ids, get):
+    """The matching row dots of M @ D.T, keeping the written left operand intact."""
+    i, m, d = ids
+    M, D = get(m), get(d)
+    # A vector would make np.diag construct a matrix. Preserve the original
+    # dispatch and errors for nonstandard arrays and unsafe off-diagonal dots.
+    if (type(M) is not np.ndarray or M.ndim != 2 or M.dtype != np.float64 or
+            M.shape[1] != D.p or not _bounded(D) or not _core.safe_product(M)):
+        return None
+    n = min(len(M), D.n)
+    out = np.empty(n)
+    for start, stop, block in _ops.dense_chunks(D):
+        stop = min(stop, n)
+        np.vecdot(M[start:stop], block[:stop-start], out=out[start:stop])
+        if stop == n:
+            break
+    return {i: out}
+
+
+def selection(ids, get, nodes):
+    """Gather scalar rows, columns and cells without building the parent Gram."""
+    from ._algebra import _gram_sel
+
+    x = get(ids[0])
+    # Keep host overflow and invalid-operation behavior, even outside the slice.
+    if not _bounded(x):
+        return None
+    keys = {}
+    for i in ids[1:]:
+        key = nodes[i].args[1]
+        a, b = key if type(key) is tuple else (key, slice(None))
+        if any(type(k) is int and not -x.p <= k < x.p for k in (a, b)):
+            return None
+        keys[i] = tuple(k % x.p if type(k) is int else None for k in (a, b))
+    # The same symmetric column satisfies either orientation. For a
+    # single axis use the design's native vector kernels without building
+    # a matrix of basis vectors or making a pass per selected column.
+    axes = list(dict.fromkeys(b if a is None else a for a, b in keys.values()
+                              if a is None or b is None))
+    columns = {}
+    if len(axes) == 1:
+        j = axes[0]
+        if x._structure is None:
+            columns[j] = x._dense.T @ x._dense[:, j]
+        else:
+            e = np.zeros(x.p)
+            e[j] = 1.
+            columns[j] = x.T @ (x @ e)
+    elif axes:
+        c = _gram_sel(x, None, cy=axes)
+        columns = {b: c[:, j] for j, b in enumerate(axes)}
+    answers = {}
+    cells = {}
+    for i, (a, b) in keys.items():
+        if a is None or b is None:
+            answers[i] = columns[b if a is None else a].view()
+        elif b in columns:
+            answers[i] = columns[b][a]
+        elif a in columns:
+            answers[i] = columns[a][b]
+        else:
+            key = min(a, b), max(a, b)
+            if key not in cells:
+                cells[key] = _gram_sel(x, [a], cy=[b])[0, 0]
+            answers[i] = cells[key]
+    return answers

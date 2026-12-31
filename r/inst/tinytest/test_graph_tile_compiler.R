@@ -49,7 +49,7 @@ plain <- design_fuse({
 })
 expect_equal(plain, list(G = expected$G, B = crossprod(X, weights * Y)))
 
-## Returning a row intermediate or using it in a second reduction keeps
+## Returning a row intermediate is supported. A separate consumer keeps
 ## the shared operation live. Reject other prediction shapes as well.
 eligible <- design_fuse({
     eta <- X %*% b
@@ -58,7 +58,7 @@ eligible <- design_fuse({
     c(length(tile_plans(ans)), length(tile_plans(c(ans, list(w)))),
       length(tile_plans(c(ans, list(mean(eta))))))
 })
-expect_identical(eligible, c(1L, 0L, 0L))
+expect_identical(eligible, c(1L, 1L, 0L))
 expect_equal(design_fuse({
     eta <- X %*% cbind(b, b)
     length(tile_plans(list(crossprod(X, weights = eta), crossprod(X, eta * y))))

@@ -1125,46 +1125,14 @@ typedef struct {
     void *out;
 } rows_op_job;
 
-/* Bound the lookup and first-row arrays together by the size of the
-   row map. Rebuild on each call because NumPy codes can change. */
-static xtx_len factor_groups(const sctx *S, int **ids, int **first)
-{
-    if (S->n <= 1 || S->n > INT_MAX) return 0;
-    const int *codes[SMAXC];
-    int levels[SMAXC], k = 0, size = 1;
-    for (int t = 0; t < S->nt; t++) {
-        const sterm *T = &S->t[t];
-        if (T->nn) return 0;
-        for (int f = 0; f < T->nf; f++) {
-            int L = T->nrc[f], j = 0;
-            if (T->adj[f] || L < 1) return 0;
-            while (j < k && codes[j] != T->code[f]) j++;
-            if (j < k) {
-                if (levels[j] != L) return 0;
-                continue;
-            }
-            if (k == SMAXC || size > S->n / 2 / L) return 0;
-            size *= L;
-            codes[k] = T->code[f];
-            levels[k++] = L;
-        }
-    }
-    if (!k) return 0;
-    *ids = xtx_alloc(S->n, sizeof(int));
-    return xtx_code_groups(k, codes, levels, S->n, size, ids, first);
-}
-
 static void predict_rows(const jspec *X, const xtx_jrows *J, const double *V,
                          int threads, double *q, const double *b, double *xb)
 {
-    int *ids = NULL, *first = NULL;
-    xtx_len m = X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
-    xtx_rows_predict(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q, b, xb);
-    /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
-    if (m > 0) for (xtx_len i = X->n; i-- > 0;) {
-        q[i] = q[ids[i] - 1];
-        if (xb) xb[i] = xb[ids[i] - 1];
-    }
+    xtx_partition g = {0};
+    if (!X->s && !X->D2) g = xtx_factor_groups(&X->D->S);
+    xtx_rows_predict(J, g.first, g.count ? g.count : X->n, V, threads, q, b, xb);
+    xtx_expand_rows(g, X->n, q);
+    if (xb) xtx_expand_rows(g, X->n, xb);
 }
 
 static void do_rows_op(void *v)
@@ -3778,11 +3746,20 @@ typedef struct {
     int p, order, threads, ok;
     xtx_expr_program program;
     double *gram, *rhs, value;
+    int outputs;
+    const int *kind;
+    double *dest[XTX_EXPR_MAX];
 } expr_job;
 
 static void do_expr(void *v)
 {
     expr_job *a = v;
+    if (a->outputs) {
+        if (!xtx_panel_inputs(&a->program, a->outputs, a->kind, a->kind + a->outputs)) return;
+        a->ok = xtx_panel_run(a->S, a->matrix, a->n, a->p, a->b, &a->program,
+                              a->outputs, a->kind, a->kind + a->outputs, a->dest, a->threads);
+        return;
+    }
     if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
         (a->b && !xtx_core_safe_product(a->b, a->p))) return;
     xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
@@ -3804,15 +3781,17 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     int p, g, h, sum, threads, width;
     PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
-    PyArrayObject *ops;
+    PyArrayObject *ops, *panel = NULL;
+    PyObject *stored = NULL;
+    double *stores[XTX_EXPR_MAX] = {0};
     const double *values[XTX_EXPR_MAX];
     xtx_len lengths[XTX_EXPR_MAX];
     const design *D = NULL;
     held refs = {0};
     expr_job job = {0};
     (void) self;
-    if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
+    if (!PyArg_ParseTuple(args, "OOO!O!iiii|O!", &x, &b, &PyArray_Type, &ops,
+                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads, &PyArray_Type, &panel)) return NULL;
     if (PyArray_Check(x) ? PyArray_NDIM((PyArrayObject *) x) != 2 || PyArray_DIM((PyArrayObject *) x, 1) > INT_MAX : !a_design(x, &D)) {
         if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "expected a design or a matrix");
         return NULL;
@@ -3830,9 +3809,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         values[i] = (const double *) PyArray_DATA(a);
         lengths[i] = PyArray_SIZE(a);
     }
-    if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, values, NULL, lengths, g, h, sum) ||
-        (job.program.uses_eta && b == Py_None)) goto done;
+    if ((!panel || PyArray_NDIM(panel) == 1 || PyArray_DIM(ops, 0)) && !xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
+                       (int) count, values, NULL, lengths, g, h, sum)) goto done;
+    if (job.program.uses_eta && b == Py_None) goto done;
     if (!D) {
         if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
     } else job.S = &D->S;
@@ -3841,6 +3820,40 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     job.p = p;
     job.order = h >= 0 ? 2 : g >= 0;
     job.threads = threads_of(threads);
+    /* A vector lists row registers, a matrix describes a panel. */
+    if (panel && PyArray_NDIM(panel) == 1) {
+        if (PyArray_TYPE(panel) != NPY_INT || !PyArray_ISCARRAY_RO(panel) ||
+            PyArray_SIZE(panel) > job.program.nodes) goto done;
+        stored = PyTuple_New(PyArray_SIZE(panel));
+        if (!stored) goto done;
+        job.program.stores = stores;
+        for (int i = 0; i < PyArray_SIZE(panel); i++) {
+            int j = ((int *)PyArray_DATA(panel))[i];
+            if (j < 0 || j >= job.program.nodes || stores[j]) goto done;
+            npy_intp length = n;
+            PyObject *v = PyArray_EMPTY(1,&length,NPY_DOUBLE,0);
+            if (!v) goto done;
+            PyTuple_SET_ITEM(stored,i,v);
+            stores[j] = PyArray_DATA((PyArrayObject *)v);
+        }
+    } else if (panel) {
+        if (PyArray_TYPE(panel) != NPY_INT || !PyArray_ISCARRAY_RO(panel) ||
+            PyArray_NDIM(panel) != 2 || PyArray_DIM(panel, 0) != 2 ||
+            PyArray_DIM(panel, 1) < 1 || PyArray_DIM(panel, 1) > XTX_EXPR_MAX) goto done;
+        job.outputs = (int) PyArray_DIM(panel, 1);
+        job.kind = (const int *) PyArray_DATA(panel);
+        out = PyTuple_New(job.outputs);
+        if (!out) goto done;
+        for (int i = 0; i < job.outputs; i++) {
+            npy_intp size = xtx_panel_length(job.kind[i], n, p);
+            PyObject *v = size ? PyArray_EMPTY(1, &size, NPY_FLOAT64, 0) : NULL;
+            if (!v) { Py_CLEAR(out); goto done; }
+            PyTuple_SET_ITEM(out, i, v);
+            job.dest[i] = (double *) PyArray_DATA((PyArrayObject *) v);
+        }
+        if (run_core(do_expr, &job) < 0 || !job.ok) Py_CLEAR(out);
+        goto done;
+    }
     npy_intp dims[] = {p, p};
     if (job.order) {
         rhs = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
@@ -3853,8 +3866,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         job.gram = (double *) PyArray_DATA((PyArrayObject *) gram);
     }
     if (run_core(do_expr, &job) == 0 && job.ok)
-        out = Py_BuildValue("OOd", gram ? gram : Py_None, g >= 0 ? rhs : Py_None, job.value);
+        out = Py_BuildValue(stored ? "OOdO" : "OOd", gram ? gram : Py_None, g >= 0 ? rhs : Py_None, job.value, stored);
 done:
+    Py_XDECREF(stored);
     Py_XDECREF(gram);
     Py_XDECREF(rhs);
     release(&refs);
@@ -3863,6 +3877,73 @@ done:
 }
 
 typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
+typedef struct {
+    const sctx *S;
+    const double *X, *R;
+    const int *pivot;
+    xtx_len n, rs, cs;
+    int p, threads;
+    double *out;
+    const char *err;
+} factor_call;
+
+static void do_factor_quad(void *v)
+{
+    factor_call *a = v;
+    xtx_rows *rows = a->S ? xtx_rows_new(a->S,XTX_ROWS_FORMULAIC,NAN) : NULL;
+    /* Codes may be mutable. A partition only lives for this call. */
+    xtx_partition g = {0};
+    if (a->S) g = xtx_factor_groups(a->S);
+    a->err = xtx_factor_quad(rows,a->X,a->rs,a->cs,a->n,a->p,a->R,a->pivot,g,a->threads,a->out);
+}
+
+static PyObject *py_factor_quad(PyObject *self, PyObject *args)
+{
+    PyObject *x, *pivot;
+    PyArrayObject *R;
+    factor_call a = {0};
+    (void)self;
+    if (!PyArg_ParseTuple(args,"OO!Oi",&x,&PyArray_Type,&R,&pivot,&a.threads)) return NULL;
+    if (PyArray_Check(x)) {
+        PyArrayObject *X = (PyArrayObject *)x;
+        if (PyArray_NDIM(X)!=2 || PyArray_DIM(X,1)>INT_MAX || PyArray_TYPE(X)!=NPY_DOUBLE ||
+            !PyArray_ISALIGNED(X) || !PyArray_ISNOTSWAPPED(X)) goto invalid;
+        a.n = PyArray_DIM(X,0);
+        a.p = (int)PyArray_DIM(X,1);
+        a.rs = PyArray_STRIDE(X,0)/(npy_intp)sizeof(double);
+        a.cs = PyArray_STRIDE(X,1)/(npy_intp)sizeof(double);
+        a.X = PyArray_DATA(X);
+    } else {
+        const design *D = NULL;
+        if (!a_design(x,&D)) return NULL;
+        a.S = &D->S;
+        a.n = a.S->n;
+        a.p = a.S->p;
+    }
+    if (PyArray_NDIM(R)!=2 || PyArray_DIM(R,0)!=a.p || PyArray_DIM(R,1)!=a.p ||
+        PyArray_TYPE(R)!=NPY_DOUBLE || !PyArray_ISFARRAY_RO(R) || !PyArray_ISNOTSWAPPED(R)) goto invalid;
+    a.R = PyArray_DATA(R);
+    if (pivot != Py_None) {
+        PyArrayObject *P = (PyArrayObject *)pivot;
+        if (!PyArray_Check(P) || PyArray_NDIM(P)!=1 || PyArray_SIZE(P)!=a.p ||
+            PyArray_TYPE(P)!=NPY_INT || !PyArray_ISCARRAY_RO(P) || !PyArray_ISNOTSWAPPED(P)) goto invalid;
+        a.pivot = PyArray_DATA(P);
+    }
+    npy_intp n = a.n;
+    PyObject *out = PyArray_EMPTY(1,&n,NPY_DOUBLE,0);
+    if (!out) return NULL;
+    a.out = PyArray_DATA((PyArrayObject *)out);
+    if (run_core(do_factor_quad,&a)<0 || a.err) {
+        Py_DECREF(out);
+        if (a.err) PyErr_SetString(PyExc_ValueError,a.err);
+        return NULL;
+    }
+    return out;
+invalid:
+    PyErr_SetString(PyExc_ValueError,"invalid matrix, factor or pivot dimensions or storage");
+    return NULL;
+}
+
 static void do_dense_quad(void *v)
 {
     dquad_job *a = v;
@@ -4289,6 +4370,7 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
+    {"factor_quad", py_factor_quad, METH_VARARGS, "Squared row norms after a triangular solve."},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},

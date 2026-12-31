@@ -437,7 +437,24 @@ xtx_block_record <- function(f, op) function(...) {
         }
         return(f(...))
     }
-    ## (diag() of a deferred matrix reads its shape and then its elements)
+    ## Preserve the main diagonal as one operation for the planner.
+    ## Other forms of diag() read the shape and then the elements.
+    if (op == "diag" && nodes[1L] &&
+        (is.null(names(args)) || names(args)[1L] %in% c("", "x")) &&
+        (length(args) == 1L || (length(args) == 2L && identical(names(args)[2L], "names") &&
+            (identical(args[[2L]], TRUE) || identical(args[[2L]], FALSE))))) {
+        x <- args[[1L]]
+        graph <- x$graph
+        source <- if (x$op == "t" && xtx_graph_node(x$args[[1L]])) x$args[[1L]] else x
+        kind <- graph$records[[source$id]][1L]
+        if (!isTRUE(graph$compress) &&
+            (kind == the$plan$kind[["right_transpose"]] ||
+             kind %in% the$plan$kind[c("gram", "cross")] &&
+             inherits(source$args[[1L]], c("xtx_matrix", "xtx_t")))) {
+            d <- xtx_defer("diag", list(x))
+            return(if (identical(args$names, FALSE)) xtx_defer("unname", list(d)) else d)
+        }
+    }
     if (op == "diag" && nodes[1L] && is.matrix(args[[1L]])) return(f(...))
     if (nodes[1L] && xtx_block_table[[op]] == "first" && !nzchar(names(args)[1L] %||% "")) return(f(...))
     xtx_defer(op, args, op %in% xtx_block_scans)

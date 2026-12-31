@@ -544,6 +544,8 @@ typedef struct {
     xtx_len n;
     int nodes, uses_eta, g, h, sum;
     xtx_expr_step steps[XTX_EXPR_MAX];
+    /* Optional row outputs indexed by instruction. Workers write disjoint ranges. */
+    double **stores;
 } xtx_expr_program;
 /* One on success, zero for malformed instructions or invalid dimensions.
    integers is NULL, or a parallel array that holds the pointers of integer
@@ -554,6 +556,22 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
                   int inputs, const double *const *values, const int *const *integers,
                   const xtx_len *lengths, int g, int h, int sum);
 double xtx_tile_expr(const void *, xtx_len, int, const double *, const double *, double *, double *);
+
+/* Extend a scalar sum without rounding at block boundaries. */
+long double xtx_accumulate(long double total, const double *x, int n);
+
+/* Sum of products over a block. A null x supplies ones. */
+double xtx_block_dot(const double *x, const double *y, int nb);
+
+/* Multiple consumers of one numeric panel. kind and root have count
+   entries each. A root of -1 supplies ones. Output buffers are distinct,
+   owned by the host and discarded together on a zero return. */
+xtx_len xtx_panel_length(int kind, xtx_len n, int p);
+/* Validate input finiteness and direct multiplier bounds before xtx_panel_run, before any design conversion. */
+int xtx_panel_inputs(const xtx_expr_program *prog, int count, const int *kind, const int *root);
+int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+                  const double *beta, const xtx_expr_program *prog, int count,
+                  const int *kind, const int *root, double **out, int threads);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
@@ -714,6 +732,20 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
+/* Identical design rows, numbered from one in first-appearance order.
+   count == 0 means no partition. map has n entries and first has count.
+   Form a partition from factor codes only when repeats are guaranteed. */
+typedef struct { xtx_len count; const int *map, *first; } xtx_partition;
+xtx_partition xtx_factor_groups(const sctx *S);
+void xtx_expand_rows(xtx_partition g, xtx_len n, double *out);
+
+/* Squared row norms after right division by an upper triangular factor.
+   Supply structured rows with an optional partition, or X with element
+   strides rs, cs and an empty partition. Optional zero-based pivot.
+   Returns a validation error or NULL on success. */
+const char *xtx_factor_quad(const xtx_rows *rows, const double *X, xtx_len rs, xtx_len cs,
+                            xtx_len n, int p, const double *R, const int *pivot,
+                            xtx_partition g, int threads, double *out);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
@@ -1234,7 +1266,11 @@ enum {
     XTX_OP_LOOKUP,		/* g, M: the row of M of the group of each row */
     XTX_OP_SWEEP,		/* X: each column with one number of its own */
     XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
-    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
+    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT, XTX_OP_COLSUM,
+    XTX_OP_SELECTION,           /* host-validated matrix index on one result */
+    XTX_OP_DIAGONAL,            /* main diagonal of a matrix result */
+    XTX_OP_SOLVE,               /* default host solve with a right-hand side */
+    XTX_OP_RIGHT_TRANSPOSE      /* M times a transposed design D, operands M and D */
 };
 /* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
    request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this
@@ -1248,10 +1284,10 @@ enum {
     XTX_VALUE_DENSE,		/* a design in memory that is one matrix, without weights, with rows and columns */
     XTX_VALUE_DESIGN,		/* one that the structured kernels take */
     XTX_VALUE_COMBINED,		/* another design in memory: a sum of two, or some columns */
-    XTX_VALUE_SCALED
+    XTX_VALUE_SCALED, XTX_VALUE_NUMERIC /* plain structured design without factors */
 };
 typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_value;
-/* The steps, in the order to run them. A host that cannot do ROWS, GRAM, PREDICT or COPY (a value out of the range of a
+/* The steps, in the order to run them. A host that cannot do ROWS, PANEL, GRAM, PREDICT or COPY (a value out of the range of a
    kernel) marks the operations that the step computes as declined and asks for another plan. */
 enum {
     XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
@@ -1259,6 +1295,7 @@ enum {
     XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
     XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions g, h and total (-1: none),
                                    the dimensions of the response, 1 for a sum of logicals, the number of inputs,
+                                   store count, parallel arrays of targets, registers and ranks,
                                    the inputs, the instructions (three numbers each) */
     XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
     XTX_STEP_PREDICT,		/* X b, diag(X V X') */
@@ -1267,7 +1304,13 @@ enum {
     XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
     XTX_STEP_COPY,		/* operation, the one with the same Gram matrix */
     XTX_STEP_DROP,		/* nothing reads these values any more */
-    XTX_STEP_COLLECT		/* turn the values of these requested operations into what the caller gets */
+    XTX_STEP_PANEL,             /* design, beta, inputs, outputs, then arrays of output ids, kinds,
+                                   expression roots (-1 for ones), dimensions, input ids, code triples */
+    XTX_STEP_SELECTION,         /* design, then readers of the same unweighted Gram */
+    XTX_STEP_DIAGONAL,          /* diagonal result, design, weights or NONE */
+    XTX_STEP_COLLECT,		/* turn the values of these requested operations into what the caller gets */
+    XTX_STEP_SOLVE,             /* adjacent default solves on the same producer, in call order */
+    XTX_STEP_CONTRACTION        /* main diagonal result, M, D for diag(M D') */
 };
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */

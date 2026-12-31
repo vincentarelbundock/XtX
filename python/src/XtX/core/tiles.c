@@ -735,6 +735,7 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
 {
     if (!p) return 0;
     p->nodes = 0;
+    p->stores = NULL;
     if (n < 0 || n > PTRDIFF_MAX / (xtx_len)sizeof(double) ||
         !ops || nodes < 1 || nodes > XTX_EXPR_MAX ||
         inputs < 0 || inputs > XTX_EXPR_MAX || (inputs && (!values || !lengths)) ||
@@ -792,13 +793,11 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
 
 /* Bound stack scratch for the longest legal program on every worker.
    The caller discards all partial reductions on a nonfinite return. */
-double xtx_tile_expr(const void *context, xtx_len first, int n,
-                     const double *eta, const double *q, double *g, double *h)
+static double eval_expr(const xtx_expr_program *p, xtx_len first, int n,
+                        const double *eta, double *g, double *h, double **save)
 {
-    const xtx_expr_program *p = context;
     if (!p || !p->nodes || first < 0 || n < 0 || first > p->n - n ||
         (n && p->uses_eta && !eta)) return NAN;
-    (void)q;
     const double *v[XTX_EXPR_MAX];
     enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
     double tmp[XTX_EXPR_MAX][EXPR_ROWS];
@@ -858,6 +857,10 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
             } else if (s->check && !xtx_core_all_finite(v[j], m)) return NAN;
         }
+        if (save) for (int j = 0; j < p->nodes; j++)
+            if (save[j]) memcpy(save[j]+off, v[j], m*sizeof(double));
+        if (p->stores) for (int j = 0; j < p->nodes; j++)
+            if (p->stores[j]) memcpy(p->stores[j]+first+off, v[j], m*sizeof(double));
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
             else memcpy(g+off, v[p->g], m*sizeof(double));
@@ -866,11 +869,205 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
             if (p->h < 0) memset(h+off, 0, m*sizeof(double));
             else memcpy(h+off, v[p->h], m*sizeof(double));
         }
-        if (p->sum >= 0) {
-            const double *z = v[p->sum];
-            for (int i = 0; i < m; i++) total += z[i];
-        }
+        if (p->sum >= 0) total = xtx_accumulate(total,v[p->sum],m);
         off += m;
     }
     return (double)total;
+}
+
+double xtx_tile_expr(const void *context, xtx_len first, int n,
+                     const double *eta, const double *q, double *g, double *h)
+{
+    (void)q;
+    return eval_expr(context, first, n, eta, g, h, NULL);
+}
+
+xtx_len xtx_panel_length(int kind, xtx_len n, int p)
+{
+    switch (kind) {
+    case XTX_OP_PRODUCT: return n;
+    case XTX_OP_SUM: return 1;
+    case XTX_OP_CROSS: case XTX_OP_COLSUM: case XTX_OP_GRAM_DIAGONAL: return p;
+    default: return 0;
+    }
+}
+
+/* The expression bytecode runs once per panel. Borrow ordinary input
+   vectors and save only computed roots. The column reductions share a
+   flush schedule since each accumulates one number per column. */
+typedef struct {
+    int kind, root;
+    double *out, **acc;
+    long double *total;
+} consumer;
+
+typedef struct {
+    plan layout;
+    const xtx_expr_program *prog;
+    int count, *slot, *bad;
+    consumer *ops;
+    xtx_sums *sums;
+    double **buf;
+} panel_job;
+
+static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+{
+    panel_job *job = ctx;
+    const plan *a = &job->layout;
+    const xtx_expr_program *prog = job->prog;
+    int p = a->p, B = a->rows;
+    double *X = job->buf[t], *eta = X + (xtx_len) p*B;
+    double *scratch = eta + (prog->uses_eta ? B : 0);
+    double *save[XTX_EXPR_MAX];
+    for (int j = 0; j < prog->nodes; j++)
+        save[j] = job->slot[j] < 0 ? NULL : scratch + (xtx_len) B*job->slot[j];
+    if (first) for (int k = 0; k < job->count; k++) {
+        consumer *c = job->ops+k;
+        if (c->acc) xtx_zero(c->acc[t],p);
+        if (c->total) c->total[t] = 0;
+    }
+    for (xtx_len i = start; i < end && !job->bad[t]; ) {
+        int m = end-i < B ? (int)(end-i) : B;
+        m = (int)xtx_sums_room(job->sums+t,m);
+        pack_numeric(a,i,m,X);
+        if (prog->uses_eta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,eta,1);
+        if (prog->nodes && !isfinite(eval_expr(prog,i,m,eta,NULL,NULL,save))) {
+            job->bad[t] = 1;
+            return;
+        }
+        for (int k = 0; k < job->count; k++) {
+            consumer *c = job->ops+k;
+            int j = c->root;
+            const double *v = j < 0 ? NULL : save[j] ? save[j] :
+                prog->steps[j].op == XTX_EXPR_ETA ? eta : prog->steps[j].input+i;
+            if (c->kind == XTX_OP_PRODUCT) {
+                memcpy(c->out+i,v,sizeof(double)*m);
+            } else if (c->kind == XTX_OP_SUM) {
+                c->total[t] = xtx_accumulate(c->total[t],v,m);
+            } else {
+                if (v && prog->steps[j].op != XTX_EXPR_INPUT && !xtx_core_safe_product(v,m)) { job->bad[t] = 1; return; }
+                double *o = c->acc[t];
+                if (c->kind == XTX_OP_CROSS) xtx_dgemv("T",m,p,1,X,m,v,1,1,o,1);
+                else for (int h = 0; h < p; h++) {
+                    const double *x = X + (xtx_len)h*m;
+                    if (!v) o[h] += xtx_block_dot(c->kind == XTX_OP_COLSUM ? NULL : x,x,m);
+                    else {
+                        /* Independent chains as in xtx_block_dot. */
+                        double z[4] = {0};
+                        int r = 0;
+                        for (; r+4 <= m; r += 4)
+                            for (int u = 0; u < 4; u++) z[u] += (x[r+u]*v[r+u])*x[r+u];
+                        for (; r < m; r++) z[0] += (x[r]*v[r])*x[r];
+                        o[h] += (z[0]+z[1]) + (z[2]+z[3]);
+                    }
+                }
+            }
+        }
+        xtx_sums_add(job->sums+t,m);
+        i += m;
+    }
+    if (last && !job->bad[t]) xtx_sums_end(job->sums+t);
+}
+
+/* Check all external inputs before a nonfinite operand can waste a
+   whole traversal. Only direct multipliers need product bounds. In particular
+   the R host can decline before converting every integer column. */
+int xtx_panel_inputs(const xtx_expr_program *prog, int count, const int *kind, const int *root)
+{
+    if (count < 1 || count > XTX_EXPR_MAX || prog->nodes < 0 || prog->nodes > XTX_EXPR_MAX) return 0;
+    int multiplier[XTX_EXPR_MAX] = {0};
+    for (int k = 0; k < count; k++) {
+        int j = root[k];
+        if (j < -1 || j >= prog->nodes) return 0;
+        if (j >= 0 && (kind[k] == XTX_OP_CROSS || kind[k] == XTX_OP_GRAM_DIAGONAL)) multiplier[j] = 1;
+    }
+    for (int j = 0; j < prog->nodes; j++) {
+        const xtx_expr_step *s = prog->steps+j;
+        if (s->op != XTX_EXPR_INPUT) continue;
+        xtx_len len = s->a ? prog->n : 1;
+        if (s->input) {
+            if (multiplier[j] ? !xtx_core_safe_product(s->input,len) :
+                                !xtx_core_all_finite(s->input,len)) return 0;
+        } else {
+            for (xtx_len i = 0; i < len; i++) if (s->integer[i] == INT_MIN) return 0;
+        }
+    }
+    return 1;
+}
+
+int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+                  const double *beta, const xtx_expr_program *prog, int count,
+                  const int *kind, const int *root, double **out, int threads)
+{
+    if (n < 1 || p < 1 || count < 1 || count > XTX_EXPR_MAX ||
+        (prog->nodes && prog->n != n) || (prog->uses_eta && (!beta || !xtx_core_safe_product(beta,p)))) return 0;
+    if (S) {
+        if (S->n != n || S->p != p) return 0;
+        for (int i = 0; i < S->nt; i++) if (S->t[i].nf) return 0;
+    } else if (!matrix) return 0;
+    int slot[XTX_EXPR_MAX], slots = 0, reductions = 0;
+    for (int j = 0; j < prog->nodes; j++) slot[j] = -1;
+    consumer *ops = xtx_alloc(count,sizeof(consumer));
+    for (int k = 0; k < count; k++) {
+        int j = root[k], op = kind[k];
+        if (!xtx_panel_length(op,n,p) || j < -1 || j >= prog->nodes ||
+            (j >= 0 && op == XTX_OP_COLSUM) ||
+            (j < 0 && op != XTX_OP_COLSUM && op != XTX_OP_GRAM_DIAGONAL)) return 0;
+        if (j >= 0) {
+            const xtx_expr_step *s = prog->steps+j;
+            if (s->op != XTX_EXPR_ETA && !(s->op == XTX_EXPR_INPUT && s->input && s->a) &&
+                slot[j] < 0) slot[j] = slots++;
+        }
+        reductions += op != XTX_OP_PRODUCT && op != XTX_OP_SUM;
+        ops[k] = (consumer){.kind=op,.root=j,.out=out[k]};
+    }
+    if (!S && !xtx_core_safe_product(matrix,n*p)) return 0;
+    xtx_len width = (xtx_len)p + slots + prog->uses_eta;
+    int B = xtx_block_rows(width,XTX_BLAS_PANEL);
+    if (n < B) B = (int)n;
+    double work = (double)p*(1+reductions+prog->uses_eta) + prog->nodes;
+    double acc = (double)p*reductions;
+    int T = xtx_reduce_threads(threads,n,n*work,acc);
+    /* Include packed rows and worst-case secondary totals. */
+    double bytes = (width*B + 2*acc)*sizeof(double);
+    if (bytes > XTX_RED_MAX_BYTES) return 0;
+    if (T*bytes > XTX_RED_MAX_BYTES) T = (int)(XTX_RED_MAX_BYTES/bytes);
+    panel_job job = {.layout={.design=S,.matrix=matrix,.n=n,.p=p,.rows=B,.beta=beta},
+                     .prog=prog,.count=count,.slot=slot,.ops=ops};
+    job.bad = xtx_alloc(T,sizeof(int));
+    job.buf = xtx_alloc(T,sizeof(double *));
+    for (int t = 0; t < T; t++) {
+        job.bad[t] = 0;
+        job.buf[t] = xtx_alloc(width*B,sizeof(double));
+    }
+    for (int k = 0; k < count; k++) {
+        consumer *c = ops+k;
+        if (c->kind == XTX_OP_SUM) c->total = xtx_alloc(T,sizeof(long double));
+        else if (c->kind != XTX_OP_PRODUCT) c->acc = xtx_chunk_acc(c->out,T,p);
+    }
+    job.sums = xtx_alloc(T,sizeof(xtx_sums));
+    for (int t = 0; t < T; t++) {
+        double *part[XTX_EXPR_MAX];
+        xtx_len len[XTX_EXPR_MAX];
+        int j = 0;
+        for (int k = 0; k < count; k++) if (ops[k].acc) {
+            part[j] = ops[k].acc[t];
+            len[j++] = p;
+        }
+        xtx_len rows = xtx_chunk_start(n,T,t+1,1) - xtx_chunk_start(n,T,t,1);
+        xtx_sums_init(job.sums+t,rows,acc,j,part,len);
+    }
+    xtx_reduce_batches(n,T,1,1,work,panel_batch,&job);
+    for (int t = 0; t < T; t++) if (job.bad[t]) return 0;
+    for (int k = 0; k < count; k++) {
+        consumer *c = ops+k;
+        if (c->acc) xtx_combine(c->acc,T,p);
+        if (c->total) {
+            long double s = 0;
+            for (int t = 0; t < T; t++) s += c->total[t];
+            *c->out = (double)s;
+        }
+        if (!xtx_core_all_finite(c->out,xtx_panel_length(c->kind,n,p))) return 0;
+    }
+    return 1;
 }

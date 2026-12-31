@@ -171,6 +171,42 @@ def _crossprod(x, *args, **kw):
 _MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
 
 
+def _matrix_product(node):
+    """Products known to produce an ordinary two-dimensional ndarray."""
+    while (node.fun is _transpose or node.fun is np.transpose) and len(node.args) == 1 and not node.kw:
+        if node.value is not _missing or not isinstance(node.args[0], _Node):
+            return False
+        node = node.args[0]
+    if node.graph.compress or node.graph.closed or node.value is not _missing:
+        return False
+    from ._design import Design, Transposed
+
+    if node.fun is Design.crossprod.__wrapped__:
+        return len(node.args) == 1 and type(node.args[0]) is Design and node.kw.keys() <= {"weights"}
+    if node.fun is operator.matmul:
+        a, b = node.args
+        if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
+                and a.fun is operator.matmul and type(a.args[0]) is Design):
+            v = a.args[1]
+            return type(v) is np.ndarray and v.ndim == 2
+        return type(a) is Transposed and type(b) is Design and a.design is b
+    return False
+
+
+def _main_diagonal(func, args, kw):
+    """Recognize exact default options without coercing arrays or accepting duplicate arguments."""
+    defaults = (("k", 0),) if func is np.diag else (("offset", 0), ("axis1", 0), ("axis2", 1))
+    if func is np.trace:
+        defaults += (("dtype", None), ("out", None))
+    if len(args) > len(defaults) or not kw.keys() <= {name for name, _ in defaults[len(args):]}:
+        return False
+    for i, (name, default) in enumerate(defaults):
+        v = args[i] if i < len(args) else kw.get(name, default)
+        if type(v) is not type(default) or v != default:
+            return False
+    return True
+
+
 @cache
 def _operands():
     """The classes of the operands of a product. (An import in a function takes time at each call.)"""
@@ -295,6 +331,13 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
             raise AttributeError(f"A design_fuse() operation has no attribute {name!r}.")
         if name in _MUTATORS:
             raise TypeError("Use compute() before mutating an array.")
+        if name in ("diagonal", "trace") and _matrix_product(self):
+            def method(*args, **kw):
+                func = np.trace if name == "trace" else np.diagonal
+                if _main_diagonal(func, args, kw):
+                    return func(self)
+                return getattr(self.graph.compute(self), name)(*args, **kw)
+            return method
         return getattr(self.graph.compute(self), name)
 
     def __bool__(self):
@@ -303,6 +346,13 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     def __array_function__(self, func, types, args, kwargs):
         if kwargs.get("out") is not None:
             raise TypeError("Use compute() before writing into an output array.")
+        if func in (np.diag, np.diagonal, np.trace) and _matrix_product(self):
+            key = "v" if func is np.diag else "a"
+            if not args and kwargs.get(key) is self:
+                args, kwargs = (self,), {k: v for k, v in kwargs.items() if k != key}
+            if args and args[0] is self and _main_diagonal(func, args[1:], kwargs):
+                diagonal = self.graph.add("diagonal", np.diagonal, (self,), {})
+                return diagonal.sum() if func is np.trace else diagonal
         name = "permute" if func is np.transpose and (kwargs or len(args) > 1) else func.__name__
         return self.graph.add(name, func, args, kwargs, scan=func in (np.sum, np.mean, np.dot))
 
@@ -491,7 +541,7 @@ class Scope(dict):
             return operations
         from ._explain import explain
 
-        return explain(self, value, operations, analyze, any(step == "rows" for step, _ in steps))
+        return explain(self, value, operations, analyze, any(step in ("rows", "panel") for step, _ in steps))
 
     def compute(self, value):
         """Execute the dependencies of value now and cache the requested nodes."""
@@ -545,25 +595,47 @@ class Scope(dict):
             state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
         ready = set()
         for step, ids in self._plan(state)[1]:
-            if step in ("rows", "gram", "predict", "copy"):
+            if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction"):
                 if step == "predict":
                     ans = planner.predict(ids, nodes)
+                elif step == "selection":
+                    ans = planner.selection(ids, get, nodes)
+                elif step == "diagonal":
+                    i, x, w = ids
+                    ans = {i: planner.gram_diagonal(get(x), weights=None if w == planner.NONE else get(w))}
                 elif step == "copy":
                     ans = planner.copy(ids, get, nodes)
                 else:
                     ans = getattr(planner, step)(ids, get)
                 if ans is None:
                     # The rest of the plan needs these: run them apart.
-                    for i in ids[:{"rows": 3, "predict": 2}.get(step, 1)]:
+                    own = ids[4:4 + ids[3]] if step == "panel" else ids[:{"rows": 3, "predict": 2}.get(step, 1)]
+                    if step == "selection":
+                        own = ids[1:]
+                    if step == "rows":
+                        own = (*own, *ids[12:12 + ids[11]])
+                    for i in own:
                         if i >= 0:
                             state[i] |= 8
                     return True
                 for i, x in ans.items():
+                    if nodes[i].fun is np.diag or nodes[i].fun is np.diagonal:
+                        # NumPy returns a read-only diagonal view.
+                        x = x.view()
+                        x.flags.writeable = False
                     nodes[i].value = x
             elif step == "again":
                 return True
             elif step == "counts":
                 requested_counts.set(tuple(nodes[i].args[0] for i in ids if nodes[i].name == "group_count"))
+            elif step == "solve":
+                answers = planner.solves(ids, nodes)
+                if answers is None:
+                    for i in ids:
+                        nodes[i].run()
+                else:
+                    for i, value in zip(ids, answers):
+                        nodes[i].value = value
             elif step == "call":
                 nodes[ids[0]].run()
             elif step == "scores":

@@ -892,7 +892,7 @@ def _is_symmetric(V: np.ndarray) -> bool:
 
 
 @record
-def quadratic_diagonal(x: Any, V: Any) -> Any:
+def quadratic_diagonal(x: Any, V: Any = None, *, factor: Any = None, pivot: Any = None) -> Any:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
     With the covariance matrix of the coefficients, these are the variances of the predictions ``x @ b``.
@@ -903,6 +903,15 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
         A design of any kind, also ``D1 - D0`` and ``D[:, j]``, or a numeric matrix.
     V
         A finite square matrix with one row and one column per column of ``x``. It can be asymmetric.
+    factor
+        In memory, supply a finite nonsingular upper triangular R instead of V.
+        The result is the squared row norms of ``x[:, pivot] @ inv(R)``, computed
+        by blocked triangular solves. Use ``np.linalg.cholesky(A).T`` for the
+        inverse of a positive definite A, or the R of a full-rank QR.
+        Check numerical rank before passing R. Only exact zero pivots are rejected.
+        Designs with repeated factor levels can be faster with V.
+    pivot
+        Optional zero-based column permutation for the factor. Defaults to the original order.
 
     Returns
     -------
@@ -922,6 +931,33 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     >>> np.sqrt(XtX.quadratic_diagonal(D, V)).round(3)  # the standard errors of the fitted values
     array([0.794, 0.52 , 0.52 , 0.794])
     """
+    if factor is not None:
+        if V is not None:
+            raise ValueError("Supply only one of V and factor.")
+        x = unwrap(x)
+        if hasattr(x, "_remote_quad"):
+            raise TypeError("factor requires an in-memory design.")
+        if isinstance(x, Design) and x._scale is None and x._structure is not None:
+            data, p = x._core_design(), x.p
+        else:
+            if isinstance(x, Design) and x._scale is None:
+                x = x._dense
+            data = np.require(floats(x, "`x`"), requirements=["A"])
+            if data.ndim != 2:
+                raise ValueError("`x` must be a design or a matrix.")
+            p = data.shape[1]
+        R = np.require(floats(factor, "`factor`"), requirements=["F", "A"])
+        if R.shape != (p, p):
+            raise ValueError(f"`factor` must be {p} x {p}.")
+        if pivot is not None:
+            pivot = np.asarray(pivot)
+            if (pivot.shape != (p,) or pivot.dtype.kind not in "iu" or
+                    np.any(pivot < 0) or np.any(pivot >= p)):
+                raise ValueError("pivot must permute the columns")
+            pivot = np.require(pivot, dtype=np.intc, requirements=["C", "A"])
+        return _core.factor_quad(data, R, pivot, n_threads())
+    if pivot is not None:
+        raise ValueError("pivot requires factor.")
     x, V = unwrap(x), floats(V, "`V`")
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
         return x._remote_quad(V)

@@ -47,8 +47,12 @@ def _text(code):
         return ["none" if j < 0 else kinds[records[j][0]] for j in ids]
 
     def line(step, s):
+        if step == "diagonal":
+            return kind(s[:1])
+        if step == "panel":
+            return kind(s[4:4 + s[3]])
         if step == "rows":
-            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *s[5:11], *s[11 + s[10]:]]
+            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *s[5:11], *s[12 + 3*s[11] + s[10]:]]
         if step == "gram":
             return [*kind(s[:1]), *(v for j in range(3, len(s), 3) for v in (*kind(s[j:j + 1]), s[j + 2]))]
         return [] if step == "again" else kind(s)

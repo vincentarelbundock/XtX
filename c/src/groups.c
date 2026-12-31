@@ -727,6 +727,47 @@ xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n
     return m;
 }
 
+/* Equality of all factor codes determines the complete row only in
+   the absence of numeric components. Count a shared variable just once.
+   The product is bounded by n-1, so xtx_code_groups uses direct indexing
+   and never searches for duplicates in a potentially unique design. */
+xtx_partition xtx_factor_groups(const sctx *S)
+{
+    xtx_partition none = {0};
+    if (S->n <= 1 || S->n > INT_MAX || !S->p) return none;
+    const int *codes[SMAXC];
+    int levels[SMAXC], k = 0, size = 1;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *T = &S->t[t];
+        if (T->nn) return none;
+        for (int f = 0; f < T->nf; f++) {
+            int L = T->nrc[f], j = 0;
+            if (T->adj[f] || L < 1) return none;
+            while (j < k && codes[j] != T->code[f]) j++;
+            if (j < k) {
+                if (levels[j] != L) return none;
+                continue;
+            }
+            if (k == SMAXC || size > (S->n-1)/L) return none;
+            size *= L;
+            codes[k] = T->code[f];
+            levels[k++] = L;
+        }
+    }
+    if (!k) return none;
+    int *ids = xtx_alloc(S->n, sizeof(int)), *first;
+    xtx_len m = xtx_code_groups(k, codes, levels, (int)S->n, size, &ids, &first);
+    if (m <= 0) return none; /* Missing or out-of-range codes. */
+    return (xtx_partition){m, ids, first};
+}
+
+void xtx_expand_rows(xtx_partition g, xtx_len n, double *out)
+{
+    /* In first-appearance order map[i]-1 <= i, so expansion can use
+       the destination itself as scratch without overwriting a live value. */
+    if (g.count) for (xtx_len i = n; i-- > 0;) out[i] = out[g.map[i]-1];
+}
+
 xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit)
 {
     if (n > INT_MAX) xtx_error("too many rows");

@@ -517,12 +517,63 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' Use this with `x %*% b` inside [design_fuse()] to share prediction work.
 #' @param x A design or numeric matrix.
 #' @param V A finite square numeric matrix with one row per column of `x`.
+#' @param factor In memory, supply a finite nonsingular upper triangular R
+#'   instead of `V`. Compute squared row norms of `x[, pivot] %*% solve(R)`
+#'   by blocked triangular solves. Use `chol(A)` for the inverse of a positive
+#'   definite A, or `qr.R(q)` with `pivot = q$pivot` after checking full rank.
+#'   No numerical rank test is applied. Designs with repeated factor levels
+#'   can be faster with `V`.
+#' @param pivot Optional one-based column permutation. Defaults to the pivot
+#'   attribute of `factor` if present, otherwise the original order.
 #' @return A numeric vector, or a lazy column for a remote design.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
 #' quadratic_diagonal(X, diag(2))
+#' quadratic_diagonal(X, factor = chol(crossprod(X)))
 #' @export
-quadratic_diagonal <- function(x, V) {
+quadratic_diagonal <- function(x, V = NULL, factor = NULL, pivot = NULL) {
+    if (!is.null(factor)) {
+        if (!is.null(V)) stop("Supply only one of V and factor.")
+        if (!is.null(xtx_graph_context$current)) {
+            return(xtx_defer("quadratic_diagonal", list(x, factor = factor, pivot = pivot)))
+        }
+        if (xtx_is_remote(x)) stop("factor requires an in-memory design.")
+        reuse <- getOption("xtx.dedup", "auto")
+        groups <- if (isFALSE(reuse)) FALSE
+        cache <- NULL
+        if (inherits(x, "xtx_matrix") || xtx_is_sub(x)) {
+            if (xtx_is_sub(x) || xtx_is_comb(x)) {
+                x <- as.matrix(x)
+            } else if (identical(x$path, "dense")) {
+                x <- x$dense
+            } else if (!kernel_ok(x)) {
+                x <- as.matrix(x)
+            } else if (!isFALSE(reuse)) {
+                cache <- x$cache
+                groups <- if (isTRUE(reuse)) xtx_dedup_groups(as_jac(x)) else cache$groups
+            }
+        }
+        if (!inherits(x, "xtx_matrix")) {
+            checkmate::assert_matrix(x, mode = "numeric")
+            storage.mode(x) <- "double"
+        }
+        p <- ncol(x)
+        checkmate::assert_matrix(factor, mode = "numeric", nrows = p, ncols = p)
+        storage.mode(factor) <- "double"
+        rank <- attr(factor, "rank", exact = TRUE)
+        if (!is.null(rank) && rank < p) stop("factor is rank deficient.")
+        if (is.null(pivot)) pivot <- attr(factor, "pivot", exact = TRUE)
+        if (!is.null(pivot)) {
+            checkmate::assert_integerish(pivot, lower = 1, upper = p, len = p, any.missing = FALSE, tol = 0)
+            pivot <- as.integer(pivot) - 1L
+        }
+        ans <- .Call(C_xtx_factor_diagonal, x, factor, pivot, design_threads(), groups)
+        if (!is.list(ans)) return(ans)
+        ## Save a newly proven partition for other operations on this design.
+        if (!is.null(cache)) cache$groups <- list(map = ans[[2L]], first = ans[[3L]])
+        return(ans[[1L]])
+    }
+    if (!is.null(pivot)) stop("pivot requires factor.")
     if (!is.null(xtx_graph_context$current)) return(xtx_defer("quadratic_diagonal", list(x, V)))
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
@@ -682,25 +733,20 @@ xtx_dedup_hash_cost <- function(U) {
     H[k] + (H[k + 1L] - H[k]) * (u - x[k]) / (x[k + 1L] - x[k])
 }
 
-## The number of distinct rows below which the search pays, for n rows and
-## the work `cost` per row: the largest U with
-## U < n * (1 - xtx_dedup_hash_cost(U) / cost). The right side decreases
-## as U grows, so it is found by bisection on log(U); 0 when no U qualifies.
+## Return the first integer pattern count that fails the strict savings
+## test, or zero when even one pattern would not pay. The right side
+## decreases as U increases. Searching integer counts avoids a tolerance
+## or iteration budget and keeps the boundary exact for all callers.
 xtx_dedup_limit <- function(n, cost) {
     pays <- function(U) U < n * (1 - xtx_dedup_hash_cost(U) / cost)
-    if (!(n >= 1) || !pays(1)) {
-        return(0)
+    if (n <= 1 || !pays(1)) return(0)
+    lo <- 1
+    hi <- as.double(n)
+    while (hi - lo > 1) {
+        mid <- floor((lo + hi) / 2)
+        if (pays(mid)) lo <- mid else hi <- mid
     }
-    if (pays(n)) {
-        return(n)
-    }
-    lo <- 0
-    hi <- log(n) # pays(exp(lo)), not pays(exp(hi))
-    for (k in 1:30) {
-        mid <- (lo + hi) / 2
-        if (pays(exp(mid))) lo <- mid else hi <- mid
-    }
-    exp(lo)
+    hi
 }
 
 ## Is the number of distinct rows of the inputs of J certainly below

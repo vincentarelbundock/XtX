@@ -486,3 +486,60 @@ SEXP xtx_struct_gram_diag(SEXP x, SEXP w_, SEXP nthreads_)
     UNPROTECT(2);
     return out;
 }
+
+SEXP xtx_factor_diagonal(SEXP x, SEXP factor, SEXP pivot, SEXP threads, SEXP groups)
+{
+    sctx S;
+    const xtx_rows *rows = NULL;
+    const double *X = NULL;
+    int p, np = 0;
+    xtx_len n;
+    if (isMatrix(x) && isReal(x)) {
+        n = nrows(x);
+        p = ncols(x);
+        X = REAL_RO(x);
+    } else {
+        if (!isNewList(x) || !inherits(x,"xtx_matrix")) error("expected a design or matrix");
+        PROTECT(build_sctx(&S,x)); np++;
+        rows = xtx_rows_new(&S,XTX_ROWS_SEQUENTIAL,NA_REAL);
+        n = S.n;
+        p = S.p;
+    }
+    if (!isReal(factor) || !isMatrix(factor) || nrows(factor)!=p || ncols(factor)!=p ||
+        (!isNull(pivot) && (!isInteger(pivot) || XLENGTH(pivot)!=p))) error("invalid factor dimensions");
+    SEXP out = PROTECT(allocVector(REALSXP,n));
+    xtx_partition g = {0};
+    if (rows && isNull(groups)) {
+        g = xtx_factor_groups(&S);
+    } else if (rows && isNewList(groups)) {
+        SEXP map = xtx_field(groups,"map"), first = xtx_field(groups,"first");
+        if (!isInteger(map) || !isInteger(first) || XLENGTH(map)!=n || XLENGTH(first)>n)
+            error("invalid row partition");
+        if (XLENGTH(first)<n) {
+            g = (xtx_partition){XLENGTH(first), INTEGER_RO(map), INTEGER_RO(first)};
+            xtx_len seen = 0;
+            for (xtx_len i = 0; i < n; i++) {
+                int id = g.map[i];
+                if (id < 1 || id > g.count || id > seen+1) error("invalid row partition");
+                if (id > seen) {
+                    if (g.first[seen] != i+1) error("invalid row representative");
+                    seen++;
+                }
+            }
+            if (seen != g.count) error("incomplete row partition");
+        }
+    }
+    const char *err = xtx_factor_quad(rows,X,1,n,n,p,REAL_RO(factor),
+        isNull(pivot) ? NULL : INTEGER_RO(pivot),g,asInteger(threads),REAL(out));
+    if (err) error("%s",err);
+    if (g.count && isNull(groups)) {
+        SEXP result = PROTECT(allocVector(VECSXP,3));
+        SET_VECTOR_ELT(result,0,out);
+        memcpy(INTEGER(SET_VECTOR_ELT(result,1,allocVector(INTSXP,n))),g.map,n*sizeof(int));
+        memcpy(INTEGER(SET_VECTOR_ELT(result,2,allocVector(INTSXP,g.count))),g.first,g.count*sizeof(int));
+        UNPROTECT(np+2);
+        return result;
+    }
+    UNPROTECT(np+1);
+    return out;
+}

@@ -45,7 +45,7 @@ expect_true("tiled row expressions" %in% fit$preview$optimizations)
 expect_true("tiled row expressions" %in% fit$first$optimizations)
 expect_false("tiled row expressions" %in% fit$again$optimizations)
 keep <- step(TRUE, TRUE)
-expect_false("tiled row expressions" %in% keep$first$optimizations)
+expect_true("tiled row expressions" %in% keep$first$optimizations)
 expect_equal(keep$fit, ref)
 options(old)
 
@@ -57,3 +57,31 @@ D <- design_matrix(as.matrix(D))
 dense <- step(TRUE, FALSE)
 expect_true("tiled row expressions" %in% dense$first$optimizations)
 expect_equal(dense$fit, ref[1:3])
+
+## Save several registers, preserving the column name and discarding
+## all worker results when the final response is missing.
+n <- 70007L
+x <- seq(-1, 1, length.out = n)
+D <- design_matrix(~ x, data.frame(x))
+b <- matrix(c(.5, -.25), dimnames = list(NULL, "fit"))
+returned <- function() design_fuse({
+    eta <- D %*% b
+    mu <- plogis(eta)
+    w <- mu * (1 - mu)
+    z <- list(eta, mu, w, crossprod(D, weights = w), crossprod(D, y - mu), sum(eta * y))
+    info <- design_explain(z, analyze = TRUE)
+    list(z, info$optimizations)
+})
+old <- options(xtx.graph_tiles = TRUE)
+for (threads in c(1L, 4L)) for (bad in c(FALSE, TRUE)) {
+    y <- cos(x)
+    if (bad) y[n] <- NA_real_
+    o <- options(xtx.threads = threads, xtx.graph_tiles = FALSE)
+    ref <- returned()[[1L]]
+    options(xtx.graph_tiles = TRUE)
+    got <- returned()
+    expect_equal(got[[1L]], ref)
+    expect_identical("tiled row expressions" %in% got[[2L]], !bad)
+    options(o)
+}
+options(old)

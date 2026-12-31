@@ -78,12 +78,7 @@ collect cross cross
 ## the caller gets the prediction
 R: e = D %*% b; m = exp(e); e; crossprod(D, weights = m); crossprod(D, y - m)
 Python: e = D @ b; m = np.exp(e); e; D.crossprod(weights=m); D.T @ (y - m)
-call product
-call exp
-call subtract
-together gram cross
-drop exp
-drop subtract
+rows gram cross none predicts 3 1 -1 1 0 1 1 -1 -1 9 0 -1 2 0 -1 4 2 1
 collect product gram cross
 
 ## a gradient alone
@@ -279,3 +274,56 @@ drop product
 together gram cross sum
 drop subtract
 collect gram cross sum
+
+## shared prediction and reductions
+R: f = E %*% b; e = y - f; f; crossprod(E, w * e); sum(e * e); colSums(E); gram_diagonal(E, weights = w)
+Python: f = E @ b; e = y - f; f; E.T @ (w * e); (e * e).sum(); E.sum(); gram_diagonal(E, weights=w)
+panel product cross colsum gram_diagonal sum
+collect product cross sum colsum gram_diagonal
+
+## only the diagonal
+R: G = crossprod(D, weights = w); diag(G)
+Python: G = D.crossprod(weights=w); np.diag(G)
+diagonal diagonal
+collect diagonal
+
+## share a projected diagonal and a response
+R: diag(crossprod(E, weights = w)); crossprod(E, y); colSums(E)
+Python: np.diagonal(E.crossprod(weights=w)); E.T @ y; E.sum()
+panel diagonal cross colsum
+collect diagonal cross colsum
+
+## full Gram still needed
+R: G = crossprod(E); diag(G); G
+Python: G = E.crossprod(); np.diag(G); G
+together gram
+call diagonal
+collect gram diagonal
+
+## equivalent diagonals
+R: diag(crossprod(E)); gram_diagonal(E)
+Python: np.diag(E.crossprod()); gram_diagonal(E)
+diagonal diagonal
+copy gram_diagonal diagonal
+collect diagonal gram_diagonal
+
+## diagonal of self product
+R: diag(t(E) %*% E)
+Python: np.diag(E.T @ E)
+diagonal diagonal
+collect diagonal
+
+## independent dense products have no shared preparation
+R: E %*% b; crossprod(E, y); crossprod(E, z)
+Python: E @ b; E.T @ y; E.T @ z
+call product
+together cross cross
+collect product cross cross
+
+## adjacent solves with a shared matrix
+R: A = crossprod(D); solve(A, b); solve(A, V)
+Python: A = D.crossprod(); np.linalg.solve(A, b); np.linalg.solve(A, V)
+together gram
+solve solve solve
+drop gram
+collect solve solve
