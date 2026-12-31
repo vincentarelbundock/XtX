@@ -16,12 +16,22 @@ a row expression now applies to both interfaces.
 3. Both routes enter `compile_rows`. It visits the weighted product,
    transpose product and scalar sum in the same order, irrespective of
    declaration order. The dependency walk emits the instructions and
-   assigns slots for the active operands. The [executor](../../c/src/tiles.c)
-   binds the inputs and runs those instructions.
-4. The C [parity test](../../tools/test-recipe.c) passes one graph to the
-   two entry points. It asks for all seven nonempty output combinations.
-   After mapping external inputs to their slots, it checks the same roots,
-   dependencies and byte-for-byte identical instructions for each request.
+   assigns slots. `write_rows` emits the same step for both callers.
+4. R and Python each decode the step once per plan. A prepared function
+   keeps that step and supplies the requested result indices on each call.
+   The [executor](../../c/src/tiles.c) marks the instructions needed by
+   those results, including whether to project the design.
+
+Only blocks need scheduling. A function declares its results up front.
+The compiler checks graph references throughout and lowers only expressions
+reachable from those results. Unused assignments no longer get a separate
+operand validation pass.
+
+## Earlier prototype through `59eff3f1`
+
+The measurements below predate the single selectable step. The original
+[C parity harness](../../tools/test-recipe.c) expected separately compiled
+programs for the seven output combinations and needs migration.
 
 In `45cbc404` we removed the separate C recipe source language, operation
 name lookup, constant and label protocol, and independent routine for

@@ -82,8 +82,7 @@ search and a comparison with `XtX.fit`'s `xo_products()`.
 ## Products without a predictor
 
 A function can request any combination of a weighted product, a transpose
-product and a sum without projecting a coefficient vector. The same
-compiler chooses the inputs needed by each output subset.
+product and a sum without projecting a coefficient vector. The executor follows the requested outputs back to their inputs at call time.
 
 ```r
 products <- function(X, w, y) {
@@ -185,13 +184,14 @@ a fallback that silently runs an unsupported function.
 The R and Python translators emit the same numbered operation records as
 captured blocks. Both go through the [C planner](../../c/src/plan.c).
 Blocks discover eligible reductions while scheduling. A prepared function
-declares them explicitly and requests each nonempty output subset once.
+declares them explicitly. Both emit one row step through the same binding.
 The same compiler walks the dependencies of the requested reductions.
 It shares repeated calculations with identical operands in the same order
 and with the same type and shape. For example, writing `exp(eta)` in the
 loss, score and weights produces one exponential instruction. It never
-reorders a product or a sum. Each output subset has compact
-instructions with its active input slots. The limits are 128
+reorders a product or a sum. Each result names its final instruction. At call time the executor
+walks backwards from those instructions and skips unused arithmetic.
+The instruction numbers and input slots stay fixed across calls. The limits are 128
 row instructions and 128 inputs and constants combined. No model name
 or distribution family enters the compiler.
 
