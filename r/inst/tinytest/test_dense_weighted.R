@@ -10,7 +10,7 @@ local({
     }
     compare <- function(M, weights) {
         X <- design_matrix(M)
-        step <- XtX:::xtx_prepare_rows(products, X, rows = "w")
+        step <- XtX::design_prepare(products, X, rows = "w")
         b <- seq_len(ncol(M)) / ncol(M)
         for (w in weights) {
             ref <- products(M, b, w)
@@ -48,7 +48,7 @@ local({
         expect_equal(unname(G) / tiny, outer(B[1, ], B[1, ]))
     }
     X <- design_matrix(B)
-    step <- XtX:::xtx_prepare_rows(products, X, rows = "w")
+    step <- XtX::design_prepare(products, X, rows = "w")
     bad <- c(NA_real_, 1)
     expect_true(all(is.na(crossprod(X, X * bad))))
     expect_true(all(is.na(crossprod(X, weights = bad))))

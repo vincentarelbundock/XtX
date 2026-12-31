@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import XtX
-from XtX._prepared import prepare
+from XtX import design_prepare
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
@@ -23,7 +23,7 @@ def weighted(X, b, w):
 
 def grams(X, w):
     D = XtX.from_array(X)
-    step = prepare(weighted, D, rows=["w"])
+    step = design_prepare(weighted, D, rows=["w"])
     for G in (D.T @ (w[:, None] * D), D.crossprod(weights=w),
               step(b=np.zeros(D.p), w=w)["gram"]):
         assert G.shape == (D.p, D.p)
@@ -79,7 +79,7 @@ def test_nonfinite_weight_follows_host_contract():
         expected = X.T @ (w[:, None] * X)
         np.testing.assert_array_equal(D.T @ (w[:, None] * D), expected)
         np.testing.assert_array_equal(D.crossprod(weights=w), expected)
-    step = prepare(weighted, D, rows=["w"])
+    step = design_prepare(weighted, D, rows=["w"])
     with pytest.raises(ValueError, match="non-finite"):
         step(b=np.zeros(2), w=w)
     np.testing.assert_array_equal(step(b=np.zeros(2), w=np.ones(2))["gram"], X.T @ X)

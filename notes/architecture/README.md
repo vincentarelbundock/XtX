@@ -1,13 +1,15 @@
 # Prepare ordinary estimator functions
 
-**Private draft.** Both packages build. See the [latest checks and
+See the [latest checks and
 timings](PIPELINE.md) for factor regressions and downstream migration.
 
 Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
 to local designs or DuckDB. At binding, choose whether to reduce over
 all rows or separately by group. At each call, choose which answers to
-return. The examples below illustrate the intended contract.
+return. Use `design_prepare()` to compile and bind in one call, or
+`design_compile()` to reuse the same plan across data sets. See the
+[public API](audit/API.md).
 
 R braced blocks now accept straight-line algebra. Put helper calls and
 control flow outside the block. R named expressions and Python keyword
@@ -35,7 +37,7 @@ logistic <- function(X, b, y) {
          hessian = crossprod(X, X * (p * q)))
 }
 
-bind <- XtX:::xtx_compile_rows(logistic, fixed = "y")
+bind <- XtX::design_compile(logistic, fixed = "y")
 d <- data.frame(x = mtcars$wt, y = as.double(mtcars$am), cluster_id = mtcars$cyl)
 M <- model.matrix(~ x, d)
 X <- design_matrix(~ x, d)
@@ -74,7 +76,7 @@ Save the function in a source file so Python can inspect it.
 import numpy as np
 from scipy.special import expit
 import XtX
-from XtX._prepared import compile_rows
+from XtX import design_compile
 
 XtX.options(threads=1)
 
@@ -85,7 +87,7 @@ def logistic(X, b, y):
     return dict(gradient=X.T @ ((1 - y) * p - y * q),
                 hessian=X.T @ ((p * q)[:, None] * X))
 
-plan = compile_rows(logistic, fixed=("y",))
+plan = design_compile(logistic, fixed=("y",))
 M = np.column_stack([np.ones(20), np.linspace(-1, 1, 20)])
 X = XtX.from_array(M)
 b = np.array([0.1, -0.2])
@@ -165,7 +167,7 @@ product and a sum without projecting a coefficient vector. The executor follows 
 products <- function(X, w, y) {
     list(gram = crossprod(X, X * w), score = crossprod(X, y), total = sum(y))
 }
-bind_products <- XtX:::xtx_compile_rows(products, coefficients = NULL, rows = c("w", "y"))
+bind_products <- XtX::design_compile(products, coefficients = NULL, rows = c("w", "y"))
 step <- bind_products(X)
 step(w = rep(1, nrow(X)), y = y, outputs = "gram")
 ```
@@ -174,7 +176,7 @@ step(w = rep(1, nrow(X)), y = y, outputs = "gram")
 def products(X, w, y):
     return dict(gram=X.T @ (w[:, None] * X), score=X.T @ y, total=np.sum(y))
 
-products_plan = compile_rows(products, coefficients=None, rows=("w", "y"))
+products_plan = design_compile(products, coefficients=None, rows=("w", "y"))
 step = products_plan.bind(X)
 step(w=np.ones(len(y)), y=y, outputs="gram")
 ```
@@ -216,7 +218,7 @@ b1 <- c(0, 0.5, 0)
 b2 <- c(0, 0.1)
 dense <- location_scale(M1, M2, b1, b2, response)
 designs <- list(X1 = design_matrix(M1), X2 = design_matrix(M2))
-bind_pair <- XtX:::xtx_compile_rows(location_scale, designs = c("X1", "X2"),
+bind_pair <- XtX::design_compile(location_scale, designs = c("X1", "X2"),
                                      coefficients = c("b1", "b2"), fixed = "y")
 evaluate <- bind_pair(designs, fixed = list(y = response))
 all_results <- evaluate(b1 = b1, b2 = b2)
@@ -246,7 +248,7 @@ Save the Python example in a source file.
 ```python
 import numpy as np
 import XtX
-from XtX._prepared import compile_rows
+from XtX import design_compile
 
 XtX.options(threads=1)
 
@@ -273,7 +275,7 @@ b1 = np.array([0., 0.5, 0.])
 b2 = np.array([0., 0.1])
 dense = location_scale(M1, M2, b1, b2, response)
 designs = dict(X1=XtX.from_array(M1), X2=XtX.from_array(M2))
-pair = compile_rows(location_scale, designs=("X1", "X2"),
+pair = design_compile(location_scale, designs=("X1", "X2"),
                     coefficients=("b1", "b2"), fixed=("y",))
 evaluate = pair.bind(designs, fixed={"y": response})
 all_results = evaluate(b1=b1, b2=b2)

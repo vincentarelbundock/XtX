@@ -246,13 +246,51 @@ def _compile(fun, coefficients, columns, designs=("X",)):
         raise ValueError("Expression nesting is too deep.") from err
 
 
-def compile_rows(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
-    """Compile an ordinary function once, without invoking it or retaining its environment.
+def design_compile(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
+    """Compile a function once for repeated evaluation on different data.
 
-    Declare all function arguments by name. Return a dictionary of sums,
-    transpose products and weighted products. Use coefficients=None for
-    expressions without projections. Bind the result to local matrices or
-    to DuckDB designs on the same rows.
+    Save an ordinary undecorated Python function in a source file. XtX
+    inspects its source without calling it. Use required arguments, simple
+    assignments and a final dictionary of named reductions. Keep loops,
+    branching, helper calls and solves in the caller. Captured data and
+    source strings are unsupported.
+
+    Parameters
+    ----------
+    fun : function
+        Return sums (``np.sum(u)``), scores (``X.T @ u``) or products
+        (``X.T @ Z`` or ``X.T @ (w[:, None] * Z)``). Form row vectors with
+        ``X @ b``, arithmetic, ``<``, NumPy exp, log, expm1, log1p, sqrt, abs,
+        maximum or directly imported ``scipy.special.expit``.
+    designs : str or sequence of str
+        Design arguments. All designs must have the same rows.
+    coefficients : str, sequence of str or None
+        Coefficient arguments, each used in a projection. Pass None for a
+        function without projections.
+    fixed, rows : str or sequence of str
+        Row inputs supplied at binding and at each evaluation, respectively.
+        Together the declarations must name every function argument once.
+
+    Returns
+    -------
+    plan
+        Call ``plan.bind(X, fixed=None, by=None, then=None)`` to get an evaluator.
+        See :func:`design_prepare` for binding and output selection.
+
+    Examples
+    --------
+    Save this example in a Python file::
+
+        import numpy as np
+        import XtX
+
+        def objective(X, b, y):
+            e = X @ b - y
+            return dict(loss=np.sum(e * e / 2), score=X.T @ e)
+
+        plan = XtX.design_compile(objective, fixed="y")
+        step = plan.bind(np.eye(2), fixed={"y": [1., 3.]})
+        loss = step(b=[0., 0.], outputs="loss")["loss"]
     """
     designs = _names(designs, "Designs")
     if not designs:
@@ -274,7 +312,7 @@ def _finish(inner, fun):
     for name in names:
         if name not in inner.slots or inner.program.results[inner.slots[name], 2] >= 0:
             raise ValueError(f"Expected a grouped sum or score, got {name!r}.")
-    outer = compile_rows(fun, designs=names, coefficients=None)
+    outer = design_compile(fun, designs=names, coefficients=None)
     program = outer.program
     if (program.inputs or np.any(program.results[:, 1:3] < 0)
             or np.any(program.ops[:, 0] != KIND["unit"])):
@@ -394,7 +432,7 @@ class _OwnedRows:
         return _freeze(a) if freeze else a
 
     def __call__(self, fun, coefficients="b", rows=(), *, by=None, then=None):
-        plan = compile_rows(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
+        plan = design_compile(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
         return plan._bind(self, by, then)
 
 
@@ -402,6 +440,48 @@ def _own_rows(X, fixed=None):
     return _OwnedRows(X, fixed)
 
 
-def prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, then=None):
-    """Compile and bind a function to matrices or DuckDB designs in one call."""
+def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, then=None):
+    """Bind a function to data and return a reusable evaluator.
+
+    Supply the ordinary function described in :func:`design_compile`.
+    For a single design name its argument ``X``. For multiple designs supply
+    a mapping from the function's argument names to designs.
+
+    Parameters
+    ----------
+    fun : function
+        A source-defined function returning named reductions.
+    X : ndarray, Design, RemoteDesign or mapping
+        Plain numeric matrices or unscaled local designs, or DuckDB designs
+        with the same connection, source and rows.
+    fixed : mapping, optional
+        Argument names mapped to numeric row vectors. Local designs and
+        fixed inputs are snapshotted. For DuckDB, use numeric column names
+        or direct column references and keep the source available.
+    coefficients, rows : str or sequence of str
+        Dynamic coefficient and row arguments. Supply one-dimensional
+        vectors by name. Use coefficients=None without projections.
+        Remote row inputs follow the same rules as fixed inputs.
+    by : array-like or str, optional
+        One nonmissing grouping key per row, or a DuckDB column name.
+    then : function, optional
+        With by, return named unweighted crossproducts of grouped sums
+        or scores. For example, a function taking a grouped score matrix
+        can return ``dict(meat=score.T @ score)``.
+
+    Returns
+    -------
+    callable
+        Call with all dynamic inputs as keywords. The result is a dictionary
+        of scalars, vectors or matrices. Pass ``outputs=`` with a name or
+        sequence of names to select final results in that order. With by
+        alone, ``keys`` comes first and each result has a leading group axis.
+
+    Examples
+    --------
+    With the function in :func:`design_compile`::
+
+        step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})
+        result = step(b=[0., 0.])
+    """
     return _own_rows(X, fixed)(fun, coefficients, rows, by=by, then=then)

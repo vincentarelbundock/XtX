@@ -1,4 +1,4 @@
-"""Contracts for the private reduction experiment."""
+"""Contracts for compiled and prepared row reductions."""
 
 from decimal import Decimal, localcontext
 from itertools import combinations
@@ -10,7 +10,7 @@ import pytest
 from scipy.special import expit
 
 import XtX
-from XtX._prepared import compile_rows, prepare
+from XtX import design_compile, design_prepare
 from _frames import design_matrix
 
 
@@ -66,7 +66,7 @@ def test_reductions_without_coefficients(design):
     w = np.resize([1., -2., 0., 3.], len(X))
     y = np.linspace(-1., 2., len(X))
     ref = products(X, w, y)
-    step = prepare(products, D, coefficients=None, rows=["w", "y"])
+    step = design_prepare(products, D, coefficients=None, rows=["w", "y"])
     invalid = np.full(len(X), np.nan)
     for names in (None, ("score", "gram"), ("total", "score"), ("gram",), ("score",), ("total",)):
         keys = tuple(ref) if names is None else names
@@ -84,9 +84,9 @@ def test_reductions_without_coefficients(design):
     with pytest.raises(ValueError):
         step(w=w, y=y, b=np.zeros(X.shape[1]))
     with pytest.raises(ValueError):
-        prepare(products, D, rows=["w", "y"])
+        design_prepare(products, D, rows=["w", "y"])
 
-    fixed = prepare(products, D, coefficients=None, fixed={"y": y, "w": w})
+    fixed = design_prepare(products, D, coefficients=None, fixed={"y": y, "w": w})
     got = fixed()
     assert tuple(got) == tuple(ref)
     for key, value in got.items():
@@ -101,7 +101,7 @@ def test_all_output_masks_and_order(design):
     a[::3] = 0.
     offset = rng.normal(size=2 * len(X))[::2]
     b = rng.normal(size=X.shape[1])
-    step = prepare(logit, D, fixed={"y": y}, coefficients=["b"], rows=["offset", "a"])
+    step = design_prepare(logit, D, fixed={"y": y}, coefficients=["b"], rows=["offset", "a"])
     eta = X @ b + offset
     p = 1 / (1 + np.exp(-eta))
     expected = dict(value=a @ np.logaddexp(0., (1 - 2 * y) * eta),
@@ -127,7 +127,7 @@ def test_logit_tails(eta, y):
     X, response = np.ones((1, 1)), np.array([y])
     args = dict(b=np.array([eta]), offset=np.zeros(1), a=np.ones(1))
     ordinary = logit(X, y=response, **args)
-    step = prepare(logit, X, fixed={"y": response}, rows=["offset", "a"])
+    step = design_prepare(logit, X, fixed={"y": response}, rows=["offset", "a"])
     got = step(**args)
     if abs(eta) <= 700:
         for name in ordinary:
@@ -155,7 +155,7 @@ def test_literal_probability_difference_is_preserved():
         w = p * (1 - p)
         return dict(H=X.T @ (w[:, None] * X))
 
-    step = prepare(literal, np.ones((1, 1)))
+    step = design_prepare(literal, np.ones((1, 1)))
     np.testing.assert_array_equal(step(b=np.array([40.]))["H"], [[0.]])
 
 
@@ -165,7 +165,7 @@ def test_poisson_rebind_and_ownership(design):
     y = rng.poisson(1.5, len(X)).astype(float)
     fixed = y.copy()
     b, offset = np.zeros(X.shape[1]), np.zeros(len(X))
-    step = prepare(poisson, D, fixed={"y": fixed}, coefficients="beta", rows=["offset"])
+    step = design_prepare(poisson, D, fixed={"y": fixed}, coefficients="beta", rows=["offset"])
     fixed[:] = 100.
     first = step(beta=b, offset=offset)
     assert list(first) == ["curvature", "objective", "slope"]
@@ -203,7 +203,7 @@ def test_signed_curvature_and_design_snapshot():
         eta = X @ b
         return dict(H=X.T @ (eta[:, None] * X))
 
-    step = prepare(signed, X)
+    step = design_prepare(signed, X)
     X[:] = np.nan
     b = np.array([0., 1.])
     H = step(b=b)["H"]
@@ -217,7 +217,7 @@ def test_dead_arithmetic_is_not_checked_and_errors_do_not_poison_next_call():
         bad = np.log(z) + eta
         return dict(slope=X.T @ eta, value=np.sum(bad))
 
-    step = prepare(trial, np.ones((3, 1)), rows=["z"])
+    step = design_prepare(trial, np.ones((3, 1)), rows=["z"])
     b = np.array([2.])
     for bad in (-1., np.nan):
         z = np.full(3, bad)
@@ -239,21 +239,21 @@ def test_unary_and_binary_operations():
     X = np.array([[-1.], [0.], [2.]])
     v = X[:, 0]
     r = np.sqrt(abs(v)) / 2 + np.log1p(abs(v)) - np.expm1(.01 * v)
-    np.testing.assert_allclose(prepare(transform, X)(b=np.ones(1))["score"], X.T @ r)
+    np.testing.assert_allclose(design_prepare(transform, X)(b=np.ones(1))["score"], X.T @ r)
 
 
 def test_only_source_defined_functions():
     X = np.ones((3, 2))
     for invalid in ("def f(X, b): return dict(value=np.sum(X @ b))", lambda X, b: dict(value=np.sum(X @ b))):
         with pytest.raises(ValueError, match="source-defined"):
-            prepare(invalid, X)
+            design_prepare(invalid, X)
 
     def unavailable(X, b):
         return dict(value=np.sum(X @ b))
 
     missing = FunctionType(unavailable.__code__.replace(co_filename="<no-source>"), globals())
     with pytest.raises(ValueError, match="source"):
-        prepare(missing, X)
+        design_prepare(missing, X)
 
 
 def test_unsupported_statements_never_execute():
@@ -274,7 +274,7 @@ def test_unsupported_statements_never_execute():
 
     for fun, line in ((side_effect, 2), (branch, 2), (unknown, 3)):
         with pytest.raises(ValueError, match=f"line {line}"):
-            prepare(fun, np.ones((3, 2)))
+            design_prepare(fun, np.ones((3, 2)))
     assert not effects
 
 
@@ -293,7 +293,7 @@ def test_shadowed_names_are_not_intrinsics():
     for name, fake in (("np", FakeNumpy()), ("expit", unexpected), ("dict", unexpected)):
         shadowed = FunctionType(ordinary.__code__, {**globals(), name: fake})
         with pytest.raises(ValueError, match="shadowed"):
-            prepare(shadowed, np.ones((3, 2)))
+            design_prepare(shadowed, np.ones((3, 2)))
 
 
 def test_invalid_dependencies_and_shapes_rejected_before_invocation():
@@ -333,8 +333,8 @@ def test_invalid_dependencies_and_shapes_rejected_before_invocation():
 
     # Only reachable reductions enter the plan. An invalid live operand still fails.
     X, b = np.ones((3, 2)), np.ones(2)
-    assert prepare(invalid_unused_product, X)(b=b) == {"value": 6.}
-    assert prepare(repeated_reduction, X)(b=b) == repeated_reduction(X, b)
+    assert design_prepare(invalid_unused_product, X)(b=b) == {"value": 6.}
+    assert design_prepare(repeated_reduction, X)(b=b) == repeated_reduction(X, b)
 
     def invalid_product(X, b):
         eta = X @ b
@@ -342,7 +342,7 @@ def test_invalid_dependencies_and_shapes_rejected_before_invocation():
 
     for fun in (invalid_product, rounded_integer, rebound, indexing, reduced_operand, wrong_domain, nonfinite_literal):
         with pytest.raises(ValueError):
-            prepare(fun, np.ones((3, 2)))
+            design_prepare(fun, np.ones((3, 2)))
 
 
 def test_input_output_names_and_shapes():
@@ -350,10 +350,10 @@ def test_input_output_names_and_shapes():
     y, offset, b = np.zeros(3), np.zeros(3), np.ones(2)
     for rows in ([], ["other"], ["offset", "y"], ["offset", "offset"], ["offset", "beta"], ["offset", "outputs"]):
         with pytest.raises(ValueError):
-            prepare(poisson, X, fixed={"y": y}, coefficients="beta", rows=rows)
+            design_prepare(poisson, X, fixed={"y": y}, coefficients="beta", rows=rows)
     with pytest.raises(ValueError):
-        prepare(poisson, X, fixed={"y": y[:-1]}, coefficients="beta", rows=["offset"])
-    step = prepare(poisson, X, fixed={"y": y}, coefficients="beta", rows=["offset"])
+        design_prepare(poisson, X, fixed={"y": y[:-1]}, coefficients="beta", rows=["offset"])
+    step = design_prepare(poisson, X, fixed={"y": y}, coefficients="beta", rows=["offset"])
     for changes in ({"beta": b[:, None]}, {"offset": offset[:, None]}, {"beta": y}, {"offset": b}, {"offset": X}, {"unknown": b}, {"y": y},
                     {"outputs": ["no_such_output"]}, {"outputs": ["slope", "slope"]}, {"outputs": []}):
         with pytest.raises(ValueError):
@@ -372,8 +372,8 @@ def test_prepared_wide_float_columns_and_coefficients():
         eta = X @ b
         return dict(value=np.sum(eta + z), gradient=X.T @ z)
 
-    dynamic = prepare(products, X, rows=["z"])
-    fixed = prepare(products, X, fixed={"z": z})
+    dynamic = design_prepare(products, X, rows=["z"])
+    fixed = design_prepare(products, X, fixed={"z": z})
     for result in (dynamic(b=b, z=z), fixed(b=b)):
         assert result["value"] == 16.
         np.testing.assert_array_equal(result["gradient"], [2., 6.])
@@ -386,7 +386,7 @@ def test_dormant_masked_operands_are_validated_without_conversion():
         return dict(value=np.sum(eta), gradient=X.T @ z)
 
     X = np.ones((3, 1))
-    step = prepare(products, X, rows="z")
+    step = design_prepare(products, X, rows="z")
 
     class Dormant(np.ma.MaskedArray):
         def astype(self, *args, **kwargs):
@@ -394,7 +394,7 @@ def test_dormant_masked_operands_are_validated_without_conversion():
 
     z = np.ma.array([2, 3, 4], mask=[False, True, False])
     assert step(b=[1], z=z.view(Dormant), outputs="value") == {"value": 3.}
-    frozen = prepare(products, X, fixed={"z": z.view(Dormant)})
+    frozen = design_prepare(products, X, fixed={"z": z.view(Dormant)})
     assert frozen(b=[1], outputs="value") == {"value": 3.}
     masked_b = np.ma.array([2], mask=True)
     result = step(b=masked_b.view(Dormant), z=[2, 3, 4], outputs="gradient")
@@ -405,7 +405,7 @@ def test_dormant_masked_operands_are_validated_without_conversion():
         step(b=[1], z=z)
     with pytest.raises(ValueError, match="non-finite"):
         step(b=masked_b, z=[2, 3, 4])
-    fixed = prepare(products, X, fixed={"z": z})
+    fixed = design_prepare(products, X, fixed={"z": z})
     z.mask[:] = False
     with pytest.raises(ValueError, match="non-finite"):
         fixed(b=[1])
@@ -422,7 +422,7 @@ def test_mixed_product_range_and_shared_sum():
     y = np.array([1., -1e-180, 1e-305, 2.**-1074, 2.**-768])
     data = pd.DataFrame({"f": pd.Categorical(list("abcde"))})
     for X in (np.eye(5), design_matrix("~ 0 + f", data)):
-        step = prepare(mixed, X, rows="y")
+        step = design_prepare(mixed, X, rows="y")
         out = step(b=np.zeros(5), y=y)
         assert out["f"] == 1.
         np.testing.assert_array_equal(out["g"], y)
@@ -465,7 +465,7 @@ def test_snapshot_owns_subclass_payload(monkeypatch):
     a = np.array([1., 2.]).view(ViewCopy)
     X = np.asfortranarray([[1., 2.], [3., 4.]]).view(ViewCopy)
     original = weakref.ref(X)
-    step = prepare(total, X, fixed={"a": a})
+    step = design_prepare(total, X, fixed={"a": a})
     a[:] = 0
     X[:] = np.nan
     assert handles == ["PyCapsule"]
@@ -486,7 +486,7 @@ def test_output_selection_preserves_cancelling_predictor():
         unit = 1 + 0 * z
         return dict(v=np.sum(np.exp(z)), H=X.T @ (unit[:, None] * X))
 
-    step = prepare(cancellation, X)
+    step = design_prepare(cancellation, X)
     assert step(b=b, outputs="v")["v"] == step(b=b)["v"]
 
 
@@ -498,13 +498,13 @@ def test_reject_stale_source_and_scalar_sum(monkeypatch):
         return dict(loss=np.sum(1), score=X.T @ eta)
 
     with pytest.raises(ValueError):
-        prepare(scalar, np.eye(3))
+        design_prepare(scalar, np.eye(3))
 
     # Simulate editing the function body after import.
     source = inspect.getsource(logit).replace("q = expit(-eta)", "q = expit(eta)")
     monkeypatch.setattr(inspect, "getsource", lambda fun: source)
     with pytest.raises(ValueError, match="source does not match"):
-        prepare(logit, np.eye(3), fixed={"y": np.ones(3)}, rows=("offset", "a"))
+        design_prepare(logit, np.eye(3), fixed={"y": np.ones(3)}, rows=("offset", "a"))
 
 
 def test_one_exponential_logistic_mask():
@@ -521,7 +521,7 @@ def test_one_exponential_logistic_mask():
                     hessian=X.T @ (w[:, None] * X))
 
     M = np.ones((1, 1))
-    step = prepare(shared, M, rows=("y",))
+    step = design_prepare(shared, M, rows=("y",))
     for eta in (-40., 0., 40.):
         b = np.array([eta])
         y = np.array([float(eta > 0)])
@@ -542,7 +542,7 @@ def test_reject_non_numeric_masks():
 
     for fun in (logical, chained):
         with pytest.raises(ValueError):
-            prepare(fun, np.ones((1, 1)))
+            design_prepare(fun, np.ones((1, 1)))
 
 
 def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
@@ -589,7 +589,7 @@ def test_repeated_estimand_shares_work_across_selected_outputs():
         return dict(total=np.sum(expit(eta + .25)), score=X.T @ expit(eta + .25),
                     gram=X.T @ (w[:, None] * X))
 
-    np.testing.assert_array_equal(compile_rows(repeated).program.ops, compile_rows(named).program.ops)
+    np.testing.assert_array_equal(design_compile(repeated).program.ops, design_compile(named).program.ops)
     X = np.column_stack([np.ones(17), np.linspace(-4, 4, 17)])
     D, b = XtX.from_array(X), np.array([.3, -.8])
     expected = named(X, b)
@@ -600,7 +600,7 @@ def test_repeated_estimand_shares_work_across_selected_outputs():
         for key, value in expected.items():
             np.testing.assert_allclose(dense[key], value)
             np.testing.assert_allclose(fused[key], value, rtol=1e-12, atol=1e-14)
-        step = prepare(fun, D)
+        step = design_prepare(fun, D)
         for count in (1, 2, 3):
             for keys in combinations(reversed(expected), count):
                 actual = step(b=b, outputs=keys)
@@ -616,7 +616,7 @@ def moments(X, b, y, w):
 
 @pytest.fixture(scope="module")
 def moments_plan():
-    return compile_rows(moments, fixed=("y",), rows=("w",))
+    return design_compile(moments, fixed=("y",), rows=("w",))
 
 
 @pytest.mark.parametrize("remote", [False, True])
@@ -718,7 +718,7 @@ def test_gaussian_location_log_scale_finite_differences():
     def ll(t):
         return norm.logpdf(y, loc=A @ t[:3], scale=np.exp(B @ t[3:])).sum()
 
-    plan = compile_rows(location_scale, designs=("X1", "X2"), coefficients=("b1", "b2"), fixed="y")
+    plan = design_compile(location_scale, designs=("X1", "X2"), coefficients=("b1", "b2"), fixed="y")
     step = plan.bind(dict(X1=XtX.from_array(A), X2=XtX.from_array(B)), fixed={"y": y})
     z = step(b1=theta[:3], b2=theta[3:])
     np.testing.assert_allclose(z["value"], ll(theta), rtol=1e-12)
@@ -760,11 +760,11 @@ def test_selected_products_only_evaluate_required_group_tables(remote):
                         Z=design_matrix("~ x + z", con, table="observations")) if remote
                    else dict(X=A, Z=B))
         fixed = {"y": "y" if remote else y}
-        plain = prepare(scores, designs, fixed=fixed, coefficients=None)
+        plain = design_prepare(scores, designs, fixed=fixed, coefficients=None)
         got = plain(outputs=["rectangle", "square"])
         np.testing.assert_array_equal(got["rectangle"], A.T @ B)
         np.testing.assert_array_equal(got["square"], A.T @ A)
-        final = prepare(scores, designs, fixed=fixed, coefficients=None,
+        final = design_prepare(scores, designs, fixed=fixed, coefficients=None,
                         by="g" if remote else frame.g, then=finish)
         got = final(outputs=["reverse", "forward"])
         assert list(got) == ["reverse", "forward"]
@@ -786,7 +786,7 @@ def test_rebinding_borrowed_storage_reads_current_values(blocks):
     x = np.array([1., 2., 3.])
     X = (XtX.from_blocks([dict(names=["x"], values=[x])], n=3)
          if blocks else XtX.from_array(x[:, None]))
-    plan = compile_rows(total)
+    plan = design_compile(total)
     before = plan.bind(X)
     x[:] *= 2
     after = plan.bind(X)
@@ -808,10 +808,10 @@ def test_duckdb_group_cancellation():
                               y=[1e16, 1., -1e16, -1e16, .25, 1e16]))
         con.register("obs", d)
         D = design_matrix("~ 0 + x", con, table="obs")
-        grouped = prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g")
+        grouped = design_prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g")
         np.testing.assert_array_equal(grouped()["score"], [[1.], [.25]])
         np.testing.assert_array_equal(grouped(outputs="total")["total"], [1., .25])
-        step = prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g", then=products)
+        step = design_prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g", then=products)
         start = len(D._log)
         np.testing.assert_array_equal(step()["meat"], [[1.0625]])
         assert len(D._log) == start + 1
@@ -829,7 +829,7 @@ def test_mapped_columns_signed_products(formula):
     X = design_matrix(formula, data)
     M = np.asarray(X)
     w = (i % 9 - 4.).astype(float)
-    step = prepare(products, X, rows=("w",), coefficients=None)
+    step = design_prepare(products, X, rows=("w",), coefficients=None)
     out = step(w=w)
     np.testing.assert_array_equal(out["score"], M.T @ w)
     np.testing.assert_array_equal(out["gram"], M.T @ (w[:, None] * M))
@@ -851,7 +851,7 @@ def test_owned_factors_share_the_validated_core(monkeypatch):
 
     monkeypatch.setattr(_core, "struct_ok", unexpected)
     monkeypatch.setattr(_core, "Design", unexpected)
-    step = prepare(total, X)
+    step = design_prepare(total, X)
     frame["f"] = "a"
     del X
     assert step(b=[1., 2.])["value"] == 5.
@@ -864,7 +864,7 @@ def test_packed_cells_preserve_cancellation_and_range():
         return dict(g=X.T @ w, H=X.T @ (w[:, None] * X))
 
     X = design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(list("aaabbb"))}))
-    step = prepare(products, X, rows="w", coefficients=None)
+    step = design_prepare(products, X, rows="w", coefficients=None)
     top = np.finfo(float).max
     out = step(w=np.array([1e16, 1., -1e16, top, top, -top]))
     np.testing.assert_array_equal(out["g"], [1., top])
@@ -881,7 +881,7 @@ def test_packed_rectangular_outputs_and_offsets():
     X = design_matrix("~ x * f", data)
     Z = design_matrix("~ 0 + g", data)
     w = (i % 9 - 4.).astype(float)
-    step = compile_rows(products, designs=("X", "Z"), rows="w", coefficients=None).bind({"X": X, "Z": Z})
+    step = design_compile(products, designs=("X", "Z"), rows="w", coefficients=None).bind({"X": X, "Z": Z})
     expected = products(np.asarray(X), np.asarray(Z), w)
     for keys in (tuple(expected), ("zx", "xx", "g"), ("total", "xz")):
         got = step(w=w, outputs=keys)
@@ -895,7 +895,7 @@ def test_factor_score_survives_mixed_layout_and_overflow_retry():
 
     data = pd.DataFrame({"f": pd.Categorical(list("aaabbb"))})
     X = design_matrix("~ 0 + f", data)
-    step = compile_rows(products, designs=("X", "Z"), rows=("u", "w"), coefficients=None).bind(
+    step = design_compile(products, designs=("X", "Z"), rows=("u", "w"), coefficients=None).bind(
         {"X": X, "Z": np.ones((6, 1))})
     u = np.array([1e20, 1., -1e20, 1., 1., 1.])
     kw = dict(u=u, w=np.ones(6))
@@ -918,7 +918,7 @@ def test_nonfinite_checks_require_a_live_propagating_consumer():
         return dict(bounded=np.sum(expit(z)), g=X.T @ (z - y), safe=np.sum(expit(y)))
 
     X = design_matrix("~ f", pd.DataFrame({"f": pd.Categorical(list("aabb"))}))
-    step = prepare(masked, X, coefficients=None, rows="y")
+    step = design_prepare(masked, X, coefficients=None, rows="y")
     y = np.full(4, np.finfo(float).max)
     assert step(y=y, outputs="safe")["safe"] == 4.
     for keys in ("bounded", "g", ("bounded", "g")):
@@ -934,7 +934,7 @@ def test_factor_product_precision_is_independent_of_output_selection():
     # The first product is exactly 1 - 2**-54. Rounding it to double
     # before adding -1 loses the result, even with a compensated sum.
     d = pd.DataFrame({"f": pd.Categorical(list("aaabbb")), "x": [1 - 2.**-27] + [1.] * 5})
-    step = prepare(products, design_matrix("~ 0 + f + x", d), rows=("u", "w"))
+    step = design_prepare(products, design_matrix("~ 0 + f + x", d), rows=("u", "w"))
     u = np.array([1 + 2.**-27, -1., 0., 0., 0., 0.])
     b = np.zeros(3)
     score = step(b=b, u=u, w=u, outputs="g")["g"]

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from formulaic import model_matrix
 import XtX
-from XtX._prepared import prepare
+from XtX import design_prepare
 
 XtX.options(threads=1)
 
@@ -14,7 +14,7 @@ def sums(X, b, u, w):
 
 d = pd.DataFrame(dict(f=pd.Categorical(list('aaabbb')), x=[1-2.**-27, 1., 1., 1., 1., 1.]))
 X = model_matrix('~ 0 + f + x', d, materializer=XtX.FormulaicMaterializer)
-step = prepare(sums, X, rows=('u','w'))
+step = design_prepare(sums, X, rows=('u','w'))
 b = np.zeros(3)
 t = np.finfo(float).max
 samples = {'unit': [1e16,1.,-1e16], 'extreme': [t,t,-t], 'tiny': [2.**-1074,0.,0.], 'product': [1+2.**-27,-1.,0.]}

@@ -108,7 +108,7 @@ def test_nonfinite_intermediates_cannot_be_masked():
 def test_graph_and_prepared_keep_projection_order_across_roots():
     pytest.importorskip("formulaic")
     from _frames import design_matrix
-    from XtX._prepared import prepare
+    from XtX import design_prepare
 
     def moments(X, b):
         w = np.exp(X @ b)
@@ -118,7 +118,7 @@ def test_graph_and_prepared_keep_projection_order_across_roots():
     data = pd.DataFrame(np.ones((30, 4)), columns=["x1", "x2", "x3", "x4"])
     D = design_matrix("~ x1 + x2 + x3 + x4", data)
     b = np.array([1., 1e16, -1e16, 0., 0.])
-    expected = prepare(moments, D)(b=b)
+    expected = design_prepare(moments, D)(b=b)
     for full in (False, True):
         with XtX.design_fuse() as out:
             w = np.exp(D @ b)

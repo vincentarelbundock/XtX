@@ -6,7 +6,7 @@ sums <- function(X, b, u, w) {
 }
 d <- data.frame(f=gl(2,3), x=c(1-2^-27, rep(1,5)))
 X <- design_matrix(~0+f+x, d)
-step <- XtX:::xtx_prepare_rows(sums, X, rows=c("u","w"))
+step <- XtX::design_prepare(sums, X, rows=c("u","w"))
 b <- numeric(3)
 top <- .Machine$double.xmax
 samples <- list(unit = c(1e16,1,-1e16), extreme = c(top,top,-top), tiny = c(2^-1074,0,0), product = c(1+2^-27,-1,0))

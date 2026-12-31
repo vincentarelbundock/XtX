@@ -1,6 +1,60 @@
-## Compile once from names alone. The returned binder can own different
-## matrices or refer to DuckDB designs without revisiting the function.
-xtx_compile_rows <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
+#' Prepare repeated calculations on design matrices
+#'
+#' Use `design_prepare()` to bind an ordinary function to one data set.
+#' Use `design_compile()` to compile it once and bind it to several data sets.
+#' XtX inspects the function body without running it.
+#'
+#' @param fun An ordinary R function with required arguments, simple assignments
+#'   and a final named list of reductions. See Details.
+#' @param designs Names of design arguments. The default is `"X"`.
+#' @param coefficients Names of coefficient vectors, each used in a projection.
+#'   Use `NULL` for a function without projections.
+#' @param fixed In `design_compile()`, names of fixed row inputs. At binding or in
+#'   `design_prepare()`, a named list of their values.
+#' @param rows Names of row inputs supplied at each evaluation.
+#' @param X A numeric matrix, an unscaled local design, or a DuckDB design.
+#'   For several designs, use a named list with the same rows in each design.
+#'   DuckDB designs must share a connection and source.
+#' @param by One nonmissing grouping key per row, or a DuckDB column name.
+#' @param then With `by`, an optional function returning named unweighted
+#'   cross-products of grouped sums or scores. For example,
+#'   `function(score) list(meat = crossprod(score))`.
+#' @details
+#' Declare each function argument once. For a single design in
+#' `design_prepare()`, name the argument `X`. Use numeric vectors with one
+#' value per row for fixed and changing row inputs. XtX takes a snapshot
+#' of local designs and fixed inputs. For DuckDB, use numeric source
+#' column names or simple column references and keep the source available.
+#'
+#' Form row vectors with `as.vector(X %*% b)` or `drop(X %*% b)`, arithmetic,
+#' `<`, `exp`, `log`, `expm1`, `log1p`, `sqrt`, `abs`, `pmax` or `plogis`.
+#' Return reductions such as `sum(u)`, `crossprod(X, u)`, `crossprod(X)`
+#' or `crossprod(X, Z * w)`. Keep helper calls, branches, loops and solves
+#' in the caller. Captured data and source strings are unsupported.
+#' @return
+#' `design_compile()` returns a function called as
+#' `bind(X, fixed = list(), by = NULL, then = NULL)`. Both `bind()` and
+#' `design_prepare()` return an evaluator. Call it with all coefficient
+#' and changing row vectors by name. Pass `outputs` to select final results
+#' by name in the requested order.
+#'
+#' The evaluator returns a named list of numbers, vectors and matrices.
+#' A single score is a vector. With `by` alone, `keys` comes first and the
+#' first dimension of each result indexes groups.
+#' @examples
+#' objective <- function(X, b, y) {
+#'     e <- as.vector(X %*% b) - y
+#'     list(loss = sum(e * e / 2), score = crossprod(X, e))
+#' }
+#' X <- diag(2)
+#' data <- list(y = c(1, 3))
+#' step <- design_prepare(objective, X, fixed = data)
+#' step(b = c(0, 0))
+#' bind <- design_compile(objective, fixed = "y")
+#' other <- bind(X, fixed = data)
+#' other(b = c(1, 1), outputs = "loss")
+#' @export
+design_compile <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
     code <- xtx_row_plan(fun, designs, coefficients, fixed, rows)
     fun <- NULL
     function(X, fixed = list(), by = NULL, then = NULL) {
@@ -9,7 +63,9 @@ xtx_compile_rows <- function(fun, designs = "X", coefficients = "b", fixed = cha
     }
 }
 
-xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL, then = NULL) {
+#' @rdname design_compile
+#' @export
+design_prepare <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL, then = NULL) {
     bind <- xtx_own_rows(X, fixed, by)
     bind(fun, coefficients, rows, then)
 }
