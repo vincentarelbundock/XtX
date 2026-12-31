@@ -834,3 +834,24 @@ def test_mapped_columns_signed_products(formula):
     np.testing.assert_array_equal(out["score"], M.T @ w)
     np.testing.assert_array_equal(out["gram"], M.T @ (w[:, None] * M))
     np.testing.assert_array_equal(out["gram"], step(w=w, outputs="gram")["gram"])
+
+
+def test_owned_factors_share_the_validated_core(monkeypatch):
+    from XtX import _core
+
+    def total(X, b):
+        return dict(value=np.sum(X @ b))
+
+    frame = pd.DataFrame({"f": pd.Categorical(list("abb"))})
+    X = design_matrix("~ 0 + f", frame)
+    assert X._owns_storage() and X.structured
+
+    def unexpected(*args):
+        pytest.fail("recreated or revalidated owned storage")
+
+    monkeypatch.setattr(_core, "struct_ok", unexpected)
+    monkeypatch.setattr(_core, "Design", unexpected)
+    step = prepare(total, X)
+    frame["f"] = "a"
+    del X
+    assert step(b=[1., 2.])["value"] == 5.

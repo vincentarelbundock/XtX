@@ -40,6 +40,12 @@ def _snapshot(X):
     # A read-only view of borrowed storage is not immutable. Take a fresh
     # snapshot on each bind for designs that can alias the caller's arrays.
     owned = x._owns_storage()
+    # The ordinary structured kernels already retain the private arrays
+    # and validate their ranges. Reuse both without retaining the source frame.
+    if owned and x._structure is not None:
+        if not x.structured:
+            raise ValueError("Unsupported structured design layout or product range.")
+        return x._core_design(), x.n, x.p
     if owned and "row_snapshot" in x._cache:
         return x._cache["row_snapshot"]
     if x._dense is not None:
