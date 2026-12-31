@@ -109,6 +109,7 @@ xtx_scale <- function(x, s) {
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }
+    if (!xtx_is_comb(x)) return(xtx_combine(x, as.double(s)))
     terms <- lapply(xtx_terms(x), function(t) {
         t$scale <- xtx_times(t$scale, s)
         t
@@ -221,6 +222,19 @@ xtx_mult <- function(x, beta) {
         B <- matrix(B, ncol = 1L)
     }
     storage.mode(B) <- "double"
+    if (!xtx_is_comb(x) && xtx_struct_ok(x, sums = TRUE) && xtx_safe_product(B)) {
+        out <- xtx_struct_mult(x, B)
+        if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+        return(out)
+    }
+    if (ncol(B) == 1L && identical(x$path, "dense") && !is.object(x$dense) &&
+        !is.object(B) && identical(getOption("matprod"), "default")) {
+        out <- .Call(C_xtx_dense_vector, x$dense, B, FALSE)
+        if (!is.null(out)) {
+            if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+            return(out)
+        }
+    }
     J <- as_jac(x)
     ## Scale into a small BLAS buffer before multiplying, preserving the
     ## rounding of each scaled entry even for nearly cancelling columns.
@@ -275,11 +289,26 @@ xtx_crossprod <- function(x, w) {
     } else {
         checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
-    J <- as_jac(x)
     W <- w
     if (!is.double(W)) {
         storage.mode(W) <- "double"
     }
+    if (!is.object(W) && (is.null(dim(W)) || is.matrix(W)) &&
+        !xtx_is_comb(x) && xtx_struct_ok(x, sums = TRUE) && xtx_safe_product(W)) {
+        out <- xtx_struct_xty(x, W)
+        dimnames(out) <- list(colnames(x), colnames(w))
+        return(out)
+    }
+    if (length(W) == n && identical(x$path, "dense") && !is.object(x$dense) &&
+        !is.object(W) && (is.null(dim(W)) || is.matrix(W)) &&
+        identical(getOption("matprod"), "default")) {
+        out <- .Call(C_xtx_dense_vector, x$dense, W, TRUE)
+        if (!is.null(out)) {
+            dimnames(out) <- list(colnames(x), colnames(w))
+            return(out)
+        }
+    }
+    J <- as_jac(x)
     st <- xtx_struct_single(J, W)
     out <- NULL
     if (!is.null(st)) {

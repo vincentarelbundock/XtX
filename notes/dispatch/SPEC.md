@@ -278,3 +278,7 @@ Not in scope: caching `X'X` in the design, HC combinations in one statement, rep
    - G1, G2 and G3, with numbers;
    - public changes, with the migration table and the calls to change in `XtX.fit`;
    - what is not done, not tested, or doubtful.
+
+### Follow-up authorized by Vincent after 057d411a
+
+Repeat phase 5 once after profiling the remaining single-operation costs. Keep the same numerical safeguards, 20 cells, reference blocks, 1.25 threshold and stop rule. The row-tiled symmetric kernel is already in 057d411a. The earlier full-height panel timings describe 527b6188.

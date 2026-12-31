@@ -3,6 +3,9 @@
 #include "xtx_core.h"
 #include <math.h>
 #include <float.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 #include <limits.h>
 #include <string.h>
 
@@ -287,6 +290,41 @@ static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
 
 /* The only BLAS operands are private packed panels and the read-only
    coefficient vector. No n by p copy is required. */
+/* Check the unscaled entries while packing. Preserve zeros, reject
+   unordered comparisons and keep the same inclusive limits in both loops.
+   A signed tile uses the original columns for the triangular updates. */
+static int pack_weighted(const plan *a, xtx_len first, int m, double *X, const double *scale)
+{
+    int bad = 0;
+#ifdef __SSE2__
+    const __m128d lo = _mm_set1_pd(XTX_PRODUCT_LO), hi = _mm_set1_pd(XTX_PRODUCT_HI);
+    const __m128d zero = _mm_setzero_pd(), sign = _mm_set1_pd(-0.);
+    __m128d invalid = zero;
+#endif
+    for (int j = 0; j < a->p; j++) {
+        const double *src = a->matrix + first + (xtx_len)j*a->n;
+        double *col = X + (xtx_len)j*m;
+        int i = 0;
+#ifdef __SSE2__
+        for (; i+1 < m; i += 2) {
+            __m128d x = _mm_loadu_pd(src+i), v = _mm_andnot_pd(sign,x);
+            __m128d small = _mm_andnot_pd(_mm_cmpeq_pd(v,zero),_mm_cmplt_pd(v,lo));
+            invalid = _mm_or_pd(invalid,_mm_or_pd(small,_mm_cmpnle_pd(v,hi)));
+            _mm_storeu_pd(col+i,scale ? _mm_mul_pd(x,_mm_loadu_pd(scale+i)) : x);
+        }
+#endif
+        for (; i < m; i++) {
+            double v = fabs(src[i]);
+            bad |= (v != 0) & ((v < XTX_PRODUCT_LO) | !(v <= XTX_PRODUCT_HI));
+            col[i] = scale ? src[i]*scale[i] : src[i];
+        }
+    }
+#ifdef __SSE2__
+    bad |= _mm_movemask_pd(invalid);
+#endif
+    return !bad;
+}
+
 static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
                            double *grad, double *H)
 {
@@ -310,17 +348,7 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
         if (positive) for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
         if (a->weighted_only) {
             if (!positive) a->signed_tile[a->worker] = 1;
-            int bad = 0;
-            for (int j = 0; j < p; j++) {
-                const double *src = a->matrix + first + (xtx_len)j*a->n;
-                double *col = X + (xtx_len)j*m;
-                for (int i = 0; i < m; i++) {
-                    double v = fabs(src[i]);
-                    bad |= (v != 0) & ((v < XTX_PRODUCT_LO) | !(v <= XTX_PRODUCT_HI));
-                    col[i] = positive ? src[i]*h[i] : src[i];
-                }
-            }
-            if (bad) return NAN;
+            if (!pack_weighted(a,first,m,X,positive ? h : NULL)) return NAN;
         } else if (positive) {
             for (int j = 0; j < p; j++) {
                 double *col = X + (xtx_len)j*m;
@@ -504,6 +532,11 @@ static double indexed_tile(const plan *a, xtx_len first, int m, double *e,
         const xtx_reductions *z = a->extra;
         const double *rhs = z->rhs ? z->rhs+first : NULL;
         return indexed_info(a,first,m,rhs,z->weights+first,z->transpose,H,e) ? 0 : NAN;
+    }
+    /* Prediction alone can write and validate the final rows in place. */
+    if (a->eta && a->beta && !a->order && !a->offset && !a->fn && !a->extra && !a->V) {
+        double *out = a->eta+first;
+        return terms(a,first,m,out,NULL) && xtx_core_all_finite(out,m) ? 0 : NAN;
     }
     if (a->beta && !terms(a,first,m,e,NULL)) return NAN;
     double *g = grad ? e+m : NULL;
@@ -781,6 +814,7 @@ int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
     if (!a) return 0;
     double v = xtx_tiles_run(a,beta,NULL,threads,product ? xtx_tile_weighted : NULL,
                              w,prediction,product,NULL);
+    if (!product && a->indexed && prediction) return isfinite(v);
     return isfinite(v) && xtx_core_all_finite(product ? product : prediction,
                                               product ? S->p : S->n);
 }

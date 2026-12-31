@@ -44,6 +44,7 @@ void xtx_read_design(xtx_design *D, SEXP x);
 SEXP xtx_design_vars(const xtx_design *D);
 SEXP xtx_field(SEXP x, const char *name);
 SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads);
+SEXP xtx_dense_vector(SEXP, SEXP, SEXP);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
 SEXP xtx_cross(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);

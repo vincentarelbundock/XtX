@@ -405,6 +405,8 @@ class Design(MatrixProtocol):
             out = _ops.mult(self, np.asfortranarray(b))
         elif self._structure is not None:
             out = _rows.mult(self, b)
+        elif self._scale is None:
+            out = self._dense @ b
         else:
             out = np.empty((self.n, b.shape[1]))
             for i0, i1, X in _ops.dense_chunks(self):
@@ -771,6 +773,8 @@ class Transposed(TransposedMatrix):
             out = _ops.xty(D, y)
         elif D._structure is not None:
             out = _rows.crossprod(D, y)
+        elif D._scale is None:
+            out = D._dense.T @ y
         else:
             out = np.zeros((D.p, y.shape[1]))
             for i0, i1, X in _ops.dense_chunks(D):

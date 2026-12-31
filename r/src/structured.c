@@ -24,6 +24,24 @@
 # define FCONE
 #endif
 
+/* A dense matrix already has the layout BLAS needs. A zero multiplier
+   can cause BLAS to skip a nonfinite entry, so use the ordinary R path
+   then, and on every exceptional result. */
+SEXP xtx_dense_vector(SEXP X, SEXP b, SEXP transpose)
+{
+    if (!isReal(X) || !isMatrix(X) || !isReal(b)) return R_NilValue;
+    int n = nrows(X), p = ncols(X), tr = asLogical(transpose);
+    int k = tr ? n : p, len = tr ? p : n;
+    if (!n || !p || XLENGTH(b) != k) return R_NilValue;
+    const double *v = REAL_RO(b);
+    for (int i = 0; i < k; i++) if (v[i] == 0 || !isfinite(v[i])) return R_NilValue;
+    SEXP ans = PROTECT(allocMatrix(REALSXP,len,1));
+    xtx_dgemv(tr ? "T" : "N",n,p,1,REAL_RO(X),n,v,1,0,REAL(ans),1);
+    int ok = xtx_core_all_finite(REAL_RO(ans),len);
+    UNPROTECT(1);
+    return ok ? ans : R_NilValue;
+}
+
 /* (s * X) %*% B for a dense-backed design. Scale before the dot
    product as in R, and give BLAS a block that fits in cache. If R's
    reference product may need its exceptional-value handling, abandon

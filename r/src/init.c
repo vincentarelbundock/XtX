@@ -85,6 +85,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
+    {"xtx_dense_vector", (DL_FUNC) &xtx_dense_vector, 3},
     {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
     {"xtx_cross", (DL_FUNC) &xtx_cross, 5},
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 4},
