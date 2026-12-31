@@ -323,6 +323,10 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
     double *packed = e + (1+a->order+extra_h(a))*m;
     const double *X = numeric_block(a,first,m,packed);
+    /* The compiled expression has no host side effects. Its private
+       Hessian panel is contiguous, and a late failure discards all outputs. */
+    if (H && a->matrix.data && a->fn == xtx_tile_expr &&
+        !xtx_core_safe_product(X, (xtx_len) m*p)) return NAN;
     if (a->beta) panel_mv(a,m,X,0,a->beta,e);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
@@ -586,10 +590,16 @@ double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *o
     return xtx_tiles_collect(tiles,beta,offset,threads,fn,context,eta,g,H,NULL);
 }
 
-static void mirror_upper(double *A, xtx_len p)
+static void mirror_upper(double *A, xtx_len p, int T)
 {
-    if (A) for (xtx_len j = 0; j < p; j++)
-        for (xtx_len i = 0; i < j; i++) A[i*p+j] = A[j*p+i];
+    xtx_len i;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static) if(T > 1)
+#endif
+    for (i = 0; i < p; i++) {
+        xtx_len j;
+        for (j = i+1; j < p; j++) A[i*p+j] = A[j*p+i];
+    }
 }
 
 double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const double *offset,
@@ -618,6 +628,9 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
+    /* Without a Hessian, tiles can borrow strided input. Check it once. */
+    if (!H && a.matrix.data && fn == xtx_tile_expr &&
+        !xtx_core_safe_product(a.matrix.data, a.n * (xtx_len) a.p)) return NAN;
     /* Without factors, the Hessian is the product of a dense matrix with
        itself: numeric_tile() computes one half of it, with dsyrk(). */
     if (a.structured && beta && fn && !a.V && by_row &&
@@ -708,7 +721,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (G) xtx_combine(G,T,ng);
     if (B) {
         xtx_combine(B,T,nh);
-        mirror_upper(H,p);
+        mirror_upper(H,p,T);
     }
     if (a.pass && g) xtx_row_pass_end(a.pass,g);
     if (a.gram) xtx_gram_sum_end(a.gram,H);

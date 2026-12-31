@@ -66,7 +66,6 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         if (isReal(dense) && isMatrix(dense)) x = dense;
     }
     if (isMatrix(x) && isReal(x)) {
-        if (fn == xtx_tile_expr && !product_range(x)) return R_NilValue;
         a.n = nrows(x);
         a.p = ncols(x);
         a.matrix = REAL_RO(x);

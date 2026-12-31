@@ -169,6 +169,8 @@
 #' without storing either square product. Asking for the full Gram uses
 #' the original matrix with `base::crossprod()`. Use the default
 #' `matprod` option and positional arguments for these optimizations.
+#' The block can also compute `V` itself, for example with `solve(crossprod(X))`
+#' for leverage when the Gram matrix is nonsingular.
 #'
 #' Use `design_fuse({diag(crossprod(D, weights = w))})` for weighted column
 #' sums of squares and `design_fuse({diag(D %*% V %*% t(D))})` for prediction

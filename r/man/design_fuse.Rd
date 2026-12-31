@@ -214,6 +214,8 @@ matrix \code{V}, the block can compute
 without storing either square product. Asking for the full Gram uses
 the original matrix with \code{base::crossprod()}. Use the default
 \code{matprod} option and positional arguments for these optimizations.
+The block can also compute \code{V} itself, for example with \code{solve(crossprod(X))}
+for leverage when the Gram matrix is nonsingular.
 
 Use \code{design_fuse({diag(crossprod(D, weights = w))})} for weighted column
 sums of squares and \code{design_fuse({diag(D \%*\% V \%*\% t(D))})} for prediction

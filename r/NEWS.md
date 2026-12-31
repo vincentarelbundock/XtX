@@ -21,6 +21,9 @@
   matrices when the block computes `V`, including `solve(crossprod(X))`.
   Ineligible operands can still require the full product.
 
+* Compiled row expressions validate dense Hessian panels as they are
+  packed. An unsafe panel discards all partial results before replay.
+
 ## Numerical changes
 
 * In memory, `qr()` uses the terms of a design to center eligible columns.

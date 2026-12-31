@@ -51,3 +51,10 @@ expect_identical(design_fuse({list(crossprod(a),crossprod(a,a))}),
 expect_equal(design_fuse({list(diag(crossprod(a,a)), diag(crossprod(a,other)),
                                 crossprod(a,a)[,c(5L,2L,5L)])}),
              list(diag(crossprod(a,a)), diag(crossprod(a,other)), crossprod(a,a)[,c(5L,2L,5L)]))
+
+## A late range failure must discard all earlier panel outputs.
+x <- matrix(rnorm(20000L * 8L), 20000L)
+x[length(x)] <- 1e-180
+b <- rnorm(ncol(x))
+y <- rnorm(nrow(x))
+expect_equal(fit()[[1L]], eager())

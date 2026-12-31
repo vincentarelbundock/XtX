@@ -119,3 +119,27 @@ def test_plain_rows_preserve_outer_broadcast():
         out.output(g=a.T @ (y-m), H=a.T @ (m*a))
     np.testing.assert_allclose(out["g"], x.T @ (y-expit(x@b[:,None])))
     assert out["g"].shape == (5,23)
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_late_panel_decline(order, monkeypatch):
+    x, b, y = fixture((20000, 8), order)
+    x[-1, -1] = 1e-180
+    original = _core.tile_expr
+    calls = []
+
+    def spy(*args):
+        result = original(*args)
+        calls.append(result is None)
+        return result
+
+    monkeypatch.setattr(_core, "tile_expr", spy)
+    with XtX.design_fuse() as out:
+        a = out.input(x)
+        mu = expit(a @ b)
+        out.output(mu=mu, g=a.T @ (y-mu), H=a.T @ ((mu*(1-mu))[:, None]*a))
+    assert calls == [True]
+    mu = expit(x @ b)
+    np.testing.assert_allclose(out["mu"], mu)
+    np.testing.assert_allclose(out["g"], x.T @ (y-mu))
+    np.testing.assert_allclose(out["H"], x.T @ ((mu*(1-mu))[:, None]*x))

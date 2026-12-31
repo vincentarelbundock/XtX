@@ -3949,8 +3949,7 @@ static void do_expr(void *v)
                               a->outputs, a->kind, a->kind + a->outputs, a->dest, a->threads);
         return;
     }
-    if ((a->matrix.data && !xtx_core_safe_product(a->matrix.data, a->n * a->p)) ||
-        (a->b && !xtx_core_safe_product(a->b, a->p))) return;
+    if (a->b && !xtx_core_safe_product(a->b, a->p)) return;
     xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
     if (!tiles) return;
     /* A non-null beta selects the callback path, even without an ETA instruction. */
