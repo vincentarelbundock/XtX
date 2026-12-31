@@ -1,6 +1,6 @@
 """Paired 20,000 x 128 logistic fits. Launch once per OMP_NUM_THREADS=1 or 4.
 
-python/.venv/bin/python notes/architecture/dense-fit.py [--skip-ordinary]
+python/.venv/bin/python notes/architecture/dense-fit.py [--skip-ordinary] [--reference]
 One unreported warmup, then eight paired rounds. Setup starts with the shared
 Fortran-order NumPy input. Total includes design wrapping, preparation and
 its input snapshot, every Newton step and every backtracking trial.
@@ -16,7 +16,6 @@ for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_
 
 import numpy as np
 import XtX
-from XtX._prepared import prepare
 
 
 def logistic(X, b, y):
@@ -47,6 +46,8 @@ def trial(X, b, y):
 def evaluator(method, M, y):
     X = M if method == "numpy" else XtX.from_array(M)
     if method == "prepared":
+        from XtX._prepared import prepare
+
         step = prepare(logistic, X, fixed={"y": y})
         return lambda b, second: step(b=b, outputs=None if second else ("value", "gradient"))
 
@@ -99,6 +100,7 @@ def fit(method, M, y):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-ordinary", action="store_true")
+    parser.add_argument("--reference", action="store_true", help="omit preparation on a reference build")
     parser.add_argument("--reps", type=int, default=8)
     args = parser.parse_args()
     XtX.options(threads=threads)
@@ -110,7 +112,9 @@ def main():
     M[:, 0] = 1.
     eta = -0.3 + 0.4 * M[:, 1] - 0.6 * M[:, 2]
     y = rng.binomial(1, 1. / (1. + np.exp(-eta))).astype(float)
-    methods = ["numpy", "block", "prepared"]
+    methods = ["numpy", "block"]
+    if not args.reference:
+        methods.append("prepared")
     if not args.skip_ordinary:
         methods.insert(1, "ordinary")
     print("threads", "n", "p", "iteration", "method", "setup_ms", "total_ms", "steps", "rejected",

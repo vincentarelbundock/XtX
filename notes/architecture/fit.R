@@ -3,6 +3,7 @@
 ## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R
 ## Optional argument points to XtX.fit/R/objective.R in a sibling checkout.
 ## Append --dense for eight measured rounds and one warm-up (iteration 0).
+## With --reference omit prepared calls for builds without the experiment.
 ## Set OMP_NUM_THREADS and the BLAS thread count to the same value (1 or 4).
 options(xtx.threads = 1L)
 library(XtX)
@@ -222,10 +223,10 @@ time_dense <- function(threads) {
     }
 
     cat("n\tp\tthreads\titeration\tposition\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\tobjective_diff\n")
-    methods <- c("block", "prepared", "dispatch", "base")
+    methods <- c("block", if (!"--reference" %in% args) "prepared", "dispatch", "base")
     for (i in 0:8) {
-        ## Rotate each pair of forward and reverse rounds so each method
-        ## occupies each position twice after the warm-up.
+        ## Rotate each pair of forward and reverse rounds. With all four
+        ## methods each occupies each position twice after the warm-up.
         if (i %% 2L) methods <- c(methods[-1L], methods[1L])
         order <- if (i %% 2L) methods else rev(methods)
         batch <- list()
