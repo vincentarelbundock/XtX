@@ -1,0 +1,13 @@
+# Dispatch log
+
+## 0. Review at bcdb4323
+
+Kata epic bn6h, phases 0–9 khcr rev9 sfpv hyfr 5ecp x326 6ep7 kf0b qe98 qqdc.
+All commands use ulimit -c 0. Private R_LIBS=$PWD/.dispatch/lib, make py-install and python/.venv/bin/python.
+Built ccb4a2b5 with git archive inside .dispatch/pr, R CMD INSTALL to prlib and uv pip install --target .dispatch/prpy. Python -S with prpy and site-packages on PYTHONPATH avoids editable shadowing. No other checkout used.
+
+make test 27173 results, 155 files, no failures. make py-test 3250 passed, 349 skipped.
+Results in results/. Audits ran with hardcoded library paths removed and 1 worker. A 12 GiB virtual limit failed OpenBLAS initialization, 64 GiB and MALLOC_ARENA_MAX=2 worked. Audit compares flattened values so add shape checks. Base crossprod(matrix, weights=w) on R 4.5.3 treats w as y, returning p by 1. Dispatch must survive binding.
+G1 baseline via g1.R and g1.py, both builds at 1 then 4 OMP_NUM_THREADS, matching OPENBLAS_NUM_THREADS, BLIS_NUM_THREADS and MKL_NUM_THREADS. Columns are case, direct and block median milliseconds over nine alternating warm runs. Dense cases use matrix constructors. Recipe baseline via python notes/dispatch/recipes.py measures whole chunks including startup, not isolated kernels. Bootstrap plot refers to XtX but defines xtx.
+
+Review changes preserve D1–D8. Bare stats::plogis is a .Call with no dispatch. Apply section 4's explicit exception with the existing with method, and keep a negative test for bare calls. Compare rowwise remote results by key because backend order is unspecified. Require rowwise multiplication of actual entries before reducing, since pushing powers inside products can overflow. Clarify G1 summary and independent gate consequences.

@@ -1,0 +1,21 @@
+algebra r 1.186 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+algebra python 0.585 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py
+bootstrap r 1.918 1 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX  (aesthetics, eval_tidy, data = data, env = env)
+ 17. │               └─rlang (local) FUN(X[[i]], ...)
+ 18. └─base::.handleSimpleError(`<fn>`, "object 'XtX' not found", base::quote(NULL))
+ 19.   └─rlang (local) h(simpleError(msg, call))
+ 20.     └─handlers[[1L]](cnd)
+ 21.       └─cli::cli_abort(...)
+ 22.         └─rlang::abort(...)
+Execution halted
+
+demeaning r 1.227 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+demeaning python 0.715 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py
+least_squares r 3.402 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+least_squares python 0.937 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py
+m_estimation r 1.189 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+m_estimation python 0.622 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py
+prediction r 2.014 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+prediction python 0.631 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py
+standard_errors r 2.219 0 /home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX
+standard_errors python 0.78 0 /home/vincent/repos/XtX-dispatch/python/src/XtX/__init__.py

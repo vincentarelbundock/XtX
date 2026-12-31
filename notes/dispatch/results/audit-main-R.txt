@@ -1,0 +1,58 @@
+[1] "/home/vincent/repos/XtX-dispatch/.dispatch/lib/XtX"
+X * (X %*% V)                              ERR   ERR
+(X %*% V) * X                              ERR   ERR
+rowSums((X %*% V) * X)                     ERR   ERR
+X^2                                        ERR   ERR
+colSums(X^2)                               ERR   ERR
+colSums(w * X^2)                           ERR   ERR
+X * X                                      ERR   ERR
+rowSums(X)                                 ok    ok
+colMeans(X)                                ok    ok
+X + 1                                      ERR   ERR
+abs(X)                                     ERR   ERR
+X > 0                                      ERR   ERR
+X[, 2]                                     ok    ok
+X[1:3, ]                                   ok    ERR
+X[, 2] * y                                 ok    ok
+crossprod(X, X %*% V)                      ok    ok
+t(X) %*% X                                 ok    ok
+t(X) %*% y                                 ok    ok
+X %*% V                                    ok    ok
+cbind(X, y)                                ok    ok
+crossprod(cbind(X, y))                     ok    ok
+crossprod(cbind(X, y), weights = w)        DIFF  ERR
+crossprod(X, w * y)                        ok    ok
+crossprod(X, X * w)                        ok    ok
+crossprod(X * w, X)                        ok    ok
+crossprod(X, weights = w)                  ok    ok
+diag(X %*% V %*% t(X))                     ok    ERR
+diag(crossprod(X))                         ok    ok
+tcrossprod(X %*% V, X)                     ok    ERR
+e * X                                      DIFF  DIFF  (base R errors)
+X * as.vector(e)                           ok    ERR
+X * drop(e)                                ok    ok
+X * c(e)                                   ok    ERR
+X * e[, 1]                                 ok    ok
+plogis(X %*% b)                            ok    ERR
+exp(X %*% b)                               ok    ok
+pnorm(X %*% b)                             ok    ERR
+dnorm(X %*% b)                             ok    ERR
+log1p(exp(X %*% b))                        ok    ok
+pmax(X %*% b, 0)                           ok    ERR
+ifelse(X %*% b > 0, 1, 0)                  ok    ERR
+sum(e^2)                                   ok    ok
+mean(e)                                    ok    ok
+var(as.vector(e))                          ok    ok
+max(e)                                     ok    ok
+length(y)                                  ok    ok
+nrow(X)                                    ok    ok
+rowsum(X * e, cl)                          DIFF  DIFF  (base R errors)
+rowsum(e, cl)                              ok    ERR
+X/w                                        ok    ok
+X - colMeans(X)[1]                         ERR   ERR
+sweep(X, 2, colMeans(X))                   ok    ERR
+scale(X)                                   ok    ok
+qr.coef(qr(X), y)                          ok    ok
+binomial()$linkinv(X %*% b)                ok    ERR
+apply(X, 2, sum)                           ok    ok
+solve(crossprod(X), crossprod(X, y))       ok    ok
