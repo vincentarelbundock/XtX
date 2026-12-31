@@ -13,7 +13,7 @@ from scipy.special import expit
 
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import KIND, GraphBuilder, RowProgram, _row_operand, grouped_result
+from ._plan import KIND, GraphBuilder, RowProgram
 from ._remote import RemoteDesign
 from ._storage import _freeze, _snapshot
 
@@ -284,17 +284,6 @@ def _finish(inner, fun):
     return outer.slots, program._replace(designs=sources)
 
 
-def _select_products(program, selected):
-    """Number only group tables needed by these products, in first-use order."""
-    records = program.results[selected, :]
-    tables = {}
-    for pair in records[:, 1:3]:
-        for side in (0, 1):
-            source = program.designs[pair[side]]
-            pair[side] = tables.setdefault(source, len(tables))
-    return list(tables), program._replace(designs=tuple(tables), results=records)
-
-
 class _CompiledRows(NamedTuple):
     designs: tuple
     coefficients: tuple
@@ -328,7 +317,6 @@ class _CompiledRows(NamedTuple):
             raise ValueError("then requires a grouping supplied with by.")
         slots, finish = (self.slots, None) if then is None else _finish(self, then)
         labels = tuple(slots)
-        key = None
         groups = ()
         if grouped:
             if finish is None and "keys" in labels:
@@ -336,15 +324,16 @@ class _CompiledRows(NamedTuple):
             if data.remote:
                 from ._row_sql import group_key
 
-                key = group_key(data.anchor, by)
+                groups = group_key(data.anchor, by)
             else:
                 from ._groups import _by_codes
 
                 if isinstance(by, str) or np.ma.is_masked(by):
                     raise ValueError("Supply a grouping vector without missing values.")
                 codes, count, levels = _by_codes(by, data)
-                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count))
                 widths = tuple(data.widths[self.designs[-1 - i]] for i in program.designs)
+                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count), levels, widths)
+        keys = ("keys",) if grouped and finish is None else ()
 
         def step(*, outputs=None, **values):
             if values.keys() != set(dynamic):
@@ -353,35 +342,15 @@ class _CompiledRows(NamedTuple):
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
             selected = [slots[k] for k in names]
-            outer = None
-            if finish is not None:
-                selected, outer = _select_products(finish, selected)
             betas = tuple(_column(values[k], None, k) for k in self.coefficients)
-            if data.remote:
-                betas = tuple(map(_row_operand, betas))
             inputs = tuple(data.column(values[k], k) for k in self.rows)
             outside = matrices + betas + frozen + inputs + self.literals
-            if data.remote:
-                from ._row_sql import execute
-
-                columns = tuple(outside[-1 - i] for i in program.inputs)
-                pairs = None if outer is None else np.ascontiguousarray(outer.results[:, 1:3])
-                result = execute(program, selected_designs, columns, selected, key, pairs)
-                if grouped and outer is None and result is not None:
-                    keys, *result = result
-            else:
-                result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), selected, groups)
-                if groups and result is not None:
-                    if outer is not None:
-                        result = outer.execute(result, None, n_threads())
-                    else:
-                        keys = levels.copy()
-                        result = tuple(grouped_result(x, program.results[i], widths) for x, i in zip(result, selected))
+            result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
+                                     selected, groups, finish)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
-            out = dict(zip(names, result))
-            return {"keys": keys, **out} if grouped and outer is None else out
+            return dict(zip(keys + names, result))
 
         return step
 
@@ -420,8 +389,7 @@ class _OwnedRows:
         if self.remote:
             from ._row_sql import column_sql
 
-            column_sql(self.anchor, value)
-            return value
+            return column_sql(self.anchor, value)
         a = _column(value, self.n, name)
         return _freeze(a) if freeze else a
 

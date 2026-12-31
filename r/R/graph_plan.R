@@ -85,7 +85,7 @@ xtx_plan_value <- function(x, graph = NULL) {
     if (isTRUE(getOption("xtx.sql_rows", FALSE))) {
         ## Zero is the common symbolic row count. Never ask DuckDB for n.
         if (xtx_sql_row_design(x)) return(c(the$plan$type[["design"]], 2, 0, x$p, 0, 0))
-        if (xtx_sql_row_column(x)) return(c(the$plan$type[["double"]], 1, 0, 1, 0, 0))
+        if (xtx_is_column(x) && !is.null(xtx_sql_row_column(x))) return(c(the$plan$type[["double"]], 1, 0, 1, 0, 0))
     }
     if (inherits(x, "xtx_matrix")) {
         d <- dim(x)
@@ -199,40 +199,64 @@ xtx_primitive <- function(X, op, value, Y = NULL) {
     xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list())[[1L]]
 }
 
-xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, raw = FALSE) {
-    results <- code$results
-    if (!is.null(selected)) results <- results[, selected, drop = FALSE]
+## Selection happens once. An outer product names the grouped results
+## it needs, in the same compact order for the local and SQL executors.
+xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL, block = FALSE) {
+    if (!is.null(then)) {
+        results <- then$results[, selected, drop = FALSE]
+        operands <- then$inputs[results[2:3, ] + 1L]
+        selected <- unique(operands)
+        results[2:3, ] <- match(operands, selected) - 1L
+        then$results <- results
+    }
+    if (!is.null(selected)) code$results <- code$results[, selected, drop = FALSE]
+    if (inherits(designs[[1L]], "xtx_remote")) {
+        if (block && !isTRUE(getOption("xtx.sql_rows", FALSE))) return(NULL)
+        return(xtx_run_sql_rows(code, designs, columns, by, then, block))
+    }
+    if (block) for (X in designs) {
+        if (xtx_is_sub(X) || !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
+    }
     groups <- if (is.null(by)) 1L else length(by$keys)
-    z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(results), design_threads(),
-               by$codes, groups)
-    if (is.null(z) || is.null(by) || raw) return(z)
-    xtx_grouped_rows(z, by$keys, results, by$widths)
+    z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
+               design_threads(), by$codes, groups)
+    if (is.null(z) || is.null(by)) return(z)
+    if (!is.null(then)) return(xtx_run_rows(then, z, list()))
+    xtx_row_results(z, code$results, by$widths, by$keys)
 }
 
-## Each result is a group by flattened-output matrix on both backends.
-xtx_grouped_rows <- function(z, keys, results, widths) {
-    for (i in seq_along(z)) {
+## Grouped native outputs are matrices with one flattened result per row.
+## DuckDB supplies the same columns together in a single data frame.
+xtx_row_results <- function(z, results, widths, keys = NULL) {
+    dims <- lapply(seq_len(ncol(results)), function(i) {
         axes <- results[2:3, i]
-        dims <- widths[axes[axes >= 0L] + 1L]
-        if (length(dims)) dim(z[[i]]) <- c(length(keys), unname(dims))
-        else z[[i]] <- as.vector(z[[i]])
+        unname(widths[axes[axes >= 0L] + 1L])
+    })
+    groups <- if (!is.null(keys)) length(keys)
+    if (is.data.frame(z)) {
+        ends <- cumsum(vapply(dims, prod, 0))
+        if (nrow(z) != (groups %||% 1L) || ncol(z) != ends[length(ends)]) {
+            stop("Unexpected DuckDB reduction dimensions.")
+        }
+        values <- as.double(unlist(z, use.names = FALSE))
+        if (any(!is.finite(values))) stop("Non-finite result in DuckDB reduction.")
+        dim(values) <- dim(z)
+        z <- lapply(seq_along(ends), function(i) {
+            j <- seq.int(to = ends[i], length.out = prod(dims[[i]]))
+            values[, j, drop = FALSE]
+        })
     }
-    c(list(keys), z)
+    for (i in seq_along(z)) {
+        shape <- c(groups, dims[[i]])
+        dim(z[[i]]) <- if (length(shape) > 1L) shape
+    }
+    if (is.null(keys)) z else c(list(keys), z)
 }
 
 xtx_step_rows <- function(code, get, nodes) {
     if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(NULL)
     designs <- lapply(code$designs, get)
-    columns <- lapply(code$columns, get)
-    if (any(vapply(designs, xtx_is_remote, NA))) {
-        if (!isTRUE(getOption("xtx.sql_rows", FALSE))) return(NULL)
-        z <- xtx_sql_row_block(code, designs, columns)
-    } else {
-        for (X in designs) {
-            if (xtx_is_sub(X) || !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
-        }
-        z <- xtx_run_rows(code, designs, columns)
-    }
+    z <- xtx_run_rows(code, designs, lapply(code$columns, get), block = TRUE)
     if (is.null(z)) return(NULL)
     ## The name of a response is that of the first operand that has one.
     label <- function(x) {

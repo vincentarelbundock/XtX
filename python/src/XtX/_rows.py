@@ -59,7 +59,9 @@ def dense_weighted_gram(X, w, threads):
     n, p = X.shape
     if not n or not p:
         return np.zeros((p, p))
-    out = _core.dense_weighted(X, w, threads)
+    from ._plan import primitive_matrices
+
+    out = primitive_matrices((np.asfortranarray(X, dtype=np.float64),), "weighted", w, threads)
     if out is not None:
         return out
     return _core.rows(_GRAM, dense_core(X), w, None, 1, threads)

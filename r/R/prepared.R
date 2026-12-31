@@ -73,12 +73,12 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         if (is.null(data$by)) stop("Supply a grouping key for then.")
         then <- xtx_group_products(then, code)
     }
-    labels <- names(if (is.null(then)) code$outputs else then$outputs)
+    positions <- if (is.null(then)) code$outputs else then$outputs
+    labels <- names(positions)
     if (!is.null(data$by) && is.null(then) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
     if (!data$remote && !is.null(data$by)) {
         data$by$widths <- data$by$widths[code$design_names][-code$designs]
     }
-    run <- if (data$remote) xtx_run_sql_rows else xtx_run_rows
 
     function(..., outputs = NULL) {
         values <- list(...)
@@ -97,29 +97,9 @@ xtx_bind_rows <- function(code, data, then = NULL) {
             stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
         }
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
-        designs <- inputs[-code$designs]
-        columns <- inputs[-code$columns]
-        if (is.null(then)) {
-            ans <- run(code, designs, columns, code$outputs[outputs], data$by)
-            if (!is.null(data$by)) outputs <- c("keys", outputs)
-        } else {
-            ## Compact the selected operands once for either backend.
-            results <- then$results[, then$outputs[outputs], drop = FALSE]
-            operands <- then$inputs[results[2:3, ] + 1L]
-            selected <- unique(operands)
-            pairs <- match(operands, selected) - 1L
-            if (data$remote) {
-                ans <- xtx_run_sql_rows(code, designs, columns, selected, data$by, pairs)
-            } else {
-                ans <- xtx_run_rows(code, designs, columns, selected, data$by, raw = TRUE)
-                if (!is.null(ans)) {
-                    results[2:3, ] <- pairs
-                    outer <- then
-                    outer$results <- results
-                    ans <- xtx_run_rows(outer, ans, list())
-                }
-            }
-        }
+        ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns],
+                            positions[outputs], data$by, then)
+        if (!is.null(data$by) && is.null(then)) outputs <- c("keys", outputs)
         if (is.null(ans)) {
             stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
         }

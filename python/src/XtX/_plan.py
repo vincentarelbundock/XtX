@@ -180,17 +180,45 @@ class GraphBuilder:
 
 # ---- The steps that compute several operations. None when a kernel refuses the data. ----
 
-def _vector(x):
-    """A vector or a single column of numbers, as contiguous doubles."""
-    return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
-
-
 def _row_operand(x):
     if not isinstance(x, np.ndarray):
         return float(x)
     if np.ma.isMaskedArray(x):
         x = np.ma.asarray(x, dtype=np.float64).filled(np.nan)
-    return _vector(x)
+    return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
+
+
+def _borrow(designs, *, block=False):
+    """Borrow local matrices for the duration of one call."""
+    matrices = []
+    for d in designs:
+        if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
+            return None
+        if d._dense is not None and d._dense.flags.f_contiguous:
+            matrices.append(d._dense)
+        elif d._dense is None and (not block or d.structured):
+            matrices.append(d._core_design())
+        else:
+            return None
+    return tuple(matrices)
+
+
+def unpack(records, widths, levels, values):
+    """Grouped buffers and SQL frames both store Fortran-flat results per row."""
+    out = [] if levels is None else [levels]
+    start = 0
+    for i, (_, left, right, *_) in enumerate(records):
+        p = widths[left] if left >= 0 else 1
+        q = widths[right] if right >= 0 else 1
+        stop = start + p * q
+        x = values[:, start:stop] if isinstance(values, np.ndarray) else values[i]
+        if left < 0:
+            x = x[:, 0]
+        elif right >= 0:
+            x = x.reshape(len(x), q, p).swapaxes(1, 2)
+        out.append(x[0] if levels is None else x)
+        start = stop
+    return tuple(out)
 
 
 class RowProgram(NamedTuple):
@@ -203,31 +231,52 @@ class RowProgram(NamedTuple):
     def outputs(self):
         return tuple(map(int, self.results[:, 0]))
 
-    def execute(self, matrices, get, threads, selected=None, groups=()):
+    def products(self, selected):
+        """Number just the grouped tables used by the selected outer products."""
+        records = self.results[selected, :]
+        tables = {}
+        for pair in records[:, 1:3]:
+            for side in (0, 1):
+                source = self.designs[pair[side]]
+                pair[side] = tables.setdefault(source, len(tables))
+        return list(tables), self._replace(designs=tuple(tables), results=records)
+
+    def execute(self, matrices, get, threads, selected=None, groups=(), finish=None, *, block=False):
+        """Select reductions once for both backends, including grouped products."""
+        from ._remote import RemoteDesign
+
+        if finish is not None:
+            selected, finish = finish.products(selected)
+        records = self.results if selected is None else self.results[selected, :]
+        if matrices and isinstance(matrices[0], RemoteDesign):
+            from ._row_sql import execute
+
+            return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records, groups, finish, block)
+        if block:
+            matrices = _borrow(matrices, block=True)
+            if not matrices:
+                return None
         inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        results = self.results if selected is None else self.results[selected, :]
-        return _core.tile_expr(matrices, inputs, self.ops, results, threads, *groups)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *groups[:2])
+        if values is None or not groups:
+            return values
+        if finish is not None:
+            return finish.execute(values, None, threads)
+        _, _, levels, widths = groups
+        return unpack(records, widths, levels.copy(), values)
 
 
-def primitive(X, op, value, Y=None):
-    """A single instruction with a row, transpose or product output."""
-    matrices = tuple(d._dense if d._dense is not None else d._core_design()
-                     for d in ((X,) if Y is None else (X, Y)))
+def primitive_matrices(matrices, op, value, threads):
+    """A single instruction on already bound matrices."""
     if op == "quadratic":
         value = value.ravel(order="F")
-    program = _PRIMITIVES[op]
-    ans = program.execute(matrices, lambda _: value, n_threads())
+    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads)
     return None if ans is None else ans[0]
 
 
-def grouped_result(values, record, widths):
-    """One flattened Fortran result per row, with groups on the first axis."""
-    left, right = record[1:3]
-    if left < 0:
-        return values[:, 0]
-    if right < 0:
-        return values
-    return values.reshape(len(values), widths[right], widths[left]).swapaxes(1, 2)
+def primitive(X, op, value, Y=None):
+    matrices = _borrow((X,) if Y is None else (X, Y))
+    return None if matrices is None else primitive_matrices(matrices, op, value, n_threads())
 
 
 def decode_rows(ids):
@@ -250,21 +299,7 @@ def rows(program, get):
     if np.geterr()["under"] != "ignore":
         return None
     designs = tuple(unwrap(get(ref)) for ref in program.designs)
-    if designs and not isinstance(designs[0], Design):
-        from ._row_sql import block
-        ans = block(program, designs, get)
-    else:
-        matrices = []
-        for d in designs:
-            if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
-                return None
-            if d._dense is not None and d._dense.flags.f_contiguous:
-                matrices.append(d._dense)
-            elif d.structured:
-                matrices.append(d._core_design())
-            else:
-                return None
-        ans = program.execute(tuple(matrices), get, n_threads())
+    ans = program.execute(designs, get, n_threads(), block=True)
     if ans is None:
         return None
     note()
