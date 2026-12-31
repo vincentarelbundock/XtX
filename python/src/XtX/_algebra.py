@@ -871,11 +871,7 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     """X' diag(w) Y of two designs, or None to use row entries."""
     if not (isinstance(x, Design) and isinstance(y, Design)):
         return None
-    # A row-scaled copy shares both the matrix and the parent's cache.
-    if (x._dense is not None and x._dense is y._dense and x._cache is y._cache
-            and x._scale is None and y._scale is not None and w is None):
-        return x.crossprod(weights=y._scale)
-    out = _ops.weighted(x, w, y)
+    out = _ops.contraction(x, w, y)
     if out is not None:
         return out
     if not (x.structured and y.structured

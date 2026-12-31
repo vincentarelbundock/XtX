@@ -195,8 +195,8 @@ xtx_row_code <- function(ids) {
 
 xtx_primitive <- function(X, op, value, Y = NULL) {
     designs <- if (is.null(Y)) list(X) else list(X, Y)
-    code <- the$plan$primitive[[if (is.null(Y)) op else "mixed"]]
-    xtx_run_rows(code, designs, list(value))[[1L]]
+    code <- the$plan$primitive[[op]]
+    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list())[[1L]]
 }
 
 xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, raw = FALSE) {

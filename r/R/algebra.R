@@ -205,7 +205,6 @@ xtx_vector_product <- function(x, v, transpose) {
     ## Keep a dense dot product whole, including under cancellation.
     if (identical(x$path, "dense")) {
         if (!is.double(v) || !identical(getOption("matprod"), "default")) return(NULL)
-        return(.Call(C_xtx_dense_vector, x$dense, v, transpose, design_threads()))
     }
     out <- xtx_primitive(x, if (transpose) "transpose" else "project", as.double(v))
     if (is.null(out)) return(NULL)
@@ -1534,6 +1533,15 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
     nm <- list(colnames(x), colnames(y %||% x))
+    if (is.null(weights) && identical(x$path, "dense") &&
+        (is.null(y) || identical(y$path, "dense")) && identical(getOption("matprod"), "default")) {
+        same <- is.null(y) || identical(x$cache, y$cache) && identical(x, y)
+        out <- xtx_primitive(x, if (same) "gram" else "cross", NULL, if (!same) y)
+        if (!is.null(out)) {
+            dimnames(out) <- nm
+            return(out)
+        }
+    }
     ## A single right-hand scale needs no folding. Keep the same
     ## reduction for explicit weights and a row-scaled second design.
     if (!xtx_is_comb(x) && (!identical(x$path, "dense") || identical(getOption("matprod"), "default"))) {
@@ -1542,7 +1550,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         if (!is.null(w) && !is.null(right) && !xtx_is_comb(right)) {
             w <- xtx_row_vector(w, n)
             same <- identical(x$cache, right$cache) && identical(x, right)
-            out <- xtx_primitive(x, "weighted", w, if (!same) right)
+            out <- xtx_primitive(x, if (same) "weighted" else "mixed", w, if (!same) right)
             if (is.null(out) && identical(x$path, "dense") && !is.null(right$dense)) {
                 out <- .Call(C_xtx_dense_weighted, x$dense, right$dense, w, design_threads())
             }

@@ -25,7 +25,7 @@ CHUNK = _core.DENSE_CHUNK
 
 def vector(D, op, B, vec):
     """The row kernel takes one vector. Restore the rank of the operand."""
-    if D._dense is not None or D._scale is not None or B.shape[1] != 1:
+    if D._scale is not None or B.shape[1] != 1 or (D._dense is not None and not D._dense.flags.f_contiguous):
         return None
     from ._plan import primitive
 
@@ -33,7 +33,7 @@ def vector(D, op, B, vec):
     return out if out is None or vec else out[:, None]
 
 
-def weighted(X, w, Y=None):
+def contraction(X, w, Y=None):
     """Keep the weight on the right operand. Multiple scales need the fold checks."""
     if X._scale is not None:
         return None
@@ -41,7 +41,7 @@ def weighted(X, w, Y=None):
         if w is not None:
             return None
         w, Y = Y._scale, Y._unscaled()
-    if w is None:
+    if w is None and (X._dense is None or (Y is not None and Y._dense is None)):
         return None
     from ._plan import primitive
 
@@ -49,7 +49,9 @@ def weighted(X, w, Y=None):
     if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
             and X._dense is Y._dense):
         Y = None
-    return primitive(X, "weighted", w, Y)
+    if w is None:
+        return primitive(X, "gram" if Y is None else "cross", None, Y)
+    return primitive(X, "weighted" if Y is None else "mixed", w, Y)
 
 
 def xty(D, Y):

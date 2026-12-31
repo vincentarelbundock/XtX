@@ -588,6 +588,8 @@ static const struct {
     const char *name;
     int inputs, length, graph[14];
 } primitives[] = {
+    {"gram",      1, 5, {XTX_OP_CROSS,0,2,-1,-1}},
+    {"cross",     3, 5, {XTX_OP_CROSS,0,2,-1,-3}},
     {"project",   2, 9, {XTX_OP_PRODUCT,0,2,-1,-2, XTX_OP_MAP,0,1,0}},
     {"quadratic", 2, 9, {XTX_OP_QUADRATIC,0,2,-1,-2, XTX_OP_MAP,0,1,0}},
     {"transpose", 2, 5, {XTX_OP_CROSS,0,2,-1,-2}},

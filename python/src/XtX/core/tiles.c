@@ -728,7 +728,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
 /* Check a borrowed dense operand in parallel. Keep a single BLAS call
    with the host's original shape so validation cannot regroup dot products.
    A result check alone misses invalid entries skipped by a zero multiplier. */
-int xtx_dense_vector(const double *X, int n, int p, const double *v, int transpose, int threads, double *out)
+static int dense_vector(const double *X, int n, int p, const double *v, int transpose, int threads, double *out)
 {
     if (!X || !out || !v || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p ||
         !xtx_core_all_finite(v,transpose ? n : p)) return 0;
@@ -1038,6 +1038,29 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (x->length != width) return 0;
             if (x->real && !xtx_core_all_finite(x->real,x->length)) return 0;
             if (x->integer) for (int i = 0; i < d[a].p; i++) if (x->integer[i] == INT_MIN) return 0;
+        }
+    }
+    /* Select BLAS from the operands of a complete primitive. Keep each
+       dense dot product whole even when validation used several workers. */
+    if (!codes && nr == 1 && nodes == 1 && n <= INT_MAX && out[0]) {
+        int a = results[1], b = results[2];
+        if (a == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
+            return dense_vector(d[ops[1]].matrix,(int)n,d[ops[1]].p,columns[ops[2]].real,0,threads,out[0]);
+        if (a >= 0 && b < 0 && ops[0] == XTX_EXPR_INPUT && d[a].matrix &&
+            columns[ops[1]].real && columns[ops[1]].length == n)
+            return dense_vector(d[a].matrix,(int)n,d[a].p,columns[ops[1]].real,1,threads,out[0]);
+        if (a >= 0 && b >= 0 && ops[0] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
+            d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
+            xtx_core_safe_product(d[a].matrix,n*d[a].p) &&
+            (a == b || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
+            if (a == b) {
+                xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[0],d[a].p);
+                mirror_upper(out[0],d[a].p);
+            } else {
+                xtx_dgemm("T","N",d[a].p,d[b].p,(int)n,1,d[a].matrix,(int)n,d[b].matrix,
+                           (int)n,0,out[0],d[a].p);
+            }
+            return xtx_core_all_finite(out[0],(xtx_len)d[a].p*d[b].p);
         }
     }
     /* Dense symmetric contractions consume a vector, whether supplied

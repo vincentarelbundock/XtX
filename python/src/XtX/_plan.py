@@ -215,7 +215,7 @@ def primitive(X, op, value, Y=None):
                      for d in ((X,) if Y is None else (X, Y)))
     if op == "quadratic":
         value = value.ravel(order="F")
-    program = _PRIMITIVES[op if Y is None else "mixed"]
+    program = _PRIMITIVES[op]
     ans = program.execute(matrices, lambda _: value, n_threads())
     return None if ans is None else ans[0]
 

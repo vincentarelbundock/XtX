@@ -477,10 +477,9 @@ class Design(MatrixProtocol):
 
             return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
-        if w is not None:
-            out = _ops.weighted(self, w)
-            if out is not None:
-                return out
+        out = _ops.contraction(self, w)
+        if out is not None:
+            return out
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
         # Numeric Gram products multiply the actual columns. Check

@@ -488,9 +488,6 @@ void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *con
    columns to cols (p ints) when not NULL. */
 int xtx_core_dense_columns(const sctx *S, int *cols);
 
-/* X v or X' v. Return zero for a host fallback on nonfinite operands. */
-int xtx_dense_vector(const double *X, int n, int p, const double *v, int transpose, int threads, double *out);
-
 /* Symmetric X' diag(w) X. X and out are column major, w has n entries.
    Return zero for nonfinite operands so the host can use its own
    fallback. Do not inspect out on failure. */
