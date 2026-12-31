@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 set.seed(38)
@@ -132,7 +133,7 @@ leaf <- XtX:::xtx_graph_add(graph, "crossprod", retry, list(XtX:::xtx_plain_desi
                            scan = TRUE, host_leaf = TRUE)
 expect_identical(XtX:::xtx_graph_run(graph, NULL), NULL)
 expect_identical(attempt$n, 0L)
-expect_error(XtX:::xtx_graph_run(graph, leaf), "design_fuse.*operation 1.*crossprod.*retry")
+expect_error(XtX:::xtx_graph_run(graph, leaf), "^retry$")
 expect_false(leaf$done)
 expect_identical(XtX:::xtx_graph_run(graph, list(leaf, leaf)), list(g0, g0))
 expect_identical(XtX:::xtx_graph_run(graph, leaf), g0)

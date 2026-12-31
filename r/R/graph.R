@@ -31,7 +31,7 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
         xtx_block_first("", parent, seen)
         xtx_block_release(result, seen)
     }
-    xtx_graph_run(graph, result)
+    xtx_graph_run(graph, result, final = TRUE)
 }
 
 ## stats::plogis() that takes nodes of a block and remote columns.
@@ -166,7 +166,8 @@ xtx_graph_axes <- function(x) {
     }
     if (xtx_is_column(x) && is.null(xtx_nrows(x))) return(NULL)
     if (!(xtx_is_any_design(x) || is.matrix(x))) return(NULL)
-    list(n = dim(x), dn = dimnames(x) %||% list(NULL, NULL))
+    plain <- !is.object(x) || (inherits(x, "xtx_matrix") && isTRUE(x$plain))
+    list(n = dim(x), dn = dimnames(x) %||% list(NULL, NULL), plain = plain)
 }
 
 xtx_graph_shape <- function(op, args) {
@@ -179,18 +180,22 @@ xtx_graph_shape <- function(op, args) {
     }
     left <- xtx_graph_axes(args[[1L]])
     if (is.null(left)) return(NULL)
-    swap <- function(m) list(n = rev(m$n), dn = rev(m$dn))
+    swap <- function(m) list(n = rev(m$n), dn = rev(m$dn), plain = m$plain)
     if (op == "t") return(swap(left))
+    if (op == "solve" && isTRUE(left$plain)) left$dn <- unname(left$dn)
     if (op == "solve" && length(args) == 1L) return(swap(left))
     if (op == "within_gram" || (op == "crossprod" && (length(args) == 1L ||
         identical(names(args), c("x", "weights"))))) {
-        return(list(n = rep(left$n[2L], 2L), dn = left$dn[c(2L, 2L)]))
+        return(list(n = rep(left$n[2L], 2L), dn = left$dn[c(2L, 2L)], plain = left$plain))
     }
     if (length(args) != 2L || !is.null(names(args))) return(NULL)
     right <- xtx_graph_axes(args[[2L]])
     if (is.null(right)) return(NULL)
     if (op == "crossprod" || op == "solve") left <- swap(left)
-    list(n = c(left$n[1L], right$n[2L]), dn = c(left$dn[1L], right$dn[2L]))
+    plain <- isTRUE(left$plain) && isTRUE(right$plain)
+    dn <- c(left$dn[1L], right$dn[2L])
+    if (plain && op == "solve") dn <- unname(dn)
+    list(n = c(left$n[1L], right$n[2L]), dn = dn, plain = plain)
 }
 
 #' @export
@@ -201,12 +206,11 @@ dim.xtx_graph_node <- function(x) {
 
 #' @export
 dimnames.xtx_graph_node <- function(x) {
-    dn <- xtx_graph_axes(x)$dn
+    axes <- xtx_graph_axes(x)
+    dn <- axes$dn
     if (is.null(dn)) return(dimnames(design_compute(x)))
     ## Base products omit dimnames when neither axis has labels.
-    if (is.null(dn[[1L]]) && is.null(dn[[2L]]) &&
-        (identical(x$fun, xtx_plain_gram) || identical(x$fun, xtx_plain_left) ||
-         identical(x$fun, xtx_plain_right))) return(NULL)
+    if (isTRUE(axes$plain) && is.null(dn[[1L]]) && is.null(dn[[2L]])) return(NULL)
     dn
 }
 
@@ -283,7 +287,8 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE, host_leaf = FALSE)
         }
     }
     id <- length(graph$nodes) + 1L
-    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
+    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE,
+                          host_leaf = host_leaf), parent = emptyenv())
     class(node) <- "xtx_graph_node"
     graph$nodes[[id]] <- node
     if (is.null(record)) graph$pending_scan <- scan else graph$records[[id]] <- record
@@ -295,6 +300,7 @@ xtx_graph_grouped <- c("crossprod", "[", "/", "within_gram", "cell_gram", "cell_
                        "sparse_product")
 
 xtx_graph_call <- function(node) {
+    if (node$host_leaf) return(do.call(node$fun, node$args))
     args <- xtx_graph_value(node$args)
     if (node$op == "/" && length(args) == 2L && xtx_graph_node(node$args[[2L]]) &&
         node$args[[2L]]$op == "crossprod" && inherits(node$args[[2L]]$args[[1L]], "xtx_groups") &&
@@ -351,11 +357,12 @@ xtx_graph_call <- function(node) {
         }
         value
     }, error = function(e) {
+        if (!is.null(node$graph$plain)) stop(e)
         stop(sprintf("design_fuse() operation %d (%s): %s", node$id, node$op, conditionMessage(e)), call. = FALSE)
     })
 }
 
-xtx_graph_run <- function(graph, result, explain = FALSE) {
+xtx_graph_run <- function(graph, result, explain = FALSE, final = FALSE) {
     context <- xtx_graph_context
     previous <- context$current
     context$current <- NULL
@@ -389,6 +396,10 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
         return(xtx_graph_value(result))
     }
     kept <- done <- vapply(nodes, function(x) x$done, NA)
+    ## At an intermediate force a later statement can still read a value
+    ## computed on the way to the requested result. Preserve it until the
+    ## block ends so its computation and warnings are not replayed.
+    retain <- !final && (!is.null(graph$plain) || any(vapply(graph$outside, inherits, NA, "xtx_matrix")))
     declined <- integer(length(nodes))
     dropped <- logical(length(nodes))
     ## A requested score matrix must cross the wire anyway. Keep that copy
@@ -404,6 +415,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     set <- function(i, value) {
         x <- nodes[[i]]
         x$value <- value
+        if (retain) x$done <- TRUE
         done[i] <<- TRUE
     }
     repeat {
@@ -438,6 +450,13 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                     },
                     together = {
                         at <- setdiff(at, ready)
+                        ## Ordinary host calls cannot submit queries. Execute
+                        ## them directly without setting up a query queue.
+                        if (is.null(xtx_fusing$todo) && !is.null(graph$plain) &&
+                            all(vapply(nodes[at], function(x) x$host_leaf, NA))) {
+                            for (i in at) set(i, xtx_graph_call(nodes[[i]]))
+                            next
+                        }
                         values <- xtx_fuse(lapply(nodes[at], function(x) {
                             force(x)
                             function() xtx_graph_call(x)
@@ -445,7 +464,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                         for (k in seq_along(at)) set(at[k], values[[k]])
                         values <- NULL
                     },
-                    drop = {
+                    drop = if (!retain) {
                         for (x in nodes[at]) x$value <- NULL
                         done[at] <- FALSE
                         dropped[at] <- TRUE

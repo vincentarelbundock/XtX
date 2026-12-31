@@ -282,6 +282,12 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
     }
     ## A call of a function known to be of this kind.
     known <- function(e, kind, nm, given = NULL) {
+        ## S4 dispatch can precede Ops.xtx_graph_node. Resolve the other
+        ## operand before calling such a method.
+        if (kind == "itself" && nm %in% xtx_block_arith && length(e) == 3L && is.null(names(e)) &&
+            length(xtx_block_parts(e)) == 3L && !any(vapply(as.list(e)[-1L], identical, NA, quote(...)))) {
+            return(as.call(list(xtx_block_ops, callee(e[[1L]]), go(e[[2L]]), go(e[[3L]]))))
+        }
         ## Matrix primitives also receive ordinary arrays, which cannot
         ## record through S3 dispatch. Keep extended calls (weights, dots,
         ## missing or reordered arguments) on the original method path.
@@ -336,8 +342,10 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
         if (nm %in% xtx_block_syntax) {
             return(switch(nm,
                 `<-` = , `=` = , `<<-` = assign(e),
-                `if` = , `while` = each(each(e, 2L, value), rest(e, 3L)),
-                `for` = each(each(e, 3L, value), 4L),
+                `if` = each(each(e, 2L, value), rest(e, 3L)),
+                `while` = as.call(list(xtx_block_loop, each(each(e, 2L, value), rest(e, 3L)))),
+                `for` = as.call(list(xtx_block_loop, each(each(e, 3L, value), 4L))),
+                `repeat` = as.call(list(xtx_block_loop, each(e, 2L))),
                 `&&` = , `||` = , stop = , warning = each(e, rest(e), value),
                 switch = each(each(e, 2L, value), rest(e, 3L)),
                 `$` = , `@` = each(e, 2L, value),
@@ -389,6 +397,23 @@ xtx_block_arith <- names(xtx_block_table)[1:16]
 ## ---------------------------------------------------------------------------
 ## The functions of rewritten code
 ## ---------------------------------------------------------------------------
+
+## Iterations have no common lifetime for their ordinary matrix operands.
+## Run host products eagerly in this dynamic scope, including in helpers.
+## A nested design_fuse() owns a fresh graph and can still fuse each step.
+xtx_block_loop <- function(expr) {
+    graph <- xtx_graph_context$current
+    if (is.null(graph) || isTRUE(graph$loop)) return(expr)
+    graph$loop <- TRUE
+    on.exit(graph$loop <- NULL)
+    expr
+}
+
+xtx_block_ops <- function(f, x, y) {
+    if (isS4(x) && xtx_graph_node(y)) y <- xtx_block_run(y)
+    if (isS4(y) && xtx_graph_node(x)) x <- xtx_block_run(x)
+    f(x, y)
+}
 
 xtx_block_plain <- function(call, vars = NULL, root = NULL) {
     G <- xtx_graph_context
@@ -452,6 +477,9 @@ xtx_block_store <- function(x, target = 0, dollar = FALSE) {
 xtx_block_record <- function(f, op) function(...) {
     args <- list(...)
     nodes <- vapply(args, xtx_graph_node, NA)
+    if (op == "solve" && any(nodes) && any(vapply(args, isS4, NA))) {
+        return(do.call(f, xtx_block_run(args)))
+    }
     if (!any(nodes)) {
         G <- xtx_graph_context
         if (op %in% xtx_block_host && !is.null(G$current)) {
