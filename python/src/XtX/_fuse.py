@@ -95,6 +95,11 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     the helper on the concrete value. Printing, testing truth, converting to an array, and methods or
     attributes such as ``x.std()`` or ``x.dtype`` can also force evaluation.
 
+    In a block, a weighted cross-product may scale rows by the square root
+    of the weights, so rounding differences can become visible when large
+    terms nearly cancel. For the arithmetic as written, compute that product
+    outside the block.
+
     Use ``out.input(array)`` before the first operation on an ordinary array. Other operations on ordinary
     arrays run as usual. The graph borrows arrays, views, weights and selectors. Pending operations
     read them at execution, so keep them stable until the block finishes. Make a copy before recording

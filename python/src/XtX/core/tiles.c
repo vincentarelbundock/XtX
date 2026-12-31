@@ -338,6 +338,8 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
         int positive = 1;
         for (int i = 0; i < m; i++) if (h[i] < 0) { positive = 0; break; }
         if (positive) {
+            /* Deliberately round sqrt(h) on both sides for SYRK. Near
+               cancellation this can differ from X' (h X). */
             for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
             for (int j = 0; j < p; j++) {
                 double *col = packed + (xtx_len)j*m;

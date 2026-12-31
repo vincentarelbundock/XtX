@@ -26,6 +26,8 @@ mtcars = pd.DataFrame({
 
 `design_fuse()` computes the results of a block of code together. The code is ordinary R or Python, and the results are those of the operations one by one, up to rounding. In memory, products that share a prediction or weights are computed in small blocks of rows, without storing one vector per step. In a database, sums over the same rows share queries.
 
+In a block, a weighted cross-product may scale rows by the square root of the weights, so rounding differences can become visible when large terms nearly cancel. For the arithmetic as written, compute that product outside the block.
+
 `design_reduce()` calls a function on batches of rows and adds the results. It is for data that arrive in pieces, and for functions that `design_fuse()` cannot follow.
 
 = A logistic regression step

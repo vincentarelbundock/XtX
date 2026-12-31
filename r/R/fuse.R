@@ -31,7 +31,11 @@
 #'   grouping and the same factors. The others are separate queries.
 #'
 #' @section Blocks:
-#' An expression has the same value in a block as outside of it. Products,
+#' In a block, a weighted cross-product may scale rows by the square root
+#' of the weights, so rounding differences can become visible when large
+#' terms nearly cancel. For the arithmetic as written, compute that product
+#' outside the block.
+#' Products,
 #' grouped means and sums, arithmetic, mathematical functions, reductions
 #' such as `sum()`, `colSums()` and `mean()`, `solve()`, `chol()`, `t()`,
 #' `diag()`, `drop()`, `c()`, `cbind()` and indexing are deferred, also in
