@@ -107,3 +107,48 @@ def test_deferred_variance():
         fit, q = f.compute(out)
     np.testing.assert_allclose(q, np.diag(d @ v @ d.T))
     np.testing.assert_allclose(fit, d @ b)
+
+
+@pytest.mark.parametrize("kind", ["difference", "inline", "scaled", "input", "sum", "nested"])
+def test_deferred_design_projection(kind, monkeypatch):
+    data = pd.DataFrame(dict(x=np.arange(60.), g=list("abc") * 20))
+    d = design_matrix("~x*g", data).__wrapped__
+    d1 = design_matrix("~x*g", data.iloc[::-1].reset_index(drop=True)).__wrapped__
+    delta = d1 - d
+    s = np.linspace(1, 2, d.n)[:, None]
+    v = np.random.default_rng(67).normal(size=(d.p, d.p))
+    x = np.asarray(delta)
+    if kind == "sum":
+        x = np.asarray(d1) + np.asarray(d)
+    elif kind == "scaled":
+        x = s * np.asarray(d)
+    elif kind == "nested":
+        x = s * x
+    expected = ((x @ v) * x).sum(axis=1)
+    run = _Node.run
+
+    executed = []
+
+    def guard(node):
+        executed.append(node.number)
+        return run(node)
+
+    with XtX.design_fuse() as f:
+        if kind == "inline":
+            z = (d1 - d) @ v @ (d1 - d).T
+        else:
+            if kind == "input":
+                e = f.input(delta)
+            elif kind == "sum":
+                e = d1 + d
+            elif kind == "scaled":
+                e = s * d
+            elif kind == "nested":
+                e = (d1 - d) * s
+            else:
+                e = d1 - d
+            z = e @ v @ e.T
+        monkeypatch.setattr(_Node, "run", guard)
+        f.output(q=np.diag(z))
+    assert z.number not in executed, "formed full covariance"
+    np.testing.assert_allclose(f["q"], expected, atol=1e-10)

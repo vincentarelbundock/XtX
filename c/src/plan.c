@@ -79,6 +79,10 @@ typedef struct {
 
 /* ---- Reading the graph ---- */
 
+/* Internal form of diag(M times transpose(D)) when transpose is a
+   separate graph node. Its two live inputs are M and D. */
+enum { CONTRACT_TRANSPOSE = -1 };
+
 static int kind(const plan *P, int i) { return P->op[i]; }
 static int arity(const plan *P, int i)
 {
@@ -91,14 +95,16 @@ static int arity(const plan *P, int i)
 static int input(const plan *P, int i, int j)
 {
     int at = P->at[i];
-    return at < 0 ? -1 - at : P->graph[at + 3 + j];
+    if (at < 0) return -1 - at;
+    int k = P->graph[at + 3 + j];
+    return j == 1 && kind(P, i) == CONTRACT_TRANSPOSE ? P->graph[P->at[k] + 3] : k;
 }
 
 /* Does it sum over the rows? The host says so of an operation that only it knows. */
 static int reduces(const plan *P, int i)
 {
     switch (kind(P, i)) {
-    case XTX_OP_DIAGONAL: return 0;
+    case CONTRACT_TRANSPOSE: case XTX_OP_DIAGONAL: return 0;
     case XTX_OP_SELECTION: return P->graph[P->at[i]] != XTX_OP_SELECTION;
     case XTX_OP_CROSS: case XTX_OP_GRAM: case XTX_OP_GRAM_DIAGONAL: case XTX_OP_COLSUM: case XTX_OP_SUM: case XTX_OP_MEAN: return 1;
     case XTX_OP_PRODUCT:
@@ -953,9 +959,9 @@ static void plan_predictions(plan *P)
 static void run(plan *P, int i)
 {
     if (P->at[i] < 0) step(P, XTX_STEP_COPY, i, input(P, i, 0));
-    else if (kind(P, i) == XTX_OP_DIAGONAL && P->graph[P->at[i]] != XTX_OP_DIAGONAL) {
-        int producer = P->graph[P->at[i]];
-        int at = begin(P, producer == XTX_OP_PRODUCT ? XTX_STEP_STREAM : XTX_STEP_CONTRACTION);
+    else if (kind(P, i) == CONTRACT_TRANSPOSE ||
+             (kind(P, i) == XTX_OP_DIAGONAL && P->graph[P->at[i]] != XTX_OP_DIAGONAL)) {
+        int at = begin(P, projected_prediction(P, i) ? XTX_STEP_STREAM : XTX_STEP_CONTRACTION);
         put(&P->out, i);
         put(&P->out, input(P, i, 0));
         put(&P->out, input(P, i, 1));
@@ -1169,10 +1175,17 @@ static int requirement(const plan *P, int i, int demand)
 static int projectable(const plan *P, int i, int demand)
 {
     int n = arity(P, i), op = kind(P, i);
-    if (op == XTX_OP_RIGHT_TRANSPOSE) {
+    if (op == XTX_OP_RIGHT_TRANSPOSE || op == XTX_OP_PRODUCT) {
         if (demand != DIAGONAL || n != 2) return 0;
         int d = input(P, i, 1);
-        return d < 0 && (is_local(type_of(P, d)) || type_of(P, d) == XTX_VALUE_SCALED);
+        if (op == XTX_OP_PRODUCT) {
+            if (d < 0 || has(P, d, XTX_OP_DONE) || kind(P, d) != XTX_OP_TRANSPOSE || arity(P, d) != 1) return 0;
+            d = input(P, d, 0);
+        }
+        /* A deferred design may come from arbitrary host arithmetic.
+           Check the concrete type in the executor before using it. */
+        const xtx_value *v = known(P, d);
+        return !v || is_local(v->type) || v->type == XTX_VALUE_SCALED;
     }
     demand &= ~RETRY;
     if (op == XTX_OP_GRAM) {
@@ -1195,16 +1208,22 @@ static void stream_products(plan *P)
         }
     }
     for (int i = 0; i < P->n; i++) {
-        if (P->stage[i] < 0 || kind(P, i) != XTX_OP_DIAGONAL || P->at[i] < 0 ||
-            P->graph[P->at[i]] != XTX_OP_RIGHT_TRANSPOSE || has(P, i, XTX_OP_KEEP_PRODUCT)) continue;
+        if (P->stage[i] < 0 || P->at[i] < 0) continue;
+        if (kind(P, i) == CONTRACT_TRANSPOSE) {
+            int t = P->graph[P->at[i] + 4];
+            if (!P->use[t] && !has(P, t, XTX_OP_REQUESTED)) P->stage[t] = -1;
+        } else if (kind(P, i) != XTX_OP_DIAGONAL || P->graph[P->at[i]] != XTX_OP_RIGHT_TRANSPOSE) continue;
+        if (has(P, i, XTX_OP_KEEP_PRODUCT)) continue;
         int m = input(P, i, 0), d = input(P, i, 1);
         if (m < 0 || P->use[m] != 1 || has(P, m, XTX_OP_REQUESTED | XTX_OP_DONE) ||
             kind(P, m) != XTX_OP_PRODUCT || arity(P, m) != 2 || input(P, m, 0) != d) continue;
         const xtx_value *v = known(P, input(P, m, 1));
-        xtx_len p = known(P, d)->cols;
+        const xtx_value *design = known(P, d);
         /* A deferred operand (e.g. solve) is still evaluated as written.
            The executor checks its type and shape once it is available. */
-        if (v && (!is_number(v->type) || v->ndim != 2 || v->rows != p || v->cols != p)) continue;
+        if (v && (!is_number(v->type) || v->ndim != 2 || v->rows != v->cols ||
+                  (design && v->cols != design->cols))) continue;
+        P->op[i] = XTX_OP_DIAGONAL;
         P->at[i] = P->at[m];
         P->stage[m] = -1;
     }
@@ -1250,7 +1269,7 @@ static int schedule(plan *P)
             int k = input(P, i, 0);
             if (k < 0 || source[k] < 0) continue;
             int g = source[k];
-            if (kind(P, g) == XTX_OP_RIGHT_TRANSPOSE) {
+            if (kind(P, g) == XTX_OP_RIGHT_TRANSPOSE || kind(P, g) == XTX_OP_PRODUCT) {
                 /* diag(Z) and diag(t(Z)) read the same original Z. Make each
                    repeat read the first vector, before counting readers of
                    the left product. This edge also survives a plain retry. */
@@ -1258,6 +1277,7 @@ static int schedule(plan *P)
                     P->at[i] = -1 - diagonal[g];
                     continue;
                 }
+                if (kind(P, g) == XTX_OP_PRODUCT) P->op[i] = CONTRACT_TRANSPOSE;
                 diagonal[g] = i;
                 contractions = 1;
             } else if (kind(P, i) == XTX_OP_DIAGONAL)
@@ -1311,6 +1331,7 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
             ((state[i] & XTX_OP_KEEP_PRODUCT) && graph[pos] != XTX_OP_DIAGONAL)) goto done;
         P.at[i] = pos;
         P.op[i] = graph[pos];
+        if (P.op[i] == CONTRACT_TRANSPOSE) goto done;
         if (P.op[i] == XTX_OP_SUM) P.last_sum = i;
         for (int j = 0; j < graph[pos + 2]; j++)
             if (graph[pos + 3 + j] >= i || graph[pos + 3 + j] < -outsides) goto done;

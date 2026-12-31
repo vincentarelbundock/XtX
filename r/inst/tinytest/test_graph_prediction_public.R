@@ -38,3 +38,30 @@ for (a in list(c(1, -1e16, -1e16, 2e16), c(1, -1e16, 1e16, 0))) {
     expect_equal(design_fuse({diag(Y %*% V %*% t(Y))}), expected)
     expect_equal(design_fuse({list(diag(Y %*% V %*% t(Y)), Y %*% b)}), list(expected, Y %*% b))
 }
+
+## Fail if a retry ever executes the square covariance, even on small inputs.
+covariance_ran <- function() {
+    g <- XtX:::xtx_graph_context$current
+    any(vapply(g$nodes, function(node) node$op == "%*%" && node$done &&
+        identical(dim(node$value), rep(nrow(D), 2L)), NA))
+}
+V <- diag(ncol(D))
+s <- runif(nrow(D))
+delta <- as.matrix(D1) - as.matrix(D)
+expect_equal(design_fuse({
+    E <- D1 - D
+    Z <- E %*% V %*% t(E)
+    q <- design_compute(diag(Z))
+    list(q, covariance_ran())
+}), list(unname(rowSums(delta^2)), FALSE))
+expect_equal(design_fuse({
+    Z <- (D1 - D) %*% V %*% t(D1 - D)
+    q <- design_compute(diag(Z))
+    list(q, covariance_ran())
+}), list(unname(rowSums(delta^2)), FALSE))
+expect_equal(design_fuse({
+    E <- s * D
+    Z <- E %*% V %*% t(E)
+    q <- design_compute(diag(Z))
+    list(q, covariance_ran())
+}), list(unname(rowSums((s * as.matrix(D))^2)), FALSE))

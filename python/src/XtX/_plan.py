@@ -470,6 +470,8 @@ def stream(ids, get):
     """Consume a private D @ V block immediately, retaining its original arithmetic."""
     i, d, v = ids
     D, V = get(d), get(v)
+    if type(D) not in (Design, DesignCombination, DesignColumns):
+        return None
     if type(V) is not np.ndarray or V.shape != (D.p, D.p) or V.dtype.kind not in "fiu":
         return None
     if type(D) is not Design or D._scale is not None:
@@ -501,6 +503,8 @@ def contraction(ids, get):
     """The matching row dots of M @ D.T, keeping the written left operand intact."""
     i, m, d = ids
     M, D = get(m), get(d)
+    if type(D) not in (Design, DesignCombination, DesignColumns):
+        return None
     # A vector would make np.diag construct a matrix. Preserve the original
     # dispatch and errors for nonstandard arrays and unsafe off-diagonal dots.
     if (type(M) is not np.ndarray or M.ndim != 2 or M.dtype != np.float64 or

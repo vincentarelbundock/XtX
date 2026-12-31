@@ -500,7 +500,7 @@ xtx_block_record <- function(f, op) function(...) {
         source <- if (x$op == "t" && xtx_graph_node(x$args[[1L]])) x$args[[1L]] else x
         kind <- xtx_plan_records(graph)[[source$id]][1L]
         if (!isTRUE(graph$compress) &&
-            (kind == the$plan$kind[["right_transpose"]] ||
+            (kind %in% the$plan$kind[c("right_transpose", "product")] ||
              kind %in% the$plan$kind[c("gram", "cross")] &&
              inherits(source$args[[1L]], c("xtx_matrix", "xtx_t")))) {
             d <- xtx_defer("diag", list(x))

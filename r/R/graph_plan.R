@@ -416,6 +416,7 @@ xtx_project_rows <- function(x, b, V) {
 
 xtx_step_contraction <- function(ids, get, stream = FALSE) {
     D <- get(if (stream) ids[2L] else ids[3L])
+    if (!inherits(D, c("xtx_matrix", "xtx_sub")) || xtx_is_remote(D)) return(NULL)
     M <- get(if (stream) ids[3L] else ids[2L])
     p <- ncol(D)
     if (is.object(M) || !is.matrix(M) || !is.numeric(M) || ncol(M) != p ||
