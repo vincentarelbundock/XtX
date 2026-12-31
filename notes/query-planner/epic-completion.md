@@ -2,7 +2,33 @@
 
 Kata 3ftm. This report completes the [earlier decision inventory](epic-3ftm.md). The baseline for this round is 59d5eb00. Changes concern the shared in-memory core, ordinary R matrices and NumPy arrays, and structured designs. No SQL changes or new public helpers. Python still needs an explicit input inside the block for ordinary NumPy expressions.
 
-## Decisions
+## Review of 4c31820d
+
+These decisions supersede the original closeout below. Each of the eight issues has a review comment in Kata.
+
+* **w00s and d5gf.** The public diagonal helpers were removed before their replacements covered combinations or matched the private factor kernel. Ordered sparse projection now shares the prediction pass. On 300,000 rows with two workers and one BLAS thread, paired prediction and variance fell from 135 to 11 ms in R and from 92.6 to 9–11 ms in Python. Private controls took 11 and 9.5 ms. Repeated or reordered subsets can still require the left product. A symmetric coefficient matrix alone cannot justify regrouping the terms. The cancellation tests in both packages give zero in the written order and one after regrouping. Remote variance remains unsupported. XtX.fit migration is tracked in tej2.
+* **391a and afws.** Investigation completed. The 128-column and 16× rules were retained. The experiments did not establish that these rules are optimal or justify their removal.
+* **gtg5.** Reopened. Ordinary R loop products now run eagerly. A 16-step logistic loop fell from 1,480 to 150 ms against 153 ms eager. Peak growth across 35 bootstrap draws fell from 576 to 38 MiB. Use a fresh block inside each iteration for projections. A small least-squares block still takes about 268 μs versus 9 μs eager. Forcing results during capture may retain computed dependencies through block exit. Python caches explicitly computed results and can reread mutable operands for other requests.
+* **a79j.** The review removed the unused factor and pivot implementation and restored access to joint predictions from ordinary expressions. Cleanup did not reduce the total size of the planner relative to main.
+* **6m11 and nmrv.** Incomplete centering now preserves the corrective in-memory row passes. Relative error for dose/year fell from 1.33e-9 to 8.58e-14. The separate remote offset issue remains open in bgmg.
+
+A single-worker dense Hessian now limits BLAS only during updates whose result fits in the design panel footprint. Wide updates can use the available BLAS team. The 4,000 × 2,000 case fell from 281 to 155 ms and the 1,030 × 5,900 case from 953 to 525 ms. A narrow control moved from 76 to 78 ms. No callback runs under that temporary limit.
+
+For 7,680 nodes in independent panels, local consumer counting reduced planning from 50.22 to 0.49 ms. At 640 pairs sharing a predictor, planning fell from 479 to 47.7 ms. Searching candidate pairs can still take quadratic time.
+
+## Matched thread budgets
+
+The earlier roughly 2.4× logistic gains compared four XtX workers with **one** BLAS thread for eager execution. Repeating the 20,000 × 128 logistic case after review gave the following median milliseconds for eager and ordinary fused blocks. Each cell shows eager → fused. Both use the same BLAS launch setting. XtX requests four workers.
+
+| BLAS threads | CPU affinity | R | Python C order | Python F order |
+|---|---|---:|---:|---:|
+| 1 | CPUs 4–7 | 73.6 → 27.6 | 61.2 → 24.5 | 59.1 → 24.2 |
+| 4 | CPUs 4–7 | 55.6 → 29.6 | 33.8 → 71.7 | 24.7 → 53.7 |
+| 4 | Unrestricted | 53.9 → 28.1 | 27.8 → 24.6 | 25.7 → 25.5 |
+
+Run [fits.R](18xk/r/fits.R) and [fits.py](18xk/python/fits.py) with only the 20,000 × 128 shape, with and without `taskset -c 4-7`. Use `OMP_WAIT_POLICY=PASSIVE`, set `OPENBLAS_NUM_THREADS` as shown and start with `OMP_NUM_THREADS=4` in Python and the BLAS count in R. The scripts randomize method order, discard the first repetition and check convergence and values. These paired measurements are sensitive to CPU placement. The Python regression under restricted affinity is tracked in haws.
+
+## Original decisions
 
 | Issues or experiment | Result and evidence |
 |---|---|
