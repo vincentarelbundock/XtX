@@ -1,0 +1,150 @@
+## From the architecture worktree, with the private XtX build installed:
+## ulimit -c 0
+## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R
+## Optional argument points to XtX.fit/R/objective.R in a sibling checkout.
+options(xtx.threads = 1L)
+library(XtX)
+args <- commandArgs(TRUE)
+path <- if (length(args)) args[[1L]] else "../XtX.fit/R/objective.R"
+fit <- new.env(parent = globalenv())
+sys.source(path, envir = fit)
+cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n")
+
+## Use the same objective implementation as XtX.fit on one side. On the
+## other, define its row mathematics explicitly. A zero-weight row must
+## not overflow exp() even when its offset is large.
+spec <- list(
+    logistic = "eta = (project(X, b) + offset) * active
+p = expit(eta)
+q = expit(-eta)
+loss = a * (y * softplus(-eta) + (1 - y) * softplus(eta))
+u = a * ((1 - y) * p - y * q)
+w = a * p * q
+output value = sum(loss)
+output gradient = transpose(X, u)
+output hessian = contract(X, w, X)",
+    poisson = "eta = (project(X, b) + offset) * active
+mu = exp(eta)
+output value = sum(a * (mu - y * eta))
+output gradient = transpose(X, a * (mu - y))
+output hessian = contract(X, a * mu, X)"
+)
+methods_for <- function(family, X, y, a, offset) {
+    kind <- fit$xo_objective(family, y, NULL, NULL)$kind
+    rows <- fit$xo_rows(kind, y, a, NULL)
+    step <- XtX:::xtx_prepare_rows(spec[[family]], X, fixed = list(y = y, active = as.double(a != 0)),
+                                   rows = c("a", "offset"))
+    force(offset)
+    force(a)
+    list(
+        original = function(b, second) fit$xo_products(X, b, rows, offset, second),
+        prepared = function(b, second) {
+            out <- if (!second) c("value", "gradient")
+            step(b = b, offset = offset, a = a, outputs = out)
+        }
+    )
+}
+
+## Record every call including rejected trials, so the two solvers can
+## run independently and a change of path cannot hide behind equal optima.
+newton <- function(products, b, scale) {
+    trace <- list()
+    evaluate <- function(b, second) {
+        out <- products(b, second)
+        wanted <- c("value", "gradient", if (second) "hessian")
+        stopifnot(identical(names(out), wanted), length(out$value) == 1L,
+                  is.null(dim(out$gradient)), length(out$gradient) == length(b))
+        if (second) stopifnot(identical(dim(out$hessian), rep(length(b), 2L)))
+        trace[[length(trace) + 1L]] <<- c(list(b = b), out)
+        out
+    }
+    rejected <- 0L
+    for (iteration in 0:50) {
+        z <- evaluate(b, TRUE)
+        if (max(abs(z$gradient)) <= 1e-8 * scale) {
+            return(list(converged = TRUE, iterations = iteration, rejected = rejected,
+                        b = b, value = z$value, trace = trace))
+        }
+        delta <- as.vector(solve(z$hessian, z$gradient))
+        slope <- sum(z$gradient * delta)
+        stopifnot(is.finite(slope), slope > 0)
+        accepted <- FALSE
+        for (alpha in 2^-(0:30)) {
+            trial <- b - alpha * delta
+            next_value <- evaluate(trial, FALSE)$value
+            if (is.finite(next_value) && next_value <= z$value - 1e-4 * alpha * slope) {
+                b <- trial
+                accepted <- TRUE
+                break
+            }
+            rejected <- rejected + 1L
+        }
+        if (!accepted) break
+    }
+    list(converged = FALSE, iterations = iteration, rejected = rejected, b = b, value = z$value, trace = trace)
+}
+
+set.seed(2027)
+n <- 1200L
+d <- data.frame(x = rnorm(n), f = factor(rep(letters[1:6], n / 6L)))
+X <- design_matrix(~ x + f, d)
+M <- model.matrix(~ x + f, d)
+a <- sample(c(0, 0.5, 1, 2, 3), n, replace = TRUE)
+offset <- runif(n, -0.25, 0.25)
+eta <- drop(M %*% seq(-0.3, 0.3, length.out = ncol(M))) + offset
+response <- list(logistic = rbinom(n, 1, plogis(eta)), poisson = rpois(n, exp(eta)))
+offset[a == 0] <- 1000
+for (family in names(response)) {
+    calls <- methods_for(family, X, response[[family]], a, offset)
+    ## Deliberately poor intercept to exercise backtracking.
+    start <- c(if (family == "logistic") 3 else -2.5, numeric(ncol(M) - 1L))
+    original <- newton(calls$original, start, sum(a))
+    prepared <- newton(calls$prepared, start, sum(a))
+    for (key in c("converged", "iterations", "rejected", "value", "b")) {
+        cat(family, key, "original", format(original[[key]], digits = 14),
+            "prepared", format(prepared[[key]], digits = 14), "\n")
+    }
+    stopifnot(original$converged, prepared$converged, original$rejected > 0L,
+              identical(original$iterations, prepared$iterations),
+              identical(original$rejected, prepared$rejected),
+              length(original$trace) == length(prepared$trace))
+    gap <- c(b = 0, value = 0, gradient = 0, hessian = 0)
+    for (i in seq_along(original$trace)) {
+        z <- original$trace[[i]]
+        v <- prepared$trace[[i]]
+        stopifnot(identical(names(z), names(v)))
+        for (key in names(z)) {
+            relative <- max(abs(z[[key]] - v[[key]])) / max(1, max(abs(z[[key]])))
+            gap[key] <- max(gap[key], relative)
+        }
+    }
+    cat(family, "maximum scaled gaps across", length(original$trace), "calls\n")
+    print(gap)
+    stopifnot(all(gap < 1e-9))
+}
+
+## One observation at a time. No absolute tolerance can detect a rounded
+## zero in these residuals. Use a relative comparison even for the loss.
+tail_X <- design_matrix(matrix(1, 1L, 1L))
+worst <- 0
+for (eta in c(-40, 40)) {
+    for (y in c(0, 1)) {
+        a <- 1.5
+        calls <- methods_for("logistic", tail_X, y, a, offset = eta)
+        t <- exp(-abs(eta))
+        small <- (eta > 0) == (y == 1)
+        expected <- a * c(log1p(t) + if (small) 0 else abs(eta),
+                          (1 - 2 * y) * (if (small) t else 1) / (1 + t),
+                          t / (1 + t)^2)
+        for (second in c(FALSE, TRUE)) {
+            want <- if (second) expected else expected[1:2]
+            for (fn in calls) {
+                got <- unlist(fn(0, second), use.names = FALSE)
+                stopifnot(length(got) == length(want))
+                worst <- max(worst, abs(got / want - 1))
+            }
+        }
+    }
+}
+cat("logistic +/-40 maximum relative error against tail reference", worst, "\n")
+stopifnot(worst < 1e-13)
