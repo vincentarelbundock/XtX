@@ -10,6 +10,11 @@
 
 #title()
 
+#calepin.elements.callout(title: [#link("explorer/index.html")[Benchmark explorer]])[
+  Compare XtX with base R or NumPy by operation, design and number of columns.
+  Include the time to build the model matrix or measure the algebra alone.
+]
+
 The usual way to compute anything from a regression model is to build the model matrix `X` from a formula and a data frame, then do some algebra on it. `XtX` replaces the first step: `design_matrix()` builds a design `D` that never materializes `X`, and the same algebra runs on `D`.
 
 This page times one typical task on four kinds of data, from many factors to purely numeric, at three sizes, from 10,000 to 1,000,000 rows, in R against base R and in Python against formulaic and NumPy. Each time starts from the data frame, so it includes building the matrices.

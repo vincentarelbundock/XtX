@@ -42,6 +42,9 @@ fold = true
   [[sidebar.section.item]]
   target = "operations.typ"
 
+  [[sidebar.section.item]]
+  target = "explorer/index.typ"
+
 [[sidebar.section]]
 title = "Topics"
 
