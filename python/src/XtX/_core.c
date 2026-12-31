@@ -1503,7 +1503,7 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
    ------------------------------------------------------------------------ */
 
 typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job;
-static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a->T, a->o); }
+static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, XTX_ROWS_FORMULAIC, a->T, a->o); }
 typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
 

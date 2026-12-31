@@ -197,10 +197,10 @@ xtx_jac_matrix <- function(J) {
     if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
 }
 
-## A single score uses the compensated reduction, including on factors.
-## Structured predictions and multi-column products retain their kernels.
+## The core routes structured scores, including implicit ones and multiple responses.
+## Dense products with a single vector use the row executor.
 xtx_vector_product <- function(x, v, transpose) {
-    if ((!identical(x$path, "dense") && (!transpose || xtx_is_comb(x))) || !is.double(v) || is.object(v) ||
+    if (!identical(x$path, "dense") || !is.double(v) || is.object(v) ||
         !identical(getOption("matprod"), "default") ||
         (!is.null(dim(v)) && (!is.matrix(v) || ncol(v) != 1L))) return(NULL)
     out <- xtx_primitive(x, if (transpose) "transpose" else "project", as.double(v))

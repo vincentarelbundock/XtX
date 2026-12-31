@@ -21,6 +21,11 @@ local({
                 want <- c(1, -3)
                 X <- design$X
                 expect_identical(as.numeric(crossprod(X, u)), want)
+                if (n == 6L) {
+                    W <- matrix(u, n, 129L)
+                    W[, 129L] <- -u
+                    expect_identical(unname(crossprod(X, W)), outer(want, c(rep(1, 128), -1)))
+                }
                 expect_identical(unname(crossprod(X, X * u)), diag(want))
                 z <- design_fuse({list(g = crossprod(X, u), H = crossprod(X, X * u))})
                 expect_identical(as.numeric(z$g), want)

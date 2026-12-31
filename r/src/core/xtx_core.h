@@ -680,7 +680,7 @@ int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
    xtx_alloc()ed.  A matrix is column-major. */
 
 /* out = X'Y (p x K); Y n x K, or NULL: the column sums of X (K = 1). */
-void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *out);
+void xtx_core_xty(const sctx *S, const double *Y, int K, int order, int nthreads, double *out);
 
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);

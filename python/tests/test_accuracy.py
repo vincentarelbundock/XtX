@@ -27,6 +27,9 @@ def test_mixed_accumulation(n, threads):
             u = np.zeros(n)
             u[[0, 1, n // 2 - 1, n - 1]] = [large, 1, -large, -3]
             np.testing.assert_array_equal(X.T @ u, [1, -3])
+            if n == 6:
+                scales = np.r_[np.ones(128), -1.]
+                np.testing.assert_array_equal(X.T @ np.outer(u, scales), np.outer([1, -3], scales))
             np.testing.assert_array_equal(X.T @ (u[:, None] * X), np.diag([1, -3]))
             with XtX.design_fuse() as result:
                 result.output(g=X.T @ u, H=X.T @ (u[:, None] * X))

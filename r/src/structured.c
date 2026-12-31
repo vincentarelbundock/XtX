@@ -368,7 +368,7 @@ SEXP xtx_contract_xty(SEXP x, SEXP Y_, SEXP nthreads_)
 	Y = REAL_RO(Y_);
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, S.p, K));
-    xtx_core_xty(&S, Y, K, asInteger(nthreads_), REAL(out));
+    xtx_core_xty(&S, Y, K, XTX_ROWS_SEQUENTIAL, asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
 }
