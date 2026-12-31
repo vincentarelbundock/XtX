@@ -9,6 +9,9 @@ The current public API, block planner and SQL paths stay in place.
 Preparation takes a function. It accepts no text specification.
 [Results and limitations](RESULTS.md) include one-time costs, warm
 performance and the comparison with downstream optimization.
+[Shared dense product results](WEIGHTED.md) cover ordinary and prepared
+weighted cross-products, complete fits in both languages and the current
+regression checks.
 
 ## R
 
@@ -153,12 +156,15 @@ compact instruction arrays with active input slots. The limits are 128
 row instructions and 128 inputs and constants combined. No model name
 or distribution family enters the compiler.
 
-The existing [tile interpreter](../../c/src/tiles.c) binds fresh buffers
-for each call. A value-only call has no derivative buffers. A gradient
+The [tile interpreter](../../c/src/tiles.c) binds fresh buffers
+for each call. Blocks and prepared functions use one C executor for
+their row programs. Dense weighted reductions share the same numerical
+update with ordinary same-design weighted products. A value-only call has no derivative buffers. A gradient
 needs no Gram buffer. Hessian-only requests still use a scratch gradient
 in the second-order tile interface. A dead projection can use a zero
-coefficient placeholder. The implementation also repeats some layout
-and range checks, including a dense design scan.
+coefficient placeholder. Dense tiles skip the multiplication in this
+case. Workers check the range of each dense tile at execution. Some
+layout checks are also repeated.
 
 The estimator author chooses the loss, signs and statistical domain.
 For example, explicitly mask a zero-weight predictor before an exponential

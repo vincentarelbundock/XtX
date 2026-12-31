@@ -2,14 +2,19 @@
 
 **Keep the experiment private and the planner in place.** Compiling a
 restricted ordinary function once saves substantial time on small calls.
-A shared row compiler is viable. The branch still carries two ways to
-discover operations, distinct dense product paths and a real cost for
-taking ownership of data. It has yet to establish a general speedup for
-fitting large models or a lower maintenance burden.
+The [dense product follow-up](WEIGHTED.md) now shares a weighted update
+between ordinary and compiled calls and one row executor across both
+languages. The branch still has two ways to discover operations and a
+real cost for taking ownership of data. A general speedup for large
+models and a lower maintenance burden remain unproven.
 
 The comparator here is the existing block implementation in the same
 build. The branch began at `bcdb4323`. These measurements do not compare
 against a separate build of a later main branch.
+
+The timing sections below cover the first round. See the
+[follow-up measurements](WEIGHTED.md) for results after consolidation
+at `cbb655ae`, including the Python fits.
 
 ## Time to convergence
 
@@ -232,7 +237,8 @@ use different formulas in extreme tails.
 
 ### Trace of a weighted product
 
-These are static traces of ordinary finite inputs on matrix-backed
+These are static traces at `f7f6f82f`, before the
+[shared dense update](WEIGHTED.md). They cover ordinary finite inputs on matrix-backed
 designs and on a specific structured design with an intercept, one
 numeric variable and a treatment-coded factor. They illustrate the
 remaining maintenance issue.
@@ -245,19 +251,18 @@ remaining maintenance issue.
 
 On the factor design, ordinary and prepared paths reach the same
 [structured moment accumulation and assembly](../../c/src/structured.c).
-On dense designs the three routes can differ in rounding, symmetry
-and range handling. A useful next test is to consolidate the dense
-weighted product under one numerical contract, including signed and
-extreme weights, cancellation and exact symmetry on a shared design.
-Check that a change in that policy takes effect through every interface
-and that redundant code can be deleted. Separate backend algorithms
-can still implement that contract.
+The original three dense paths differed in rounding, symmetry
+and range handling. The [follow-up](WEIGHTED.md) addresses this
+divergence for ordinary same-design products, blocks and prepared
+functions. Exceptional inputs still have host-specific fallbacks.
 
 ### Verification
 
-On the final production changes at `1ec333f5`, R reported 27,652
-checks with zero failures. Python reported 3,305 passes, 349 skips and
-85 warnings. The compiler tests and 150,000 random planner graphs ran
+On the latest production changes at `cbb655ae`, the standard R tier
+reported 27,757 checks with zero failures. Python reported 3,331
+passes, 349 skips and 85 warnings. A temporary C harness exercised 44 small, wide and partial
+panel cases under address and undefined behavior sanitizers. It compared
+ordinary, prepared and quadratic-tile updates at one and four threads. The compiler tests and 150,000 random planner graphs ran
 under address and undefined behavior sanitizers. An additional temporary
 comparison during the shared builder refactor found identical plan
 outputs to `d927ddf4` on 200,000 random graphs. This last check covered
@@ -268,7 +273,7 @@ planner instructions and scheduling only.
 - [Identical input comparison](compare.py) runs each ordinary function
   on a dense matrix and selects all seven nonempty output subsets from
   its prepared form. The two hosts returned 532 comparable entries at
-  each of one and four threads. The largest scaled difference was 8.25 × 10⁻¹⁵.
+  each of one and four threads. The largest scaled difference at `cbb655ae` was 2.37 × 10⁻¹⁵ or less.
 - [The downstream comparison](fit.R) reads `XtX.fit/R/objective.R`
   (file MD5 `06dfb10b904cdbf1e0458ee3014e2c1f`). It calls the existing
   `xo_products()` and the prepared functions separately inside the same
@@ -276,7 +281,7 @@ planner instructions and scheduling only.
   two trials for each objective. Across 15 calls per objective the
   largest scaled difference was 3.20 × 10⁻¹⁴ for logistic and zero for
   Poisson. The downstream checkout remained unchanged. A full package
-  migration and a Python time-to-convergence comparison remain open.
+  migration remains open.
 - A five-term cancelling predictor exposed a bug. Adding the Hessian
   changed the scalar sum from 81.55 to 30 by switching projection order.
   Both hosts now test that output selection preserves it. Decimal
@@ -294,7 +299,7 @@ planner instructions and scheduling only.
   with a separate extreme-tail path brought the original comparison to
   1.345 versus 1.313 ms. Those measurements predate the function
   translators. The grid above uses the current function interface.
-- The diff from the branch point adds 1,205 lines and removes 77 in the
+- The diff from the branch point adds 1,394 lines and removes 167 in the
   maintained production sources and build files. This counts the C core
   once and excludes generated package copies, tests and experiment notes.
   There is no demonstrated net maintenance saving while both paths exist.
