@@ -16,9 +16,12 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
     binary <- c(xtx_plan_binary[c("+", "-", "*", "/", "<")], pmax = "maximum")
     allowed <- c(names(unary), names(binary), "(", "{", "<-", "=", "drop", "as.vector",
                  "%*%", "return", "list", "sum", "crossprod")
-    ## The external slots -1 and -2 are reserved for X and b even
-    ## without a projection. Row inputs precede scalar literals.
-    bindings <- c(list(X = -1L), setNames(as.list(-2L - seq_along(columns)), columns))
+    graph <- xtx_new_graph()
+    X <- xtx_plan_input(graph, c(the$plan$type[["design"]], 2, 0, 0, 0, 0))
+    vector_input <- function(...) xtx_plan_input(graph, xtx_plan_value(numeric()))
+    b <- vector_input()
+    bindings <- c(list(X = X), setNames(lapply(columns, vector_input), columns))
+    placeholders <- seq_along(graph$outside)
     checked <- character()
     head_of <- function(x) {
         if (!is.call(x) || is.object(x) || !is.symbol(x[[1L]])) stop("Expected a direct call to a supported function.")
@@ -41,18 +44,8 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         name
     }
 
-    records <- list()
-    literals <- new.env(parent = emptyenv())
-    literals$outside <- literals$about <- list()
     projected <- FALSE
-    emit <- function(kind, ...) {
-        ## Evaluate children before numbering their parent, exactly as a
-        ## recorded block does. References within the graph start at zero.
-        operands <- c(...)
-        i <- length(records)
-        records[[i + 1L]] <<- c(the$plan$kind[[kind]], 0L, length(operands), operands)
-        i
-    }
+    emit <- function(kind, ...) xtx_plan_emit(graph, kind, c(...))
     row <- function(x) {
         if (is.object(x)) stop("Objects are not row expressions.")
         if (is.symbol(x)) {
@@ -62,7 +55,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         }
         if ((is.integer(x) || is.double(x)) && length(x) == 1L && is.null(attributes(x))) {
             if (!is.finite(x)) stop("Expected a finite numeric literal.")
-            return(xtx_plan_number(literals, as.double(x)) - 2L - length(columns))
+            return(xtx_plan_number(graph, as.double(x)))
         }
         op <- head_of(x)
         if (length(x) == 2L) {
@@ -73,7 +66,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
                 if (!is.null(coefficient) && head_of(m) == "%*%" && length(m) == 3L &&
                     identical(m[[2L]], quote(X)) && identical(m[[3L]], as.name(coefficient))) {
                     projected <<- TRUE
-                    return(emit("product", -1L, -2L))
+                    return(emit("product", X, b))
                 }
             }
         }
@@ -81,21 +74,11 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         stop("Unsupported row expression or wrong argument count for ", op, ".")
     }
 
-    code <- body(fun)
-    if (head_of(code) == "{") {
-        if (length(code) < 2L) stop("Missing result list.")
-        for (i in seq_len(length(code) - 2L)) {
-            stmt <- code[[i + 1L]]
-            if (!head_of(stmt) %in% c("<-", "=") || length(stmt) != 3L || !is.symbol(stmt[[2L]])) {
-                stop("Only simple assignments may precede the result list.")
-            }
-            key <- as.character(stmt[[2L]])
-            if (!valid(key) || key %in% inputs || !is.null(bindings[[key]])) stop("Invalid or duplicate name: ", key, ".")
-            slot <- row(stmt[[3L]])
-            bindings[[key]] <- slot
-        }
-        code <- code[[length(code)]]
-    }
+    code <- xtx_statements(body(fun), head_of, function(key, rhs) {
+        if (!valid(key) || key %in% inputs || !is.null(bindings[[key]])) stop("Invalid or duplicate name: ", key, ".")
+        slot <- row(rhs)
+        bindings[[key]] <<- slot
+    })
     if (head_of(code) == "return" && length(code) == 2L) code <- code[[2L]]
     if (head_of(code) != "list") stop("Return a named list of reductions.")
     labels <- names(code)[-1L]
@@ -109,16 +92,14 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         outputs[i] <- if (op == "sum" && length(z) == 2L) {
             emit("sum", row(z[[2L]]))
         } else if (op == "crossprod" && length(z) == 3L && identical(z[[2L]], quote(X))) {
-            emit("cross", -1L, row(z[[3L]]))
+            emit("cross", X, row(z[[3L]]))
         } else stop("Expected sum(v), crossprod(X, u) or crossprod(X, X * w) for ", labels[i], ".")
     }
     if (!is.null(coefficient) && !projected) stop("Expected a projection of the design onto its coefficient vector.")
-    outside <- c(the$plan$type[["design"]], 2, 0, 0, 0, 0,
-                 rep(xtx_plan_value(numeric()), 1L + length(columns)), unlist(literals$about))
-    plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), NULL, outside, numeric())
-    code <- xtx_row_code(plan[[2L]][[1L]][-1L])
-    code$slots <- -code$slots - 2L
+    if (anyDuplicated(outputs)) stop("Expected distinct reductions.")
+    code <- xtx_row_code(xtx_plan_steps(graph)$steps$rows)
+    code$slots <- -code$slots + b
     code$outputs <- setNames(match(outputs, code$outputs), labels)
-    code$constants <- literals$outside
+    code$constants <- graph$outside[-placeholders]
     code
 }

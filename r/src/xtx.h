@@ -103,8 +103,6 @@ SEXP xtx_response_restore(SEXP, SEXP);
 SEXP xtx_codes_ok(SEXP, SEXP);
 SEXP xtx_int_unique(SEXP);
 SEXP xtx_str_unique(SEXP);
-SEXP xtx_block_bindings(SEXP, SEXP, SEXP);
-SEXP xtx_block_given(SEXP);
 SEXP xtx_fe_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP);

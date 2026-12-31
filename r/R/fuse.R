@@ -1,11 +1,9 @@
 #' Compute several operations with fewer scans
 #'
 #' Pass a block in braces or name the operations individually. A block
-#' returns its last expression, often a list. While the block runs, XtX
-#' records operations on designs, groupings, remote columns and their
-#' results, including calls inside your helper functions. Only the
-#' operations required for the returned values run. Assignments are local
-#' to the block. Operations on plain R values run as usual.
+#' returns its last expression, often a list. XtX records operations on
+#' designs, groupings, remote columns and their results. Only the operations
+#' needed for the requested results run. Plain R arithmetic runs as usual.
 #'
 #' In the named form, give operations as named arguments. On a remote
 #' design, those that sum over the same rows share queries. The results are
@@ -30,28 +28,24 @@
 #'   grouping and the same factors. The others are separate queries.
 #'
 #' @section Blocks:
-#' An expression has the same value in a block as outside of it. Products,
-#' grouped means and sums, arithmetic, mathematical functions, reductions
-#' such as `sum()`, `colSums()` and `mean()`, `solve()`, `chol()`, `t()`,
-#' `diag()`, `drop()`, `c()`, `cbind()` and indexing are deferred, also in
-#' lists, in `lapply()` and inside helper functions: those that you define,
-#' or those of the package that wrote the block.
+#' Write a straight-line sequence of algebraic expressions. Assign results
+#' to local names with `<-`, then use those names in later expressions.
+#' You can build lists, index results and call supported functions directly.
+#' These include `crossprod()`, `design_statistic()`, `sum()`, `colSums()`,
+#' `mean()`, `solve()`, `chol()`, `t()`, `diag()`, `drop()`, `c()` and `cbind()`.
 #'
-#' Any other function gets ordinary values. The results that a call names
-#' are computed when it runs, and the operations written in the call do not
-#' share their work with the rest of the block. So do `if`, `while`, an
-#' assignment to a part of a result (`A[1, 1] <- 0`), the functions of other
-#' packages, and functions that read the code of their call, with
-#' `substitute()` for example. `design_compute(x)` computes and keeps a
-#' result explicitly.
+#' Keep helper calls, loops, conditions and changes to parts of an object
+#' such as `A[1, 1] <- 0` outside the block. A helper can wrap the whole
+#' `design_fuse()` call. For an iterative fit, put the block inside the
+#' loop and check convergence after the block returns.
+#'
+#' `design_compute(x)` computes and keeps a result explicitly.
 #' `design_explain(x)` reports the operations needed for `x` without running
 #' them. A negative stage is unused, an odd stage contains reductions
 #' that can share work, and an even stage contains the intervening algebra.
 #'
 #' Keep inputs and database tables unchanged until the block finishes.
-#' Use one block per iteration when later iterations depend on the values
-#' of earlier ones. A block inside of another one runs on its own. In memory a block can share
-#' a Gram and a response product and form the cross-product of demeaned
+#' In memory a block can share a Gram and a response product and form the cross-product of demeaned
 #' rows in bounded blocks. On remote designs, grouped statistics can
 #' remain in SQL even when the grouping was made before the block.
 #' Repeated demeaning can use common table expressions in one statement.
@@ -69,7 +63,7 @@
 #' For a remote design of plain numeric columns, the schema can suffice
 #' at construction. A product can supply the row count in the same scan.
 #' If the count is unknown, `nrow(D)` inside a block is a deferred result.
-#' Use `design_compute(nrow(D))` if a loop or condition needs it immediately.
+#' Read the row count before the block if a condition needs it immediately.
 #' Factors and data-dependent transformations can require earlier queries.
 #' When both grouped scores and their cross-product are outputs, the block
 #' can compute the cross-product from the scores already returned to R.
@@ -81,8 +75,7 @@
 #' response product alone can also share a pass. This lets a first-order
 #' optimizer compute its loss and gradient without forming a Gram. Return only
 #' the reductions to avoid allocating full-length intermediate vectors.
-#' Returning a shared prediction or using unsupported operations keeps
-#' ordinary evaluation. Use `design_explain(result, analyze = TRUE)` inside
+#' Returning a shared prediction can require ordinary evaluation. Use `design_explain(result, analyze = TRUE)` inside
 #' the block to check for `tiled row expressions`.
 #'
 #' Supported expressions include arithmetic, `exp()`, `log()`, `expm1()`,
@@ -158,10 +151,10 @@
 #' @seealso [quadratic_diagonal()], [gram_diagonal()], [design_reduce()]
 #' @examples
 #' D <- design_matrix(~ wt + factor(cyl), mtcars)
-#' coefficients <- function(D, y) solve(crossprod(D), crossprod(D, y))
+#' y <- mtcars$mpg
 #' design_fuse({
-#'     b <- coefficients(D, mtcars$mpg)
-#'     list(beta = b, rss = sum((mtcars$mpg - D %*% b)^2))
+#'     b <- solve(crossprod(D), crossprod(D, y))
+#'     list(beta = b, rss = sum((y - D %*% b)^2))
 #' })
 #' # One logistic update with the weighted response written without division
 #' beta <- rep(0.1, ncol(D))
@@ -308,13 +301,12 @@ xtx_fuse_cell <- function(...) {
 ## of the call of another one, but in the context where it was written.
 xtx_fuse_context <- function(set = NULL) {
     G <- xtx_graph_context
-    old <- list(G$current, G$paused, G$counts, G$inspect, getOption("contrasts"))
+    old <- list(G$current, G$counts, G$inspect, getOption("contrasts"))
     if (!is.null(set)) {
         G$current <- set[[1L]]
-        G$paused <- set[[2L]]
-        G$counts <- set[[3L]]
-        G$inspect <- set[[4L]]
-        if (!identical(old[[5L]], set[[5L]])) options(contrasts = set[[5L]])
+        G$counts <- set[[2L]]
+        G$inspect <- set[[3L]]
+        if (!identical(old[[4L]], set[[4L]])) options(contrasts = set[[4L]])
     }
     old
 }

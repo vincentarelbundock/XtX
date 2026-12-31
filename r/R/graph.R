@@ -1,35 +1,16 @@
-## The block that records (`current`), if any. It is suspended while the
-## kernels run, and while a block calls a function that needs ordinary
-## values (`paused`, see fuse_block.R).
+## The only dynamic state is the graph receiving dispatches. Execution
+## suspends capture while it calls the underlying methods.
 xtx_graph_context <- new.env(parent = emptyenv())
 xtx_graph_context$current <- NULL
-xtx_graph_context$paused <- NULL
 
 xtx_graph_block <- function(block, parent, compress = FALSE) {
-    entry <- xtx_block_code(block, parent)
-    graph <- new.env(hash = FALSE, parent = emptyenv())
-    graph$nodes <- graph$records <- graph$outside <- graph$about <- list()
-    graph$shared <- new.env(parent = emptyenv())
+    scope <- xtx_block_scope(block, parent)
+    graph <- xtx_new_graph()
     graph$compress <- compress
-    old <- list(xtx_graph_context$current, xtx_graph_context$paused)
+    old <- xtx_graph_context$current
     xtx_graph_context$current <- graph
-    xtx_graph_context$paused <- NULL
-    on.exit({
-        xtx_graph_context$current <- old[[1L]]
-        xtx_graph_context$paused <- old[[2L]]
-        for (node in graph$nodes) {
-            node$args <- node$value <- NULL
-        }
-        graph$nodes <- graph$outside <- graph$shared <- NULL
-    })
-    scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
-    result <- eval(entry$made, scope)
-    if (entry$functions && length(graph$nodes)) {
-        ## (`parent`, the frame around the block, has no deferred value)
-        seen <- utils::hashtab("identical")
-        xtx_block_first("", parent, seen)
-        xtx_block_release(result, seen)
-    }
+    on.exit(xtx_graph_context$current <- old)
+    result <- eval(block, scope)
     xtx_graph_run(graph, result)
 }
 
@@ -64,9 +45,8 @@ design_compute <- function(x) {
     force(x)
     graph <- xtx_graph_context$current
     if (is.null(graph)) {
-        if (!xtx_graph_node(x)) return(x)
-        graph <- xtx_graph_context$paused
-        if (is.null(graph)) stop("Use the returned value of design_fuse().", call. = FALSE)
+        if (xtx_graph_node(x)) stop("Use the returned value of design_fuse().", call. = FALSE)
+        return(x)
     }
     xtx_graph_run(graph, x)
 }
@@ -93,15 +73,7 @@ design_explain <- function(x, details = FALSE, analyze = FALSE) {
 xtx_defer <- function(op, args, scan = FALSE) {
     force(args)
     graph <- xtx_graph_context$current
-    if (is.null(graph)) {
-        ## A function of the block that another function calls: at once.
-        graph <- xtx_graph_context$paused
-        if (is.null(graph)) stop("Use a block's returned values outside design_fuse().", call. = FALSE)
-        xtx_graph_context$current <- graph
-        on.exit(xtx_graph_context$current <- NULL)
-        node <- xtx_defer(op, args, scan)
-        return(xtx_graph_run(graph, node))
-    }
+    if (is.null(graph)) stop("Use a block's returned values outside design_fuse().", call. = FALSE)
     if (op == "%*%" && inherits(args[[1L]], "xtx_t")) scan <- TRUE
     xtx_graph_add(graph, op, get(op, mode = "function"), args, scan)
 }
@@ -256,22 +228,7 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
             }
         }
     }
-    record <- xtx_plan_record(graph, op, args, scan)
-    if (xtx_plan_shared(graph, record)) {
-        key <- paste(c(op, record), collapse = " ")
-        old <- graph$shared[[key]]
-        if (!is.null(old)) return(old)
-    } else {
-        key <- NULL
-    }
-    id <- length(graph$nodes) + 1L
-    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
-    class(node) <- "xtx_graph_node"
-    node$axes <- xtx_graph_shape(op, args)
-    graph$nodes[[id]] <- node
-    graph$records[[id]] <- record
-    if (!is.null(key)) graph$shared[[key]] <- node
-    node
+    xtx_plan_record(graph, op, args, scan, fun)
 }
 
 xtx_graph_grouped <- c("crossprod", "[", "/", "within_gram", "cell_gram", "cell_sum", "group_standardize",

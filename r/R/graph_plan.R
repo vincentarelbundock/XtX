@@ -5,6 +5,13 @@
 ## The numbers are those of xtx_core.h, read by name when the package loads
 ## (the$plan).
 
+xtx_new_graph <- function() {
+    graph <- new.env(hash = FALSE, parent = emptyenv())
+    graph$nodes <- graph$records <- graph$outside <- graph$about <- list()
+    graph$shared <- new.env(parent = emptyenv())
+    graph
+}
+
 xtx_plan_unary <- c(
     "-" = "negative", exp = "exp", log = "log", log1p = "log1p", expm1 = "expm1", sqrt = "sqrt", abs = "absolute",
     plogis = "expit", sign = "sign"
@@ -59,7 +66,12 @@ xtx_plan_number <- function(graph, x) {
     if (xtx_graph_node(x)) return(x$id - 1L)
     ## (0 and -0 are two values: 1 / x differs)
     for (i in seq_along(graph$outside)) if (identical(graph$outside[[i]], x, num.eq = FALSE)) return(-i)
-    about <- xtx_plan_value(x, graph) # (numbers the parts of a scaled design)
+    xtx_plan_input(graph, xtx_plan_value(x, graph), x)
+}
+
+## A prepared input has a descriptor but no value until execution.
+xtx_plan_input <- function(graph, about, x = NULL) {
+    force(about) # number the parts of a scaled design before the design itself
     i <- length(graph$outside) + 1L
     graph$outside[i] <- list(x)
     graph$about[[i]] <- about
@@ -86,18 +98,35 @@ xtx_plan_value <- function(x, graph = NULL) {
     if (is.null(d)) c(type, length(x) != 1L, length(x), 1, 0, 0) else if (length(d) == 2L) c(type, 2, d, 0, 0) else other
 }
 
-## The record of an operation: its kind, whether it sums over rows, and its
-## inputs.
-xtx_plan_record <- function(graph, op, args, scan) {
+## A block also keeps the R call in case a kernel declines the operation.
+xtx_plan_record <- function(graph, op, args, scan, fun) {
     deps <- unique(xtx_graph_refs(args, graph))
     deps <- if (is.null(deps)) integer() else deps - 1L
     kind <- xtx_plan_kind(op, args)
-    if (is.null(kind)) return(c(0L, scan, length(deps), deps))
     operands <- kind[[2L]]
     inputs <- integer(length(operands))
     for (i in seq_along(operands)) inputs[i] <- xtx_plan_number(graph, operands[[i]])
     inputs <- c(inputs, deps[match(deps, inputs, 0L) == 0L])
-    c(the$plan$kind[[kind[[1L]]]], scan, length(inputs), inputs)
+    id <- xtx_plan_emit(graph, kind[[1L]], inputs, scan, op) + 1L
+    if (id <= length(graph$nodes)) return(graph$nodes[[id]])
+    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
+    class(node) <- "xtx_graph_node"
+    node$axes <- xtx_graph_shape(op, args)
+    graph$nodes[[id]] <- node
+    node
+}
+
+xtx_plan_emit <- function(graph, kind, inputs, scan = FALSE, op = kind) {
+    record <- c(if (is.null(kind)) 0L else the$plan$kind[[kind]], scan, length(inputs), inputs)
+    id <- length(graph$records)
+    if (xtx_plan_shared(graph, record)) {
+        key <- paste(c(op, record), collapse = " ")
+        old <- graph$shared[[key]]
+        if (!is.null(old)) return(old)
+        graph$shared[[key]] <- id
+    }
+    graph$records[[id + 1L]] <- record
+    id
 }
 
 ## An operation of a known kind on results and numbers, or the lookup of a
@@ -114,11 +143,15 @@ xtx_plan_shared <- function(graph, record) {
 
 ## The stages and the steps of the block. `state` has one number for each
 ## operation: requested 1, done 2, fresh 4, declined 8, dropped 16.
-xtx_plan_steps <- function(graph, state) {
+xtx_plan_steps <- function(graph, state = NULL) {
     nodes <- graph$nodes
-    value <- matrix(0, 6L, length(nodes))
-    for (i in which(bitwAnd(state, 2L) > 0L)) value[, i] <- xtx_plan_value(nodes[[i]]$value)
-    plan <- .Call(C_xtx_graph_plan, unlist(graph$records), as.integer(state), as.double(unlist(graph$about)), value)
+    value <- numeric()
+    if (!is.null(state)) {
+        state <- as.integer(state)
+        value <- matrix(0, 6L, length(nodes))
+        for (i in which(bitwAnd(state, 2L) > 0L)) value[, i] <- xtx_plan_value(nodes[[i]]$value)
+    }
+    plan <- .Call(C_xtx_graph_plan, unlist(graph$records), state, as.double(unlist(graph$about)), value)
     names(plan) <- c("stages", "steps")
     names(plan$steps) <- names(the$plan$step)[match(vapply(plan$steps, `[[`, 1L, 1L), the$plan$step)]
     plan$steps <- lapply(plan$steps, `[`, -1L)
