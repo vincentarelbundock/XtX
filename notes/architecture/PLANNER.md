@@ -8,7 +8,10 @@ a row expression now applies to both interfaces.
 
 1. The R and Python syntax readers check an ordinary function without
    invoking it. They emit numbered operations using the block planner's
-   vocabulary. The hosts keep the user's output names and the data.
+   vocabulary. Both callers use the same graph builder in each host.
+   [R](../../r/R/graph_plan.R) and [Python](../../python/src/XtX/_plan.py)
+   each own input numbering, operation reuse, and submission to C. They
+   retain the user's output names and data.
 2. Both call `xtx_plan` in [plan.c](../../c/src/plan.c) with the same
    input descriptors. A null state means all declared reductions must fit
    in a single step. `read_graph` checks that operands point
@@ -33,6 +36,22 @@ Only blocks need scheduling. A function declares its results up front.
 The compiler checks graph references throughout and lowers only expressions
 reachable from those results. Unused assignments no longer get a separate
 operand validation pass.
+
+## Capture boundary
+
+In R, functions and braced blocks share the statement grammar in
+[fuse_block.R](../../r/R/fuse_block.R). A block checks the calls, then
+evaluates the original expression locally. Dispatch records operations.
+Local bindings cover calls such as `plogis()` that would otherwise see
+the environment representing a deferred result. The old machinery for
+rewriting helpers and examining promises is gone. This narrows what
+blocks can express. For example, put an iteration loop around a block
+and write the algebra directly inside it.
+
+A prepared function is inspected without executing its body. Python
+still reads function source for preparation and captures live operations
+inside a scope. These inputs differ in how they arrive at the builder.
+Neither source reader schedules operations or selects a numerical kernel.
 
 ## Earlier prototype through `59eff3f1`
 

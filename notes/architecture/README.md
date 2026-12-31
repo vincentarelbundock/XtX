@@ -5,7 +5,11 @@ design. Write the estimator's mathematics in R or Python, run it on a
 dense matrix to check the result, then prepare the **same function**
 for a local XtX design. Choose the required outputs at each call.
 
-The current public API, block planner and SQL paths stay in place.
+**Breaking change in the draft**. R braced blocks now accept straight-line
+algebra. Put helper calls and control flow outside the block. The named
+form of `design_fuse()` and SQL scheduling remain separate. The current
+capture and execution changes are untested. Measurements below describe
+earlier revisions.
 Preparation takes a function. It accepts no text specification.
 [The common planner](PLANNER.md) covers the removal of the separate
 recipe compiler and the measured tradeoff for single-output blocks.

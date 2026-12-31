@@ -1,5 +1,9 @@
 # XtX 0.0.1.8
 
+* **Breaking change**. Braced `design_fuse()` blocks accept simple local
+  assignments followed by one result expression. Use direct algebra calls
+  inside the block. Move helper calls, loops, branches and partial assignments
+  outside it. The named form of `design_fuse()` is unchanged.
 * **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
   only the classes of models listed in `?design_parts`, each tested against its
   own `model.matrix()` and `predict()`. Any other model is an error, also with
