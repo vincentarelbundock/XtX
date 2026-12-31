@@ -825,6 +825,8 @@ typedef struct {
     int groups;
     double **out;
     xtx_row_selection use;
+    unsigned char gather[XTX_EXPR_MAX];
+    double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
 } row_pass;
 
@@ -847,7 +849,15 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
         if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
-            for (int i = 0; i < m; i++) {
+            const xtx_row_design *d = p->design+a;
+            if (op == XTX_EXPR_ETA && d->matrix) {
+                xtx_zero(z,m);
+                for (int k = 0; k < d->p; k++) {
+                    const double *col = d->matrix+first+k*d->n;
+                    double beta = coef->real ? coef->real[k] : coef->integer[k];
+                    for (int i = 0; i < m; i++) z[i] += col[i]*beta;
+                }
+            } else for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*p->design[a].p;
                 if (op == XTX_EXPR_QUAD) {
                     z[i] = xtx_quad_row(x->index+start,x->value+start,x->count[i],coef->real,p->design[a].p);
@@ -926,7 +936,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
     row_panel unit = {NULL,&unit_index,&unit_count,&unit_value};
     for (xtx_len at = first; at < end; ) {
         int m = end-at < block ? (int)(end-at) : block;
-        for (int j = 0; j < p->nd; j++) if (p->use.design[j]) {
+        for (int j = 0; j < p->nd; j++) if (p->gather[j]) {
             const xtx_row_design *d = p->design+j;
             row_panel *x = panels+j;
             for (int i = 0; i < m; i++) {
@@ -946,8 +956,19 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         for (int k = 0; k < p->nr; k++) {
             const int *r = p->results + 6*k;
             int a = r[1], b = r[2];
-            if (a == XTX_ROW_OUTPUT) {
-                memcpy(p->out[k]+at,v[r[3]],m*sizeof(double));
+            if (a == XTX_ROW_OUTPUT || p->weights[k]) {
+                double *target = p->weights[k] ? p->weights[k] : p->out[k];
+                memcpy(target+at,v[r[3]],m*sizeof(double));
+                continue;
+            }
+            if (a >= 0 && b < 0 && p->design[a].matrix && !p->codes) {
+                const xtx_row_design *d = p->design+a;
+                for (int j = 0; j < d->p; j++) {
+                    const double *col = d->matrix+at+j*d->n;
+                    long double sum = acc[p->offset[k]+j];
+                    for (int i = 0; i < m; i++) sum += (long double)col[i]*v[r[3]][i];
+                    acc[p->offset[k]+j] = sum;
+                }
                 continue;
             }
             const row_panel *x = a < 0 ? &unit : panels+a;
@@ -974,9 +995,9 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
     return 1;
 }
 
-int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
+static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    const int *codes, int G)
+                    const int *codes, int G, int use_dense)
 {
     row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.codes=codes,.groups=G,.out=out};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
@@ -986,7 +1007,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
-        if (p.use.design[j]) width += d[j].p;
+        p.gather[j] = p.use.design[j] && !d[j].matrix;
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
@@ -998,6 +1019,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         } else {
             xtx_len width = d[a].p;
             if (op == XTX_EXPR_QUAD) {
+                p.gather[a] = 1;
                 if (!x->real || width > PTRDIFF_MAX/width) return 0;
                 width *= width;
             }
@@ -1006,33 +1028,42 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             if (x->integer) for (int i = 0; i < d[a].p; i++) if (x->integer[i] == INT_MIN) return 0;
         }
     }
+    /* Dense symmetric contractions consume a vector, whether supplied
+       directly or produced by row arithmetic. Bound all retained vectors
+       together. Other reductions stream through the same row loop. */
+    double budget = XTX_RED_MAX_BYTES;
     for (int k = 0; k < nr; k++) {
-        int a = results[6*k+1], b = results[6*k+2];
+        int a = results[6*k+1], b = results[6*k+2], root = results[6*k+3];
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         if (!out[k] || (codes && a == XTX_ROW_OUTPUT)) return 0;
-        if (a == XTX_ROW_OUTPUT) rows = 0;
         if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols/G) return 0;
+        if (use_dense && !codes && a >= 0 && a == b && d[a].matrix) {
+            if (nr == 1 && ops[3*root] == XTX_EXPR_INPUT) {
+                const xtx_row_input *w = columns+ops[3*root+1];
+                if (w->real && w->length == n &&
+                    xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[k])) return 1;
+            } else if ((double)n*sizeof(double) <= budget) {
+                p.weights[k] = xtx_alloc(n,sizeof(double));
+                budget -= (double)n*sizeof(double);
+            }
+        }
+        if (a == XTX_ROW_OUTPUT || p.weights[k]) rows = 0;
+        else if (b >= 0) p.gather[a] = p.gather[b] = 1;
+        else if (codes && a >= 0) p.gather[a] = 1;
         p.offset[k+1] = p.offset[k] + rows*cols*G;
     }
-    /* Single reductions can use the same specialized kernels irrespective
-       of whether the caller prepared, captured or directly supplied them. */
-    if (!codes && nr == 1 && nodes == 1 && ops[0] == XTX_EXPR_INPUT) {
-        const xtx_row_input *w = columns+ops[1];
-        int a = results[1], b = results[2];
-        if (w->real && w->length == n && a >= 0 && a == b && d[a].matrix)
-            if (xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[0])) return 1;
-    }
+    for (int j = 0; j < nd; j++) if (p.use.design[j]) width += d[j].p;
     xtx_len len = p.offset[nr];
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
     if (block > EXPR_ROWS) block = EXPR_ROWS;
-    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G),
+    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G+width),
                                2.0*(len+width*block));
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));
     for (int t = 0; t < T; t++) {
         part[t] = xtx_alloc(len ? len : 1,sizeof(long double));
         memset(part[t],0,len*sizeof(long double));
-        for (int j = 0; j < nd; j++) if (p.use.design[j]) {
+        for (int j = 0; j < nd; j++) if (p.gather[j]) {
             row_panel *x = panels+(size_t)t*nd+j;
             x->terms = !d[j].S ? NULL : t ? panels[j].terms : xtx_rows_new(d[j].S,d[j].order,NAN);
             x->count = xtx_alloc(block,sizeof(int));
@@ -1054,6 +1085,18 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         for (xtx_len j = 0; j < len; j++) part[0][j] += part[t][j];
     for (int k = 0; k < nr; k++) {
         int a = results[6*k+1], b = results[6*k+2];
+        if (p.weights[k]) {
+            void *mark = xtx_mark();
+            int done = xtx_dense_weighted(d[a].matrix,n,d[a].p,p.weights[k],threads,out[k]);
+            xtx_release(mark);
+            if (!done) {
+                /* Retry just this contraction with the extended accumulator. */
+                xtx_row_input w = {p.weights[k],NULL,n};
+                int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0,2,0};
+                if (!reduce_rows(1,d+a,1,&w,1,input,1,product,out+k,threads,NULL,1,0)) return 0;
+            }
+            continue;
+        }
         xtx_len size = p.offset[k+1]-p.offset[k];
         for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
         if (a >= 0 && a == b) {
@@ -1067,4 +1110,11 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         if (!xtx_core_all_finite(out[k],size)) return 0;
     }
     return 1;
+}
+
+int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
+                    int nodes, const int *ops, int nr, const int *results, double **out, int threads,
+                    const int *codes, int G)
+{
+    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G,1);
 }
