@@ -23,6 +23,35 @@ QUAD_CAP = _core.TABLE_CAP
 CHUNK = _core.DENSE_CHUNK
 
 
+def vector(D, op, B, vec):
+    """The row kernel takes one vector. Restore the rank of the operand."""
+    if D._dense is not None or D._scale is not None or B.shape[1] != 1:
+        return None
+    from ._plan import primitive
+
+    out = primitive(D, op, B[:, 0])
+    return out if out is None or vec else out[:, None]
+
+
+def weighted(X, w, Y=None):
+    """Keep the weight on the right operand. Multiple scales need the fold checks."""
+    if X._scale is not None:
+        return None
+    if Y is not None and Y._scale is not None:
+        if w is not None:
+            return None
+        w, Y = Y._scale, Y._unscaled()
+    if w is None:
+        return None
+    from ._plan import primitive
+
+    # A row-scaled copy shares both the underlying design and its cache.
+    if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
+            and X._dense is Y._dense):
+        Y = None
+    return primitive(X, "weighted", w, Y)
+
+
 def xty(D, Y):
     """X'Y (p x K); Y None: the column sums (p x 1)."""
     return _core.contract_xty(D._core_design(), Y, D._threads())

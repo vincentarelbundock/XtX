@@ -3,28 +3,28 @@
 xtx_compile_rows <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
     code <- xtx_row_plan(fun, designs, coefficients, fixed, rows)
     fun <- NULL
-    function(X, fixed = list()) {
-        data <- xtx_row_data(X, fixed, code$design_names)
+    function(X, fixed = list(), by = NULL) {
+        data <- xtx_row_data(X, fixed, code$design_names, by)
         xtx_bind_rows(code, data)
     }
 }
 
-xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character()) {
-    bind <- xtx_own_rows(X, fixed)
+xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL) {
+    bind <- xtx_own_rows(X, fixed, by)
     bind(fun, coefficients, rows)
 }
 
 ## Conversely, own the data once and bind several functions to it.
-xtx_own_rows <- function(X, fixed = list()) {
-    data <- xtx_row_data(X, fixed)
-    X <- fixed <- NULL
+xtx_own_rows <- function(X, fixed = list(), by = NULL) {
+    data <- xtx_row_data(X, fixed, by = by)
+    X <- fixed <- by <- NULL
     function(fun, coefficients = "b", rows = character()) {
         code <- xtx_row_plan(fun, names(data$X), coefficients, names(data$fixed), rows)
         xtx_bind_rows(code, data)
     }
 }
 
-xtx_row_data <- function(X, fixed, designs = "X") {
+xtx_row_data <- function(X, fixed, designs = "X", by = NULL) {
     if (typeof(fixed) != "list" || is.object(fixed) || !is.null(dim(fixed)) ||
         (length(fixed) && (is.null(names(fixed)) || anyDuplicated(names(fixed)) || anyNA(names(fixed)) || any(!nzchar(names(fixed)))))) {
         stop("Fixed inputs must be a named list.")
@@ -41,14 +41,25 @@ xtx_row_data <- function(X, fixed, designs = "X") {
         if (!all(remote) || any(vapply(X, function(x) xtx_is_sub(x) || xtx_is_db(xtx_con(x)), NA))) {
             stop("Remote inputs require all designs to be DuckDB designs.")
         }
-        return(list(X = X, fixed = fixed, remote = TRUE))
+        if (!is.null(by)) {
+            if (!xtx_recipe_names(by) || length(by) != 1L) stop("Use a single DuckDB column name for by.")
+            by <- xtx_remote_cols(X[[1L]], by, "key", numeric = FALSE)$sql
+        }
+        return(list(X = X, fixed = fixed, remote = TRUE, by = by))
     }
     X <- lapply(X, xtx_own_design)
     sizes <- vapply(X, `[[`, 0, "n")
     n <- sizes[[1L]]
     if (any(sizes != n)) stop("All designs must have the same number of rows.")
     for (k in names(fixed)) xtx_recipe_column(fixed[[k]], n, k)
-    list(X = lapply(X, `[[`, "design"), fixed = .Call(C_xtx_snapshot, fixed), remote = FALSE, n = n)
+    if (!is.null(by)) {
+        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n || anyNA(by)) {
+            stop("Supply one nonmissing grouping key per row.")
+        }
+        keys <- sort(unique(unname(by)))
+        by <- list(keys = keys, codes = match(by, keys) - 1L, widths = vapply(X, `[[`, 0, "p"))
+    }
+    list(X = lapply(X, `[[`, "design"), fixed = .Call(C_xtx_snapshot, fixed), remote = FALSE, n = n, by = by)
 }
 
 xtx_bind_rows <- function(code, data) {
@@ -59,9 +70,15 @@ xtx_bind_rows <- function(code, data) {
     data$fixed <- data$fixed[code$fixed]
     dynamic <- c(code$coefficients, code$rows)
     labels <- names(code$outputs)
+    if ("meat" %in% dynamic) stop("The name 'meat' is reserved for clustered scores.")
+    if (!is.null(data$by) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
+    if (!data$remote && !is.null(data$by)) {
+        data$by$widths <- data$by$widths[code$design_names][-code$designs]
+    }
+    scores <- code$results[2L, ] >= 0L & code$results[3L, ] < 0L
     run <- if (data$remote) xtx_run_sql_rows else xtx_run_rows
 
-    function(..., outputs = NULL) {
+    function(..., outputs = NULL, meat = FALSE) {
         values <- list(...)
         keys <- names(values)
         if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
@@ -73,16 +90,20 @@ xtx_bind_rows <- function(code, data) {
         }
         if (!data$remote) for (k in code$rows) xtx_recipe_column(values[[k]], data$n, k)
 
-        if (is.null(outputs)) outputs <- labels
+        checkmate::assert_flag(meat)
+        if (meat && is.null(data$by)) stop("Clustered scores require a grouping key.")
+        if (is.null(outputs)) outputs <- if (meat) labels[scores[code$outputs]] else labels
         if (!xtx_recipe_names(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
             stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
         }
         selected <- code$outputs[outputs]
+        if (meat && !all(scores[selected])) stop("Select only score vectors for clustered cross-products.")
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
-        ans <- run(code, inputs[-code$designs], inputs[-code$columns], selected)
+        ans <- run(code, inputs[-code$designs], inputs[-code$columns], selected, data$by, meat)
         if (is.null(ans)) {
             stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
         }
+        if (!is.null(data$by) && !meat) outputs <- c("keys", outputs)
         setNames(ans, outputs)
     }
 }

@@ -198,10 +198,36 @@ class RowProgram(NamedTuple):
     def outputs(self):
         return tuple(map(int, self.results[:, 0]))
 
-    def execute(self, matrices, get, threads, selected=None):
+    def execute(self, matrices, get, threads, selected=None, groups=()):
         inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         results = self.results if selected is None else self.results[selected, :]
-        return _core.tile_expr(matrices, inputs, self.ops, results, threads)
+        return _core.tile_expr(matrices, inputs, self.ops, results, threads, *groups)
+
+
+def primitive(X, op, value, Y=None):
+    """A single instruction with a row, transpose or product output."""
+    matrices = tuple(d._dense if d._dense is not None else d._core_design()
+                     for d in ((X,) if Y is None else (X, Y)))
+    source = {"project": "projection", "quadratic": "quadratic_form"}.get(op, "input")
+    emit = source != "input"
+    right = len(matrices) - 1 if op == "weighted" else -1
+    if op == "quadratic":
+        value = value.ravel(order="F")
+    program = RowProgram(tuple(range(len(matrices))), (0,),
+                         np.array([[0, -2 if emit else 0, right, 0, 1 + (right >= 0), 0]], dtype=np.intc),
+                         np.array([[KIND[source], 0, 0 if emit else -1]], dtype=np.intc))
+    ans = program.execute(matrices, lambda _: value, n_threads())
+    return None if ans is None else ans[0]
+
+
+def grouped_result(values, record, widths):
+    """One flattened Fortran result per row, with groups on the first axis."""
+    left, right = record[1:3]
+    if left < 0:
+        return values[:, 0]
+    if right < 0:
+        return values
+    return values.reshape(len(values), widths[right], widths[left]).swapaxes(1, 2)
 
 
 def decode_rows(ids):

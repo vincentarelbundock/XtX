@@ -16,7 +16,7 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import GraphBuilder, RowProgram, _row_operand
+from ._plan import GraphBuilder, RowProgram, _row_operand, grouped_result
 from ._remote import RemoteDesign
 
 
@@ -296,8 +296,9 @@ def compile_rows(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
         raise ValueError("Supply at least one design.")
     coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
     fixed, rows = _names(fixed, "Fixed inputs"), _names(rows, "Rows")
-    if "outputs" in coefficients + rows:
-        raise ValueError("The name 'outputs' is reserved for output selection.")
+    for key in ("outputs", "meat"):
+        if key in coefficients + rows:
+            raise ValueError(f"The name {key!r} is reserved for output selection.")
     slots, literals, program = _compile(fun, coefficients, fixed + rows, designs)
     return _CompiledRows(designs, coefficients, fixed, rows, slots, literals, program)
 
@@ -311,13 +312,16 @@ class _CompiledRows(NamedTuple):
     literals: tuple
     program: RowProgram
 
-    def bind(self, X, fixed=None):
-        """Bind by declared names, independent of the mapping's insertion order."""
+    def bind(self, X, fixed=None, *, by=None):
+        """Bind by name. A grouping vector or DuckDB column name adds sorted
+        'keys' to the result and a leading group axis to each reduction.
+        Use meat=True for score crossproducts, by default for every score.
+        """
         if len(self.designs) == 1 and not isinstance(X, Mapping):
             X = {self.designs[0]: X}
-        return self._bind(_OwnedRows(X, fixed))
+        return self._bind(_OwnedRows(X, fixed), by)
 
-    def _bind(self, data):
+    def _bind(self, data, by):
         if data.designs.keys() != set(self.designs) or data.fixed.keys() != set(self.fixed):
             raise ValueError("Supply exactly the declared design and fixed input names.")
         program = self.program
@@ -326,11 +330,35 @@ class _CompiledRows(NamedTuple):
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         dynamic = self.coefficients + self.rows
         labels = tuple(self.slots)
+        scores = tuple(name for name, i in self.slots.items()
+                       if program.results[i, 1] >= 0 and program.results[i, 2] < 0)
 
-        def step(*, outputs=None, **values):
+        grouped = by is not None
+        key = None
+        groups = ()
+        if grouped:
+            if "keys" in labels:
+                raise ValueError("The output name 'keys' is reserved for group labels.")
+            if data.remote:
+                from ._row_sql import group_key
+
+                key = group_key(data.anchor, by)
+            else:
+                from ._groups import _by_codes
+
+                if isinstance(by, str) or np.ma.is_masked(by):
+                    raise ValueError("Supply a grouping vector without missing values.")
+                codes, count, levels = _by_codes(by, data)
+                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count))
+                widths = tuple(data.widths[self.designs[-1 - i]] for i in program.designs)
+
+        def step(*, outputs=None, meat=False, **values):
             if values.keys() != set(dynamic):
                 raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
-            names = labels if outputs is None else _names(outputs, "Outputs")
+            default = scores if meat else labels
+            names = default if outputs is None else _names(outputs, "Outputs")
+            if meat and (not grouped or not names or any(k not in scores for k in names)):
+                raise ValueError("meat=True requires grouped vector scores only.")
             if not names or len(set(names)) != len(names) or any(k not in self.slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
             selected = [self.slots[k] for k in names]
@@ -343,13 +371,24 @@ class _CompiledRows(NamedTuple):
                 from ._row_sql import execute
 
                 columns = tuple(outside[-1 - i] for i in program.inputs)
-                result = execute(program, selected_designs, columns, selected)
+                result = execute(program, selected_designs, columns, selected, key, meat)
+                if grouped and not meat and result is not None:
+                    keys, *result = result
             else:
-                result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), selected)
+                result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), selected, groups)
+                if groups and result is not None:
+                    if meat:
+                        result = tuple(score.T @ score for score in result)
+                        if not all(np.isfinite(x).all() for x in result):
+                            result = None
+                    else:
+                        keys = levels.copy()
+                        result = tuple(grouped_result(x, program.results[i], widths) for x, i in zip(result, selected))
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
-            return dict(zip(names, result))
+            out = dict(zip(names, result))
+            return {"keys": keys, **out} if grouped and not meat else out
 
         return step
 
@@ -376,7 +415,8 @@ class _OwnedRows:
             validate(matrices)
             self.anchor = matrices[0]
         else:
-            matrices, counts, _ = zip(*map(_snapshot, matrices))
+            matrices, counts, widths = zip(*map(_snapshot, matrices))
+            self.widths = dict(zip(names, widths))
             if len(set(counts)) != 1:
                 raise ValueError("All designs must have the same number of rows.")
             self.n = counts[0]
@@ -392,15 +432,15 @@ class _OwnedRows:
         a = _column(value, self.n, name)
         return _freeze(a) if freeze else a
 
-    def __call__(self, fun, coefficients="b", rows=()):
+    def __call__(self, fun, coefficients="b", rows=(), *, by=None):
         plan = compile_rows(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
-        return plan._bind(self)
+        return plan._bind(self, by)
 
 
 def _own_rows(X, fixed=None):
     return _OwnedRows(X, fixed)
 
 
-def prepare(fun, X, fixed=None, coefficients="b", rows=()):
+def prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None):
     """Compile and bind a function to matrices or DuckDB designs in one call."""
-    return _own_rows(X, fixed)(fun, coefficients, rows)
+    return _own_rows(X, fixed)(fun, coefficients, rows, by=by)

@@ -3,6 +3,7 @@
 import numpy as np
 
 from . import _core
+from ._plan import grouped_result
 from ._remote import RemoteDesign, _sql_double
 from ._remote_columns import RemoteColumn, _render_nodes, design_columns
 from ._remote_source import _connection
@@ -43,7 +44,15 @@ def _source(designs):
     return f"SELECT s.* FROM ({designs[0]._source}) AS s WHERE {where}"
 
 
-def execute(program, designs, columns, selected):
+def group_key(base, by):
+    if not isinstance(by, str) or by not in base._types:
+        raise ValueError("Supply an existing DuckDB column name for by.")
+    sql, convert = base._group_key(by)
+    # DuckDB's pandas conversion rounds large decimals and HUGEINT keys.
+    return (sql if convert is None else f"CAST(({sql}) AS VARCHAR)"), convert
+
+
+def execute(program, designs, columns, selected, key=None, meat=False):
     base = designs[0]
     inputs = []
     for x in columns:
@@ -55,25 +64,46 @@ def execute(program, designs, columns, selected):
     matrices = tuple(map(design_columns, designs))
     source = _render_nodes(_source(designs + owners), tuple(n for m in matrices for n in m._nodes))
     records = np.ascontiguousarray(program.results[list(selected)])
-    sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), program.ops, records)
+    groups = () if key is None else (key[0], meat)
+    sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), program.ops, records, *groups)
     try:
-        row = base._query(sql).to_numpy(dtype=np.float64)[0]
+        frame = base._query(sql)
     except Exception as exc:
         if "Prepared designs must have the same rows" in str(exc):
             raise ValueError("Prepared designs must have the same rows.") from exc
         raise
-    if not np.isfinite(row).all():
+
+    grouped = key is not None and not meat
+    out = []
+    if grouped:
+        levels = frame.iloc[:, 0]
+        if levels.isna().any():
+            raise ValueError("Missing group key.")
+        frame = frame.iloc[:, 1:]
+        if key[1] is not None:
+            levels = np.array([key[1](x) for x in levels], dtype=object)
+            order = levels.argsort()
+            levels, frame = levels[order], frame.iloc[order]
+        out.append(np.asarray(levels))
+    rows = frame.to_numpy(dtype=np.float64, na_value=np.nan)
+    if not np.isfinite(rows).all():
         return None
 
-    out = []
+    widths = tuple(d.p for d in designs)
     start = 0
-    for _, left, right, *_ in records:
-        if left < 0:
-            out.append(float(row[start]))
-            start += 1
+    for record in records:
+        left, right = record[1:3]
+        p = widths[left] if left >= 0 else 1
+        q = p if meat else widths[right] if right >= 0 else 1
+        stop = start + p * q
+        block = rows[:, start:stop]
+        if grouped:
+            out.append(grouped_result(block, record, widths))
+        elif meat:
+            out.append(block.reshape(p, p, order="F"))
+        elif left < 0:
+            out.append(float(block[0, 0]))
         else:
-            shape = (designs[left].p,) if right < 0 else (designs[left].p, designs[right].p)
-            stop = start + int(np.prod(shape))
-            out.append(row[start:stop].reshape(shape, order="F"))
-            start = stop
+            out.append(grouped_result(block, record, widths)[0])
+        start = stop
     return tuple(out)

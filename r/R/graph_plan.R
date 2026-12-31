@@ -188,10 +188,36 @@ xtx_row_code <- function(ids) {
          ops = ids[-seq_len(start + 6L * nr)])
 }
 
-xtx_run_rows <- function(code, designs, columns, selected = NULL) {
+xtx_primitive <- function(X, op, value, Y = NULL) {
+    designs <- if (is.null(Y)) list(X) else list(X, Y)
+    source <- switch(op, project = "projection", quadratic = "quadratic_form", "input")
+    emit <- source != "input"
+    right <- if (op == "weighted") length(designs) - 1L else -1L
+    code <- list(ops = as.integer(c(the$plan$kind[[source]], 0L, if (emit) 0L else -1L)),
+                 results = c(0L, if (emit) -2L else 0L, right, 0L, 1L + (right >= 0L), 0L))
+    xtx_run_rows(code, designs, list(value))[[1L]]
+}
+
+xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, meat = FALSE) {
     results <- code$results
     if (!is.null(selected)) results <- results[, selected, drop = FALSE]
-    .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(results), design_threads())
+    groups <- if (is.null(by)) 1L else length(by$keys)
+    z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(results), design_threads(),
+               by$codes, groups)
+    if (is.null(z) || is.null(by)) return(z)
+    if (meat) return(lapply(z, crossprod))
+    xtx_grouped_rows(z, by$keys, results, by$widths)
+}
+
+## Each result is a group by flattened-output matrix on both backends.
+xtx_grouped_rows <- function(z, keys, results, widths) {
+    for (i in seq_along(z)) {
+        axes <- results[2:3, i]
+        dims <- widths[axes[axes >= 0L] + 1L]
+        if (length(dims)) dim(z[[i]]) <- c(length(keys), unname(dims))
+        else z[[i]] <- as.vector(z[[i]])
+    }
+    c(list(keys), z)
 }
 
 xtx_step_rows <- function(code, get, nodes) {

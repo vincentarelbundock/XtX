@@ -389,6 +389,9 @@ class Design(MatrixProtocol):
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
+        out = _ops.vector(self, "project", b, vec)
+        if out is not None:
+            return out
         if self._dense is not None and self._scale is None:
             out = self._dense @ b
         elif self._scale is not None and self._can_fold_scale(b, sums=True):
@@ -470,6 +473,10 @@ class Design(MatrixProtocol):
 
             return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
+        if w is not None:
+            out = _ops.weighted(self, w)
+            if out is not None:
+                return out
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
         # Numeric Gram products multiply the actual columns. Check
@@ -745,6 +752,9 @@ class Transposed(TransposedMatrix):
         if _in_memory(Y):  # (X'Y of two designs: without forming Y)
             return D.crossprod(Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
+        out = _ops.vector(D, "transpose", y, vec)
+        if out is not None:
+            return out
         if D._scale is not None and D._can_fold_scale(y, sums=True):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)
             return out[:, 0] if vec else out
@@ -951,9 +961,13 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     # The tables also need V within the range where their sums cannot
     # overflow, and give way to the row kernel when they return non-finite
     # values.
-    if (x._scale is None and x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
-            and _core.safe_product(V)):
-        out = _ops.quad(x, V)
+    if x._scale is None and x.structured and _core.safe_product(V):
+        if _ops.quad_sparse_rows(x) and _is_symmetric(V):
+            from ._plan import primitive
+
+            out = primitive(x, "quadratic", V)
+        else:
+            out = _ops.quad(x, V)
         if out is not None and _core.all_finite(out):
             return out
     if x._structure is not None:

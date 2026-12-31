@@ -29,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _core
+from . import _core, _ops
 from ._design import Design, _as_coefficients, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, length_error, unwrap
 from ._options import n_threads
@@ -875,6 +875,9 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     if (x._dense is not None and x._dense is y._dense and x._cache is y._cache
             and x._scale is None and y._scale is not None and w is None):
         return x.crossprod(weights=y._scale)
+    out = _ops.weighted(x, w, y)
+    if out is not None:
+        return out
     if not (x.structured and y.structured
             and _core.can_fold(x._scale, y._scale, None, w)):
         return None
