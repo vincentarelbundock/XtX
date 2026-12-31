@@ -23,21 +23,17 @@ Quadratic forms use the selected entries directly.
 
 from __future__ import annotations
 
-from ._graph import record
-
 from typing import Any
 
 import numpy as np
 
 from . import _core, _ops
-from ._design import Design, _as_coefficients, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, length_error, unwrap
+from ._design import Design, _LocalMatrix, _as_weights
+from ._numpy import unwrap
 from ._options import n_threads
 from ._rows import dense_core
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
-# The default largest result of the Gram matrices per group (values).
-_MAX_SIZE = float(_core.GROUP_MAX)
 
 
 # ----------------------------------------------------------------------
@@ -167,16 +163,6 @@ def _negate(parts: list) -> list:
     return [(d, -np.ones(d.n) if s is None else -s) for d, s in parts]
 
 
-def _scale_vector(s: Any, n: int) -> np.ndarray:
-    if isinstance(s, (Design, _Algebra)):
-        raise ValueError("`*` and `/` between two designs are not supported.")
-    a = as_row_scale(s, n)
-    if a.ndim > 1 or a.size not in (1, n):
-        raise length_error("A design can only be scaled by a number, or by one value", n, a)
-    a = a.reshape(-1)
-    return np.full(n, a[0]) if a.size == 1 else a
-
-
 def add(x: Any, y: Any, sign: int = 1) -> Any:
     """x + y (or x - y): designs, scaled designs, combinations, or column subsets alike."""
     if isinstance(x, np.ndarray) != isinstance(y, np.ndarray):  # (columns, as `D - g @ m`: numpy's arithmetic)
@@ -271,129 +257,11 @@ def _subset(parent: Any, cols: np.ndarray) -> Any:
 
 
 # ----------------------------------------------------------------------
-# The transposed products
-# ----------------------------------------------------------------------
-
-
-class TransposedAlgebra(TransposedMatrix):
-    """X' of a combination or a column subset: ``J.T @ Y``."""
-
-    def __init__(self, x: Any):
-        self.design = x
-
-    @record
-    def __matmul__(self, Y: Any) -> np.ndarray:
-        Y = unwrap(Y)
-        if Y is self.design:
-            return self.design.crossprod()
-        if _in_memory(Y):  # (X'Y of two designs: without forming Y)
-            return crossprod(self.design, Y)
-        return self.design._tmatmul(Y)
-
-
-# ----------------------------------------------------------------------
-# What combinations and subsets share
-# ----------------------------------------------------------------------
-
-
-class _Algebra(MatrixProtocol):
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.n, self.p)
-
-    def __len__(self) -> int:
-        return self.n
-
-    @property
-    def T(self) -> TransposedAlgebra:
-        """The transposed matrix: ``x.T @ Y`` is X'Y without forming X."""
-        return TransposedAlgebra(self)
-
-    def _coef(self, B: Any) -> tuple[np.ndarray, bool]:
-        b, vec = _as_coefficients(B, self.p)
-        return np.asfortranarray(b), vec
-
-    @record
-    def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
-        if _reduction_axis(axis, weights) == 1:
-            return self @ np.ones(self.p)
-        w = _as_weights(weights, self.n)
-        return self.T @ (np.ones(self.n) if w is None else w)
-
-    @record
-    def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
-        if _reduction_axis(axis, weights) == 1:
-            return self.sum(axis=1) / self.p
-        if weights is None:
-            return self.sum() / self.n
-        w = _as_weights(weights, self.n)
-        return self.sum(weights=w) / w.sum()
-
-    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        if copy is False:
-            raise ValueError("Cannot convert this design without a copy")
-        X = self.to_numpy()
-        return X if dtype is None else X.astype(dtype, copy=False)
-
-    def __getitem__(self, key: Any) -> Any:
-        """Rows ``x[i]``, columns ``x[:, j]``, or both ``x[i, j]``, as for a :class:`Design`."""
-        if isinstance(key, tuple):
-            if len(key) != 2:
-                raise TypeError("A design has two dimensions: select with `x[i]`, `x[:, j]` or `x[i, j]`.")
-            i, j = key
-            if not (isinstance(j, slice) and j == slice(None)):
-                return _select(self, i, j)
-            key = i
-        if key is Ellipsis:
-            key = slice(None)
-        return self._rows(_row_positions(key, self.n))
-
-    def _columns(self, cols: np.ndarray) -> Any:
-        return _subset(self, cols)
-
-    @record
-    def __add__(self, other: Any) -> Any:
-        return add(self, other, 1)
-
-    def __radd__(self, other: Any) -> Any:
-        return add(other, self, 1)
-
-    @record
-    def __sub__(self, other: Any) -> Any:
-        return add(self, other, -1)
-
-    def __rsub__(self, other: Any) -> Any:
-        return add(other, self, -1)
-
-    @record
-    def __mul__(self, s: Any) -> Any:
-        """``x * s`` (and ``s * x``): scale row i by ``s[i]``, a number or one value per row."""
-        return self._scaled(s)
-
-    __rmul__ = __mul__
-
-    @record
-    def __truediv__(self, s: Any) -> Any:
-        """``x / s``: scale row i by ``1 / s[i]``."""
-        if isinstance(s, (Design, _Algebra)):
-            raise ValueError("`*` and `/` between two designs are not supported.")
-        return self._scaled(1.0 / as_row_scale(s, self.n))
-
-    def __neg__(self) -> Any:
-        return self._scaled(-1.0)
-
-    def __pos__(self) -> Any:
-        return self
-
-
-# ----------------------------------------------------------------------
 # Combinations
 # ----------------------------------------------------------------------
 
 
-class DesignCombination(_Algebra):
+class DesignCombination(_LocalMatrix):
     """A combination of two designs: row i is ``s1[i] x1_i + s2[i] x2_i``.
 
     Made by ``D1 + D0``, ``D1 - D0`` or ``s1 * D1 - s0 * D0`` (``s`` a number
@@ -529,13 +397,9 @@ class DesignCombination(_Algebra):
                 and _core.can_fold(s, t, self._outer, weights, operand))
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
-        (d1, s1), (d2, s2) = self._parts
-        return _core.rows(op, (_core_design(d1), s1, _core_design(d2), s2, None), A, grp, G, n_threads())
+        return _core.rows(op, _jspec(self, None), A, grp, G, n_threads())
 
-    @record
-    def __matmul__(self, B: Any) -> np.ndarray:
-        """J B: B a vector of p coefficients (gives n values) or a p x K matrix."""
-        b, vec = self._coef(B)
+    def _matmul(self, b: np.ndarray) -> np.ndarray:
         if self.p == 0:
             out = np.zeros((self.n, b.shape[1]))
         elif self._outer is None:
@@ -544,28 +408,18 @@ class DesignCombination(_Algebra):
             out = self._outer[:, None] * self._call(_MULT, b)
         else:
             out = self._distributed()._call(_MULT, b)
-        return out[:, 0] if vec else out
+        return out
 
-    def _tmatmul(self, Y: Any) -> np.ndarray:
-        y, vec = _as_float_matrix(Y, self.n, "Y")
+    def _tmatmul(self, y: np.ndarray) -> np.ndarray:
         if self._outer is None:
             out = self._call(_CROSSPROD, y)
         elif self._fold(y):
             out = self._call(_CROSSPROD, np.asfortranarray(self._outer[:, None] * y))
         else:
             out = self._distributed()._call(_CROSSPROD, y)
-        return out[:, 0] if vec else out
+        return out
 
-    @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
-                  max_size: float = _MAX_SIZE) -> np.ndarray:
-        """J'J, or J' diag(weights) J with ``weights`` (one per row): p x p,
-        the cross products of the two designs included. With ``other`` (a
-        design, combination or columns on the same rows) J' diag(weights) Y;
-        with ``by``, one block per group: see :meth:`Design.crossprod`."""
-        if other is not None or by is not None or groups is not None:
-            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
-        w = _as_weights(weights, self.n)
+    def _gram(self, w):
         if self._outer is None:
             return self._call(_GRAM, w)
         if self._fold(weights=w):
@@ -613,12 +467,12 @@ class DesignCombination(_Algebra):
         W = np.ones((self.n, 1)) if wv is None else wv.reshape(-1, 1)
         return x._call(_CROSSPROD, np.asfortranarray(W), np.ascontiguousarray(codes, dtype=np.int32), G).T
 
-    def _rows(self, rows: np.ndarray) -> "DesignCombination":
+    def _take_rows(self, rows: np.ndarray) -> "DesignCombination":
         return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
                                  None if self._outer is None else self._outer[rows], _checked=True)
 
     def _scaled(self, s: Any) -> "DesignCombination":
-        a = _scale_vector(s, self.n)
+        a = self._scale_vector(s)
         return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a, _checked=True)
 
 
@@ -636,7 +490,7 @@ def _rows_finite(x: Any) -> np.ndarray:
     return _core.rows(_FINITE, _jspec(x, None), None, None, 1, n_threads()).astype(bool)
 
 
-class DesignColumns(_Algebra):
+class DesignColumns(_LocalMatrix):
     """Columns of a design, without forming it: ``D[:, j]``.
 
     The parent (a :class:`Design` or a :class:`DesignCombination`) and the
@@ -726,32 +580,17 @@ class DesignColumns(_Algebra):
     def _pad(self, b: np.ndarray) -> np.ndarray:
         return _core.collapse(self._parent.p, self._cols.astype(np.int32, copy=False), b, False)
 
-    @record
-    def __matmul__(self, B: Any) -> np.ndarray:
-        """X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix."""
-        b, vec = self._coef(B)
+    def _matmul(self, b: np.ndarray) -> np.ndarray:
         if self._dense_only(b):
             out, rows = np.empty((self.n, b.shape[1])), np.arange(self.n)
         else:
             out, rows = np.array(self._parent @ self._pad(b), dtype=np.float64), self._bad()
         for r, Xc in self._blocks(rows, b.shape[1]):
             out[r] = Xc[:, self._cols] @ b
-        return out[:, 0] if vec else out
+        return out
 
-    def _tmatmul(self, Y: Any) -> np.ndarray:
-        y, vec = _as_float_matrix(Y, self.n, "Y")
-        out = (self._parent.T @ y)[self._cols]
-        return out[:, 0] if vec else out
-
-    @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
-                  max_size: float = _MAX_SIZE) -> np.ndarray:
-        """X[:, j]' X[:, j], or with ``weights`` X[:, j]' diag(weights) X[:, j]; with ``other`` (columns of the
-        same or another design on the same rows, or a design) the rectangular block X[:, j]' diag(weights) Y;
-        with ``by``, one block per group (see :meth:`Design.crossprod`). Computed from the entries of the
-        selected columns only when the parent is wide and the block small (or the parent's own product
-        would not take the structured kernels), else from the parent's product at the selected columns."""
-        return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
+    def _tmatmul(self, y: np.ndarray) -> np.ndarray:
+        return (self._parent.T @ y)[self._cols]
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""
@@ -794,7 +633,7 @@ class DesignColumns(_Algebra):
 
         return _group_sums(self._parent, codes, G, wv)[:, self._cols]
 
-    def _rows(self, rows: np.ndarray) -> "DesignColumns":
+    def _take_rows(self, rows: np.ndarray) -> "DesignColumns":
         return DesignColumns(self._parent[rows], self._cols)
 
     def _columns(self, cols: np.ndarray) -> Any:
@@ -814,10 +653,6 @@ def _unsub(x: Any) -> tuple:
     if isinstance(x, DesignColumns):
         return x._parent, x._cols
     return x, None
-
-
-def _in_memory(x: Any) -> bool:
-    return isinstance(x, (Design, DesignCombination, DesignColumns))
 
 
 def _jspec(x: Any, cols: Any) -> tuple:
@@ -906,17 +741,16 @@ def _group_codes(by: Any, x: Any) -> tuple:
     return codes, G
 
 
-def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
-              max_size: float = _MAX_SIZE) -> np.ndarray:
-    """The Gram matrix X' diag(weights) Y of designs in memory (Design, DesignCombination, DesignColumns), Y = X
-    without ``other``; per group with ``by``. See :meth:`Design.crossprod`."""
-    from ._remote import RemoteDesign
-    from ._remote_scaled import RemoteScaled
+def crossprod(x, other, weights, by, groups, max_size):
+    """Dispatch all local Gram, rectangular and grouped products."""
+    if other is None and by is None and groups is None and not isinstance(x, DesignColumns):
+        return x._gram(_as_weights(weights, x.n))
+    from ._remote import _RemoteRows
 
-    if isinstance(other, (RemoteDesign, RemoteScaled)):
+    if isinstance(other, _RemoteRows):
         raise TypeError("The cross-Gram of a design in memory and a remote design is not defined: their rows "
                         "do not correspond.")
-    if other is not None and not _in_memory(other):
+    if other is not None and not isinstance(other, _LocalMatrix):
         raise TypeError("`other` must be a design in memory (a Design, a DesignCombination or columns D[:, j]); "
                         "for X'Y with an array, use `D.T @ Y`.")
     if other is not None and other.n != x.n:
@@ -933,7 +767,7 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
     nx, ny = x.p, (x.p if other is None else other.p)
     if by is None:
         if Y is None and cx is None and cy is None:
-            return X.crossprod(weights=w)
+            return X._gram(w)
         if Y is None and not _sel_pays(X, nx, ny, w):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]

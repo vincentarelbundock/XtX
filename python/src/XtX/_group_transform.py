@@ -1,8 +1,6 @@
 """Recognize grouped standardization inside a fusion scope."""
 
-from inspect import signature
-
-from ._design import design_statistic
+from ._plan import statistic_arguments
 from ._graph import _Node, _missing
 from ._numpy import unwrap
 from ._remote import RemoteDesign
@@ -16,12 +14,9 @@ def _lookup(lookup, group, stat):
     node = lookup.args[1]
     if isinstance(node, _Node) and node.name == "values":
         node = node.args[0]
-    if not isinstance(node, _Node) or node.fun is not design_statistic.__wrapped__:
+    if not isinstance(node, _Node):
         return None
-    try:
-        args = signature(node.fun).bind(*node.args, **node.kw).arguments
-    except TypeError:
-        return None  # Ordinary execution reports argument errors for live nodes.
+    args = statistic_arguments(node.fun, node.args, node.kw)
     if (args.get("by") is group and type(args.get("stat")) is str and args["stat"] == stat
             and args.get("weights") is None):
         return unwrap(args["x"]), node

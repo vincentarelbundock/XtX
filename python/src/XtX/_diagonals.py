@@ -14,17 +14,13 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._algebra import DesignColumns, DesignCombination, _Algebra, _jspec
-from ._design import Design, _as_weights
+from ._algebra import DesignColumns, DesignCombination, _jspec
+from ._design import Design, _LocalMatrix, _as_weights
 from ._options import n_threads
 from ._graph import record
 from ._numpy import floats, unwrap
 
 _GRAM_DIAG = 6
-
-
-def _is_design(x: Any) -> bool:
-    return isinstance(x, (Design, _Algebra))
 
 
 @record
@@ -56,7 +52,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         return _remote_gram_diag(x._base, x._weights(weights), x._s)
     if isinstance(x, DesignColumns):
         return gram_diagonal(x._parent, weights=weights)[x._cols]
-    if not _is_design(x):
+    if not isinstance(x, _LocalMatrix):
         X = floats(np.asanyarray(x), "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")

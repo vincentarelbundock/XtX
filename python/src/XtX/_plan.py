@@ -2,18 +2,19 @@
 run, in what order and in which pass over the rows, and the steps that compute several operations at once."""
 from __future__ import annotations
 
+from inspect import signature
 import operator
 from typing import NamedTuple
 
 import numpy as np
 
 from . import _core
-from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra
-from ._design import Design, Transposed, design_statistic, quadratic_diagonal
+from ._design import Design, Transposed, _LocalMatrix, design_statistic, quadratic_diagonal
 from ._diagonals import gram_diagonal
 from ._graph import _mean, _missing, _Node, _same, _sum, _transpose, _values
 from ._numpy import unwrap
 from ._options import n_threads
+from ._remote import RemoteDesign, RemoteTransposed
 from ._remote_groups import RemoteGroups
 from ._sweep import design_sweep
 
@@ -34,6 +35,19 @@ _KINDS = {
 _NUMBERS = (TYPE["double"], TYPE["integer"])
 
 
+_STATISTIC = signature(design_statistic.__wrapped__)
+
+
+def statistic_arguments(fun, args, kw):
+    """Inspect a statistic without calling it. Live nodes report invalid arguments at execution."""
+    if fun is design_statistic.__wrapped__:
+        try:
+            return _STATISTIC.bind(*args, **kw).arguments
+        except TypeError:
+            pass
+    return {}
+
+
 def _constant_varying(x, stat, by=None, *, weights=None):
     from ._statistics import statistic
 
@@ -47,25 +61,22 @@ def _lower(name, fun, args, kw):
         a, b = args
         if name == "lookup":
             return "lookup", args
-        from ._remote import RemoteTransposed
-
-        if type(a) in (Transposed, TransposedAlgebra, RemoteTransposed):
+        if type(a) in (Transposed, RemoteTransposed):
             return "cross", (a.design, b)
         return "product", args
-    if name == "crossprod" and n == 1 and kw.keys() <= {"weights"}:
+    if n == 1 and (name == "crossprod" or fun is gram_diagonal.__wrapped__) and kw.keys() <= {"weights"}:
         w = kw.get("weights")
-        return "gram", args if w is None else (*args, w)
-    if fun is gram_diagonal.__wrapped__ and n == 1:
-        w = kw.get("weights")
-        return "gram_diagonal", args if w is None else (*args, w)
+        kind = "gram" if name == "crossprod" else "gram_diagonal"
+        return kind, args if w is None else (*args, w)
     if fun is quadratic_diagonal.__wrapped__ and n == 2 and not kw:
         return "quadratic", args
     if fun is design_sweep.__wrapped__:
         return "sweep", (*args, *kw.values()) if n else (kw["x"], *(v for k, v in kw.items() if k != "x"))
     if fun is design_statistic.__wrapped__:
-        x, stat, by = (*args, *(kw.get(k) for k in ("x", "stat", "by")[n:]))
-        if type(stat) is str and stat == "varying" and isinstance(by, RemoteGroups) and kw.get("weights") is None:
-            return "varying", (x, by)
+        bound = statistic_arguments(fun, args, kw)
+        stat, by = bound.get("stat"), bound.get("by")
+        if type(stat) is str and stat == "varying" and isinstance(by, RemoteGroups) and bound.get("weights") is None:
+            return "varying", (bound["x"], by)
         return None
     if name in ("group_count", "row_count"):
         return name, ()
@@ -130,7 +141,7 @@ class GraphBuilder:
             return (TYPE["integer"], 0, 1, 1, 0, 0) if abs(x) <= 2**53 else None
         if isinstance(x, np.integer):
             return TYPE["integer"], 0, 1, 1, 0, 0
-        if not isinstance(x, (Design, DesignCombination, DesignColumns)):
+        if not isinstance(x, _LocalMatrix):
             from ._row_sql import describe
             return describe(x)
         if not all(x.shape):
@@ -140,7 +151,6 @@ class GraphBuilder:
         if type(x) is Design and outside:
             return TYPE["scaled"], 2, *x.shape, self.number(x._unscaled()), self.number(x._scale)
         return TYPE["combined"], 2, *x.shape, 0, 0
-
 
     def emit(self, op, *inputs, scan=False, share=True):
         kind = KIND[op] if isinstance(op, str) else op
@@ -243,8 +253,6 @@ class RowProgram(NamedTuple):
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None, *, block=False):
         """Select reductions once for both backends, including grouped products."""
-        from ._remote import RemoteDesign
-
         if finish is not None:
             selected, finish = finish.products(selected)
         records = self.results if selected is None else self.results[selected, :]

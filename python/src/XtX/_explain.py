@@ -47,7 +47,7 @@ def _ready(scope, number):
     from ._remote_columns import RemoteColumn, RemoteColumnT
 
     node = scope.nodes[number]
-    if not scope.records[number][1] or scope.refs((node.args, node.kw)) or not node.args:
+    if not scope.records[number][1] or scope.dependencies(number) or not node.args:
         return False
     x = node.args[0]
     if node.name == "matmul" and type(x) in (RemoteTransposed, RemoteColumnT):

@@ -1,5 +1,4 @@
 """Reduce an explicitly normalized table of grouped sums inside SQL."""
-from inspect import signature
 import operator
 
 import numpy as np
@@ -18,7 +17,7 @@ def _sums(node):
     from ._remote import RemoteDesign
     from ._remote_columns import RemoteColumn
     from ._numpy import unwrap
-    from ._design import design_statistic
+    from ._plan import statistic_arguments
 
     if _pending(node, "matmul"):
         a, b = node.args
@@ -30,11 +29,8 @@ def _sums(node):
                 or (isinstance(b, RemoteColumn) and not b._vec) or type(b) in (list, tuple))
     if _pending(node, "values"):
         s = node.args[0]
-        if _pending(s, "design_statistic") and s.fun is design_statistic.__wrapped__:
-            try:
-                args = signature(s.fun).bind(*s.args, **s.kw).arguments
-            except TypeError:
-                return False
+        if _pending(s, "design_statistic"):
+            args = statistic_arguments(s.fun, s.args, s.kw)
             stat = args.get("stat", "sum")
             return type(stat) is str and stat == "sum" and isinstance(args.get("by"), RemoteGroups)
     return False

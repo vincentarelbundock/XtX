@@ -66,7 +66,7 @@ def eager(fun: _F) -> _F:
     return call
 
 
-def _map(x, visit):
+def _map(x, visit=operator.attrgetter("value")):
     if isinstance(x, _Node):
         return visit(x)
     if type(x) in (tuple, list):
@@ -76,13 +76,13 @@ def _map(x, visit):
     return x
 
 
-def collect(value, read=lambda node: node.value):
+def collect(value):
     """`value` with the results of its nodes, each in an array of its own. A block computes a repeated expression once,
     and a transpose is a view of its operand: without a copy, a change of one result would change the other."""
     owners = set()
 
     def visit(node):
-        x = read(node)
+        x = node.value
         if type(x) is np.ndarray:
             owner = id(x if x.base is None else x.base)
             if owner in owners:
@@ -321,11 +321,8 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         return self.graph.add("crossprod", _crossprod, (self, *args), kw, scan=True)
 
     def run(self):
-        def read(node):
-            return node.value
-
         try:
-            self.value = self.fun(*_map(self.args, read), **_map(self.kw, read))
+            self.value = self.fun(*_map(self.args), **_map(self.kw))
             # Name each demeaned column once so later sweeps refer to it
             # without expanding the previous arithmetic in their aggregates.
             if (self.name == "subtract" and len(self.args) == 2 and
@@ -350,7 +347,7 @@ class Scope(dict):
         super().__init__()
         self.nodes = []
         self.builder = _plan.GraphBuilder()
-        self.records = self.builder.records  # used by SQL preview
+        self.records = self.builder.records
         self.outputs = {}
         self.closed = False
         self.thread = None
@@ -371,7 +368,7 @@ class Scope(dict):
         finally:
             self.closed = True
             self.outputs.clear()
-            self.builder = None
+            self.builder = self.records = None
             for node in self.nodes:
                 node.args, node.kw, node.value = (), {}, _missing
             self.nodes.clear()
@@ -395,7 +392,11 @@ class Scope(dict):
             refs.add(node.number)
 
         _map(values, visit)
-        return sorted(refs)
+        return refs
+
+    def dependencies(self, number):
+        """The planner record includes references buried in containers and keyword arguments."""
+        return sorted({i for i in self.records[number][3:] if i >= 0})
 
     def add(self, name, fun, args, kw, scan=False):
         if self.closed:
@@ -406,7 +407,7 @@ class Scope(dict):
             result = total(self, args[0])
             if result is not None:
                 return result
-        refs = self.refs((args, kw))
+        refs = sorted(self.refs((args, kw)))
         number = self.builder.record(name, fun, args, kw, scan, refs)
         if number == len(self.nodes):
             self.nodes.append(_Node(self, number, name, fun, args, kw))
@@ -465,7 +466,7 @@ class Scope(dict):
         return stages, steps
 
     def _state(self, value):
-        roots = set(self.refs(value))
+        roots = self.refs(value)
         return [(n.number in roots) + 2 * (n.value is not _missing) for n in self.nodes]
 
     def explain(self, value, *, details=False, analyze=False):
@@ -524,7 +525,7 @@ class Scope(dict):
         def fallback(i):
             node = nodes[i]
             if node.value is _missing:
-                for j in self.refs((node.args, node.kw)):
+                for j in self.dependencies(i):
                     fallback(j)
                 node.run()
 
