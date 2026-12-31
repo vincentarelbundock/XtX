@@ -7,6 +7,8 @@ three risks. This is a proposed release contract with regression tests.
 [Issue #43](https://github.com/vincentarelbundock/XtX/issues/43) remains
 open for portability, wider conditioning and backend coverage.
 
+See the [current checks, tradeoffs and timings](CONTRACT.md).
+
 ## What to require
 
 | Property | Rule | Scope of the evidence |
@@ -33,10 +35,10 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
   a dense column of ones disagreed on `1e20 + 1 - 1e20`. The general sum
   lost the unit. Merely switching from double to an extended mantissa
   cannot recover it. The general path and mapped indicator sums now retain addition
-  residuals through the worker merge. Numeric mapped products can use
-  wide sums without a per-entry addition correction. Unit indicators can keep two
-  doubles together and retry a range failure in a wider accumulator.
-  Products with numeric entries retain wide multiplication.
+  residuals through the worker merge. Unit indicators and plain sums
+  can keep two doubles together and retry a range failure in a wider
+  accumulator. Numeric mapped products and dense scores now retain an
+  addition correction alongside the wide sum.
 * A second discrepancy was visible only through ordinary dispatch. The R
   score and Python weighted factor Gram could lose a unit even at `1e16`.
   The first R fix sent one vector through the stronger path. That made
@@ -57,8 +59,8 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
 * Grouped DuckDB sums on the fixture must be exactly 1 and 0.25. Their
   clustered product must be 1.0625. The [renderer](../../../c/src/sqltext.c)
   adds the integer parts as BIGNUM and uses `fsum` on the remainders.
-  The final addition, multiplication before summation and conversion to
-  double can still round. This does not establish correctly rounded SQL.
+  Each stage also sums a correction for multiplication. Fractional terms,
+  product corrections and conversion to double can still round.
   Keep different grouping keys separate and test a combined request
   against its separate results. Never resume an issued query by guessing
   how to merge its SQL text.

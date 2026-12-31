@@ -1,8 +1,9 @@
 # Prepare ordinary estimator functions
 
+Read the [numerical and performance update](audit/CONTRACT.md) for
+the latest fit timings, warm steps and remaining accuracy limits.
 The [removal report](audit/RETIREMENT.md) covers the migration from
-dynamic capture, correctness checks, changes in code size and complete
-fit timings. The [implementation audit](audit/README.md) records the
+dynamic capture and changes in code size. The [implementation audit](audit/README.md) records the
 earlier decision and alternatives.
 
 Write an ordinary function and call it on
@@ -371,8 +372,10 @@ a likelihood-only trial and a separate grouped score calculation.
 Local prepared functions use one general
 executor for the collection of reductions. Ordinary structured vector
 products, eligible weighted products and sparse symmetric quadratic
-diagonals use single-instruction programs. Eligible dense vector products and unweighted contractions select
-BLAS inside the common executor. Table-based quadratic forms and
+diagonals use single-instruction programs. The executor uses BLAS for eligible dense
+predictions and unweighted contractions. Dense scores retain an addition
+correction. The executor rechecks entries in dense matrix products when
+cancellation could erase the answer. Table-based quadratic forms and
 specialized structured products retain separate paths. For a DuckDB binding, `xtx_rows_sql` renders a query
 over the common source with the projections and selected reductions.
 The two backends consume the same compiled instructions. For grouped
@@ -381,9 +384,11 @@ groups by a quoted source column. With `then`, the local executor runs
 again on grouped rows and DuckDB sums products of the requested pairs
 of grouped columns in an outer query.
 
-**Do not rely on DuckDB scores under severe cancellation.**
-For example, summing 1e16, 1 and −1e16 in a single group can lose the
-unit residual. This also changes the outer cross-product.
+The prepared DuckDB path separates integer and fractional contributions
+and keeps a correction for multiplication in both stages. Ordinary SQL
+aggregates can still lose the unit in `1e16 + 1 - 1e16`. Even prepared
+queries can round small fractional residuals or exceed double range.
+See the [numerical contract](audit/NUMERICS.md).
 
 ## Earlier experiments
 

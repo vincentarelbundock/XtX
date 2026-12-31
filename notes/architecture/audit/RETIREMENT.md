@@ -1,5 +1,8 @@
 # Removing dynamic capture
 
+See the [latest measurements and accuracy checks](CONTRACT.md).
+The figures below describe the earlier builds named here.
+
 **The branch now has one programmable route for row mathematics.**
 Use ordinary operations directly or prepare a function. XtX can still
 compute distinct reductions together. There is no live recorder,
@@ -115,7 +118,7 @@ experiment.
   Group metadata may require a separate query. Python standardization
   can use separate mean and deviation joins. The prepared evaluator
   does not reproduce runtime profiling or automatic fallback.
-- **Numerical work is still open.** DuckDB can lose a unit residual under
-  severe cancellation before an outer aggregate runs. The local fix does
-  not change how a database sums values. See [the numerical checklist](NUMERICS.md)
+- **Numerical work is still open.** Ordinary database sums can
+  lose a unit under severe cancellation. Prepared DuckDB reductions
+  handle the integer fixture and now retain product corrections. See [the numerical checklist](NUMERICS.md)
   and [issue #43](https://github.com/vincentarelbundock/XtX/issues/43).

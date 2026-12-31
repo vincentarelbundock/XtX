@@ -1,5 +1,8 @@
 # What sharing buys and what accuracy costs
 
+See the [latest measurements and accuracy checks](CONTRACT.md).
+The figures below describe the earlier builds named here.
+
 **Keep joint evaluation.** For one factor and five million rows, splitting
 a bound logistic step into two calls added 42% in R and 31% in Python. There
 was no compiler setup in either time. The new program still trails main on
