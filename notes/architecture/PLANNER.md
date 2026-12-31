@@ -58,6 +58,11 @@ alone needs both projections and none of the matrix accumulators.
 
 ## Execution
 
+In R, `xtx_run_rows` selects outputs and dispatches to local or DuckDB
+execution. In Python, `RowProgram.execute` does the same. Both apply
+the requested selection before choosing a backend. The C helper
+`xtx_result_shape` determines native output dimensions in both bindings.
+
 For local designs, one general executor evaluates the active instructions
 and updates the selected reductions together. Prepared functions and
 captured row programs use it even for a single design. The callback
@@ -125,6 +130,11 @@ row count. The execution backend checks the actual inputs, including
 whether SQL operands share a source. A single backward walk discovers
 live operations and checks whether a proposed pass would hide an
 intermediate a caller needs. Such a pass stays with the host.
+
+The core emits one list of remaining calls in dependency order. Both
+hosts follow that list and resolve omitted dependencies recursively if
+a row pass declines. Analysis executes the plan used for the report.
+R preview still follows the host fallback for compiled rows.
 
 The separate score step and its downloaded-score cache are gone.
 Requesting both a grouped table and its product may now cost an extra

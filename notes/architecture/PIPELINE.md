@@ -1,5 +1,24 @@
 # Shared row execution
 
+## Shared execution through 1ab8ca3c
+
+Ordinary row primitives, captured reductions and prepared functions enter
+through `xtx_run_rows` in R and `RowProgram.execute` in Python. The core
+checks the axes and computes native output dimensions for both bindings.
+Each block receives one ordered list of remaining host calls. Analysis
+executes the plan it reports. R preview still traces host calls for
+compiled reductions and can report different SQL.
+
+Removed the augmented Gram and joint prediction interfaces, duplicate
+dense weighted bindings and private R tile products mode. The public
+tile callback remains. The R Gram operator can now read rows separately
+for the diagonal and transpose. Check memory use, numerical agreement,
+scan counts and full fits before drawing performance conclusions.
+
+This pass removed 579 net production lines. With generated C copies
+excluded the branch is 1,510 lines smaller than main at 4f94fb5e and
+1,785 smaller than bcdb4323. This revision has not been built or tested.
+
 ## SQL planning after 900221f6
 
 The [pipeline guide](PLANNER.md) describes the current draft. The core
