@@ -406,6 +406,8 @@ int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
    length n or one. w may be absent. */
 void xtx_core_scale_product(xtx_operand a, xtx_operand b, xtx_operand w, xtx_len n, double *out);
 
+/* Combine exponents when (w*x)*y can lose range in the first product. */
+double xtx_weighted_entry(double w, double x, double y);
 int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 
@@ -485,6 +487,11 @@ void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *con
    quadratic kernel expects Sdd: returns qd and writes their global 0-based
    columns to cols (p ints) when not NULL. */
 int xtx_core_dense_columns(const sctx *S, int *cols);
+
+/* Symmetric X' diag(w) X. X and out are column major, w has n entries.
+   Return zero for exceptional operands so the host can use its ordered
+   fallback. Do not inspect out on failure. */
+int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out);
 
 /* A tile plan borrows a term context or a column-major matrix. Callback
    input starts at row first. Write each requested derivative (non-NULL

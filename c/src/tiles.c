@@ -283,40 +283,79 @@ static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
         memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
 }
 
-/* The only BLAS operands are private packed panels and the read-only
-   coefficient vector. No n by p copy is required. */
+/* A strip of columns amortizes each BLAS call while bounding redundant
+   work below the diagonal. The last strip can be short. */
+static int gram_strip(int p)
+{
+    return p < 32 ? p : 32;
+}
+
+/* Accumulate just the rectangles covering the upper triangle. Weight
+   the right operand once, for either sign. Scaling both by sqrt(w)
+   can change exact cancellations even with small integral weights. */
+static int weighted_tile(int m, int p, const double *X, int ld, const double *h,
+                         double *scaled, double *H, int check)
+{
+    int regular = !check || xtx_core_safe_product(h,m);
+    if (!regular && !xtx_core_all_finite(h,m)) return 0;
+    for (int j = 0; j < p; ) {
+        int width = gram_strip(p-j);
+        for (int k = 0; k < width; k++) {
+            const double *col = X + (xtx_len)(j+k)*ld;
+            double *dst = scaled + (xtx_len)k*m;
+            if (!check || (regular && xtx_core_safe_product(col,m))) {
+                for (int i = 0; i < m; i++) dst[i] = col[i]*h[i];
+            } else {
+                /* A finite triple can survive even when one intermediate
+                   overflows or becomes subnormal. Accumulate those terms
+                   with the same exponent handling as the row kernels. */
+                for (int i = 0; i < m; i++) {
+                    if (!isfinite(col[i])) return 0;
+                    double v = col[i]*h[i];
+                    if ((!isfinite(v) || fabs(v) < DBL_MIN) && col[i] && h[i]) {
+                        for (int u = 0; u <= j+k; u++)
+                            H[(xtx_len)(j+k)*p+u] += xtx_weighted_entry(h[i],col[i],X[(xtx_len)u*ld+i]);
+                        v = 0;
+                    }
+                    dst[i] = v;
+                }
+            }
+        }
+        xtx_dgemm("T","N",j+width,width,m,1,X,ld,scaled,m,1,H+(xtx_len)j*p,p);
+        j += width;
+    }
+    return 1;
+}
+
+/* Reductions with additional consumers need a contiguous packed X.
+   For a plain column-major matrix BLAS can read a row range in place. */
+static int borrow_matrix(const plan *a)
+{
+    return a->matrix && a->n <= INT_MAX && !a->V && (!a->extra || a->direct_info);
+}
+
 static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
                            double *grad, double *H)
 {
     int p = a->p;
     double *e = buf, *g = a->order ? e+m : NULL;
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
-    double *X = e + (1+a->order+extra_h(a))*m;
-    pack_numeric(a,first,m,X);
-    if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
+    double *panel = e + (1+a->order+extra_h(a))*m;
+    int borrow = borrow_matrix(a);
+    if (!borrow) pack_numeric(a,first,m,panel);
+    const double *X = borrow ? a->matrix+first : panel;
+    int ld = borrow ? (int)a->n : m;
+    double *scaled = borrow ? panel : buf + a->scratch;
+    if (a->direct_info)
+        return weighted_tile(m,p,X,ld,a->extra->weights+first,scaled,H,1) ? 0 : NAN;
+    const xtx_expr_program *expr = a->fn == xtx_tile_expr ? a->context : NULL;
+    if (a->beta && (!expr || expr->uses_eta || a->eta || a->offset))
+        xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
-    if (g && a->beta) xtx_dgemv("T",m,p,1,X,m,g,1,1,grad,1);
-    if (H) {
-        int positive = 1;
-        for (int i = 0; i < m; i++) if (h[i] < 0) { positive = 0; break; }
-        if (positive) {
-            for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
-            for (int j = 0; j < p; j++) {
-                double *col = X + (xtx_len)j*m;
-                for (int i = 0; i < m; i++) col[i] *= h[i];
-            }
-            xtx_dsyrk("U","T",p,m,1,X,m,1,H,p);
-        } else {
-            /* Signed curvature has no real square root. Reuse the
-               predictor as one weighted column after evaluation. */
-            for (int j = 0; j < p; j++) {
-                const double *col = X + (xtx_len)j*m;
-                for (int i = 0; i < m; i++) e[i] = h[i]*col[i];
-                xtx_dgemv("T",m,j+1,1,X,m,e,1,1,H+(xtx_len)j*p,1);
-            }
-        }
-    }
+    if (g && a->beta && (!expr || expr->g >= 0))
+        xtx_dgemv("T",m,p,1,X,ld,g,1,1,grad,1);
+    if (H && !weighted_tile(m,p,X,ld,h,scaled,H,!expr)) return NAN;
     return value;
 }
 
@@ -581,11 +620,10 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     a.context = context;
     a.eta = eta;
     int order = a.order;
-    if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
+    if ((order && ((!fn && beta) || (!g && !a.direct_info))) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
-    /* Without factors, the Hessian is the product of a dense matrix with
-       itself: numeric_tile() computes one half of it, with dsyrk(). */
+    /* Without factors, numeric_tile() shares the dense weighted update. */
     if (a.structured && beta && fn && !a.V && by_row &&
         (a.general || a.group || a.indexed || order < 2)) {
         a.group = NULL;
@@ -619,7 +657,9 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
-    xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
+    if (H && !a.indexed && !a.group && !a.pass && !borrow_matrix(&a))
+        size += (xtx_len)gram_strip(a.p)*a.rows;
+    xtx_len ng = g && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
     /* Bound sparse work by active entries and their upper triangle.
        Group moments update only the intercept and slope. */
@@ -679,6 +719,17 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     double value = 0;
     for (int t = 0; t < T; t++) value += (double)w[t].value;
     return value;
+}
+
+int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
+{
+    if (!X || !w || !out || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p || p > PTRDIFF_MAX/p) return 0;
+    xtx_tiles *tiles = xtx_tiles_new(NULL,X,n,p,2,0);
+    tiles->direct_info = 1;
+    xtx_reductions z = {0};
+    z.weights = w;
+    double value = xtx_tiles_collect(tiles,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,&z);
+    return isfinite(value);
 }
 
 double xtx_tile_weighted(const void *ctx, xtx_len first, int m, const double *eta,

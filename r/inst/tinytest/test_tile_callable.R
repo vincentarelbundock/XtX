@@ -18,6 +18,13 @@ writeLines(c(
     "        if (h) h[i] = p * (1 - p);",
     "    }",
     "    return s;", "}",
+    "static double supplied(const void *ctx, R_xlen_t first, int m, const double *eta, const double *q, double *g, double *h) {",
+    "    const double *w = (const double *) ctx + first;",
+    "    for (int i = 0; i < m; i++) { g[i] = 0; h[i] = w[i]; }",
+    "    return 0;", "}",
+    "SEXP external_weight(SEXP x, SEXP b, SEXP w) {",
+    "    return xtx_tile_evaluator()(x, b, R_NilValue, 2, 0, 1, supplied, REAL(w),",
+    "                                0, 0, R_NilValue, 0, R_NilValue, 0);", "}",
     "SEXP client(SEXP x, SEXP b, SEXP off, SEXP y, SEXP by, SEXP G, SEXP threads, SEXP extra) {",
     "    return xtx_tile_evaluator()(x, b, off, 2, 1, asInteger(threads), logit, REAL(y),",
     "                                asInteger(extra) & 1, asInteger(extra) & 2, by, asInteger(G), R_NilValue, 0);", "}"
@@ -60,6 +67,17 @@ for (fo in list(~ x + z, ~ f, ~ x * f, ~ x + f + g)) {
                 }
             }
         }
+    }
+}
+## An external callback can return weights outside the row interpreter's
+## bounds. The off-diagonal is representable even if w * x2 is not.
+for (k in c(-1, 1)) {
+    X <- matrix(2^c(-350 * k, 350 * k), 1L)
+    w <- 2^(1000 * k)
+    for (sign in c(-1, 1)) {
+        ans <- .Call(dll$external_weight, X, numeric(2), sign * w)
+        expect_identical(ans$info[1, 2], sign * w)
+        expect_identical(ans$info[2, 1], sign * w)
     }
 }
 dyn.unload(dll[["path"]])

@@ -1486,7 +1486,7 @@ static inline int exceptional_entry(double x)
 
 /* Combine exponents before rounding a triple product when the first
    multiplication would lose range. Keep the usual order otherwise. */
-static double weighted_entry(double w, double x, double y)
+double xtx_weighted_entry(double w, double x, double y)
 {
     if (!isfinite(w) || !isfinite(x) || !isfinite(y)) return (w * x) * y;
     int a, b, c;
@@ -1536,7 +1536,7 @@ static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len 
 	for (int u = 0; u < m; u++) {
 	    double x = v[u];
 	    if (wexc || exceptional_entry(x))
-		o[c[u]] += weighted_entry(wi, x, x);
+		o[c[u]] += xtx_weighted_entry(wi, x, x);
 	    else
 		o[c[u]] += (wi * x) * x;
 	}
@@ -1972,7 +1972,7 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 		double wu = P->w && !exceptional ? wi * va[u] : va[u];
 		for (int t = 0; t < ka; t++) {
 		    if (pa[t] < pa[u]) continue;
-		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? weighted_entry(wi, va[u], va[t])
+		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? xtx_weighted_entry(wi, va[u], va[t])
 			: wu * va[t];
 		}
 	    }
@@ -2012,7 +2012,7 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	    double wu = P->w && !exceptional ? wi * va[u] : va[u];
 	    double *oc = og + pa[u];
 	    for (int t = 0; t < kb; t++)
-		oc[(xtx_len) pb[t] * na] += exceptional ? weighted_entry(wi, va[u], vb[t]) : wu * vb[t];
+		oc[(xtx_len) pb[t] * na] += exceptional ? xtx_weighted_entry(wi, va[u], vb[t]) : wu * vb[t];
 	}
 	if (end < ka) { SA->resume = end; return r; }
 	SA->resume = 0;
