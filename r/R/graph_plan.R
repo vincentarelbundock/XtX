@@ -120,10 +120,12 @@ xtx_plan_record <- function(graph, op, args, scan, fun) {
     node
 }
 
-xtx_plan_emit <- function(graph, kind, inputs, scan = FALSE, op = kind) {
+## A closed function has pure, numbered operands. A block also supplies
+## the original host operation, which can depend on mutable outside data.
+xtx_plan_emit <- function(graph, kind, inputs, scan = FALSE, op = NULL) {
     record <- c(if (is.null(kind)) 0L else the$plan$kind[[kind]], scan, length(inputs), inputs)
     id <- length(graph$records)
-    if (xtx_plan_shared(graph, record)) {
+    if (is.null(op) || xtx_plan_shared(graph, record)) {
         key <- paste(c(op, record), collapse = " ")
         old <- graph$shared[[key]]
         if (!is.null(old)) return(old)

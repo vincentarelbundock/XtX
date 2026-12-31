@@ -51,3 +51,22 @@ local({
     M[] <- y[] <- 0
     expect_equal(step(b = b, w = w), ref)
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    duplicate <- function(X, u) list(a = crossprod(X, u), b = crossprod(X, u), total = sum(u))
+    finish <- function(a, b) list(left = crossprod(a, b), right = crossprod(a, b))
+    bind <- design_compile(duplicate, rows = "u", coefficients = NULL)
+    X <- matrix(1, 4L, 1L)
+    u <- c(1, 2, 3, 4)
+    step <- bind(X)
+    expect_identical(step(u = u, outputs = c("b", "total", "a")), list(b = 10, total = 10, a = 10))
+    group <- c(1, 1, 2, 2)
+    both <- bind(X, by = group)(u = u)
+    expect_identical(both$a, matrix(c(3, 7)))
+    expect_identical(both$a, both$b)
+    expect_identical(as.numeric(both$keys), c(1, 2))
+    want <- matrix(58)
+    expect_identical(bind(X, by = group, then = finish)(u = u), list(left = want, right = want))
+})

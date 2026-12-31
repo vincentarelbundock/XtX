@@ -131,6 +131,7 @@ xtx_bind_rows <- function(code, data, then = NULL) {
     }
     positions <- if (is.null(then)) code$outputs else then$outputs
     labels <- names(positions)
+    aliases <- anyDuplicated(positions) > 0L
     if (!is.null(data$by) && is.null(then) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
     if (!data$remote && !is.null(data$by)) {
         data$by$widths <- data$by$widths[code$design_names][-code$designs]
@@ -153,12 +154,18 @@ xtx_bind_rows <- function(code, data, then = NULL) {
             stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
         }
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
-        ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns],
-                            positions[outputs], data$by, then)
-        if (!is.null(data$by) && is.null(then)) outputs <- c("keys", outputs)
+        selected <- positions[outputs]
+        slots <- if (aliases) unique(selected) else selected
+        ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns], slots, data$by, then)
         if (is.null(ans)) {
             stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
         }
+        if (!is.null(data$by) && is.null(then)) {
+            outputs <- c("keys", outputs)
+            selected <- c(0L, selected)
+            slots <- c(0L, slots)
+        }
+        if (aliases) ans <- ans[match(selected, slots)]
         setNames(ans, outputs)
     }
 }

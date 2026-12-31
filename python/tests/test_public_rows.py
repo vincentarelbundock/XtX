@@ -78,3 +78,30 @@ def test_compile_public_rebind(remote):
     finally:
         if con is not None:
             con.close()
+
+
+def duplicate(X, u):
+    return dict(a=X.T @ u, b=X.T @ u, total=np.sum(u))
+
+
+def duplicate_finish(a, b):
+    return dict(left=a.T @ b, right=a.T @ b)
+
+
+def test_shared_reductions_have_independent_results():
+    plan = XtX.design_compile(duplicate, rows="u", coefficients=None)
+    assert len(plan.program.results) == 2
+    X, u = np.ones((4, 1)), np.arange(1., 5.)
+    result = plan.bind(X)(u=u, outputs=("b", "total", "a"))
+    assert list(result) == ["b", "total", "a"]
+    result["b"][0] = -1
+    np.testing.assert_array_equal(result["a"], [10])
+    group = np.array([1, 1, 2, 2])
+    grouped = plan.bind(X, by=group)(u=u)
+    np.testing.assert_array_equal(grouped["keys"], [1, 2])
+    np.testing.assert_array_equal(grouped["b"], [[3], [7]])
+    assert not np.shares_memory(grouped["a"], grouped["b"])
+    both = plan.bind(X, by=group, then=duplicate_finish)(u=u)
+    np.testing.assert_array_equal(both["left"], [[58]])
+    np.testing.assert_array_equal(both["right"], [[58]])
+    assert not np.shares_memory(both["left"], both["right"])

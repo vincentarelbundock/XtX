@@ -229,7 +229,7 @@ class _Function(GraphBuilder):
             if name not in self.projected:
                 _fail(f, f"expected a projection using {name}")
         _verify_source(tree, self.fun)
-        outputs = {name: self.emit(op, *args, share=None) for name, op, *args in results}
+        outputs = {name: self.emit(op, *args) for name, op, *args in results}
         _, steps = self.plan()
         if len(steps) != 1 or steps[0][0] != "rows":
             raise ValueError("Expected one row reduction step.")
@@ -355,6 +355,7 @@ class _CompiledRows(NamedTuple):
             raise ValueError("then requires a grouping supplied with by.")
         slots, finish = (self.slots, None) if then is None else _finish(self, then)
         labels = tuple(slots)
+        aliases = len(set(slots.values())) < len(labels)
         groups = ()
         if grouped:
             if finish is None and "keys" in labels:
@@ -380,15 +381,24 @@ class _CompiledRows(NamedTuple):
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
             selected = [slots[k] for k in names]
+            unique = list(dict.fromkeys(selected)) if aliases else selected
             betas = tuple(_column(values[k], None, k) for k in self.coefficients)
             inputs = tuple(data.column(values[k], k) for k in self.rows)
             outside = matrices + betas + frozen + inputs + self.literals
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     selected, groups, finish)
+                                     unique, groups, finish)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
-            return dict(zip(keys + names, result))
+            if len(unique) == len(selected):
+                return dict(zip(keys + names, result))
+            # Independent names must not alias writable NumPy memory.
+            values = dict(zip(unique, result[len(keys):]))
+            out = dict(zip(keys, result))
+            for label, slot in zip(names, selected):
+                value = values[slot]
+                out[label] = value.copy() if isinstance(value, np.ndarray) else value
+            return out
 
         return step
 
