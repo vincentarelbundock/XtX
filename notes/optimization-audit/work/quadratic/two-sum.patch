@@ -1,0 +1,76 @@
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -2391,6 +2391,15 @@
+     for (int t = 0; t < S->nt; t++) xtx_core_xty_term(&S->t[t], q->ws[0].acc[t], 1, S->p, g);
+ }
+ 
++/* Knuth's TwoSum. Keep roundoff from large contributions that may
++   cancel only after the last interaction, even with binary64 long double. */
++static inline void quad_add(double *sum, double *err, double value)
++{
++    double hi = *sum + value, b = hi - *sum;
++    *err += (*sum - (hi - b)) + (value - b);
++    *sum = hi;
++}
++
+ /* diag(X S X'), S symmetric: row i is x_i' S x_i.  The columns split into
+    the dense part z (terms with one level: the intercept and products of
+    numeric variables, non-zero in every row) and the terms with factors
+@@ -2442,8 +2451,8 @@
+ 	const dpart *Dt = &DP[th];
+ 	xtx_len i0 = b * BLOCK;
+ 	int nb = (int) (S.n - i0 < BLOCK ? S.n - i0 : BLOCK);
+-	double *ob = o + i0;
+-	for (int r = 0; r < nb; r++) ob[r] = 0.0;
++	double *ob = o + i0, err[BLOCK];
++	for (int r = 0; r < nb; r++) ob[r] = err[r] = 0.0;
+ 	for (int t = 0; t < S.nt; t++) term_block(&S.t[t], S.n, i0, nb, Bt[t].F, Bt[t].N);
+ 	/* Reuse the same numeric products and factor indices in model
+            order, including interactions, before applying the triangle. */
+@@ -2483,9 +2492,7 @@
+ 	    xtx_dtrmm("L", "U", "T", "N", qd, BLOCK, 1.0, U, qd, W, qd);
+ 	    for (int r = 0; r < nb; r++) {
+ 		const double *z = w + (size_t) qd * r, *wr = W + (size_t) qd * r;
+-		double acc = 0.0;
+-		for (int j = 0; j < qd; j++) acc += z[j] * wr[j];
+-		ob[r] += acc;
++		for (int j = 0; j < qd; j++) quad_add(ob + r, err + r, z[j] * wr[j]);
+ 	    }
+ 	}
+ 	for (int t = 0; t < S.nt; t++) {
+@@ -2502,9 +2509,10 @@
+ 		    for (int r = 0; r < nb; r++) {
+ 			const double *a = A + (size_t) qd * (F[r] + (size_t) L * u);
+ 			const double *z = zt + (size_t) qd * r;
+-			double acc = 0.0;
+-			for (int j = 0; j < qd; j++) acc += z[j] * a[j];
+-			ob[r] += 2.0 * Nu[r] * acc;
++			double acc = 0.0, lo = 0.0;
++			for (int j = 0; j < qd; j++) quad_add(&acc, &lo, z[j] * a[j]);
++			quad_add(ob + r, err + r, 2.0 * Nu[r] * acc);
++			err[r] += 2.0 * Nu[r] * lo;
+ 		    }
+ 		}
+ 	    }
+@@ -2515,7 +2523,7 @@
+ 		for (int v = 0; v < ns; v++) {
+ 		    const double *Nv = N + (size_t) v * BLOCK;
+ 		    const double *m = M + (size_t) L * (u + (size_t) ns * v);
+-		    for (int r = 0; r < nb; r++) ob[r] += Nu[r] * Nv[r] * m[F[r]];
++		    for (int r = 0; r < nb; r++) quad_add(ob + r, err + r, Nu[r] * Nv[r] * m[F[r]]);
+ 		}
+ 	    }
+ 	}
+@@ -2534,10 +2542,11 @@
+ 		    const double *Nv = Nt + (size_t) v * BLOCK;
+ 		    const double *m = M + Ls * Lt * (u + (size_t) nss * v);
+ 		    for (int r = 0; r < nb; r++)
+-			ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]];
++			quad_add(ob + r, err + r, 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]]);
+ 		}
+ 	    }
+ 	}
++	for (int r = 0; r < nb; r++) ob[r] += err[r];
+     }
+     if (qd > 0) xtx_blas_end(blas);
+ }

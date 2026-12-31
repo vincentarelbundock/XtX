@@ -1,0 +1,108 @@
+--- a/c/src/rows.c
++++ b/c/src/rows.c
+@@ -288,8 +288,12 @@
+ void xtx_sums_end(xtx_sums *S)
+ {
+     if (!S->started) return;
+-    sums_flush(S);
+-    for (int a = 0; a < S->count; a++) memcpy(S->part[a], S->total[a], sizeof(double) * (size_t) S->len[a]);
++    /* The last merge can write directly to the caller's buffer. */
++    for (int a = 0; a < S->count; a++) {
++	const double *restrict total = S->total[a];
++	double *restrict part = S->part[a];
++	for (xtx_len j = 0; j < S->len[a]; j++) part[j] = total[j] + part[j];
++    }
+ }
+ 
+ xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len)
+@@ -1315,6 +1319,7 @@
+ struct xtx_sparse {
+     const xtx_jrows *J;
+     int T;
++    scratch *work;  /* both passes enumerate the same rows */
+     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
+ };
+ 
+@@ -1329,7 +1334,7 @@
+     P->J = J;
+     P->T = T;
+     P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
+-    scratch *S = alloc_scratch(T, p, J->nd);
++    P->work = alloc_scratch(T, p, J->nd);
+     int64_t *cnt = P->cnt;
+ 
+     int t;
+@@ -1338,7 +1343,7 @@
+ #endif
+     for (t = 0; t < T; t++) {
+ 	int64_t *c = cnt + (size_t) t * p;
+-	scratch *St = &S[t];
++	scratch *St = &P->work[t];
+ 	for (int j = 0; j < p; j++) c[j] = 0;
+ 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+ 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+@@ -1371,7 +1376,6 @@
+ 	    k += c;
+ 	}
+     }
+-    scratch *S = alloc_scratch(T, p, J->nd);
+     int32_t *i32 = wide ? NULL : (int32_t *) ii;
+     int64_t *i64 = wide ? (int64_t *) ii : NULL;
+ 
+@@ -1381,7 +1385,7 @@
+ #endif
+     for (t = 0; t < T; t++) {
+ 	int64_t *next = cnt + (size_t) t * p;
+-	scratch *St = &S[t];
++	scratch *St = &P->work[t];
+ 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+ 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+ 	    int m = jac_entries(J, i, 0, St);
+@@ -1624,12 +1628,11 @@
+     for (int k = 0; k < nc; k++) {
+ 	int c = cols ? cols[k] : k;
+ 	if (c < 0 || c >= p) xtx_error("internal error: column index out of range");
+-	S.start[c + 1]++;
++	S.start[c]++;
+     }
++    /* A stable backward scatter turns the inclusive ends into starts. */
+     for (int c = 0; c < p; c++) S.start[c + 1] += S.start[c];
+-    int *next = (int *) xtx_alloc((size_t) p + 1, sizeof(int));
+-    memcpy(next, S.start, sizeof(int) * ((size_t) p + 1));
+-    for (int k = 0; k < nc; k++) S.pos[next[cols ? cols[k] : k]++] = k;
++    for (int k = nc; k-- > 0;) S.pos[--S.start[cols ? cols[k] : k]] = k;
+     return S;
+ }
+ 
+--- a/c/src/groups.c
++++ b/c/src/groups.c
+@@ -420,10 +420,11 @@
+     int *ord = NULL;
+     if (!sorted) {
+ 	if (n > INT_MAX) xtx_error("too many rows for the crosstab permutation");
+-	xtx_len *pos = (xtx_len *) xtx_alloc((size_t) Ga + 1, sizeof(xtx_len));
+-	memcpy(pos, start, sizeof(xtx_len) * ((size_t) Ga + 1));
+ 	ord = (int *) xtx_alloc((size_t) n, sizeof(int));
+-	for (xtx_len i = 0; i < n; i++) ord[pos[a[i] - 1]++] = (int) i;
++	/* Reuse starts as cursors, then shift the resulting ends back. */
++	for (xtx_len i = 0; i < n; i++) ord[start[a[i] - 1]++] = (int) i;
++	memmove(start + 1, start, (size_t) Ga * sizeof(*start));
++	start[0] = 0;
+     }
+     P->start = start;
+     P->ord = ord;
+@@ -483,10 +484,10 @@
+ 	    pp[g + 1] = c;
+ 	}
+     }
+-    double nnz = 0.0;
+-    for (int g = 0; g < Ga; g++) nnz += pp[g + 1];
+-    if (nnz > INT_MAX) xtx_error("the crosstab has too many entries");
+-    for (int g = 0; g < Ga; g++) pp[g + 1] += pp[g];
++    for (int g = 0; g < Ga; g++) {
++	if (pp[g + 1] > INT_MAX - pp[g]) xtx_error("the crosstab has too many entries");
++	pp[g + 1] += pp[g];
++    }
+     return pp[Ga];
+ }
+ 

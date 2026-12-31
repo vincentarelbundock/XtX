@@ -1,0 +1,20 @@
+--- a/paired.R
++++ b/paired.R
+@@ -5,13 +5,13 @@
+ after <- XtX:::C_xtx_gop_build
+ stopifnot(before$dll[["path"]] != after$dll[["path"]])
+ cat("n,factors,levels,kind,p,route,old_ms,new_ms,speedup\n")
+-for (n in c(12003L,120000L,500001L)) for (nf in c(2,4,8)) {
+-    for (lev in switch(as.character(nf),'2'=c(64,175),'4'=c(12,52),'8'=c(8,47))) {
+-        for (kind in c("add","mixed","slope")) {
++for (n in c(120000L)) for (nf in c(2,4)) {
++    for (lev in if (nf==2) 175 else 12) {
++        for (kind in c(2,4,8,16,32)) {
+             set.seed(222)
+             d <- as.data.frame(lapply(seq_len(nf),function(i) factor(sample.int(lev,n,TRUE))))
+             names(d) <- letters[seq_len(nf)]
+-            if (kind != "add") d$x <- rnorm(n)
++            for (k in 1:kind) d[[paste0("x",k)]] <- rnorm(n)
+             if (kind == "mixed") {
+                 d$i <- sample.int(80,n,TRUE)
+                 d$flag <- runif(n) < .35

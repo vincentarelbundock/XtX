@@ -1,0 +1,101 @@
+--- a/c/src/cells.c
++++ b/c/src/cells.c
+@@ -5,7 +5,7 @@
+    combination: within it, a row is a numeric basis of q columns (the first
+    is 1) times a sparse map from basis coordinates to coefficients, so that
+    the q x q weighted moments of the cells are enough for every product.
+-   With too many cells, additive factors use the moments of each pair of
++   Additive factors can instead use the moments of each pair of
+    levels, in a sparse triangle. Other designs read their rows, in the host.
+ 
+    The state is two arrays that belong to the host, which can keep, copy or
+@@ -459,7 +459,7 @@
+ 
+ typedef struct {
+     int q, pass;
+-    double left;         /* the visits of rows that pairs must save */
++    double left;         /* remaining coefficient visits allowed for pairs */
+     xtx_len moments;     /* before this block */
+     xtx_len *count;      /* p + 1: entries of each column of the triangle */
+     int *diag, *row, *at;
+@@ -496,7 +496,8 @@
+     return 1;
+ }
+ 
+-static int add_pairs(const terms *D, int p, int n, const int *const *codes, double work, ints *b, int *head)
++static int add_pairs(const terms *D, int p, int n, const int *const *codes,
++		     double work, double bytes, ints *b, int *head)
+ {
+     int nf = D->nf, q = D->q, widest = q;
+     double blocks = 1 + (double) nf * (nf + 1.0) / 2;
+@@ -506,11 +507,14 @@
+     levels_id *x = (levels_id *) xtx_alloc(nf, sizeof(levels_id));
+     for (int f = 0; f < nf; f++) x[f].rows = 0;
+     for (int j = 0; j < D->nt; j++) if (D->t[j]->nf) x[D->owner[j][0]].rows += D->t[j]->ns;
+-    double edges = 0;
++    double edges = 0, ids = 0;
+     for (int f = 0; f < nf; f++) {
+-	for (int g = 0; g < f; g++)
+-	    edges += (double) x[f].rows * x[g].rows * fmin(n, (double) levels_of(D, f) * levels_of(D, g));
+-	if (2 * edges >= (double) n * (D->k - q)) return 0;
++	for (int g = 0; g < f; g++) {
++	    double slots = fmin(n, (double) levels_of(D, f) * levels_of(D, g));
++	    ids += slots;
++	    edges += (double) x[f].rows * x[g].rows * slots;
++	}
++	if (2 * edges >= (double) n * (D->k - q) || ids * sizeof(int) > bytes) return 0;
+     }
+     int *level = (int *) xtx_alloc(nf, sizeof(int));
+     for (int f = 0; f < nf; f++) {
+@@ -580,6 +584,12 @@
+ 	if (H.pass) break;
+ 	for (int j = 0; j <= p; j++) { xtx_len c = H.count[j]; H.count[j] = nnz; nnz += c; }
+ 	if (nnz > INT_MAX || H.moments > INT_MAX) return 0;
++	/* Compare the serialized triangle and values with the cell map,
++	   indices and moments. Common solver arrays cancel out. */
++	double ints_used = 2. * p + 1 + 2. * nnz;
++	for (int g = 0; g < nb; g++)
++	    if (nc[g]) ints_used += 5. + nc[g] + G[g].nids;
++	if (ints_used * sizeof(int) + nnz * sizeof(double) > bytes) return 0;
+ 	int *v = add(b, 2 * (xtx_len) p + 1 + 2 * nnz);
+ 	H.diag = v;
+ 	for (int j = 0; j < p; j++) v[j] = -1;
+@@ -719,12 +729,10 @@
+ 	const int **codes = (const int **) xtx_alloc(nf, sizeof(int *));
+ 	int *levels = (int *) xtx_alloc(nf, sizeof(int));
+ 	for (int f = 0; f < nf; f++) { codes[f] = codes_of(&D, f); levels[f] = levels_of(&D, f); }
+-	/* The work of a product: the terms that the rows read twice, or those
+-	   of the cells and their moments. A map of the rows costs a visit per
+-	   factor. Stop looking for cells once they cannot save work. */
+-	double k = D.k, q = D.q, rows = 2. * n * k;
+-	/* At least one factor and one basis column, so the limit is below n. */
+-	int limit = (int) ((rows - (double) n * nf) / (2 * k + q * q));
++	/* Compare repeated products. The map is prepared once. Each cell
++	   gathers and scatters k entries and visits q squared moments. */
++	double k = D.k, q = D.q, rows = 2. * n * k, cell = 2 * k + q * q;
++	int limit = (int) (rows / cell);
+ 	int *map = limit >= 1 ? xtx_alloc(n, sizeof(int)) : NULL, *first = NULL;
+ 	xtx_len m = map ? xtx_code_groups(nf, codes, levels, n, limit, &map, &first) : -1;
+ 	if (m == -2) xtx_error("invalid factor code");
+@@ -733,11 +741,19 @@
+ 	head[NROW] = n;
+ 	head[NBASIS] = D.q;
+ 	head[NENTRY] = D.k;
+-	if (m > 0) {
++	/* Pair summaries require additional row scans. Keep cheap cell
++	   products when even one more pass costs as much as the product. */
++	double work = m > 0 ? m * cell - n : rows;
++	double bytes = m > 0 ? (n + k + k * m) * sizeof(int) + m * q * q * sizeof(double) : INFINITY;
++	xtx_len start = b.n;
++	if (nf > 1 && !D.crossed && work > 0 && add_pairs(&D, p, n, codes, work, bytes, &b, head))
++	    head[KIND] = PAIRS;
++	else if (m > 0) {
++	    b.n = start;
+ 	    head[KIND] = CELLS;
+ 	    head[COUNT] = (int) m;
+ 	    add_cells(&D, p, (int) m, map, n, first, codes, &b, head);
+-	} else if (nf > 1 && !D.crossed && add_pairs(&D, p, n, codes, rows, &b, head)) head[KIND] = PAIRS;
++	}
+ 	if (head[KIND] == ROWS) {
+ 	    b.n = before;
+ 	    head[NROW] = head[NBASIS] = head[NENTRY] = 0;

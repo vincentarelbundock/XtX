@@ -1,0 +1,151 @@
+--- a/c/src/rows.c
++++ b/c/src/rows.c
+@@ -1129,7 +1129,8 @@
+ typedef xtx_len (*jac_batch_fn)(const void *ctx, int t, xtx_len start, xtx_len end,
+                                 double budget, double *o);
+ 
+-static void jac_reduce(xtx_len n, int T, xtx_len len, double *o, jac_batch_fn run, const void *ctx)
++static void jac_reduce(xtx_len n, int T, xtx_len len, double *o,
++                       jac_batch_fn run, const void *ctx, int blas)
+ {
+     double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
+     double **acc = xtx_chunk_acc(o, T, len);
+@@ -1139,6 +1140,7 @@
+     int first = 1;
+     for (;;) {
+         int t, more = 0;
++        int threads = blas && T > 1 ? xtx_blas_begin() : 0;
+ #ifdef _OPENMP
+ #pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
+ #endif
+@@ -1152,6 +1154,7 @@
+             }
+             more |= next[t] < end;
+         }
++        if (blas && T > 1) xtx_blas_end(threads);
+         if (!more) break;
+         if (xtx_check_interrupt) xtx_check_interrupt();
+         first = 0;
+@@ -1232,7 +1235,7 @@
+     xtx_clear_output(o, len);
+     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * K, (double) len);
+     jac_reduction job = { J, rows, grp, w, NULL, n, K, alloc_scratch(T, p, J->nd) };
+-    jac_reduce(n, T, len, o, jac_crossprod_rows, &job);
++    jac_reduce(n, T, len, o, jac_crossprod_rows, &job, 0);
+ }
+ 
+ /* x V x' for the entries (columns c, values x) of a row: each entry of z,
+@@ -1556,7 +1559,7 @@
+     xtx_clear_output(o, len);
+     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * nrhs, (double) len);
+     jac_reduction job = { J, rows, NULL, w, beta, n, nrhs, alloc_scratch(T, p, J->nd) };
+-    jac_reduce(n, T, len, o, jac_gram_reduce_rows, &job);
++    jac_reduce(n, T, len, o, jac_gram_reduce_rows, &job, 0);
+ }
+ 
+ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+@@ -1843,8 +1846,23 @@
+     int *pos;
+     double *val;
+     xtx_len width;
++    int block;
++    double *panel;
+ } selgram_job;
+ 
++/* Pack selected columns in request order, including repeats and intercepts.
++   Bound the unweighted inputs before applying the weight on the left.
++   An exceptional panel stays on the ordered path. */
++static int pack_columns(double *x, const double **src, int p, xtx_len from, int n)
++{
++    for (int j = 0; j < p; j++) {
++        double *col = x + (size_t) j * n;
++        if (src[j]) memcpy(col, src[j] + from, n * sizeof(double));
++        else for (int i = 0; i < n; i++) col[i] = 1.;
++    }
++    return xtx_core_safe_product(x, (xtx_len) n * p);
++}
++
+ /* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
+    upper triangle only when symmetric).  A row lists every column of a
+    factor whose selected entries meet a non-finite selected entry of the
+@@ -1867,6 +1885,28 @@
+     double scan = P->src ? JAC_ROW_COST : jac_scan_work(P->A);
+     if (P->B) scan += jac_scan_work(P->B);
+     xtx_len blk = (xtx_len) na * nb, r;
++    if (job->panel && !SA->resume) {
++        int triangle = P->sym && !P->w;
++        double *a = job->panel + (size_t) t * job->block * (na + (triangle ? 0 : nb));
++        while (r0 < r1 && budget > 0) {
++            int n = r1 - r0 < job->block ? (int) (r1 - r0) : job->block;
++            double *b = a + (size_t) n * na;
++            /* For X'WX pack X once on the right. Form WX on the left. */
++            double *x = P->sym && P->w ? b : a;
++            if ((P->w && !xtx_core_safe_product(P->w + r0, n)) ||
++                !pack_columns(x, P->src, na, r0, n) ||
++                (!P->sym && !pack_columns(b, P->rhs, nb, r0, n))) break;
++            if (P->w) for (int j = 0; j < na; j++) {
++                double *col = a + (size_t) j * n;
++                const double *v = x + (size_t) j * n;
++                for (int i = 0; i < n; i++) col[i] = v[i] * P->w[r0 + i];
++            }
++            if (triangle) xtx_dsyrk("U", "T", na, n, 1., a, n, 1., o, na);
++            else xtx_dgemm("T", "N", na, nb, n, 1., a, n, b, n, 1., o, na);
++            budget -= n * (scan + na + (double) na * nb);
++            r0 += n;
++        }
++    }
+     for (r = r0; r < r1 && budget > 0; r++) {
+         budget -= scan;
+ 	int g = 0;
+@@ -2088,7 +2128,17 @@
+     xtx_len width = (ca ? (xtx_len) na : 0) + (cb ? nb : 0);
+     int *pos = width ? xtx_alloc((size_t) T * width, sizeof(int)) : NULL;
+     double *val = width ? xtx_alloc((size_t) T * width, sizeof(double)) : NULL;
+-    selgram_job job = { &P, SA, SB, pos, val, width };
+-    jac_reduce(n, T, len, o, selgram_rows, &job);
++    selgram_job job = { &P, SA, SB, pos, val, width, 0, NULL };
++    /* One panel per worker, also respecting the interrupt work budget.
++       Grouped and indexed rows need their per-row destinations or offsets. */
++    xtx_len cols = (xtx_len) na + (sym && !w ? 0 : nb);
++    if (P.src && !grp && !rows && n && cols <= XTX_BLAS_PANEL &&
++        (!xtx_check_interrupt || len <= REDUCTION_BUDGET)) {
++        job.block = dense_block_rows(n, (int) cols);
++        if (xtx_check_interrupt && job.block * (double) len > REDUCTION_BUDGET)
++            job.block = (int) (REDUCTION_BUDGET / len);
++        job.panel = xtx_alloc((size_t) T * cols * job.block, sizeof(double));
++    }
++    jac_reduce(n, T, len, o, selgram_rows, &job, job.panel != NULL);
+     if (sym) mirror_gram(o, na, G);
+ }
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -1878,12 +1878,16 @@
+ 	}
+ 	T->fvar = var;
+     }
+-    /* With index maps each row touches at most one contrast column per
+-       term. Prefer rows over a grid with more cells than observations.
+-       Dense contrasts can make the row product quadratic in width. */
++    /* With index maps a term has at most ns active entries per row.
++       Bound the entire moment table by the outer products over the rows.
++       One sparse term pair need not rule out packing the dense columns. */
++    double entries[2] = {0, 0};
+     int maps = 1;
+-    for (int t = 0; t < nt && maps; t++)
++    for (int t = 0; t < nt && maps; t++) {
++	entries[t >= na] += S.t[t].ns;
+ 	for (int f = 0; f < S.t[t].nf; f++) if (S.t[t].cm[f]) maps = 0;
++    }
++    if (maps) cap = fmin(cap, (double) A->n * entries[0] * entries[1]);
+     double size = 0.0;
+     for (int s = 0; s < na; s++)
+ 	for (int t = na; t < nt; t++) {
+@@ -1891,7 +1895,7 @@
+ 	    double Lx = xtx_core_extra_factors(&S.t[s], &S.t[t], &nx, pos, stride);
+ 	    double cells = (double) S.t[s].L * Lx;
+ 	    size += cells * S.t[s].ns * S.t[t].ns;
+-	    if (size > cap || (maps && cells > A->n)) return 0;
++	    if (size > cap) return 0;
+ 	}
+     xtx_gram_sum q;
+     gram_sum_init(&q, &S, w != NULL, na);

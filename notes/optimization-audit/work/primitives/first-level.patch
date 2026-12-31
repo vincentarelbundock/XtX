@@ -1,0 +1,97 @@
+--- a/c/src/keys.c
++++ b/c/src/keys.c
+@@ -595,6 +595,17 @@
+     return h;
+ }
+ 
++/* Number each distinct value or prefix by its first matching level. */
++static inline int first_level(known *t, size_t cap, known v, int level)
++{
++    known *slot = t + place(t, cap, v);
++    if (!slot->id) {
++	*slot = v;
++	slot->id = level;
++    }
++    return slot->id;
++}
++
+ int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, int G, int none, int *codes)
+ {
+     if (K < 1) xtx_error("a grouping needs a key");
+@@ -602,58 +613,41 @@
+     size_t cap = 16;
+     while (cap < (size_t) G * 2) cap *= 2;
+     known *t = (known *) xtx_alloc(cap, sizeof(known)), *pairs = K > 1 ? (known *) xtx_alloc(cap, sizeof(known)) : NULL;
+-    /* of[l]: the number of the values of the variables so far in level l,
+-       and codes[i] that of the same values in row i; 0 for none */
+-    int *of = (int *) xtx_alloc((size_t) G + 1, sizeof(int)), *of1 = (int *) xtx_alloc((size_t) G + 1, sizeof(int));
++    /* Keep zero for unmatched prefixes until the last key. The caller's
++       missing code can itself be a valid level number. */
++    int *of = (int *) xtx_alloc(at_least_one(G), sizeof(int));
+     for (int j = 0; j < K; j++) {
+ 	const xtx_key *k = key + j, *l = level + j;
+ 	if ((k->kind >= XTX_KEY_TEXT || l->kind >= XTX_KEY_TEXT) && k->kind != l->kind)
+ 	    xtx_error("internal error: a key and levels of different kinds");
+ 	memset(t, 0, cap * sizeof(known));
+-	int U = 0;
++	if (j) memset(pairs, 0, cap * sizeof(known));
+ 	for (int g = 0; g < G; g++) {
+ 	    known v = identify(l, g);
+-	    of1[g] = 0;
+-	    if (v.tag == 3) { problem |= XTX_KEY_MISSING; continue; }
+-	    size_t h = place(t, cap, v);
+-	    if (!t[h].id) { t[h] = v; t[h].id = ++U; }
+-	    of1[g] = t[h].id;
+-	}
+-	/* pairs of (the values so far, this one), numbered in turn */
+-	if (j) {
+-	    memset(pairs, 0, cap * sizeof(known));
+-	    U = 0;
+-	    for (int g = 0; g < G; g++) {
+-		if (!of[g] || !of1[g]) { of[g] = 0; continue; }
+-		known v = {(uint64_t) of[g] << 32 | (uint64_t) of1[g], 0, 0};
+-		size_t h = place(pairs, cap, v);
+-		if (!pairs[h].id) { pairs[h] = v; pairs[h].id = ++U; }
+-		of[g] = pairs[h].id;
++	    if (v.tag == 3 || (j && !of[g])) {
++		problem |= XTX_KEY_MISSING;
++		of[g] = 0;
++		continue;
++	    }
++	    int id = first_level(t, cap, v, g + 1);
++	    if (j) {
++		known p = {(uint64_t) of[g] << 32 | (uint64_t) id, 0, 0};
++		id = first_level(pairs, cap, p, g + 1);
+ 	    }
+-	} else {
+-	    memcpy(of, of1, sizeof(int) * (size_t) G);
++	    of[g] = id;
++	    if (j == K - 1 && id != g + 1) problem |= XTX_KEY_REPEATED;
+ 	}
++	int miss = j == K - 1 ? none : 0;
+ 	for (xtx_len i = 0; i < n; i++) {
+-	    if (j && !codes[i]) continue;
++	    if (j && !codes[i]) { codes[i] = miss; continue; }
+ 	    known v = identify(k, i);
+ 	    int id = v.tag == 3 ? 0 : t[place(t, cap, v)].id;
+ 	    if (j && id) {
+ 		known p = {(uint64_t) codes[i] << 32 | (uint64_t) id, 0, 0};
+ 		id = pairs[place(pairs, cap, p)].id;
+ 	    }
+-	    codes[i] = id;
++	    codes[i] = id ? id : miss;
+ 	}
+     }
+-    /* the first level with each number */
+-    int *at = of1, same = none == 0;
+-    memset(at, 0, sizeof(int) * ((size_t) G + 1));
+-    for (int g = 0; g < G; g++) {
+-	if (!of[g]) continue;
+-	if (at[of[g]]) problem |= XTX_KEY_REPEATED;
+-	else at[of[g]] = g + 1;
+-	same &= of[g] == g + 1;
+-    }
+-    at[0] = none;
+-    if (!same) for (xtx_len i = 0; i < n; i++) codes[i] = at[codes[i]];
+     return problem;
+ }

@@ -1,0 +1,21 @@
+# Five in-memory optimization decisions
+
+The [rectangular kernel and grouping changes](../products/README.md) came later. Recheck selected versus full products before applying the old crossover results.
+
+**Prioritize the work performed by the kernels and the information already available to the planner.** The most expensive mistakes in this study occurred at identical threshold inputs. Moving a constant cannot distinguish those cases. All experiments used the shared C core after the deletion passes on top of `52fa9a86`. Production code and SQL were unchanged during this investigation.
+
+| Decision | Evidence from the local experiments | Recommendation |
+|---|---|---|
+| [16× selected Gram area](selection/README.md) | 178 paired cases. At the same area the numeric square took 16 vs 26 ms direct vs full. The rectangular strip took 90 vs 24 ms. Weighted mixed selections reversed the winner when only column identities changed. | Keep a bound on the full temporary. Profile rectangular accumulation and repeated row filtering first. |
+| [128-column sparse quadratic gate](quadratic/README.md) | 212 pairs. With 400,000 rows, tables won 21 of 26 comparisons below 128. At width 128 deduplicating crossed factors reduced the row count to 128 and flipped the winner. | Keep protection for narrow designs. Measure the cost of preparing and reusing repeated rows, including cold calls and subsets. |
+| [8,192 work units](threads/README.md) | With eight requested workers, lowering the minimum to one changed 9 of 50 schedules. The largest slowdown among those nine was 3.53 µs. | Low priority. No justification for a separate tuned floor per kernel. Test repeated small calls before removing the shared check. |
+| [Half of available threads](threads/README.md) | On 16 logical CPUs the five-call control took 43 ms at the default vs 58–74 ms at maximum. On eight physical cores without siblings the winner varied. | Preserve the documented default. Distinguish CPU cost, latency and concurrent throughput. |
+| [128 updates per partial merge](summation/README.md) | 800 comparisons against binary128 sums. Long sums benefit from merging. Nominal occupancy can conceal a single very large group. Earlier merges improved some skewed cases and worsened others under cancellation. | Treat accuracy as a separate requirement. Retain two-level accumulation while testing error, memory and elapsed time jointly. |
+
+## What the measurements support
+
+1. **The strongest opportunity is selected and rectangular work.** On the chosen selection grid, reusing the faster of two measured times for each case gives 846 ms against 1,214 ms for the existing rule. This is an optimistic retrospective comparison with selection bias. A portable improvement would remove scans or avoid repeated enumeration across many requests. Compare both orientations, overlap, active columns and grouping on new designs. Require the candidate to keep bounded storage.
+2. **Account for expensive preparation once.** The quadratic results show that the same input can favor different methods depending on what has already been computed. Compare whole graphs with and without reuse. Use existing metadata when available. Charging a fresh pass just to pick a route may erase the saving.
+3. **Worker and numerical policies have different objectives.** More workers can raise CPU time as latency falls. More partial merges change rounding as well as memory traffic. Do not rank all alternatives by one average speedup. Report total time saved on a declared mix, worst large regressions, numerical failures and allocation changes separately.
+
+These are exploratory studies on one AMD machine. The R experiments and direct C harnesses share a core. Python host costs, another architecture, cold-cache behavior across all routes and practical concurrent-job throughput remain open. Some route comparisons ran on disjoint cores with shared memory bandwidth. The worker sweep ran separately. The OpenMP build of OpenBLAS can use multiple threads even with OPENBLAS_NUM_THREADS set to one. The separate serial control in the worker study also constrains OpenMP. Timings across different studies should not be pooled. The linked pages include raw data and replay instructions.

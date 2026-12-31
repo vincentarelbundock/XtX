@@ -1,0 +1,11 @@
+variant,shape,contract_ms
+final,mixed,14.73017
+final,numeric,0.452528
+final,treatment,31.64667
+final,sparse,16.24431
+final,dense,34.56811
+baseline,mixed,12.67389
+baseline,numeric,0.356087
+baseline,treatment,31.98895
+baseline,sparse,15.02987
+baseline,dense,493.7967

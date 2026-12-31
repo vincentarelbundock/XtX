@@ -1,0 +1,9 @@
+variant,n,p,table,rows,size_rule
+before,400,20,0,1,0
+before,399,20,0,1,1
+direct,400,20,0,1,0
+direct,399,20,0,1,1
+two_sum,400,20,1,1,1
+two_sum,399,20,1,1,1
+long_double,400,20,1,1,1
+long_double,399,20,1,1,1

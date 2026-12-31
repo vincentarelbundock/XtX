@@ -1,0 +1,1633 @@
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -434,6 +434,10 @@
+    (n x K) may be NULL (K = 0). */
+ void xtx_core_struct_gram(const sctx *S, const double *w, const double *Y, int K,
+ 			  int nthreads, double *G);
++/* Separate X'WX and X'WY outputs. Returns zero before writing either
++   output if the response workspace requires separate evaluation. */
++int xtx_core_struct_pair(const sctx *S, const double *w, const double *Y, int K,
++                         int nthreads, double *G, double *rhs);
+ /* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
+    weights computed on the way: one block or more per call, w[0] the weight of
+    row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
+@@ -467,7 +471,8 @@
+ void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
+ 
+ /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
+-   Sdd (qd x qd, the dense part), A[t] [qd, L_t, ns_t], Mself[t]
++   Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
++   A[t] [qd, L_t, ns_t], Mself[t]
+    [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
+    terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
+    (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
+@@ -592,10 +597,9 @@
+    sums by group: row 0 the sums of w, then each term's moments [L, ns]
+    (terms with no component skipped).  xtx_core_gsum_rows(): Q. */
+ int xtx_core_gsum_rows(const sctx *S);
+-/* Are the Q x G[k] tables of acceptable size, or do the row entries serve
+-   better?  The bound is relative to the G x p sums that every kernel returns:
+-   a fixed one sent fits with millions of levels to a kernel five times
+-   slower. */
++/* Can all Q x G[k] tables together fit the scratch budget or the size
++   of the largest grouped result including a column of weights?
++   Worker accumulators are budgeted separately by xtx_reduce_threads. */
+ int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
+ void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
+ 			  const double *w, int nthreads, double **mats);
+@@ -973,6 +977,9 @@
+ int xtx_center_rows(xtx_len p);
+ int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
+                      const double *T, double *out);
++/* Derive K and membership directly when every shifted scalar has the
++   matching lower-order terms. Otherwise return zero for the prototype. */
++int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member);
+ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
+                       const double *shift, const double *T, double *out);
+ 
+--- a/c/src/cells.c
++++ b/c/src/cells.c
+@@ -56,7 +56,7 @@
+    of row i is 1 (ids NULL), ids[i], or, with a and b,
+    ids[a[i] - 1 + na (b[i] - 1)]. */
+ typedef struct {
+-    int m, terms, na, nb;
++    int m, terms, na;
+     const int *coordinates, *ids, *a, *b;
+ } pair_block;
+ enum { ONE, FACTOR, BYROW, TABLE };  /* how a block finds the group of a row */
+@@ -618,7 +618,14 @@
+     pair_block *B = (pair_block *) xtx_alloc(at_least_one(P->npair), sizeof(pair_block));
+     memset(B, 0, sizeof(pair_block) * (size_t) P->npair);
+     const int **codes = (const int **) xtx_alloc(D->nf, sizeof(int *));
+-    for (int f = 0; f < D->nf; f++) codes[f] = codes_of(D, f);
++    /* Validate once per factor before using its codes both as slots and
++       as subscripts into every table involving that factor. */
++    for (int f = 0; f < D->nf; f++) {
++	codes[f] = codes_of(D, f);
++	int levels = levels_of(D, f), bad = 0;
++	for (int i = 0; i < P->n; i++) bad |= codes[f][i] < 1 || codes[f][i] > levels;
++	if (bad) xtx_error("invalid Gram code");
++    }
+     double total = 0;
+     for (int g = 0; g < P->npair; g++) {
+ 	const int *h = take(&r, 5, 0, INT_MAX);
+@@ -628,14 +635,16 @@
+ 	b->terms = h[4];
+ 	total += (double) b->m * b->terms;
+ 	b->coordinates = take(&r, b->terms, 1, P->q * P->q);
+-	if (h[1] == FACTOR) b->ids = codes[h[2]];
+-	if (h[1] == BYROW) b->ids = take_any(&r, P->n);
++	if (h[1] == FACTOR) {
++	    if (b->m != levels_of(D, h[2])) invalid_plan();
++	    b->ids = codes[h[2]];
++	}
++	if (h[1] == BYROW) b->ids = take(&r, P->n, 1, b->m);
+ 	if (h[1] == TABLE) {
+ 	    b->a = codes[h[2]];
+ 	    b->b = codes[h[3]];
+ 	    b->na = levels_of(D, h[2]);
+-	    b->nb = levels_of(D, h[3]);
+-	    b->ids = take_any(&r, (double) b->na * b->nb);
++	    b->ids = take_any(&r, (double) b->na * levels_of(D, h[3]));
+ 	}
+     }
+     if (r.at != r.len || total != P->nmoment) invalid_plan();
+@@ -645,47 +654,62 @@
+ static void pair_moments(int n, int q, const double *const *basis, const double *w,
+                          int nblocks, const pair_block *blocks, double *out)
+ {
+-    int width = 1;
+-    for (int k = 0; k < nblocks; k++) if (blocks[k].terms > width) width = blocks[k].terms;
+-    const double **u = (const double **) xtx_alloc(width, sizeof(double *));
+-    const double **v = (const double **) xtx_alloc(width, sizeof(double *));
++    /* Keep each row panel hot across all groupings. Their independent
++       partial-sum intervals are whole multiples of BLOCK. */
++    xtx_sums *sums = xtx_alloc(at_least_one(nblocks), sizeof(xtx_sums));
++    int *slot = xtx_alloc(BLOCK, sizeof(int));
++    double *one = xtx_alloc(BLOCK, sizeof(double));
++    double work = 0;
++    for (int r = 0; r < BLOCK; r++) one[r] = 1;
++    double *start = out;
+     for (int k = 0; k < nblocks; k++) {
+         const pair_block *b = blocks + k;
+         int m = b->m, t = b->terms;
+         if (m < 1 || t < 1) xtx_error("invalid Gram block dimensions");
+-        for (int j = 0; j < t; j++) {
+-            int c = b->coordinates[j] - 1;
+-            if (c < 0 || c / q >= q) xtx_error("invalid Gram coordinate");
+-            u[j] = c % q ? basis[c % q] : NULL;
+-            v[j] = c / q ? basis[c / q] : NULL;
++        xtx_len size = (xtx_len) m * t;
++        xtx_zero(out, size);
++        xtx_sums_init(sums + k, n, 2. * t, 1, &out, &size);
++        out += size;
++    }
++    for (int i = 0, nr; i < n; i += nr) {
++        out = start;
++        nr = n - i < BLOCK ? n - i : BLOCK;
++        const double *wi = w ? w + i : one;
++        for (int k = 0; k < nblocks; k++) {
++            const pair_block *b = blocks + k;
++            int m = b->m;
++            const int *ids;
++            if (b->a) {
++                for (int r = 0; r < nr; r++) {
++                    int a = b->a[i + r], l = b->b[i + r];
++                    slot[r] = b->ids[a - 1 + (xtx_len) b->na * (l - 1)];
++                    if (slot[r] < 1 || slot[r] > m) xtx_error("invalid Gram slot");
++                }
++                ids = slot;
++            } else ids = b->ids ? b->ids + i : NULL;
++            for (int j = 0; j < b->terms; j++) {
++                int c = b->coordinates[j] - 1;
++                const double *u = c % q ? basis[c % q] + i : one;
++                const double *v = c / q ? basis[c / q] + i : one;
++                double *z = out + (xtx_len) m * j;
++                /* Coordinate zero just sums the weights. Without ids
++                   the grouping is global, so accumulate in a scalar. */
++                if (!c && ids) {
++                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r];
++                } else if (ids) {
++                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r] * v[r] * u[r];
++                } else {
++                    double sum = z[0];
++                    for (int r = 0; r < nr; r++) sum += wi[r] * v[r] * u[r];
++                    z[0] = sum;
++                }
++                xtx_contraction_work(&work, nr);
++            }
++            xtx_sums_add(sums + k, nr);
++            out += (xtx_len) m * b->terms;
+         }
+-        xtx_zero(out, (xtx_len) m * t);
+-        xtx_len size = (xtx_len) m * t;
+-        xtx_sums sums;
+-        xtx_sums_init(&sums, n, 2 * t, 1, &out, &size);
+-        for (int from = 0, to; from < n; from = to) {
+-            to = from + (int) xtx_sums_room(&sums, n - from);
+-            for (int i = from; i < to; i++) {
+-                interrupt(i);
+-                int key = i;
+-                if (b->a) {
+-                    if (b->a[i] < 1 || b->a[i] > b->na || b->b[i] < 1 || b->b[i] > b->nb)
+-                        xtx_error("invalid Gram code");
+-                    key = b->a[i] - 1 + b->na * (b->b[i] - 1);
+-                }
+-                int group = b->ids ? b->ids[key] : 1;
+-                if (group < 1 || group > m) xtx_error("invalid Gram slot");
+-                double weight = w ? w[i] : 1, *z = out + group - 1;
+-                for (int j = 0; j < t; j++) {
+-                    double r = v[j] ? weight * v[j][i] : weight;
+-                    z[(xtx_len) j * m] += u[j] ? r * u[j][i] : r;
+-                }
+-            }
+-            xtx_sums_add(&sums, to - from);
+-        }
+-        xtx_sums_end(&sums);
+-        out += (xtx_len) m * t;
+-    }
++    }
++    for (int k = 0; k < nblocks; k++) xtx_sums_end(sums + k);
+ }
+ 
+ /* ------------------------------------------------------------------------
+--- a/c/src/chol.c
++++ b/c/src/chol.c
+@@ -103,6 +103,61 @@
+             if (i >= j && fabs(T[k] - (i == j)) > 1e-8 * s) return 0;
+             out[k] = i >= j ? (i == j) : (fabs(T[k]) < 1e-10 * s ? 0. : T[k]);
+         }
++    }
++    return 1;
++}
++
++/* Does b have the columns of a with numeric component d removed?
++   Dropping a scalar leaves every column stride unchanged. A factor can
++   have different contrasts in different terms, even at the same width. */
++static int without_numeric(const sterm *a, int d, const sterm *b)
++{
++    if (b->nn != a->nn - 1 || b->nf != a->nf || b->count != a->count) return 0;
++    for (int i = 0; i < b->nn; i++) {
++        int j = i + (i >= d);
++        if (a->nvar[j] != b->nvar[i] || a->nnc[j] != b->nnc[i] || a->nstride[j] != b->nstride[i]) return 0;
++    }
++    for (int f = 0; f < a->nf; f++) {
++        if (a->fvar[f] != b->fvar[f] || a->nrc[f] != b->nrc[f] || a->fnc[f] != b->fnc[f] ||
++            a->fstride[f] != b->fstride[f] || a->adj[f] != b->adj[f] || !a->cmap[f] != !b->cmap[f]) return 0;
++        size_t n = a->nrc[f];
++        if (a->cmap[f]) {
++            if (a->cmap[f] != b->cmap[f] && memcmp(a->cmap[f], b->cmap[f], n * sizeof(int))) return 0;
++        } else if (a->cm[f] != b->cm[f] && memcmp(a->cm[f], b->cm[f], n * a->fnc[f] * sizeof(double))) return 0;
++    }
++    return 1;
++}
++
++/* Build the unit-shift transform for xtx_center_closed, one variable at
++   a time. Replacing x by x-1 subtracts the earlier term without x, with
++   all previous substitutions already applied to both terms. Thus x:z
++   becomes x:z - z - (x - 1). Otherwise leave the transform to the host. */
++int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member)
++{
++    size_t p = S->p;
++    memset(K, 0, p * p * sizeof(double));
++    memset(member, 0, p * nv * sizeof(int));
++    for (size_t j = 0; j < p; j++) K[j * p + j] = 1.;
++    for (int v = 0; v < nv; v++) {
++        int found = 0;
++        for (int t = 0; t < S->nt; t++) {
++            const sterm *a = &S->t[t];
++            if (!a->count) continue;
++            for (int d = 0; d < a->nn; d++) {
++                if (a->nvar[d] != vars[v]) continue;
++                if (a->nnc[d] != 1 || member[(size_t) a->off * nv + v]) return 0;
++                int u = 0;
++                while (u < t && !without_numeric(a, d, &S->t[u])) u++;
++                if (u == t) return 0;
++                found = 1;
++                for (int c = 0; c < a->count; c++) {
++                    size_t j = a->off + c, k = S->t[u].off + c;
++                    member[j * nv + v] = 1;
++                    for (size_t i = 0; i <= k; i++) K[j * p + i] -= K[k * p + i];
++                }
++            }
++        }
++        if (!found) return 0;
+     }
+     return 1;
+ }
+@@ -755,8 +810,9 @@
+ {
+     size_t p2 = (size_t) D->p * D->p;
+     *T = (double *) xtx_alloc(p2 + 1, sizeof(double));
++    if (!D->ask(D->host, "shift", 0, NULL, *T, p2)) return 0;
+     *Gs = (double *) xtx_alloc(p2 + 1, sizeof(double));
+-    return D->ask(D->host, "shift", 0, NULL, *T, p2) && D->ask(D->host, "shifted gram", 0, NULL, *Gs, p2) &&
++    return D->ask(D->host, "shifted gram", 0, NULL, *Gs, p2) &&
+ 	xtx_core_all_finite(*Gs, p2);
+ }
+ 
+@@ -835,20 +891,31 @@
+     double *B = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
+     for (int j = 0; j < k; j++)
+ 	for (int i = 0; i < k; i++) S[i + j * k1] = (shifted ? Gs : G)[cols[i] - 1 + (cols[j] - 1) * p1];
+-    memcpy(A, S, sizeof(double) * k1 * k);
+-    int enough = shifted && sure && chol_upper(k, A) && kappa2(k, k, A) <= XTX_QR_AGAIN;
++    int enough = 0;
++    if (shifted && sure) {
++	memcpy(A, S, sizeof(double) * k1 * k);
++	enough = chol_upper(k, A) && kappa2(k, k, A) <= XTX_QR_AGAIN;
++    }
+     if (!enough) {
+-	double *W = (double *) xtx_alloc(k1 * k + 1, sizeof(double)), *P = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
+-	int *order = (int *) xtx_alloc(k1 + 1, sizeof(int)), h = split(k, S, B, order, W), again = h;
++	/* A is overwritten after the passes and S is dead after split.
++	   Use them for the basis and its products, each at most k by k. */
++	double *W = A, *P = S;
++	int *order = (int *) xtx_alloc(k1 + 1, sizeof(int));
++	void *mark = xtx_mark();
++	int h = split(k, S, B, order, W), again = h;
++	xtx_release(mark);
+ 	for (int i = 0; i < XTX_QR_PASSES && again > 0; i++) {
+ 	    products(&D, shifted, k, cols, h, W, P);
+ 	    again = pass(k, h, tol, order, P, W, B);
++	    xtx_release(mark);
+ 	}
+ 	if (again < 0) return XTX_QR_NO_FACTOR;
+ 	for (int j = 0; j < k; j++) memcpy(A + (order[j] - 1) * k1, B + j * k1, sizeof(double) * k1);
+     }
+-    memcpy(B, A, sizeof(double) * k1 * k);
+-    if (shifted) unshift(k, k, cols, p, T, B);
++    if (shifted) {
++	memcpy(B, A, sizeof(double) * k1 * k);
++	unshift(k, k, cols, p, T, B);
++    } else B = A;
+     if (!enough) {
+ 	rank = rule(k, k, p, cols, n, sure ? 0 : tol, B, pivot);
+ 	kept(p, rank, pivot, in);
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -8,6 +8,7 @@
+ 
+ #include <string.h>
+ #include <limits.h>
++#include <math.h>
+ 
+ /* The scratch of one step of a product is released when the step ends. */
+ 
+@@ -159,11 +160,51 @@
+     return (double *) C;
+ }
+ 
+-/* Sub = S[rows, cols] (nr x nc), rows and cols global columns. */
+-static void submatrix(const double *S, int p, const int *rows, int nr, const int *cols, int nc, double *sub)
++/* `len` doubles at an address that is a multiple of 64 bytes.  A BLAS
++   routine can round differently according to the alignment of its
++   arguments (it handles the unaligned head of a vector apart); with
++   operands always aligned the same way, the same row gives the same bits
++   in every call. */
++static double *alloc_aligned(size_t len)
++{
++    char *p = xtx_alloc(len * sizeof(double) + 64, 1);
++    return (double *) (p + ((64 - ((uintptr_t) p & 63)) & 63));
++}
++
++/* Global columns indexed by (numeric product, level) for an index-map
++   term. Each contrast row selects one column or is identically zero. */
++static int *mapped_columns(const sterm *T)
++{
++    int *cols = xtx_alloc((size_t) T->ns * T->L, sizeof(int));
++    void *mark = xtx_mark();
++    int *m = term_columns(T);
++    for (int a = 0; a < T->L; a++) {
++	int k = 0;
++	for (int f = T->nf - 1; f >= 0; f--) {
++	    int c = T->cmap[f][a / T->lstride[f] % T->nrc[f]];
++	    if (c < 0) { k = -1; break; }
++	    k = k * T->fnc[f] + c;
++	}
++	for (int u = 0; u < T->ns; u++)
++	    cols[u + (xtx_len) T->ns * a] = k < 0 ? -1 : m[u + (xtx_len) T->ns * k];
++    }
++    xtx_release(mark);
++    return cols;
++}
++
++static inline double symmetric_entry(const double *V, int p, int x, int y)
++{
++    if (x < 0 || y < 0) return 0.0;
++    return (V[x + (xtx_len) p * y] + V[y + (xtx_len) p * x]) / 2;
++}
++
++/* Gather only the symmetric blocks used by the contractions. A cross
++   block and its transpose carry the same information. */
++static void symmetric_block(const double *V, int p, const int *rows, int nr, const int *cols, int nc, double *sub)
+ {
+     for (int j = 0; j < nc; j++)
+-	for (int i = 0; i < nr; i++) sub[i + (xtx_len) nr * j] = S[rows[i] + (xtx_len) p * cols[j]];
++	for (int i = 0; i < nr; i++)
++	    sub[i + (xtx_len) nr * j] = symmetric_entry(V, p, rows[i], cols[j]);
+ }
+ 
+ /* C = A B (A m x k, B k x n, column-major, leading dimensions lda, ldb, m):
+@@ -201,9 +242,14 @@
+     /* The pair list uses two int-indexed slots per pair. */
+     if (nfac > 1 && nfac > INT_MAX / (nfac - 1)) return 0;
+     int np = nfac * (nfac - 1) / 2;
++    /* With index maps every block, including a pair of interactions,
++       is a gather. Keep the same feasibility cap for a design and its
++       explicit contrast representation so they take the same route. */
++    int mapped = 1;
+     double size = 0.0;
+     for (int a = 0; a < nfac; a++) {
+ 	const sterm *T = &S->t[fac[a]];
++	for (int f = 0; f < T->nf; f++) if (!T->cmap[f]) mapped = 0;
+ 	size += (double) T->L * (T->kc + (double) T->ns * (qd + T->ns));
+ 	for (int b = a + 1; b < nfac; b++) {
+ 	    const sterm *U = &S->t[fac[b]];
+@@ -212,15 +258,18 @@
+     }
+     if (size > cap) return 0;
+     void *mark = xtx_mark();
+-    /* the symmetric part of V */
+-    double *Sy = (double *) xtx_alloc(at_least_one((xtx_len) p * p), sizeof(double));
+-    for (int j = 0; j < p; j++)
+-	for (int i = 0; i < p; i++)
+-	    Sy[i + (xtx_len) p * j] = (V[i + (xtx_len) p * j] + V[j + (xtx_len) p * i]) / 2;
+     double *Sdd = NULL;
+     if (qd > 0) {
+-	Sdd = (double *) xtx_alloc((size_t) qd * qd, sizeof(double));
+-	submatrix(Sy, p, dcols, qd, dcols, qd, Sdd);
++	Sdd = alloc_aligned((size_t) qd * qd);
++	/* z' V z uses each off-diagonal pair once in the upper triangle. */
++	for (int j = 0; j < qd; j++) {
++	    int y = dcols[j];
++	    for (int i = 0; i < j; i++) {
++		int x = dcols[i];
++		Sdd[i + (xtx_len) qd * j] = V[x + (xtx_len) p * y] + V[y + (xtx_len) p * x];
++	    }
++	    Sdd[j + (xtx_len) qd * j] = V[y + (xtx_len) p * y];
++	}
+     }
+     int nta = nt > 0 ? nt : 1;
+     const double **atab = (const double **) xtx_alloc(nta, sizeof(double *));
+@@ -233,14 +282,31 @@
+ 	int t = fac[a];
+ 	const sterm *T = &S->t[t];
+ 	int L = T->L, ns = T->ns, kc = T->kc;
++	double *At = qd > 0 ? (double *) xtx_alloc((size_t) qd * L * ns, sizeof(double)) : NULL;
++	double *Mt = (double *) xtx_alloc((size_t) L * ns * ns, sizeof(double));
++	atab[t] = At;
++	stab[t] = Mt;
++	if (mapped) {
++	    cols[t] = mapped_columns(T);
++	    for (int u = 0; u < ns; u++) {
++		for (int i = 0; i < L; i++) {
++		    const int *c = cols[t] + (xtx_len) ns * i;
++		    for (int d = 0; d < qd; d++)
++			At[d + (xtx_len) qd * (i + (xtx_len) L * u)] = symmetric_entry(V, p, dcols[d], c[u]);
++		    for (int v = 0; v < ns; v++)
++			Mt[i + (xtx_len) L * (u + (xtx_len) ns * v)] = symmetric_entry(V, p, c[u], c[v]);
++		}
++	    }
++	    continue;
++	}
+ 	C[t] = kron_contrasts(T);
+ 	cols[t] = term_columns(T);
+ 	/* Reuse the same transpose for every pair involving this right term. */
+-	Ct[t] = (double *) xtx_alloc((size_t) L * kc, sizeof(double));
+-	for (int j = 0; j < kc; j++)
+-	    for (int i = 0; i < L; i++) Ct[t][j + (xtx_len) kc * i] = C[t][i + (xtx_len) L * j];
+-	double *At = qd > 0 ? (double *) xtx_alloc((size_t) qd * L * ns, sizeof(double)) : NULL;
+-	double *Mt = (double *) xtx_alloc((size_t) L * ns * ns, sizeof(double));
++	if (qd > 0 || a > 0) {
++	    Ct[t] = (double *) xtx_alloc((size_t) L * kc, sizeof(double));
++	    for (int j = 0; j < kc; j++)
++		for (int i = 0; i < L; i++) Ct[t][j + (xtx_len) kc * i] = C[t][i + (xtx_len) L * j];
++	}
+ 	void *scratch = xtx_mark();
+ 	double *sub = (double *) xtx_alloc((size_t) (qd > kc ? qd : kc) * kc, sizeof(double));
+ 	double *CS = (double *) xtx_alloc((size_t) L * kc, sizeof(double));
+@@ -249,12 +315,12 @@
+ 	    const int *cu = cols[t] + (xtx_len) u;
+ 	    for (int k = 0; k < kc; k++) cuv[k] = cu[(xtx_len) ns * k];
+ 	    if (qd > 0) {
+-		submatrix(Sy, p, dcols, qd, cuv, kc, sub);
++		symmetric_block(V, p, dcols, qd, cuv, kc, sub);
+ 		matprod(qd, L, kc, sub, qd, Ct[t], kc, At + (xtx_len) qd * L * u);
+ 	    }
+ 	    for (int v = 0; v < ns; v++) {
+ 		for (int k = 0; k < kc; k++) cvv[k] = cols[t][v + (xtx_len) ns * k];
+-		submatrix(Sy, p, cuv, kc, cvv, kc, sub);
++		symmetric_block(V, p, cuv, kc, cvv, kc, sub);
+ 		matprod(L, kc, kc, C[t], L, sub, kc, CS);
+ 		double *m = Mt + (xtx_len) L * (u + (xtx_len) ns * v);
+ 		/* rowSums() of the elementwise product: accumulated in long double, in column order */
+@@ -269,8 +335,6 @@
+ 	    }
+ 	}
+ 	xtx_release(scratch);
+-	atab[t] = At;
+-	stab[t] = Mt;
+     }
+     int *pairs = (int *) xtx_alloc(at_least_one(2 * (xtx_len) np), sizeof(int));
+     const double **ptab = (const double **) xtx_alloc(at_least_one(np), sizeof(double *));
+@@ -283,6 +347,16 @@
+ 	    pairs[2 * j] = s;
+ 	    pairs[2 * j + 1] = t;
+ 	    double *M = (double *) xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
++	    ptab[j] = M;
++	    if (mapped) {
++		for (int v = 0; v < Tt->ns; v++)
++		    for (int u = 0; u < Ts->ns; u++)
++			for (int y = 0; y < Lt; y++)
++			    for (int x = 0; x < Ls; x++)
++				*M++ = symmetric_entry(V, p, cols[s][u + (xtx_len) Ts->ns * x],
++						       cols[t][v + (xtx_len) Tt->ns * y]);
++		continue;
++	    }
+ 	    void *scratch = xtx_mark();
+ 	    double *sub = (double *) xtx_alloc((size_t) kcs * kct, sizeof(double));
+ 	    double *CS = (double *) xtx_alloc((size_t) Ls * kct, sizeof(double));
+@@ -291,13 +365,12 @@
+ 		for (int k = 0; k < kcs; k++) cu[k] = cols[s][u + (xtx_len) Ts->ns * k];
+ 		for (int v = 0; v < Tt->ns; v++) {
+ 		    for (int k = 0; k < kct; k++) cv[k] = cols[t][v + (xtx_len) Tt->ns * k];
+-		    submatrix(Sy, p, cu, kcs, cv, kct, sub);
++		    symmetric_block(V, p, cu, kcs, cv, kct, sub);
+ 		    matprod(Ls, kct, kcs, C[s], Ls, sub, kcs, CS);
+ 		    matprod(Ls, Lt, kct, CS, Ls, Ct[t], kct, M + (xtx_len) Ls * Lt * (u + (xtx_len) Ts->ns * v));
+ 		}
+ 	    }
+ 	    xtx_release(scratch);
+-	    ptab[j] = M;
+ 	}
+     const double **coef = NULL;
+     if (beta) {
+@@ -344,60 +417,49 @@
+    Grouped sums
+    ------------------------------------------------------------------------ */
+ 
+-/* The non-zero entries of factor f's contrasts by column: p (k + 1
+-   offsets), i (the levels, ascending within a column) and x (the values). */
+-static xtx_len factor_csc(const sterm *T, int f, int **p_, int **i_, double **x_)
++/* Contrast rows indexed by level. A map contributes at most one entry
++   per level. Dense contrasts are stored column-major by the caller. */
++static xtx_len factor_csr(const sterm *T, int f, int **p_, int **i_, double **x_)
+ {
+     int k = T->fnc[f], l = T->nrc[f];
+     const double *C = T->cm[f];
+     const int *map = T->cmap[f];
+-    int *p = (int *) xtx_alloc((size_t) k + 1, sizeof(int));
++    int *p = (int *) xtx_alloc((size_t) l + 1, sizeof(int));
+     xtx_len n = 0;
+     if (C) {
+-	for (int j = 0; j < k; j++) {
+-	    p[j] = (int) n;
+-	    for (int a = 0; a < l; a++) if (C[a + (xtx_len) l * j] != 0.0) n++;
+-	}
+-    } else {
+-	memset(p, 0, sizeof(int) * ((size_t) k + 1));
+-	for (int a = 0; a < l; a++) if (map[a] >= 0) { p[map[a] + 1]++; n++; }
+-	for (int j = 0; j < k; j++) p[j + 1] += p[j];
+-    }
++        for (xtx_len i = 0; i < (xtx_len) l * k; i++) if (C[i] != 0.0) n++;
++    } else n = l;
+     if (n > (xtx_len) INT_MAX) xtx_error("the contrasts of a term are too large");
+-    p[k] = (int) n;
+     int *ix = (int *) xtx_alloc(at_least_one(n), sizeof(int));
+     double *x = (double *) xtx_alloc(at_least_one(n), sizeof(double));
+-    if (C) {
+-	xtx_len e = 0;
+-	for (int j = 0; j < k; j++)
+-	    for (int a = 0; a < l; a++)
+-		if (C[a + (xtx_len) l * j] != 0.0) { ix[e] = a; x[e] = C[a + (xtx_len) l * j]; e++; }
+-    } else {
+-	int *cur = (int *) xtx_alloc(at_least_one(k), sizeof(int));
+-	memcpy(cur, p, sizeof(int) * (size_t) k);
+-	for (int a = 0; a < l; a++)
+-	    if (map[a] >= 0) { ix[cur[map[a]]] = a; x[cur[map[a]]++] = 1.0; }
+-    }
++    int e = 0;
++    for (int a = 0; a < l; a++) {
++        p[a] = e;
++        if (C) {
++            for (int j = 0; j < k; j++) {
++                double v = C[a + (xtx_len) l * j];
++                if (v != 0.0) { ix[e] = j; x[e++] = v; }
++            }
++        } else if (map[a] >= 0) { ix[e] = map[a]; x[e++] = 1.0; }
++    }
++    p[l] = e;
+     *p_ = p; *i_ = ix; *x_ = x;
+-    return n;
+-}
+-
+-/* The non-zero entries of the term's combined contrast matrix C_t (the
+-   Kronecker product of its contrasts, first factor fastest), by column:
+-   cp (kc + 1 offsets), ci (the level) and cx (the value), the levels
+-   ascending within a column.  An entry is the product of the factors'
+-   entries, the later factors' on the left. */
++    return e;
++}
++
++/* Combined contrasts by level (first factor fastest). Each entry is a
++   product of the factors' entries, the later factors on the left. */
+ static void contrast_entries(const sterm *T, int **cp_, int **ci_, double **cx_)
+ {
+-    int ka = T->fnc[0], la = T->nrc[0];
++    int ka = T->nrc[0], la = T->fnc[0];
+     int *ap, *ai;
+     double *ax;
+-    xtx_len na = factor_csc(T, 0, &ap, &ai, &ax);
++    xtx_len na = factor_csr(T, 0, &ap, &ai, &ax);
+     for (int f = 1; f < T->nf; f++) {
+-	int kb = T->fnc[f], lb = T->nrc[f];
++	int kb = T->nrc[f], lb = T->fnc[f];
+ 	int *bp, *bi;
+ 	double *bx;
+-	xtx_len nb = factor_csc(T, f, &bp, &bi, &bx);
++	xtx_len nb = factor_csr(T, f, &bp, &bi, &bx);
+ 	double nn = (double) nb * (double) na;
+ 	if (nn > (double) INT_MAX || (double) ka * kb > (double) INT_MAX)
+ 	    xtx_error("the contrasts of a term are too large");
+@@ -428,66 +490,90 @@
+     *cp_ = ap; *ci_ = ai; *cx_ = ax;
+ }
+ 
++/* Exactly one unit entry per output column, with no repeated column. */
++static int *gather_sources(int L, int kc, const int *cp, const int *ci, const double *cx)
++{
++    if (cp[L] != kc) return NULL;
++    int *src = xtx_alloc(at_least_one(kc), sizeof(int));
++    for (int k = 0; k < kc; k++) src[k] = -1;
++    for (int f = 0; f < L; f++) {
++        for (int k = cp[f]; k < cp[f + 1]; k++) {
++            if (cx[k] != 1.0 || src[ci[k]] >= 0) return NULL;
++            src[ci[k]] = f;
++        }
++    }
++    return src;
++}
++
+ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o)
+ {
+     int p = S->p, nt = S->nt;
+-    void *mark = xtx_mark();
+-    /* the global columns, the contrasts' entries and the cells of each term */
+-    struct { int *cols, *cp, *ci; double *cx; xtx_len q0; } *pl = xtx_alloc(nt > 0 ? nt : 1, sizeof(*pl));
+-    /* Numeric terms and the intercept have the same unit contrast. */
++    xtx_len covered = 0;
++    for (int t = 0; t < nt; t++) covered += (xtx_len) S->t[t].ns * S->t[t].kc;
++    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
++    /* Walk levels in ascending order to preserve the sum for every
++       output. Empty cells require no traversal of the contrast row.
++       Accumulate a panel in group order, then write contiguous columns. */
+     int unit[] = {0, 1};
+-    double one = 1;
+-    xtx_len q = 1, covered = 0;
++    double one = 1, work = 0;
++    xtx_len q = 1;
+     for (int t = 0; t < nt; t++) {
+-	const sterm *T = &S->t[t];
+-	covered += (xtx_len) T->ns * T->kc;
+-	if (T->nf) contrast_entries(T, &pl[t].cp, &pl[t].ci, &pl[t].cx);
+-	else { pl[t].cp = pl[t].ci = unit; pl[t].cx = &one; }
+-	pl[t].cols = term_columns(T);
+-	pl[t].q0 = T->nf || T->nn ? q : 0; /* cell zero holds the weight sum */
+-	if (pl[t].q0) q += (xtx_len) T->L * T->ns;
+-    }
+-    /* Clear gaps only when terms leave output columns unwritten. */
+-    if (covered != p && G > 0 && p > 0) memset(o, 0, sizeof(double) * (size_t) G * p);
+-    if (q > ldm) xtx_error("internal error: contraction outside the cells");
+-    /* Reuse a panel of cells across output columns. */
+-    double work = 0;
+-    int B = xtx_block_rows(ldm, XTX_BLAS_PANEL);
+-    for (int g0 = 0; g0 < G; g0 += B) {
+-	int nb = G - g0 < B ? G - g0 : B;
+-	const double *Mb = M + (xtx_len) g0 * ldm;
+-	for (int t = 0; t < nt; t++) {
+-	    const sterm *T = &S->t[t];
+-	    const int *tcols = pl[t].cols;
+-	    const double *Mt = Mb + pl[t].q0;
+-	    int ns = T->ns, kc = T->kc, L = T->L;
+-	    const int *tcp = pl[t].cp, *tci = pl[t].ci;
+-	    const double *tcx = pl[t].cx;
+-	    for (int kk = 0; kk < kc; kk++) {
+-		int k0 = tcp[kk], k1 = tcp[kk + 1];
+-		for (int u = 0; u < ns; u++) {
+-		    double *oj = o + (xtx_len) G * tcols[u + (xtx_len) ns * kk] + g0;
+-		    const double *Mu = Mt + (xtx_len) L * u;
+-		    xtx_contraction_work(&work, (double) nb * (1.0 + k1 - k0));
+-		    if (k1 == k0) {
+-			/* (all entries dropped: a column of zeros) */
+-			for (int g = 0; g < nb; g++) oj[g] = 0.0;
+-			continue;
+-		    }
+-		    for (int k = k0; k < k1; k++) {
+-			const double *mq = Mu + tci[k];
+-			double w = tcx[k];
+-			if (k == k0) {
+-			    for (int g = 0; g < nb; g++) oj[g] = w * mq[(xtx_len) g * ldm];
+-			} else {
+-			    for (int g = 0; g < nb; g++) oj[g] += w * mq[(xtx_len) g * ldm];
+-			}
+-		    }
+-		}
+-	    }
+-	}
+-    }
+-    xtx_release(mark);
++        const sterm *T = &S->t[t];
++        void *tmp = xtx_mark();
++        int *cols = term_columns(T), *cp = unit, *ci = unit;
++        double *cx = &one;
++        if (T->nf) contrast_entries(T, &cp, &ci, &cx);
++        int ns = T->ns, L = T->L, kc = T->kc;
++        xtx_len q0 = T->nf || T->nn ? q : 0;
++        if (q0) q += (xtx_len) L * ns;
++        if (q > ldm) xtx_error("internal error: contraction outside the cells");
++        /* A permutation or selection needs only a gather. No additions,
++           zero filling, or temporary output panel are necessary. */
++        int B = xtx_block_rows(ldm > kc ? ldm : kc, XTX_BLAS_PANEL);
++        int *src = gather_sources(L, kc, cp, ci, cx);
++        if (src) {
++            for (int g0 = 0, nb; g0 < G; g0 += nb) {
++                nb = B < G - g0 ? B : G - g0;
++                xtx_contraction_work(&work, (double) nb * kc * ns);
++                for (int k = 0; k < kc; k++) {
++                    for (int u = 0; u < ns; u++) {
++                        const double *m = M + (xtx_len) g0 * ldm + q0 + (xtx_len) L * u + src[k];
++                        double *oj = o + (xtx_len) G * cols[u + (xtx_len) ns * k] + g0;
++                        for (int g = 0; g < nb; g++) oj[g] = m[(xtx_len) g * ldm];
++                    }
++                }
++            }
++            xtx_release(tmp);
++            continue;
++        }
++        /* Preserve zero times a non-finite contrast, including products
++           that overflow when the combined contrast is formed. */
++        int finite = 1;
++        for (int k = 0; k < cp[L]; k++) if (!isfinite(cx[k])) { finite = 0; break; }
++        double *buf = xtx_alloc(at_least_one((xtx_len) (B < G ? B : G) * kc), sizeof(double));
++        for (int u = 0; u < ns; u++) {
++            for (int g0 = 0, nb; g0 < G; g0 += nb) {
++                nb = B < G - g0 ? B : G - g0;
++                xtx_contraction_work(&work, ((double) L + kc + cp[L]) * nb);
++                memset(buf, 0, (size_t) kc * nb * sizeof(double));
++                for (int g = 0; g < nb; g++) {
++                    const double *m = M + (xtx_len) (g0 + g) * ldm + q0 + (xtx_len) L * u;
++                    double *row = buf + (xtx_len) g * kc;
++                    for (int f = 0; f < L; f++) {
++                        double v = m[f];
++                        if (v == 0.0 && finite) continue;
++                        for (int k = cp[f]; k < cp[f + 1]; k++)
++                            row[ci[k]] += cx[k] * v;
++                    }
++                }
++                for (int k = 0; k < kc; k++) {
++                    double *oj = o + (xtx_len) G * cols[u + (xtx_len) ns * k] + g0;
++                    for (int g = 0; g < nb; g++) oj[g] = buf[(xtx_len) g * kc + k];
++                }
++            }
++        }
++        xtx_release(tmp);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------
+--- a/c/src/groups.c
++++ b/c/src/groups.c
+@@ -420,10 +420,11 @@
+     int *ord = NULL;
+     if (!sorted) {
+ 	if (n > INT_MAX) xtx_error("too many rows for the crosstab permutation");
+-	xtx_len *pos = (xtx_len *) xtx_alloc((size_t) Ga + 1, sizeof(xtx_len));
+-	memcpy(pos, start, sizeof(xtx_len) * ((size_t) Ga + 1));
+ 	ord = (int *) xtx_alloc((size_t) n, sizeof(int));
+-	for (xtx_len i = 0; i < n; i++) ord[pos[a[i] - 1]++] = (int) i;
++	/* Reuse starts as cursors, then shift the resulting ends back. */
++	for (xtx_len i = 0; i < n; i++) ord[start[a[i] - 1]++] = (int) i;
++	memmove(start + 1, start, (size_t) Ga * sizeof(*start));
++	start[0] = 0;
+     }
+     P->start = start;
+     P->ord = ord;
+@@ -483,10 +484,10 @@
+ 	    pp[g + 1] = c;
+ 	}
+     }
+-    double nnz = 0.0;
+-    for (int g = 0; g < Ga; g++) nnz += pp[g + 1];
+-    if (nnz > INT_MAX) xtx_error("the crosstab has too many entries");
+-    for (int g = 0; g < Ga; g++) pp[g + 1] += pp[g];
++    for (int g = 0; g < Ga; g++) {
++	if (pp[g + 1] > INT_MAX - pp[g]) xtx_error("the crosstab has too many entries");
++	pp[g + 1] += pp[g];
++    }
+     return pp[Ga];
+ }
+ 
+--- a/c/src/gsum.c
++++ b/c/src/gsum.c
+@@ -53,7 +53,8 @@
+ 
+ typedef struct {
+     const gsum_ctx *C;
+-    double ***acc, **wb;
++    double ***acc;
++    const double *ones;
+     int ***F;
+     double ***N;
+     xtx_sums *sums;
+@@ -64,7 +65,7 @@
+     const gsum_ctx *C = job->C;
+     double **acc = job->acc[worker];
+     int **F = job->F[worker];
+-    double **N = job->N[worker], *wb = job->wb[worker];
++    double **N = job->N[worker];
+     const sctx *S = C->S;
+     xtx_len n = S->n;
+     int Q = C->Q;
+@@ -74,7 +75,7 @@
+ 	    int t = C->rterm[it];
+ 	    term_block(&S->t[t], n, i0, nb, F[t], N[t]);
+ 	}
+-	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
++	const double *wb = C->w ? C->w + i0 : job->ones;
+ 	for (int k = 0; k < C->nk; k++) {
+ 	    const int *ck = C->codes[k] + i0;
+ 	    double *a = acc[k];
+@@ -149,10 +150,17 @@
+ 
+ int xtx_core_gsum_fits(const sctx *S, int nk, const int *G)
+ {
+-    double Q = xtx_core_gsum_rows(S);
+-    if (Q <= 2.0 * (S->p + 1.0)) return 1;
+-    for (int k = 0; k < nk; k++) if (Q * G[k] * sizeof(double) > XTX_RED_MAX_BYTES) return 0;
+-    return 1;
++    /* All tables stay live through contraction. The row route works
++       one grouping at a time. Allow one result of that size plus the
++       weight slot, or the shared scratch budget if larger. */
++    double groups = 0;
++    int largest = 0;
++    for (int k = 0; k < nk; k++) {
++        groups += G[k];
++        if (G[k] > largest) largest = G[k];
++    }
++    double cells = groups * xtx_core_gsum_rows(S);
++    return cells <= largest * (S->p + 1.0) || cells * sizeof(double) <= XTX_RED_MAX_BYTES;
+ }
+ 
+ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const int *G,
+@@ -198,7 +206,8 @@
+     }
+     int ***F = (int ***) xtx_alloc(T, sizeof(int **));
+     double ***N = (double ***) xtx_alloc(T, sizeof(double **));
+-    double **wb = (double **) xtx_alloc(T, sizeof(double *));
++    double *ones = w ? NULL : xtx_alloc(BLOCK, sizeof(double));
++    if (ones) for (int r = 0; r < BLOCK; r++) ones[r] = 1.0;
+     for (int t = 0; t < T; t++) {
+ 	F[t] = (int **) xtx_alloc(nta, sizeof(int *));
+ 	N[t] = (double **) xtx_alloc(nta, sizeof(double *));
+@@ -207,7 +216,6 @@
+ 	    F[t][u] = (int *) xtx_alloc(BLOCK, sizeof(int));
+ 	    N[t][u] = (double *) xtx_alloc((size_t) BLOCK * (S.t[u].ns > 0 ? S.t[u].ns : 1), sizeof(double));
+ 	}
+-	wb[t] = (double *) xtx_alloc(BLOCK, sizeof(double));
+     }
+     gsum_ctx C = { &S, toff, x, offset, nx, rterm, nrt, nsimple, nk, Q, codes, w };
+     xtx_sums *sums = (xtx_sums *) xtx_alloc(T, sizeof(xtx_sums));
+@@ -217,7 +225,7 @@
+ 	if (t) for (int k = 0; k < nk; k++) xtx_clear_output(acc[t][k], size[k]);
+ 	xtx_sums_init(&sums[t], xtx_chunk_start(n, T, t + 1, BLOCK) - xtx_chunk_start(n, T, t, BLOCK), work, nk, acc[t], size);
+     }
+-    gsum_job job = { &C, acc, wb, F, N, sums };
++    gsum_job job = { &C, acc, ones, F, N, sums };
+     xtx_reduce_batches(n, T, BLOCK, 1, work, gsum_batch, &job);
+     for (int k = 0; k < nk; k++) xtx_combine(bufs[k], T, size[k]);
+ }
+--- a/c/src/plan.c
++++ b/c/src/plan.c
+@@ -403,7 +403,7 @@
+     for (int b = 0; b < P->n; b++) if (product_to_plan(P, b)) row_program(P, -1, b);
+ }
+ 
+-/* ---- X' diag(w) X with X' diag(w) Y, from one Gram matrix of [X Y] ---- */
++/* ---- X' diag(w) X with X' diag(w) Y, from shared moments ---- */
+ 
+ /* The right hand side Y of X' diag(w) Y: `y` alone when the product has the weights already, or the other factor
+    of diag(w) Y. NONE when the weights differ, or when w * Y is not a product of doubles: it can overflow (int8).
+@@ -455,12 +455,10 @@
+         if (!product_to_plan(P, a) || kind(P, a) == XTX_OP_GRAM_DIAGONAL || !gram(P, a, &d, &w, &by) ||
+             (w != NONE) != weighted || type_of(P, d) != XTX_VALUE_DESIGN) continue;
+         const xtx_value *X = known(P, d), *v = known(P, w);
+-        /* Bound the extra copy of X'X to one column of row data. */
+-        if (X->cols < 1 || X->cols > X->rows / X->cols) continue;
++        if (X->cols < 1 || X->cols >= INT_MAX) continue;
+         if (v && (!is_column(v, X->rows) || (!is_number(v->type) && v->type != XTX_VALUE_LOGICAL))) continue;
+         int *found = P->work, k = 0, later = 0;
+-        /* Keep the extra Y'Y block no larger than the requested X'Y. */
+-        xtx_len room = X->cols;
++        xtx_len width = 0;
+         for (int b = 0; b < n; b++) {
+             int d2, have, y;
+             if (!product_to_plan(P, b) || !response(P, b, &d2, &have, &y) || d2 != d) continue;
+@@ -476,8 +474,10 @@
+                 continue;
+             }
+             if (!is_number(u->type) || (u->ndim != 1 && u->ndim != 2) || u->rows != X->rows || u->cols < 1) continue;
+-            if (u->cols > room) continue;
+-            room -= u->cols;
++            if (u->cols > INT_MAX - X->cols - width) continue;
++            /* Several operands require a contiguous copy in the host. */
++            if (width && (double) X->rows * (width + u->cols) * sizeof(double) > XTX_RED_MAX_BYTES) continue;
++            width += u->cols;
+             found[k++] = b;
+         }
+         if (later) {
+@@ -496,6 +496,9 @@
+             continue;
+         }
+         if (!k) continue;
++        /* Only an explicit response Gram needs an augmented square and
++           a copy of X'X. Otherwise assemble X'X and X'Y directly. */
++        int augment = X->cols <= X->rows / X->cols && width <= X->cols;
+         int at = begin(P, XTX_STEP_GRAM);
+         put(&P->out, a); put(&P->out, d); put(&P->out, w);
+         for (int j = 0; j < k; j++) {
+@@ -504,7 +507,7 @@
+             y = unweighted(P, y, w, have);
+             put(&P->out, found[j]); put(&P->out, y); put(&P->out, 0);
+             P->over[found[j]] = 1;
+-            if (y >= 0) for (int i = 0; i < n; i++) if (product_to_plan(P, i) && response_gram(P, i, y, w)) {
++            if (augment && y >= 0) for (int i = 0; i < n; i++) if (product_to_plan(P, i) && response_gram(P, i, y, w)) {
+                 put(&P->out, i); put(&P->out, y); put(&P->out, 1);
+                 P->over[i] = 1;
+             }
+--- a/c/src/rows.c
++++ b/c/src/rows.c
+@@ -288,8 +288,12 @@
+ void xtx_sums_end(xtx_sums *S)
+ {
+     if (!S->started) return;
+-    sums_flush(S);
+-    for (int a = 0; a < S->count; a++) memcpy(S->part[a], S->total[a], sizeof(double) * (size_t) S->len[a]);
++    /* The last merge can write directly to the caller's buffer. */
++    for (int a = 0; a < S->count; a++) {
++	const double *restrict total = S->total[a];
++	double *restrict part = S->part[a];
++	for (xtx_len j = 0; j < S->len[a]; j++) part[j] = total[j] + part[j];
++    }
+ }
+ 
+ xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len)
+@@ -1315,6 +1319,7 @@
+ struct xtx_sparse {
+     const xtx_jrows *J;
+     int T;
++    scratch *work;  /* both passes enumerate the same rows */
+     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
+ };
+ 
+@@ -1329,7 +1334,7 @@
+     P->J = J;
+     P->T = T;
+     P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
+-    scratch *S = alloc_scratch(T, p, J->nd);
++    P->work = alloc_scratch(T, p, J->nd);
+     int64_t *cnt = P->cnt;
+ 
+     int t;
+@@ -1338,7 +1343,7 @@
+ #endif
+     for (t = 0; t < T; t++) {
+ 	int64_t *c = cnt + (size_t) t * p;
+-	scratch *St = &S[t];
++	scratch *St = &P->work[t];
+ 	for (int j = 0; j < p; j++) c[j] = 0;
+ 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+ 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+@@ -1371,7 +1376,6 @@
+ 	    k += c;
+ 	}
+     }
+-    scratch *S = alloc_scratch(T, p, J->nd);
+     int32_t *i32 = wide ? NULL : (int32_t *) ii;
+     int64_t *i64 = wide ? (int64_t *) ii : NULL;
+ 
+@@ -1381,7 +1385,7 @@
+ #endif
+     for (t = 0; t < T; t++) {
+ 	int64_t *next = cnt + (size_t) t * p;
+-	scratch *St = &S[t];
++	scratch *St = &P->work[t];
+ 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+ 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+ 	    int m = jac_entries(J, i, 0, St);
+@@ -1624,12 +1628,11 @@
+     for (int k = 0; k < nc; k++) {
+ 	int c = cols ? cols[k] : k;
+ 	if (c < 0 || c >= p) xtx_error("internal error: column index out of range");
+-	S.start[c + 1]++;
+-    }
++	S.start[c]++;
++    }
++    /* A stable backward scatter turns the inclusive ends into starts. */
+     for (int c = 0; c < p; c++) S.start[c + 1] += S.start[c];
+-    int *next = (int *) xtx_alloc((size_t) p + 1, sizeof(int));
+-    memcpy(next, S.start, sizeof(int) * ((size_t) p + 1));
+-    for (int k = 0; k < nc; k++) S.pos[next[cols ? cols[k] : k]++] = k;
++    for (int k = nc; k-- > 0;) S.pos[--S.start[cols ? cols[k] : k]] = k;
+     return S;
+ }
+ 
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -290,6 +290,10 @@
+     double *out = p->out + (size_t) j * ld + i;
+     if (!p->b && i == j) {
+         xtx_dsyrk("U", "T", m, p->k, 1.0, a, p->lda, 1.0, out, ld);
++        /* A diagonal tile can extend into the response rectangle. */
++        if (n > m)
++            xtx_dgemm("T", "N", m, n - m, p->k, 1.0, a, p->lda,
++                      a + (size_t) m * p->lda, p->lda, 1.0, out + (size_t) m * ld, ld);
+     } else {
+         const double *b = (p->b ? p->b : p->a) + (size_t) j * p->ldb;
+         xtx_dgemm("T", "N", m, n, p->k, 1.0, a, p->lda, b, p->ldb, 1.0, out, ld);
+@@ -1239,9 +1243,10 @@
+     int *order;
+     gcell *cell;
+     gcol *col;
+-    int **id;          /* per pair of terms, the moment of each (u, v) */
++    int **id;          /* per non-BLAS pair, the moment of each (u, v) */
+     xtx_len len;       /* doubles of all the distinct moments */
+     double scalar;     /* factor work per row */
++    int left, rhs;     /* terms of X and width of a separate response, or 0 */
+     int split, qa;     /* two designs: the terms (and dense columns) of the first, or 0 */
+ } gplan;
+ 
+@@ -1287,22 +1292,22 @@
+     return C;
+ }
+ 
+-static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
++static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs)
+ {
+     gplan G;
+     G.split = split;
++    G.rhs = rhs;
++    G.left = S->nt - (rhs != 0);
+     G.qa = 0;
+     for (int t = 0; t < split; t++) if (P->off[t] >= 0) G.qa += S->t[t].ns;
+-    int nt = S->nt, np = nt * (nt + 1) / 2;
+-    G.id = (int **) xtx_alloc(np > 0 ? np : 1, sizeof(int *));
++    int nt = S->nt;
+     xtx_len count = 0, klen = 0, ncols = 0, clen = 0, pairs = 0, flen = 0;
+-    for (int t = 0, q = 0; t < nt; t++) {
++    for (int t = 0; t < nt; t++) {
+ 	const sterm *B = &S->t[t];
+ 	ncols += B->ns;
+ 	clen += (xtx_len) B->ns * B->nn;
+-	for (int s = 0; s <= t; s++, q++) {
++	for (int s = 0; s <= t && s < G.left; s++) {
+ 	    const sterm *A = &S->t[s];
+-	    G.id[q] = NULL;
+ 	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
+ 	    xtx_len c = (xtx_len) A->ns * B->ns;
+ 	    count += c;
+@@ -1336,8 +1341,11 @@
+ 	}
+     }
+     G.len = 0;
+-    for (int t = 0, q = 0; t < nt; t++)
+-	for (int s = 0; s <= t; s++, q++) {
++    /* Assembly consumes ids only for the pairs outside the dense product. */
++    G.id = (int **) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(int *));
++    xtx_len q = 0;
++    for (int t = 0; t < nt; t++)
++	for (int s = 0; s <= t && s < G.left; s++) {
+ 	    const sterm *A = &S->t[s], *B = &S->t[t];
+ 	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
+ 	    gcell C = union_cell(A, B);
+@@ -1346,7 +1354,7 @@
+ 	    int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
+ 	    if (cell == seen) G.cell[cell] = C;
+ 	    int ns = A->ns;
+-	    G.id[q] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
++	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
+ 	    for (int v = 0; v < B->ns; v++)
+ 		for (int u = 0; u < ns; u++) {
+ 		    if (s == t && u > v) continue;
+@@ -1373,8 +1381,8 @@
+ 			m->off = G.len;
+ 			G.len += C.len;
+ 		    }
+-		    G.id[q][u + ns * v] = id;
+-		    if (s == t) G.id[q][v + ns * u] = id;
++		    ids[u + ns * v] = id;
++		    if (s == t) ids[v + ns * u] = id;
+ 		}
+ 	}
+     G.nm = km.n;
+@@ -1413,7 +1421,7 @@
+    [A's factors, B's other factors, ns, nt]: in place for a single moment
+    in the same order, else copied to scratch allocated only for that pair. */
+ static const double *pair_moments(const gplan *G, const double *own, const sterm *A, const sterm *B,
+-				  int q, int nx, const int *xpos)
++				  xtx_len q, int nx, const int *xpos)
+ {
+     int nd = 0, nrc[2 * SMAXC], stride[2 * SMAXC], idx[2 * SMAXC], ordered = 1;
+     const gcell *C = &G->cell[G->m[G->id[q][0]].cell];
+@@ -1480,7 +1488,7 @@
+ 		}
+ 	    const double *right = (w ? WB : P->buf) + (size_t) BLOCK * G->qa;
+ 	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
+-	    int m = G->split ? G->qa : qd;
++	    int m = G->split ? G->qa : qd - G->rhs;
+ 	    if (packed) *packed = p;
+ 	    else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
+ 	}
+@@ -1640,33 +1648,32 @@
+     /* Gram assembly only reads the upper triangle, even with weights.
+        A rectangular transpose product needs every tile. */
+     int split = pairs ? pairs->split : 0;
+-    reduce_products(S->n, T, work, split ? pairs->qa : q, split ? q - pairs->qa : pairs ? q : K,
++    int m = split ? pairs->qa : pairs ? q - pairs->rhs : q;
++    int n = split ? q - pairs->qa : pairs ? q : K;
++    reduce_products(S->n, T, work, m, n,
+                     pairs != NULL && !split, scalar, moment_batch, &job, &job.packed);
+     moment_combine(ws, T, nacc, len, lg);
+ }
+ 
+-/* The columns of Y (n x K, finite) appended to the design as K more
+-   terms, each one numeric variable: X'WX of the design then gives, in its
+-   last K rows and columns, X'WY and Y'WY, from the same pass over the
+-   rows.  Every other term, and every pair of them, is computed as without
+-   Y (the same moments in the same order); with an intercept or numeric
+-   terms the columns of Y join the dense part, whose BLAS product then has
+-   K more columns. */
+-static void add_columns(sctx *S, const double *y, int K)
+-{
+-    sterm *t = (sterm *) xtx_alloc(S->nt + K > 0 ? S->nt + K : 1, sizeof(sterm));
++/* One matrix term for X'WY, with offsets relative to its own output.
++   For the augmented square keep separate terms so assembly of Y'WY
++   needs only scalar scratch. */
++static void add_columns(sctx *S, const double *y, int K, int separate)
++{
++    int nt = separate ? 1 : K, width = separate ? K : 1;
++    sterm *t = (sterm *) xtx_alloc(S->nt + nt, sizeof(sterm));
+     if (S->nt > 0) memcpy(t, S->t, sizeof(sterm) * (size_t) S->nt);
+     size_t sz = xtx_core_term_store(1);
+-    char *store = (char *) xtx_alloc(K > 0 ? (size_t) K : 1, sz);
+-    for (int k = 0; k < K; k++) {
+-	sterm *T = &t[S->nt + k];
+-	xtx_core_term_begin(T, S->p + k, 1, 1, store + (size_t) k * sz);
+-	xtx_core_term_numeric(T, 0, y + (xtx_len) k * S->n, 1);
+-	xtx_core_term_end(T);
++    char *store = (char *) xtx_alloc(nt, sz);
++    for (int k = 0; k < nt; k++) {
++        sterm *T = &t[S->nt + k];
++        xtx_core_term_begin(T, separate ? 0 : S->p + k, width, 1, store + (size_t) k * sz);
++        xtx_core_term_numeric(T, 0, y + (xtx_len) k * S->n, width);
++        xtx_core_term_end(T);
+     }
+     S->t = t;
+-    S->nt += K;
+-    S->p += K;
++    S->nt += nt;
++    if (!separate) S->p += K;
+ }
+ 
+ /* Terms with factors and a single column (two levels, a logical) as numeric
+@@ -1709,15 +1716,15 @@
+     xtx_len lg;        /* doubles of the dense part's product */
+ };
+ 
+-static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split)
++static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs)
+ {
+     q->S = *S;
+     if (!split) add_dummies(&q->S);
+     S = &q->S;
+     q->P = dense_part(S, NULL);
+-    q->G = gram_plan(S, &q->P, weighted, split);
++    q->G = gram_plan(S, &q->P, weighted, split, rhs);
+     q->weighted = weighted;
+-    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) q->P.q * q->P.q;
++    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+     q->ws = NULL;
+     q->buf = NULL;
+ }
+@@ -1725,8 +1732,8 @@
+ double xtx_gram_sum_work(const xtx_gram_sum *q, double *acc)
+ {
+     *acc = (double) (q->G.len + q->lg);
+-    /* Pack q columns and update the actual output rectangle. For an
+-       unsplit Gram, lg is the same q by q square as before. */
++    /* Pack q columns and update the actual output rectangle. A separate
++       response adds columns but no rows to the accumulator. */
+     return q->G.scalar + (double) q->lg + q->P.q + q->S.nt + 1.0;
+ }
+ 
+@@ -1762,17 +1769,20 @@
+ 
+ /* The moments of worker 0, contracted pair by pair into Gout (p x p; for two
+    designs, whose offsets are their own, pa x pb). */
+-static void gram_sum_assemble(const xtx_gram_sum *q, xtx_len pa, xtx_len pb, double *Gout)
++static void gram_sum_assemble(const xtx_gram_sum *q, xtx_len pa, xtx_len pb, double *Gout, double *rhs)
+ {
+     const sctx *S = &q->S;
+     const dpart *P = &q->P;
+     const double *own = q->ws[0].acc[0], *Gd = q->ws[0].Gd;
+     int qd = P->q;
+-    int split = q->G.split, qa = split ? q->G.qa : 0, ldd = split ? qa : qd;
++    int split = q->G.split, qa = split ? q->G.qa : 0, ldd = split ? qa : qd - q->G.rhs;
++    int left = q->G.left;
++    if (rhs) xtx_clear_output(rhs, pa * q->G.rhs);
+     xtx_clear_output(Gout, pa * pb);
+     double cwork = 0;
+-    for (int t = 0, i = 0; t < S->nt; t++)
+-	for (int s = 0; s <= t; s++, i++) {
++    xtx_len i = 0;
++    for (int t = 0; t < S->nt; t++)
++	for (int s = 0; s <= t && s < left; s++) {
+ 	    if (!in_plan(split, s, t)) continue;
+ 	    void *mark = xtx_mark();
+ 	    const sterm *A = &S->t[s], *B = &S->t[t];
+@@ -1788,11 +1798,24 @@
+ 			buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
+ 		    }
+ 	    } else {
+-		M = pair_moments(&q->G, own, A, B, i, nx, xpos);
+-	    }
+-	    gram_block(A, B, s == t, !split && s != t, M, nx, xpos, Gout, (int) pa, &cwork);
++		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
++	    }
++	    gram_block(A, B, s == t, !split && t < left && s != t, M, nx, xpos,
++                       t < left ? Gout : rhs, (int) pa, &cwork);
+ 	    xtx_release(mark);
+ 	}
++}
++
++static void run_gram(const sctx *S, const double *w, int split, int K, int nthreads,
++                     int pa, int pb, double *out, double *rhs)
++{
++    xtx_gram_sum q;
++    gram_sum_init(&q, S, w != NULL, split, K);
++    double acc, work = xtx_gram_sum_work(&q, &acc);
++    int T = nthreads > 1 ? xtx_reduce_threads(nthreads, xtx_block_count(S->n, BLOCK), (double) S->n * work, acc) : 1;
++    gram_sum_workers(&q, T);
++    moment_reduce(&q.S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
++    gram_sum_assemble(&q, pa, pb, out, rhs);
+ }
+ 
+ /* X'WX (p x p), from its distinct moments (gram_plan()), read by pair of
+@@ -1805,17 +1828,38 @@
+    with their own moments, added in order (see xtx_reduce_threads()).  With
+    Y (or NULL), that of [X Y] (add_columns()). */
+ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int K,
+-			  int nthreads, double *Gout)
++                          int nthreads, double *Gout)
+ {
+     sctx S = *S0;
+-    if (Y && K > 0) add_columns(&S, Y, K);
+-    xtx_gram_sum q;
+-    gram_sum_init(&q, &S, w != NULL, 0);
+-    double acc, work = xtx_gram_sum_work(&q, &acc);
+-    int T = nthreads > 1 ? xtx_reduce_threads(nthreads, xtx_block_count(S.n, BLOCK), (double) S.n * work, acc) : 1;
+-    gram_sum_workers(&q, T);
+-    moment_reduce(&q.S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
+-    gram_sum_assemble(&q, S.p, S.p, Gout);
++    if (Y && K > 0) add_columns(&S, Y, K, 0);
++    run_gram(&S, w, 0, 0, nthreads, S.p, S.p, Gout, NULL);
++}
++
++int xtx_core_struct_pair(const sctx *S0, const double *w, const double *Y, int K,
++                         int nthreads, double *G, double *rhs)
++{
++    sctx S = *S0;
++    if (!Y || K < 1 || S.p > INT_MAX - K || S.nt == INT_MAX) return 0;
++    /* Bound additional packed columns and moments across workers. Each
++       response needs at most one moment per numeric product and level. */
++    double extra = (w ? 2.0 : 1.0) * BLOCK;
++    double shared = 0;
++    for (int t = 0; t < S.nt; t++) {
++        const sterm *a = &S.t[t];
++        extra += (double) a->L * a->ns;
++        /* Sparse pairs also need moment records, ids, order and hash
++           storage (up to four slots per key at half load). */
++        if (a->L > 1)
++            shared += (double) a->ns * (sizeof(gmoment) + 6 * sizeof(int) +
++                                        sizeof(xtx_len) + (5 + a->nn) * sizeof(uintptr_t));
++    }
++    double bytes = extra * K * sizeof(double);
++    double available = XTX_RED_MAX_BYTES - shared * K;
++    if (bytes > available) return 0;
++    if (nthreads * bytes > available) nthreads = (int) (available / bytes);
++    add_columns(&S, Y, K, 1);
++    run_gram(&S, w, 0, K, nthreads, S.p, S.p, G, rhs);
++    return 1;
+ }
+ 
+ /* Are two designs the same arrays, term by term? */
+@@ -1897,13 +1941,7 @@
+ 	    size += cells * S.t[s].ns * S.t[t].ns;
+ 	    if (size > cap) return 0;
+ 	}
+-    xtx_gram_sum q;
+-    gram_sum_init(&q, &S, w != NULL, na);
+-    double acc, work = xtx_gram_sum_work(&q, &acc);
+-    int T = nthreads > 1 ? xtx_reduce_threads(nthreads, xtx_block_count(S.n, BLOCK), (double) S.n * work, acc) : 1;
+-    gram_sum_workers(&q, T);
+-    moment_reduce(&S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
+-    gram_sum_assemble(&q, A->p, B->p, out);
++    run_gram(&S, w, na, 0, nthreads, A->p, B->p, out, NULL);
+     return 1;
+ }
+ 
+@@ -1912,7 +1950,7 @@
+ xtx_gram_sum *xtx_gram_sum_new(const sctx *S)
+ {
+     xtx_gram_sum *q = (xtx_gram_sum *) xtx_alloc(1, sizeof(xtx_gram_sum));
+-    gram_sum_init(q, S, 1, 0);
++    gram_sum_init(q, S, 1, 0, 0);
+     return q;
+ }
+ 
+@@ -1938,7 +1976,7 @@
+ void xtx_gram_sum_end(xtx_gram_sum *q, double *G)
+ {
+     moment_combine(q->ws, q->T, 1, &q->G.len, q->lg);
+-    gram_sum_assemble(q, q->S.p, q->S.p, G);
++    gram_sum_assemble(q, q->S.p, q->S.p, G, NULL);
+ }
+ 
+ /* One block of the contraction, for the host assembling moments itself:
+@@ -2391,17 +2429,6 @@
+     for (int t = 0; t < S->nt; t++) xtx_core_xty_term(&S->t[t], q->ws[0].acc[t], 1, S->p, g);
+ }
+ 
+-/* `len` doubles at an address that is a multiple of 64 bytes.  A BLAS
+-   routine can round differently according to the alignment of its
+-   arguments (it handles the unaligned head of a vector apart); with
+-   operands always aligned the same way, the same row gives the same bits
+-   in every call. */
+-static double *alloc_aligned(size_t len)
+-{
+-    char *p = xtx_alloc(len * sizeof(double) + 64, 1);
+-    return (double *) (p + ((64 - ((uintptr_t) p & 63)) & 63));
+-}
+-
+ /* diag(X S X'), S symmetric: row i is x_i' S x_i.  The columns split into
+    the dense part z (terms with one level: the intercept and products of
+    numeric variables, non-zero in every row) and the terms with factors
+@@ -2418,8 +2445,9 @@
+                 s < t (0-based terms): C_s S_st C_t'.
+    Entries of the lists for terms of the dense part are ignored.  Rows are
+    computed in blocks of BLOCK rows, each the same on any number of
+-   threads.  Sdd is qd x qd, in the order of dense_part(). */
+-void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double *const *atab_in,
++   threads.  Sdd is qd x qd in the order of dense_part(), upper triangle
++   with the off-diagonal entries doubled. */
++void xtx_core_struct_predict(const sctx *Sp, const double *U, const double *const *atab_in,
+ 			  const double *const *stab_in, int np, const int *pr,
+ 			  const double *const *ptab, int nthreads_req, double *o,
+                           const double *const *coef, double *xb)
+@@ -2434,17 +2462,6 @@
+ 	Bk[t] = alloc_blocks(&S, &DP[t], 1);
+     }
+     int qd = DP[0].q;
+-    /* z' S_dd z = sum_j z_j w_j with w = z U, U the upper triangle of S_dd
+-       with its off-diagonal entries doubled: a triangular product (half the
+-       work of S_dd z), one block of rows at a time. */
+-    double *U = NULL;
+-    if (qd > 0) {
+-	U = alloc_aligned((size_t) qd * qd);
+-	for (int j = 0; j < qd; j++)
+-	    for (int i = 0; i < qd; i++)
+-		U[i + (size_t) qd * j] = i < j ? 2.0 * Sdd_in[i + (size_t) qd * j]
+-		    : i == j ? Sdd_in[i + (size_t) qd * j] : 0.0;
+-    }
+     /* per thread: Z' (qd x BLOCK, a row of Z per column), and W' = U' Z' */
+     double **Zt = (double **) xtx_alloc(nthreads, sizeof(double *));
+     double **Wt = (double **) xtx_alloc(nthreads, sizeof(double *));
+--- a/r/R/algebra.R
++++ b/r/R/algebra.R
+@@ -1563,45 +1563,36 @@
+     out
+ }
+ 
+-## The Gram matrix of [X z] when the structured kernels can take z as one more numeric
+-## variable of the design (the bounds of xtx_struct_ok() on its values,
+-## those of xtx_gram() on the weights): every entry is then the sum that
+-## the two products below would add, over the same rows in the same
+-## blocks, and the moments of X'WX among the columns of X are those of
+-## xtx_gram() itself, but X'Wz comes from the BLAS product of the dense
+-## columns with z among them (and from the moments of z by cell of each
+-## term with factors) instead of a product of its own, which may round
+-## differently in the last bits. Returns NULL outside the structured path.
+-xtx_response_gram <- function(x, z, w = NULL) {
++## Share the design moments for X'WX and X'Wz. Dense products and
++## per-cell sums may round differently in the last bits. On decline keep
++## the original order since (w * X)'z and X'(w * z) may overflow differently.
++xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
+     n <- nrow(x)
+-    if (
+-        !xtx_is_comb(x) &&
+-            xtx_struct_ok(x) &&
+-            is.double(z) &&
+-            (if (is.matrix(z)) nrow(z) == n else length(z) == n) &&
+-            (is.null(w) || (is.numeric(w) && length(w) == n)) &&
+-            xtx_can_fold(z, w)
+-    ) {
+-        return(xtx_struct_gram(x, xtx_row_vector(w, n), if (is.matrix(z) || is.null(attributes(z))) z else as.vector(z)))
+-    }
+-    NULL
+-}
+-
+-## Extract requested blocks of the symmetric product of [X Y]. NULL: the
+-## caller evaluates the original expressions in their original order, as
+-## (w * X)'Y and X'(w * Y) can overflow differently.
+-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
+-    G <- xtx_response_gram(x, z, w)
+-    if (is.null(G)) return(NULL)
++    if (xtx_is_comb(x) || !xtx_struct_ok(x) || !is.double(z) ||
++        (if (is.matrix(z)) nrow(z) != n else length(z) != n) ||
++        (!is.null(w) && (!is.numeric(w) || length(w) != n)) || !xtx_can_fold(z, w)) {
++        return(NULL)
++    }
++    w <- xtx_row_vector(w, n)
++    cn <- colnames(x)
++    yn <- colnames(z)
++    if (!is.matrix(z) && !is.null(attributes(z))) z <- as.vector(z)
++    if (!response_gram) {
++        dn <- list(list(cn, cn), list(cn, yn))
++        out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn)
++        if (!is.null(out)) names(out) <- c("xtx", "xty")
++        return(out)
++    }
++    G <- xtx_struct_gram(x, w, z)
+     ix <- seq_len(ncol(x))
+     iy <- ncol(x) + seq_len(NCOL(z))
+-    cn <- colnames(x)
+-    yn <- colnames(z)
+-    out <- list(xtx = G[ix, ix, drop = FALSE], xty = G[ix, iy, drop = FALSE])
+-    dimnames(out$xtx) <- list(cn, cn)
+-    dimnames(out$xty) <- list(cn, yn)
+-    if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
+-    out
++    xx <- G[ix, ix, drop = FALSE]
++    xy <- G[ix, iy, drop = FALSE]
++    yy <- G[iy, iy, drop = FALSE]
++    dimnames(xx) <- list(cn, cn)
++    dimnames(xy) <- list(cn, yn)
++    if (!is.null(yn)) dimnames(yy) <- list(yn, yn)
++    list(xtx = xx, xty = xy, yty = yy)
+ }
+ 
+ ## A plain design with row scales that the structured kernels can handle
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -173,7 +173,7 @@
+     list(ids[keep], values[keep])
+ }
+ 
+-## X'WX, X'WY and Y'WY from the Gram matrix of cbind(X, Y).
++## Share X'WX and X'WY. Only form the augmented Gram when Y'WY is requested.
+ xtx_step_gram <- function(ids, get) {
+     X <- get(ids[2L])
+     w <- if (!is.na(ids[3L])) as.double(get(ids[3L]))
+@@ -182,23 +182,20 @@
+     ys <- lapply(of, get)
+     Y <- if (length(ys) == 1L) ys[[1L]] else do.call(cbind, ys)
+     if (!is.double(Y)) storage.mode(Y) <- "double"
+-    p <- ncol(X)
+-    G <- xtx_response_gram(X, Y, w)
+-    if (is.null(G)) return(NULL)
+-    last <- p + cumsum(vapply(ys, NCOL, 1L))
+-    cn <- colnames(X)
+-    block <- function(i, j, a, b) {
+-        out <- G[i, j, drop = FALSE]
+-        dimnames(out) <- if (!is.null(a) || !is.null(b)) list(a, b)
+-        out
+-    }
++    z <- xtx_gram_xty(X, Y, w, response_gram = any(parts[3L, ] != 0L))
++    if (is.null(z)) return(NULL)
++    last <- cumsum(vapply(ys, NCOL, 1L))
+     values <- lapply(seq_len(ncol(parts)), function(k) {
++        own <- parts[3L, k] != 0L
++        if (length(ys) == 1L) return(if (own) z$yty else z$xty)
+         i <- match(parts[2L, k], of)
+         j <- seq.int(to = last[i], length.out = NCOL(ys[[i]]))
+         yn <- colnames(ys[[i]])
+-        if (parts[3L, k]) block(j, j, yn, yn) else block(seq_len(p), j, cn, yn)
++        out <- if (own) z$yty[j, j, drop = FALSE] else z$xty[, j, drop = FALSE]
++        dimnames(out) <- if (!own) list(colnames(X), yn) else if (!is.null(yn)) list(yn, yn)
++        out
+     })
+-    list(c(ids[1L], parts[1L, ]), c(list(block(seq_len(p), seq_len(p), cn, cn)), values))
++    list(c(ids[1L], parts[1L, ]), c(list(z$xtx), values))
+ }
+ 
+ ## X b and diag(X V X').
+--- a/r/R/primitives_lookup.R
++++ b/r/R/primitives_lookup.R
+@@ -338,7 +338,7 @@
+     if (is.null(mt) || is.null(mf)) {
+         return(NULL)
+     }
+-    ctr <- xtx_center_memory(mt, mf, x$contrasts, cache = attr(x$setup, "xtx_shared"))
++    ctr <- xtx_center_memory(mt, mf, x$contrasts, cache = attr(x$setup, "xtx_shared"), design = x)
+     if (is.null(ctr)) {
+         return(NULL)
+     }
+--- a/r/R/qr.R
++++ b/r/R/qr.R
+@@ -421,9 +421,8 @@
+ ## the design of the shifted frame X~ = X T and T unit upper triangular, or
+ ## NULL. As xtx_center() does for remote designs: only variables whose mean
+ ## is large compared with their spread, and only when such a T exists
+-## (checked on prototype rows built, like the shifted design, from the
+-## frame's columns as stored).
+-xtx_center_memory <- function(mt, mf, contrasts, cache = NULL) {
++## (from the terms themselves, or checked on prototype rows).
++xtx_center_memory <- function(mt, mf, contrasts, cache = NULL, design = NULL) {
+     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
+     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
+         return(NULL)
+@@ -451,6 +450,20 @@
+     hit <- xtx_center_cached(cache, means$shift)
+     if (!is.null(hit)) {
+         return(hit)
++    }
++    ## When removing a shifted variable always leaves an earlier term
++    ## with the same contrasts, the expansion needs no prototype solve.
++    if (!is.null(design)) {
++        shift <- means$shift
++        terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(mf)) - 1L)
++        if (!is.null(terms)) {
++            Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift, NULL)
++            if (is.null(Tm)) return(NULL)
++            if (!is.null(cache)) {
++                cache$center_closed[[xtx_center_key(shift)]] <- list(K = terms[[1L]], member = terms[[2L]], names = names(shift))
++            }
++            return(list(shift = shift, T = Tm))
++        }
+     }
+     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
+     attr(m0, "terms") <- mt
+--- a/r/src/init.c
++++ b/r/src/init.c
+@@ -112,6 +112,7 @@
+     {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
+     {"xtx_center_shift", (DL_FUNC) &xtx_call_center_shift, 1},
+     {"xtx_center_check", (DL_FUNC) &xtx_call_center_check, 3},
++    {"xtx_center_terms", (DL_FUNC) &xtx_call_center_terms, 2},
+     {"xtx_center_closed", (DL_FUNC) &xtx_call_center_closed, 4},
+     {"xtx_qr_factor", (DL_FUNC) &xtx_call_qr_factor, 4},
+     {"xtx_qr_solve", (DL_FUNC) &xtx_call_qr_solve, 5},
+@@ -121,6 +122,7 @@
+     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
+     {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 2},
+     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 4},
++    {"xtx_struct_pair", (DL_FUNC) &xtx_struct_pair, 5},
+     {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 3},
+     /* 3fya */
+     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
+--- a/r/src/kernels.c
++++ b/r/src/kernels.c
+@@ -364,6 +364,23 @@
+     return ok ? out : R_NilValue;
+ }
+ 
++SEXP xtx_call_center_terms(SEXP x, SEXP vars)
++{
++    xtx_design D;
++    sctx S;
++    xtx_read_design(&D, x);
++    design_terms(&S, &D, D.vars);
++    int nv = LENGTH(vars);
++    SEXP out = PROTECT(allocVector(VECSXP, 2));
++    SEXP K = PROTECT(allocMatrix(REALSXP, S.p, S.p));
++    SEXP member = PROTECT(allocMatrix(INTSXP, nv, S.p));
++    int ok = xtx_center_terms(&S, nv, INTEGER_RO(vars), REAL(K), INTEGER(member));
++    SET_VECTOR_ELT(out, 0, K);
++    SET_VECTOR_ELT(out, 1, member);
++    UNPROTECT(3);
++    return ok ? out : R_NilValue;
++}
++
+ SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift, SEXP T)
+ {
+     int p = ncols(K);
+--- a/r/src/structured.c
++++ b/r/src/structured.c
+@@ -231,8 +231,8 @@
+     return ScalarReal(width);
+ }
+ 
+-/* X'WX (p x p); with Y (or NULL), that of [X Y] (see xtx_core_struct_gram()). */
+-SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
++/* With dimnames for the two outputs, write X'WX and X'WY directly. */
++static SEXP struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
+ {
+     sctx S;
+     PROTECT(build_sctx(&S, x));
+@@ -245,10 +245,37 @@
+     }
+     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
+     if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
++    if (!isNull(dn)) {
++	if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
++	SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
++	SEXP rhs = PROTECT(allocMatrix(REALSXP, S.p, K));
++	if (!xtx_core_struct_pair(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs))) {
++	    UNPROTECT(3);
++	    return R_NilValue;
++	}
++	setAttrib(G, R_DimNamesSymbol, VECTOR_ELT(dn, 0));
++	setAttrib(rhs, R_DimNamesSymbol, VECTOR_ELT(dn, 1));
++	SEXP out = PROTECT(allocVector(VECSXP, 2));
++	SET_VECTOR_ELT(out, 0, G);
++	SET_VECTOR_ELT(out, 1, rhs);
++	UNPROTECT(4);
++	return out;
++    }
++    if (K > INT_MAX - S.p || K > INT_MAX - S.nt) error("too many response columns");
+     SEXP G = PROTECT(allocMatrix(REALSXP, S.p + K, S.p + K));
+     xtx_core_struct_gram(&S, w, Y, K, asInteger(nthreads_), REAL(G));
+     UNPROTECT(2);
+     return G;
++}
++
++SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
++{
++    return struct_gram(x, w_, Y_, nthreads_, R_NilValue);
++}
++
++SEXP xtx_struct_pair(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
++{
++    return struct_gram(x, w_, Y_, nthreads_, dn);
+ }
+ 
+ /* A lower bound on the absolute value of every non-zero entry of the
+--- a/r/src/xtx.h
++++ b/r/src/xtx.h
+@@ -72,6 +72,7 @@
+ SEXP xtx_call_center_rows(SEXP);
+ SEXP xtx_call_center_shift(SEXP);
+ SEXP xtx_call_center_check(SEXP, SEXP, SEXP);
++SEXP xtx_call_center_terms(SEXP, SEXP);
+ SEXP xtx_call_center_closed(SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_call_qr_factor(SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
+@@ -81,6 +82,7 @@
+ SEXP xtx_gsum_fits(SEXP, SEXP);
+ SEXP xtx_dense_quad(SEXP, SEXP, SEXP);
+ SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP);
++SEXP xtx_struct_pair(SEXP, SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP);
+ /* 3fya */
+ SEXP xtx_contract_xty(SEXP, SEXP, SEXP);

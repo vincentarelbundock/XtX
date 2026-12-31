@@ -1,0 +1,20 @@
+--- a/notes/optimization-audit/followup/quadratic/study.c
++++ b/notes/optimization-audit/followup/quadratic/study.c
+@@ -109,9 +109,14 @@
+         ((int *) codes[0])[0]=2;
+         x[0]=1;
+         memset(V,0,sizeof(double)*p*p);
+-        V[0]=V[p+1]=1e16;
+-        V[p]=V[1]=-1e16;
+-        V[(p-2)*(p+1)]=1;
++        /* Dense columns i, j, k all equal 1. V is positive semidefinite
++           and x'Vx = A (i-k)^2 + 2 j (i-k) + j^2 = 1. */
++        x[n]=1;
++        int j=p-2, k=p-1;
++        V[0]=V[k*(p+1)]=1e32;
++        V[k*p]=V[k]=-1e32;
++        V[j*(p+1)]=V[j*p]=V[j]=1;
++        V[j*p+k]=V[k*p+j]=-1;
+         for (int k=0;k<2;k++) {
+             S.n=n-k;
+             xtx_jrows J;

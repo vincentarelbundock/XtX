@@ -1,0 +1,11 @@
+row_major,policy,different_doubles
+0,base,0
+0,rows,32
+0,axis,32
+0,grid,30
+0,ordered,0
+1,base,0
+1,rows,32
+1,axis,32
+1,grid,30
+1,ordered,0

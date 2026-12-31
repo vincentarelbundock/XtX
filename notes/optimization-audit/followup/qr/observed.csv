@@ -1,0 +1,9 @@
+kind,p,full,trials
+add,32,31,32
+cross,32,32,32
+add,64,11,32
+cross,64,32,32
+add,128,4,32
+cross,128,26,32
+add,256,0,32
+cross,256,24,32

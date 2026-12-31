@@ -1,0 +1,142 @@
+--- a/cells.c
++++ b/cells.c
+@@ -56,7 +56,7 @@
+    of row i is 1 (ids NULL), ids[i], or, with a and b,
+    ids[a[i] - 1 + na (b[i] - 1)]. */
+ typedef struct {
+-    int m, terms, na, nb;
++    int m, terms, na;
+     const int *coordinates, *ids, *a, *b;
+ } pair_block;
+ enum { ONE, FACTOR, BYROW, TABLE };  /* how a block finds the group of a row */
+@@ -618,7 +618,14 @@
+     pair_block *B = (pair_block *) xtx_alloc(at_least_one(P->npair), sizeof(pair_block));
+     memset(B, 0, sizeof(pair_block) * (size_t) P->npair);
+     const int **codes = (const int **) xtx_alloc(D->nf, sizeof(int *));
+-    for (int f = 0; f < D->nf; f++) codes[f] = codes_of(D, f);
++    /* Validate once per factor before using its codes both as slots and
++       as subscripts into every table involving that factor. */
++    for (int f = 0; f < D->nf; f++) {
++	codes[f] = codes_of(D, f);
++	int levels = levels_of(D, f), bad = 0;
++	for (int i = 0; i < P->n; i++) bad |= codes[f][i] < 1 || codes[f][i] > levels;
++	if (bad) xtx_error("invalid Gram code");
++    }
+     double total = 0;
+     for (int g = 0; g < P->npair; g++) {
+ 	const int *h = take(&r, 5, 0, INT_MAX);
+@@ -628,14 +635,16 @@
+ 	b->terms = h[4];
+ 	total += (double) b->m * b->terms;
+ 	b->coordinates = take(&r, b->terms, 1, P->q * P->q);
+-	if (h[1] == FACTOR) b->ids = codes[h[2]];
+-	if (h[1] == BYROW) b->ids = take_any(&r, P->n);
++	if (h[1] == FACTOR) {
++	    if (b->m != levels_of(D, h[2])) invalid_plan();
++	    b->ids = codes[h[2]];
++	}
++	if (h[1] == BYROW) b->ids = take(&r, P->n, 1, b->m);
+ 	if (h[1] == TABLE) {
+ 	    b->a = codes[h[2]];
+ 	    b->b = codes[h[3]];
+ 	    b->na = levels_of(D, h[2]);
+-	    b->nb = levels_of(D, h[3]);
+-	    b->ids = take_any(&r, (double) b->na * b->nb);
++	    b->ids = take_any(&r, (double) b->na * levels_of(D, h[3]));
+ 	}
+     }
+     if (r.at != r.len || total != P->nmoment) invalid_plan();
+@@ -645,47 +654,62 @@
+ static void pair_moments(int n, int q, const double *const *basis, const double *w,
+                          int nblocks, const pair_block *blocks, double *out)
+ {
+-    int width = 1;
+-    for (int k = 0; k < nblocks; k++) if (blocks[k].terms > width) width = blocks[k].terms;
+-    const double **u = (const double **) xtx_alloc(width, sizeof(double *));
+-    const double **v = (const double **) xtx_alloc(width, sizeof(double *));
++    /* Keep each row panel hot across all groupings. Their independent
++       partial-sum intervals are whole multiples of BLOCK. */
++    xtx_sums *sums = xtx_alloc(at_least_one(nblocks), sizeof(xtx_sums));
++    int *slot = xtx_alloc(BLOCK, sizeof(int));
++    double *one = xtx_alloc(BLOCK, sizeof(double));
++    double work = 0;
++    for (int r = 0; r < BLOCK; r++) one[r] = 1;
++    double *start = out;
+     for (int k = 0; k < nblocks; k++) {
+         const pair_block *b = blocks + k;
+         int m = b->m, t = b->terms;
+         if (m < 1 || t < 1) xtx_error("invalid Gram block dimensions");
+-        for (int j = 0; j < t; j++) {
+-            int c = b->coordinates[j] - 1;
+-            if (c < 0 || c / q >= q) xtx_error("invalid Gram coordinate");
+-            u[j] = c % q ? basis[c % q] : NULL;
+-            v[j] = c / q ? basis[c / q] : NULL;
+-        }
+-        xtx_zero(out, (xtx_len) m * t);
+         xtx_len size = (xtx_len) m * t;
+-        xtx_sums sums;
+-        xtx_sums_init(&sums, n, 2 * t, 1, &out, &size);
+-        for (int from = 0, to; from < n; from = to) {
+-            to = from + (int) xtx_sums_room(&sums, n - from);
+-            for (int i = from; i < to; i++) {
+-                interrupt(i);
+-                int key = i;
+-                if (b->a) {
+-                    if (b->a[i] < 1 || b->a[i] > b->na || b->b[i] < 1 || b->b[i] > b->nb)
+-                        xtx_error("invalid Gram code");
+-                    key = b->a[i] - 1 + b->na * (b->b[i] - 1);
++        xtx_zero(out, size);
++        xtx_sums_init(sums + k, n, 2. * t, 1, &out, &size);
++        out += size;
++    }
++    for (int i = 0, nr; i < n; i += nr) {
++        out = start;
++        nr = n - i < BLOCK ? n - i : BLOCK;
++        const double *wi = w ? w + i : one;
++        for (int k = 0; k < nblocks; k++) {
++            const pair_block *b = blocks + k;
++            int m = b->m;
++            const int *ids;
++            if (b->a) {
++                for (int r = 0; r < nr; r++) {
++                    int a = b->a[i + r], l = b->b[i + r];
++                    slot[r] = b->ids[a - 1 + (xtx_len) b->na * (l - 1)];
++                    if (slot[r] < 1 || slot[r] > m) xtx_error("invalid Gram slot");
+                 }
+-                int group = b->ids ? b->ids[key] : 1;
+-                if (group < 1 || group > m) xtx_error("invalid Gram slot");
+-                double weight = w ? w[i] : 1, *z = out + group - 1;
+-                for (int j = 0; j < t; j++) {
+-                    double r = v[j] ? weight * v[j][i] : weight;
+-                    z[(xtx_len) j * m] += u[j] ? r * u[j][i] : r;
++                ids = slot;
++            } else ids = b->ids ? b->ids + i : NULL;
++            for (int j = 0; j < b->terms; j++) {
++                int c = b->coordinates[j] - 1;
++                const double *u = c % q ? basis[c % q] + i : one;
++                const double *v = c / q ? basis[c / q] + i : one;
++                double *z = out + (xtx_len) m * j;
++                /* Coordinate zero just sums the weights. Without ids
++                   the grouping is global, so accumulate in a scalar. */
++                if (!c && ids) {
++                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r];
++                } else if (ids) {
++                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r] * v[r] * u[r];
++                } else {
++                    double sum = z[0];
++                    for (int r = 0; r < nr; r++) sum += wi[r] * v[r] * u[r];
++                    z[0] = sum;
+                 }
++                xtx_contraction_work(&work, nr);
+             }
+-            xtx_sums_add(&sums, to - from);
++            xtx_sums_add(sums + k, nr);
++            out += (xtx_len) m * b->terms;
+         }
+-        xtx_sums_end(&sums);
+-        out += (xtx_len) m * t;
+     }
++    for (int k = 0; k < nblocks; k++) xtx_sums_end(sums + k);
+ }
+ 
+ /* ------------------------------------------------------------------------
