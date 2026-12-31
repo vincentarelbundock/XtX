@@ -93,20 +93,16 @@ def collect(value, read=lambda node: node.value):
     return _map(value, visit)
 
 
-def _result(x, scores):
+def _result(x):
     if type(x) is np.ndarray:
         return x
     from ._groups import GroupStatistics
     from ._remote_groups import _Grouped, _Counts
 
-    if isinstance(x, _Grouped):
-        if scores.get(id(x)) is None:
-            scores[id(x)] = np.asarray(x)
-        return scores[id(x)]
-    if isinstance(x, _Counts):
+    if isinstance(x, (_Grouped, _Counts)):
         return np.asarray(x)
     if isinstance(x, GroupStatistics) and isinstance(x.values, _Grouped):
-        return GroupStatistics(_result(x.values, scores), x.columns, x.levels)
+        return GroupStatistics(_result(x.values), x.columns, x.levels)
     return x
 
 
@@ -496,14 +492,11 @@ class Scope(dict):
                 return compute(self, value, stages, roots)
             finally:
                 _active.reset(token)
-        # Only collect scores needed as outputs. Retain their SQL expressions
-        # for lookups even after a Gram has used the downloaded array.
-        scores = {}
         token = _active.set(None)
         running = executing.set(True)
         requested = requested_counts.set(())
         try:
-            self._run(state, scores)
+            self._run(state)
             return collect(value)
         finally:
             # Keep earlier requests and the outputs, not their intermediate arrays.
@@ -514,12 +507,9 @@ class Scope(dict):
             executing.reset(running)
             _active.reset(token)
 
-    def _run(self, state, scores):
+    def _run(self, state):
         """Execute one plan. A declined row program runs its original calls locally."""
         from ._fuse import fuse
-        from ._groups import GroupStatistics
-        from ._remote_groups import _Grouped
-
         nodes, outside = self.nodes, self.builder.values
 
         def get(i):
@@ -535,7 +525,7 @@ class Scope(dict):
         def finish():
             for node, flags in zip(nodes, state):
                 if flags & 1 and node.value is not _missing:
-                    node.value = _result(node.value, scores)
+                    node.value = _result(node.value)
 
         late = ()
         for step, ids in self._plan(state)[1]:
@@ -557,13 +547,6 @@ class Scope(dict):
                     finish()
                     late = ()
                 nodes[ids[0]].run()
-            elif step == "scores":
-                for i, s in zip(ids[::2], ids[1::2]):
-                    S = nodes[s].value
-                    S = S.values if isinstance(S, GroupStatistics) else S
-                    if isinstance(S, _Grouped):
-                        S = _result(S, scores)
-                        nodes[i].value = S.T @ S
             elif step == "together":
                 fuse([nodes[i].run for i in ids if nodes[i].value is _missing])
         finish()

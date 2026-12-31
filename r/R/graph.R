@@ -320,15 +320,6 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     done <- plan$state >= 2L
     ## Keep earlier requests and the outputs, not their intermediate arrays.
     on.exit(for (x in nodes[plan$state == 0L]) x$value <- NULL, add = TRUE)
-    ## A requested score matrix must cross the wire anyway. Keep that copy
-    ## for its Gram, but leave the SQL expression available for lookups.
-    scores <- vector("list", length(nodes))
-    collect <- function(i) {
-        x <- nodes[[i]]$value
-        if (!inherits(x, "xtx_group_stat")) return(x)
-        if (is.null(scores[[i]])) scores[[i]] <<- as.matrix(x)
-        scores[[i]]
-    }
     get <- function(i) if (i < 0L) graph$outside[[-i]] else nodes[[i + 1L]]$value
     set <- function(i, value) {
         x <- nodes[[i]]
@@ -343,7 +334,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     finish <- function() {
         for (i in roots[done[roots]]) {
             x <- nodes[[i]]
-            x$value <- collect(i)
+            if (inherits(x$value, "xtx_group_stat")) x$value <- as.matrix(x$value)
             x$done <- TRUE
         }
     }
@@ -380,11 +371,6 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                     late <- integer()
                 }
                 set(at, xtx_graph_call(nodes[[at]]))
-            },
-            scores = for (k in seq(1L, length(at), 2L)) {
-                if (inherits(nodes[[at[k + 1L]]]$value, "xtx_group_stat")) {
-                    set(at[k], crossprod(collect(at[k + 1L])))
-                }
             },
             together = {
                 at <- at[!done[at]]

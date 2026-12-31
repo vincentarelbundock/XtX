@@ -28,7 +28,7 @@ const char *xtx_plan_name(int table, int k)
         [XTX_VALUE_COMBINED] = "combined", [XTX_VALUE_SCALED] = "scaled"};
     static const char *const steps[] = {
         [XTX_STEP_CONSTANT] = "constant", [XTX_STEP_COUNTS] = "counts", [XTX_STEP_ROWS] = "rows",
-        [XTX_STEP_CALL] = "call", [XTX_STEP_SCORES] = "scores", [XTX_STEP_TOGETHER] = "together"};
+        [XTX_STEP_CALL] = "call", [XTX_STEP_TOGETHER] = "together"};
 #define NAME(t) (k >= 0 && k < (int) (sizeof t / sizeof *t) ? t[k] : NULL)
     return table == 0 ? NAME(kinds) : table == 1 ? NAME(types) : table == 2 ? NAME(steps) : NULL;
 #undef NAME
@@ -394,11 +394,6 @@ static int private_rows(program *A)
     return 1;
 }
 
-static int product_to_plan(const plan *P, int i)
-{
-    return pending(P, i) && P->stage[i] == 1;
-}
-
 /* A stage supplies a set of independent reductions. Compile their union
    once. If a block cannot fuse the entire set, leave incompatible pieces
    to the host. A closed function requires every declared result. */
@@ -417,50 +412,33 @@ static int row_program(plan *P, const int *ids, int n)
     return 1;
 }
 
-/* Row expressions form connected components through intermediate
-   operations and designs. A shared scalar is no reason to fuse passes. */
-static int component(int *parent, int k)
-{
-    while (parent[k] != k) k = parent[k];
-    return k;
-}
-
+/* A block and a closed function both submit a list of result nodes.
+   An open block may also contain host calls. Partition its eligible
+   reductions by row count, the only shared axis required by the executor.
+   The host retains any intermediate that escapes a compiled stage. */
 static int plan_row_programs(plan *P)
 {
     int ids[XTX_EXPR_MAX], n = 0;
+    xtx_len axis[XTX_EXPR_MAX];
     for (int i = 0; i < P->n; i++) {
-        if (!reduces(P,i) || (P->state && !product_to_plan(P,i))) continue;
+        if (!reduces(P,i)) continue;
+        if (P->state) {
+            if (!pending(P,i) || P->stage[i] != 1) continue;
+            program probe = {.P=P,.n=-1,.mark=++P->marks};
+            if (!reduction(&probe,i)) continue;
+            if (n == XTX_EXPR_MAX) return 0;
+            axis[n] = probe.n;
+        }
         if (n == XTX_EXPR_MAX) return 0;
         ids[n++] = i;
     }
-    if (!P->state || n < 2) return row_program(P,ids,n);
-
-    /* The host can run unsupported reductions separately. Only eligible
-       roots participate in the reverse walk. References are signed. */
-    int *storage = calloc((size_t)P->n + P->outsides,sizeof(int));
-    if (!storage) return 0;
-    int *owner = storage + P->outsides, parent[XTX_EXPR_MAX];
-    for (int k = 0; k < n; k++) {
-        program probe = {.P=P,.n=-1,.mark=++P->marks};
-        parent[k] = reduction(&probe,ids[k]) ? k : -1;
-        if (parent[k] >= 0) owner[ids[k]] = k+1;
-    }
-    for (int i = P->n-1; i >= 0; i--) {
-        if (!owner[i] || has(P,i,XTX_OP_DONE)) continue;
-        int k = owner[i]-1;
-        for (int j = 0; j < arity(P,i); j++) {
-            int x = input(P,i,j);
-            const xtx_value *v = known(P,x);
-            if (v && !is_design(v->type) && (!v->ndim || !is_number(v->type))) continue;
-            if (owner[x]) parent[component(parent,k)] = component(parent,owner[x]-1);
-            else owner[x] = k+1;
-        }
-    }
-    free(storage);
-    for (int k = 0; k < n; k++) if (parent[k] == k) {
+    if (!P->state) return row_program(P,ids,n);
+    for (int k = 0; k < n; k++) if (ids[k] >= 0) {
         int group[XTX_EXPR_MAX], count = 0;
-        for (int j = 0; j < n; j++)
-            if (parent[j] >= 0 && component(parent,j) == k) group[count++] = ids[j];
+        for (int j = k; j < n; j++) if (ids[j] >= 0 && axis[j] == axis[k]) {
+            group[count++] = ids[j];
+            ids[j] = -1;
+        }
         row_program(P,group,count);
     }
     return 1;
@@ -517,13 +495,7 @@ static void plan_counts(plan *P)
 
 static void plan_reductions(plan *P, int s)
 {
-    int n = P->n, at = begin(P, XTX_STEP_SCORES), x, y, w;
-    /* The caller gets these rows anyway: their Gram matrix needs no query. */
-    for (int i = 0; i < n; i++)
-        if (pending(P, i) && P->stage[i] == s && crossed(P, i, &x, &y, &w) && x == y && w == NONE &&
-            x >= 0 && has(P, x, XTX_OP_REQUESTED)) { put(&P->out, i); put(&P->out, x); }
-    end(P, at);
-    at = begin(P, XTX_STEP_TOGETHER);
+    int n = P->n, at = begin(P, XTX_STEP_TOGETHER);
     for (int i = 0; i < n; i++)
         if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) != XTX_OP_ROW_COUNT) put(&P->out, i);
     end(P, at);

@@ -141,7 +141,7 @@ static void follow_rows(const int *a, int len, const int *p, int size)
         int op = ops[3*i], x = ops[3*i+1], y = ops[3*i+2];
         if (!use.live[i]) fail("instruction unused",i,p,size);
         if (op == XTX_EXPR_INPUT) type[i] = known(columns[x])->type;
-        else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) type[i] = XTX_VALUE_DOUBLE;
+        else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD || op == XTX_EXPR_ONE) type[i] = XTX_VALUE_DOUBLE;
         else {
             if (type[x] != XTX_VALUE_DOUBLE && (y < 0 || type[y] != XTX_VALUE_DOUBLE))
                 fail("integer arithmetic compiled as double",i,p,size);
@@ -174,13 +174,6 @@ static void follow(const int *p, int size)
         }
         for (int j = 0; j < len; j++)
             if (a[j] < 0 || a[j] >= n) fail("invalid node",a[j],p,size);
-        if (step == XTX_STEP_SCORES) {
-            if (len % 2) fail("unpaired score",len,p,size);
-            for (int j = 1; j < len; j += 2)
-                if (!known(a[j])) fail("scores missing",a[j],p,size);
-            /* A local result is evaluated by TOGETHER. */
-            continue;
-        }
         if (step == XTX_STEP_CONSTANT || step == XTX_STEP_COUNTS) continue;
         if (step == XTX_STEP_CALL && len != 1) fail("invalid call",len,p,size);
         for (int j = 0; j < len; j++) {

@@ -1313,7 +1313,7 @@ typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_va
 /* Host operations grouped by dependency stage, with optional compiled row passes. */
 enum {
     XTX_STEP_CONSTANT = 1, XTX_STEP_COUNTS, XTX_STEP_ROWS,
-    XTX_STEP_CALL, XTX_STEP_SCORES, XTX_STEP_TOGETHER
+    XTX_STEP_CALL, XTX_STEP_TOGETHER
 };
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */
