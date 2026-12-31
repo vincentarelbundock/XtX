@@ -70,13 +70,24 @@ kernels in [tiles.c](../../c/src/tiles.c) remain available. A direct
 operation can supply a one-instruction program. A left index of −2
 emits a row vector, while −1 sums it. A nonnegative index identifies
 a design. Group codes select a contiguous result block per group.
-Workers take contiguous chunks. Projection reads dense columns directly
-and gathers structured entries in panels.
-Each worker owns an accumulator for each selected result. The final
-combination follows chunk order. This version uses extended precision
-where the platform provides it. It no longer uses the previous callback
-path's scaled retries for extreme products. The [focused checks](PIPELINE.md)
-cover an earlier version of this executor.
+Workers take contiguous chunks and combine partial results in chunk order.
+The compiler records the axes, weight expression and output shape once.
+The execution strategy follows from the bound inputs.
+
+* For a validated mapped design, `column_layout` resolves one coefficient
+  per active column of each term. `pair_size` gives the number of live
+  cells for a pair. A self-product of mutually exclusive indicators needs
+  a vector. With an intercept its diagonal already exists in another
+  block. `column_product` updates packed cells and `column_cells` expands
+  them into the final dense matrix. The same layout handles signed,
+  rectangular contractions of two different mapped designs.
+* Grouping, unsupported contrasts, mixed layouts requiring dense row
+  gathering, and quadratic forms use the general row iterator.
+* The dense kernels can take a single instruction directly. Computed
+  weights can also feed a separate dense update.
+
+The local reduction buffers retain extended precision where available.
+[The precision experiments](PIPELINE.md) explain the tradeoff.
 
 A dense symmetric reduction can pass supplied weights directly to
 `xtx_dense_weighted`. Computed weights use the same kernel after the
@@ -158,16 +169,18 @@ They leave named evaluation unchanged.
 
 ## Ownership
 
-For owned structured designs Python binds the same native design and
-validation result as ordinary algebra. For R designs and owned dense
-Python designs, a first bind creates a validated private snapshot in the design cache.
-A subsequent bind of the same owned data can reuse it. R checks the
-fields that determine the design, since a modified copy may still share
-a cache. Python tracks whether numerical blocks may alias user storage.
-Raw arrays and borrowed Python buffers still need fresh copies. Fixed
-columns and grouping keys can still require work proportional to the row
-count. Sharing a snapshot across bindings can retain an extra copy
-alongside the original design.
+Python binds the existing native design and validation result for owned
+structured designs. Borrowed buffers still require snapshots.
+
+R tracks ownership per column. During design construction it records
+private copies already needed to materialize ALTREP variables. A replacement
+shares ownership only when the column object is unchanged. At binding
+`xtx_unwrap_vars` copies the remaining borrowed columns. The range cache
+retains the converted numeric vectors used by the kernels. A validated
+integer predictor can therefore bind without another conversion. Validation
+remains lazy for ordinary designs. Raw matrices and fixed response vectors
+can still require full copies. Use dynamic row inputs for changing responses.
+See [ownership.R](ownership.R) for separate measurements of these costs.
 
 ## Capture boundary
 

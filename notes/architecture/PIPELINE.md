@@ -1,5 +1,88 @@
 # Shared row execution
 
+## Compact term accumulators through e0bf8f4c
+
+**Keep the PR in draft.** The larger factor cases still miss the 1.25×
+target. The new layout reduces per-worker memory and improves several
+timings. The five-million-row fit still spends most of its time executing
+the mathematics. The production directories are 1,218 lines smaller than
+main at 4f94fb5e, counting each C source once.
+
+### Complete logistic fits
+
+Median milliseconds from [17 R fits per build](packed-fits.tsv) after one
+warmup. Timings include method-specific setup, backtracking, solves and
+convergence from a constructed design. Each process used CPUs 0, 2, 4, 6
+and four XtX and BLAS threads. Main runs XtX.fit's original objective.
+The draft runs the corresponding prepared mathematics. The existing
+downstream block still needs migration.
+
+| Rows | Main | Draft | Main setup | Draft setup | Largest coefficient difference |
+|---|---:|---:|---:|---:|---:|
+| 200k | 43.9 | 31.2 | 0.43 | 3.18 | 8.4e-17 |
+| 5M | 456.3 | 623.5 | 21.94 | 35.93 | 3.9e-16 |
+
+### Warm logistic steps
+
+Median milliseconds for gradient and Hessian. Same four cores and thread
+settings. The [raw results](packed-steps.tsv) use the same cases as the
+earlier pinned runs. There are 101 measured calls for 100 rows and 21 for
+200k. A 5M Python run varied from 21 to 41 ms. For every 5M case we ran
+two further process pairs in opposite orders, including all 63 measured
+calls per build in the median.
+
+| Case | R main | R draft | Python main | Python draft |
+|---|---:|---:|---:|---:|
+| 100 rows | 0.477 | 0.025 | 0.050 | 0.007 |
+| 200k one factor | 0.953 | 0.922 | 0.394 | 0.833 |
+| 200k two factors | 1.107 | 1.520 | 0.620 | 1.370 |
+| 5M one factor | 12.001 | 23.021 | 9.057 | 21.133 |
+| 5M two factors | 15.138 | 38.088 | 11.799 | 34.933 |
+
+### Why these changes
+
+For an intercept, x and a 100-level treatment-coded factor, a worker now
+uses 201 extended-precision Gram cells instead of 10,201. The intercept
+and x use three cells and each has a vector of 99 products with the
+factor. Binary squares reuse the intercept products. Distinct factors
+use a rectangular table. The final matrix still has its full dimensions.
+The [execution guide](PLANNER.md) describes how the same instructions
+select this layout, the general iterator, dense kernels or SQL.
+
+Two temporary arithmetic experiments used 11 calls per case in Python.
+Summing 4,096 rows in double before merging in extended precision took
+14.2 and 21.1 ms at 5M for one and two factors, but lost the unit in
+1e16 + 1 − 1e16. A second prototype compensated indicator updates with
+TwoSum, handled large weights in extended precision, and left numeric
+products in extended precision. It recovered the unit and took 19.3
+and 39.8 ms versus 20.4 and 33.8 ms in a short extended-precision run.
+Neither justified switching. Both prototypes were discarded. Tests now
+cover cancellation and extreme magnitudes where long double supports them.
+
+### R ownership
+
+Eagerly copying every column at design construction increased median
+construction plus first bind from about 28 to 31 ms in a short 5M
+comparison. R now tracks materialized columns at construction and reuses
+validated conversions. Borrowed columns are copied at binding. The
+[script](ownership.R) and [separate timing data](ownership.tsv) show
+seven repetitions after warmup. Both use 5M rows and a compiled function.
+
+* For an owned integer sequence and factor, prior validation costs about
+  13 ms. First binding after validation takes 0.24 ms and subsequent
+  binding takes 0.03 ms with the response supplied at evaluation.
+* For a borrowed normal vector and a factor, first binding including
+  validation takes about 12.5 ms and construction plus binding about
+  30 ms. Binding a fixed response on the cached design costs about 8 ms
+  in both cases. The two designs have different data and conversion costs.
+
+### Checks
+
+The installed R suite passed 27,982 checks in 158 files. Python passed
+3,328 tests with 349 skips. After those runs, ten additional R checks and
+one Python test passed for signed rectangular products, including output
+selection and reordering. No downstream package was edited.
+
 ## Factor execution through e5c603e5
 
 The row executor now reads mapped terms by column. A numeric term has a
