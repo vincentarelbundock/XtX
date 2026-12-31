@@ -535,11 +535,9 @@ double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
                          double *, const xtx_reductions *);
 double xtx_tile_weighted(const void *, xtx_len, int, const double *, const double *, double *, double *);
-/* Row expressions. Each instruction is a triple (opcode, a, b). INPUT
-   uses a zero-based index into values; all other operands are zero-based
-   indices of earlier instructions. Unused operands are -1. The g, h and
-   sum roots name instructions, or -1 for zero. The resulting program
-   borrows only the data vectors, each of length n or one. */
+/* Instructions are (opcode,a,b). INPUT names one column, ETA a design
+   and coefficient column. Arithmetic refers to earlier instructions.
+   All indices are zero based, -1 for an absent operand. */
 #define XTX_EXPR_MAX 128
 enum {
     XTX_EXPR_ETA = 1, XTX_EXPR_INPUT, XTX_EXPR_ADD, XTX_EXPR_SUB,
@@ -548,43 +546,28 @@ enum {
     XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
     XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM
 };
-/* Both captured blocks and prepared functions emit the same program.
-   Slots map compact input operands to graph references.
-   The three roots are zero based, with -1 for absent results. */
 typedef struct {
-    int nodes, ops[3 * XTX_EXPR_MAX];
-    int inputs, slots[XTX_EXPR_MAX], uses_eta;
-    int h, g, sum;
-} xtx_row_program;
-/* The executor uses the compiler's triples directly. Each call supplies
-   a real or integer buffer per slot and selects the dependencies of
-   the requested outputs. */
+    const sctx *S;
+    const double *matrix;
+    xtx_len n;
+    int p, order, validated;
+} xtx_row_design;
 typedef struct {
     const double *real;
     const int *integer;
     xtx_len length;
 } xtx_row_input;
-typedef struct {
-    xtx_row_program code;
-    xtx_len n;
-    xtx_row_input columns[XTX_EXPR_MAX];
-    unsigned char live[XTX_EXPR_MAX];
-} xtx_bound_rows;
+
+/* A result is (node,left,right,root,rank,logical). Accumulate the root
+   over rows, optionally multiplying by the left and right design rows.
+   Results follow request order. All arrays remain owned by the caller. */
+int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
+                    int nodes, const int *ops, int nr, const int *results, double **out, int threads);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
     return op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
 }
-/* Fill columns[0..inputs) before binding. INT_MIN denotes missing data.
-   Snapshot the host triples and check references before running workers.
-   Return zero on malformed instructions or invalid dimensions. */
-int xtx_bind_rows(xtx_bound_rows *, xtx_len n, int nodes, const int *ops,
-                  int inputs, int h, int g, int sum);
-/* Run a checked row program. Return NaN for invalid operands or results.
-   Retry tiny derivative multipliers in bands for all programs. */
-double xtx_expr_run(const xtx_tiles *, const double *beta, int threads,
-                    const xtx_bound_rows *, double *g, double *H);
-
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
                    const double *, int, double *);
@@ -704,6 +687,7 @@ typedef struct {
    it. */
 typedef struct xtx_rows xtx_rows;
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
+int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);
 
 /* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
    the same dimensions (d2 and the scales optional; a scale of length 1 is
@@ -1285,9 +1269,8 @@ enum {
     XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
     XTX_STEP_CONSTANT,		/* the operations XTX_OP_VARYING whose X has one value by group; comes first */
     XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
-    XTX_STEP_ROWS,		/* gram, cross, sum (operations or -1), X, b, the instructions h, g and total (-1: none),
-                                   the dimensions of the response, 1 for a sum of logicals, the number of inputs,
-                                   the inputs, the instructions (three numbers each) */
+    XTX_STEP_ROWS,              /* counts of designs, columns and results, design and column references,
+                                   six integers per result (xtx_reduce_rows), then instruction triples */
     XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
     XTX_STEP_PREDICT,		/* X b, diag(X V X') */
     XTX_STEP_CALL,		/* run this operation */
@@ -1305,8 +1288,7 @@ const char *xtx_plan_name(int table, int k);
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
    even for algebra, odd for sums over the rows.
    With state NULL, infer the node count and require one row step for all
-   declared reductions. No stage or value arrays are needed. External -1
-   and -2 denote design and coefficients. Zero extents denote symbolic sizes. */
+   declared reductions. No stage or value arrays are needed. Zero extents denote symbolic sizes. */
 int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
               const xtx_value *value, int recycle, int *stage, int *size);
 int xtx_sql_column_limit(const char *dialect);

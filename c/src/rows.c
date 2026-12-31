@@ -4,7 +4,7 @@
  *
  *  Row i of the dense matrix is the intercept followed, for each term, by
  *  the product of its components' columns (numeric columns and contrast
- *  columns), the first component varying fastest.  row_entries() lists
+ *  columns), the first component varying fastest.  xtx_row_entries() lists
  *  the columns of row i that can be non-zero, with their values: each value
  *  is computed with the multiplications of the host's dense fill, in its
  *  order, so that it equals the dense matrix's entry bit for bit.  The
@@ -574,7 +574,7 @@ static inline int term_entries(const xtx_rows *K, int t, xtx_len i, int force, i
 /* The columns of row i that can be non-zero, with their values, in
    increasing order of column; returns how many.  With `force`, every
    column.  cols and vals hold p entries. */
-static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+int xtx_row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
 {
     int m = 0;
     for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, force, cols + m, vals + m);
@@ -730,7 +730,7 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
 	    return jac_entries_aligned(J, i, f0, scale0, force || !isfinite(scale1), scale1, S);
 	}
     }
-    int m = row_entries(J->d[0], i, f0, cols, vals);
+    int m = xtx_row_entries(J->d[0], i, f0, cols, vals);
     if (s0) {
 	for (int u = 0; u < m; u++) vals[u] = scale0 * vals[u];
     }
@@ -741,7 +741,7 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     int f1 = force || !isfinite(scale1);
     int *where = S->where;
     for (int u = 0; u < m; u++) where[cols[u]] = u;
-    int m2 = row_entries(J->d[1], i, f1, cols + m, vals + m);
+    int m2 = xtx_row_entries(J->d[1], i, f1, cols + m, vals + m);
     int out = m;
     for (int u = m; u < m + m2; u++) {
 	int c = cols[u];
@@ -1270,7 +1270,7 @@ void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *
                          int *cols, double *vals, double *out)
 {
     for (int i = 0; i < m; i++) {
-        int k = row_entries(K,first+i,0,cols,vals);
+        int k = xtx_row_entries(K,first+i,0,cols,vals);
         out[i] = quad_row(cols,vals,k,V,K->p);
     }
 }

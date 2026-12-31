@@ -269,37 +269,44 @@ static void sweep(plan *P)
 typedef struct { int step, type, ndim; } term;
 typedef struct {
     plan *P;
-    xtx_len n, k;
-    int design, coef, mark, by, ndim, logical;
-    xtx_row_program code;
+    xtx_len n;
+    int mark, nd, nc, nr, nodes;
+    int designs[XTX_EXPR_MAX], columns[XTX_EXPR_MAX];
+    int results[XTX_EXPR_MAX][6], ops[XTX_EXPR_MAX][3];
     term terms[XTX_EXPR_MAX];
 } program;
 
+static int slot(int *refs, int *count, int ref)
+{
+    for (int j = 0; j < *count; j++) if (refs[j] == ref) return j;
+    if (*count == XTX_EXPR_MAX) return -1;
+    refs[*count] = ref;
+    return (*count)++;
+}
+
+static int design_slot(program *A, int ref)
+{
+    const xtx_value *d = known(A->P,ref);
+    if (!d || !is_design(d->type) || (A->n >= 0 && A->n != d->rows)) return -1;
+    A->n = d->rows;
+    return slot(A->designs,&A->nd,ref);
+}
+
 static int emit(program *A, int op, int a, int b, int type, int ndim, term *out)
 {
-    xtx_row_program *p = &A->code;
-    /* Row instructions are pure. Share exact ordered operations once
-       types and shapes have been checked, without algebraic rewrites.
-       Compare external slots before assigning compact input numbers. */
-    for (int j = 0; j < p->nodes; j++) {
-        const int *old = p->ops + 3*j;
-        if (old[0] != op || old[2] != b) continue;
-        if ((op == XTX_EXPR_INPUT ? p->slots[old[1]] : old[1]) != a) continue;
-        if (A->terms[j].type == type && A->terms[j].ndim == ndim) {
+    for (int j = 0; j < A->nodes; j++) {
+        const int *old = A->ops[j];
+        if (old[0] == op && old[1] == a && old[2] == b &&
+            A->terms[j].type == type && A->terms[j].ndim == ndim) {
             *out = A->terms[j];
             return 1;
         }
     }
-    if (p->nodes == XTX_EXPR_MAX) return 0;
-    if (op == XTX_EXPR_ETA) p->uses_eta = 1;
-    if (op == XTX_EXPR_INPUT) {
-        p->slots[p->inputs] = a;
-        a = p->inputs++;
-    }
-    int j = p->nodes++;
-    p->ops[3*j] = op;
-    p->ops[3*j+1] = a;
-    p->ops[3*j+2] = b;
+    if (A->nodes == XTX_EXPR_MAX) return 0;
+    int j = A->nodes++;
+    A->ops[j][0] = op;
+    A->ops[j][1] = a;
+    A->ops[j][2] = b;
     *out = A->terms[j] = (term){j,type,ndim};
     return 1;
 }
@@ -332,8 +339,8 @@ static int compile(program *A, int i, int depth, term *out)
     if (v) {
         if (A->n < 0 && v->ndim) A->n = v->rows;
         if ((!is_number(v->type) && v->type != XTX_VALUE_LOGICAL) || (v->ndim && !is_column(v, A->n))) return 0;
-        if (!P->state && i == A->coef) return 0;
-        return emit(A, XTX_EXPR_INPUT, i, -1, v->type, v->ndim, out);
+        int k = slot(A->columns,&A->nc,i);
+        return k >= 0 && emit(A,XTX_EXPR_INPUT,k,-1,v->type,v->ndim,out);
     }
     if (P->mark[i] == A->mark) {
         int s = P->memo[i] / 3;
@@ -352,20 +359,11 @@ static int compile(program *A, int i, int depth, term *out)
         out->ndim = 2;
     } else if (op == XTX_OP_PRODUCT && n == 2) {
         int d = same(P, input(P, i, 0));
-        /* In a scalar-only request the projection identifies the design. */
-        if (A->design == NONE) {
-            const xtx_value *X = known(P,d);
-            if (!X || !is_design(X->type) || (A->n >= 0 && A->n != X->rows)) return 0;
-            A->design = d;
-            A->n = X->rows;
-            A->k = X->cols;
-        }
-        if (d != A->design) return 0;
         int c = same(P, input(P, i, 1));
-        const xtx_value *u = known(P, c);
-        if (!is_column(u, A->k) || !is_number(u->type) || (A->coef != NONE && A->coef != c)) return 0;
-        A->coef = c;
-        if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, u->ndim, out)) return 0;
+        int x = design_slot(A,d), beta = slot(A->columns,&A->nc,c);
+        const xtx_value *u = known(P,c);
+        if (x < 0 || beta < 0 || !is_column(u,known(P,d)->cols) || !is_number(u->type)) return 0;
+        if (!emit(A,XTX_EXPR_ETA,x,beta,XTX_VALUE_DOUBLE,u->ndim,out)) return 0;
     } else if (n && n == xtx_row_arity(op)) {
         term a, b = {-1,0,0};
         if (!compile(A, input(P, i, 0), depth, &a) ||
@@ -377,138 +375,81 @@ static int compile(program *A, int i, int depth, term *out)
     return 1;
 }
 
-/* The first sum that needs what the program computes, or -1. */
-static int related(plan *P, int mark)
-{
-    int *reach = P->work;
-    for (int i = 0; i < P->n; i++) {
-        int found = P->mark[i] == mark;
-        if (pending(P, i)) for (int j = 0; j < arity(P, i) && !found; j++)
-            found = input(P, i, j) >= 0 && reach[input(P, i, j)];
-        reach[i] = found;
-        if (found && pending(P, i) && P->copy[i] < 0 && P->stage[i] == 1 && !has(P, i, XTX_OP_DECLINED) &&
-            kind(P, i) == XTX_OP_SUM && arity(P, i) == 1) return i;
-    }
-    return -1;
-}
-
-/* Recognize reductions before deciding which ones run together.
-   Keep the graph result and its row operand together. */
-enum { GRAM, CROSS, SUM };
-typedef struct { int kind, id, operand, design, by; } reduction;
-
-static int recognize(const plan *P, int i, reduction *r)
-{
-    int d, w, by, y;
-    if (kind(P,i) == XTX_OP_SUM && arity(P,i) == 1)
-        *r = (reduction){SUM,i,input(P,i,0),NONE,NONE};
-    else if (kind(P,i) != XTX_OP_GRAM_DIAGONAL && gram(P,i,&d,&w,&by) && w != NONE)
-        *r = (reduction){GRAM,i,w,d,by};
-    else if (response(P,i,&d,&w,&y) && w == NONE)
-        *r = (reduction){CROSS,i,y,d,NONE};
-    else return 0;
-    return r->design == NONE || is_design(type_of(P,r->design));
-}
-
-static int compile_rows(program *A, const reduction *gram, const reduction *cross, int *sum_id)
+/* Every result is a sum of one row expression times zero, one or two
+   design rows. The designs need only agree on the observation axis. */
+static int reduction(program *A, int i)
 {
     plan *P = A->P;
-    if (gram && cross && gram->design != cross->design) return 0;
-    int d = gram ? gram->design : cross ? cross->design : A->design;
-    A->design = d;
-    A->by = gram ? gram->by : NONE;
-    if (d != NONE) {
-        const xtx_value *X = known(P,d);
-        if (!X || !is_design(X->type)) return 0;
-        A->n = X->rows;
-        A->k = X->cols;
+    int left = -1, right = -1, root, x, y, w, by = NONE;
+    if (kind(P,i) == XTX_OP_SUM && arity(P,i) == 1) {
+        root = input(P,i,0);
+    } else {
+        if (!crossed(P,i,&x,&y,&w)) return 0;
+        if (w != NONE) {
+            left = right = design_slot(A,x);
+            root = w;
+        } else {
+            int wx, wy, bx, by2;
+            x = split(P,x,&wx,&bx);
+            int z = split(P,y,&wy,&by2);
+            left = design_slot(A,x);
+            if (is_design(type_of(P,z))) {
+                if ((wx == NONE) == (wy == NONE)) return 0;
+                right = design_slot(A,z);
+                if (right < 0) return 0;
+                root = wx == NONE ? wy : wx;
+                by = wx == NONE ? by2 : bx;
+            } else {
+                if (wx != NONE) return 0;
+                root = y;
+            }
+        }
+        if (left < 0) return 0;
     }
-    term h = {-1,0,0}, g = {-1,0,0}, s = {-1,0,0};
-    if (gram) {
-        if (!compile(A,gram->operand,0,&h) || (P->state && !h.ndim)) return 0;
-        if (A->by != NONE && (!is_number(h.type) || (!P->recycle && h.ndim != 2))) return 0;
+    term t;
+    if (!compile(A,root,0,&t)) return 0;
+    if (left < 0) {
+        if (!t.ndim || t.type == XTX_VALUE_INTEGER || (!P->state && !is_number(t.type))) return 0;
+    } else if (right < 0) {
+        if (!t.ndim || !is_number(t.type) || (!P->state && t.ndim != 1)) return 0;
+    } else {
+        if (P->state && !t.ndim) return 0;
+        if (by != NONE && (!is_number(t.type) || (!P->recycle && t.ndim != 2))) return 0;
     }
-    if (cross && (!compile(A,cross->operand,0,&g) || !g.ndim || !is_number(g.type) ||
-                          (!P->state && g.ndim != 1))) return 0;
-    xtx_row_program *code = &A->code;
-    if (P->state && *sum_id < 0) {
-        /* Leave a single product of raw inputs to ordinary algebra. */
-        if ((!gram || !cross) && code->nodes == code->inputs) return 0;
-        *sum_id = related(P,A->mark);
-    }
-    if (*sum_id >= 0 && (!compile(A,input(P,*sum_id,0),0,&s) || !s.ndim || s.type == XTX_VALUE_INTEGER ||
-                         (!P->state && !is_number(s.type))))
-        return 0;
-    code->g = g.step;
-    code->h = h.step;
-    code->sum = s.step;
-    A->ndim = g.ndim;
-    A->logical = s.type == XTX_VALUE_LOGICAL;
-    return A->design != NONE;
-}
-
-/* One wire format for a row step, regardless of where its graph originated. */
-static void write_rows(program *A, int a, int b, int sum)
-{
-    plan *P = A->P;
-    const xtx_row_program *code = &A->code;
-    int at = begin(P, XTX_STEP_ROWS);
-    int head[] = {a, b, sum, A->design, code->uses_eta ? A->coef : NONE, code->h, code->g, code->sum,
-                  A->ndim, A->logical, code->inputs};
-    for (size_t j = 0; j < sizeof head / sizeof *head; j++) put(&P->out, head[j]);
-    for (int j = 0; j < code->inputs; j++) put(&P->out, code->slots[j]);
-    for (int j = 0; j < 3 * code->nodes; j++) put(&P->out, code->ops[j]);
-    end(P, at);
-}
-
-/* A block must preserve intermediates read outside this step. */
-static int private_rows(const program *A, int a, int b, int sum)
-{
-    plan *P = A->P;
-    int by = A->by;
-    int n = P->n;
-    /* What a program computes is not kept: nothing else may need it. (compile() did not meet diag(w) X, so that one is
-       marked only here.) */
-    if (by != NONE && pending(P, by)) P->mark[by] = A->mark;
-    for (int i = 0; i < n; i++) if (P->mark[i] == A->mark) {
-        int uses = P->use[i];
-        if (has(P, i, XTX_OP_REQUESTED)) return 0;
-        for (int k = i + 1; k < n && uses; k++)
-            if ((P->mark[k] == A->mark || k == a || k == b || k == sum) && P->copy[k] < 0)
-                for (int j = 0; j < arity(P, k); j++) uses -= input(P, k, j) == i;
-        if (uses) return 0;
-    }
+    if (by >= 0 && by != NONE && P->state && pending(P,by)) P->mark[by] = A->mark;
+    int result[] = {i,left,right,t.step,t.ndim,t.type == XTX_VALUE_LOGICAL};
+    memcpy(A->results[A->nr++],result,sizeof result);
     return 1;
 }
 
-static int row_program(plan *P, const reduction *gram, const reduction *cross, int sum)
+static void write_rows(program *A)
 {
-    int a = gram ? gram->id : -1, b = cross ? cross->id : -1;
-    program A = {.P=P, .n=-1, .design=P->state ? NONE : -1, .coef=P->state ? NONE : -2, .mark=++P->marks};
-    if (!compile_rows(&A,gram,cross,&sum) || (P->state && !private_rows(&A,a,b,sum))) return 0;
-    write_rows(&A,a,b,sum);
-    if (!P->state) return 1;
-    if (a >= 0) P->over[a] = 1;
-    if (sum >= 0) P->over[sum] = 1;
-    if (b >= 0) P->over[b] = 1;
-    count_uses(P);
-    return 1;
+    plan *P = A->P;
+    int at = begin(P,XTX_STEP_ROWS);
+    put(&P->out,A->nd); put(&P->out,A->nc); put(&P->out,A->nr);
+    for (int j = 0; j < A->nd; j++) put(&P->out,A->designs[j]);
+    for (int j = 0; j < A->nc; j++) put(&P->out,A->columns[j]);
+    for (int j = 0; j < A->nr; j++)
+        for (int k = 0; k < 6; k++) put(&P->out,A->results[j][k]);
+    for (int j = 0; j < A->nodes; j++)
+        for (int k = 0; k < 3; k++) put(&P->out,A->ops[j][k]);
+    end(P,at);
 }
 
-/* A closed graph declares all results. Use the same product recognition
-   as a block, but require one step that covers every reduction. */
-static int declared_rows(plan *P)
+/* No dependency can disappear into a pass if a caller still needs it. */
+static int private_rows(program *A)
 {
-    reduction roots[3] = {{.id=-1}, {.id=-1}, {.id=-1}};
-    for (int i = 0; i < P->n; i++) {
-        if (!reduces(P,i)) continue;
-        reduction r;
-        if (!recognize(P,i,&r) || roots[r.kind].id >= 0) return 0;
-        roots[r.kind] = r;
-    }
-    const reduction *a = roots[GRAM].id < 0 ? NULL : &roots[GRAM];
-    const reduction *b = roots[CROSS].id < 0 ? NULL : &roots[CROSS];
-    return (a || b || roots[SUM].id >= 0) && row_program(P,a,b,roots[SUM].id);
+    plan *P = A->P;
+    for (int i = 0; i < P->n; i++) P->work[i] = P->use[i];
+    for (int i = 0; i < A->nr; i++) P->mark[A->results[i][0]] = -A->mark;
+    for (int i = 0; i < P->n; i++) if (abs(P->mark[i]) == A->mark)
+        for (int j = 0; j < arity(P,i); j++) {
+            int k = input(P,i,j);
+            if (k >= 0) P->work[k]--;
+        }
+    for (int i = 0; i < P->n; i++)
+        if (P->mark[i] == A->mark && (P->work[i] || has(P,i,XTX_OP_REQUESTED))) return 0;
+    return 1;
 }
 
 static int product_to_plan(const plan *P, int i)
@@ -516,21 +457,36 @@ static int product_to_plan(const plan *P, int i)
     return pending(P, i) && P->stage[i] == 1 && P->copy[i] < 0 && !has(P, i, XTX_OP_DECLINED);
 }
 
-static void plan_row_programs(plan *P)
+/* A stage supplies a set of independent reductions. Compile their union
+   once. If a block cannot fuse the entire set, leave incompatible pieces
+   to the host. A closed function requires every declared result. */
+static int row_program(plan *P, const int *ids, int n)
 {
-    /* Try pairs first. An unpaired reduction may still save intermediates. */
-    reduction r, other;
-    for (int i = 0; i < P->n; i++) {
-        if (!product_to_plan(P,i) || !recognize(P,i,&r) || r.kind != GRAM) continue;
-        for (int j = 0; j < P->n; j++)
-            if (product_to_plan(P,j) && recognize(P,j,&other) && other.kind == CROSS &&
-                row_program(P,&r,&other,-1)) break;
-        if (pending(P,i)) row_program(P,&r,NULL,-1);
+    if (!n || n > XTX_EXPR_MAX) return 0;
+    program A = {.P=P,.n=-1,.mark=++P->marks};
+    for (int i = 0; i < n; i++) if (!reduction(&A,ids[i])) return 0;
+    if (!A.nd && (P->state || design_slot(&A,-1) < 0)) return 0;
+    if (P->state && ((n == 1 && A.nodes == 1 && A.ops[0][0] == XTX_EXPR_INPUT) || !private_rows(&A))) return 0;
+    write_rows(&A);
+    if (P->state) {
+        for (int i = 0; i < n; i++) P->over[ids[i]] = 1;
+        count_uses(P);
     }
-    for (int k = CROSS; k <= SUM; k++)
-        for (int i = 0; i < P->n; i++)
-            if (product_to_plan(P,i) && recognize(P,i,&r) && r.kind == k)
-                row_program(P,NULL,k == CROSS ? &r : NULL,k == SUM ? i : -1);
+    return 1;
+}
+
+static int plan_row_programs(plan *P)
+{
+    int ids[XTX_EXPR_MAX], n = 0;
+    for (int i = 0; i < P->n; i++) {
+        if (!reduces(P,i) || (P->state && !product_to_plan(P,i))) continue;
+        if (n == XTX_EXPR_MAX) return 0;
+        ids[n++] = i;
+    }
+    if (row_program(P,ids,n)) return 1;
+    if (P->state && n > 1)
+        for (int i = 0; i < n; i++) if (product_to_plan(P,ids[i])) row_program(P,ids+i,1);
+    return 0;
 }
 
 /* ---- X' diag(w) X with X' diag(w) Y, from shared moments ---- */
@@ -891,10 +847,10 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
     enum { PARTS = 10 };
     if (n < 0 || m < 0 || outsides < 0 || n > INT_MAX / 2 / PARTS) return NULL;
     if (!state) {
-        if (outsides < 2 || outsides > XTX_EXPR_MAX + 2 || outside[0].type != XTX_VALUE_DESIGN) return NULL;
-        for (int i = 1; i < outsides; i++) if (outside[i].type != XTX_VALUE_DOUBLE) return NULL;
+        if (outsides < 1 || outsides > 2 * XTX_EXPR_MAX || outside[0].type != XTX_VALUE_DESIGN) return NULL;
+        for (int i = 1; i < outsides; i++) if (outside[i].type != XTX_VALUE_DOUBLE && !is_design(outside[i].type)) return NULL;
         n = m / 3;
-        if (n > XTX_EXPR_MAX + 3) n = XTX_EXPR_MAX + 3;
+        if (n > 4 * XTX_EXPR_MAX) n = 4 * XTX_EXPR_MAX;
     }
     int *mem = malloc(((size_t) n * PARTS + 1) * sizeof(int)), *out = NULL;
     if (!mem) return NULL;
@@ -909,7 +865,7 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
     if (!state) {
         memset(P.mark,0,(size_t) P.n * sizeof(int));
         put(&P.out,0);
-        if (!declared_rows(&P)) P.out.bad = 1;
+        if (!plan_row_programs(&P)) P.out.bad = 1;
         goto finish;
     }
     if (P.n != n) goto done;
