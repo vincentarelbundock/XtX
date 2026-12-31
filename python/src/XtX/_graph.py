@@ -187,8 +187,8 @@ def _operands():
 class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
-    def __init__(self, graph, name, fun, args, kw):
-        self.graph, self.number = graph, len(graph.nodes)
+    def __init__(self, graph, number, name, fun, args, kw):
+        self.graph, self.number = graph, number
         self.name, self.fun, self.args, self.kw = name, fun, args, kw
         self.value = _missing
 
@@ -353,10 +353,9 @@ class Scope(dict):
         self.compress = compress
         super().__init__()
         self.nodes = []
-        self.records = []  # the numbers of each operation, for the planner
-        self.outside = _plan.Values()
+        self.builder = _plan.GraphBuilder()
+        self.records = self.builder.records  # used by SQL preview
         self.outputs = {}
-        self.shared = {}
         self.closed = False
         self.thread = None
 
@@ -376,8 +375,7 @@ class Scope(dict):
         finally:
             self.closed = True
             self.outputs.clear()
-            self.shared.clear()
-            self.outside = None
+            self.builder = None
             for node in self.nodes:
                 node.args, node.kw, node.value = (), {}, _missing
             self.nodes.clear()
@@ -413,15 +411,10 @@ class Scope(dict):
             if result is not None:
                 return result
         refs = self.refs((args, kw))
-        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
-        if key is not None and key in self.shared:
-            return self.shared[key]
-        node = _Node(self, name, fun, args, kw)
-        self.nodes.append(node)
-        self.records.append(numbers)
-        if key is not None:
-            self.shared[key] = node
-        return node
+        number = self.builder.record(name, fun, args, kw, scan, refs)
+        if number == len(self.nodes):
+            self.nodes.append(_Node(self, number, name, fun, args, kw))
+        return self.nodes[number]
 
     def divide(self, x, y):
         if isinstance(x, _Node) and x.fun is operator.matmul and x.args and isinstance(y, _Node) and y.name == "getitem":
@@ -469,11 +462,7 @@ class Scope(dict):
         """The stages and the steps of the block. `state` has the flags of each operation (XTX_OP_REQUESTED, ...)."""
         if not self.nodes:
             return (), []
-        about = self.outside.describe
-        values = [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
-        stages, steps = _core.plan([i for row in self.records for i in row], state, self.outside.about, values)
-        names = self.planner.STEP_NAMES
-        steps = [(names[which], ids) for which, *ids in steps]
+        stages, steps = self.builder.plan(state, self.nodes)
         if steps and steps[0][0] == "constant":
             for i in steps[0][1]:
                 self.nodes[i].fun = self.planner._constant_varying
@@ -535,10 +524,10 @@ class Scope(dict):
         from ._groups import GroupStatistics
         from ._remote_groups import _Grouped
 
-        nodes, outside, planner = self.nodes, self.outside, self.planner
+        nodes, outside, planner = self.nodes, self.builder.values, self.planner
 
         def get(i):
-            return outside.values[-1 - i] if i < 0 else nodes[i].value
+            return outside[-1 - i] if i < 0 else nodes[i].value
 
         for i, n in enumerate(nodes):
             done = n.value is not _missing
@@ -554,7 +543,8 @@ class Scope(dict):
                     ans = getattr(planner, step)(ids, get)
                 if ans is None:
                     # The rest of the plan needs these: run them apart.
-                    for i in ids[:{"rows": 3, "predict": 2}.get(step, 1)]:
+                    declined = ids.outputs if step == "rows" else ids[:2 if step == "predict" else 1]
+                    for i in declined:
                         if i >= 0:
                             state[i] |= 8
                     return True

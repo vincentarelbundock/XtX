@@ -15,7 +15,7 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import KIND, STEP, TYPE, Values, decode_rows
+from ._plan import GraphBuilder
 
 
 def _names(value, what):
@@ -138,28 +138,19 @@ def _name(node, name):
     return isinstance(node, ast.Name) and node.id == name
 
 
-class _Function:
+class _Function(GraphBuilder):
     """Translate the closed set of expressions. Never call the supplied function."""
 
     def __init__(self, fun, beta, columns):
+        super().__init__()
         self.fun = fun
         self.beta = beta
         self.inputs = ("X", *columns) if beta is None else ("X", beta, *columns)
-        # Planner operands -1 and -2 name X and beta, even if beta is absent.
-        # Fixed and dynamic row columns precede literals in the input tuple.
-        self.outside = [(TYPE["design"], 2, 0, 0, 0, 0)] + [(TYPE["double"], 1, 0, 1, 0, 0)] * (1 + len(columns))
-        self.values = {"X": -1, **{name: -3 - i for i, name in enumerate(columns)}}
+        self.locals = {"X": self.placeholder(design=True)}
+        self.coefficient = self.placeholder()
+        self.locals.update((name, self.placeholder()) for name in columns)
         self.reductions = {}
-        self.graph = []
-        self.nodes = 0
-        self.literals = Values()
-        self.project = None
-
-    def emit(self, op, *args):
-        index = self.nodes
-        self.graph.extend((KIND[op], 0, len(args), *args))
-        self.nodes += 1
-        return index
+        self.projected = False
 
     def binding(self, name):
         code = self.fun.__code__
@@ -179,8 +170,8 @@ class _Function:
 
     def row(self, node):
         if isinstance(node, ast.Name):
-            if node.id in self.values:
-                return self.values[node.id]
+            if node.id in self.locals:
+                return self.locals[node.id]
             _fail(node, f"expected an input column or earlier row expression, got {node.id!r}")
         if isinstance(node, ast.Constant) and type(node.value) in (float, int):
             try:
@@ -189,7 +180,7 @@ class _Function:
                 _fail(node, "numeric literal is out of range")
             if not math.isfinite(value) or value != node.value:
                 _fail(node, "numeric literal is not representable as a finite double")
-            return self.literals.number(value) - len(self.outside)
+            return self.number(value)
         if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2:
             rows, axis = node.slice.elts
             if (isinstance(rows, ast.Slice) and rows.lower is rows.upper is rows.step is None
@@ -201,9 +192,8 @@ class _Function:
             return self.emit("less", self.row(node.left), self.row(node.comparators[0]))
         if isinstance(node, ast.BinOp):
             if isinstance(node.op, ast.MatMult) and _name(node.left, "X") and _name(node.right, self.beta):
-                if self.project is None:
-                    self.project = self.emit("product", -1, -2)
-                return self.project
+                self.projected = True
+                return self.emit("product", self.locals["X"], self.coefficient)
             if type(node.op) in _BINARY:
                 return self.emit(_BINARY[type(node.op)], self.row(node.left), self.row(node.right))
         if isinstance(node, ast.Call):
@@ -260,29 +250,30 @@ class _Function:
             if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
                 _fail(stmt, f"unsupported statement ({type(stmt).__name__}), expected a simple assignment")
             name = stmt.targets[0].id
-            if name in self.inputs or name in self.values or name in self.reductions:
+            if name in self.inputs or name in self.locals or name in self.reductions:
                 _fail(stmt, f"duplicate assignment to {name!r}")
             reduction = self.reduction(stmt.value)
             if reduction is None:
-                self.values[name] = self.row(stmt.value)
+                self.locals[name] = self.row(stmt.value)
             else:
                 self.reductions[name] = reduction
         last = f.body[-1]
         if not isinstance(last, ast.Return) or last.value is None:
             _fail(last, "expected a final return of named reductions")
         results = self.outputs(last.value)
-        if self.beta is not None and self.project is None:
+        if self.beta is not None and not self.projected:
             _fail(f, f"expected a projection X @ {self.beta}")
         _verify_source(tree, self.fun)
         outputs = {}
         for name, op, root in results:
-            outputs[name] = self.emit(op, root) if op == "sum" else self.emit(op, -1, root)
-        _, steps = _core.plan(self.graph, None, self.outside + self.literals.about, [])
-        if len(steps) != 1 or steps[0][0] != STEP["rows"]:
+            args = (root,) if op == "sum" else (self.locals["X"], root)
+            outputs[name] = self.emit(op, *args, share=None)
+        _, steps = self.plan()
+        if len(steps) != 1 or steps[0][0] != "rows":
             raise ValueError("Expected one row reduction step.")
-        program = decode_rows(steps[0][1:])
+        program = steps[0][1]
         slots = {name: program.outputs.index(node) for name, node in outputs.items()}
-        return slots, tuple(self.literals.values), program
+        return slots, self.literals(), program
 
 
 def _compile(fun, beta, columns):

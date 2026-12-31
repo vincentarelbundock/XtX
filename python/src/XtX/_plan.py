@@ -79,11 +79,24 @@ def _lower(name, fun, args, kw):
     return None
 
 
-class Values:
-    """The values from outside of a block, numbered -1, -2, ... by identity, and what the planner knows of each."""
+class GraphBuilder:
+    """External operands count down from -1. Operations count up from zero."""
 
     def __init__(self):
         self.values, self.about, self._numbers = [], [], {}
+        self.records, self.shared = [], {}
+
+    def external(self, value, description):
+        self.values.append(value)
+        self.about.append(description)
+        return -len(self.values)
+
+    def placeholder(self, *, design=False):
+        description = (TYPE["design"], 2, 0, 0, 0, 0) if design else (TYPE["double"], 1, 0, 1, 0, 0)
+        return self.external(_missing, description)
+
+    def literals(self):
+        return tuple(x for x in self.values if x is not _missing)
 
     def number(self, x):
         if isinstance(x, _Node):
@@ -97,10 +110,7 @@ class Values:
             key = id(x)
         found = self._numbers.get(key)
         if found is None:
-            about = self.describe(x)
-            self.values.append(x)
-            self.about.append(about)
-            found = self._numbers[key] = -len(self.values)
+            found = self._numbers[key] = self.external(x, self.describe(x))
         return found
 
     def describe(self, x, outside=True):
@@ -128,27 +138,40 @@ class Values:
         return TYPE["combined"], 2, *x.shape, 0, 0
 
 
-def record(values, name, fun, args, kw, scan, refs):
-    """The numbers of an operation: its kind, whether it sums over rows, and its inputs. Then the key that it shares
-    with every operation that has the same result: one of a known kind on results and numbers, or the lookup of a
-    result by group. Arrays from outside are not compared: they can change."""
-    kind = _KINDS.get(fun)
-    if kind is not None and not kw and len(args) == (2 if kind <= KIND["power"] or kind == KIND["less"] else 1):
-        operands = args
-    else:
-        found = _lower(name, fun, args, kw)
-        if found is None:
-            return [KIND["host"], int(scan), len(refs), *refs], None
-        kind, operands = KIND[found[0]], found[1]
-    inputs = [values.number(x) for x in operands]
-    inputs += [i for i in refs if i not in inputs]
-    row = [kind, int(scan), len(inputs), *inputs]
-    outside = [values.about[-1 - i] for i in inputs if i < 0]
-    if len(outside) == len(inputs) or (kind != KIND["lookup"] and
-                                       not all(v and v[0] in _NUMBERS and not v[1] for v in outside)):
-        return row, None
-    # (functions of one kind can differ: x.sum() is np.sum(x) for an array, but not for a design)
-    return row, (fun, *row)
+    def emit(self, op, *inputs, scan=False, share=True):
+        kind = KIND[op] if isinstance(op, str) else op
+        row = (kind, int(scan), len(inputs), *inputs)
+        number = len(self.records)
+        if share is not None:
+            number = self.shared.setdefault((share, *row), number)
+        if number == len(self.records):
+            self.records.append(row)
+        return number
+
+    def record(self, name, fun, args, kw, scan, refs):
+        """Lower a live operation. External arrays can change, so only share
+        calls on results and scalars, or a lookup of a result by group."""
+        kind = _KINDS.get(fun)
+        if kind is not None and not kw and len(args) == (2 if kind <= KIND["power"] or kind == KIND["less"] else 1):
+            operands = args
+        else:
+            found = _lower(name, fun, args, kw)
+            if found is None:
+                return self.emit("host", *refs, scan=scan, share=None)
+            kind, operands = KIND[found[0]], found[1]
+        inputs = [self.number(x) for x in operands]
+        inputs += [i for i in refs if i not in inputs]
+        outside = [self.about[-1 - i] for i in inputs if i < 0]
+        share = len(outside) < len(inputs) and (kind == KIND["lookup"] or
+                                               all(v and v[0] in _NUMBERS and not v[1] for v in outside))
+        # Different Python functions can lower to the same operation.
+        return self.emit(kind, *inputs, scan=scan, share=fun if share else None)
+
+    def plan(self, state=None, nodes=()):
+        values = [None if n.value is _missing else self.describe(n.value, outside=False) for n in nodes]
+        graph = [i for row in self.records for i in row]
+        stages, steps = _core.plan(graph, state, self.about, values)
+        return stages, [(STEP_NAMES[k], decode_rows(ids) if k == STEP["rows"] else ids) for k, *ids in steps]
 
 
 # ---- The steps that compute several operations. None when a kernel refuses the data. ----
@@ -191,14 +214,13 @@ def decode_rows(ids):
     return RowProgram((gram, cross, total), x, b, (h, g, value), ndim, bool(logical), tuple(rest[:k]), ops)
 
 
-def rows(ids, get):
+def rows(program, get):
     """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
     from ._explain import tiled as note
 
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
-    program = decode_rows(ids)
     gram, cross, total = program.outputs
     d = unwrap(get(program.design))
     if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
