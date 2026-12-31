@@ -121,7 +121,7 @@ website: install py-install reference ## Build the site into docs/ (GitHub Pages
 	CALEPIN_PYTHON=$(abspath $(PYTHON)) DUCKDB_R_HOME=$$HOME/.duckdb calepin compile website docs
 	touch docs/.nojekyll
 	mkdir -p docs/explorer
-	cp $(addprefix website/explorer/,index.html app.css app.js results.js results.csv) docs/explorer/
+	cp $(addprefix website/explorer/,app.css app.js results.js results.csv) docs/explorer/
 	mkdir -p docs/python && cp website/redirects/formulaic.html docs/python/ # (an address that is in public posts)
 
 serve: ## Serve the built site

@@ -1,11 +1,58 @@
 (() => {
   "use strict";
-  const $ = id => document.getElementById(id);
+  const root = document.getElementById("xtx-explorer");
+  root.innerHTML = `
+    <form id="controls" hidden aria-label="Benchmark settings">
+      <div class="switches">
+        <fieldset>
+          <legend>Language</legend>
+          <div class="tabs">
+            <label><input name="lang" type="radio" value="r" checked><span>R</span></label>
+            <label><input name="lang" type="radio" value="python"><span>Python</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Model matrix</legend>
+          <div class="tabs">
+            <label><input name="mode" type="radio" value="ready" checked><span>Pre-built</span></label>
+            <label><input name="mode" type="radio" value="build"><span>Build + run</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Measure</legend>
+          <div class="tabs">
+            <label><input name="unit" type="radio" value="time" checked><span>Time</span></label>
+            <label><input name="unit" type="radio" value="speed"><span>Speedup</span></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="filters" id="filters">
+        <label>Design<select id="layout" name="layout"></select></label>
+        <label>Columns<select id="width" name="width"></select></label>
+        <label>Category<select id="family" name="family"></select></label>
+        <label>Operation<select id="op" name="op"></select></label>
+        <button type="reset">Reset</button>
+      </div>
+    </form>
+    <div class="key">
+      <code id="formula"></code>
+      <span id="legend"></span>
+      <span id="guide"></span>
+    </div>
+    <span id="summary" role="status"></span>
+    <div id="grid"></div>
+    <div class="links">
+      <details id="setup">
+        <summary>How we measured</summary>
+        <div id="notes"></div>
+        <p class="source"><a href="https://github.com/vincentarelbundock/XtX/tree/c53255dfce0c5d332a577c01e804905caab73005/website/benchmarks/profile">Benchmark code and reproduction instructions ↗</a></p>
+      </details>
+      <a href="./results.csv" download>Download CSV</a>
+    </div>
+  `;
+  const $ = id => root.querySelector("#" + id);
   const form = $("controls");
   const profile = window.XTX_PROFILE;
-  if (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches) {
-    document.documentElement.dataset.theme = "dark";
-  }
   if (!profile?.rows?.length || !profile.operations?.length) {
     $("summary").textContent = "Benchmark data could not be loaded.";
     $("guide").textContent = "Reload the page or use the CSV download.";
@@ -15,10 +62,17 @@
 
   const { rows, operations, meta = {} } = profile;
   const layouts = {mixed: "Mixed", interaction: "Factor interaction", continuous: "Continuous"};
-  const formulas = {
-    mixed: ["~ x + b + f", "A continuous variable x, a binary variable b and a factor f."],
-    interaction: ["~ x * f", "Each factor level has its own intercept and slope."],
-    continuous: ["~ 0 + Z", "One matrix term Z with independent normal columns. The pre-built case reuses this formula design."]
+  const formulas = {mixed: "~ x + b + f", interaction: "~ x * f", continuous: "~ 0 + Z"};
+  const captions = {
+    plain: "XᵀX", gram: "XᵀWX", xty: "Xᵀy", rhs: "XᵀY", selected: "X₁ᵀWX₂",
+    diagonal: "diag(XᵀWX)", xb: "Xβ", predict: "XB", quadratic: "diag(XVXᵀ)",
+    group: "Σ X by group", means: "Mean by group", variance: "Var by group",
+    counts: "Count by group", cluster: "Clustered scores",
+    prepared: "XᵀWX · prepared", both: "XᵀX\nXᵀWX", joint: "XᵀWX\nXᵀy · joint",
+    separate: "XᵀWX\nXᵀy · separate", operator: "XᵀWXβ", repeatop: "XᵀWXβ · repeated",
+    logstep: "Logistic step", ols: "OLS", ridge: "Ridge", qr: "QR",
+    logistic: "Logistic fit", poisson: "Poisson fit",
+    center: "Center X", dense: "Dense X", sparse: "Sparse X"
   };
   const methods = {
     "base-r": ["Base R", "M-4 -4h8v8h-8z", "5 4"],
@@ -52,7 +106,7 @@
       <path d="${path}" fill="currentColor"/></svg>${name}</span>`;
   }
 
-  function chart(series, heights, speed) {
+  function chart(series, heights, speed, description) {
     const values = series.flatMap(s => s.points.map(p => p.value)).filter(v => v > 0);
     if (!values.length) return "<p>No comparable measurements.</p>";
     const min = Math.log10(Math.min(...values));
@@ -60,8 +114,8 @@
     // Pad very close results to avoid exaggerating small differences.
     const pad = Math.max(0.065 * (max - min), (0.7 - max + min) / 2, 0.035);
     const lo = min - pad, hi = max + pad;
-    const y = v => 146 - 132 * (Math.log10(v) - lo) / (hi - lo);
-    const x = i => heights.length === 1 ? 202 : 80 + 242 * i / (heights.length - 1);
+    const y = v => 104 - 94 * (Math.log10(v) - lo) / (hi - lo);
+    const x = i => heights.length === 1 ? 135 : 60 + 148 * i / (heights.length - 1);
     const candidates = [];
     for (let d = Math.floor(lo); d <= Math.floor(hi); d++) {
       for (const m of [1, 2, 5, 3, 4, 6, 8, 1.5, 2.5, 7, 9]) {
@@ -72,40 +126,36 @@
       }
     }
     const ticks = [];
-    let svg = '<svg class="plot" viewBox="0 0 360 179" aria-hidden="true">';
+    let svg = '<svg class="plot" viewBox="0 0 229 125" role="img" aria-label="' + escape(description) + '">';
     for (const {value} of candidates.sort((a, b) => a.priority - b.priority)) {
       const pos = y(value);
-      if (ticks.some(v => Math.abs(pos - v) < 26)) continue;
+      if (ticks.some(v => Math.abs(pos - v) < 21)) continue;
       ticks.push(pos);
-      svg += `<path d="M62 ${pos}H341" class="${speed && value === 1 ? "parity" : "gridline"}"/>
-        <text x="54" y="${pos + 4}" text-anchor="end">${number(value)}${speed ? "×" : ""}</text>`;
+      svg += `<path d="M46 ${pos}H218" class="${speed && value === 1 ? "parity" : "gridline"}"/>
+        <text x="41" y="${pos + 4}" text-anchor="end">${value < .001 ? Number(value.toPrecision(2)).toExponential().replace("e+", "e") : Number(value.toPrecision(3))}</text>`;
     }
-    svg += '<text x="6" y="172">Rows</text>';
     heights.forEach((n, i) => {
-      svg += `<text x="${x(i)}" y="172" text-anchor="middle">${rowLabel(n)}</text>`;
+      svg += `<text x="${x(i)}" y="121" text-anchor="middle">${rowLabel(n)}</text>`;
     });
     const marks = [];
     series.forEach(({key, points}, j) => {
-      const [name, path, dash] = methods[key];
+      const [, path, dash] = methods[key];
       let line = "", move = true;
-      points.forEach(({value, row}, i) => {
+      points.forEach(({value}, i) => {
         if (!(value > 0)) { move = true; return; }
-        const px = x(i) + (j - (series.length - 1) / 2) * 5;
+        const px = x(i) + (j - (series.length - 1) / 2) * 4;
         const py = y(value);
         line += (move ? "M" : "L") + px + " " + py;
         move = false;
-        const tooltip = name + " · " + comma(row.n) + " rows · " + number(row.ms, 5) + " ms" +
-          (speed ? " · " + number(value) + "×" : "");
-        marks.push(`<g class="${key}" transform="translate(${px} ${py})">
-          <title>${tooltip}</title><circle fill="transparent" r="9"/>
-          <path class="point" d="${path}" fill="currentColor"/></g>`);
+        marks.push(`<path class="point ${key}" transform="translate(${px} ${py}) scale(.76)"
+          d="${path}" fill="currentColor"/>`);
       });
       if (line) svg += `<path class="trace ${key}" d="${line}" stroke="currentColor" stroke-dasharray="${dash || "none"}"/>`;
     });
     return svg + marks.join("") + "</svg>";
   }
 
-  function card(operation, data, keys, speed) {
+  function panel(operation, data, keys, speed) {
     const heights = numeric(data.map(r => r.n));
     const series = keys.map(key => ({
       key,
@@ -113,44 +163,17 @@
         const row = data.find(r => r.n === n && r.method === key);
         const base = data.find(r => r.n === n && r.method === "base-r");
         const value = speed ? base?.ms / row?.ms : row?.ms;
-        return {row, value: Number.isFinite(value) && value > 0 ? value : null};
+        return {value: Number.isFinite(value) && value > 0 ? value : null};
       })
     }));
-    const unit = speed ? "Speedup" : "Time (ms)";
-    const title = escape(operation.label);
-    const headings = heights.map(n => `<th scope="col">${rowLabel(n)}</th>`).join("");
-    const body = series.map(s => {
-      const cells = s.points.map(({value}) => `<td>${number(value)}${speed && value ? "×" : ""}</td>`).join("");
-      return `<tr><th scope="row">${label(s.key)}</th>${cells}</tr>`;
-    }).join("");
-    const ranges = heights.map((n, i) => series.map(({key, points}) => {
-      const row = points[i].row;
-      if (!row) return "";
-      return `<tr><th scope="row">${methods[key][0]}</th><td>${comma(n)}</td>
-        <td>${row.reps}</td><td>${number(row.low, 4)}</td><td>${number(row.ms, 4)}</td><td>${number(row.high, 4)}</td></tr>`;
-    }).join("")).join("");
-    return `<article>
-      <div class="family">${escape(operation.family)}</div>
-      <h3>${title}</h3>
-      <p>${escape(operation.description)}</p>
-      ${chart(series, heights, speed)}
-      <div class="values">
-        <table aria-label="${title}. ${unit} by number of rows">
-          <thead><tr><th scope="col">${unit}</th>${headings}</tr></thead>
-          <tbody>${body}</tbody>
-        </table>
-      </div>
-      <details>
-        <summary>Timing ranges (ms)</summary>
-        <div class="values">
-          <table aria-label="${title}. Elapsed milliseconds">
-            <thead><tr><th scope="col">Method</th><th scope="col">Rows</th>
-              <th scope="col">Batches</th><th scope="col">Min</th><th scope="col">Median</th><th scope="col">Max</th></tr></thead>
-            <tbody>${ranges}</tbody>
-          </table>
-        </div>
-      </details>
-    </article>`;
+    const readings = series.map(({key, points}) =>
+      methods[key][0] + " " + points.map(p => number(p.value)).join(", "));
+    const description = operation.label + ". " + (speed ? "Speedup over base R" : "Median milliseconds")
+      + " for " + heights.map(comma).join(", ") + " rows. " + readings.join(". ");
+    return `<figure data-op="${escape(operation.id)}">
+      <figcaption>${escape(captions[operation.id] ?? operation.label)}</figcaption>
+      ${chart(series, heights, speed, description)}
+    </figure>`;
   }
 
   const designs = unique(rows.map(r => r.layout));
@@ -158,9 +181,9 @@
   const families = unique(operations.map(op => op.family));
   options($("layout"), Object.entries(layouts).filter(([v]) => designs.includes(v)));
   const defaultWidth = String(widths.at(-1));
-  options($("width"), widths.map(p => [p, comma(p) + " columns"]), defaultWidth);
+  options($("width"), widths.map(p => [p, comma(p)]), defaultWidth);
   const million = new Set(rows.filter(r => r.n === 1000000).map(r => r.op));
-  const categories = [["", "All categories"]];
+  const categories = [["", "All"]];
   if (million.size) categories.push(["million", "Up to 1M rows"]);
   options($("family"), [...categories, ...families.map(v => [v, v])]);
 
@@ -171,7 +194,7 @@
   function setOperations(selected) {
     const family = $("family").value;
     const matches = operations.filter(op => inCategory(op, family));
-    options($("op"), [["", "All operations"], ...matches.map(op => [op.id, op.label])], selected);
+    options($("op"), [["", "All"], ...matches.map(op => [op.id, op.label])], selected);
   }
 
   function render() {
@@ -185,16 +208,13 @@
     const visible = operations.filter(item => inCategory(item, family) && (!op || op === item.id));
     const count = visible.length === 1 ? "1 operation" : visible.length + " operations";
     $("summary").textContent = count + " · " + layouts[layout] + " · " + width + " columns";
-    const [formula, description] = formulas[layout];
-    $("formula").innerHTML = "<code>" + escape(formula) + "</code> " + escape(description);
+    $("formula").textContent = formulas[layout];
     $("legend").innerHTML = keys.map(label).join("");
-    $("guide").textContent = (speed
-      ? "Speedup vs base R. Above 1× is faster."
-      : "Median time in milliseconds. Lower is faster.") +
-      " Each chart has a log scale on the vertical axis. Row counts are equally spaced.";
+    $("guide").textContent = (speed ? "Speedup vs base R (×)" : "Median time (ms)") +
+      " by rows · log y-axis";
     $("grid").classList.toggle("single", visible.length === 1);
     $("grid").innerHTML = data.length ? visible.map(item =>
-      card(item, data.filter(r => r.op === item.id), keys, speed)).join("") :
+      panel(item, data.filter(r => r.op === item.id), keys, speed)).join("") :
       "<p>No measurements match this selection. Try another design or width.</p>";
     try {
       const current = new URL(location.href);
@@ -211,12 +231,6 @@
     if ([...$(id).options].some(o => o.value === params.get(id))) $(id).value = params.get(id);
   }
   setOperations(params.get("op"));
-  const filters = $("show-filters");
-  filters.addEventListener("click", () => {
-    const open = filters.getAttribute("aria-expanded") === "true";
-    filters.setAttribute("aria-expanded", String(!open));
-    filters.textContent = open ? "Filter charts" : "Hide filters";
-  });
   form.addEventListener("change", event => {
     if (event.target === $("family")) setOperations("");
     render();
@@ -259,7 +273,7 @@
       ${run ? '<br><small>' + escape(run) + '</small>' : ""}</p>
     <p><strong>Accuracy.</strong> The runner compared each warm-up result with base R on identical inputs.
       Across all entries, the largest value of <code>|result − reference| / (1 + |reference|)</code> was ${number(meta.maxError)}.
-      The CSV includes the error and all batch timings for each point.</p>
+      The horizontal axis uses equally spaced row counts. The CSV includes the error and all batch timings for each point.</p>
     <p><strong>Full fits.</strong> Logistic and Poisson regression use ordinary products and Newton updates from zero with a unit ridge
       penalty on every coefficient. Both stop when every update is smaller than 10<sup>−8</sup>.</p>`;
 })();

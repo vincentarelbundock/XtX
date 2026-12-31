@@ -5,7 +5,7 @@
 ## Pages
 
 - [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository: the R package is in r/, the Python package in python/, and the C kernels they share in c/.
-- [Benchmark explorer](https://vincentarelbundock.github.io/XtX/explorer/): Compare XtX with base R and NumPy by operation, design and number of columns. Explore timings with and without model matrix construction.
+- [Benchmark explorer](https://vincentarelbundock.github.io/XtX/explorer/)
 - [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): Use design_prepare() to evaluate an ordinary function repeatedly with different coefficients. Use design_compile() to bind the same function to different datasets. For a single calculation, write ordinary matrix operations. For data that arrive in pieces, design_reduce() calls a…
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
 - [R and Python side by side](https://vincentarelbundock.github.io/XtX/operations.html): This page gives the call for each operation in both languages. The guides for R and Python explain them, with examples.
