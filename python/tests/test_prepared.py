@@ -84,13 +84,13 @@ def test_all_output_masks_and_order(design):
                 np.testing.assert_array_equal(result["hessian"], result["hessian"].T)
 
 
-@pytest.mark.parametrize("eta", [-1000., -700., -40., 0., 40., 700., 1000.])
+@pytest.mark.parametrize("eta", [-1000., -740., -700., -54., -53., -52., -40., 0., 40., 52., 53., 54., 700., 740., 1000.])
 @pytest.mark.parametrize("y", [0., 1.])
 def test_logit_tails(eta, y):
     step = prepare(LOGIT, np.ones((1, 1)), fixed={"y": np.array([y])}, rows=["offset", "a"])
     got = step(b=np.array([eta]), offset=np.zeros(1), a=np.ones(1))
-    # Resolve 1 + exp(-700) before taking the log. Correct rounding to zero
-    # is expected at 1000, whereas the tiny values at 40 and 700 must survive.
+    # Resolve 1 + exp(-740) before taking the log. Correct rounding to zero
+    # is expected at 1000, whereas the tiny values at 40 through 740 must survive.
     with localcontext() as ctx:
         ctx.prec = 350
         x = Decimal(eta)

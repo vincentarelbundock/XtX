@@ -3,6 +3,7 @@
 #include "xtx_core.h"
 #include <math.h>
 #include <limits.h>
+#include <float.h>
 #include <string.h>
 
 struct xtx_tiles {
@@ -792,8 +793,11 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
 
 static double stable_expit(double x)
 {
-    double tail = exp(-fabs(x));
-    return x >= 0.0 ? 1.0 / (1.0 + tail) : tail / (1.0 + tail);
+    /* At x <= -p, exp(x) < 2^-p for p bits of precision. The
+       denominator in exp(x)/(1+exp(x)) rounds to one. This also
+       avoids overflow and a sign-dependent branch near the origin. */
+    if (x <= -DBL_MANT_DIG) return exp(x);
+    return 1.0 / (1.0 + exp(-x));
 }
 
 

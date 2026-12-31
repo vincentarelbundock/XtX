@@ -1,6 +1,7 @@
 /* Handwritten reference for bench.R. Compute only the score and optional
    information. Keep the same sigmoid arithmetic as the tile interpreter. */
 #include <math.h>
+#include <float.h>
 #include "xtx_tiles.h"
 
 typedef struct {
@@ -15,8 +16,7 @@ static double logistic(const void *context, R_xlen_t first, int m,
     if (first < 0 || m < 0 || first > data->n - m) return NAN;
     const double *y = data->y + first;
     for (int i = 0; i < m; i++) {
-        double tail = exp(-fabs(eta[i]));
-        double p = eta[i] >= 0.0 ? 1.0 / (1.0 + tail) : tail / (1.0 + tail);
+        double p = eta[i] <= -DBL_MANT_DIG ? exp(eta[i]) : 1.0 / (1.0 + exp(-eta[i]));
         if (g) g[i] = y[i] - p;
         if (h) h[i] = p * (1.0 - p);
     }
