@@ -62,7 +62,7 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             return(if (!plan) c(sum(df$n), ncol(X)))
         }
         if (op == "crossprod" && (xtx_is_column(a) || ispoly(a))) {
-            if (length(args) > 2L || !is.null(args$weights)) fail("crossprod arguments")
+            if (length(args) > 2L) fail("crossprod arguments")
             rows <- total(multiply(operand(a), operand(b %||% a)))
             if (plan) return(NULL)
             if (is.matrix(rows)) fail("a matrix row operand")
@@ -92,12 +92,12 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             bind(a)
             if (length(args) > 2L || !is.null(args$by)) fail("crossprod arguments")
             response_names <- NULL
-            if (is.character(b) && is.null(args$weights)) {
+            if (is.character(b)) {
                 cols <- xtx_remote_cols(a, b, "y", several = TRUE)
                 b <- xtx_column(a, cols$sql)
                 response_names <- cols$names
             }
-            if (xtx_is_column(b) && length(b$sql) > 1L && is.null(args$weights)) {
+            if (xtx_is_column(b) && length(b$sql) > 1L) {
                 bind(b$frame)
                 inputs <<- unique(c(inputs, b$sql))
                 rhs <- lapply(match(b$sql, inputs), function(j) {
@@ -108,11 +108,7 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
                 colnames(ans) <- response_names %||% b$cn
                 return(ans)
             }
-            right <- if (!is.null(args$weights)) {
-                w <- args$weights
-                if (is.character(w)) w <- xtx_column(a, xtx_remote_cols(a, w, "weights")$sql)
-                multiply(operand(a), operand(w))
-            } else operand(b %||% a)
+            right <- operand(b %||% a)
             rows <- total(right)
             if (plan) return(NULL)
             ans <- crossprod(X, rows)

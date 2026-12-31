@@ -76,7 +76,7 @@ When new data come in many batches, prepare the coding once with `spec <- design
 
 = Products
 
-The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row.
+The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. For a weighted product, `w` holds one number per row. Multiplying `D * w` scales every column by the same weights.
 
 #table(
   columns: (1fr, 1fr),
@@ -85,7 +85,7 @@ The operators and functions of base R work on a design as on the matrix. Results
   [`D %*% b`], [$X b$, for a vector or a matrix `b`],
   [`crossprod(D)`], [$X^top X$],
   [`crossprod(D, y)`], [$X^top y$, for a vector or a matrix `y`],
-  [`crossprod(D, weights = w)`], [$X^top W X$],
+  [`crossprod(D, D * w)`], [$X^top W X$],
   [`crossprod(w * D, y)`], [$X^top W y$],
   [`crossprod(D, Z)`], [$X^top Z$, for two designs on the same rows],
   [`crossprod(D[, 1:2], D[, "hours"])`], [a block of $X^top X$, without the rest],
@@ -200,7 +200,7 @@ They have the operations of this page, except that `within()` and new data need 
 ```r
 z <- design_fuse({
     e <- d$wage - D %*% beta
-    list(rss = sum(e^2), meat = crossprod(D, weights = e^2))
+    list(rss = sum(e^2), meat = crossprod(D, D * e^2))
 })
 sqrt(diag(bread %*% z$meat %*% bread))   # robust standard errors
 ```
@@ -242,7 +242,7 @@ y <- with(R, wage)
 e <- y - R %*% beta
 e
 z <- design_fuse({
-    list(rss = sum(e^2), meat = crossprod(R, weights = e^2))
+    list(rss = sum(e^2), meat = crossprod(R, R * e^2))
 })
 z$rss
 head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)

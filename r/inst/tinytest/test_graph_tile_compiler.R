@@ -20,15 +20,15 @@ eta <- X %*% b + off
 m <- plogis(eta)
 w <- m * (1 - m)
 z <- eta + (y - m) / w
-expected <- list(G = crossprod(X, weights = w), B = crossprod(X, w * z),
+expected <- list(G = crossprod(X, X * w), B = crossprod(X, w * z),
                  loss = sum(log1p(exp(eta)) - eta * y))
-for (style in 1:3) {
+for (style in 1:2) {
     got <- design_fuse({
         eta <- X %*% b + off
         m <- plogis(eta)
         w <- m * (1 - m)
         z <- eta + (y - m) / w
-        G <- switch(style, crossprod(X, weights = w), crossprod(X, w * X), crossprod(X, X * w))
+        G <- switch(style, crossprod(X, w * X), crossprod(X, X * w))
         ans <- list(G = G, B = crossprod(X, w * z), loss = sum(log1p(exp(eta)) - eta * y))
         plans <- tile_plans(ans)
         run <- ran(ans)
@@ -41,7 +41,7 @@ for (style in 1:3) {
 Y <- matrix(y, ncol = 1L, dimnames = list(NULL, "response"))
 weights <- as.vector(w)
 plain <- design_fuse({
-    ans <- list(G = crossprod(X, X, weights = weights), B = crossprod(X, weights * Y))
+    ans <- list(G = crossprod(X, X * weights), B = crossprod(X, weights * Y))
     plans <- tile_plans(ans)
     run <- ran(ans)
     stopifnot(length(plans) == 1L, identical(plans[[1L]], c("gram", "rhs")), run)
@@ -54,23 +54,23 @@ expect_equal(plain, list(G = expected$G, B = crossprod(X, weights * Y)))
 eligible <- design_fuse({
     eta <- X %*% b
     w <- exp(eta)
-    ans <- list(crossprod(X, weights = w), crossprod(X, w * y))
+    ans <- list(crossprod(X, X * w), crossprod(X, w * y))
     c(length(tile_plans(ans)), length(tile_plans(c(ans, list(w)))),
       length(tile_plans(c(ans, list(mean(eta))))))
 })
 expect_identical(eligible, c(1L, 0L, 0L))
 expect_equal(design_fuse({
     eta <- X %*% cbind(b, b)
-    length(tile_plans(list(crossprod(X, weights = eta), crossprod(X, eta * y))))
+    length(tile_plans(list(crossprod(X, X * eta), crossprod(X, eta * y))))
 }), 0L)
 expect_equal(design_fuse({
     eta <- X %*% b
-    length(tile_plans(list(crossprod(X, weights = cos(eta)), crossprod(X, eta * y))))
+    length(tile_plans(list(crossprod(X, X * cos(eta)), crossprod(X, eta * y))))
 }), 0L)
 ## Rejected arithmetic must still report the ordinary R error.
 expect_error(design_fuse({
     eta <- X %*% b
-    list(crossprod(X, weights = eta), crossprod(X, eta * matrix(1, 2L, 2L)))
+    list(crossprod(X, X * eta), crossprod(X, eta * matrix(1, 2L, 2L)))
 }), "non-conformable")
 
 ## Integer and logical responses stay in their original representation.
@@ -78,7 +78,7 @@ for (response in list(as.integer(y), y != 0)) {
     result <- design_fuse({
         eta <- X %*% b
         m <- exp(eta)
-        ans <- list(crossprod(X, weights = m), crossprod(X, m * eta + (response - m)))
+        ans <- list(crossprod(X, X * m), crossprod(X, m * eta + (response - m)))
         plans <- tile_plans(ans)
         run <- ran(ans)
         stopifnot(length(plans) == 1L, run)
@@ -86,11 +86,11 @@ for (response in list(as.integer(y), y != 0)) {
     })
     q <- X %*% b
     mu <- exp(q)
-    expect_equal(result, list(crossprod(X, weights = mu), crossprod(X, mu * q + (response - mu))))
+    expect_equal(result, list(crossprod(X, X * mu), crossprod(X, mu * q + (response - mu))))
 }
 
 ## Only scalar row scaling can broadcast an explicit scalar.
-expect_error(design_fuse({ list(crossprod(X, weights = 1), crossprod(X, y)) }), "one value per row")
+expect_error(design_fuse({ list(crossprod(X, X * c(1, 2)), crossprod(X, y)) }), "one value per row")
 
 ## Absolute and quantile losses share predictions with their gradients,
 ## without requesting or allocating a p by p matrix.

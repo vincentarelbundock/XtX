@@ -29,7 +29,7 @@ def fit(con, original):
     with XtX.design_fuse(compress=True) as out:
         L = np.linalg.cholesky(X.crossprod())
         beta = np.linalg.solve(L.T, np.linalg.solve(L, X.T @ y))
-        out.output(L=L, beta=beta, meat=X.crossprod(weights=(y - X @ beta) ** 2))
+        out.output(L=L, beta=beta, meat=X.T @ (((y - X @ beta) ** 2)[:, None] * X))
     bread = cho_solve((out["L"], True), np.eye(X.p))
     se = np.sqrt(np.diag(bread @ out["meat"] @ bread.T) * X.n / (X.n - X.p))
     assert X.n == 178_544_324 and len(X._log) == 1

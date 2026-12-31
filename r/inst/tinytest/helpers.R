@@ -353,7 +353,7 @@ moments <- function(D, y, w = NULL) {
     if (is.null(w)) {
         design_fuse(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
     } else {
-        design_fuse(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
+        design_fuse(xtx = crossprod(D, D * w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
     }
 }
 

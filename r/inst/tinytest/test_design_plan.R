@@ -52,7 +52,7 @@ for (form in list(~ g, ~ g*x, ~ x*g)) {
     ridge <- runif(ncol(A))
     v <- rnorm(ncol(A))
     op <- gram_operator(A, w, ridge)
-    expect_equal(op$precondition(v), solve(crossprod(A, weights = w) + diag(ridge), v))
+    expect_equal(op$precondition(v), solve(crossprod(A, A * w) + diag(ridge), v))
     expect_equal(op$mult(op$precondition(v)), setNames(v, colnames(A)))
 }
 singular <- gram_operator(D, numeric(n))

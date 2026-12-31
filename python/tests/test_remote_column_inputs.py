@@ -39,7 +39,7 @@ def _weights(D, E, b):
 def test_weights_and_responses(con, formula):
     D, E, b = _pair(con, formula)
     w, we, r, re = _weights(D, E, b)
-    _same(D.crossprod(weights=w), E.crossprod(weights=we))
+    _same(D.T @ (w[:, None] * D), E.T @ (we[:, None] * E))
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
     _same(D.T @ r, E.T @ re)
     _same(D.T @ [r, D.column("y")], E.T @ np.column_stack([re, E.column("y")]))
@@ -68,7 +68,7 @@ def test_by_and_moments(con):
 def test_missing_values(con):
     D, E, b = _pair(con, "y ~ f + x", na=True)
     w, we, r, re = _weights(D, E, b)
-    _same(D.crossprod(weights=w), E.crossprod(weights=we))
+    _same(D.T @ (w[:, None] * D), E.T @ (we[:, None] * E))
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
 
 
@@ -81,10 +81,10 @@ def test_huber_irls(con):
     for _ in range(3):
         r = D.column("y") - D @ b
         w = 1.0 / (1.0 + abs(r) / k)  # smooth Huber-like weights, expressed in arithmetic
-        b = np.linalg.solve(D.crossprod(weights=w), D.T @ (w * D.column("y")))
+        b = np.linalg.solve(D.T @ (w[:, None] * D), D.T @ (w * D.column("y")))
         re = E.column("y") - E @ be
         we = 1.0 / (1.0 + np.abs(re) / k)
-        be = np.linalg.solve(E.crossprod(weights=we), E.T @ (we * E.column("y")))
+        be = np.linalg.solve(E.T @ (we[:, None] * E), E.T @ (we * E.column("y")))
     _same(b, be)
 
 
@@ -94,20 +94,22 @@ def test_computed_columns_and_levels(con):
     r = (D.column("y") - D @ b).compute()
     re = E.column("y") - E @ b
     w = 1.0 / (1.0 + r * r)
-    _same(D.crossprod(weights=w), E.crossprod(weights=1.0 / (1.0 + re * re)))
+    _same(D.T @ (w[:, None] * D), E.T @ ((1.0 / (1.0 + re * re))[:, None] * E))
 
 
 def test_other_design_and_shapes(con):
     D, E, b = _pair(con, "y ~ x", False)
     D2 = design_matrix("y ~ x", con, table="d")
     other = D2.column("w")
-    for call in (lambda: D.crossprod(weights=other), lambda: D.T @ other, lambda: D.sum(weights=other),
+    with pytest.raises(ValueError, match="same design"):
+        D.T @ (other[:, None] * D)
+    for call in (lambda: D.T @ other, lambda: D.sum(weights=other),
                  lambda: XtX.design_statistic(D, "sum", by=other)):
         with pytest.raises(ValueError, match="another remote design"):
             call()
     with pytest.raises(ValueError, match="different remote designs"):
         moments(D, "y", weights=other)
     with pytest.raises(ValueError, match="one column"):
-        D.crossprod(weights=D @ np.ones((D.p, 2)))
+        D.T @ ((D @ np.ones((D.p, D.p + 1))) * D)
     with pytest.raises(TypeError):
-        D.crossprod(weights=np.ones(D.n))
+        D.T @ (np.ones(D.n)[:, None] * D)

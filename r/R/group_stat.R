@@ -142,7 +142,7 @@ xtx_group_join <- function(x) {
 crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        if (!is.null(a$weights) || !is.null(a$by)) {
+        if (!is.null(a$by)) {
             stop("`crossprod()` here takes only `x` and `y`. Scale the rows before taking the product.", call. = FALSE)
         }
         x <- a$x

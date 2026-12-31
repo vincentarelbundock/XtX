@@ -19,7 +19,7 @@ expect_equal(c(z$ss, z$s, z$m, z$n), c(39, 1, 0.2, 5))
 expect_equal(as.numeric(z$b), c(1, -2))
 log$sql <- NULL
 e <- y - D %*% c(1, 1)
-z <- design_fuse({ list(A = crossprod(D, weights = e^2), ss = sum(e^2)) })
+z <- design_fuse({ list(A = crossprod(D, D * e^2), ss = sum(e^2)) })
 expect_equal(z$ss, as.numeric(z$A[1, 1]))
 expect_true(!grepl("* cast(1 AS DOUBLE)", log$sql, fixed = TRUE))
 options(op)

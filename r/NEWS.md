@@ -1,3 +1,7 @@
+# XtX development version
+
+* Use `crossprod(X, X * w)` for weighted Gram matrices. The `weights` argument of `crossprod()` was removed.
+
 # XtX 0.0.1.8
 
 * **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept

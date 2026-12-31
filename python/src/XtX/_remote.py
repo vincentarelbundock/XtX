@@ -210,20 +210,16 @@ class _RemoteRows:
         return self
 
     @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
-        """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
-        design): p x p. On scaled rows, ``s * D``, that is X' diag(s^2 weights) X.
-
-        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, weights = "w")`` is
-        ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) and the Gram matrices per
-        group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
+    def crossprod(self, other: Any = None, *, by: Any = None) -> np.ndarray:
+        """Return X'X. For a weighted product use ``X.T @ (w[:, None] * X)``
+        with a remote column w. Grouped Gram matrices require an in-memory design.
 
         Do not solve with X'X for columns that are nearly collinear, such as a year and its square: the coefficients
         keep few digits, fewer on more rows. Use ``XtX.qr(D).coef(y)``, which centers the variables in the database, or
         center the variable first (the year less 2000, and the square of that).
         """
         _remote_gram_args(self, other, by)
-        return self._base._moments([], self._weights(weights), True, scale=self._s)["xtx"]
+        return self._base._moments([], None, True, scale=self._s)["xtx"]
 
     def __pow__(self, k):
         from ._remote_columns import design_columns
@@ -256,10 +252,8 @@ class _RemoteRows:
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], slice) and key[0] == slice(None):
             from ._remote_columns import design_columns
-            j = key[1]
-            if isinstance(j, (int, np.integer)):
-                j = [j]
-            return design_columns(self)[:, j]
+            from ._algebra import _column_positions
+            return design_columns(self, _column_positions(key[1], self.columns))
         raise NotImplementedError("A remote design selects rows by a condition, `D.filter(D.column(\"x\") > 0)`, "
                                   "not by position, and does not select columns.")
 
@@ -498,14 +492,14 @@ class RemoteDesign(_RemoteRows):
     ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is never formed: the database sums, by cell of the factors' levels, the
     products that are needed, and the C core assembles them into
 
-    * ``D.crossprod(weights=None)``: X'WX (p x p);
+    * ``D.T @ (w[:, None] * D)``: X'WX (p x p);
     * ``D.T @ y``: X'y, with ``y`` a column or a SQL expression of the table
       (a string), a column of the design (``D @ b``, ``D.column("y") - D @ b``: a :class:`RemoteColumn`), or a
       list of them (p x K);
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * :func:`XtX.design_fuse` can combine ``D.crossprod(weights=w)``, ``D.T @ (w * y)`` and
+    * :func:`XtX.design_fuse` can combine ``D.T @ (w[:, None] * D)``, ``D.T @ (w * y)`` and
       ``(w * y * y).sum()`` in one scan when w and y are remote columns.
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
@@ -1075,7 +1069,7 @@ def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
     if other is None or unwrap(other) is D:
         return
     if not isinstance(other, _RemoteRows):
-        raise TypeError("`other` must be a remote design; weights are given by keyword: `crossprod(weights=w)`.")
+        raise TypeError("`other` must be a remote design.")
     raise NotImplementedError("The cross-Gram of two remote designs is not available: build one design whose "
                                   "formula has the columns of both, and take the block of its Gram matrix.")
 

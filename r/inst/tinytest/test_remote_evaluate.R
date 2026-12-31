@@ -205,7 +205,7 @@ expect_error(quiet(design_matrix(~ poly(gendre, 2), con, table = "d")), "^object
 ## A misspelt name given for a column.
 D <- design_matrix(~x, con, table = "d")
 expect_error(crossprod(D, "yy"), "no column `yy` in the remote data")
-expect_error(crossprod(D, weights = "yy"), "no column `yy` in the remote data")
+expect_error(crossprod(D, D * "yy"), "no column `yy` in the remote data")
 expect_error(design_statistic(D, "sum", by = "yy"), "no column `yy` in the remote data")
 
 ## ---- the copies of the source ----

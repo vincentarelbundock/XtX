@@ -479,8 +479,8 @@ def operations(case, obj, X, A):
     def crossprod():
         with np.errstate(all="ignore"):
             close(obj.crossprod(), mm(X.T, X), mm(A.T, A), tol, "crossprod()")
-            close(obj.crossprod(weights=w), mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol,
-                  "crossprod(weights=)")
+            close(obj.T @ (w[:, None] * obj), mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol,
+                  "X.T @ (w[:, None] * X)")
 
     def gram_blocks():
         # blocks X[:, I]' W X[:, J] (xtx#3d4a): through crossprod (its dispatch) and the selected-columns kernel
@@ -504,15 +504,15 @@ def operations(case, obj, X, A):
             close(obj[:, I].crossprod(), mm(XI.T, XI), mm(AI.T, AI), tol, "D[:, I].crossprod()")
             close(obj[:, I].crossprod(obj[:, J]), mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].crossprod(D[:, J])")
             close(obj[:, I].T @ obj[:, J], mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].T @ D[:, J]")
-            close(obj[:, I].crossprod(obj[:, J], weights=w), mm(XI.T, XJ * w[:, None]), mm(AI.T, AJ * aw[:, None]),
-                  tol, "D[:, I].crossprod(D[:, J], weights=)")
+            close(obj[:, I].T @ (w[:, None] * obj[:, J]), mm(XI.T, XJ * w[:, None]), mm(AI.T, AJ * aw[:, None]),
+                  tol, "D[:, I].T @ (w[:, None] * D[:, J])")
             close(sel(I, I), mm(XI.T, XI), mm(AI.T, AI), tol, "gram_sel(I)")
             close(sel(I, J), mm(XI.T, XJ), mm(AI.T, AJ), tol, "gram_sel(I, J)")
             if p < 500:
-                got = obj.crossprod(weights=w, by=by)
+                got = obj.crossprod(w[:, None] * obj, by=by)
                 ref = np.stack([mm(X[m].T, X[m] * w[m, None]) for m in masks])
                 ref_abs = np.stack([mm(A[m].T, A[m] * aw[m, None]) for m in masks])
-                close(got, ref, ref_abs, tol, "crossprod(weights=, by=)")
+                close(got, ref, ref_abs, tol, "X.crossprod(w[:, None] * X, by=g)")
             got = obj[:, I].crossprod(obj[:, J], by=by, groups=np.arange(len(masks))[::-1])
             ref = np.stack([mm(XI[m].T, XJ[m]) for m in masks[::-1]])
             ref_abs = np.stack([mm(AI[m].T, AJ[m]) for m in masks[::-1]])
@@ -751,7 +751,7 @@ STEPS = [
     ("", "{} @ {}", "rr", "x", lambda D, a, b: a @ b),
     ("", "{D}.T @ {}", "r", "p", lambda D, a: D.T @ a),
     ("crossprod", "{D}.crossprod()", "", "m", lambda D: D.crossprod()),
-    ("crossprod", "{D}.crossprod(weights={})", "r", "m", lambda D, a: D.crossprod(weights=a)),
+    ("crossprod", "{D}.T @ ({}[:, None] * {D})", "r", "m", lambda D, a: D.T @ (a[:, None] * D)),
     ("crossprod", "{D}.T @ ({} * {D})", "r", "m", lambda D, a: D.T @ (a * D)),
     ("sum", "{D}.sum()", "", "p", lambda D: D.sum()),
     ("sum", "np.sum({D})", "", "x", lambda D: np.sum(D)),
@@ -764,8 +764,8 @@ STEPS = [
     ("diagonal", "quadratic_diagonal({D}, np.eye(p))", "", "r", lambda D: quadratic_diagonal(D, np.eye(D.shape[1]))),
     ("solve", "np.linalg.solve({D}.crossprod() + np.eye(p), {})", "p", "p",
      lambda D, b: np.linalg.solve(D.crossprod() + np.eye(D.shape[1]), b)),
-    ("solve", "np.linalg.solve({D}.crossprod(weights={} ** 2) + np.eye(p), {})", "rp", "p",
-     lambda D, a, b: np.linalg.solve(D.crossprod(weights=a ** 2) + np.eye(D.shape[1]), b)),
+    ("solve", "np.linalg.solve({D}.T @ (({} ** 2)[:, None] * {D}) + np.eye(p), {})", "rp", "p",
+     lambda D, a, b: np.linalg.solve((D.T @ ((a ** 2)[:, None] * D)) + np.eye(D.shape[1]), b)),
     ("transpose", "np.transpose({})", "m", "m", lambda D, V: np.transpose(V)),
     ("transpose", "np.transpose({}, (0, 1))", "m", "m", lambda D, V: np.transpose(V, (0, 1))),
     ("", "XtX.qr({D}).fitted({})", "r", "r", lambda D, a: XtX.qr(D).fitted(a)),
@@ -946,7 +946,8 @@ def requests(mode, D, X, rows):
 
     with np.errstate(all="ignore"):
         add("crossprod()", lambda: obj.crossprod(), mm(X.T, X), mm(A.T, A))
-        add("crossprod(weights=)", lambda: obj.crossprod(weights="w"), mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]))
+        add("X.T @ (w[:, None] * X)", lambda: obj.T @ (obj.column("w")[:, None] * obj),
+            mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]))
         add("D.T @ y", lambda: obj.T @ "y", mm(X.T, y), mm(A.T, ay))
         add("D.T @ (w * y)", lambda: obj.T @ (obj.column("w") * obj.column("y")), mm(X.T, w * y), mm(A.T, aw * ay))
         add("sum()", lambda: obj.sum(), X.sum(0), A.sum(0))

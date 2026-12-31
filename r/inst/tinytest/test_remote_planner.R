@@ -31,7 +31,7 @@ DBI::dbWriteTable(con, "sparse", dat)
 D <- design_matrix(f, con, table = "sparse", na.action = na.omit)
 M <- model.matrix(f, dat)
 gram <- record_queries(crossprod(D))
-weighted <- record_queries(crossprod(D, weights = "w"))
+weighted <- record_queries(crossprod(D, D * "w"))
 expect_true(any(grepl("UNION ALL BY NAME", gram$log$sql, fixed = TRUE)))
 expect_true(any(grepl("UNION ALL BY NAME", weighted$log$sql, fixed = TRUE)))
 expect_equal(gram$value, crossprod(M), tolerance = 1e-10)
@@ -39,13 +39,16 @@ expect_equal(weighted$value, crossprod(M, dat$w[-1L] * M), tolerance = 1e-10)
 
 ## design_fuse() sends the same statements, and design_explain() shows them.
 fused <- record_queries(design_fuse({
-    out <- list(gram = crossprod(D), weighted = crossprod(D, weights = "w"))
+    out <- list(gram = crossprod(D), weighted = crossprod(D, D * "w"))
     list(plan = design_explain(out, details = TRUE), out = out)
 }))
 sparse <- function(sql) sort(grep("UNION ALL BY NAME", sql, fixed = TRUE, value = TRUE))
 expect_identical(length(sparse(fused$log$sql)), 2L)
 expect_identical(sparse(fused$log$sql), sparse(c(gram$log$sql, weighted$log$sql)))
 expect_identical(fused$value$plan$statements$sql, sparse(gram$log$sql))
-expect_identical(fused$value$plan$pending, 2L) # (it has to look up the type of `w`)
+## Scaling is its own operation. Looking up the type of w delays both
+## that operation and the product that reads its result.
+expect_identical(fused$value$plan$operations$operation, c("crossprod", "*", "crossprod"))
+expect_identical(fused$value$plan$pending, 2:3)
 expect_equal(fused$value$out, list(gram = gram$value, weighted = weighted$value))
 test_con_done(con)

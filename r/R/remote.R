@@ -1281,30 +1281,6 @@ xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
     out
 }
 
-## A remote design (or columns of one) with its rows scaled by the weights
-## of crossprod(x, y, weights = w): the name of a column, a DBI::SQL()
-## expression or a remote column of the design, as `w * D` takes them (a
-## number is not a weight per row: Python refuses it too).
-xtx_remote_weighted <- function(D, weights) {
-    if (xtx_is_sub(D)) {
-        return(xtx_sub(xtx_remote_weighted(xtx_sub_of(D), weights), xtx_sub_cols(D)))
-    }
-    if (xtx_is_column(weights)) {
-        if (xtx_ncols(weights) != 1L) {
-            stop("`weights` must be one column.", call. = FALSE)
-        }
-        return(xtx_p_scale(D, weights))
-    }
-    if (!is.character(weights)) {
-        stop(
-            "For a remote design, `weights` must be a column name, a DBI::SQL() expression or a remote column of the design.",
-            call. = FALSE
-        )
-    }
-    D$scale <- xtx_remote_scale_sql(D, weights, "*", "weights")
-    D
-}
-
 #' @export
 Ops.xtx_remote <- function(e1, e2) {
     if (!is.null(xtx_graph_context$current)) {
@@ -1378,12 +1354,9 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     if (!is.null(xtx_graph_context$current)) {
         return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
     }
-    ## crossprod() is a primitive: its dispatch drops argument names, so
-    ## that `crossprod(D, weights = "w")` arrives as `y = "w"`: they are
-    ## read from the call (`by` is refused there for a remote design)
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
     }
     if (xtx_is_column(x)) {
         return(t(crossprod(y, x)))

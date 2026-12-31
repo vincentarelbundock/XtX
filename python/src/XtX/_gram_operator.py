@@ -27,7 +27,7 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     """Multiply by a weighted Gram matrix without forming it.
 
     The operator stands for X'WX + diag(ridge). It serves iterative solvers, such as conjugate gradients, when `x`
-    has too many columns for its Gram matrix. With fewer, ``x.crossprod(weights=w)`` and a direct solver are simpler
+    has too many columns for its Gram matrix. With fewer, ``x.T @ (w[:, None] * x)`` and a direct solver are simpler
     and faster.
 
     Parameters

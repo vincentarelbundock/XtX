@@ -53,7 +53,8 @@ same(crossprod(design_matrix(reformulate(names(m)), con, table = "m")), crosspro
 ## every digit of a coefficient; a b overflows and w a is a subnormal number, of 5 bits: the weight goes with b
 DBI::dbWriteTable(con, "one", data.frame(x = 1, a = 2 + 2^-20, b = 2^1023, w = 2^-1069))
 expect_identical(as.vector(as.matrix(design_matrix(~ 0 + x, con, table = "one") %*% (0.1 + 0.2))), 0.1 + 0.2)
-expect_identical(crossprod(design_matrix(~ 0 + a + b, con, table = "one"), weights = "w")[1L, 2L], (2 + 2^-20) * 2^-46)
+A <- design_matrix(~ 0 + a + b, con, table = "one")
+expect_identical(crossprod(A, A * "w")[1L, 2L], (2 + 2^-20) * 2^-46)
 
 ## a missing value times a zero coefficient is missing, as in memory
 m <- d[c("id", "x", "f")]

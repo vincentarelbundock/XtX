@@ -52,6 +52,7 @@ def tiled():
 def _ready(scope, number):
     """Only intrinsic, independent reductions. Never run arbitrary graph callbacks."""
     from ._remote import RemoteDesign, RemoteTransposed
+    from ._remote_scaled import RemoteScaled
     from ._remote_columns import RemoteColumn, RemoteColumnT
 
     node = scope.nodes[number]
@@ -62,7 +63,7 @@ def _ready(scope, number):
         if node.fun is not operator.matmul or len(node.args) != 2:
             return False
         # In particular, never consume a one-shot iterator of responses.
-        if not isinstance(node.args[1], (RemoteDesign, RemoteColumn, str, list, tuple)):
+        if not isinstance(node.args[1], (RemoteDesign, RemoteScaled, RemoteColumn, str, list, tuple)):
             return False
         d = x.design._base if type(x) is RemoteTransposed else x.T._design
     elif type(x) is RemoteDesign and node.name in ("crossprod", "sum", "mean"):

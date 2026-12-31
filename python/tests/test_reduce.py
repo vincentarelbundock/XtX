@@ -22,7 +22,7 @@ FORMULA = "~ fare * g"
 
 
 def moments(X, y, w):
-    return {"n": X.n, "xtx": X.crossprod(weights=w), "xty": X.T @ (w * y)}
+    return {"n": X.n, "xtx": X.T @ (w[:, None] * X), "xty": X.T @ (w * y)}
 
 
 def same(a, b):
@@ -116,7 +116,7 @@ def test_loss_over_batches(source, data):
             mu = expit(eta)
             out.output(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
                        gradient=X.T @ (w * (mu - y)),
-                       hessian=X.crossprod(weights=w * mu * (1 - mu)))
+                       hessian=X.T @ ((w * mu * (1 - mu))[:, None] * X))
         return dict(out)
 
     same(XtX.design_reduce(source, step, y, w), step(D, data["y"], data["w"]))
@@ -128,7 +128,7 @@ def _stats(y, w, off):
 
 def _score(x, w, wy, off):
     m = 1 / (1 + np.exp(-(x @ np.linspace(-0.1, 0.1, x.p) + off)))
-    return {"g": x.T @ (w * m - wy), "H": x.crossprod(weights=w * m * (1 - m))}
+    return {"g": x.T @ (w * m - wy), "H": x.T @ ((w * m * (1 - m))[:, None] * x)}
 
 
 def test_compress(source, data):
@@ -144,7 +144,7 @@ def test_compress(source, data):
     assert a["x"].n == len(data[["fare", "g", "off"]].drop_duplicates()) == len(a["counts"])
     assert a["x"].columns == D.columns and a["x"].structured
     assert a["counts"].sum() == 780 and list(a["sums"]) == ["w", "wy", "wyy"] and list(a["keys"]) == ["off"]
-    np.testing.assert_allclose(a["x"].crossprod(weights=a["sums"]["w"]), D.crossprod(weights=w))
+    np.testing.assert_allclose(a["x"].T @ (a["sums"]["w"][:, None] * a["x"]), D.T @ (w[:, None] * D))
     np.testing.assert_allclose(a["sums"]["wyy"].sum(), (w * y * y).sum())
     # the derivatives of a logit at a point, with weights and offsets
     same(_score(a["x"], a["sums"]["w"], a["sums"]["wy"], a["keys"]["off"]), _score(D, w, w * y, off))

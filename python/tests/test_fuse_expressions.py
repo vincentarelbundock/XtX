@@ -23,7 +23,7 @@ model_matrix = pytest.importorskip("formulaic").model_matrix
 # The expressions, separated by semicolons. Not here, because a block answers otherwise: questions about the type of a
 # result, isinstance(x, np.ndarray), x.__class__, np.isscalar(x), and the identity of a truth value, x is True.
 EXPRESSIONS = """
-M.T @ M; M.T @ y; M.crossprod(weights=w); (w * M).T @ y; M @ beta; M.sum(axis=0); M.mean(axis=0); M.sum(axis=1);
+M.T @ M; M.T @ y; M.T @ (w[:, None] * M); (w * M).T @ y; M @ beta; M.sum(axis=0); M.mean(axis=0); M.sum(axis=1);
 M.mean(axis=1); M.T @ np.asarray(M); qr(M).rank; qr(M).coef(y); qr(M).fitted(y); quadratic_diagonal(M, V);
 gram_diagonal(M); gram_operator(M).mult(beta); design_finite(M); g.T @ M; design_statistic(M, "mean", by=g);
 design_statistic(y, "nobs", by=g); g @ design_statistic(M, "mean", by=g).values; g.T @ np.asarray(M);

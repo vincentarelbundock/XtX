@@ -49,7 +49,7 @@ for (threads in c(1L, 4L)) {
             m <- plogis(e)
             g <- w * (m - y)
             h <- w * m * (1 - m)
-            H <- if (is.matrix(x)) crossprod(x, as.vector(h) * x) else crossprod(x, weights = h)
+            H <- crossprod(x, x * as.vector(h))
             list(value = sum(w * (log1p(exp(e)) - y * e)), gradient = crossprod(x, g),
                  hessian = H, scores = design_statistic(x, "sum", by = by, weights = g),
                  diag_hessian = gram_diagonal(x, h), xtwx = crossprod(x, v * x),

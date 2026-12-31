@@ -28,6 +28,9 @@ logit <- function(X, y, steps = 25) {
 set.seed(71)
 d <- data.frame(x = rnorm(120), f = rep(letters[1:3], 40), g = rep(letters[4:5], 60),
                 cl = rep(1:6, 20), y = rbinom(120, 1, .5), w = runif(120, .5, 2))
+d$id <- seq_len(nrow(d))
+d$cl2 <- rep(1:5, 24)
+d$cell <- (d$cl - 1L) * 5L + d$cl2
 con <- test_con()
 DBI::dbWriteTable(con, "dispatch_data", d, overwrite = TRUE)
 cases <- list(
@@ -39,16 +42,15 @@ cases <- list(
     vector = quote(crossprod(X * as.vector(y - X %*% b))),
     concatenate = quote(crossprod(X * c(y - X %*% b))),
     sweep = quote(colSums(sweep(X, 2, colMeans(X)))),
-    bind = quote(crossprod(cbind(X, y), weights = w)),
-    poisson = quote(crossprod(X, weights = w * exp(X %*% b + w))),
-    nb = quote(crossprod(X, weights = w * exp(X %*% b) / (1 + exp(X %*% b) / 2))),
+    bind = quote({ Z <- cbind(X, y); crossprod(Z, Z * w) }),
+    poisson = quote(crossprod(X, X * (w * exp(X %*% b + w)))),
+    nb = quote(crossprod(X, X * (w * exp(X %*% b) / (1 + exp(X %*% b) / 2)))),
     probit = quote(crossprod(X, with(X, pnorm(X %*% b) * dnorm(X %*% b)))),
     cloglog = quote(crossprod(X, 1 - exp(-exp(X %*% b)))),
     threshold = quote(crossprod(X, with(X, ifelse(y > 0, pmax(w, 1), 0)))),
     qr = quote(qr.coef(qr(X), y)), logit = quote(logit(X, y, 3)),
     robust = quote(robust(X, y, cl))
 )
-known <- list(memory = character(), remote = character())
 run <- function(X, y, w, cl, expr) {
     V <- solve(crossprod(X))
     b <- rep(.1, ncol(X))
@@ -87,17 +89,86 @@ for (fo in list(y ~ x, y ~ x + f, y ~ x + f + g, y ~ x * f, y ~ 0 + f + x, y ~ f
     }
     for (key in names(cases)) {
         ref <- dense(A, d$y, d$w, d$cl, key)
-        for (backend in names(known)) {
+        for (backend in c("memory", "remote")) {
             got <- tryCatch(if (backend == "memory") run(M, d$y, d$w, d$cl, cases[[key]]) else
                 run(D, with(D, y), with(D, w), with(D, cl), cases[[key]]), error = identity)
             info <- paste(deparse(fo), backend, key, if (inherits(got, "error")) conditionMessage(got))
             if (key == "qr" && !inherits(got, "error")) attr(got, "moments") <- NULL
-            if (key %in% known[[backend]]) expect_true(inherits(got, "error"), info = info)
-            else expect_equal(got, ref, tolerance = 1e-8, info = info)
+            expect_equal(got, ref, tolerance = 1e-8, info = info)
         }
     }
 }
-unsupported <- list(rows = quote(D[1:3, ]), plogis = quote(plogis(with(D, x))),
-                    pnorm = quote(pnorm(with(D, x))), dnorm = quote(dnorm(with(D, x))))
-for (expr in unsupported) expect_error(eval(expr))
+## The three groupings correspond to two clusters and their intersections.
+## Storing the joint key avoids assuming a row order on the database.
+two_way <- function(X, y, cl, cl2, cell) {
+    V <- solve(crossprod(X))
+    e <- as.vector(y - X %*% (V %*% crossprod(X, y)))
+    meat <- function(k) crossprod(rowsum(X * e, k))
+    V %*% (meat(cl) + meat(cl2) - meat(cell)) %*% V
+}
+fo <- y ~ x + f
+A <- model.matrix(fo, d)
+M <- design_matrix(fo, d)
+D <- design_matrix(fo, con, table = "dispatch_data")
+ref <- two_way(A, d$y, d$cl, d$cl2, d$cell)
+expect_equal(two_way(M, d$y, d$cl, d$cl2, d$cell), ref)
+expect_equal(two_way(D, with(D, y), with(D, cl), with(D, cl2), with(D, cell)), ref)
+
+demean <- function(X, y, cl) {
+    g <- design_groups(X, cl)
+    y - g %*% design_statistic(y, "mean", by = g)
+}
+centered <- d$y - ave(d$y, d$cl)
+expect_equal(as.vector(demean(M, d$y, d$cl)), centered)
+z <- as.data.frame(demean(D, with(D, y), with(D, cl)), keep = "id")
+expect_equal(z[order(z$id), 2L], centered)
+
+## Score rows in another table in shuffled order using the training design's covariance.
+fit <- lm(fo, data = d)
+new <- transform(d[1:18, ], x = x - .35)
+DBI::dbWriteTable(con, "new_rows", new[sample(nrow(new)), ], overwrite = TRUE)
+variance <- function(X, V) rowSums((X %*% V) * X)
+V <- solve(crossprod(A))
+want <- variance(model.matrix(fo, new), V)
+expect_equal(unname(variance(design_matrix(fit, newdata = new), V)), unname(want))
+pred <- variance(design_matrix(fit, newdata = con, table = "new_rows"), V)
+z <- as.data.frame(pred, keep = "id")
+expect_equal(z$id[order(z$id)], new$id)
+expect_equal(z[order(z$id), 2L], unname(want))
+
+## Exercise Gram products independently of solves for rank-deficient designs.
+gram <- function(X, w) crossprod(X, X * w)
+for (coding in c("contr.sum", "contr.helmert")) {
+    contrast <- list(f = coding)
+    ref <- gram(model.matrix(fo, d, contrasts.arg = contrast), d$w)
+    local_X <- design_matrix(fo, d, contrasts.arg = contrast)
+    db_X <- design_matrix(fo, con, table = "dispatch_data", contrasts.arg = contrast)
+    expect_equal(gram(local_X, d$w), ref, info = coding)
+    expect_equal(gram(db_X, with(db_X, w)), ref, info = coding)
+}
+## Only one factor level occurs on these rows. Keep the training columns.
+i <- d$f == "a"
+part <- D[DBI::SQL("f = 'a'"), ]
+expect_equal(gram(M[i, ], d$w[i]), gram(A[i, ], d$w[i]))
+expect_equal(gram(part, with(part, w)), gram(A[i, ], d$w[i]))
+
+d$x[c(2L, 8L)] <- NA_real_
+DBI::dbWriteTable(con, "incomplete", d, overwrite = TRUE)
+fo_missing <- y ~ x + I(2 * x)
+keep <- !is.na(d$x)
+ref <- gram(model.matrix(fo_missing, d[keep, ]), d$w[keep])
+local_X <- design_matrix(fo_missing, d, na.action = na.omit)
+db_X <- design_matrix(fo_missing, con, table = "incomplete", na.action = na.omit)
+expect_equal(gram(local_X, d$w[keep]), ref)
+expect_equal(gram(db_X, with(db_X, w)), ref)
+
+## Positional indexing assumes a stable row order. Bare stats distribution
+## functions are not generics. Their with() alternatives are tested above.
+unsupported <- list(
+    rows = list(quote(D[1:3, ]), "remote rows have no order"),
+    plogis = list(quote(plogis(with(D, x))), "[Nn]on-numeric argument"),
+    pnorm = list(quote(pnorm(with(D, x))), "[Nn]on-numeric argument"),
+    dnorm = list(quote(dnorm(with(D, x))), "[Nn]on-numeric argument")
+)
+for (case in unsupported) expect_error(eval(case[[1L]]), case[[2L]])
 test_con_done(con)

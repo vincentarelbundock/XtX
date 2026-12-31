@@ -62,8 +62,8 @@ def test_solves_with_different_matrices():  # _graph.py:105
     D = XtX.from_array(x)
     with design_fuse() as out:
         b = out.input(x.T @ y)
-        out.output(a=np.linalg.solve(D.crossprod(), b), b=np.linalg.solve(D.crossprod(weights=w), b),
-                   c=np.linalg.inv(D.crossprod()), d=np.linalg.inv(D.crossprod(weights=w)))
+        out.output(a=np.linalg.solve(D.crossprod(), b), b=np.linalg.solve(D.T @ (w[:, None] * D), b),
+                   c=np.linalg.inv(D.crossprod()), d=np.linalg.inv(D.T @ (w[:, None] * D)))
     A, W = x.T @ x, x.T @ (w[:, None] * x)
     same(out["a"], np.linalg.solve(A, x.T @ y), rtol=1e-9)
     same(out["b"], np.linalg.solve(W, x.T @ y), rtol=1e-9)

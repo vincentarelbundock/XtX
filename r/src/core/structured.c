@@ -2870,24 +2870,31 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
 int xtx_dense_weighted(const double *X, int n, int p, const double *w, int threads, double *out)
 {
     if (!n || !p || !xtx_core_safe_product(w, n)) return 0;
-    int width = xtx_block_rows(n, XTX_DENSE_BLOCK);
+    /* Thin inputs benefit from packing several columns at once. For
+       wider inputs use smaller panels to avoid work below the diagonal. */
+    int width = xtx_block_rows(n, p <= xtx_block_rows(n, XTX_DENSE_BLOCK) * 2 ?
+                                XTX_DENSE_BLOCK : XTX_REPAIR_BLOCK);
     if (width > p) width = p;
     double *scaled = xtx_alloc((size_t) width * n, sizeof(double));
-    int T = xtx_reduce_threads(threads, n, (double) n * width, 0);
     for (int j = 0; j < p; ) {
         int k = p - j < width ? p - j : width;
-        int bad = 0, c;
+        int bad = 0, part;
+        int T = xtx_reduce_threads(threads, n, (double) n * k, 0);
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) if(T > 1) reduction(|:bad)
 #endif
-        for (c = 0; c < k; c++) {
-            const double *x = X + (size_t) (j + c) * n;
-            double *z = scaled + (size_t) c * n;
+        for (part = 0; part < T; part++) {
+            int first = (int) ((xtx_len) n * part / T);
+            int end = (int) ((xtx_len) n * (part + 1) / T);
             int unsafe = 0;
-            for (int i = 0; i < n; i++) {
-                double a = fabs(x[i]);
-                unsafe |= !(a == 0 || (a >= XTX_PRODUCT_LO && a <= XTX_PRODUCT_HI));
-                z[i] = x[i] * w[i];
+            for (int c = 0; c < k; c++) {
+                const double *x = X + (size_t) (j + c) * n;
+                double *z = scaled + (size_t) c * n;
+                for (int i = first; i < end; i++) {
+                    double a = fabs(x[i]);
+                    unsafe |= (a != 0) & ((a < XTX_PRODUCT_LO) | !(a <= XTX_PRODUCT_HI));
+                    z[i] = x[i] * w[i];
+                }
             }
             bad |= unsafe;
         }

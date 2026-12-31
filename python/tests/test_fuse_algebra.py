@@ -24,7 +24,7 @@ def test_shared_moments():
         np.testing.assert_allclose(z["b"], [1, -2])
 
         e = y - D @ np.array([1., 1.])
-        z = XtX.design_fuse(A=lambda: D.crossprod(weights=e ** 2), ss=lambda: (e ** 2).sum())
+        z = XtX.design_fuse(A=lambda: D.T @ ((e ** 2)[:, None] * D), ss=lambda: (e ** 2).sum())
         np.testing.assert_allclose(z["ss"], z["A"][0, 0])
         assert "* cast(1 AS DOUBLE)" not in D._log[-1]
 

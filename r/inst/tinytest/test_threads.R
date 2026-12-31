@@ -152,7 +152,7 @@ batch_results <- function(chunk, threads) {
     B <- design_matrix(~ m + y, data)
     groups <- design_groups(X, data["g"])
     results <- list(
-        crossprod(X, weights = data$y),
+        crossprod(X, X * data$y),
         crossprod(X, data$y),
         crossprod(A, B),
         design_statistic(X, "sum", by = groups),
@@ -194,7 +194,7 @@ local({
     b0 <- as.double(rep_len(1:5, 513L))
     wide <- outer(v, b0)
     tiled <- design_matrix(~ 0 + wide)
-    expect_identical(unname(crossprod(tiled, weights = v)), sum(v^3) * outer(b0, b0))
+    expect_identical(unname(crossprod(tiled, tiled * v)), sum(v^3) * outer(b0, b0))
 
     n <- 4097L
     a <- matrix(sample(-3:3, n * 65L, TRUE) * 1.0, n)
@@ -215,9 +215,9 @@ local({
         options(xtx.threads = nt)
         expect_identical(unname(crossprod(x, z)), crossprod(a, b))
         expect_identical(unname(crossprod(x)), crossprod(a))
-        expect_identical(unname(crossprod(x, weights = w)), crossprod(a, w * a))
+        expect_identical(unname(crossprod(x, x * w)), crossprod(a, w * a))
         expect_identical(unname(crossprod(x, b)), crossprod(a, b))
-        expect_identical(unname(crossprod(mixed, weights = w)), unname(crossprod(dense, w * dense)))
+        expect_identical(unname(crossprod(mixed, mixed * w)), unname(crossprod(dense, w * dense)))
         expect_identical(unname(crossprod(mixed, dense)), unname(crossprod(dense, dense)))
         expect_identical(unname(crossprod(additive, response)), crossprod(a, response))
     }

@@ -25,7 +25,7 @@ for (args in list(list("y", "w"), list(DBI::SQL("y"), DBI::SQL("w")), list("y", 
     w <- args[[2L]]
     m <- moments(D, y, w)
     for (k in names(ref)) expect_true(same(m[[k]], ref[[k]]), info = k)
-    expect_true(same(crossprod(D, weights = w), ref$xtx))
+    expect_true(same(crossprod(D, D * w), ref$xtx))
     expect_true(same(crossprod(w * D, y), ref$xty))
 }
 expect_true(same(moments(D, "y"), moments(M, d$y)))
@@ -37,10 +37,10 @@ Df <- D[DBI::SQL("x > 0"), ]
 pos <- d$x > 0
 expect_true(same(moments(Df, "y", "w"), moments(M[pos, ], d$y[pos], d$w[pos])))
 ## errors
-expect_error(crossprod(D, weights = c("w", "x")), "weights")
+expect_error(crossprod(D, D * c("w", "x")), "scale")
 expect_error(crossprod(D, "nope"), "no column `nope`")
 expect_error(crossprod(M, "y"), "numeric")
-expect_error(crossprod(M, weights = "w"), "column names and remote columns are for remote designs")
+expect_error(crossprod(M, M * "w"), "can only be scaled")
 
 for (X in list(D, 2 * D, D[, 1:2], Df)) {
     expect_error(design_finite(X), "not available for a remote design")

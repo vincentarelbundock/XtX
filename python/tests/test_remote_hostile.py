@@ -27,7 +27,7 @@ def test_embedded_nul_is_refused(con):
     con.execute('CREATE TABLE t AS SELECT *, x * 2 AS "a\0b" FROM d')
     D = design_matrix("y ~ x", con, table="t")
     with pytest.raises(ValueError, match="null character"):
-        D.crossprod(weights="a\0b")
+        D.T @ (D.column("a\0b")[:, None] * D)
     # (refused before DuckDB sees it: its parser would end the SQL at the NUL)
     with pytest.raises(ValueError, match="null character"):
         design_matrix("y ~ x", con, table="t\0x")
@@ -75,7 +75,7 @@ def test_hostile_names_compute(con, table):
     assert D.columns == M.columns
     w, g, f = d["__xtx_w"].to_numpy(), d["__xtx_g"].to_numpy(), d['f"ac'].to_numpy()
     np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
-    np.testing.assert_allclose(D.crossprod(weights="__xtx_w"), M.crossprod(weights=w), rtol=1e-10)
+    np.testing.assert_allclose(D.T @ (D.column("__xtx_w")[:, None] * D), M.T @ (w[:, None] * M), rtol=1e-10)
     np.testing.assert_allclose(D.mean(weights="__xtx_w"), M.mean(weights=w), rtol=1e-10)
     for by, key in (("__xtx_g", g), ('f"ac', f)):
         np.testing.assert_allclose(np.asarray(XtX.design_statistic(D, "mean", by=by, weights="__xtx_w")),

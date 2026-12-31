@@ -28,7 +28,7 @@ for (i in seq_along(designs)) {
         A <- designs[[i]]
         B <- designs[[j]]
         near(crossprod(A, B), dense[[i]], dense[[j]]) &&
-            near(crossprod(A, B, weights = w), dense[[i]], dense[[j]], w) &&
+            near(crossprod(A, B * w), dense[[i]], dense[[j]], w) &&
             near(crossprod(s * A, B), s * dense[[i]], dense[[j]]) &&
             near(crossprod(s * A, w * B), s * dense[[i]], w * dense[[j]])
     }, NA)

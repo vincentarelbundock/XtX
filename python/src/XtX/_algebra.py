@@ -375,7 +375,7 @@ class _Algebra(MatrixProtocol):
         if isinstance(s, MatrixProtocol) or (isinstance(s, np.ndarray) and s.ndim == 2 and s.shape[1] != 1):
             if s.shape != self.shape:
                 raise ValueError("Rows can be scaled by a vector or multiplied by a matrix of the same shape.")
-            if s is self:
+            if unwrap(s) is self:
                 return self ** 2
             return np.asarray(self) * np.asarray(s)
         return self._scaled(s)
@@ -439,7 +439,7 @@ class DesignCombination(_Algebra):
     its products and :func:`design_finite` alike. Operands scaled separately,
     ``s1 * D1 - s0 * D0``, are scaled before their rows are added.
 
-    Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
+    Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.T @ (w[:, None] * J)``,
     ``J.sum()``, ``J.mean()``, ``np.asarray(J)``, rows ``J[i]``, columns
     ``J[:, j]`` (a :class:`DesignColumns`), ``s * J``, ``-J``,
     :func:`quadratic_diagonal`, :func:`design_statistic` and
@@ -565,15 +565,17 @@ class DesignCombination(_Algebra):
         return out[:, 0] if vec else out
 
     @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+    def crossprod(self, other: Any = None, *, by: Any = None, groups: Any = None,
                   max_size: float = _MAX_SIZE) -> np.ndarray:
-        """J'J, or J' diag(weights) J with ``weights`` (one per row): p x p,
+        """J'J: p x p,
         the cross products of the two designs included. With ``other`` (a
-        design, combination or columns on the same rows) J' diag(weights) Y;
+        design, combination or columns on the same rows) J' Y;
         with ``by``, one block per group: see :meth:`Design.crossprod`."""
         if other is not None or by is not None or groups is not None:
-            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
-        w = _as_weights(weights, self.n)
+            return crossprod(self, other, by=by, groups=groups, max_size=max_size)
+        return self._gram(None)
+
+    def _gram(self, w):
         if self._outer is None:
             return self._call(_GRAM, w)
         if self._fold(weights=w):
@@ -755,14 +757,14 @@ class DesignColumns(_Algebra):
         return out[:, 0] if vec else out
 
     @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+    def crossprod(self, other: Any = None, *, by: Any = None, groups: Any = None,
                   max_size: float = _MAX_SIZE) -> np.ndarray:
-        """X[:, j]' X[:, j], or with ``weights`` X[:, j]' diag(weights) X[:, j]; with ``other`` (columns of the
-        same or another design on the same rows, or a design) the rectangular block X[:, j]' diag(weights) Y;
+        """X[:, j]' X[:, j]; with ``other`` (columns of the
+        same or another design on the same rows, or a design) the rectangular block X[:, j]' Y;
         with ``by``, one block per group (see :meth:`Design.crossprod`). Computed from the entries of the
         selected columns only when the parent is wide and the block small (or the parent's own product
         would not take the structured kernels), else from the parent's product at the selected columns."""
-        return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
+        return crossprod(self, other, by=by, groups=groups, max_size=max_size)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""
@@ -913,9 +915,9 @@ def _group_codes(by: Any, x: Any) -> tuple:
     return codes, G
 
 
-def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+def crossprod(x: Any, other: Any = None, *, by: Any = None, groups: Any = None,
               max_size: float = _MAX_SIZE) -> np.ndarray:
-    """The Gram matrix X' diag(weights) Y of designs in memory (Design, DesignCombination, DesignColumns), Y = X
+    """The Gram matrix X' Y of designs in memory (Design, DesignCombination, DesignColumns), Y = X
     without ``other``; per group with ``by``. See :meth:`Design.crossprod`."""
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
@@ -930,13 +932,16 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
         raise ValueError(f"The designs must have the same rows: {x.n} and {other.n}.")
     if by is None and (groups is not None):
         raise ValueError("`groups` goes with `by`.")
-    w = _as_weights(weights, x.n)
+    w = None
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
-    if (w is None and isinstance(X, Design) and isinstance(Y, Design)
-            and X._cache is Y._cache and X._scale is None and Y._scale is not None):
-        w, Y = Y._scale, X
-    if w is None and isinstance(X, DesignCombination) and getattr(Y, "_scaled_from", None) is X:
+    if (isinstance(X, Design) and isinstance(Y, Design)
+            and X._cache is Y._cache and Y._scale is not None):
+        if X._scale is None:
+            w, Y = Y._scale, X
+        elif getattr(Y, "_source_scale", None) is X._scale:
+            w, Y = Y._multiplier, X
+    if isinstance(X, DesignCombination) and getattr(Y, "_scaled_from", None) is X:
         w, Y = Y._multiplier, X
     if Y is X:
         Y = None
@@ -945,9 +950,9 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
     nx, ny = x.p, (x.p if other is None else other.p)
     if by is None:
         if Y is None and cx is None and cy is None:
-            return X.crossprod(weights=w)
+            return X._gram(w)
         if Y is None and not _sel_pays(X, nx, ny, w):
-            G = X.crossprod(weights=w)
+            G = X._gram(w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         out = _cross(X, Y, w) if Y is not None and cx is None and cy is None else None
         return _gram_sel(X, cx, Y, cy, w) if out is None else out
@@ -994,6 +999,6 @@ def _gram_groups_loop(X: Any, Y: Any, cx: Any, cy: Any, w: Any, codes: np.ndarra
     for k in range(G):
         r = order[cuts[k]:cuts[k + 1]]
         if r.size:
-            Gk = X._rows(r).crossprod(weights=None if w is None else w[r])
+            Gk = X._rows(r)._gram(None if w is None else w[r])
             out[k] = Gk[np.ix_(a, b)]
     return out

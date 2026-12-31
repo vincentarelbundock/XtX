@@ -305,7 +305,7 @@ crossprod.xtx_sub <- function(x, y = NULL, ...) {
     }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
     }
     is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
     if (is_mem(x) && (is.null(y) || is_mem(y))) {

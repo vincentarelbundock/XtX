@@ -1,4 +1,5 @@
-"""Row weights are the keyword-only argument `weights=` (R's `crossprod(D, w)` is `D.T @ w` in Python)."""
+"""Weighted products use row scaling. Sums and statistics have keyword-only weights."""
+
 
 import numpy as np
 import pandas as pd
@@ -18,10 +19,20 @@ def _wgram(X, w):
     return X.T @ np.diag(w) @ X
 
 
+def _reject_weights(D, w):
+    for value in (w, None):
+        with pytest.raises(TypeError, match="weights"):
+            D.crossprod(weights=value)
+        with pytest.raises(TypeError, match="weights"):
+            D.crossprod(D, **{"weights": value})
+
+
 def test_positional_and_old_name_weights_raise():
     d = _data()
     D = design_matrix("y ~ x + g", d)
     w = d["w"].to_numpy()
+    for obj in (D, D[:, [0, 2]], D - 2 * D, w[:, None] * D):
+        _reject_weights(obj, w)
     calls = [lambda: D.crossprod(w), lambda: D.crossprod(w=w),
              lambda: XtX.gram_diagonal(D, w), lambda: XtX.gram_diagonal(D, w=w),
              lambda: XtX.design_statistic(D, "sum", None, w), lambda: XtX.design_statistic(D, "sum", w=w),
@@ -32,14 +43,15 @@ def test_positional_and_old_name_weights_raise():
 
 
 @pytest.mark.parametrize("formula", ["y ~ x + g", "y ~ 0 + x", "y ~ x"])
-def test_crossprod_weights_is_weighted_gram(formula):
+def test_row_scaled_gram(formula):
     d = _data()
     D = design_matrix(formula, d)
     X = np.asarray(D)
     assert X.shape[0] == 7 and X.shape[1] != X.shape[0]
     for w in (d["w"].to_numpy(), np.zeros(7), -np.ones(7)):
-        G = D.crossprod(weights=w)
+        G = D.T @ (w[:, None] * D)
         assert G.shape == (D.p, D.p)
+        np.testing.assert_array_equal(G, G.T)
         np.testing.assert_allclose(G, _wgram(X, w), atol=1e-12)
         np.testing.assert_allclose(moments(D, d["y"], weights=w)["xtx"], G, atol=1e-12)
     np.testing.assert_allclose(D.crossprod(), X.T @ X, atol=1e-12)
@@ -47,16 +59,28 @@ def test_crossprod_weights_is_weighted_gram(formula):
     np.testing.assert_allclose(D.T @ d["w"].to_numpy(), X.T @ d["w"].to_numpy(), atol=1e-12)
 
 
-def test_crossprod_weights_scaled_design():
+def test_gram_of_scaled_design():
     d = _data()
     s = np.array([1.0, 2.0, 0.0, -1.5, 0.5, 3.0, 1.0])
     for formula in ("y ~ x + g", "y ~ 0 + x"):
         D = s * design_matrix(formula, d)
         X = np.asarray(D)
         w = d["w"].to_numpy()
-        G = D.crossprod(weights=w)
+        G = D.T @ (w[:, None] * D)
         assert G.shape == (D.p, D.p)
+        np.testing.assert_array_equal(G, G.T)
         np.testing.assert_allclose(G, _wgram(X, w), atol=1e-12)
+
+
+def test_dense_signed_gram_is_symmetric():
+    rng = np.random.default_rng(624)
+    x = rng.normal(size=(103, 12))
+    w = rng.normal(size=len(x))
+    w[::7] = 0
+    D = XtX.from_array(x)
+    G = D.T @ (w[:, None] * D)
+    np.testing.assert_array_equal(G, G.T)
+    np.testing.assert_allclose(G, x.T @ (w[:, None] * x), atol=1e-12)
 
 
 def test_weights_keyword_sums_and_statistics():
@@ -70,7 +94,7 @@ def test_weights_keyword_sums_and_statistics():
     np.testing.assert_allclose(m["xty"], X.T @ (w * d["y"].to_numpy()), atol=1e-12)
 
 
-def test_remote_crossprod_weights():
+def test_remote_row_scaled_gram():
     duckdb = pytest.importorskip("duckdb")
     d = _data()
     con = duckdb.connect()
@@ -81,12 +105,15 @@ def test_remote_crossprod_weights():
             R = design_matrix(formula, con, table="d")
             X = np.asarray(design_matrix(formula, d))
             w = d["w"].to_numpy()
-            G = R.crossprod(weights="w")
+            _reject_weights(R, "w")
+            _reject_weights(R.column("x")[:, None] * R, R.column("w"))
+            G = R.T @ (R.column("w")[:, None] * R)
             assert G.shape == (R.p, R.p)
+            np.testing.assert_array_equal(G, G.T)
             np.testing.assert_allclose(G, _wgram(X, w), atol=1e-12)
             lazy = R.column("w") * R.column("x")  # a lazy column of the design, signed
-            np.testing.assert_allclose(R.crossprod(weights=lazy), _wgram(X, w * d["x"].to_numpy()), atol=1e-12)
-            np.testing.assert_allclose(R.crossprod(weights="0 * w"), np.zeros((R.p, R.p)), atol=1e-12)
+            np.testing.assert_allclose(R.T @ (lazy[:, None] * R), _wgram(X, w * d["x"].to_numpy()), atol=1e-12)
+            np.testing.assert_allclose(R.T @ (R.column("0 * w")[:, None] * R), np.zeros((R.p, R.p)), atol=1e-12)
             np.testing.assert_allclose(moments(R, "y", weights="w")["xtx"], G, atol=1e-12)
             for call in (lambda: R.crossprod("w"), lambda: R.crossprod(w="w"),
                          lambda: XtX.gram_diagonal(R, "w"), lambda: XtX.gram_diagonal(R, w="w"),
@@ -103,9 +130,9 @@ def test_weights_near_1e200_are_symmetric_and_in_range():
     for terms in ("x + z", "x * f + z"):
         D = design_matrix(terms, d)
         j, k = list(D.columns).index("x"), list(D.columns).index("z")
-        for G in (D.crossprod(weights=w), D.T @ (w * D)):
+        for G in (D.T @ (w[:, None] * D), D.T @ (w * D)):
             np.testing.assert_array_equal(G, G.T)
             np.testing.assert_allclose([G[j, k], G[k, k]], [1e200, 14.0], rtol=1e-15)
     X, Z = design_matrix("0 + x", d), design_matrix("0 + z", d)
-    np.testing.assert_allclose(X.crossprod(Z, weights=w), 1e200, rtol=1e-15)
-    np.testing.assert_allclose(Z.crossprod(X, weights=w), 1e200, rtol=1e-15)
+    np.testing.assert_allclose(X.T @ (w[:, None] * Z), 1e200, rtol=1e-15)
+    np.testing.assert_allclose(Z.T @ (w[:, None] * X), 1e200, rtol=1e-15)

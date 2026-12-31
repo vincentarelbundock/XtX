@@ -120,7 +120,7 @@ def test_comparisons_of_products(con):
     # a Boolean column as weights: the rows where it holds
     w = D.column("x") > 0
     keep = df.loc[E.index, "x"].to_numpy() > 0
-    _same(D.crossprod(weights=w), E.crossprod(weights=keep.astype(float)))
+    _same(D.T @ (w[:, None] * D), E.T @ (keep.astype(float)[:, None] * E))
     # matrix columns compare column by column
     M = D @ np.column_stack([b1, b2])
     assert np.array_equal(np.sort(np.asarray(M > 0).sum(axis=0)), np.sort(((E @ np.column_stack([b1, b2])) > 0).sum(axis=0)))

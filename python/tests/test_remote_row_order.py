@@ -45,8 +45,8 @@ def test_rows_in_memory_do_not_match_remote_rows(columns):
     _, y, _ = columns
     E = XtX.from_array(np.ones((50, 1)))
     g = XtX.design_groups(E, np.arange(50) % 3)
-    for f in (lambda: E.T @ y, lambda: (E - 2 * E).T @ y, lambda: E.crossprod(weights=y), lambda: E * y, lambda: E / y, lambda: g.T @ y,
-              lambda: g.__rmul__(y), lambda: XtX.qr(E).coef(y), lambda: XtX.gram_operator(E, rhs=y),
+    for f in (lambda: E.T @ y, lambda: (E - 2 * E).T @ y, lambda: E.T @ (y[:, None] * E), lambda: E * y, lambda: E / y,
+              lambda: g.T @ y, lambda: g.__rmul__(y), lambda: XtX.qr(E).coef(y), lambda: XtX.gram_operator(E, rhs=y),
               lambda: XtX.design_statistic(E, "sum", weights=y)):
         with pytest.raises(TypeError, match="no order"):
             f()

@@ -61,7 +61,7 @@ def ops(request, data):
     out = {
         "xtx": lambda: D.crossprod(),
         "xty": lambda: D.T @ y,
-        "xtwx": lambda: D.crossprod(weights=w),
+        "xtwx": lambda: D.T @ (w[:, None] * D),
         "xtwy": lambda: D.T @ (w * y),
         "xz": lambda: D.T @ Z,
         "zz": lambda: Z.T @ Z,
@@ -173,7 +173,7 @@ def test_regression(ops, data):
         b=lambda xtx, xty: np.linalg.solve(xtx, xty),
         m=lambda: y.mean(),
         rss=lambda b: ((y - D @ b) ** 2).sum(),
-        meat=lambda b: D.crossprod(weights=(y - D @ b) ** 2),
+        meat=lambda b: D.T @ (((y - D @ b) ** 2)[:, None] * D),
         tss=lambda m: ((y - m) ** 2).sum(),
         r2=lambda rss, tss: 1 - rss / tss,
     )
@@ -327,8 +327,8 @@ def test_the_error_of_a_shared_statement(begin):
     D = model_matrix("~ x", con, materializer=M, materializer_params={"table": "d"})
     if begin:  # (an error ends the transaction: each operation alone would only say that it is aborted)
         con.execute("BEGIN")
-    for ops in ({"a": lambda: D.crossprod(), "b": lambda: D.crossprod(weights="f::DOUBLE")},
-                {"b": lambda: D.crossprod(weights="f::DOUBLE"), "a": lambda: D.crossprod()}):
+    for ops in ({"a": lambda: D.crossprod(), "b": lambda: D.T @ (D.column("f::DOUBLE")[:, None] * D)},
+                {"b": lambda: D.T @ (D.column("f::DOUBLE")[:, None] * D), "a": lambda: D.crossprod()}):
         with pytest.raises(duckdb.ConversionException, match="Could not convert string 'NA'"):
             XtX.design_fuse(**ops)
         if begin:

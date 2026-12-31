@@ -40,7 +40,7 @@ def check_products(D, X, rng):
     np.testing.assert_allclose(D @ B[:, 0], X @ B[:, 0], atol=1e-10)
     np.testing.assert_allclose(D.T @ y, X.T @ y, atol=1e-10)
     np.testing.assert_allclose(D.crossprod(), X.T @ X, atol=1e-10)
-    np.testing.assert_allclose(D.crossprod(weights=w), X.T @ (X * w[:, None]), atol=1e-10)
+    np.testing.assert_allclose(D.T @ (w[:, None] * D), X.T @ (X * w[:, None]), atol=1e-10)
     np.testing.assert_allclose(D.sum(), X.sum(0), atol=1e-10)
     np.testing.assert_allclose(D.sum(axis=1), X.sum(1), atol=1e-10)
     np.testing.assert_allclose(D.sum(weights=w), w @ X, atol=1e-10)

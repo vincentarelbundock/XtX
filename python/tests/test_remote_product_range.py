@@ -18,19 +18,20 @@ def test_product_range():
         Z = design_matrix("~ 0 + z", con, table="d")
         np.testing.assert_allclose((X.column("z") * X).crossprod(), [[2.]])
         np.testing.assert_allclose((Z.column("x") * Z).crossprod(), [[2.]])
-        np.testing.assert_allclose((X.column("z") * X).crossprod(weights="w"), [[2e-200]])
+        S = X.column("z") * X
+        np.testing.assert_allclose(S.T @ (S.column("w")[:, None] * S), [[2e-200]])
         np.testing.assert_allclose(gram_diagonal(X.column("z") * X), [2.])
         np.testing.assert_allclose(gram_diagonal(Z.column("x") * Z), [2.])
         np.testing.assert_allclose(gram_diagonal(X, weights="w"), [2e200])
         np.testing.assert_allclose(gram_diagonal(X.column("z") * X, weights="w"), [2e-200])
         np.testing.assert_allclose((X.column("z") * X).T @ "w", [2e-200])
         D = design_matrix("~ 0 + x + z", con, table="d")
-        G = D.crossprod(weights="w")
+        G = D.T @ (D.column("w")[:, None] * D)
         np.testing.assert_array_equal(G, G.T)
         np.testing.assert_allclose(G[0, 1], 2e-200)
         con.execute("CREATE TABLE big AS SELECT 0.01 AS z, 1.5 AS x, 4.3e307 AS w FROM range(3)")
         D = design_matrix("~ 0 + z + x", con, table="big")
-        G = D.crossprod(weights="w")
+        G = D.T @ (D.column("w")[:, None] * D)
         np.testing.assert_array_equal(G, G.T)
         np.testing.assert_allclose(G[0, 1], 1.935e306)
 
@@ -46,7 +47,7 @@ def test_products_of_powers_of_two_are_exact(a, b, w):
         D = design_matrix("~ 0 + a + b", con, table="d")
         with np.errstate(over="ignore", under="ignore"):
             want = -np.ldexp(1., np.add.outer([a, b], [a, b]) + w)
-        np.testing.assert_array_equal(D.crossprod(weights="w"), want)
+        np.testing.assert_array_equal(D.T @ (D.column("w")[:, None] * D), want)
         np.testing.assert_array_equal(gram_diagonal(D, weights="w"), np.diag(want))
 
 
@@ -56,7 +57,7 @@ def test_products_with_a_subnormal_value_keep_their_digits():
         con.execute("CREATE TABLE d(a DOUBLE, b DOUBLE)")
         con.execute("INSERT INTO d VALUES (?, ?)", [2.**-1074, 2.**27 + .5])
         D = design_matrix("~ 0 + a + b", con, table="d")
-        np.testing.assert_allclose(D.crossprod(weights="b")[0, 1], (2.**27 + .5)**2 * 2.**-1074, rtol=1e-15)
+        np.testing.assert_allclose((D.T @ (D.column("b")[:, None] * D))[0, 1], (2.**27 + .5)**2 * 2.**-1074, rtol=1e-15)
 
 
 @pytest.mark.parametrize("a,b,w,want", [
@@ -67,7 +68,8 @@ def test_zero_and_infinite_values_among_extreme_ones(a, b, w, want):
         con.execute("CREATE TABLE d(a DOUBLE, b DOUBLE, w DOUBLE)")
         con.execute("INSERT INTO d VALUES (?, ?, ?)", [a, b, w])
         for formula in ("~ 0 + a + b", "~ 0 + b + a"):
-            np.testing.assert_equal(design_matrix(formula, con, table="d").crossprod(weights="w")[0, 1], want)
+            D = design_matrix(formula, con, table="d")
+            np.testing.assert_equal((D.T @ (D.column("w")[:, None] * D))[0, 1], want)
 
 
 @pytest.mark.parametrize("formula", ["~ x + z + i", "~ f * x + g + z", "~ x * z + f", "~ x:z + f:x"])
@@ -92,15 +94,15 @@ def test_extreme_rows_send_the_scan_again(formula, extreme):
         D = design_matrix(formula, con, table="t")
         assert D.p == M.shape[1]  # (reads the levels)
         start = len(D._log)
-        same(D.crossprod(weights="w"), M.T @ (w * M))
+        same(D.T @ (D.column("w")[:, None] * D), M.T @ (w * M))
         assert len(D._log) - start == 1 + extreme
         S = D.column("s") * D
         same(D.crossprod(), M.T @ M)
         same(S.crossprod(), (s * M).T @ (s * M))
-        same(S.crossprod(weights="w"), (s * M).T @ (w * s * M))
+        same(S.T @ (S.column("w")[:, None] * S), (s * M).T @ (w * s * M))
         same(gram_diagonal(D, weights="w"), (w * M**2).sum(axis=0))
         same(np.asarray(D.T @ "y").ravel(), (M.T @ y).ravel())
-        out = XtX.design_fuse(w=lambda: D.crossprod(weights="w"), s=lambda: S.crossprod(), t=lambda: D.sum())
+        out = XtX.design_fuse(w=lambda: D.T @ (D.column("w")[:, None] * D), s=lambda: S.crossprod(), t=lambda: D.sum())
         same(out["w"], M.T @ (w * M))
         same(out["s"], (s * M).T @ (s * M))
         same(out["t"], M.sum(axis=0))

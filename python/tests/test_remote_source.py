@@ -70,7 +70,7 @@ def test_parquet_forms_equal_memory(files, formula):
         assert R.columns == M.columns and R.n == M.n
         _close(R.crossprod(), M.crossprod())
         _close(R.T @ "y", M.T @ mem["y"].to_numpy())
-        _close(R.crossprod(weights="w"), M.crossprod(weights=mem["w"].to_numpy()))
+        _close(R.T @ (R.column("w")[:, None] * R), M.T @ (mem["w"].to_numpy()[:, None] * M))
 
 
 def test_single_path_and_pathlike(files):
@@ -258,7 +258,7 @@ def test_moments_zero_weight_on_overflowing_interaction():
     c.register("df", d)
     got = moments(design_matrix("y ~ 0 + x:u", c, table="df"), "y", weights="w")
     M, w = design_matrix("y ~ 0 + x:u", d), d["w"].to_numpy()
-    for v in (got["xtx"], got["xty"], M.crossprod(weights=w), M.T @ (w * d["y"].to_numpy())):
+    for v in (got["xtx"], got["xty"], M.T @ (w[:, None] * M), M.T @ (w * d["y"].to_numpy())):
         assert np.isnan(v).all()
     c.close()
 
@@ -294,7 +294,7 @@ def test_moments_infinite_weight_on_underflowing_product():
     c.register("df", d)
     got = moments(design_matrix("y ~ 0 + x", c, table="df"), "y", weights="w")
     M, w = design_matrix("y ~ 0 + x", d), d["w"].to_numpy()
-    assert got["xtx"][0, 0] == M.crossprod(weights=w)[0, 0] == np.inf
+    assert got["xtx"][0, 0] == (M.T @ (w[:, None] * M))[0, 0] == np.inf
     assert got["xty"][0] == (M.T @ (w * d["y"].to_numpy()))[0] == np.inf and got["yty"] == np.inf
     c.close()
 

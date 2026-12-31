@@ -31,13 +31,13 @@ for (type in c("INTEGER", "BIGINT", "HUGEINT", "DOUBLE", "FLOAT", "DECIMAL(12, 2
         M <- model.matrix(fo, m)
         expect_identical(colnames(D), colnames(M))
         same(crossprod(D), crossprod(M))
-        same(crossprod(D, weights = "w"), crossprod(M, m$w * M))
+        same(crossprod(D, D * "w"), crossprod(M, m$w * M))
         same(crossprod(D, "y"), crossprod(M, m$y))
         same(colSums(D), colSums(M))
         same(design_statistic(D, "sum", by = "g"), rowsum(M, m$g))
         b <- rnorm(ncol(M))
         expect_equal(sum((D %*% b)^2), sum((M %*% b)^2))
-        r <- design_fuse(a = crossprod(D), w = crossprod(D, weights = "w"), s = colSums(D),
+        r <- design_fuse(a = crossprod(D), w = crossprod(D, D * "w"), s = colSums(D),
                          k = design_statistic(D, "sum", by = "k"))
         same(r$a, crossprod(M))
         same(r$w, crossprod(M, m$w * M))

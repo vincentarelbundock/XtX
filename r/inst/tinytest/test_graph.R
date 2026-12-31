@@ -9,7 +9,7 @@ normal <- function(D, y) {
 fit <- function(D, y) {
     z <- normal(D, y)
     e <- y - D %*% z$b
-    meat <- crossprod(D, weights = e^2)
+    meat <- crossprod(D, D * e^2)
     V <- solve(z$a) %*% meat %*% solve(z$a)
     list(beta = z$b, V = V, se = sqrt(diag(V)), rss = sum(e^2))
 }

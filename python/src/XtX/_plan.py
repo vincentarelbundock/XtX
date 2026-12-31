@@ -51,9 +51,8 @@ def _lower(name, fun, args, kw):
         if type(a) in (Transposed, TransposedAlgebra):
             return "cross", (a.design, b)
         return "product", args
-    if name == "crossprod" and n == 1 and kw.keys() <= {"weights"}:
-        w = kw.get("weights")
-        return "gram", args if w is None else (*args, w)
+    if name == "crossprod" and n == 1 and not kw:
+        return "gram", args
     if fun is gram_diagonal.__wrapped__ and n == 1:
         w = kw.get("weights")
         return "gram_diagonal", args if w is None else (*args, w)
@@ -140,6 +139,17 @@ def record(values, name, fun, args, kw, scan, refs):
         if found is None:
             return [KIND["host"], int(scan), len(refs), *refs], None
         kind, operands = KIND[found[0]], found[1]
+    # A NumPy column view of a vector is the same row scale. Preserve
+    # the identity only for a full view with the same start and stride.
+    if kind == KIND["multiply"] and any(isinstance(unwrap(x), Design) for x in operands):
+        def row_scale(x):
+            if (type(x) is np.ndarray and x.ndim == 2 and x.shape[1] == 1
+                    and type(x.base) is np.ndarray and x.base.shape == x.shape[:1]
+                    and x.dtype == x.base.dtype and x.strides[:1] == x.base.strides
+                    and x.ctypes.data == x.base.ctypes.data):
+                return x.base
+            return x
+        operands = tuple(map(row_scale, operands))
     inputs = [values.number(x) for x in operands]
     inputs += [i for i in refs if i not in inputs]
     row = [kind, int(scan), len(inputs), *inputs]

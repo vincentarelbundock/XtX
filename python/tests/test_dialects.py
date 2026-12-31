@@ -144,7 +144,7 @@ def test_products(con, formula):
     R, D = r.rhs, m.rhs
     p = D.shape[1]
     np.testing.assert_allclose(R.crossprod(), D.crossprod(), atol=1e-8)
-    np.testing.assert_allclose(R.crossprod(weights="w"), D.crossprod(weights=d["w"]), atol=1e-8)
+    np.testing.assert_allclose(R.T @ (R.column("w")[:, None] * R), D.T @ (d["w"].to_numpy()[:, None] * D), atol=1e-8)
     np.testing.assert_allclose(np.ravel(R.T @ r.lhs), D.T @ d["y"].to_numpy(), atol=1e-8)
     np.testing.assert_allclose(R.mean(), D.mean(), atol=1e-10)
     np.testing.assert_allclose(np.asarray(R.sum(weights="w")), np.asarray(D.sum(weights=d["w"])), atol=1e-8)
@@ -152,7 +152,7 @@ def test_products(con, formula):
     np.testing.assert_allclose(a.values[np.argsort(a.index)], b.values[np.argsort(b.index)], atol=1e-8)
     e, u = r.lhs - R @ np.arange(p), d["y"].to_numpy() - D @ np.arange(p)
     np.testing.assert_allclose((e**2).sum(), (u**2).sum())
-    np.testing.assert_allclose(R.crossprod(weights=e**2), D.crossprod(weights=u**2))
+    np.testing.assert_allclose(R.T @ ((e**2) * R), D.T @ ((u**2)[:, None] * D))
     for stat in ("sum", "mean"):
         for w, v in ((None, None), ("w", d["w"])):
             a, b = (XtX.design_statistic(X, stat, by="g", weights=i) for X, i in ((e * R, w), (u * D, v)))
@@ -244,7 +244,7 @@ def test_matrix_algebra_of_columns(con, key):
 def test_a_column_with_a_missing_value_is_missing(con):
     R = _pair(con, "y ~ g")[0].rhs
     assert np.isnan(np.asarray(R.T @ "x")).any()
-    assert np.isnan(R.crossprod(weights="x")).any()
+    assert np.isnan(R.T @ (R.column("x")[:, None] * R)).any()
     Z = XtX.column_stack([R.column("x"), R.column("w")])
     assert np.isnan(Z.T @ Z).tolist() == [[True, True], [True, False]]
 
@@ -426,7 +426,8 @@ def test_a_level_that_appears_after_the_levels_were_read(con):
     run(f"UPDATE {OTHER} SET k = 'new' WHERE y = 2")  # (another number of rows is an error of its own)
     if hasattr(con, "exec_driver_sql"):
         con.commit()
-    for f in (lambda: R.T @ "y", lambda: R.crossprod(weights="y"), lambda: XtX.design_statistic(R, "sum", by="y")):
+    for f in (lambda: R.T @ "y", lambda: R.T @ (R.column("y")[:, None] * R),
+              lambda: XtX.design_statistic(R, "sum", by="y")):
         with pytest.raises(ValueError, match="'new'.* not one of its levels"):
             f()
     for f in (lambda: np.asarray(R @ [1., 2.]), lambda: (R @ [1., 0.]).sum(), lambda: R.sum(axis=1).to_frame(keep="y")):
@@ -499,7 +500,7 @@ def _looked_up(D, y):
 
 
 @pytest.mark.parametrize("use", [
-    lambda D, y: None, lambda D, y: D.crossprod(weights="w"), lambda D, y: D.T @ y, lambda D, y: D.sum(),
+    lambda D, y: None, lambda D, y: D.T @ (D.column("w")[:, None] * D), lambda D, y: D.T @ y, lambda D, y: D.sum(),
     lambda D, y: ((y - D @ np.ones(D.p))**2).sum(), lambda D, y: D.filter(D.column("x") > 0).crossprod(),
     lambda D, y: (y * D).crossprod(), lambda D, y: XtX.design_statistic(D, "mean", by="g"), _looked_up, _fused,
     lambda D, y: XtX.qr(D), lambda D, y: (repr(D), repr(y), D.model_spec, D.n)],
@@ -720,7 +721,8 @@ def test_the_locale_does_not_change_the_sql(category, names):
         pytest.skip("no such locale here")
     try:
         np.testing.assert_allclose((r.rhs @ b).sum(), (m.rhs @ b).sum())
-        np.testing.assert_allclose(r.rhs.crossprod(weights="w"), m.rhs.crossprod(weights=_data().loc[m.rhs.index, "w"]))
+        np.testing.assert_allclose(r.rhs.T @ (r.rhs.column("w")[:, None] * r.rhs),
+                                   m.rhs.T @ (_data().loc[m.rhs.index, "w"].to_numpy()[:, None] * m.rhs))
         sets = f"SELECT i, SUM(w) FROM {DATA} GROUP BY GROUPING SETS ((i), ())"
         assert len(DialectConnection(con).execute(sets).fetchall()) == 5
     finally:
@@ -839,7 +841,7 @@ def test_fuse(con):
     ops = {
         "xtx": lambda: D.crossprod(),
         "xty": lambda: D.T @ y,
-        "xtwx": lambda: D.crossprod(weights=w),
+        "xtwx": lambda: D.T @ (w[:, None] * D),
         "ss": lambda: (y * y).sum(),
         "max": lambda: y.max(),
         "cs": lambda: D.sum(axis=0),
@@ -877,7 +879,7 @@ def _with_text(column=None, value=None):
 
 NUMERIC_ROLES = {
     "crossprod": ("xk", lambda D: D.crossprod()),
-    "weights": ("xkw", lambda D: D.crossprod(weights="w")),
+    "weights": ("xkw", lambda D: D.T @ (D.column("w")[:, None] * D)),
     "response": ("xky", lambda D: D.T @ "y"),
     "scale": ("xkyw", lambda D: (D * D.column("w")).T @ D.column("y")),
     "mean": ("xkw", lambda D: D.mean(weights="w")),
@@ -941,7 +943,7 @@ def test_text_inside_an_expression_of_sqlite():
     for sql in ("y * 2", "w - Y", "-y", "(y) / 2", 'exp("y")', "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
                 "CAST(y AS REAL)", 's."y" * 2', '"s"."Y" + w', 'abs(s."y")', 's."y" > 2',
                 'CASE WHEN s."w" > 0 THEN s."y" ELSE 0 END * 2', "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2"):
-        for f in (lambda: D.T @ sql, lambda: D.crossprod(weights=sql)):
+        for f in (lambda: D.T @ sql, lambda: D.T @ (D.column(sql)[:, None] * D)):
             with pytest.raises(ValueError, match='(?i)Column `y` has the text "NA"'):
                 f()
     clean = model_matrix("~ w", _with_text("y", 0), materializer=M, materializer_params={"table": "t"})
@@ -953,7 +955,7 @@ def test_text_inside_an_expression_of_sqlite():
 @pytest.mark.parametrize("column", ["f", "d"])
 def test_a_text_or_date_column_is_not_a_response(column):
     D = model_matrix("~ x", _with_text(), materializer=M, materializer_params={"table": "t"})
-    for f in (lambda: D.T @ column, lambda: D.crossprod(weights=column), lambda: D.mean(weights=column),
+    for f in (lambda: D.T @ column, lambda: D.T @ (D.column(column)[:, None] * D), lambda: D.mean(weights=column),
               lambda: XtX.design_groups(D, "g").T @ column, lambda: XtX.qr(D).coef(column)):
         with pytest.raises(ValueError, match=f"column `{column}` is not numeric"):
             f()

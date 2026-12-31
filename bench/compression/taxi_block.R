@@ -20,15 +20,15 @@ benchmark <- function() {
         w <- with(D, w)
         g <- design_groups(D, "month")
         out <- design_fuse({
-            A <- if (kind == "weighted") crossprod(D, w * D) else crossprod(D)
+            A <- if (kind == "weighted") crossprod(D, D * w) else crossprod(D)
             b <- if (kind == "weighted") crossprod(D, w * y) else crossprod(D, y)
             R <- chol(A)
             beta <- solve(R, solve(t(R), b))
             e <- y - D %*% beta
             meat <- switch(kind,
                 cluster = crossprod(crossprod(g, e * D)),
-                weighted = crossprod(D, (w * e)^2 * D),
-                hc1 = crossprod(D, e^2 * D)
+                weighted = crossprod(D, D * (w * e)^2),
+                hc1 = crossprod(D, D * e^2)
             )
             list(beta = beta, R = R, meat = meat)
         }, compress = TRUE)

@@ -40,7 +40,7 @@ def design(x, **rows):
 D = design(x)
 X, w = np.asarray(D), np.arange(8.0)
 same = np.testing.assert_allclose
-same(D.crossprod(weights=w), X.T @ (w[:, None] * X))
+same(D.T @ (w[:, None] * D), X.T @ (w[:, None] * X))
 same(D[[1, 5]] @ np.ones(4), X[[1, 5]].sum(1))
 J = design(x + 1) - D
 same(XtX.quadratic_diagonal(J, np.eye(4)), np.ones(8))

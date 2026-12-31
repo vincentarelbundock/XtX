@@ -16,7 +16,7 @@ resource = pytest.importorskip("resource")  # (not on Windows)
 def fused(D, w, y, b):
     with XtX.design_fuse() as out:
         r = D @ b - y
-        out.output(gradient=D.T @ (w * r), hessian=D.crossprod(weights=w), value=(w * r * r).sum())
+        out.output(gradient=D.T @ (w * r), hessian=D.T @ (w[:, None] * D), value=(w * r * r).sum())
     return out
 
 
@@ -34,7 +34,7 @@ def _calls():
     F = design_matrix("~ g", d)
     inputs = [w, s, s_inf, y, b, V] + [x for t in D._core_design().terms for c in t[2] for x in c if isinstance(x, np.ndarray)]
     return inputs, {
-        "gram": lambda: D.crossprod(weights=w),
+        "gram": lambda: D.T @ (w[:, None] * D),
         "xty": lambda: D.T @ y,
         "mult": lambda: D @ b,
         "quad": lambda: XtX.quadratic_diagonal(D, V),
@@ -48,7 +48,7 @@ def _calls():
         "operator": lambda: XtX.gram_operator(C, weights=w, rhs=s).mult(b[: C.p, 0]),
         "graph": lambda: fused(D, w, s, b[:, 0]),
         "compress": lambda: XtX.design_reduce(F, w=w, s=s, compress=True)["sums"],
-        "selection": lambda: D[:, [0, 3, 5]].crossprod(weights=w),
+        "selection": lambda: D[:, [0, 3, 5]].T @ (w[:, None] * D[:, [0, 3, 5]]),
     }
 
 

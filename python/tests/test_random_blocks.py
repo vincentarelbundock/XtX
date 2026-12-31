@@ -70,7 +70,7 @@ def random_block(seed):
         elif op == 3:
             new = f"{a} * {rng.choice(['2', 'np.int8(3)', '.5', 'True'])}"
         elif op == 4:
-            result(f"{D}.crossprod(weights={w})")
+            result(f"{D}.T @ ({w}[:, None] * {D})")
         elif op == 5:
             result(f"{D}.T @ {last}")
         elif op == 6:
@@ -88,7 +88,7 @@ def random_block(seed):
                 result(f"XtX.design_sweep(X @ b[:, None], {stat})")
         elif op == 11:
             result("X.T @ (X * 2)")
-            result("X.crossprod(weights=2)")  # (an error)
+            result("X.T @ (X * v1[:-1])")  # (an error)
         elif op == 12:  # a product and one of its factors
             result(f"{D}.T @ ({z} * {w})")
             result(f"{D}.T @ {z}")

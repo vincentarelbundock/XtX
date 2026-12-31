@@ -50,7 +50,7 @@ def operations(D):
     return {
         "quadratic_diagonal": lambda: quadratic_diagonal(D, V),
         "crossprod": D.crossprod,
-        "weighted": lambda: D.crossprod(weights=w),
+        "weighted": lambda: D.T @ (w[:, None] * D),
         "transpose": lambda: D.T @ Y,
         "product": lambda: D @ B,
         "qr": lambda: XtX.qr(D),

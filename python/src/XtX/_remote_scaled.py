@@ -59,7 +59,7 @@ class RemoteScaled(_RemoteRows):
     Nothing is read when the design is scaled.  Its products are those of the matrix with row i multiplied by
     ``s[i]``, from one scan each, as for ``D``:
 
-    * ``crossprod(weights=w)``: X' diag(s^2 w) X (the Gram matrix uses the squared scale);
+    * ``D.T @ (w[:, None] * D)``: X' diag(s^2 w) X (the Gram matrix uses the squared scale);
     * ``T @ y``: X' diag(s) y (the transposed product uses the scale once);
     * ``sum(weights=w)``: X' (s w); ``mean(weights=w)``: that over n (or the sum of ``w``); ``sum(axis=1)``,
       ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;

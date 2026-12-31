@@ -62,8 +62,8 @@ def test_scaled_products(con, which):
     y = r.y.to_numpy()
     # Gram: squared scales; transposed product: the scale once; independent weights on top
     _close(S.crossprod(), Es.crossprod())
-    _close(S.crossprod(weights="w"), Es.crossprod(weights=w))
-    _close(S.crossprod(weights=D.column("w") ** 2), Es.crossprod(weights=w**2))
+    _close(S.T @ (S.column("w")[:, None] * S), Es.T @ (w[:, None] * Es))
+    _close(S.T @ ((D.column("w") ** 2)[:, None] * S), Es.T @ ((w**2)[:, None] * Es))
     _close(S.T @ "y", Es.T @ y)
     _close(S.T @ ["y", "x"], Es.T @ r[["y", "x"]].to_numpy())
     _close(S.T @ (D.column("y") - D @ b), Es.T @ (y - E @ b))
@@ -117,8 +117,8 @@ def test_scale_errors(con):
     with pytest.raises(ValueError, match="one column"):
         (D @ np.ones((D.p, 2))) * D
     S = D.column("w") * D
-    with pytest.raises(ValueError, match="another remote design"):
-        S.crossprod(weights=D2.column("w"))
+    with pytest.raises(ValueError, match="same design"):
+        S.T @ (D2.column("w")[:, None] * S)
     with pytest.raises(ValueError, match="another remote design"):
         S.T @ D2.column("y")
     with pytest.raises(NotImplementedError):
@@ -214,7 +214,7 @@ def test_filter_matches_memory(con):
     rk = r[keep]
     assert F.n == keep.sum() and F.columns == D.columns and F.p == D.p
     assert len(D._log) == n + 1  # one count on first use
-    _close(F.crossprod(weights="w"), G.crossprod(weights=rk.w.to_numpy()))
+    _close(F.T @ (F.column("w")[:, None] * F), G.T @ (rk.w.to_numpy()[:, None] * G))
     _close(F.T @ "y", G.T @ rk.y.to_numpy())
     _close(F.sum(), G.sum())
     _close(F.mean(weights="w"), G.mean(weights=rk.w.to_numpy()))
@@ -229,8 +229,8 @@ def test_filter_matches_memory(con):
     S = F.column("w") * F
     _close(S.crossprod(), (rk.w.to_numpy() * G).crossprod())
     # another design: columns of D do not carry over
-    with pytest.raises(ValueError, match="another remote design"):
-        F.crossprod(weights=D.column("w"))
+    with pytest.raises(ValueError, match="same design"):
+        F.T @ (D.column("w")[:, None] * F)
     with pytest.raises(ValueError, match="different remote designs"):
         F.column("y") - D @ b
     with pytest.raises(TypeError, match="Boolean"):
@@ -277,8 +277,8 @@ def test_scaled_weights_conditions_and_extreme_scales(con):
     r, D, E = _setup(con, formula="y ~ f + x")
     S = D.column("w") * D
     Es = r.w.to_numpy() * E
-    _close(S.crossprod(weights="x > 0"), Es.crossprod(weights=(r.x.to_numpy() > 0).astype(float)))
-    _close(S.crossprod(weights="lg"), Es.crossprod(weights=r.lg.to_numpy().astype(float)))
+    _close(S.T @ (S.column("x > 0")[:, None] * S), Es.T @ ((r.x.to_numpy() > 0).astype(float)[:, None] * Es))
+    _close(S.T @ (S.column("lg")[:, None] * S), Es.T @ (r.lg.to_numpy().astype(float)[:, None] * Es))
     _close(S.sum(weights="x > 0"), Es.sum(weights=(r.x.to_numpy() > 0).astype(float)))
     _close(S.mean(weights="lg"), Es.mean(weights=r.lg.to_numpy().astype(float)))
     d = pd.DataFrame({"id": [0, 1, 2], "y": [1.0, 2.0, 3.0], "x": [1e-160, 2e-160, 1e-160]})
@@ -303,7 +303,9 @@ def test_scaled_by_and_weighted_by_sql_predicates(con):
     V = np.eye(D.p) + 0.1
     for S, Es in ((p * D, pv * E), (D.column("w") * D, w * E), ((p * D) / D.column("w"), pv / w * E)):
         for wt, wv in ((None, None), (p, pv), ("x > 0", pv)):
-            _close(S.crossprod(weights=wt), Es.crossprod(weights=wv))
+            scale = D.column(wt) if isinstance(wt, str) else wt
+            _close(S.crossprod() if scale is None else S.T @ (scale[:, None] * S),
+                   Es.crossprod() if wv is None else Es.T @ (wv[:, None] * Es))
             _close(S.sum(weights=wt), Es.sum(weights=wv))
             _close(S.mean(weights=wt), Es.mean(weights=wv))
         _close(S.T @ "y", Es.T @ r.y.to_numpy())

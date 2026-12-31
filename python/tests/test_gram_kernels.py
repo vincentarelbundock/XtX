@@ -37,7 +37,7 @@ def test_gram_and_xty(formula, order):
         w = np.random.default_rng(n).normal(size=n)
         D = design_matrix(formula, d)
         X, Y = np.asarray(D), np.column_stack([w, d.x, d.z])
-        for G, v in ((D.crossprod(), None), (D.crossprod(weights=w), w)):
+        for G, v in ((D.crossprod(), None), (D.T @ (w[:, None] * D), w)):
             np.testing.assert_array_equal(G, G.T)
             near(G, X, X, v)
         near(D.T @ w[:, None], X, w[:, None])

@@ -83,7 +83,7 @@ huber <- function(D, k = 1.345, tol = 1e-8, maxit = 50) {
         e <- with(D, y - drop(D %*% b), compute = TRUE)
         s <- median(abs(as.vector(e))) / 0.6745           # MAD scale
         w <- with(D, pmin(1, k * s / abs(e)))             # Huber weights
-        z <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y)) })
+        z <- design_fuse({ list(xtwx = crossprod(D, D * w), xtwy = crossprod(w * D, y)) })
         b1 <- drop(solve(z$xtwx, z$xtwy))
         if (max(abs(b1 - b)) < tol) break
         b <- b1
@@ -107,7 +107,7 @@ def huber(D, k=1.345, tol=1e-8, maxit=50):
         e = D.column("y") - D @ b
         c = k * np.median(np.abs(np.asarray(e))) / 0.6745  # k times the MAD scale
         w = np.minimum(1, c / abs(e))                      # Huber weights
-        b1 = np.linalg.solve(D.crossprod(weights=w), D.T @ (w * y))
+        b1 = np.linalg.solve(D.T @ (w[:, None] * D), D.T @ (w * y))
         if np.max(np.abs(b1 - b)) < tol:
             break
         b = b1

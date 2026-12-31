@@ -39,6 +39,7 @@ import pandas as pd
 from formulaic import Formula, ModelSpec
 
 import XtX
+XtX.options(threads=2)
 
 # Terms: R, Python. An interaction comes with its main effects. f * g comes first in a formula (see above).
 TERMS = [("f * g", "f * g"), ("x", "x"), ("z", "z"), ("k", "k"), ("f", "f"), ("g", "g"), ("log(z)", "np.log(z)"),
@@ -58,10 +59,10 @@ MEMORY = [
     ("crossprod(D, y)", "D.T @ y", "A.T @ ay"),
     ("crossprod(w * D, y)", "D.T @ (w * y)", "A.T @ (aw * ay)"),
     ("crossprod(D)", "D.crossprod()", "A.T @ A"),
-    ("crossprod(D, weights = w)", "D.crossprod(weights=w)", "A.T @ (aw[:, None] * A)"),
+    ("crossprod(D, D * w)", "D.T @ (w[:, None] * D)", "A.T @ (aw[:, None] * A)"),
     ("crossprod(s * D)", "(s * D).crossprod()", "A.T @ (s[:, None] ** 2 * A)"),
     ("crossprod(D, by = by)[, , labels, drop = FALSE]", "D.crossprod(by=by)", "np.stack([A[m].T @ A[m] for m in masks])"),
-    ("crossprod(D[, I], D[, J], weights = w)", "D[:, I].crossprod(D[:, J], weights=w)", "A[:, I].T @ (aw[:, None] * A[:, J])"),
+    ("crossprod(D[, I], D[, J] * w)", "D[:, I].T @ (w[:, None] * D[:, J])", "A[:, I].T @ (aw[:, None] * A[:, J])"),
     ("D[rows, ] %*% b", "D[rows] @ b", "A[rows] @ ab"),
     ("colSums(D)", "D.sum()", "A.sum(0)"),
     ("colMeans(D)", "D.mean()", "A.mean(0)"),
@@ -100,7 +101,7 @@ MEMORY = [
 ]
 REMOTE = [
     ("crossprod(D)", "D.crossprod()", "A.T @ A"),
-    ("crossprod(D, weights = \"w\")", "D.crossprod(weights='w')", "A.T @ (aw[:, None] * A)"),
+    ("crossprod(D, D * \"w\")", "D.T @ (D.column('w')[:, None] * D)", "A.T @ (aw[:, None] * A)"),
     ("crossprod(D, \"y\")", "D.T @ 'y'", "A.T @ ay"),
     ("colSums(D)", "D.sum()", "A.sum(0)"),
     ("colMeans(D)", "D.mean()", "A.mean(0)"),

@@ -200,7 +200,7 @@ The weighted equations require $X^top W X$ and $X^top W y$. #link("../fused-oper
 ```r
 w <- runif(n, 0.5, 2)
 D <- design_matrix(fo, d)
-m <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, d$y)) })
+m <- design_fuse({ list(xtwx = crossprod(D, D * w), xtwy = crossprod(w * D, d$y)) })
 b <- drop(solve(m$xtwx, m$xtwy))
 all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 ```
@@ -212,7 +212,7 @@ w = rng.uniform(0.5, 2, n)
 D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
 with XtX.design_fuse() as m:
-    m.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y))
+    m.output(xtwx=D.T @ (w[:, None] * D), xtwy=D.T @ (w * y))
 b = np.linalg.solve(m["xtwx"], m["xtwy"]).ravel()
 X = np.asarray(D)
 np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0])

@@ -94,7 +94,7 @@ def test_products_match_dense(data, formula):
     y = data.y.to_numpy()
     assert D.structured
     assert close(D.crossprod(), X.T @ X)
-    assert close(D.crossprod(weights=w), X.T @ (X * w[:, None]))
+    assert close(D.T @ (w[:, None] * D), X.T @ (X * w[:, None]))
     assert close(D.T @ y, X.T @ y)
     assert close(D.T @ np.c_[y, w], X.T @ np.c_[y, w])
     assert close(D @ B, X @ B)

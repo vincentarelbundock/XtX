@@ -36,4 +36,5 @@ def test_every_digit_of_a_coefficient(con):
 def test_a_weight_that_loses_bits_when_multiplied_first(con):
     """a b overflows, and w a is a subnormal number, of 5 bits: the weight goes with b."""
     con.execute("CREATE TABLE t AS SELECT 2 + pow(2::DOUBLE, -20) AS a, pow(2::DOUBLE, 1023) AS b, pow(2::DOUBLE, -1069) AS w")
-    assert design_matrix("~ 0 + a + b", con, table="t").crossprod(weights="w")[0, 1] == (2 + 2.0**-20) * 2.0**-46
+    D = design_matrix("~ 0 + a + b", con, table="t")
+    assert (D.T @ (D.column("w")[:, None] * D))[0, 1] == (2 + 2.0**-20) * 2.0**-46

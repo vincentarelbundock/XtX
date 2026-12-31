@@ -101,7 +101,7 @@ for (fo in list(~ x + f, ~ x * f + g, ~ f:g)) {
     for (i in c(1L, 11L, 12L)) {
         y <- replace(rep(1, 12), i, Inf)
         expect_true(close_to(crossprod(D, y), crossprod(X, y)), info = paste(deparse(fo), "X'y", i))
-        expect_true(close_to(crossprod(D, weights = y), crossprod(X, y * X)), info = paste(deparse(fo), "X'WX", i))
+        expect_true(close_to(crossprod(D, D * y), crossprod(X, y * X)), info = paste(deparse(fo), "X'WX", i))
     }
 }
 

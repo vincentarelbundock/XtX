@@ -47,7 +47,7 @@ def moments(D, y, *, weights=None):
         elif weights is not None and not isinstance(weights, XtX.RemoteColumn):
             weights = out.input(np.asarray(weights))
         wy = y if weights is None else weights * y
-        out.output(xtx=D.crossprod(weights=weights), xty=D.T @ wy, yty=y.T @ wy)
+        out.output(xtx=D.crossprod() if weights is None else D.T @ (weights[:, None] * D), xty=D.T @ wy, yty=y.T @ wy)
     return out
 
 

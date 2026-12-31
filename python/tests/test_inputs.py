@@ -172,7 +172,7 @@ def test_length_errors_say_what_was_given_and_what_to_do():
     g, C = XtX.design_groups(D, "year"), D - 2 * D
     column = r"per row of the design: 5, not 6\. If rows with missing values were dropped, `D.column\(\"name\"\)` reads"
     for x in (D, C, D[:, ["x"]]):
-        for f, what in ((lambda: x.crossprod(weights=d.y), "`weights`"), (lambda: x.sum(weights=d.y), "`weights`"),
+        for f, what in ((lambda: x.sum(weights=d.y), "`weights`"),
                         (lambda: XtX.gram_diagonal(x, weights=d.y), "`weights`"), (lambda: x.T @ d.y, "`Y`"),
                         (lambda: XtX.design_statistic(x, "sum", weights=d.y), "`weights`"), (lambda: d.y * x, "A design"),
                         (lambda: XtX.qr(x).coef(d.y), "`y`"), (lambda: g.T @ d.y, "`Y`")):
@@ -192,7 +192,7 @@ def test_length_errors_say_what_was_given_and_what_to_do():
 
 def test_a_name_where_numbers_are_needed():
     D = design_matrix("~ x", _frame())
-    for f, what in ((lambda: D.crossprod(weights="y"), "`weights`"), (lambda: D.T @ "y", "`Y`"),
+    for f, what in ((lambda: D.T @ "y", "`Y`"),
                     (lambda: XtX.qr(D).coef("y"), "`y`"), (lambda: "y" * D, "The scale"),
                     (lambda: XtX.design_statistic(D, "mean", weights="y"), "`weights`")):
         with pytest.raises(ValueError, match=rf"^{what} must hold real numbers, not the string 'y'\. `D.column\('y'\)` gives"):

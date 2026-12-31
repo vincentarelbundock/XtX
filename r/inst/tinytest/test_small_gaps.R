@@ -16,7 +16,7 @@ expect_equal(crossprod(D, cbind(u = L, v = !L)), crossprod(X, cbind(u = L, v = !
 expect_equal(crossprod(D[, 1:2], L), crossprod(X[, 1:2], L))
 expect_equal(D %*% b, unname(X %*% b))
 expect_equal(D[, 1:2] %*% b[1:2], unname(X[, 1:2] %*% b[1:2]))
-expect_equal(crossprod(D, weights = L), crossprod(X, L * X))
+expect_equal(crossprod(D, D * L), crossprod(X, L * X))
 expect_equal(crossprod(L * D), crossprod(L * X))
 expect_equal(gram_diagonal(D, L), colSums(L * X^2))
 expect_equal(design_fuse(xy = crossprod(D, L))$xy, crossprod(X, L))
@@ -73,7 +73,7 @@ if (requireNamespace("bit64", quietly = TRUE)) {
         list(
             crossprod(design_matrix(~ i + I(i^2), con, table = "d")),
             crossprod(design_matrix(~ factor(i), con, table = "d")),
-            crossprod(R, weights = "w"), crossprod("w" * R), crossprod(R, "i"),
+            crossprod(R, R * "w"), crossprod("w" * R), crossprod(R, "i"),
             as.vector(as.matrix(design_matrices(~x, con, table = "d", weights = w)$weights)),
             ## (keys beyond 2^53 stay apart)
             design_statistic(R, "sum", by = "id")

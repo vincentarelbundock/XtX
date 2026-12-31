@@ -153,4 +153,4 @@ def test_mixed_structured_sums_and_gram():
         wx = x if weights is None else weights[:, None] * x
         scores = XtX.design_statistic(d, "sum", by=g, weights=weights)
         np.testing.assert_allclose(scores, np.stack([wx[g == i].sum(0) for i in range(7)]), atol=1e-10)
-        np.testing.assert_allclose(d.crossprod(weights=weights), x.T @ wx, atol=1e-10)
+        np.testing.assert_allclose(d.crossprod() if weights is None else d.T @ (weights[:, None] * d), x.T @ wx, atol=1e-10)

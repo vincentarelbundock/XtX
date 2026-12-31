@@ -39,7 +39,7 @@ def designs(data):
 def test_gram_diagonal(data, designs):
     D1, _, X1, _, _ = designs
     w = data.w.to_numpy()  # (signed)
-    np.testing.assert_allclose(gram_diagonal(D1, weights=w), np.diag(D1.crossprod(weights=w)), rtol=1e-12,
+    np.testing.assert_allclose(gram_diagonal(D1, weights=w), np.diag(D1.T @ (w[:, None] * D1)), rtol=1e-12,
                                atol=1e-12)
     np.testing.assert_allclose(gram_diagonal(D1, weights=-w), -gram_diagonal(D1, weights=w))
     j = D1.columns.index

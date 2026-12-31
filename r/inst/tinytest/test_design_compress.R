@@ -15,13 +15,13 @@ expect_equal(a$rows, nrow(d))
 expect_equal(sum(a$counts), nrow(d))
 expect_equal(nrow(a$x), nrow(unique(d[c("fare", "g", "off")])))
 expect_equal(crossprod(a$x, a$sums$wy), a$result$rhs)
-expect_equal(crossprod(a$x, weights = a$sums$w), crossprod(X, d$w*X))
+expect_equal(crossprod(a$x, a$x * a$sums$w), crossprod(X, d$w*X))
 expect_equal(sum(a$sums$wyy), sum(d$w*d$y^2))
 
 ## Match logistic derivatives at a nonzero point including weights and offsets.
 score <- function(x, w, wy, off) {
     p <- plogis(drop(x %*% seq(-.1, .1, length.out = ncol(x))) + off)
-    list(g = crossprod(x, w*p - wy), H = crossprod(x, weights = w*p*(1-p)))
+    list(g = crossprod(x, w*p - wy), H = crossprod(x, x * (w*p*(1-p))))
 }
 target <- score(D, d$w, d$w*d$y, d$off)
 expect_equal(score(a$x, a$sums$w, a$sums$wy, a$keys$off), target)

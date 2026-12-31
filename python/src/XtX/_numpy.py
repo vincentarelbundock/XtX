@@ -130,7 +130,12 @@ class MatrixProtocol:
         a = floats(A)
         if a.ndim not in (1, 2) or a.shape[-1] != self.shape[0]:
             raise ValueError(f"matmul: the operand has shape {a.shape}, and the design {self.shape}.")
-        return self.T @ a if a.ndim == 1 else (self.T @ a.T).T
+        try:
+            return self.T @ a if a.ndim == 1 else (self.T @ a.T).T
+        except MemoryError as exc:
+            if isinstance(self, TransposedMatrix):
+                raise MemoryError("For the diagonal use ((X @ V) * X).sum(axis=1).") from exc
+            raise
 
     def matvec(self, v: Any) -> np.ndarray:
         """``x @ v``, under the name of SciPy's linear operators (``scipy.sparse.linalg.aslinearoperator(x)``)."""

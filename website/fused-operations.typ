@@ -51,7 +51,7 @@ evaluate <- function(X, y) {
         p <- plogis(eta)
         list(value = binary_loss(eta, y),
              gradient = crossprod(X, p - y),
-             hessian = crossprod(X, weights = p * (1 - p)))
+             hessian = crossprod(X, X * (p * (1 - p))))
     })
 }
 
@@ -81,7 +81,7 @@ def evaluate(X, y):
         p = expit(eta)
         out.output(value=binary_loss(eta, y),
                    gradient=X.T @ (p - y),
-                   hessian=X.crossprod(weights=p * (1 - p)))
+                   hessian=X.T @ ((p * (1 - p))[:, None] * X))
     return dict(out)
 
 step = evaluate(D, y)
@@ -129,7 +129,7 @@ robust <- function(D, y) {
     A <- crossprod(D)
     b <- solve(A, crossprod(D, y))
     e <- y - D %*% b
-    meat <- crossprod(D, weights = e^2)
+    meat <- crossprod(D, D * e^2)
     list(beta = b, vcov = solve(A) %*% meat %*% solve(A), rss = sum(e^2))
 }
 
@@ -150,7 +150,7 @@ def robust(D, y):
     A = D.crossprod()
     b = np.linalg.solve(A, D.T @ y)
     e = y - D @ b
-    meat = D.crossprod(weights=e ** 2)
+    meat = D.T @ ((e ** 2)[:, None] * D)
     return b, np.linalg.inv(A) @ meat @ np.linalg.inv(A), (e ** 2).sum()
 
 con = duckdb.connect()
@@ -182,7 +182,7 @@ z <- design_fuse(
     xty = crossprod(D, mpg),
     b = solve(xtx, xty),
     rss = sum((mpg - D %*% b)^2),
-    meat = crossprod(D, weights = (mpg - D %*% b)^2)
+    meat = crossprod(D, D * (mpg - D %*% b)^2)
 )
 all.equal(z$rss, out$rss)
 ```
@@ -195,7 +195,7 @@ z = XtX.design_fuse(
     xty=lambda: R.T @ mpg,
     b=lambda xtx, xty: np.linalg.solve(xtx, xty),
     rss=lambda b: ((mpg - R @ b) ** 2).sum(),
-    meat=lambda b: R.crossprod(weights=(mpg - R @ b) ** 2),
+    meat=lambda b: R.T @ (((mpg - R @ b) ** 2)[:, None] * R),
 )
 np.allclose(z["rss"], out["rss"])
 ```

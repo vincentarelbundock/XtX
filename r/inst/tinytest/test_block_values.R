@@ -58,7 +58,7 @@ hc <- function(D, y) {
 expressions <- alist(
     crossprod(M),
     crossprod(M, y),
-    crossprod(M, weights = w),
+    crossprod(M, M * w),
     crossprod(w * M, y),
     M %*% beta,
     colSums(M),
@@ -647,7 +647,7 @@ for (e in alist(
     diag(crossprod(design_statistic(D, "mean", by = g))), names(design_statistic(D, "mean", by = g)[1, ]),
     dim(design_statistic(D, "mean", by = g)), t(design_statistic(D, "mean", by = g)),
     round(design_statistic(D, "mean", by = g), 1), rownames(design_statistic(D, "mean", by = g)), c(g$G, 2L), g$G + 1,
-    { m <- colMeans(D); crossprod(design_sweep(D, m)) }, crossprod(D[with(D, x) > 0, ]), crossprod(D, weights = w),
+    { m <- colMeans(D); crossprod(design_sweep(D, m)) }, crossprod(D[with(D, x) > 0, ]), crossprod(D, D * w),
     { q <- qr(D); list(q$rank, qr.coef(q, y)) }, colSums(w * D), quadratic_diagonal(diag(6), solve(crossprod(D)))
 )) same(e)
 

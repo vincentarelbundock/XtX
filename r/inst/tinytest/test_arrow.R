@@ -9,7 +9,7 @@ path <- tempfile(fileext = ".parquet")
 arrow::write_parquet(d, path, chunk_size = 13)
 mom <- function(D, y, w) {
     stopifnot(nrow(D) <= 7)
-    list(n = nrow(D), H = crossprod(D, weights = w), rhs = crossprod(D, y))
+    list(n = nrow(D), H = crossprod(D, D * w), rhs = crossprod(D, y))
 }
 M <- model.matrix(~ x*g, d)
 ref <- list(n = 101, H = crossprod(M, d$w*M), rhs = crossprod(M, d$y))

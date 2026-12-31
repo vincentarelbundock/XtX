@@ -111,7 +111,7 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
 
         with XtX.design_fuse() as out:
             weights = out.input(w)
-            out.output(gram=D.crossprod(weights=weights),
+            out.output(gram=D.T @ (weights[:, None] * D),
                        rhs=D.T @ (weights[:, None] * Y))
 
     For a single vector response use ``D.T @ (weights * y)``. On eligible
@@ -128,7 +128,7 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
             eta = D @ beta
             mu = expit(eta)
             w = mu * (1 - mu)
-            out.output(gram=D.crossprod(weights=w), rhs=D.T @ (w * eta + (y - mu)))
+            out.output(gram=D.T @ (w[:, None] * D), rhs=D.T @ (w * eta + (y - mu)))
 
     The same optimization accepts ``D.T @ (w * D)`` and a related scalar sum.
     A gradient such as ``D.T @ (mu - y)`` can also share a pass with the sum

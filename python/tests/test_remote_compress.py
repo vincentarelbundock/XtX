@@ -119,13 +119,13 @@ def test_compressed_block(con):
     assert D.p == x.shape[1]
     D._log.clear()
     with XtX.design_fuse(compress=True) as out:
-        A = D.crossprod(weights=w)
+        A = D.T @ (w[:, None] * D)
         beta = np.linalg.solve(A, D.T @ (w * y))
         e = y - D @ beta
         scores = group.T @ ((w * e) * D)
         out.output(beta=beta, plain=D.crossprod(), rss=(e**2).sum(), n=D.n,
                    rhs=D.T @ XtX.column_stack([y, z]), yz=y @ z,
-                   meat=D.crossprod(weights=(w * e)**2), cluster=scores.T @ scores,
+                   meat=D.T @ (((w * e)**2)[:, None] * D), cluster=scores.T @ scores,
                    other=D.T @ z, mixed=((e + z)**3 * w).sum())
     assert len(D._log) == 1 and "GROUP BY" in D._log[0]
     y, w, z = [frame[name].to_numpy() for name in ("y", "w", "y2")]

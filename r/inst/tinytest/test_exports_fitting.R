@@ -74,7 +74,7 @@ for (a in list(
     expect_identical(crossprod(D3, y3), crossprod(D3, dbl(y3)))
     if (!is.null(w3)) {
         expect_silent(crossprod(w3 * D3, y3))
-        expect_identical(crossprod(D3, weights = w3), crossprod(D3, weights = dbl(w3)))
+        expect_identical(crossprod(D3, D3 * w3), crossprod(D3, D3 * dbl(w3)))
         expect_identical(crossprod(w3 * D3, y3), crossprod(dbl(w3) * D3, dbl(y3)))
     }
 }

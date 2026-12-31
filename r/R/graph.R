@@ -176,8 +176,7 @@ xtx_graph_shape <- function(op, args) {
     swap <- function(m) list(n = rev(m$n), dn = rev(m$dn))
     if (op == "t") return(swap(left))
     if (op == "solve" && length(args) == 1L) return(swap(left))
-    if (op == "within_gram" || (op == "crossprod" && (length(args) == 1L ||
-        identical(names(args), c("x", "weights"))))) {
+    if (op == "within_gram" || (op == "crossprod" && length(args) == 1L)) {
         return(list(n = rep(left$n[2L], 2L), dn = left$dn[c(2L, 2L)]))
     }
     if (length(args) != 2L || !is.null(names(args))) return(NULL)

@@ -40,7 +40,7 @@ for (form in forms) {
         for (th in c(1L, 3L)) {
             design_threads(th)
             for (v in list(NULL, w)) {
-                expect_identical(crossprod(X, weights = v), crossprod(M, if (is.null(v)) M else v * M), info = deparse(form))
+                expect_identical(if (is.null(v)) crossprod(X) else crossprod(X, X * v), crossprod(M, if (is.null(v)) M else v * M), info = deparse(form))
             }
         }
     }
@@ -54,7 +54,7 @@ for (form in forms) {
     X <- design_matrix(form, e)
     M <- as.matrix(X)
     for (v in list(NULL, runif(n))) {
-        G <- crossprod(X, weights = v)
+        G <- if (is.null(v)) crossprod(X) else crossprod(X, X * v)
         expect_identical(G, t(G))
         expect_equal(G, crossprod(M, if (is.null(v)) M else v * M))
     }

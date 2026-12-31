@@ -19,12 +19,12 @@ local({
 
     ## More than 1,024 products per row forces an interrupt boundary
     ## inside the row. Preserve repeated columns and weight the left side.
-    near(sel(x, NULL, a, b, weights = w), crossprod(w * X[, a], X[, b]))
+    near(sel(x, x * w, a, b), crossprod(w * X[, a], X[, b]))
     near(sel(x, NULL, NULL, b), crossprod(X, X[, b]))
     near(sel(x, y, a, NULL), crossprod(X[, a], Y))
-    near(sel(x, y, NULL, b, weights = w), crossprod(w * X, Y[, b]))
-    near(sel(x, NULL, a, a, weights = w), crossprod(w * X[, a], X[, a]))
-    by_group <- sel(x, y, a, b, codes, 3L, w)
+    near(sel(x, y * w, NULL, b), crossprod(w * X, Y[, b]))
+    near(sel(x, x * w, a, a), crossprod(w * X[, a], X[, a]))
+    by_group <- sel(x, y * w, a, b, codes, 3L)
     for (g in 1:3) {
         i <- codes == g
         near(by_group[,, g], crossprod(w[i] * X[i, a], Y[i, b]))

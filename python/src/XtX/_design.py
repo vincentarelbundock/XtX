@@ -417,12 +417,10 @@ class Design(MatrixProtocol):
         return Transposed(self)
 
     @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+    def crossprod(self, other: Any = None, *, by: Any = None, groups: Any = None,
                   max_size: float = float(_core.GROUP_MAX)) -> np.ndarray:
-        """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
-
-        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
-        ``crossprod(D, weights = w)`` is ``D.crossprod(weights=w)``.
+        """Return X'X. For X'WX use ``X.T @ (w[:, None] * X)``.
+        Each row has one weight, which may be signed or zero.
 
         Parameters
         ----------
@@ -430,24 +428,21 @@ class Design(MatrixProtocol):
             None (X'X), or a second design on the same rows, in the same
             order: a :class:`Design` (another formula on the same data), a
             :class:`DesignCombination` or columns ``D2[:, j]``. Gives the
-            ``p x q`` cross-Gram X' diag(weights) Y, from the row entries of
+            ``p x q`` cross-Gram X' Y, from the row entries of
             the two designs, without forming either (``D.T @ D2`` is the
-            same product). R: ``crossprod(X, Z, weights = w)``.
-        weights
-            Optional row weights (one per row; any finite or non-finite
-            values, with the dense product's NaN semantics).
+            same product). R: ``crossprod(X, Z)``.
         by
             None, or the groups: a :class:`Groups` made by
             :func:`design_groups` on this design, or the name of a variable
             of the data or one label per row
             (sorted labels, as :func:`design_statistic`). Then the Gram
-            matrices X_g' diag(w_g) Y_g of every group, from one pass over
+            matrices X_g' Y_g of every group, from one pass over
             the rows (a few large groups of one structured design,
             averaging 2,048 rows or more: the structured product of each
             group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
             ``out[g]``, in the order of ``by.levels``). Every group keeps
             all the columns: a group without a factor level has zeros in
-            its rows and columns. R: ``crossprod(X, Z, weights = w, by = g)``.
+            its rows and columns. R: ``crossprod(X, Z, by = g)``.
         groups
             With ``by``, the groups to compute: 0-based positions of the
             groups (rows of ``by.levels``), without repeats; the output
@@ -476,10 +471,12 @@ class Design(MatrixProtocol):
         if other is not None or by is not None or groups is not None:
             from ._algebra import crossprod
 
-            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
-        w = _as_weights(weights, self.n)
+            return crossprod(self, other, by=by, groups=groups, max_size=max_size)
+        return self._gram(None)
+
+    def _gram(self, w):
         if self._scale is not None and self._can_fold_scale(weights=w):
-            return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
+            return self._unscaled()._gram(_core.scale_product(self._scale, self._scale, w))
         if self._scale is None and self._dense is not None and w is not None:
             out = _core.dense_weighted(self._dense, w, n_threads())
             if out is not None:
@@ -676,6 +673,9 @@ class Design(MatrixProtocol):
         if a.size == 1:
             a = np.full(self.n, a[0])
         out = self._unscaled()
+        if self._scale is not None:
+            out._source_scale = self._scale
+            out._multiplier = a
         out._scale = np.ascontiguousarray(a if self._scale is None else self._scale * a)
         return out
 
@@ -688,8 +688,11 @@ class Design(MatrixProtocol):
         if isinstance(s, MatrixProtocol) or (isinstance(s, np.ndarray) and s.ndim == 2 and s.shape[1] != 1):
             if s.shape != self.shape:
                 raise ValueError("Rows can be scaled by a vector or multiplied by a matrix of the same shape.")
-            if s is self:
+            if unwrap(s) is self:
                 return self ** 2
+            if type(s) is np.ndarray:
+                from ._entrywise import multiply_matrix
+                return multiply_matrix(self, s)
             return np.asarray(self) * np.asarray(s)
         return self._scaled(s)
 

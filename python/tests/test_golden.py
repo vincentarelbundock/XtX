@@ -147,7 +147,7 @@ def test_golden(case):
     got = {
         "X": np.asarray(D),
         "xtx": D.crossprod(),
-        "wxtx": D.crossprod(weights=w),
+        "wxtx": D.T @ (w[:, None] * D),
         "xty": D.T @ y,
         "xb": D @ r["b"][:, 0],
         "quad": quadratic_diagonal(D, r["V"]),
@@ -174,7 +174,7 @@ def test_extreme_scales(dense):
     w = np.arange(1., len(data) + 1)
     with np.errstate(over="raise", invalid="raise"):
         np.testing.assert_allclose(design.crossprod(), X.T @ X)
-        np.testing.assert_allclose(design.crossprod(weights=w), X.T @ (X * w[:, None]))
+        np.testing.assert_allclose(design.T @ (w[:, None] * design), X.T @ (X * w[:, None]))
         np.testing.assert_allclose(quadratic_diagonal(design, [[1.]]), X[:, 0] ** 2)
         mom = moments(design, w)
         np.testing.assert_allclose(mom["xtx"], X.T @ X)

@@ -135,7 +135,7 @@ The heteroskedasticity-consistent covariance matrices are sandwiches `B M B`, wi
   #calepin.elements.tab("R", active: true)[
 ```r
 hc_vcov <- function(X, omega, bread) {
-    bread %*% crossprod(X, omega * X) %*% bread
+    bread %*% crossprod(X, X * omega) %*% bread
 }
 D <- design_matrix(fit, newdata = d)
 bread <- vcov(fit) / sigma(fit)^2
@@ -150,16 +150,14 @@ c(HC0 = all.equal(hc_vcov(D, e^2, bread), hc_vcov(X, e^2, bread), check.attribut
 
   #calepin.elements.tab("Python")[
 ```python
-def fast_hc_vcov(D, omega, bread):
-    return bread @ D.crossprod(weights=omega) @ bread           # X' diag(omega) X
-def numpy_hc_vcov(X, omega, bread):
+def hc_vcov(X, omega, bread):
     return bread @ (X.T @ (omega[:, None] * X)) @ bread
 h = XtX.quadratic_diagonal(D, bread)   # hat values
 X = np.asarray(D)
 h_np = np.sum((X @ bread) * X, axis=1)
-[np.allclose(fast_hc_vcov(D, e ** 2, bread), numpy_hc_vcov(X, e ** 2, bread)),
- np.allclose(fast_hc_vcov(D, e ** 2 / (1 - h), bread), numpy_hc_vcov(X, e ** 2 / (1 - h_np), bread)),
- np.allclose(fast_hc_vcov(D, (e / (1 - h)) ** 2, bread), numpy_hc_vcov(X, (e / (1 - h_np)) ** 2, bread))]
+[np.allclose(hc_vcov(D, e ** 2, bread), hc_vcov(X, e ** 2, bread)),
+ np.allclose(hc_vcov(D, e ** 2 / (1 - h), bread), hc_vcov(X, e ** 2 / (1 - h_np), bread)),
+ np.allclose(hc_vcov(D, (e / (1 - h)) ** 2, bread), hc_vcov(X, (e / (1 - h_np)) ** 2, bread))]
 ```
   ]
 ]
@@ -259,10 +257,10 @@ e <- with(D, y - D %*% b)
 n <- nrow(D)
 k <- ncol(D)
 
-meat <- crossprod(D, weights = e * e)
+meat <- crossprod(D, D * e^2)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
 h <- quadratic_diagonal(D, bread)   # hat values, a column
-V_hc3 <- bread %*% crossprod(D, weights = (e / (1 - h))^2) %*% bread
+V_hc3 <- bread %*% crossprod(D, D * (e / (1 - h))^2) %*% bread
 
 ## the meat of the scores summed within groups, with the correction G / (G - 1)
 cluster_meat <- function(by) {
@@ -285,10 +283,11 @@ b_r = bread_r @ (Dr.T @ "y")
 n_r, k_r = Dr.n, Dr.p
 e_r = Dr.column("y") - Dr @ b_r                        # a lazy column: nothing is read
 
-meat = Dr.crossprod(weights=e_r ** 2)
+meat = Dr.T @ ((e_r ** 2)[:, None] * Dr)
 V_hc1 = n_r / (n_r - k_r) * bread_r @ meat @ bread_r
 h_r = XtX.quadratic_diagonal(Dr, bread_r)   # hat values, a lazy column
-V_hc3 = bread_r @ Dr.crossprod(weights=(e_r / (1 - h_r)) ** 2) @ bread_r
+omega = (e_r / (1 - h_r)) ** 2
+V_hc3 = bread_r @ (Dr.T @ (omega[:, None] * Dr)) @ bread_r
 
 def cluster_meat(by):                                   # with the correction G / (G - 1)
     S = XtX.design_statistic(e_r * Dr, "sum", by=by).to_numpy()

@@ -42,7 +42,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     ``s**2 w``); a :class:`DesignCombination`, ``D1 - D0``, those of its rows, added before they are squared; a
     :class:`DesignColumns`, its parent's values at the columns; a numeric matrix, the dense computation. Weights can
     be negative or zero, and a result is then not necessarily positive. ``w x**2`` is formed without an intermediate
-    overflow or underflow where it is representable, as in ``crossprod(weights=)``; NaN and Inf give those of the
+    overflow or underflow where it is representable, as in ``X.T @ (w[:, None] * X)``; NaN and Inf give those of the
     dense computation (a non-finite weight meets the zeros of its row).
 
     Remote designs: one scan, the sums by cell of the factors of each term of ``w`` times the squared product of its

@@ -51,7 +51,7 @@ old <- options(xtx.remote_compress_max = 1)
 expect_error(design_fuse({ crossprod(D) }, compress = TRUE), "more cells")
 options(old)
 check <- design_fuse({
-    A <- crossprod(D, weights = "w")
+    A <- crossprod(D, D * "w")
     report <- design_explain(A, analyze = TRUE)
     list(A = A, report = report, b = crossprod(D, "y"))
 }, compress = TRUE)

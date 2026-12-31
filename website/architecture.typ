@@ -50,6 +50,8 @@ The fill performs the same floating point operations as R, cell by cell. Only th
 
 = Products
 
+Write `crossprod(X, X * w)` in R or `X.T @ (w[:, None] * X)` in Python for $X' W X$. Both forms scale the rows of the right operand and allow signed weights. For a dense design in the safe numerical range, the shared C kernel scales a block of columns at a time, multiplies with BLAS and mirrors the upper triangle to give an exactly symmetric result.
+
 Take term $t$ of the design. On row $i$, let $F_t (i)$ be the combined level of its factors, $N_t (i)$ the product of its numeric variables, and $C_t$ the Kronecker product of the contrast matrices of its factors, with one row per combined level. The columns of the term are
 
 $ X_t [i, dot] = N_t (i) thin C_t [F_t (i), dot]. $
@@ -230,7 +232,7 @@ Abbreviations:
   [*Operation*], [*Dense*], [*Structured*], [*Scaled rows*], [*Row subset*], [*Column subset*], [*`D1 - D0`*],
   [$X b$], [Dn. R: a C kernel when scaled], [S, else Rk], [S, then times $s$; else Rk with $s$], [as plain], [the parent's product, with $b$ padded by zeros. Rows where an omitted column is not finite are redone from dense rows], [J],
   [$X' y$], [Dn], [S, else Rk], [S with $s y$; else Rk], [as plain], [the parent's product, then the columns], [J],
-  [$X' W X$], [Dn. Py: Rk when $X$ or $w$ is far from 1], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [blocks $X[, I]' W X[, J]$: Rk on the selected columns (`xtx_rows_gram_sel()`) when the block contains at most $p^2 / 16$ entries or its own product is not S; else the parent's $p times p$ product, then the columns], [J],
+  [$X' W X$], [`xtx_dense_weighted()` for safe inputs, otherwise Dn or Rk], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [blocks $X[, I]' W X[, J]$: Rk on the selected columns (`xtx_rows_gram_sel()`) when the block contains at most $p^2 / 16$ entries or its own product is not S; else the parent's $p times p$ product, then the columns], [J],
   [$X' W Z$, two designs], [R: Dn. Py: Rk], [R: the numeric kernel without factors ($n >= 256$, 8 columns or more), else Rk. Py: Rk], [Rk with the scales], [as plain], [Rk on the selected columns], [J],
   [`crossprod(by =)`], [R: Dn by group. Py: Rk], [Rk with the group codes, one pass (R: identical rows of a group grouped); groups averaging 2,048 rows or more: S of each group's rows], [Rk with $s$], [as plain], [Rk on the selected columns], [J with the group codes],
   [sums, means], [Dn], [S ($X' 1$), else Rk], [as $X' s$], [as plain], [the parent's sums, then the columns], [J],

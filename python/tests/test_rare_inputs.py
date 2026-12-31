@@ -83,7 +83,8 @@ def logit(D, y, b):
     with XtX.design_fuse() as out:
         eta = D @ out.input(b)
         p = 1 / (1 + np.exp(-eta))
-        out.output(value=(np.log1p(np.exp(eta)) - y * eta).sum(), gradient=D.T @ (p - y), hessian=D.crossprod(weights=p * (1 - p)))
+        out.output(value=(np.log1p(np.exp(eta)) - y * eta).sum(), gradient=D.T @ (p - y),
+                   hessian=D.T @ ((p * (1 - p))[:, None] * D))
     return out
 
 
@@ -124,7 +125,7 @@ def test_extreme_values_anywhere_in_a_long_variable(row):
         X = np.asarray(D)
         want = (X * w[:, None]).T @ X
         assert np.isfinite(want).all() and want[3, 3] > 0
-        same(D.crossprod(weights=w), want)
+        same(D.T @ (w[:, None] * D), want)
         same(XtX.gram_diagonal(D, weights=w), np.diag(want))
 
 
@@ -135,7 +136,7 @@ def test_weighted_product_of_tiny_and_large_columns(formula):
     D = design_matrix(formula, d)
     w = np.array([1e-90, 0.0])
     i, j = list(D.columns).index("x"), list(D.columns).index("z")
-    for G in (D.crossprod(weights=w), D[:, [0, 1]].crossprod(weights=w)):
+    for G in (D.T @ (w[:, None] * D), D[:, [0, 1]].T @ (w[:, None] * D[:, [0, 1]])):
         np.testing.assert_allclose([G[i, j], G[j, i]], 1e-90)
 
 
@@ -179,7 +180,7 @@ def test_non_finite_operand_at_every_position(formula):
             y = np.ones(12)
             y[i] = np.inf
             same(D.T @ y, X.T @ y)
-            same(D.crossprod(weights=y), X.T @ (y[:, None] * X))
+            same(D.T @ (y[:, None] * D), X.T @ (y[:, None] * X))
 
 
 # a missing value among the values that are coded by hashing

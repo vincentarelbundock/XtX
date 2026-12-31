@@ -45,18 +45,18 @@ expect_equal(design_fuse({list(gram_diagonal(D2), crossprod(D))}), list(diag(ref
 expect_equal(crossprod(D, D2), crossprod(as.matrix(D), as.matrix(D2)))
 
 ## A number scales a design, but it is not a vector of weights.
-expect_error(design_fuse({list(crossprod(D, D * 2), crossprod(D, weights = 2))}), "one value per row")
-expect_error(design_fuse({list(crossprod(D, weights = 2), crossprod(D, D * 2))}), "one value per row")
+expect_error(design_fuse({list(crossprod(D, D * 2), crossprod(D, D * c(1, 2)))}), "one value per row")
+expect_error(design_fuse({list(crossprod(D, D * c(1, 2)), crossprod(D, D * 2))}), "one value per row")
 expect_error(design_fuse({list(crossprod(D, D * 2), gram_diagonal(D, weights = 2))}), "length")
 w <- mtcars$qsec
-expect_equal(design_fuse({list(crossprod(D, w * D), crossprod(D, weights = w), gram_diagonal(D, weights = w))}),
-             list(crossprod(D, w * D), crossprod(D, weights = w), gram_diagonal(D, weights = w)))
+expect_equal(design_fuse({list(crossprod(D, w * D), crossprod(D, D * w), gram_diagonal(D, weights = w))}),
+             list(crossprod(D, w * D), crossprod(D, D * w), gram_diagonal(D, weights = w)))
 
 ## The product of two integers can overflow, and a sum of doubles does not.
 big <- rep(2L, nrow(D))
 twice <- function() design_fuse({
     k <- (D %*% b > -Inf) * 2000000000L
-    list(crossprod(D, weights = k), crossprod(D, k * big))
+    list(crossprod(D, D * k), crossprod(D, k * big))
 })
 expect_warning(got <- twice(), "integer overflow")
 expect_true(all(is.na(got[[2L]])))
@@ -68,7 +68,7 @@ k <- rep(2L, nrow(D))
 results <- function() {
     v <- k + (D %*% b > 0)
     list(gram_diagonal(D, weights = 1L + (D %*% b > 0)), crossprod(D), crossprod(D, v * k), crossprod(D, v),
-         crossprod(D, weights = k))
+         crossprod(D, D * k))
 }
 expect_equal(design_fuse({ results() }), results())
 
@@ -76,9 +76,9 @@ expect_equal(design_fuse({ results() }), results())
 ## matrix of another shape does not.
 y <- mtcars$mpg
 beside <- list(
-    function(w) list(crossprod(D, D * w), crossprod(D, weights = w)),
-    function(w) list(crossprod(D, weights = w), crossprod(D, D * w)),
-    function(w) list(crossprod(D, weights = w), crossprod(D * w, y)),
+    function(w) list(crossprod(D, D * w), crossprod(D, w * D)),
+    function(w) list(crossprod(D, w * D), crossprod(D, D * w)),
+    function(w) list(crossprod(D, D * w), crossprod(D * w, y)),
     function(w) list(crossprod(D, w * D), crossprod(D, y)),
     function(w) list(crossprod(D / w), gram_diagonal(D, weights = w))
 )

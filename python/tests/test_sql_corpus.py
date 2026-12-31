@@ -103,7 +103,7 @@ def run(call, formula, frame, con=None, table=None):
 
     names = dict(
         D=D, groups=groups, mean=mean, within=within,
-        gram=lambda D, w=None: D.crossprod(weights=w),
+        gram=lambda D, w=None: D.crossprod() if w is None else D.T @ (w[:, None] * D),
         dot=lambda a, b: a.T @ b,
         sums=lambda D: D.sum(),
         statistic=lambda D, what, by, w=None: stat(D, what, by=key(by), weights=w),

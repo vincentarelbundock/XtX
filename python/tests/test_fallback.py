@@ -82,7 +82,7 @@ def test_products(design):
         b0[0] = np.inf
         same(D @ b0, X @ b0)
         same(D.crossprod(), X.T @ X)
-        same(D.crossprod(weights=w), X.T @ (X * w[:, None]))
+        same(D.T @ (w[:, None] * D), X.T @ (X * w[:, None]))
         Y = rng.normal(size=(D.n, 2))
         same(D.T @ Y, X.T @ Y)
         Y[2, 0] = np.inf
@@ -90,7 +90,7 @@ def test_products(design):
         same(D.T @ Y, X.T @ Y)
         wi = w.copy()
         wi[4] = np.inf
-        same(D.crossprod(weights=wi), X.T @ (X * wi[:, None]))
+        same(D.T @ (wi[:, None] * D), X.T @ (X * wi[:, None]))
         same(D.sum(), X.sum(axis=0))
         same(D.sum(weights=w), w @ X)
         same(D.sum(axis=1), X.sum(axis=1))
@@ -169,7 +169,7 @@ def test_extreme_weight_symmetry(dense, weight):
     base = XtX.from_array(data.to_numpy()) if dense else design_matrix("0 + x + y", data)
     D = base * 1e150
     expected = np.sign(weight) * np.array([[0., 1e-200], [1e-200, 1.]])
-    for gram in (D.crossprod(weights=[weight]), moments(D, [1.], weights=[weight])["xtx"]):
+    for gram in (D.T @ (np.array([weight])[:, None] * D), moments(D, [1.], weights=[weight])["xtx"]):
         np.testing.assert_allclose(gram, expected, atol=0)
         np.testing.assert_array_equal(gram, gram.T)
 
@@ -189,7 +189,7 @@ def test_weighted_exponent_range(dense):
     data = pd.DataFrame({"x": [1e200], "y": [1e-280]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x+y", data)
     np.testing.assert_array_equal(D[...].to_numpy(), D.to_numpy())
-    G = D.crossprod(weights=[1e-100])
+    G = D.T @ (np.array([1e-100])[:, None] * D)
     np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)

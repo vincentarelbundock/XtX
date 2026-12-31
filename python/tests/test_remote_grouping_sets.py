@@ -26,17 +26,19 @@ def test_sparse_grouping_sets():
         con.execute("CREATE TABLE d AS SELECT * FROM data")
         remote = design_matrix(formula, con, table="d")
         for weighted in (False, True):
-            actual = remote.crossprod(weights="w" if weighted else None)
-            expected = local.crossprod(weights=complete["w"].to_numpy() if weighted else None)
+            actual = remote.T @ (remote.column("w")[:, None] * remote) if weighted else remote.crossprod()
+            expected = local.T @ (complete["w"].to_numpy()[:, None] * local) if weighted else local.crossprod()
             np.testing.assert_allclose(actual, expected, atol=1e-10)
             assert remote._log[-1].count("UNION ALL BY NAME") == 9
 
         # design_fuse() sends the same statements, and explain() shows them.
+        # Prepare the scaled operand so all three scans are ready to preview.
+        scaled = remote.column("w")[:, None] * remote
         start = len(remote._log)
-        remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
+        remote.crossprod(), remote.T @ scaled, remote.sum()
         apart = remote._log[start:]
         with XtX.design_fuse() as out:
-            nodes = remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
+            nodes = remote.crossprod(), remote.T @ scaled, remote.sum()
             out.output(**dict(zip(("gram", "weighted", "sums"), nodes)))
             shown = [s["sql"] for s in out.explain(nodes, details=True)["statements"]]
         assert sorted(remote._log[start + len(apart):]) == sorted(shown) == sorted(apart)
@@ -85,7 +87,8 @@ def test_sparse_grouping_sets_at_the_limit(factors):
         D = design_matrix(formula, con, table="d")
         assert D.p == local.p
         start = len(D._log)
-        np.testing.assert_allclose(D.crossprod(weights="w"), local.crossprod(weights=data.w.to_numpy()), atol=1e-10)
+        np.testing.assert_allclose(D.T @ (D.column("w")[:, None] * D),
+                                   local.T @ (data.w.to_numpy()[:, None] * local), atol=1e-10)
         assert len(D._log) == start + 1
         assert ("UNION ALL BY NAME" in D._log[-1]) == (factors <= 11)
 

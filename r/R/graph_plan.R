@@ -31,10 +31,8 @@ xtx_plan_kind <- function(op, args) {
         },
         crossprod = {
             if (is.null(nms)) names(args) <- c("x", "y", "")[seq_len(n)]
-            if (!all(names(args) %in% c("x", "y", "weights"))) return(NULL)
-            w <- args$weights
-            if (n == 3L && !identical(args$x, args$y)) return(NULL)
-            if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
+            if (!all(names(args) %in% c("x", "y"))) return(NULL)
+            if (!is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", args["x"])
         },
         gram_diagonal = list("gram_diagonal", c(args[1L], if (!is.null(args[[2L]])) args[2L])),
         quadratic_diagonal = list("quadratic", args),

@@ -119,6 +119,12 @@ static int split(const plan *P, int x, int *w, int *by)
     int left = a < 0 && is_local(type_of(P, a)), right = b < 0 && is_local(type_of(P, b));
     if (left == right) return x; /* exactly one operand must be an outside design */
     *w = left ? b : a;
+    /* A column view of a known vector has the same row multipliers. */
+    if (readable(P, *w) && kind(P, *w) == XTX_OP_COLUMN && arity(P, *w) == 1) {
+        int v = same(P, input(P, *w, 0));
+        const xtx_value *value = known(P, v);
+        if (value && value->ndim == 1) *w = v;
+    }
     *by = x;
     return left ? a : b;
 }
@@ -128,9 +134,8 @@ static int crossed(const plan *P, int i, int *x, int *y, int *w)
 {
     int k = kind(P, i), n = arity(P, i);
     *w = NONE;
-    if (k == XTX_OP_GRAM && (n == 1 || n == 2)) {
+    if (k == XTX_OP_GRAM && n == 1) {
         *x = *y = same(P, input(P, i, 0));
-        if (n == 2) *w = same(P, input(P, i, 1));
         return 1;
     }
     if (n != 2 || (k != XTX_OP_CROSS && k != XTX_OP_PRODUCT)) return 0;
@@ -155,11 +160,6 @@ static int gram(const plan *P, int i, int *d, int *w, int *by)
         return is_local(type_of(P, *d));
     }
     if (!crossed(P, i, &x, &y, w)) return 0;
-    if (*w != NONE) {
-        *d = x;
-        *by = NONE;
-        return is_local(type_of(P, x));
-    }
     *d = split(P, x, &wx, by);
     if (!is_local(type_of(P, *d)) || split(P, y, &wy, &by2) != *d || (wx != NONE && wy != NONE)) return 0;
     *w = wx == NONE ? wy : wx;
@@ -528,9 +528,7 @@ static void plan_copies(plan *P)
         int d, w, by, d2, w2;
         P->copy[i] = -1;
         if (!pending(P, i) || !(P->stage[i] & 1) || has(P, i, XTX_OP_DECLINED) || !gram(P, i, &d, &w, &by)) continue;
-        /* Pick the first equivalent full Gram, including i itself. A scalar may
-           scale X but cannot be explicit weights. Until w is known to be a
-           vector, prefer a Gram that validates it, even for a diagonal. */
+        /* A scalar can scale rows but is invalid for gram_diagonal. */
         const xtx_value *v = known(P, w);
         int check = w != NONE && !(is_column(v, known(P, d)->rows) && (is_number(v->type) || v->type == XTX_VALUE_LOGICAL));
         int best = -1;
@@ -538,8 +536,7 @@ static void plan_copies(plan *P)
             if (kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
             if (pending(P, j) ? P->stage[j] != P->stage[i] : !has(P, j, XTX_OP_FRESH)) continue;
             if (!gram(P, j, &d2, &w2, &by) || d2 != d || w2 != w) continue;
-            if (!check || kind(P, j) == XTX_OP_GRAM) { best = j; break; }
-            if (best < 0 && kind(P, i) != XTX_OP_GRAM_DIAGONAL) best = j;
+            if (!check || kind(P, i) != XTX_OP_GRAM_DIAGONAL) { best = j; break; }
         }
         if (best != i) P->copy[i] = best;
     }

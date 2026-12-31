@@ -453,7 +453,7 @@ expect_equal(t(d$w * D) %*% d$w, t(d$w * X) %*% d$w)
 ## the idiom of clustered HC2/HC3: a block X_g V X_g' of a few rows
 V <- solve(crossprod(X))
 expect_equal(D[1:4, ] %*% V %*% t(D[1:4, ]), X[1:4, ] %*% V %*% t(X[1:4, ]), check.attributes = FALSE)
-expect_error(D %*% t(D), "n x n")
+expect_equal(D %*% t(D), X %*% t(X), check.attributes = FALSE)
 expect_error(t(D) %*% t(D), "supported")
 if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(t(R) %*% "w", crossprod(R, "w"))
@@ -489,8 +489,8 @@ expect_equal(
     tcrossprod(B_m[, c(1, 3)], X_m[, c(1, 3)]),
     check.attributes = FALSE
 )
-expect_error(tcrossprod(D_m), "n x n")
-expect_error(tcrossprod(D_m, D_m), "n x n")
+expect_equal(tcrossprod(D_m), tcrossprod(X_m), check.attributes = FALSE)
+expect_equal(tcrossprod(D_m, D_m), tcrossprod(X_m, X_m), check.attributes = FALSE)
 expect_error(tcrossprod(D_m, seq_len(ncol(X_m))), "rows")
 if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "d_m", d_m)

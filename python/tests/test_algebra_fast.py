@@ -49,13 +49,13 @@ def products(J, rng):
     V = A @ A.T / p
     g = XtX.design_groups(J._parts[0][0], np.arange(n) % 4)
     out = [J @ b, J @ B, J.T @ y, J.T @ Y, J.sum(), J.sum(weights=w), J.sum(axis=1),
-           J.crossprod(), J.crossprod(weights=w), quadratic_diagonal(J, V), np.asarray(J),
+           J.crossprod(), J.T @ (w[:, None] * J), quadratic_diagonal(J, V), np.asarray(J),
            g.T @ J, XtX.design_statistic(J, "mean", weights=w),
            np.array([XtX.design_finite(J)], dtype=float)]
     # non-finite operands: the zero entries of every column meet them
     bi = b.copy(); bi[0] = np.inf
     wi = w.copy(); wi[1] = np.nan
-    out += [J @ bi, J.T @ wi, J.crossprod(weights=wi)]
+    out += [J @ bi, J.T @ wi, J.T @ (wi[:, None] * J)]
     return out
 
 
@@ -197,7 +197,7 @@ def test_identical_terms_column_subsets(monkeypatch):
         V = A @ A.T
         w = rng.uniform(size=D.n)
         def run():
-            return [Jc @ b, quadratic_diagonal(Jc, V), Jc.crossprod(weights=w), Jc.sum(), np.asarray(Jc)]
+            return [Jc @ b, quadratic_diagonal(Jc, V), Jc.T @ (w[:, None] * Jc), Jc.sum(), np.asarray(Jc)]
         for a, r in zip(run(), without_skip(monkeypatch, run)):
             same_bits(a, r)
 

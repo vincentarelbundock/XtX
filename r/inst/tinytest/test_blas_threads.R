@@ -36,7 +36,7 @@ w <- runif(n)
 operations <- list(
     quadratic_diagonal = function() XtX:::quadratic_diagonal(D, V),
     crossprod = function() crossprod(D),
-    weighted = function() crossprod(D, weights = w),
+    weighted = function() crossprod(D, D * w),
     transpose = function() crossprod(D, Y),
     product = function() D %*% B,
     products = function() design_fuse({list(crossprod(D, w * D), crossprod(D, w * Y))}),

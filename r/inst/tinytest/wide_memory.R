@@ -32,13 +32,17 @@ local({
 
     D <- design_matrix(~ f * x + k, few)
     b <- sample(-2:2, ncol(D), TRUE) * 1
-    G <- crossprod(D, weights = w)
+    G <- crossprod(D, D * w)
     expect_identical(sum(b * (G %*% b)), sum(w * as.vector(D %*% b)^2))
     expect_identical(unname(diag(G)), unname(gram_diagonal(D, w)))
     expect_identical(as.vector(gram_operator(D, w)$mult(b)), as.vector(G %*% b))
     expect_identical(sum(b * (crossprod(D) %*% b)), sum(as.vector(D %*% b)^2))
-    parts <- lapply(1:3, function(k) crossprod(D[key == k, ], weights = w[key == k]))
+    parts <- lapply(1:3, function(k) {
+        A <- D[key == k, ]
+        crossprod(A, A * w[key == k])
+    })
     expect_identical(Reduce(`+`, parts), G)
     again <- sample(n)
-    expect_identical(crossprod(design_matrix(~ f * x + k, few[again, ]), weights = w[again]), G)
+    A <- design_matrix(~ f * x + k, few[again, ])
+    expect_identical(crossprod(A, A * w[again]), G)
 })

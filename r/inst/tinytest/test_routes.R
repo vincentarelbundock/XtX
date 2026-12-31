@@ -72,8 +72,7 @@ ops <- alist(
     crossprod(D, D),
     crossprod(D, y),
     crossprod(D, cbind(x, y)),
-    crossprod(D, weights = w) ~ crossprod(D, w * D),
-    crossprod(D, D, weights = w) ~ crossprod(D, w * D),
+    crossprod(D, D * w) ~ crossprod(D, w * D),
     crossprod(D, w * D),
     crossprod(w * D),
     crossprod(w * D, y),
@@ -81,7 +80,7 @@ ops <- alist(
     crossprod(-D, y),
     crossprod(D[, 1:2], D[, 3:1]),
     crossprod(D[, last], y),
-    crossprod(D[, -1L], weights = w) ~ crossprod(D[, -1L], w * D[, -1L]),
+    crossprod(D[, -1L], D[, -1L] * w) ~ crossprod(D[, -1L], w * D[, -1L]),
     crossprod(D[, c(2L, 1L, 2L)]),
     crossprod(D[x > 0, ]),
     crossprod(D[x > 0, 2:1]),
@@ -202,7 +201,7 @@ ops <- alist(
     crossprod(g, w * h) ~ unname(crossprod(g, w * h)),
     crossprod(w * g, h) ~ unname(crossprod(w * g, h)),
     crossprod(D, by = g),
-    crossprod(D, D[, 2:1], weights = w, by = g),
+    crossprod(D, D[, 2:1] * w, by = g),
     g %*% u,
     g %*% design_statistic(cbind(x, y), "mean", by = g),
     y - g %*% design_statistic(y, "mean", by = g),
@@ -291,18 +290,18 @@ local(envir = in_base, {
         g
     }
     is_groups <- function(x) isTRUE(attr(x, "groups"))
-    crossprod <- function(x, y = x, weights = 1, by = NULL) {
+    crossprod <- function(x, y = x, by = NULL) {
         if (!is.null(by)) {
             one <- lapply(seq_len(ncol(by)), function(l) {
                 rows <- by[, l] != 0
-                base::crossprod(x[rows, , drop = FALSE], (by[, l] * weights * y)[rows, , drop = FALSE])
+                base::crossprod(x[rows, , drop = FALSE], (by[, l] * y)[rows, , drop = FALSE])
             })
             return(array(unlist(one), c(ncol(x), ncol(y), ncol(by)), list(colnames(x), colnames(y), colnames(by))))
         }
         if (is_groups(x) && !is_groups(y)) {
             return(design_statistic(y, "sum", by = x))
         }
-        base::crossprod(x, weights * y)
+        base::crossprod(x, y)
     }
     `%*%` <- function(x, y) if (is_groups(x)) as.matrix(y)[max.col(x), , drop = FALSE] else base::`%*%`(x, y)
     rowsum <- function(x, group, reorder = TRUE) {
@@ -584,7 +583,10 @@ is_block <- function(e) any(c("design_fuse", "function") %in% all.names(e))
 ## the columns given to an operation as an operand: not those inside of an expression
 columns_as <- function(change, weights = change, least_squares = change) {
     one <- function(v, change) if (is.name(v) && as.character(v) %in% c("x", "y", "z", "w", "k")) change(v) else v
-    scaled <- in_calls("*", function(e) if (identical(e[[3L]], quote(D))) swap(e, one(e[[2L]], weights), 2L))
+    scaled <- in_calls("*", function(e) {
+        if (identical(e[[3L]], quote(D))) return(swap(e, one(e[[2L]], weights), 2L))
+        if (identical(e[[2L]], quote(D))) return(swap(e, one(e[[3L]], weights), 3L))
+    })
     function(e) {
         if (!is.call(e) || is_block(e)) {
             return(e)
@@ -951,7 +953,7 @@ results <- expression(
     design_statistic(D, "mean", by = g),
     design_statistic(y, "sum", by = g),
     rowsum(D, g),
-    crossprod(D, weights = w)
+    crossprod(D, D * w)
 )
 
 ## ---------------------------------------------------------------------------

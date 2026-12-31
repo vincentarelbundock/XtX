@@ -36,7 +36,7 @@ xtx_stat_extra <- function(x, stat, by, weights, constant = FALSE) {
     }
     if (xtx_is_column(x)) {
         if (is.null(g) && !is.null(by)) {
-            if (!xtx_is_group_name(by)) stop("For remote rows, use a grouping or a column name.", call. = FALSE)
+            if (!xtx_is_group_name(by) && !xtx_is_column(by)) stop("For remote rows, use a grouping or a column name.", call. = FALSE)
             g <- xtx_bare_groups(unclass(x)$frame, by)
         }
         return(xtx_extra_sql(x, stat, g, weights, cn, constant))

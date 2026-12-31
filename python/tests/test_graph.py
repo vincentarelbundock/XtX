@@ -11,7 +11,7 @@ def _fit(D, y):
     a = D.T @ D
     beta = np.linalg.solve(a, D.T @ y)
     e = y - D @ beta
-    v = np.linalg.inv(a) @ D.crossprod(weights=e ** 2) @ np.linalg.inv(a)
+    v = np.linalg.inv(a) @ (D.T @ ((e ** 2)[:, None] * D)) @ np.linalg.inv(a)
     return beta, v, (e ** 2).sum()
 
 

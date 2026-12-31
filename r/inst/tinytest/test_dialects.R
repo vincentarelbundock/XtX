@@ -395,7 +395,7 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
                   "CAST(y AS REAL)", "s.\"y\" * 2", "\"s\".\"Y\" + w", "abs(s.\"y\")", "s.\"y\" > 2",
                   "CASE WHEN s.\"w\" > 0 THEN s.\"y\" ELSE 0 END * 2", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
         expect_error(crossprod(D, DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
-        expect_error(crossprod(D, weights = DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+        expect_error(crossprod(D, D * DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
     }
     v <- replace(d$y, 5L, 0)
     for (e in list(

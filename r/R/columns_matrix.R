@@ -341,10 +341,7 @@ crossprod.xtx_column <- function(x, y = NULL, ...) {
     }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        if (!is.null(a$weights) && is.null(a$by) && xtx_is_column(a$weights) && xtx_ncols(a$weights) == 1L) {
-            return(xtx_column_products(a$x, a$weights * (a$y %||% a$x)))
-        }
-        if (!is.null(a$weights) || !is.null(a$by)) {
+        if (!is.null(a$by)) {
             stop(
                 "`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
                 call. = FALSE
@@ -408,7 +405,7 @@ t.xtx_column <- function(x) structure(list(design = x), class = "xtx_t")
 tcrossprod.xtx_column <- function(x, y = NULL, ...) {
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        if (!is.null(a$weights) || !is.null(a$by)) {
+        if (!is.null(a$by)) {
             stop("`tcrossprod()` here takes only `x` and `y`. Scale the rows before taking the product.", call. = FALSE)
         }
         x <- a$x

@@ -66,7 +66,7 @@ def test_interaction_gram_respects_term_boundaries(exponent):
         con.execute(f"CREATE TABLE d AS SELECT pow(2,{exponent}) AS x, pow(2,{-exponent}) AS z, 1 AS w")
         d = design_matrix("~ 0 + x:z", con, table="d")
         np.testing.assert_array_equal(d.crossprod(), [[1.]])
-        out = XtX.design_fuse(gram=lambda: d.crossprod(), weighted=lambda: d.crossprod(weights="w"))
+        out = XtX.design_fuse(gram=lambda: d.crossprod(), weighted=lambda: d.T @ (d.column("w")[:, None] * d))
         for result in out.values():
             np.testing.assert_array_equal(result, [[1.]])
 
@@ -105,4 +105,4 @@ def test_volatile_inputs_are_not_replayed_on_a_split():
         pd.DataFrame(np.ones((2, len(names))), columns=names).to_sql("wide", con, index=False)
         D = design_matrix("~ " + " + ".join(names), con, table="wide")
         with pytest.raises(ValueError, match="several scans"):
-            D.crossprod(weights="random()")
+            D.T @ (D.column("random()")[:, None] * D)

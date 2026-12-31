@@ -891,7 +891,7 @@ crossprod.xtx_groups <- function(x, y = NULL, ...) {
     ## xtx_crossprod_args())
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
     }
     if (!inherits(x, "xtx_groups")) {
         stop("Only `crossprod(grouping, x)` is supported, with the grouping first.", call. = FALSE)

@@ -43,7 +43,7 @@ def test_every_pair(designs, i):
     for B in designs:
         b = np.asarray(B)
         near(A.T @ B, a, b)
-        near(A.crossprod(B, weights=w), a, b, w)
+        near(A.T @ (w[:, None] * B), a, b, w)
         near((s[:, None] * A).T @ B, a, b, s)
         near((s[:, None] * A).T @ (w[:, None] * B), a, b, s * w)
 
@@ -53,7 +53,7 @@ def test_same_design_is_symmetric(designs):
     for D in designs:
         G = D.T @ (w[:, None] * D)
         np.testing.assert_array_equal(G, G.T)
-        np.testing.assert_array_equal(G, D.crossprod(weights=w))
+        np.testing.assert_array_equal(G, D.crossprod(w[:, None] * D))
 
 
 def test_the_core_declines(data, designs):

@@ -33,6 +33,8 @@ d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
 D = model_matrix("~ x + group", d, materializer=XtX.FormulaicMaterializer)
 beta = np.array([10.0, 2.0, -1.0])
 D @ beta
+w = np.array([1.0, 0.5, 2.0])
+D.T @ (w[:, None] * D)           # X' diag(w) X
 
 new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
 D.model_spec.get_model_matrix(new) @ beta   # (a group other than "a" and "b" is an error)
@@ -78,6 +80,8 @@ con = duckdb.connect()
 con.execute("CREATE TABLE t AS SELECT * FROM d")
 R = model_matrix("~ x + group", con.table("t"), materializer=XtX.FormulaicMaterializer)
 R.crossprod()
+w = R.column("x")
+R.T @ (w[:, None] * R)
 ```
 
 ## Documentation

@@ -43,7 +43,7 @@ random_block <- function(seed) {
             new <- paste(a, "+", z),
             new <- "X %*% b",
             new <- paste(a, "*", sample(c("2L", ".5", "TRUE"), 1L)),
-            result("crossprod(%s, weights = %s)", D, w),
+            result("crossprod(%1$s, %1$s * (%2$s))", D, w),
             result("crossprod(%s, %s)", D, last),
             result(sample(c("crossprod(%1$s, %2$s * %1$s)", "crossprod(%s * %s, v1)"), 1L), D, if (runif(1) < 0.5) w else a),
             result("crossprod(%s, %s)", a, z),
@@ -55,7 +55,7 @@ random_block <- function(seed) {
             for (stat in c("1", "2")) result("design_sweep(X %%*%% b, %s)", stat),
             {
                 result("crossprod(X, X * 2)")
-                result("crossprod(X, weights = 2)") # (an error)
+                result("crossprod(X, X * numeric(0))") # (an error)
             },
             { # a product and one of its factors
                 result("crossprod(%s, %s * %s)", D, z, w)

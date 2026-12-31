@@ -15,7 +15,7 @@ OPERATIONS = {
     "columns": lambda D: D.columns,
     "n": lambda D: D.n,
     "crossprod": lambda D: D.crossprod(),
-    "crossprod, weights": lambda D: D.crossprod(weights="w"),
+    "crossprod, weights": lambda D: D.T @ (D.column("w")[:, None] * D),
     "crossprod, scaled": lambda D: (D.column("w") * D).crossprod(),
     "crossprod, filtered": lambda D: D.filter(D.column("w") > 1.5).crossprod(),
     "transpose": lambda D: D.T @ "y",

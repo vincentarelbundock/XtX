@@ -228,7 +228,7 @@ expect_error(crossprod(D, by = d$g[-1]), "one value per row")
 expect_error(crossprod(D, by = replace(d$g, 3, NA)), "missing values")
 expect_error(crossprod(D, groups = 1), "go with `by`")
 expect_error(crossprod(D, D, by = gr, w = w), "not `w`")
-near(crossprod(D, D, by = gr, weights = w), Gw) # (xtx#7t62, test_crossprod_weights.R)
+near(crossprod(D, D * w, by = gr), Gw) # (xtx#7t62, test_crossprod_weights.R)
 expect_error(crossprod(D, by = design_groups(D[1:10, ], d["g"][1:10, , drop = FALSE])), "groups 10 rows")
 expect_error(crossprod(D, matrix(1, n, 2), by = gr), "designs in memory")
 ## names in any order
@@ -308,9 +308,9 @@ local({
         V <- matrix(rnorm(9), 3)
         near(quadratic_diagonal(B, V), rowSums((Z %*% V) * Z))
         near(crossprod(B), crossprod(Z))
-        near(crossprod(B, weights = w), crossprod(Z, Z * w))
+        near(crossprod(B, B * w), crossprod(Z, Z * w))
         ref <- lapply(c(2, 0), function(i) crossprod(Z[g == i, ], Z[g == i, ] * w[g == i]))
-        near(crossprod(B, by = g, weights = w, groups = c(3L, 1L)), simplify2array(ref))
+        near(crossprod(B, B * w, by = g, groups = c(3L, 1L)), simplify2array(ref))
     }
 })
 

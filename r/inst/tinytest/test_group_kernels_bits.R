@@ -50,6 +50,7 @@ local({
         WX <- if (is.null(w)) X else w * X
         scores <- if (is.null(w)) rowsum(D, g) else rowsum(w * D, g)
         expect_equal(unname(scores), unname(rowsum(WX, g)), tolerance = 1e-10)
-        expect_equal(unname(crossprod(D, weights = w)), unname(crossprod(X, WX)), tolerance = 1e-10)
+        gram <- if (is.null(w)) crossprod(D) else crossprod(D, D * w)
+        expect_equal(unname(gram), unname(crossprod(X, WX)), tolerance = 1e-10)
     }
 })

@@ -60,7 +60,7 @@ run <- function(call, formula, frame, con = NULL, table = NULL) {
     p <- length(colnames(D))
     f <- new.env()
     f$D <- D
-    f$gram <- function(D, w = NULL) crossprod(D, weights = w)
+    f$gram <- function(D, w = NULL) if (is.null(w)) crossprod(D) else crossprod(D, D * w)
     f$dot <- function(a, b) crossprod(a, b)
     f$sums <- function(D) colSums(D)
     f$statistic <- function(D, what, by, w = NULL) {

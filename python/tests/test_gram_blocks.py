@@ -71,7 +71,7 @@ def test_blocks(case):
     near(D[:, a].crossprod(), X[:, a].T @ X[:, a])
     near(D[:, a].crossprod(D[:, b]), X[:, a].T @ X[:, b])
     near(D[:, a].T @ D[:, b], X[:, a].T @ X[:, b])
-    near(D[:, a].crossprod(D[:, b], weights=w), X[:, a].T @ (w[:, None] * X[:, b]))
+    near(D[:, a].T @ (w[:, None] * D[:, b]), X[:, a].T @ (w[:, None] * X[:, b]))
     near(D[:, a].crossprod(D), X[:, a].T @ X)
     near(D.crossprod(D[:, b]), X.T @ X[:, b])
     near(D[:, ["x", "f[T.b]", "x"]].crossprod(), X[:, [1, 2, 1]].T @ X[:, [1, 2, 1]])
@@ -92,14 +92,14 @@ def test_blocks_representations(case):
     Jc = design_matrix(D, d.assign(x=d.x + 1)) - D
     Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc[:, a].crossprod(Jc[:, b]), Xc[:, a].T @ Xc[:, b])
-    near((2 * Jc)[:, a].crossprod(Jc[:, b], weights=w), 2 * Xc[:, a].T @ (w[:, None] * Xc[:, b]))
+    near((2 * Jc)[:, a].T @ (w[:, None] * Jc[:, b]), 2 * Xc[:, a].T @ (w[:, None] * Xc[:, b]))
     near(D[:50][:, a].crossprod(), X[:50, a].T @ X[:50, a])
     Dd = XtX.from_array(np.asfortranarray(X.copy()))
     near(Dd[:, a].crossprod(Dd[:, b]), X[:, a].T @ X[:, b])
     near(_gram_sel(Dd, a, None, b), X[:, a].T @ X[:, b])
     # all the columns on one side (D[:, j] of all of them in order is D itself): not the symmetric product
     near(Dd[:, a].crossprod(Dd), X[:, a].T @ X)
-    near(Dd[:, a].crossprod(Dd[:, np.arange(X.shape[1])], weights=w), X[:, a].T @ (w[:, None] * X))
+    near(Dd[:, a].T @ (w[:, None] * Dd[:, np.arange(X.shape[1])]), X[:, a].T @ (w[:, None] * X))
     near(Dd.crossprod(Dd[:, b]), X.T @ X[:, b])
 
 
@@ -126,7 +126,7 @@ def test_wide_design_block():
     near(W[:, K].crossprod(), XK.T @ XK)
     near(W[:, K].crossprod(W[:, [6, 1]]), XK.T @ np.asarray(W[:, [6, 1]]))
     ww = rng.uniform(size=m)
-    near(W[:, K].crossprod(weights=ww), XK.T @ (ww[:, None] * XK))
+    near(W[:, K].T @ (ww[:, None] * W[:, K]), XK.T @ (ww[:, None] * XK))
 
 
 def test_blocks_nonfinite(case):
@@ -186,7 +186,7 @@ def test_cross_gram(case):
     Zm = np.asarray(Z)
     near(D.crossprod(Z), X.T @ Zm)
     near(D.T @ Z, X.T @ Zm)
-    near(D.crossprod(Z, weights=w), X.T @ (w[:, None] * Zm))
+    near(D.T @ (w[:, None] * Z), X.T @ (w[:, None] * Zm))
     near((D * w).crossprod(Z), X.T @ (w[:, None] * Zm))
     near(D[:, a].crossprod(Z), X[:, a].T @ Zm)
     near(D[:, a].T @ Z[:, [2, 0, 2]], X[:, a].T @ Zm[:, [2, 0, 2]])
@@ -194,7 +194,7 @@ def test_cross_gram(case):
     Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc.crossprod(Z), Xc.T @ Zm)
     near(Jc.T @ Z, Xc.T @ Zm)
-    near(Z.crossprod(Jc, weights=w), Zm.T @ (w[:, None] * Xc))
+    near(Z.T @ (w[:, None] * Jc), Zm.T @ (w[:, None] * Xc))
     with pytest.raises(ValueError, match="same rows"):
         D.crossprod(design_matrix("~ x", d.iloc[:10]))
     with pytest.raises(TypeError, match="design in memory"):
@@ -215,7 +215,7 @@ def test_groups(case):
     gv = d.g.to_numpy()
     near(G, blocks(X, X, gv))
     near(G.sum(0), X.T @ X)  # the sum over the groups is the Gram matrix
-    Gw = D.crossprod(weights=w, by=g)
+    Gw = D.crossprod(w[:, None] * D, by=g)
     near(Gw, blocks(X, X, gv, w))
     near(Gw.sum(0), X.T @ (w[:, None] * X))
     near(D.crossprod(by=d.k), blocks(X, X, d.k.to_numpy()))
@@ -224,7 +224,7 @@ def test_groups(case):
     near(D[:, a].crossprod(Z, by=d.g), blocks(X[:, a], np.asarray(Z), gv))
     Jc = design_matrix(D, d.assign(x=d.x + 1)) - D
     Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
-    near(Jc[:, a].crossprod(Jc[:, b], weights=w, by=g), blocks(Xc[:, a], Xc[:, b], gv, w))
+    near(Jc[:, a].crossprod(w[:, None] * Jc[:, b], by=g), blocks(Xc[:, a], Xc[:, b], gv, w))
     Dd = XtX.from_array(np.asfortranarray(X.copy()))
     near(Dd.crossprod(by=g), blocks(X, X, gv))
     # the global column space: a group without a level has zeros there
@@ -286,8 +286,8 @@ def test_groups_few_large():
     g = d.g.to_numpy()
     assert _gram_groups_loop(D, None, None, None, None, g.astype(np.int32), 3) is not None
     near(D.crossprod(by=g), blocks(X, X, g))
-    near(D.crossprod(weights=w, by=g), blocks(X, X, g, w))
-    near(D[:, [3, 1, 3]].crossprod(D[:, [0, 2]], weights=w, by=g), blocks(X[:, [3, 1, 3]], X[:, [0, 2]], g, w))
+    near(D.crossprod(w[:, None] * D, by=g), blocks(X, X, g, w))
+    near(D[:, [3, 1, 3]].crossprod(w[:, None] * D[:, [0, 2]], by=g), blocks(X[:, [3, 1, 3]], X[:, [0, 2]], g, w))
     near(D[:, [3, 1]].crossprod(D, by=g, groups=[2, 0]), blocks(X[:, [3, 1]], X, g, levels=[3, 1]))
     near(D.crossprod(by=g), _gram_sel(D, None, codes=g, G=3))
 
@@ -363,8 +363,8 @@ def test_direct_numeric_selection():
         v = rng.normal(size=(3, 3))
         near(quadratic_diagonal(b, v), ((z @ v) * z).sum(1))
         near(b.crossprod(), z.T @ z)
-        near(b.crossprod(weights=w), z.T @ (z * w[:, None]))
-        near(b.crossprod(by=g, weights=w, groups=[2, 0]),
+        near(b.T @ (w[:, None] * b), z.T @ (z * w[:, None]))
+        near(b.crossprod(w[:, None] * b, by=g, groups=[2, 0]),
              np.stack([z[g == i].T @ (z[g == i] * w[g == i, None]) for i in (2, 0)]))
 
 

@@ -112,7 +112,7 @@ With a lazy frame, name the other columns that `D.column()` will need in `materi
 
 = Products
 
-`@`, `.T` and the methods below work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row, and always goes by name.
+`@`, `.T` and the methods below work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. For a weighted product, `w` holds one number per row. Use `w[:, None]` to multiply every column by the same weights.
 
 #table(
   columns: (1fr, 1fr),
@@ -121,7 +121,7 @@ With a lazy frame, name the other columns that `D.column()` will need in `materi
   [`D @ b`], [$X b$, for one or two dimensions],
   [`D.T @ D`, `D.crossprod()`], [$X^top X$],
   [`D.T @ y`], [$X^top y$, for one or two dimensions],
-  [`D.crossprod(weights=w)`], [$X^top W X$],
+  [`D.T @ (w[:, None] * D)`], [$X^top W X$],
   [`D.T @ (w * y)`], [$X^top W y$],
   [`D.T @ Z`], [$X^top Z$, for two designs on the same rows],
   [`D[:, :2].crossprod(D[:, ["hours"]])`], [a block of $X^top X$, without the rest],
@@ -265,7 +265,7 @@ A design is a matrix for linear algebra, and not an array. `@`, `np.dot()`, `np.
 ```python
 with XtX.design_fuse() as z:
     e = y - D @ beta
-    z.output(rss=(e ** 2).sum(), meat=D.crossprod(weights=e ** 2))
+    z.output(rss=(e ** 2).sum(), meat=D.T @ ((e ** 2)[:, None] * D))
 np.sqrt(np.diag(bread @ z["meat"] @ bread)).round(4)   # robust standard errors
 ```
 
@@ -315,7 +315,7 @@ Database rows have no order, so an array cannot be matched with them. Give the n
 e = R.column("wage") - R @ beta
 e
 with XtX.design_fuse() as z:
-    z.output(rss=(e ** 2).sum(), meat=R.crossprod(weights=e ** 2))
+    z.output(rss=(e ** 2).sum(), meat=R.T @ ((e ** 2)[:, None] * R))
 z["rss"].round(3)
 XtX.design_statistic(R, "mean", by="educ", weights="w")
 ```

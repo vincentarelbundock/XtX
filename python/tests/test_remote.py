@@ -97,10 +97,10 @@ def test_weights(con, formula):
     D = design_matrix(formula, con, table="d")
     E = design_matrix(formula, df)
     w = df["w"].to_numpy()
-    _same(D.crossprod(weights="w"), E.crossprod(weights=w))
+    _same(D.T @ (D.column("w")[:, None] * D), E.T @ (w[:, None] * E))
     _same(D.sum(weights="w"), E.sum(weights=w))
     _same(D.mean(weights="w"), E.mean(weights=w))
-    _same(D.crossprod(weights="w * 2"), E.crossprod(weights=w * 2))
+    _same(D.T @ (D.column("w * 2")[:, None] * D), E.T @ ((w * 2)[:, None] * E))
 
 
 @pytest.mark.parametrize("by", ["g", "f", "k"])
@@ -134,7 +134,7 @@ def test_missing_values(con):
     _same(D.crossprod(), E.crossprod())
     # the rows of the design are those with every variable present
     _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
-    _same(D.crossprod(weights="w"), E.crossprod(weights=df.loc[keep, "w"].to_numpy()))
+    _same(D.T @ (D.column("w")[:, None] * D), E.T @ (df.loc[keep, "w"].to_numpy()[:, None] * E))
     _same(XtX.design_statistic(D, "sum", by="g").to_numpy(),
           XtX.design_statistic(E, "sum", by=df.loc[keep, "g"]).to_numpy())
 
@@ -148,7 +148,7 @@ def test_missing_response_and_weight(con):
     # a missing response: its column of X'y is missing, as in R; a missing weight: everything is
     out = D.T @ ["y", "y2"]
     assert np.isnan(out[:, 0]).all() and np.isfinite(out[:, 1]).all()
-    assert np.isnan(D.crossprod(weights="w")).all()
+    assert np.isnan(D.T @ (D.column("w")[:, None] * D)).all()
     assert np.isnan(D.sum(weights="w")).all()
     assert np.isfinite(D.crossprod()).all()
 
@@ -276,7 +276,7 @@ def test_errors(con):
     with pytest.raises(TypeError):
         X.T @ 3
     # (a bare name given for a column is a column too, never SQL text)
-    for call in (lambda: X.T @ "nope", lambda: X.T @ ["y", "nope"], lambda: X.crossprod(weights="nope"),
+    for call in (lambda: X.T @ "nope", lambda: X.T @ ["y", "nope"], lambda: X.T @ (X.column("nope")[:, None] * X),
                  lambda: XtX.design_statistic(X, "sum", by="nope"), lambda: X.column("nope"), lambda: XtX.qr(X, y="nope")):
         with pytest.raises(ValueError, match=r"^The remote data has no column `nope`\.$"):
             call()
@@ -358,7 +358,7 @@ def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source)
     keep = E.index
     w = df.loc[keep, "w"].to_numpy()
     _same(D.crossprod(), E.crossprod())
-    _same(D.crossprod(weights="w"), E.crossprod(weights=w))
+    _same(D.T @ (D.column("w")[:, None] * D), E.T @ (w[:, None] * E))
     _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
     _same(D.sum(weights="w"), E.sum(weights=w))
 

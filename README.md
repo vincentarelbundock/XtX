@@ -19,6 +19,8 @@ D <- design_matrix(~ cyl * hp + gear, dat)
 
 # Base R methods work without forming the dense matrix
 crossprod(D)                     # X'X
+w <- 1 / dat$hp
+crossprod(D, D * w)              # X' diag(w) X
 colSums(D)
 D[dat$am == 1, ]                 # a subset is still a design
 
@@ -64,6 +66,8 @@ D = model_matrix("x * f + g", df, materializer=XtX.FormulaicMaterializer)
 # Products and sums without forming the dense matrix
 y = df["y"].to_numpy()
 XtX_ = D.crossprod()             # X'X
+w = 1 / (1 + df["x"].to_numpy() ** 2)
+XtWX = D.T @ (w[:, None] * D)    # X' diag(w) X
 beta = np.linalg.solve(XtX_, D.T @ y)
 D.mean()
 

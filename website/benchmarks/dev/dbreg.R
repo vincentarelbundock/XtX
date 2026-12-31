@@ -31,7 +31,7 @@ xtx_fit <- function(con, method, pushdown = FALSE) {
         X <- if (identical(kept, vars)) D else D[, kept, drop = FALSE]
         e <- y - X %*% fit$coef
         if (method == "hc1") {
-            meat <- crossprod(X, weights = e * e)
+            meat <- crossprod(X, X * e^2)
         } else if (pushdown) {
             reduced <- design_fuse({list(meat = crossprod(crossprod(g, e * X)), groups = g$G)})
             meat <- reduced$meat

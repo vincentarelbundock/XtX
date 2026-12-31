@@ -40,8 +40,8 @@ def test_long_sums(designs, threads):
             "X'y": ((D.T @ Y)[1], BY_F),
             "X'Y": ((D.T @ np.c_[Y, Y])[1, 1], BY_F),
             "X'y, sorted": ((S.T @ Y)[1], BY_H),
-            "X'WX": (D.crossprod(weights=Y)[0, 1], BY_F),
-            "X'WX, two factors": (E.crossprod(weights=Y)[1, 3], BOTH),
+            "X'WX": ((D.T @ (Y[:, None] * D))[0, 1], BY_F),
+            "X'WX, two factors": ((E.T @ (Y[:, None] * E))[1, 3], BOTH),
             "X'WZ": ((L.T @ (Y * S))[1, 1], BOTH),
             "column sums": (D.sum(weights=Y)[1], BY_F),
             "sums by group": (np.asarray(XtX.design_statistic(D, "sum", by=H, weights=Y))[1, 1], BOTH),
@@ -51,7 +51,7 @@ def test_long_sums(designs, threads):
             "diagonal": (XtX.gram_diagonal(D, weights=Y)[1], BY_F),
             "operator": ((XtX.gram_operator(D, weights=Y) @ np.eye(4)[1])[1], BY_F),
             "two designs, X'y": ((two.T @ Y)[1], 2 * BY_F),
-            "two designs, X'X": (two.crossprod(weights=Y)[0, 1], 4 * BY_F),
+            "two designs, X'X": ((two.T @ (Y[:, None] * two))[0, 1], 4 * BY_F),
             "two designs, diagonal": (XtX.gram_diagonal(two, weights=Y)[1], 4 * BY_F),
         }
     finally:

@@ -25,7 +25,7 @@ for (n in c(300L, 5000L)) {
             D <- design_matrix(f, d[rows, ])
             X <- as.matrix(D)
             G <- crossprod(D)
-            W <- crossprod(D, weights = w)
+            W <- crossprod(D, D * w)
             expect_true(isSymmetric(G, tol = 0) && isSymmetric(W, tol = 0))
             expect_true(near(G, X, X) && near(W, X, w * X))
             expect_true(near(crossprod(D, w), X, cbind(w)) && near(crossprod(D, cbind(w, X[, 1L])), X, cbind(w, X[, 1L])))

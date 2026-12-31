@@ -65,7 +65,7 @@ def test_combination_products(setup):
     G = X.T @ X
     close(J.crossprod(), G)
     close(J.T @ J, G)
-    close(J.crossprod(weights=w), X.T @ (w[:, None] * X))
+    close(J.T @ (w[:, None] * J), X.T @ (w[:, None] * X))
     X1, X0 = np.asarray(D1), np.asarray(D0)
     assert not np.allclose(G, X1.T @ X1 - X0.T @ X0)
 
@@ -201,7 +201,7 @@ def test_dense_designs():
     close(J @ np.ones(4), X.sum(1))
     V = rng.normal(size=(4, 4))
     close(quadratic_diagonal(J, V), np.sum((X @ V) * X, axis=1))
-    close(J.crossprod(weights=np.arange(20.0)), X.T @ (np.arange(20.0)[:, None] * X))
+    close(J.T @ (np.arange(20.0)[:, None] * J), X.T @ (np.arange(20.0)[:, None] * X))
 
 
 def test_validation(setup):
@@ -351,7 +351,7 @@ def test_column_products(setup):
             close(S.T @ w, X.T @ w)
             close(w @ S, w @ X)
             close(S.crossprod(), X.T @ X)
-            close(S.crossprod(weights=w), X.T @ (w[:, None] * X))
+            close(S.T @ (w[:, None] * S), X.T @ (w[:, None] * X))
             close(S.sum(), X.sum(0))
             close(S.sum(axis=1), X.sum(1))
             close(S.mean(weights=w), w @ X / w.sum())
@@ -476,7 +476,7 @@ def test_outer_scale_after_the_difference():
         same(J.T @ np.array([1.0, 0.0, 0.0]), X[0])
         same(J.sum(), X.sum(0))
         same(J.crossprod(), X.T @ X)
-        same(J.crossprod(weights=np.array([2.0, 1.0, 1.0])), X.T @ (np.array([2.0, 1.0, 1.0])[:, None] * X))
+        same(J.T @ (np.array([2.0, 1.0, 1.0])[:, None] * J), X.T @ (np.array([2.0, 1.0, 1.0])[:, None] * X))
         same(quadratic_diagonal(J, np.eye(2)), np.sum(X * X, axis=1))
         same(XtX.design_statistic(J, by=[0, 0, 1]).to_numpy(), np.vstack([X[:2].sum(0), X[2:]]))
         same(np.asarray(J[[0, 0]]), X[[0, 0]])

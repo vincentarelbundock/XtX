@@ -310,8 +310,7 @@ operations <- function(case, obj, X, A) {
         }
         TRUE
     }
-    ## crossprod(x, y, weights = w) is the computation of crossprod(x, w * y), to the bit, except for a
-    ## combination of two designs, whose weights go to its symmetric product (xtx#7t62)
+    ## Both orders of row scaling agree bit for bit for a single design.
     as_route <- function(got, route, obj, what) {
         if (length(XtX:::xtx_terms(XtX:::xtx_unsub(obj))) == 2L || strict_identical(got, route)) {
             TRUE
@@ -343,13 +342,13 @@ operations <- function(case, obj, X, A) {
                     "crossprod(D, w * D)"
                 ),
                 close_to(
-                    crossprod(obj, weights = w),
+                    crossprod(obj, obj * w),
                     crossprod(X, w * X),
                     crossprod(A, aw * A),
                     tol,
-                    "crossprod(D, weights = w)"
+                    "crossprod(D, D * w)"
                 ),
-                as_route(crossprod(obj, weights = w), crossprod(obj, w * obj), obj, "crossprod(D, weights = w)")
+                as_route(crossprod(obj, obj * w), crossprod(obj, w * obj), obj, "crossprod(D, D * w)")
             )
         },
         sums = function() {
@@ -387,7 +386,7 @@ operations <- function(case, obj, X, A) {
             AI <- A[, I, drop = FALSE]
             AJ <- A[, J, drop = FALSE]
             G <- crossprod(obj, w * obj, by = by)
-            Gk <- if (n) crossprod(obj[, I], obj[, J], weights = w, by = by, groups = 1L)
+            Gk <- if (n) crossprod(obj[, I], obj[, J] * w, by = by, groups = 1L)
             lv <- sort(unique(by))
             Gr <- array(0, c(p, p, length(lv)))
             Ga <- Gr
@@ -413,33 +412,33 @@ operations <- function(case, obj, X, A) {
                     "crossprod(D[, I], w * D[, J])"
                 ),
                 close_to(
-                    crossprod(obj[, I], obj[, J], weights = w),
+                    crossprod(obj[, I], obj[, J] * w),
                     crossprod(XI, w * XJ),
                     crossprod(AI, aw * AJ),
                     tol,
-                    "crossprod(D[, I], D[, J], weights = w)"
+                    "crossprod(D[, I], D[, J] * w)"
                 ),
                 as_route(
-                    crossprod(obj[, I], obj[, J], weights = w),
+                    crossprod(obj[, I], obj[, J] * w),
                     crossprod(obj[, I], w * obj[, J]),
                     obj,
-                    "crossprod(D[, I], D[, J], weights = w)"
+                    "crossprod(D[, I], D[, J] * w)"
                 ),
                 close_to(
-                    matrix(crossprod(obj, weights = w, by = by), p),
+                    matrix(crossprod(obj, obj * w, by = by), p),
                     matrix(Gr, p),
                     matrix(Ga, p),
                     tol,
-                    "crossprod(D, weights = w, by)"
+                    "crossprod(D, D * w, by)"
                 ),
-                as_route(crossprod(obj, weights = w, by = by), G, obj, "crossprod(D, weights = w, by)"),
+                as_route(crossprod(obj, obj * w, by = by), G, obj, "crossprod(D, D * w, by)"),
                 if (n) {
                     close_to(
                         matrix(Gk, length(I)),
                         crossprod(XI[by == lv[1L], , drop = FALSE], (w * XJ)[by == lv[1L], , drop = FALSE]),
                         crossprod(AI[by == lv[1L], , drop = FALSE], (aw * AJ)[by == lv[1L], , drop = FALSE]),
                         tol,
-                        "crossprod(D[, I], D[, J], weights = w, by, groups)"
+                        "crossprod(D[, I], D[, J] * w, by, groups)"
                     )
                 } else {
                     TRUE
@@ -723,18 +722,18 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
             close_to(crossprod(obj, "w" * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
             close_to(
-                crossprod(obj, weights = "w"),
+                crossprod(obj, obj * "w"),
                 crossprod(X, w * X),
                 crossprod(A, aw * A),
                 tol,
-                "crossprod(D, weights = w)"
+                "crossprod(D, D * w)"
             ),
             close_to(
-                crossprod(obj, weights = with(obj, w)),
+                crossprod(obj, obj * with(obj, w)),
                 crossprod(X, w * X),
                 crossprod(A, aw * A),
                 tol,
-                "crossprod(D, weights = column)"
+                "crossprod(D, D * column)"
             ),
             close_to(crossprod(obj, "y"), crossprod(X, y), crossprod(A, abs(y)), tol, "crossprod(D, y)"),
             close_to(colSums(obj), colSums(X), colSums(A), tol, "colSums"),

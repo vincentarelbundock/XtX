@@ -252,17 +252,19 @@ class _Cells:
             return _Poly({(): 1 if self.plan else self.X @ b})
         if op == "crossprod" and isinstance(a, RemoteDesign):
             self.bind(a)
-            if len(args) != 1 or kw.keys() - {"weights"}:
+            if len(args) != 1 or kw:
                 _fail("crossprod arguments")
-            w = kw.get("weights")
-            if isinstance(w, str):
-                w = a.column(w)
-            weights = self.total(_Poly({(): 1}) if w is None else self.operand(w))
-            if not self.plan:
-                if weights.ndim != 1:
-                    _fail("matrix weights")
-                return self.X.T @ (weights[:, None] * self.X)
-            return None
+            rows = self.total(self.operand(a))
+            return None if self.plan else self.X.T @ rows
+        if op == "getitem" and isinstance(a, (_Poly, RemoteColumn)) and isinstance(b, tuple) and b == (slice(None), None):
+            col = self.operand(a)
+            if not isinstance(col, _Poly):
+                _fail("a matrix operand")
+            return _Columns([col])
+        if op == "multiply" and isinstance(b, RemoteDesign):
+            col = self.operand(a)
+            if isinstance(col, _Columns) and len(col) == 1:
+                return _combine(col[0], self.operand(b), op, self.plan)
         if any(isinstance(x, (RemoteDesign, RemoteColumn, _Poly, _Columns)) for x in args):
             if kw:
                 _fail(op)

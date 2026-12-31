@@ -359,7 +359,8 @@ def test_duckdb_relations():
                       (con.table("d").filter("x > 0"), d[d.x > 0]), (nw.from_native(con.table("d")), d)):
         m, r = model_matrix(f, data, materializer=M), model_matrix(f, ref, materializer=M)
         assert isinstance(m.rhs, XtX.RemoteDesign) and m.rhs.n == r.rhs.n and m.rhs.columns == r.rhs.columns
-        np.testing.assert_allclose(m.rhs.crossprod(weights="w"), r.rhs.crossprod(weights=r.rhs.column("w")))
+        np.testing.assert_allclose(m.rhs.T @ (m.rhs.column("w")[:, None] * m.rhs),
+                                   r.rhs.T @ (r.rhs.column("w")[:, None] * r.rhs))
         np.testing.assert_allclose(m.rhs.T @ m.lhs, r.rhs.T @ r.lhs)
         b = np.arange(m.rhs.p) / 10
         np.testing.assert_allclose(((m.rhs @ b) * m.rhs.column("w")).sum(), np.sum((r.rhs @ b) * r.rhs.column("w")))

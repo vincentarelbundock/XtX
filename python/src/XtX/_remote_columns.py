@@ -191,7 +191,7 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
                         label=None if label is None else [label] * M.shape[1])
 
 
-def design_columns(D: Any) -> "RemoteColumn":
+def design_columns(D: Any, selection=None) -> "RemoteColumn":
     """The p columns of a remote design (scaled or not) as a matrix column."""
     base = D._base
     # A simple selector needs no p-by-p identity or prediction projection.
@@ -199,8 +199,16 @@ def design_columns(D: Any) -> "RemoteColumn":
             len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
         exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
-        return RemoteColumn(base, exprs, vec=False)
-    X = design_mult(base, np.eye(base.p, order="F"), None, select=True)
+        cols = RemoteColumn(base, exprs, vec=False)
+        return cols if selection is None else cols[:, selection]
+    indices = np.arange(base.p)
+    if selection is not None:
+        indices = indices[selection]
+        if indices.ndim != 1:
+            raise IndexError("Expected a one-dimensional column selection.")
+    B = np.zeros((base.p, len(indices)), order="F")
+    B[indices, np.arange(len(indices))] = 1
+    X = design_mult(base, B, None, select=True)
     return X if D._s is None else D._s * X
 
 
@@ -252,7 +260,7 @@ class RemoteColumn:
     where numpy adds booleans as a logical or), and it can be used as weights.
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
-    ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
+    ``D.T @ (w[:, None] * D)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
     ``design_statistic(D, stat, by=, weights=)`` and ``gram_diagonal(D, weights=w)``.  A column of another
     design raises an error.  The database evaluates the column inside the scan, so the residuals of a fit, and
     weights computed from them, are never read.
@@ -278,9 +286,10 @@ class RemoteColumn:
     >>> isinstance(r, XtX.RemoteColumn)
     True
     >>> w = 1 / (1 + abs(r))
-    >>> A = D.crossprod(weights=w)
+    >>> A = D.T @ (w[:, None] * D)
     >>> E = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
-    >>> bool(np.allclose(A, E.crossprod(weights=1 / (1 + np.abs(d.y - 0.5 - d.x)))))
+    >>> v = 1 / (1 + np.abs(d.y - 0.5 - d.x).to_numpy())
+    >>> bool(np.allclose(A, E.T @ (v[:, None] * E)))
     True
     >>> big = (D.column("x") > 2) & (r < 1)
     >>> int(np.sum(np.asarray(big)))
@@ -716,7 +725,12 @@ class RemoteColumn:
         if ufunc in _BINARY and len(inputs) == 2:
             return self._binary(_BINARY[ufunc], *inputs)
         if len(inputs) == 1 and inputs[0] is self:
-            from scipy.special import expit
+            from scipy.special import expit, ndtr
+            if ufunc is ndtr:
+                if not self._design._duckdb:
+                    raise NotImplementedError("The normal CDF requires DuckDB.")
+                self._design._query_now(_core.sql_text("macro", "xtx_pnorm"))
+                return self._unary(lambda s: _sql_fn("pnorm", s, _sql_double(0), _sql_double(1)))
             if ufunc is expit:
                 return self._unary(lambda s: _sql_fn("plogis", s))
             if ufunc in (np.isnan, np.isinf, np.isfinite):

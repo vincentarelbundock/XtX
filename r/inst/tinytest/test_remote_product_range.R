@@ -13,9 +13,9 @@ X <- design_matrix(~ 0 + x, con, table = "wide")
 Z <- design_matrix(~ 0 + z, con, table = "wide")
 expect_equal(as.numeric(crossprod("z" * X)), 2)
 expect_equal(as.numeric(crossprod("x" * Z)), 2)
-expect_equal(as.numeric(crossprod("z" * X, weights = "w")) / 1e-200, 2)
-expect_identical(crossprod("z" * X, weights = "w"), crossprod("z" * X, "w" * ("z" * X)))
-expect_identical(crossprod("z" * X, weights = "w"), crossprod("w" * ("z" * X), "z" * X))
+expect_equal(as.numeric(crossprod("z" * X, ("z" * X) * "w")) / 1e-200, 2)
+expect_identical(crossprod("z" * X, ("z" * X) * "w"), crossprod("z" * X, "w" * ("z" * X)))
+expect_identical(crossprod("z" * X, ("z" * X) * "w"), crossprod("w" * ("z" * X), "z" * X))
 expect_equal(as.numeric(gram_diagonal("z" * X)), 2)
 expect_equal(as.numeric(gram_diagonal("x" * Z)), 2)
 expect_equal(as.numeric(gram_diagonal(X, weights = "w")) / 1e200, 2)
@@ -41,7 +41,7 @@ for (i in seq_len(nrow(e))) {
     DBI::dbWriteTable(con, "one", d, overwrite = TRUE)
     D <- design_matrix(~ 0 + a + b, con, table = "one")
     want <- -2^(outer(e[i, 1:2], e[i, 1:2], "+") + e[i, 3L])
-    expect_identical(unname(crossprod(D, weights = "w")), want)
+    expect_identical(unname(crossprod(D, D * "w")), want)
     expect_identical(unname(gram_diagonal(D, weights = "w")), diag(want))
 }
 
@@ -49,7 +49,8 @@ for (i in seq_len(nrow(e))) {
 ## keeps the result right.
 b <- 2^27 + 0.5
 DBI::dbWriteTable(con, "one", data.frame(a = 2^-1074, b = b), overwrite = TRUE)
-G <- crossprod(design_matrix(~ 0 + a + b, con, table = "one"), weights = "b")
+A <- design_matrix(~ 0 + a + b, con, table = "one")
+G <- crossprod(A, A * "b")
 expect_equal(G[1L, 2L] / (b^2 * 2^-1074), 1, tolerance = 1e-15)
 
 ## Zeros and infinite values among extreme ones: a, b, w and a * b * w.
@@ -60,7 +61,8 @@ e <- rbind(
 for (i in seq_len(nrow(e))) {
     DBI::dbWriteTable(con, "one", data.frame(a = e[i, 1L], b = e[i, 2L], w = e[i, 3L]), overwrite = TRUE)
     for (fo in list(~ 0 + a + b, ~ 0 + b + a)) {
-        expect_equal(crossprod(design_matrix(fo, con, table = "one"), weights = "w")[1L, 2L], e[i, 4L])
+        A <- design_matrix(fo, con, table = "one")
+        expect_equal(crossprod(A, A * "w")[1L, 2L], e[i, 4L])
     }
 }
 
@@ -88,17 +90,17 @@ for (nm in c("d", "bad")) {
         expect_equal(ncol(D), ncol(M)) # (reads the levels)
         log$sql <- NULL
         old <- options(xtx.sql_log = log)
-        G <- crossprod(D, weights = "w")
+        G <- crossprod(D, D * "w")
         options(old)
         expect_equal(length(log$sql), if (nm == "d") 1L else 2L)
         same(G, crossprod(M, m$w * M))
         same(crossprod(D), crossprod(M))
         same(crossprod("s" * D), crossprod(m$s * M))
-        same(crossprod("s" * D, weights = "w"), crossprod(m$s * M, m$w * m$s * M))
+        same(crossprod("s" * D, ("s" * D) * "w"), crossprod(m$s * M, m$w * m$s * M))
         ## (not `m$w * M^2`: the square of 1e200 is infinite, and w * x * x is not)
         same(gram_diagonal(D, weights = "w"), colSums(m$w * M * M))
         same(crossprod(D, "y"), crossprod(M, m$y))
-        r <- design_fuse(w = crossprod(D, weights = "w"), s = crossprod("s" * D), t = colSums(D))
+        r <- design_fuse(w = crossprod(D, D * "w"), s = crossprod("s" * D), t = colSums(D))
         same(r$w, crossprod(M, m$w * M))
         same(r$s, crossprod(m$s * M))
         same(r$t, colSums(M))
