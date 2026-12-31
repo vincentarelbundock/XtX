@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3219,7 +3239,14 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, array of columns, remote column expression or grouping made by <code>design_groups</code>. Remote expressions can be reused in successive grouped reductions without collecting their rows.</td></tr><tr><td><code>stat</code></td><td><p>For columns use <code>"sum"</code>, <code>"mean"</code>, <code>"var"</code>, <code>"sd"</code>, <code>"min"</code>, <code>"max"</code>, <code>"nobs"</code> or <code>"varying"</code>. Variance and standard deviation use the sample denominator n - 1 and are NaN for fewer than two observations. Missing values propagate except for <code>"nobs"</code>, which counts nonmissing entries. <code>"varying"</code> returns one flag per column indicating whether it varies within any group. A known variation takes precedence over missing results in other groups.</p><p>For a grouping g, <code>"counts"</code> gives the number of rows per level. <code>"nested"</code> tests whether each observed level of g belongs to a single level of the grouping in <code>by</code>. <code>"balanced"</code> tests for equal observed group sizes or, with a second grouping in <code>by</code>, equal counts for every pair of observed levels, including a check for missing pairs. Diagnostics are unweighted.</p><p><code>"occupied"</code> counts observed groups, <code>"singletons"</code> counts groups of size one, and <code>"min_size"</code> and <code>"max_size"</code> give the smallest and largest observed sizes (zero on empty data). With <code>by</code>, these refer to occupied pairs. <code>"components"</code> requires <code>by</code> and counts connected components of the bipartite graph linking the two groupings.</p></td></tr><tr><td><code>by</code></td><td>None, or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, the groups in sorted order. Or a <code>Groups</code> made by <code>design_groups</code> on this design (rows in the order of its levels). For a remote design: a column of the table, a SQL expression (a string), a column of the design, or a <code>RemoteGroups</code> made by <code>design_groups</code> on this design.</td></tr><tr><td><code>weights</code></td><td>Optional row weights w: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w). For <code>"var"</code> and <code>"sd"</code>, weights are finite nonnegative integer frequencies. A row of weight zero is ignored. The other column statistics do not accept weights.</td></tr></table><h3 id="value">Value</h3><p>For a grouping, an array of counts in level order, a scalar count or a boolean. Remote groupings reuse scalar summaries. Connectivity can require one edge per occupied pair. Make fresh designs and groupings after changing the source data.</p><p>For columns, an array with one value per column (<code>by=None</code> or <code>stat="varying"</code>), or a <code>GroupStatistics</code> with one row per group. With a remote grouping made with <code>lazy=True</code>, its <code>.values</code> can be lazy. Use <code>g @ result</code> or <code>s = result.values; s.T @ s</code> to stay in SQL, or <code>result.to_numpy()</code> to read the matrix. Frequency-weighted variances and standard deviations return arrays of group results. Repeated sweeps on SQL Server and weighted means outside DuckDB can also use the ordinary array path.</p>
+)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, array of columns, remote column expression or grouping made by <code>design_groups</code>. Remote expressions can be reused in successive grouped reductions without collecting their rows.</td></tr><tr><td><code>stat</code></td><td><p>For columns use <code>"sum"</code>, <code>"mean"</code>, <code>"var"</code>, <code>"sd"</code>, <code>"min"</code>, <code>"max"</code>, <code>"nobs"</code> or <code>"varying"</code>. Variance and standard deviation use the sample denominator n - 1 and are NaN for fewer than two observations. Missing values propagate except for <code>"nobs"</code>, which counts nonmissing entries. <code>"varying"</code> returns one flag per column indicating whether it varies within any group. A known variation takes precedence over missing results in other groups.</p><p>For a grouping g, <code>"counts"</code> gives the number of rows per level. <code>"nested"</code> tests whether each observed level of g belongs to a single level of the grouping in <code>by</code>. <code>"balanced"</code> tests for equal observed group sizes or, with a second grouping in <code>by</code>, equal counts for every pair of observed levels, including a check for missing pairs. Diagnostics are unweighted.</p><p><code>"occupied"</code> counts observed groups, <code>"singletons"</code> counts groups of size one, and <code>"min_size"</code> and <code>"max_size"</code> give the smallest and largest observed sizes (zero on empty data). With <code>by</code>, these refer to occupied pairs. <code>"components"</code> requires <code>by</code> and counts connected components of the bipartite graph linking the two groupings.</p></td></tr><tr><td><code>by</code></td><td>None, or the name of a variable of the data of the design (a string), or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, sorted by value (also a categorical; strings with upper case before lower case). A missing label is an error. Or a <code>Groups</code> made by <code>design_groups</code> on this design (rows in the order of its levels). For a remote design: a column of the table, a SQL expression (a string) or a column of the design, sorted by value (also an ENUM), or a <code>RemoteGroups</code> made by <code>design_groups</code> on this design.</td></tr><tr><td><code>weights</code></td><td>Optional row weights w: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w). For <code>"var"</code> and <code>"sd"</code>, weights are finite nonnegative integer frequencies. A row of weight zero is ignored. The other column statistics do not accept weights.</td></tr></table><h3 id="value">Value</h3><p>For a grouping, an array of counts in level order, a scalar count or a boolean. Remote groupings reuse scalar summaries. Connectivity can require one edge per occupied pair. Make fresh designs and groupings after changing the source data.</p><p>For columns, an array with one value per column (<code>by=None</code> or <code>stat="varying"</code>), or a <code>GroupStatistics</code> with one row per group. With a remote grouping made with <code>lazy=True</code>, its <code>.values</code> can be lazy. Use <code>g @ result</code> or <code>s = result.values; s.T @ s</code> to stay in SQL, or <code>result.to_numpy()</code> to read the matrix. Frequency-weighted variances and standard deviations return arrays of group results. Weighted means outside DuckDB can also use the ordinary array path.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
+d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>]})
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
+XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">max</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1., 4.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">s <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>)  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> or by=d["firm"]</span>
+s.index.<span class="calepin-syntax-scope-22">tolist</span>(), s[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(['a', 'b'], array([2.        , 2.66666667]))</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">e <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>])
+XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>).values</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[-1., -2.],
+       [ 2.,  5.]])</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3233,6 +3260,8 @@ html:not([data-theme]) {
                     
                     <li class="level-3"><a href="#value">Value</a></li>
                     
+                    <li class="level-3"><a href="#examples">Examples</a></li>
+
                 </ul>
             </nav>
         </aside>
@@ -3544,6 +3573,41 @@ html:not([data-theme]) {
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         

@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3225,7 +3245,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">engine</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">chunk_size</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">include</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>
-)</code></pre></div><h3 id="description">Description</h3><p><code>design_matrices()</code> returns both sides of a model formula over the same rows: the design matrix, as <code>design_matrix()</code> builds it, and the response, with the weights and offset, after <code>subset</code> and <code>na.action</code> are applied to all of them together. Use <code>design_matrix()</code> when the design matrix is all that is needed.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>formula</code></td><td>A model formula.</td></tr><tr><td><code>data</code></td><td>A data frame, a DuckDB connection, or Parquet paths. It can be missing, as in <code>stats::model.frame()</code>.</td></tr><tr><td><code>weights, offset, subset, na.action</code></td><td>As in <code>stats::lm()</code>. With remote data, <code>na.action</code> is <code>stats::na.omit()</code> (the default), <code>stats::na.exclude()</code>, <code>stats::na.fail()</code> or <code>stats::na.pass()</code>.</td></tr><tr><td><code>contrasts.arg</code></td><td>As in <code>stats::model.matrix()</code>.</td></tr><tr><td><code>table, engine, chunk_size</code></td><td>For remote data, as in <code>design_matrix()</code>.</td></tr><tr><td><code>include</code></td><td>Optional one-sided formula of additional column names joined by <code>+</code>, or a character vector. Apply the same subset and missing value rules to these columns without adding them to the design. Use this for instruments, fixed effects and cluster identifiers.</td></tr></table><h3 id="details">Details</h3><p>The arguments mean what they mean in <code>stats::model.frame()</code>: <code>weights</code>, <code>offset</code> and <code>subset</code> are expressions evaluated in <code>data</code>, then in the environment of the formula. Unused factor levels are dropped. No model frame is returned, and in memory no column is copied when no row is omitted. With remote data (a DuckDB connection with <code>table</code>, or Parquet paths), the rows stay in the database: <code>x</code> is a remote design, and <code>y</code>, <code>weights</code> and <code>offset</code> are columns over its rows. <code>weights</code>, <code>offset</code> and <code>subset</code> are the name of a column, a <code>DBI::SQL()</code> expression or an R expression over the columns; expressions without a SQL translation are evaluated in R, batch by batch, into a temporary table (with a message; <code>engine = "sql"</code> refuses).</p><h3 id="value">Value</h3><p>A list with:</p><ul><li><code>x</code>: the design matrix (a remote design for remote data).</li><li><code>y</code>: the response: a vector, a factor, or a matrix; <code>NULL</code> for a one-sided formula. A character response is returned as a factor. With remote data it is a column, two columns for <code>cbind()</code> of two expressions, or for a factor response a column of its values as text. A logical response is 0 and 1 remotely.</li><li><code>ylevels</code>: the levels of a factor response, else <code>NULL</code>.</li><li><code>weights</code>, <code>offset</code>: vectors (columns for remote data), or <code>NULL</code>. <code>offset</code> is the sum of the <code>offset()</code> terms and of the <code>offset</code> argument.</li><li><code>terms</code>, <code>contrasts</code>, <code>xlevels</code>: the terms of the formula, and the contrasts and factor levels of the design.</li><li><code>include</code>, when requested, is a named list of aligned vectors in memory. Remotely it holds the corresponding column names, for use with <code>crossprod()</code> or <code>design_groups()</code> on <code>x</code>.</li><li><code>na.action</code>: the rows omitted, as the <code>"na.action"</code> attribute of a model frame; <code>NULL</code> if none, and for remote data.</li></ul><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">10</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-11">NA</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">9</span>))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">10</span>))
+)</code></pre></div><h3 id="description">Description</h3><p><code>design_matrices()</code> returns both sides of a model formula over the same rows: the design matrix, as <code>design_matrix()</code> builds it, and the response, with the weights and offset, after <code>subset</code> and <code>na.action</code> are applied to all of them together. Use <code>design_matrix()</code> when the design matrix is all that is needed.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>formula</code></td><td>A model formula.</td></tr><tr><td><code>data</code></td><td>A data frame, a database connection, or Parquet paths. It can be missing, as in <code>stats::model.frame()</code>.</td></tr><tr><td><code>weights, offset, subset, na.action</code></td><td>As in <code>stats::lm()</code>. With remote data, <code>na.action</code> is <code>stats::na.omit()</code> (the default), <code>stats::na.exclude()</code>, <code>stats::na.fail()</code> or <code>stats::na.pass()</code>.</td></tr><tr><td><code>contrasts.arg</code></td><td>As in <code>stats::model.matrix()</code>.</td></tr><tr><td><code>table, engine, chunk_size</code></td><td>For remote data, as in <code>design_matrix()</code>.</td></tr><tr><td><code>include</code></td><td>Optional one-sided formula of additional column names joined by <code>+</code>, or a character vector. Apply the same subset and missing value rules to these columns without adding them to the design. Use this for instruments, fixed effects and cluster identifiers.</td></tr></table><h3 id="details">Details</h3><p>The arguments mean what they mean in <code>stats::model.frame()</code>: <code>weights</code>, <code>offset</code> and <code>subset</code> are expressions evaluated in <code>data</code>, then in the environment of the formula. Unused factor levels are dropped. No model frame is returned, and in memory no column is copied when no row is omitted. With remote data (a database connection with <code>table</code>, or Parquet paths), the rows stay in the database: <code>x</code> is a remote design, and <code>y</code>, <code>weights</code> and <code>offset</code> are columns over its rows. <code>weights</code>, <code>offset</code> and <code>subset</code> are the name of a column, a <code>DBI::SQL()</code> expression or an R expression over the columns; expressions without a SQL translation are evaluated in R, on every row, into a temporary table (with a message; <code>engine = "sql"</code> refuses). In <code>subset</code>, a number or a string of R (<code>x > cut0</code>) and up to 1000 of them after <code>%in%</code> are sent with the condition. Vectors in R are not weights, offsets or conditions of remote rows, which have no order: an expression that pairs one with the columns, such as <code>w * x</code>, is an error, also in the response. Store its values in a column of the remote data.</p><h3 id="value">Value</h3><p>A list with:</p><ul><li><code>x</code>: the design matrix (a remote design for remote data).</li><li><code>y</code>: the response: a vector, a factor, or a matrix; <code>NULL</code> for a one-sided formula. A character response is returned as a factor. With remote data it is a column, two columns for <code>cbind()</code> of two expressions, or for a factor response a column of its values as text. A logical response is 0 and 1 remotely.</li><li><code>ylevels</code>: the levels of a factor response, else <code>NULL</code>.</li><li><code>weights</code>, <code>offset</code>: vectors (columns for remote data), or <code>NULL</code>. <code>offset</code> is the sum of the <code>offset()</code> terms and of the <code>offset</code> argument.</li><li><code>terms</code>, <code>contrasts</code>, <code>xlevels</code>: the terms of the formula, and the contrasts and factor levels of the design.</li><li><code>include</code>, when requested, is a named list of aligned vectors in memory. Remotely it holds the corresponding column names, for use with <code>crossprod()</code> or <code>design_groups()</code> on <code>x</code>.</li><li><code>na.action</code>: the rows omitted, as the <code>"na.action"</code> attribute of a model frame; <code>NULL</code> if none, and for remote data.</li></ul><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">10</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-11">NA</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">9</span>))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">10</span>))
 m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrices</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> w)
 <span class="calepin-syntax-scope-21">dim</span>(m<span class="calepin-syntax-scope-6">$</span>x)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 9 2</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">length</span>(m<span class="calepin-syntax-scope-6">$</span>y)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 9</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">m<span class="calepin-syntax-scope-6">$</span>na.action</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>1 
 1 
@@ -3236,13 +3256,13 @@ attr(,"class")
     <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">A</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> X)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>y))
 })</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$A
             (Intercept)         x
-(Intercept)    5.328474 -2.874682
-x             -2.874682  6.929077
+(Intercept)   5.1252817 0.7206619
+x             0.7206619 2.6857578
 
 $b
                   [,1]
-(Intercept)  0.6658077
-x           -0.5472231</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
+(Intercept)  0.2282444
+x           -1.1469280</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
 m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrices</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> w<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">include</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-6">~</span> firm)
 g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(m<span class="calepin-syntax-scope-6">$</span>x<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>include<span class="calepin-syntax-scope-6">$</span>firm)</code></pre></div>
         </main>
@@ -3393,6 +3413,20 @@ g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         
@@ -3654,6 +3688,27 @@ g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
         
     
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">

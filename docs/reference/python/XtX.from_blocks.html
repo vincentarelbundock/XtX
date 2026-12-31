@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3213,7 +3233,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.from_blocks">Build a design from compact blocks without parsing a formula or expanding indicators.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">from_blocks</span>(<span class="calepin-syntax-scope-28">blocks</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">valid</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>Supply the input row count <code>n</code> or a boolean vector <code>valid</code> selecting rows. The design’s index records the retained zero-based positions. Each block is a mapping with <code>names</code> in output order and these optional entries:</p><p>* <code>values</code>: a sequence of numeric vectors, one per numeric column. * <code>codes</code>: one nonnegative integer per row identifying its level. * <code>positions</code>: increasing zero-based column positions to keep. By default these are 0 through len(names) - 1. With k numeric columns, position j selects numeric column j % k for level j // k, zero elsewhere.</p><p>Without codes, positions select numeric columns directly. Without values, use a single implicit column of ones, giving indicators or an intercept. Unselected levels produce zeros. Reuse arrays across blocks to share storage. Contiguous float64 vectors can be borrowed, so do not mutate them while the design is in use. There is no formula or source data.</p><p>>>> import XtX, numpy as np >>> x, g = np.array([2., 3., 4.]), np.array([0, 1, 2]) >>> D = XtX.from_blocks([ ... dict(names=[“1”]), ... dict(names=[“x”], values=[x]), ... dict(names=[“x:b”, “x:c”], positions=[1, 2], codes=g, values=[x]), ... ], n=3) >>> np.asarray(D).tolist() [[1.0, 2.0, 0.0, 0.0], [1.0, 3.0, 3.0, 0.0], [1.0, 4.0, 0.0, 4.0]]</p>
+            <h2 id="XtX.from_blocks">Build a design from compact blocks without parsing a formula or expanding indicators.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">from_blocks</span>(<span class="calepin-syntax-scope-28">blocks</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">valid</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>Supply the input row count <code>n</code> or a boolean vector <code>valid</code> selecting rows. The design’s index records the retained zero-based positions. Each block is a mapping with <code>names</code> in output order and these optional entries (any other is an error):</p><ul><li><p><code>values</code>: a sequence of numeric vectors, one per numeric column.</p></li><li><p><code>codes</code>: one nonnegative integer per row identifying its level.</p></li><li><p><code>positions</code>: increasing zero-based column positions to keep. By default these are 0 through len(names) - 1. With k numeric columns, position j selects numeric column j % k for level j // k, zero elsewhere.</p></li></ul><p>Without codes, positions select numeric columns directly. Without values, use a single implicit column of ones, giving indicators or an intercept. Unselected levels produce zeros. Reuse arrays across blocks to share storage. Contiguous float64 vectors can be borrowed, so do not mutate them while the design is in use. There is no formula or source data.</p><p>>>> import XtX, numpy as np >>> x, g = np.array([2., 3., 4.]), np.array([0, 1, 2]) >>> D = XtX.from_blocks([ ... dict(names=[“1”]), ... dict(names=[“x”], values=[x]), ... dict(names=[“x:b”, “x:c”], positions=[1, 2], codes=g, values=[x]), ... ], n=3) >>> np.asarray(D).tolist() [[1.0, 2.0, 0.0, 0.0], [1.0, 3.0, 3.0, 0.0], [1.0, 4.0, 0.0, 4.0]]</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3564,6 +3584,41 @@ html:not([data-theme]) {
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         

@@ -2988,27 +2988,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -3021,13 +3009,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3089,6 +3093,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3113,6 +3121,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3206,6 +3218,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3218,6 +3234,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3372,7 +3392,7 @@ b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     <span class="calepin-syntax-scope-10">return</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(XtX.<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D_new<span class="calepin-syntax-scope-26">,</span> V))
 
 X <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">asarray</span>(D)
-np.<span class="calepin-syntax-scope-22">allclose</span>(<span class="calepin-syntax-scope-22">fast_predict_se</span>(D<span class="calepin-syntax-scope-26">,</span> V<span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(np.<span class="calepin-syntax-scope-22">sum</span>((X <span class="calepin-syntax-scope-24">@</span> V) <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>For this full-rank linear model, <code>predict(..., se.fit = TRUE)</code> returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. To request both predictions and standard errors from XtX, see <a href="../fused-operations.html">Fused operations</a>.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> fit the model and prepare its plan before timing: bench measures memory on</span>
+np.<span class="calepin-syntax-scope-22">allclose</span>(<span class="calepin-syntax-scope-22">fast_predict_se</span>(D<span class="calepin-syntax-scope-26">,</span> V<span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(np.<span class="calepin-syntax-scope-22">sum</span>((X <span class="calepin-syntax-scope-24">@</span> V) <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>For this full-rank linear model, <code>predict(..., se.fit = TRUE)</code> returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. The predictions are <code>D %*% coef(fit)</code> in R and <code>D @ beta</code> in Python, from the same design.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> fit the model and prepare its plan before timing: bench measures memory on</span>
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> one run, which would otherwise include them</span>
 <span class="calepin-syntax-scope-21">invisible</span>(<span class="calepin-syntax-scope-8">list</span>(fit_big<span class="calepin-syntax-scope-26">,</span> spec_big))
 
@@ -3485,7 +3505,7 @@ db <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax
     <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">t</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> rng.<span class="calepin-syntax-scope-22">integers</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">21</span><span class="calepin-syntax-scope-26">,</span> m)})     <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> and 20 periods, for two-way clustering</span>
 db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">=</span> db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-24">+</span> db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">z</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-24">+</span> rng.<span class="calepin-syntax-scope-22">normal</span>(<span class="calepin-syntax-scope-28">size</span><span class="calepin-syntax-scope-27">=</span>m) <span class="calepin-syntax-scope-24">*</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> np.<span class="calepin-syntax-scope-22">abs</span>(db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]))
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">register</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">db</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> db)
-<span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> db</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel></wa-tab-group><p>The coefficients come from <code>X'X</code> and <code>X'y</code>, computed in the database (see <a href="least_squares.html#on-a-database">Least squares</a>). The residuals <code>e</code> are then a column in the database, and their squares weight the meat. In R, <code>e * D</code> also scales the rows of the design by that column, for the scores of the clusters. A remote Python design has no row scaling, so the residual, a lazy column of the design, weights the products instead. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in <code>sandwich::vcovCL()</code>) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own <math><mi>𝐺</mi><mi>/</mi><mrow><mo>(</mo><mrow><mi>𝐺</mi><mo>−</mo><mn>1</mn></mrow><mo>)</mo></mrow></math> correction. The hat values are a column in the database as well. In R, <code>design_groups()</code> makes the intersections from the two columns; in Python, <code>by</code> is a SQL expression that pairs them.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-13" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-13" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> db</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel></wa-tab-group><p>The coefficients come from <code>X'X</code> and <code>X'y</code>, computed in the database (see <a href="least_squares.html#on-a-database">Least squares</a>). The residuals <code>e</code> are then a column in the database, and their squares weight the meat. The sums of <code>e_i x_i</code> by cluster come from <code>design_statistic()</code>, on the scaled design <code>e * D</code>. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in <code>sandwich::vcovCL()</code>) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own <math><mi>𝐺</mi><mi>/</mi><mrow><mo>(</mo><mrow><mi>𝐺</mi><mo>−</mo><mn>1</mn></mrow><mo>)</mo></mrow></math> correction. The hat values are a column in the database as well. In R, <code>design_groups()</code> makes the intersections from the two columns; in Python, <code>by</code> is a SQL expression that pairs them.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-13" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-13" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
 bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D))
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>))
 e <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">%*%</span> b)
@@ -3522,7 +3542,7 @@ h_r <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-synt
 V_hc3 <span class="calepin-syntax-scope-27">=</span> bread_r <span class="calepin-syntax-scope-24">@</span> Dr.<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>(e_r <span class="calepin-syntax-scope-24">/</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">-</span> h_r)) <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-23">2</span>) <span class="calepin-syntax-scope-24">@</span> bread_r
 
 <span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">cluster_meat</span>(<span class="calepin-syntax-scope-28">by</span>):                                   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> with the correction G / (G - 1)</span>
-    S <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(Dr<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>by<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>e_r).<span class="calepin-syntax-scope-22">to_numpy</span>()
+    S <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(e_r <span class="calepin-syntax-scope-24">*</span> Dr<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>by).<span class="calepin-syntax-scope-22">to_numpy</span>()
     G <span class="calepin-syntax-scope-27">=</span> S.shape[<span class="calepin-syntax-scope-23">0</span>]
     <span class="calepin-syntax-scope-10">return</span> G <span class="calepin-syntax-scope-24">/</span> (G <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">*</span> S.T <span class="calepin-syntax-scope-24">@</span> S
 V_cl <span class="calepin-syntax-scope-27">=</span> (n_r <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">/</span> (n_r <span class="calepin-syntax-scope-24">-</span> k_r) <span class="calepin-syntax-scope-24">*</span> bread_r <span class="calepin-syntax-scope-24">@</span> <span class="calepin-syntax-scope-22">cluster_meat</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">@</span> bread_r
@@ -3651,6 +3671,13 @@ c <span class="calepin-syntax-scope-27">=</span> (n_r <span class="calepin-synta
     
         
         
+
+
+
+
+
+
+
             
             
         
@@ -3961,6 +3988,34 @@ c <span class="calepin-syntax-scope-27">=</span> (n_r <span class="calepin-synta
         
         
     
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">

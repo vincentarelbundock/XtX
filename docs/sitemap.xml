@@ -6,7 +6,8 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/operations.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/out-of-core.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/performance.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/python/formulaic.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/python.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/r.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/recipes/algebra.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/recipes/demeaning.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/recipes/least_squares.html</loc></url>
@@ -26,9 +27,11 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.column_stack.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_compile.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_fuse.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_prepare.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_sweep.html</loc></url>
@@ -41,12 +44,14 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_compile.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_fuse.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_parts.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_sweep.html</loc></url>

@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3221,15 +3241,7 @@ J <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="calep
 J</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;XtX.DesignCombination: 4 x 4 (D1 - D2): Intercept, x, f[T.b], x:f[T.b]></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">asarray</span>(J)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[0., 1., 0., 0.],
        [0., 1., 0., 1.],
        [0., 1., 0., 0.],
-       [0., 1., 0., 1.]])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">J <span class="calepin-syntax-scope-24">@</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([2., 6., 2., 6.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">XtX.<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(J<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">eye</span>(<span class="calepin-syntax-scope-23">4</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1., 2., 1., 2.])</code></pre></div><h2 id="XtX.DesignCombination.__matmul__">J B: B a vector of p coefficients (gives n values) or a p x K matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignCombination.crossprod">J’J, or J’ diag(weights) J with <code>weights</code> (one per row): p x p, the cross products of the two designs included. With <code>other</code> (a design, combination or columns on the same rows) J’ diag(weights) Y; with <code>by</code>, one block per group: see <code>Design.crossprod</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
-  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">groups</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">max_size</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">float</span> <span class="calepin-syntax-scope-27">=</span> _MAX_SIZE
-)</code></pre></div><h2 id="XtX.DesignCombination.to_numpy">The dense matrix (n x p, float64): <code>s1[:, None] * X1 + s2[:, None] * X2</code> (times <code>s[:, None]</code> for <code>s * (D1 - D0)</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
+       [0., 1., 0., 1.]])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">J <span class="calepin-syntax-scope-24">@</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([2., 6., 2., 6.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">XtX.<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(J<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">eye</span>(<span class="calepin-syntax-scope-23">4</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1., 2., 1., 2.])</code></pre></div><h2 id="XtX.DesignCombination.to_numpy">The dense matrix (n x p, float64): <code>s1[:, None] * X1 + s2[:, None] * X2</code> (times <code>s[:, None]</code> for <code>s * (D1 - D0)</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3244,10 +3256,6 @@ J</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;X
                     <li class="level-3"><a href="#attributes">Attributes</a></li>
                     
                     <li class="level-3"><a href="#examples">Examples</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.DesignCombination.__matmul__">J B: B a vector of p coefficients (gives n values) or a p x K matrix.</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.DesignCombination.crossprod">J’J, or J’ diag(weights) J with weights (one per row): p x p, the cross products of the two designs included. With other (a design, combination or columns on the same rows) J’ diag(weights) Y; with by, one block per group: see Design.crossprod.</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignCombination.to_numpy">The dense matrix (n x p, float64): s1[:, None] * X1 + s2[:, None] * X2 (times s[:, None] for s * (D1 - D0)).</a></li>
                     
@@ -3464,6 +3472,27 @@ J</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;X
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         
@@ -3641,6 +3670,20 @@ J</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;X
         
         
     
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">

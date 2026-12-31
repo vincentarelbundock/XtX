@@ -2988,27 +2988,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -3021,13 +3009,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3089,6 +3093,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3113,6 +3121,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3206,6 +3218,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3218,6 +3234,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3277,7 +3297,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="demeaning">Demeaning</h1><p>Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row’s group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the <a href="../operations.html#groupings">groupings</a> of <code>XtX</code>, the group means are grouped sums, and the transformation is written once for a data frame and for a database table. The remote examples need the duckdb package (and DBI in R).</p><h2 id="data">Data</h2><p>The same data, as a data frame and as a DuckDB table: an outcome <code>y</code>, a numeric regressor <code>x</code>, and 40 clusters, each with its own intercept.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
+            <h1 id="demeaning">Demeaning</h1><p>Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row’s group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the <a href="../operations.html#groups">groupings</a> of <code>XtX</code>, the group means are grouped sums, and the transformation is written once for a data frame and for a database table. The remote examples need the duckdb package (and DBI in R).</p><h2 id="data">Data</h2><p>The same data, as a data frame and as a DuckDB table: an outcome <code>y</code>, a numeric regressor <code>x</code>, and 40 clusters, each with its own intercept.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
 
         let syncingTabGroup = false;
         document.addEventListener('wa-tab-show', event => {
@@ -3386,7 +3406,7 @@ M <span class="calepin-syntax-scope-27">=</span> S <span class="calepin-syntax-s
 W <span class="calepin-syntax-scope-27">=</span> Z <span class="calepin-syntax-scope-24">-</span> g <span class="calepin-syntax-scope-24">@</span> M
 W.T <span class="calepin-syntax-scope-24">@</span> W</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[ 5059.41671607,  4932.53047633],
        [ 4932.53047633, 10965.67202997]])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">S.T <span class="calepin-syntax-scope-24">@</span> S</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[3.68019733e+03, 1.17662570e+03],
-       [1.17662570e+03, 2.11789355e+06]])</code></pre></div></wa-tab-panel></wa-tab-group><p>Keep the table unchanged while using a lazy grouping. By default, XtX records the key and reads levels only when needed. Inside a <code>design_fuse()</code> block the grouped operations stay lazy automatically. Use <code>lazy = FALSE</code> in R or <code>lazy=False</code> in Python to validate the key and read levels immediately. Printing or indexing the sums or means reads their values, as do <code>as.matrix()</code> and <code>np.asarray()</code>. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement. SQL Server can fall back to reading the means.</p><h2 id="the-within-transformation">The within transformation</h2><p>A column minus its group means is <code>v - g %*% design_statistic(v, "mean", by = g)</code> in R. The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both and regresses one on the other; <code>design_statistic(list(...), "sum")</code> reads the two sums it needs in one query remotely. In Python, <code>design_statistic()</code> takes a design, so the group means of a vector are <code>g.T @ v</code> divided by the group sizes <code>g.counts</code>, and <code>D.column()</code> gives the variables.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
+       [1.17662570e+03, 2.11789355e+06]])</code></pre></div></wa-tab-panel></wa-tab-group><p>Keep the table unchanged while using a lazy grouping. By default, XtX records the key and reads levels only when needed. Inside a <code>design_fuse()</code> block the grouped operations stay lazy automatically. Use <code>lazy = FALSE</code> in R or <code>lazy=False</code> in Python to validate the key and read levels immediately. Printing or indexing the sums or means reads their values, as do <code>as.matrix()</code> and <code>np.asarray()</code>. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement.</p><h2 id="the-within-transformation">The within transformation</h2><p>A column minus its group means is <code>v - g %*% design_statistic(v, "mean", by = g)</code> in R. The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both and regresses one on the other; <code>design_statistic(list(...), "sum")</code> reads the two sums it needs in one query remotely. In Python, the group means of a vector are <code>g.T @ v</code> divided by the group sizes <code>g.counts</code>, and <code>D.column()</code> gives the variables.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
     <span class="calepin-syntax-scope-20">demean</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">v</span>) v <span class="calepin-syntax-scope-24">-</span> g <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-22">design_statistic</span>(v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]
     yt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y))
     xt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> x))
@@ -3552,6 +3572,13 @@ x2 0.005271603 0.008399339</code></pre></div></wa-tab-panel><wa-tab panel="calep
     
         
         
+
+
+
+
+
+
+
             
             
         
@@ -3848,6 +3875,34 @@ x2 0.005271603 0.008399339</code></pre></div></wa-tab-panel><wa-tab panel="calep
         
         
     
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">

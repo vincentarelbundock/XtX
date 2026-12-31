@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3213,7 +3233,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.from_array">A numeric matrix as a design, with the operations of designs.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">from_array</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">names</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>It stays dense: the savings in time and memory come from factors, which a formula (<code>FormulaicMaterializer</code>) or <code>from_blocks</code> describes.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>X</code></td><td>A 2-d numeric array, or a data frame of numeric columns. A float64 array is not copied: leave it unchanged while the design is in use.</td></tr><tr><td><code>names</code></td><td>The names of the columns. By default those of a data frame, or <code>x0</code>, <code>x1</code>, ...</td></tr></table><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.from_array">A numeric matrix as a design, with the operations of designs.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">from_array</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">names</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>It stays dense: the savings in time and memory come from factors, which a formula (<code>FormulaicMaterializer</code>) or <code>from_blocks</code> describes.</p><p>A design is returned as it is, so that a function can call <code>X = XtX.from_array(X)</code> on its input, whether that is an array, a data frame, a model matrix of formulaic or a design.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>X</code></td><td>A 2-d numeric array, or a data frame of numeric columns. A column-major float64 array can share storage with the design. Leave it unchanged while the design is in use. Or a design of any kind: a <code>Design</code>, also scaled (<code>s * D</code>), a difference <code>D1 - D0</code>, columns <code>D[:, j]</code>, or a <code>RemoteDesign</code>.</td></tr><tr><td><code>names</code></td><td>The names of the columns. By default those of a data frame, or <code>x0</code>, <code>x1</code>, ...</td></tr></table><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
 D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">from_array</span>(np.<span class="calepin-syntax-scope-22">array</span>([[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">names</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">one</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>])
 D.<span class="calepin-syntax-scope-22">crossprod</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[ 2.,  5.],
        [ 5., 13.]])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">D[<span class="calepin-syntax-scope-26">:</span>, <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">sum</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([5.])</code></pre></div>
@@ -3557,6 +3577,41 @@ D.<span class="calepin-syntax-scope-22">crossprod</span>()</code></pre></div><di
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         

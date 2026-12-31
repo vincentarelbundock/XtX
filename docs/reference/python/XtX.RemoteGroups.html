@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3213,7 +3233,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.RemoteGroups">The groups of the rows of a remote design, made by <code>design_groups</code> with a column name.</h2><h3 id="description">Description</h3><p>The counterpart of <code>Groups</code> for a <code>RemoteDesign</code>: the groups are the values of one column of the design’s table, among the rows of the design, sorted (numbers in increasing order, strings by code point, as <code>design_groups</code> and <code>design_statistic(D, by="column")</code> order them). The levels are read once, when first needed; every operation then groups in the database and returns its results in the order of <code>levels</code>:</p><p>* <code>design_statistic(D, "sum" | "mean", by=g, weights=...)</code>: sums or means of the columns of the design within each group, an array in the order of the levels (the statements of <code>by="column"</code>); * <code>g.T @ D</code>: the sums of the columns of <code>D</code> within each group, a <code>G x p</code> array; * <code>g.T @ y</code>: the sums of <code>y</code> within each group, with <code>y</code> a column or SQL expression of the table, a column of the design (a <code>RemoteColumn</code>), or a list of them (<code>G</code> or <code>G x K</code>); a missing <code>y</code> makes the sum of its group NaN; * <code>g @ values</code>: the value of its group in each row (<code>values</code> has one value, or row, per group), a lazy column of the design; * <code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR). Use <code>g1.T @ (w * g2)</code> to sum the remote weight column w in each pair. See <code>design_fuse</code> for products that stay in DuckDB.</p><p>A grouping belongs to its design: using it with another design (even one made again from the same table) raises an error. A key value that is not among the levels (the table changed since the grouping was made) is an error; a level that no longer has rows gets a sum of 0 (a mean of NaN).</p><h3 id="attributes">Attributes</h3><p><code>design</code></p><p><code>key</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p><h2 id="XtX.RemoteGroups.__matmul__">The value of each row’s group (<code>values</code> has one value, or row, per group, in the order of <code>levels</code>): a lazy column of the design, from a join on the key. <code>Z - g @ ((g.T @ Z) / g.counts[:, None])</code> takes the group means out of the columns <code>Z</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">values</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteGroups.__rmul__">Weight each row of this indicator for a sparse crosstab.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__rmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span>)</code></pre></div>
+            <h2 id="XtX.RemoteGroups">The groups of the rows of a remote design, made by <code>design_groups</code> with a column name.</h2><h3 id="description">Description</h3><p>The counterpart of <code>Groups</code> for a <code>RemoteDesign</code>: the groups are the values of one column of the design’s table, among the rows of the design, sorted (numbers in increasing order, strings by code point, the values of an ENUM type as it declares them; <code>design_statistic(D, by="column")</code> sorts those by value). The levels are read once, when first needed; every operation then groups in the database and returns its results in the order of <code>levels</code>:</p><ul><li><p><code>design_statistic(D, "sum" | "mean", by=g, weights=...)</code>: sums or means of the columns of the design within each group, an array in the order of the levels (the statements of <code>by="column"</code>);</p></li><li><p><code>g.T @ D</code>: the sums of the columns of <code>D</code> within each group, a <code>G x p</code> array;</p></li><li><p><code>g.T @ y</code>: the sums of <code>y</code> within each group, with <code>y</code> a column or SQL expression of the table, a column of the design (a <code>RemoteColumn</code>), or a list of them (<code>G</code> or <code>G x K</code>); a missing <code>y</code> makes the sum of its group NaN;</p></li><li><p><code>g @ values</code>: the value of its group in each row (<code>values</code> has one value, or row, per group), a lazy column of the design;</p></li><li><p><code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR). Use <code>g1.T @ (w * g2)</code> to sum the remote weight column w in each pair. See <code>design_fuse</code> for products that stay in DuckDB.</p></li></ul><p>A grouping belongs to its design: using it with another design (even one made again from the same table) raises an error. A key value that is not among the levels (the table changed since the grouping was made) is an error; a level that no longer has rows gets a sum of 0 (a mean of NaN).</p><h3 id="attributes">Attributes</h3><p><code>design</code></p><p><code>key</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p><h2 id="XtX.RemoteGroups.__matmul__">The value of each row’s group (<code>values</code> has one value, or row, per group, in the order of <code>levels</code>): a lazy column of the design, from a join on the key. <code>Z - g @ ((g.T @ Z) / g.counts[:, None])</code> takes the group means out of the columns <code>Z</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">values</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteGroups.__rmul__">Weight each row of this indicator for a sparse crosstab.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__rmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3493,10 +3513,23 @@ html:not([data-theme]) {
     
         
         
+
             
+
+
+
+
+
+
             
         
         
+
+
+
+
+
+
         
     
         
@@ -3505,6 +3538,28 @@ html:not([data-theme]) {
             
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
         
         

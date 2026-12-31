@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3025,6 +3029,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite" class="active" aria-current="page">design_finite</a></li>
 
     
@@ -3049,6 +3057,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3142,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3154,6 +3170,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3213,7 +3233,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="design_finite">Are all entries of a design matrix finite?</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_finite</span>(x)</code></pre></div><h3 id="description">Description</h3><p>Checks without forming the matrix and, in the usual case, without any product over its columns. Each column of a design is a product of the variables of its term (a factor contributes a contrast value), so its entries are bounded by the product of the largest absolute values of those variables. When every variable used is finite and every bound is far from overflow, all entries are finite. Otherwise (a missing value, a value so large that a product could overflow) the matrix is checked exactly.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design matrix (also a scaled combination of designs, or a design backed by a dense matrix) or a numeric matrix.</td></tr></table><h3 id="value">Value</h3><p><code>TRUE</code> or <code>FALSE</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(mpg <span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">*</span> wt<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">data</span> <span class="calepin-syntax-scope-27">=</span> mtcars)
+            <h2 id="design_finite">Are all entries of a design matrix finite?</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_finite</span>(x)</code></pre></div><h3 id="description">Description</h3><p>Checks the bounds on the variables and scales used by the structured kernels. If those bounds do not establish finiteness, XtX checks the actual entries in each row. A plain dense matrix is scanned directly.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design matrix (also a scaled combination of designs, or a design backed by a dense matrix) or a numeric matrix.</td></tr></table><h3 id="value">Value</h3><p><code>TRUE</code> or <code>FALSE</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(mpg <span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">*</span> wt<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">data</span> <span class="calepin-syntax-scope-27">=</span> mtcars)
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(fit)
 <span class="calepin-syntax-scope-22">design_finite</span>(X)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_finite</span>(<span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> X <span class="calepin-syntax-scope-24">-</span> X)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div>
         </main>
@@ -3341,6 +3361,20 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         
@@ -3624,15 +3658,36 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
     
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="../../recipes/algebra.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_compile.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Algebra</span>
+            <span class="calepin-website-page-nav-title">design_compile</span>
           </span>
         </a>
         
