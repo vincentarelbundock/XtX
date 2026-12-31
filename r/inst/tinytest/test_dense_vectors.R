@@ -59,6 +59,10 @@ local({
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         expect_identical(as.vector(crossprod(design_matrix(A), ones)), rep(1, ncol(A)))
+        Y <- cbind(positive = ones, negative = -ones)
+        target <- matrix(rep(c(1, -1), each = ncol(A)), ncol = 2L)
+        expect_identical(unname(crossprod(design_matrix(A), Y)), target)
+        expect_identical(unname(crossprod(design_matrix(A), design_matrix(Y))), target)
         expect_identical(design_matrix(t(A)) %*% ones, unname(t(A) %*% ones))
     }
 

@@ -123,7 +123,7 @@ class _LocalMatrix(MatrixProtocol):
     def _product(self, b, vec, *, transpose):
         """Kernels take matrices. A vector input alone drops the final axis."""
         if isinstance(self, Design):
-            out = _ops.vector(self, "transpose" if transpose else "project", b, vec)
+            out = _ops.product(self, "transpose" if transpose else "project", b, vec)
             if out is not None:
                 return out
         else:

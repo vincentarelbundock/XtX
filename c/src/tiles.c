@@ -1194,32 +1194,41 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
    of the column norms under |w|. For nonnegative weights the Gram
    diagonal already supplies those norms. This is a screening rule,
    not a relative error bound for the extended recomputation. */
-static void check_gram(const xtx_row_design *d, const double *w, double *out)
+static long double *column_norms(const xtx_row_design *d, const double *w, const double *gram)
 {
     xtx_len n = d->n, p = d->p;
-    int signed_weights = 0;
-    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
-        signed_weights = 1;
-        break;
-    }
     long double *norm = xtx_alloc(p,sizeof(*norm));
     for (xtx_len j = 0; j < p; j++) {
-        long double scale = out[j+j*p];
-        if (signed_weights) {
-            const double *x = d->matrix+j*n;
-            scale = 0;
-            for (xtx_len i = 0; i < n; i++) scale += (long double)fabs(w[i])*x[i]*x[i];
-        }
+        const double *x = d->matrix+j*n;
+        long double scale = 0;
+        if (gram) scale = gram[j+j*p];
+        else for (xtx_len i = 0; i < n; i++)
+            scale += (w ? (long double)fabs(w[i]) : 1)*x[i]*x[i];
         norm[j] = sqrtl(scale);
     }
+    return norm;
+}
+
+static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out)
+{
+    xtx_len n = a->n;
+    const double *gram = a == b ? out : NULL;
+    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
+        gram = NULL;
+        break;
+    }
+    const long double *left = column_norms(a,w,gram);
+    const long double *right = a == b ? left : column_norms(b,w,NULL);
     long double tol = ((long double)n+2)*DBL_EPSILON;
-    for (xtx_len j = 0; j < p; j++) for (xtx_len k = 0; k <= j; k++) {
-        if (!norm[k] || !norm[j] || fabs(out[k+j*p]) > tol*norm[k]*norm[j]) continue;
-        const double *x = d->matrix+k*n, *y = d->matrix+j*n;
+    for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
+        double *cell = out+k+j*a->p;
+        if (!left[k] || !right[j] || fabs(*cell) > tol*left[k]*right[j]) continue;
+        const double *x = a->matrix+k*n, *y = b->matrix+j*n;
         long double sum = 0, error = 0;
         for (xtx_len i = 0; i < n; i++)
             add_term(&sum,&error,(w ? (long double)w[i] : 1)*x[i]*y[i]);
-        out[k+j*p] = out[j+k*p] = (double)(sum+error);
+        *cell = (double)(sum+error);
+        if (a == b) out[j+k*a->p] = *cell;
     }
 }
 
@@ -1229,7 +1238,7 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
 {
     void *mark = xtx_mark();
     int done = xtx_dense_weighted(d->matrix,d->n,d->p,w,threads,out);
-    if (done) check_gram(d,w,out);
+    if (done) check_product(d,d,w,out);
     xtx_release(mark);
     return done && xtx_core_all_finite(out,(xtx_len)d->p*d->p);
 }
@@ -1311,11 +1320,11 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (a == b) {
                 xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[k],d[a].p);
                 mirror_upper(out[k],d[a].p);
-                check_gram(d+a,NULL,out[k]);
             } else {
                 xtx_dgemm("T","N",d[a].p,d[b].p,(int)n,1,d[a].matrix,(int)n,d[b].matrix,
                            (int)n,0,out[k],d[a].p);
             }
+            check_product(d+a,d+b,NULL,out[k]);
             if (!xtx_core_all_finite(out[k],(xtx_len)d[a].p*d[b].p)) return 0;
             if (nr == 1) return 1;
             p.route[k] = COMPLETE;

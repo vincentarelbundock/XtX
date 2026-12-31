@@ -196,11 +196,15 @@ xtx_jac_matrix <- function(J) {
 }
 
 ## The core routes structured scores, including implicit ones and multiple responses.
-## Dense products with a single vector use the row executor.
-xtx_vector_product <- function(x, v, transpose) {
+## A dense response matrix is the right design of a rectangular product.
+xtx_dense_product <- function(x, v, transpose) {
     if (!identical(x$path, "dense") || !is.double(v) || is.object(v) ||
-        !identical(getOption("matprod"), "default") ||
-        (!is.null(dim(v)) && (!is.matrix(v) || ncol(v) != 1L))) return(NULL)
+        !identical(getOption("matprod"), "default")) return(NULL)
+    if (!is.null(dim(v)) && !is.matrix(v)) return(NULL)
+    if (is.matrix(v) && ncol(v) != 1L) {
+        if (!transpose || !length(v)) return(NULL)
+        return(xtx_primitive(x, "cross", NULL, v))
+    }
     out <- xtx_primitive(x, if (transpose) "transpose" else "project", as.double(v))
     if (is.null(out)) return(NULL)
     dim(out) <- c(length(out), 1L)
@@ -217,7 +221,7 @@ xtx_mult <- function(x, beta) {
         checkmate::assert_numeric(beta, len = p, any.missing = FALSE)
     }
     checkmate::assert_true(all(is.finite(beta)))
-    out <- xtx_vector_product(x, beta, FALSE)
+    out <- xtx_dense_product(x, beta, FALSE)
     if (!is.null(out)) {
         if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
         return(out)
@@ -281,7 +285,7 @@ xtx_crossprod <- function(x, w) {
     } else {
         checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
-    out <- xtx_vector_product(x, w, TRUE)
+    out <- xtx_dense_product(x, w, TRUE)
     if (!is.null(out)) {
         dimnames(out) <- list(colnames(x), colnames(w))
         return(out)

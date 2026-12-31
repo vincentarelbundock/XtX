@@ -23,11 +23,16 @@ QUAD_CAP = _core.TABLE_CAP
 CHUNK = _core.DENSE_CHUNK
 
 
-def vector(D, op, B, vec):
-    """The row kernel takes one vector. Restore the rank of the operand."""
-    if D._scale is not None or B.shape[1] != 1 or (D._dense is not None and not D._dense.flags.f_contiguous):
+def product(D, op, B, vec):
+    """Use a rectangular contraction for multiple dense responses."""
+    if D._scale is not None or (D._dense is not None and not D._dense.flags.f_contiguous):
         return None
-    from ._plan import primitive
+    from ._plan import primitive, primitive_matrices
+
+    if B.shape[1] != 1:
+        if op == "transpose" and D._dense is not None and D.n and D.p and B.shape[1]:
+            return primitive_matrices((D._dense, B), "cross", None, D._threads())
+        return None
 
     out = primitive(D, op, B[:, 0])
     return out if out is None or vec else out[:, None]

@@ -1,5 +1,7 @@
 """Ordinary matrix-backed prediction and transpose products."""
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 
@@ -52,3 +54,13 @@ def test_dense_products_use_design_shape_while_sharing_values():
     a[0, 0, 0] = 2.
     np.testing.assert_array_equal(D @ [1.], [2., 1., 1., 1., 1., 1.])
     np.testing.assert_array_equal(D.T @ np.ones(6), [7.])
+
+
+def test_dense_scores_keep_exact_unit_in_batch():
+    X = np.array(list(permutations([2.**54, -2.**54, 1.]))).T
+    D = XtX.from_array(X)
+    Y = np.tile([1., -1.], (3, 1))
+    expected = np.tile([1., -1.], (6, 1))
+    np.testing.assert_array_equal(D.T @ Y[:, 0], expected[:, 0])
+    np.testing.assert_array_equal(D.T @ Y, expected)
+    np.testing.assert_array_equal(D.T @ XtX.from_array(Y), expected)
