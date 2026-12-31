@@ -51,7 +51,7 @@ def execute(name, split, builds, repeats):
     if split == 'repeat':
         # Recheck large changes on unchanged structured kernels and include
         # the biggest dense panel. Preserve the original IDs and seeds.
-        keys = {'v1-09','v1-10','v1-11','v1-15','v1-17','v1-27','v1-30','v1-32'}
+        keys = {'v1-09','v1-10','v1-11','v1-15','v1-17','v1-19','v1-27','v1-30','v1-32','v1-39'}
         selected = [row for row in cases() if row[0] in keys]
     else:
         selected = [row for row in cases() if row[1] == split]
@@ -74,7 +74,8 @@ def execute(name, split, builds, repeats):
                 print('excluded',key,total,flush=True)
                 continue
             digest = generate(folder,n,p,layout,seed,g,sign,skew)
-            tests = list(itertools.product(arms(split),['R','Python']))
+            settings = [(0,1),(4,1),(8,1)] if split=='repeat' and row[1]=='scale' else arms(split)
+            tests = list(itertools.product(settings,['R','Python']))
             rng.shuffle(tests)
             for (t,blas),lang in tests:
                 cmd = ['Rscript','--vanilla',HERE/'panel.R'] if lang == 'R' else [PY,HERE/'panel.py']
@@ -89,7 +90,7 @@ def execute(name, split, builds, repeats):
                 for j,build in enumerate(order):
                     if (key,lang,t,blas,j,build) in done:
                         continue
-                    cpus = '0-7' if split == 'scale' else '0,2,4,6'
+                    cpus = '0-7' if row[1] == 'scale' else '0,2,4,6'
                     rows = run(build, cmd+[folder,layout,n,p,t,repeats,','.join(ops)], t or 8, blas, cpus)
                     assert len(rows.splitlines()) == len(ops)*(repeats+1)
                     for sample in rows.splitlines():

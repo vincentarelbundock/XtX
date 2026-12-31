@@ -77,6 +77,25 @@ def summary(tests):
     return rows
 
 
+def fits():
+    # Match the median total of each arm. The component boundaries are the
+    # medians of cumulative timestamps, so their differences add to that total.
+    rows = []
+    for filename, arm, setting in [('fits-base-full','base',None),('blas-base-4','base',1),
+                                   ('blas-candidate-4','candidate',1)]:
+        data = [r for r in read(filename) if int(r['iteration'])>0]
+        for (n,f,t,method),z in group(data,['n','factors','threads','method']).items():
+            design = median(float(r['design_ms']) for r in z)
+            ready = median(float(r['design_ms']) + float(r['setup_ms']) for r in z)
+            total = median(float(r['total_ms']) for r in z)
+            rows.append(dict(run=arm,build='main' if method=='block' else arm, n=int(n),
+                             factors=int(f),threads=int(t),blas=setting or int(t),
+                             trials=len(z),design=design,setup=ready-design,solver=total-ready,total=total,
+                             cpu=median(float(r['cpu_ms']) for r in z),peak=max(int(r['peak_rss_kib']) for r in z)))
+    save('fit-summary',rows)
+    return [r for r in rows if r['run']=='candidate']
+
+
 def figures(records):
     import matplotlib
     matplotlib.use('Agg')
@@ -94,10 +113,15 @@ def figures(records):
             ys = [pick('scale',lang,t,'group')[build+'_ms'] for t in xs]
             top.plot(xs,ys,'o-',color=c,label=label)
         top.set_xticks(xs)
-        top.set_yscale('log')
+        if lang == 'Python':
+            top.set_yscale('log')
+            top.set_yticks([1,2,5,10,20,50],labels=['1','2','5','10','20','50'])
+            top.minorticks_off()
+        else:
+            top.set_ylim(bottom=0)
         top.set_title(lang+' grouped sum, 65,537 × 64',loc='left')
         top.set_xlabel('XtX workers requested')
-        top.set_ylabel('Milliseconds (log scale)')
+        top.set_ylabel('Milliseconds (log scale)' if lang=='Python' else 'Milliseconds')
         top.legend(frameon=False)
         for p,c in [(16,'#825102'),(128,'#215fa7')]:
             for i,n in enumerate([2048,100000,1000000]):
@@ -113,6 +137,26 @@ def figures(records):
             ax.spines[['right','top']].set_visible(False)
             ax.grid(axis='y',alpha=.18)
     fig.savefig(D/'groups.png',dpi=160)
+    plt.close(fig)
+    fit = fits()
+    fig, panels = plt.subplots(1,2,figsize=(9,3.4),layout='constrained')
+    for ax,n in zip(panels,[200000,5000000]):
+        rows = sorted([r for r in fit if r['n']==n],key=lambda r:(r['factors'],r['build']!='main'))
+        left = [0.]*4
+        for metric,c in [('design','#c68229'),('setup','#624994'),('solver','#0a7667')]:
+            ax.barh(range(4),[r[metric] for r in rows],left=left,label=metric.capitalize(),color=c,height=.66)
+            left = [l+r[metric] for l,r in zip(left,rows)]
+        for i,total in enumerate(left):
+            ax.text(total*1.015,i,f'{total:.1f}',va='center',fontsize=9)
+        ax.set_xlim(0,max(left)*1.21)
+        ax.set_title(f'{n:,} rows',loc='left')
+        ax.set_yticks(range(4), ['Main, 1 factor','Prepared, 1 factor','Main, 2 factors','Prepared, 2 factors'])
+        ax.invert_yaxis()
+        ax.set_xlabel('Milliseconds through convergence')
+        ax.spines[['right','top','left']].set_visible(False)
+        ax.tick_params(axis='y',length=0)
+    panels[0].legend(ncol=3,loc='lower left',bbox_to_anchor=(0.,1.12),frameon=False)
+    fig.savefig(D/'fits.png',dpi=160)
     plt.close(fig)
 
 
@@ -130,7 +174,7 @@ if __name__ == '__main__':
                   'worst ms',round(min(r['saved_ms'] for r in block),3))
     if (D/'repeat.tsv').exists():
         repeats = list(pairs(['repeat']))
-        assert len(repeats) == 80
+        assert len(repeats) == 120
         save('repeat-summary',repeats)
     save('comparisons',records)
     figures(records)
