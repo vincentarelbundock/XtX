@@ -39,12 +39,25 @@ for (label in names(cases)) for (nt in c(1L, 4L)) {
     got$scores <- bind(bound, by = key)(u = u, w = w, outputs = "g")$g
     got$meat <- bind(bound, by = key, then = finish)(u = u, w = w)$meat
     worst <- check(got)
-    for (names in list("g", "H", "B", c("B", "H", "g"))) {
-        one <- step(u = u, w = w, outputs = names)
-        stopifnot(identical(one, step(u = u, w = w, outputs = names)))
+    for (outputs in list("g", "H", "B", c("B", "H", "g"))) {
+        one <- step(u = u, w = w, outputs = outputs)
+        stopifnot(identical(one, step(u = u, w = w, outputs = outputs)))
         worst <- max(worst, check(one))
     }
     direct <- products(A, design_matrix(Z), u, w)
     block <- design_fuse({list(g = crossprod(A, u), H = crossprod(A, A * w))})
     cat("R", label, nt, max(worst, check(direct), check(block)), "\n")
 }
+
+options(xtx.threads = 1L)
+near <- cbind(X, X[, 2] + 1e-4 * Z[, 2])
+decomp <- qr(near)
+stopifnot(identical(decomp$pivot, 1:4))
+ref_b <- qr.coef(decomp, u)
+ref_se <- sqrt(rowSums(solve(qr.R(decomp))^2) * sum(qr.resid(decomp, u)^2) / (length(u) - 4L))
+fit <- bind(list(X = near, Z = Z))(u = u, w = rep(1, length(u)), outputs = c("H", "g"))
+coef <- as.vector(solve(fit$H, fit$g))
+se <- sqrt(diag(solve(fit$H)) * sum((u - near %*% coef)^2) / (length(u) - 4L))
+gap <- max(abs(c(coef, se) - c(ref_b, ref_se)) / (1 + abs(c(ref_b, ref_se))))
+cat("R near-collinear condition and scaled gap", kappa(near, exact = TRUE), gap, "\n")
+stopifnot(gap < 5e-6)

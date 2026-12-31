@@ -58,6 +58,17 @@ def run(data, ref):
     A = model_matrix("~ x + f", df, materializer=XtX.FormulaicMaterializer)
     assert np.array_equal(np.asarray(A), X)
     plan = XtX.design_compile(products, designs=("X", "Z"), rows=("u", "w"), coefficients=None)
+    # Exercise the conditioning of a full solve separately from error in G.
+    near = np.column_stack((X, X[:, 1] + 1e-4 * Z[:, 1]))
+    q, singular, vt = np.linalg.svd(near, full_matrices=False)
+    ref_b = vt.T @ ((q.T @ u) / singular)
+    ref_se = np.linalg.norm(vt.T / singular, axis=1) * np.linalg.norm(u - near @ ref_b) / np.sqrt(len(u) - 4)
+    fit = plan.bind(dict(X=near, Z=Z))(u=u, w=np.ones(len(u)), outputs=("H", "g"))
+    coef = np.linalg.solve(fit["H"], fit["g"])
+    se = np.sqrt(np.diag(np.linalg.inv(fit["H"]))) * np.linalg.norm(u - near @ coef) / np.sqrt(len(u) - 4)
+    gap = max(np.max(abs(a-b)/(1+abs(b))) for a, b in ((coef, ref_b), (se, ref_se)))
+    print("Python near-collinear condition and scaled gap", singular[0]/singular[-1], gap)
+    assert gap < 5e-6
     for a, label in [(XtX.from_array(X), "dense"), (A, "factor")]:
         for threads in [1, 4]:
             XtX.options(threads=threads)
