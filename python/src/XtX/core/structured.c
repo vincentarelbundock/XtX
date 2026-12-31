@@ -2124,7 +2124,8 @@ int xtx_core_struct_projection(const sctx *S, const int *ia, const int *ib, int 
     int factors = 0, end = 0;
     for (int t = 0; t < S->nt; t++) {
         const sterm *term = S->t + t;
-        if (term->off != end || term->count < 1 || term->count > S->p - end) return 0;
+        if (term->off != end || term->count < 1 || term->count > S->p - end ||
+            !xtx_packed_contrasts_ok(term)) return 0;
         end += term->count;
         factors |= term->nf != 0;
     }

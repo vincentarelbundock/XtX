@@ -307,6 +307,17 @@ typedef struct {
     const void *dummy;   /* NULL, or the term with factors whose one column this numeric term is (X'WX) */
 } sterm;
 
+/* Kernels that use packed numeric columns directly need an identity
+   contrast on every one-level factor. Other terms use factor tables. */
+static inline int xtx_packed_contrasts_ok(const sterm *t)
+{
+    if (t->L != 1) return 1;
+    for (int f = 0; f < t->nf; f++)
+        if (t->fnc[f] != 1 || (t->cmap[f] ? t->cmap[f][0] != 0 :
+                              !t->cm[f] || t->cm[f][0] != 1.0)) return 0;
+    return 1;
+}
+
 typedef struct {
     xtx_len n;
     int p, nt;
