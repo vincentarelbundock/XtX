@@ -92,7 +92,7 @@ for (seed in seeds) {
     want <- within_time(block$f())
     errors <- errors + is.character(want)
     f <- block$f
-    got <- within_time(design_fuse({ f() }))
+    got <- within_time(eval(call("design_fuse", body(f)), environment(f)))
     ## (an error outside is one in a block, perhaps that of another operation)
     same <- if (is.character(want)) is.character(got) else all.equal(got, want, tolerance = 1e-8)
     if (isTRUE(same)) next

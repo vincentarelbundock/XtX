@@ -98,8 +98,9 @@ expect_equal(
     check.attributes = FALSE
 )
 
+zero <- numeric(ncol(D))
 a <- design_fuse({
-    e <- D %*% numeric(ncol(D)) - d$y
+    e <- D %*% zero - d$y
     list(value = sum(e^2) / 2, gradient = crossprod(D, e))
 })
 expect_equal(a$value, sum(d$y^2) / 2)

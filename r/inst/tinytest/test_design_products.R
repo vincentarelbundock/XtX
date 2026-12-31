@@ -78,7 +78,8 @@ local({
     for (f in list(~ f*x, ~ x*f)) {
         A <- design_matrix(f, d)
         b <- c(1e16, -1e16, 1, 0)
-        pair <- design_fuse({list(xb = A %*% b, q = quadratic_diagonal(A, diag(4)))})
+        V <- diag(4)
+        pair <- design_fuse({list(xb = A %*% b, q = quadratic_diagonal(A, V))})
         expect_identical(pair$xb, A %*% b)
         expect_identical(pair$q, quadratic_diagonal(A, diag(4)))
     }

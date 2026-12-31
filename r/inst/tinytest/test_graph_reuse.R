@@ -14,7 +14,7 @@ for (X in list(D, design_matrix(as.matrix(D)), D[, c(3, 1, 2)], D[, 1, drop = FA
         list(gram_diagonal(X, w), crossprod(X, w * X), crossprod(w * X, y),
              X %*% b, quadratic_diagonal(X, V), crossprod(X), gram_diagonal(X))
     }
-    expect_equal(design_fuse({ results() }), results())
+    expect_equal(eval(call("design_fuse", body(results))), results())
     expect_equal(design_fuse({
         a <- crossprod(X)
         beta <- solve(a, crossprod(X, y))
@@ -70,7 +70,7 @@ results <- function() {
     list(gram_diagonal(D, weights = 1L + (D %*% b > 0)), crossprod(D), crossprod(D, v * k), crossprod(D, v),
          crossprod(D, weights = k))
 }
-expect_equal(design_fuse({ results() }), results())
+expect_equal(eval(call("design_fuse", body(results))), results())
 
 ## `D %*% b` is a matrix of one column: it scales the rows, in a block and outside, whatever is computed beside it. A
 ## matrix of another shape does not.
@@ -88,7 +88,8 @@ expect_equal(crossprod(D, exp(D %*% b) * D), crossprod(X, exp(drop(X %*% b)) * X
 for (f in beside) {
     truth <- f(exp(drop(D %*% b)))
     expect_equal(f(exp(D %*% b)), truth)
-    expect_equal(design_fuse({ f(exp(D %*% b)) }), truth)
+    block <- substitute({ w <- exp(D %*% b); value }, list(value = body(f)))
+    expect_equal(eval(call("design_fuse", block)), truth)
 }
 for (w in list(matrix(2), matrix(1, nrow(D), 2), matrix(1, 1, nrow(D)))) {
     expect_error(D * w, "can only be scaled by")

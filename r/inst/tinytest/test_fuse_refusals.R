@@ -56,21 +56,23 @@ options(old)
 
 ## a block in a block, a result of one as an operand of the next, and a block
 ## after an error
-expect_equal(design_fuse({ design_fuse({ crossprod(D) }) }), crossprod(D))
+expect_error(design_fuse({ design_fuse({ crossprod(D) }) }), "outside design_fuse")
 kept <- NULL
-invisible(design_fuse({ kept <<- crossprod(D); 1 }))
+expect_error(design_fuse({ kept <<- crossprod(D); 1 }), "simple local assignments")
+expect_null(kept)
+kept <- design_fuse({ crossprod(D) })
 expect_equal(design_fuse({ kept + crossprod(D) }), 2 * crossprod(D))
 expect_equal(design_fuse({ crossprod(D) }), crossprod(X), check.attributes = FALSE)
 
 ## integers overflow in a block as they do in R: NA with a warning
 top <- rep(.Machine$integer.max, n)
-over <- function(X) {
+over <- function(X) design_fuse({
     eta <- X %*% b
     e <- exp(eta)
     r <- (e < 1e6) + top
     list(crossprod(X, e * X), crossprod(X, e * r))
-}
-expect_warning(got <- design_fuse({ over(D) }), "integer overflow")
+})
+expect_warning(got <- over(D), "integer overflow")
 expect_true(all(is.na(got[[2L]])))
 test_con_done(con)
 

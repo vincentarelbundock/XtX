@@ -457,6 +457,8 @@ xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
     if (!is.atomic(group) || !is.null(dim(group))) {
         stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
     }
+    ## Set first-occurrence labels on the completed matrix, never on a graph node.
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("rowsum", list(x, group, FALSE), TRUE))
     ugroup <- unique(group[!is.na(group)])
     out <- design_statistic(x, "sum", by = xtx_match_values(group, ugroup)) # NA stays NA: an error there
     rownames(out) <- as.character(ugroup)

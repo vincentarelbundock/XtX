@@ -30,7 +30,7 @@ expect_equal(got, list(crossprod(X), crossprod(X, Z), crossprod(Z), ref[[1L]],
                        crossprod(X, w * Z), crossprod(Z, w * Z)))
 expect_equal(design_fuse({
     z <- D %*% B
-    design_compute(z)
+    cached <- design_compute(z)
     list(crossprod(D), crossprod(D, z), crossprod(z), crossprod(D, W),
          crossprod(W, z), crossprod(z, w * z))
 }), got)

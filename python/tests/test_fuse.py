@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -108,6 +110,10 @@ def test_results(ops):
 
 
 def test_queries(ops):
+    # The temporary projections receive fresh column identifiers at each call.
+    def normalize(sql):
+        return [re.sub(r"__xtx_f[0-9a-f]{8}_", "__xtx_f_", q) for q in sql]
+
     D, _, f = ops
     for names in (["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"],
                   ["ss", "zz", "m"], ["xtx", "ss", "xty"]):
@@ -116,7 +122,7 @@ def test_queries(ops):
             f[name]()
         expected = D._log[start:]
         assert len(expected) >= len(names)
-        assert run(D, f, names)[1] == expected
+        assert normalize(run(D, f, names)[1]) == normalize(expected)
 
 
 def test_memory(data):

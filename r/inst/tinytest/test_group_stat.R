@@ -49,7 +49,11 @@ center <- function(Z) {
     W <- Z - g %*% design_statistic(Z, "mean", by = g)
     crossprod(W)
 }
-out <- design_fuse({center(D)})
+out <- design_fuse({
+    g <- design_groups(D, "cyl")
+    W <- D - g %*% design_statistic(D, "mean", by = g)
+    crossprod(W)
+})
 expect_identical(length(log$sql), 1L)
 g <- design_groups(D, "cyl")
 expect_identical(length(log$sql), 1L)
@@ -62,14 +66,11 @@ expect_identical(length(log$sql), nq)
 for (mode in c("scores", "gram", "within")) {
     g <- design_groups(D, "cyl")
     log$sql <- NULL
-    result <- design_fuse({
-        k <- g$G
-        A <- switch(mode,
-            scores = crossprod(g, Z),
-            gram = crossprod(crossprod(g, Z)),
-            within = crossprod(Z - g %*% design_statistic(Z, "mean", by = g)))
-        list(k = k, A = A)
-    })
+    result <- switch(mode,
+        scores = design_fuse({ list(k = g$G, A = crossprod(g, Z)) }),
+        gram = design_fuse({ list(k = g$G, A = crossprod(crossprod(g, Z))) }),
+        within = design_fuse({ list(k = g$G, A = crossprod(Z - g %*% design_statistic(Z, "mean", by = g))) })
+    )
     expect_identical(result$k, 3L)
     expect_identical(g$G, 3L)
     if (mode == "scores") expect_identical(rownames(result$A), as.character(g$levels$cyl))

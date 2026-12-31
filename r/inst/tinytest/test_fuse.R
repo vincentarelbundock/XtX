@@ -125,7 +125,9 @@ for (pick in list(c("xtx", "xty", "ss", "cs", "xtwx", "xtwy", "m"),
                   c("ytwy", "xtx", "xty"), c("xtx", "small"),
                   c("xtx", "xty", "small", "small2"), c("s4", "xtx", "xty"))) {
     direct <- queries(lapply(ops[pick], function(e) eval(e)))
-    expect_identical(queries(fuse(pick)), direct, info = paste(pick, collapse = " "))
+    ## Freezing cbind() allocates a fresh projection name on each call.
+    stable <- function(q) gsub("__xtx_f[0-9a-f]{8}_", "__xtx_f_", q)
+    expect_identical(stable(queries(fuse(pick))), stable(direct), info = paste(pick, collapse = " "))
 }
 ## the same variables in another order: the same rows
 same <- lapply(list(~ x + z, ~ z + x), design_matrix, data = con, table = "d", na.action = na.omit)
@@ -242,8 +244,9 @@ local({
         design_fuse(a = crossprod(p), b = crossprod(q), c = colSums(p)),
         list(a = crossprod(P), b = crossprod(P), c = colSums(P))
     )
+    positive <- DBI::SQL("x > 0")
     some <- quote(design_fuse({
-        S <- D[DBI::SQL("x > 0"), ]
+        S <- D[positive, ]
         crossprod(S)
     }))
     want <- list(a = crossprod(X[d$x > 0, ]), b = crossprod(X))

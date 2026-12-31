@@ -498,7 +498,6 @@ base_scope <- function(formula, data, trained, key, remote, missing) {
 ## is there.
 bind <- function(scope) {
     e <- list2env(scope$values, parent = globalenv())
-    e$guard <- guard
     e$D <- scope$new()
     from <- list2env(list(D = e$D, keys = e$keys, h = scope$second), parent = globalenv())
     later <- function(name, value) do.call(delayedAssign, list(name, value, from, e))
@@ -609,12 +608,23 @@ named <- function(v) as.call(structure(list(quote(cbind), v), names = c("", as.c
 block <- function(...) {
     steps <- list(...)
     function(e) {
-        if (!is_block(e)) {
-            call(
-                "design_fuse",
-                as.call(c(quote(`{`), lapply(steps, function(s) do.call(bquote, list(s, list(e = e))))))
-            )
+        if (is_block(e)) return()
+        ## A block accepts straight-line algebra. Supply other R operations as
+        ## inputs, and splice multi-step algebra into the block at top level.
+        before <- inside <- list()
+        if ("q" %in% all.vars(e)) before <- list(quote(force(q)))
+        outside <- c("qr", "qr.R", "qr.Q", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",
+                     "gram_operator", "design_finite", "rowSums", "rowMeans", "with", "ifelse")
+        if (any(all.names(e) %in% outside)) {
+            before <- c(before, list(bquote(input <- .(e))))
+            e <- quote(input)
+        } else if (is.call(e) && identical(e[[1L]], quote(`{`))) {
+            inside <- as.list(e)[-c(1L, length(e))]
+            e <- e[[length(e)]]
         }
+        body <- lapply(steps, function(s) do.call(bquote, list(s, list(e = e))))
+        code <- call("design_fuse", as.call(c(quote(`{`), inside, body)))
+        if (length(before)) as.call(c(quote(`{`), before, list(code))) else code
     }
 }
 beside <- function(other, after) {
@@ -1089,44 +1099,35 @@ compare <- function(i, route, scope) {
     got <- attempt(code, if (isTRUE(r$fresh)) bind(scope) else scope$used, scope$ids)
     note(i, route, scope, verdict(got, oracle(want, scope)))
 }
-## The uses of a result, all in one block, or one by one when the block stops
+## Test ordinary R consumers on the returned value, and algebra directly in the block.
 use <- function(i, scope) {
     e <- sides[[i]][[1L]]
     if (is_block(e) || !defined(e, scope) || !is.null(alone(i, scope)$problem)) {
         return()
     }
     v <- alone(i, scope)$got$value
-    if (failed(attempt(routes[["in a block"]]$write(e), scope$used, scope$ids)) || NROW(v) == length(scope$ids)) {
+    block_result <- guard(eval(routes[["in a block"]]$write(e), scope$used))
+    if (failed(block_result) || NROW(v) == length(scope$ids)) {
         return()
     }
     want <- lapply(uses, attempt, list2env(list(v = v, v0 = v), parent = globalenv()), scope$ids)
     ## (a function that stops outside of a block too has nothing to compare)
     asked <- which(!vapply(want, failed, NA))
-    env <- list2env(list(v0 = v), parent = scope$used)
-    ask <- function(some) {
-        guard(eval(
-            bquote(design_fuse({
-                v <- .(e)
-                .(as.call(c(quote(list), lapply(uses[some], function(use) bquote(guard(.(use)))))))
-            })),
-            env
-        ))
+    env <- list2env(list(v = block_result$value, v0 = v), parent = scope$used)
+    for (j in asked) {
+        got <- attempt(uses[[j]], env, scope$ids)
+        note(i, paste(label(uses[[j]]), "after a block"), scope, verdict(got, want[[j]]))
     }
-    got <- ask(asked)
-    got <- if (!failed(got)) {
-        got$value
-    } else {
-        lapply(asked, function(j) {
-            one <- ask(j)
-            if (failed(one)) one else one$value[[1L]]
-        })
-    }
-    for (j in seq_along(asked)) {
-        one <- got[[j]]
-        if (!failed(one)) {
-            one$value <- guard(ordinary(one$value, scope$ids))$value
-        }
-        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, verdict(one, want[[asked[j]]]))
+    algebra <- c("dimnames", "dim", "length", "[[", "[", "c", "as.vector", "cbind",
+                 "sum", "max", "range", "mean", "round", "design_compute")
+    for (j in asked) {
+        if (!as.character(uses[[j]][[1L]]) %in% algebra) next
+        code <- bquote(design_fuse({
+            v <- .(e)
+            .(uses[[j]])
+        }))
+        got <- attempt(code, env, scope$ids)
+        note(i, paste(label(uses[[j]]), "in a block"), scope, verdict(got, want[[j]]))
     }
 }
 

@@ -13,8 +13,8 @@ names(d)[-1L] <- names
 DBI::dbWriteTable(con, "d", d)
 D <- design_matrix(~x, con, table = "d")
 runs <- lapply(names, function(name) {
+    v <- eval(call("with", quote(D), as.name(name)))
     record_queries(design_fuse({
-        v <- eval(call("with", quote(D), as.name(name)))
         list(xy = crossprod(D, v), squares = sum(v^2), yy = crossprod(v), total = sum(v))
     }))
 })

@@ -14,7 +14,7 @@ def step(d, y, b, *, explicit=False, keep=False):
         p = expit(eta)
         w = p * (1 - p)
         z = eta + (y - p) / w
-        A = d.crossprod(weights=w) if explicit else d.T @ (w * d)
+        A = d.crossprod(weights=w) if explicit else d.T @ ((w[:, None] if b.ndim == 1 else w) * d)
         B = d.T @ (w * z)
         loss = np.sum(np.log1p(np.exp(eta)) - eta * y)
         targets = dict(A=A, B=B, loss=loss, coef=np.linalg.solve(A, B))
@@ -26,9 +26,8 @@ def step(d, y, b, *, explicit=False, keep=False):
         out.output(**targets)
     assert LABEL not in repeat["optimizations"]
     assert (LABEL in preview["optimizations"]) == (not keep)
-    # When p is requested the preview cannot inline it. After p is
-    # materialized, a structured design can tile the remaining products.
-    assert (LABEL in report["optimizations"]) == (not keep or d.structured)
+    # Keeping the intermediate probability prevents inlining in the single plan.
+    assert (LABEL in report["optimizations"]) == (not keep)
     return out
 
 

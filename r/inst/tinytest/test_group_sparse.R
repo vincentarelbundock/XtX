@@ -3,16 +3,26 @@ library(XtX)
 df <- data.frame(g = c(1, 1, 2, 2, 2, 3), h = c("z", "x", "y", "x", "y", "z"),
                  w = c(-1, 2, 3, 4, 5, 6), x = 1:6)
 products <- function(g, h, w, X, which = "both") {
-    design_fuse({
-        N <- crossprod(g, w * h)
-        d <- crossprod(g, w)
-        b <- crossprod(g, w * X)
-        if (which == "gram") crossprod(N, N / d)
-        else if (which == "rhs") crossprod(N, b / d)
-        else if (which == "scale") N / d
-        else if (which == "collect") design_compute(list(N = N, d = d, b = b))
-        else list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-    })
+    switch(which,
+        gram = design_fuse({
+            N <- crossprod(g, w * h)
+            crossprod(N, N / crossprod(g, w))
+        }),
+        rhs = design_fuse({
+            N <- crossprod(g, w * h)
+            crossprod(N, crossprod(g, w * X) / crossprod(g, w))
+        }),
+        scale = design_fuse({ crossprod(g, w * h) / crossprod(g, w) }),
+        collect = design_fuse({
+            design_compute(list(N = crossprod(g, w * h), d = crossprod(g, w), b = crossprod(g, w * X)))
+        }),
+        both = design_fuse({
+            N <- crossprod(g, w * h)
+            d <- crossprod(g, w)
+            b <- crossprod(g, w * X)
+            list(S = crossprod(N, N / d), B = crossprod(N, b / d))
+        })
+    )
 }
 D <- design_matrix(~ x, df)
 g <- design_groups(D, df$g)

@@ -50,11 +50,9 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
             ## binding. Only accept the original binding in a trusted frame.
             e <- environment(fun)
             while (!identical(e, emptyenv()) && !exists(name, e, inherits = FALSE)) e <- parent.env(e)
-            trusted <- if (name == "plogis") {
-                identical(e, asNamespace("stats")) ||
-                    ("package:stats" %in% search() && identical(e, as.environment("package:stats")))
-            } else identical(e, baseenv()) || identical(e, asNamespace("base"))
-            if (!trusted || bindingIsActive(name, e)) stop("Masked or unavailable function: ", name, ".")
+            if (!xtx_trusted_binding(name, e)) {
+                stop("Masked or unavailable function: ", name, ".")
+            }
             checked <<- c(checked, name)
         }
         name

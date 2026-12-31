@@ -8,7 +8,7 @@ from _frames import design_matrix
 from scipy.special import expit
 
 import XtX
-from XtX import _core, _plan
+from XtX import _plan
 
 PATH = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden" / "plans.txt"
 if not PATH.is_file():
@@ -43,19 +43,24 @@ def _text(code):
         records = block.records
     kinds = {v: k for k, v in _plan.KIND.items()}
 
-    def kind(ids):
-        return ["none" if j < 0 else kinds[records[j][0]] for j in ids]
+    def kind(i):
+        return "none" if i < 0 else kinds[records[i][0]]
+
+    def table(rows):
+        return "[" + ",".join("[" + ",".join(map(str, row)) + "]" for row in rows) + "]"
 
     def line(step, s):
-        if step == "rows":
-            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *s[5:11], *s[11 + s[10]:]]
-        if step == "gram":
-            return [*kind(s[:1]), *(v for j in range(3, len(s), 3) for v in (*kind(s[j:j + 1]), s[j + 2]))]
-        return [] if step == "again" else kind(s)
+        if step != "rows":
+            return " ".join([step, *map(kind, s)])
+        # NumPy broadcasts a weight as an n-by-1 column where R takes a
+        # vector. Only normalize that marker for a matrix-matrix reduction.
+        results = table((kind(i), left, right, root, 1 if right >= 0 and rank == 2 else rank, logical)
+                        for i, left, right, root, rank, logical in s.results)
+        return f"rows designs={len(s.designs)} columns={len(s.inputs)} results={results} ops={table(s.ops)}"
 
-    return [" ".join(map(str, [step, *line(step, s)])) for step, s in steps]
+    return [line(step, s) for step, s in steps]
 
 
-@pytest.mark.parametrize("code, steps", _blocks())
+@pytest.mark.parametrize("code, steps", list(_blocks()))
 def test_same_plan_as_r(code, steps):
     assert _text(code) == steps

@@ -5,12 +5,13 @@ library(XtX)
 d <- data.frame(x = rep(1:3, 4), z = rep(c(1, 2), each = 6),
                 y = c(4, 1, -2, 8, 2, 0, -3, 1, 8, 2, -4, 2))
 compressed <- function(D, y, g, analyze = FALSE) {
-    design_fuse({
+    result <- design_fuse({
         S <- crossprod(g, cbind(1, D, y, y * y))
         G <- crossprod(S[, 2:5, drop = FALSE] / sqrt(S[, 1]))
         out <- list(G = G, n = sum(S[, 1]), yy = sum(S[, 6]))
-        if (analyze) list(out = out, plan = design_explain(out, analyze = TRUE)) else out
+        list(out = out, plan = design_explain(out, analyze = TRUE))
     })
+    if (analyze) result else result$out
 }
 D <- design_matrix(~x + z, d)
 ref <- compressed(D, d$y, design_groups(D, d[c("x", "z")]))
@@ -24,7 +25,7 @@ check <- function(con, duck) {
     g <- design_groups(R, c("x", "z"))
     if (!duck) invisible(g$G)
     fit <- compressed(R, y, g, TRUE)
-    expect_identical(fit$plan$statements$host_rows, 1L)
+    expect_identical(fit$plan$statements$host_rows, if (duck) rep(1L, 3) else 1L)
     expect_true("compressed Gram" %in% fit$plan$optimizations)
     expect_equal(fit$out$n, nrow(d))
     fit$out$G[4, 4] <- fit$out$yy

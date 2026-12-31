@@ -25,8 +25,9 @@ expect_true("within-group constancy" %in% a$plan$optimizations)
 expect_false("within-group constancy" %in% a$other_plan$optimizations)
 expect_false("within-group constancy" %in% a$mixed_plan$optimizations)
 ## A constant lookup can still be missing.
+zero <- with(D, x * 0)
 a <- design_fuse({
-    m <- g %*% design_statistic(D, "mean", by = g, weights = with(D, x * 0))
+    m <- g %*% design_statistic(D, "mean", by = g, weights = zero)
     design_statistic(m, "varying", by = g)
 })
 expect_true(is.na(a[[1L]]))

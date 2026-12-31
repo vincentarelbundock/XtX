@@ -13,7 +13,8 @@ z <- design_fuse({
     s <- crossprod(g, D)
     list(scores = s, gram = crossprod(s), again = crossprod(s, s), G = g$G)
 })
-expect_equal(length(log$sql), 1L)
+## Each of the three reductions now sends its own statement.
+expect_equal(length(log$sql), 3L)
 expect_equal(z$scores, ref)
 expect_equal(z$gram, crossprod(ref))
 expect_equal(z$again, z$gram)

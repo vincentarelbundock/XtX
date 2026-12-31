@@ -126,6 +126,7 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - `xtx.graph_tiles` defaults to `TRUE`. Set it to `FALSE` to benchmark local `design_fuse()` blocks without tiling row expressions and weighted products together.
 - `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
 - `xtx.remote_debug` (default `FALSE`): `TRUE` prints, as a message, each SQL statement that the package sends.
+- `xtx.sql_rows` defaults to `FALSE`. Set it to `TRUE` to try compiling eligible DuckDB block reductions into a single statement. Python uses `XTX_SQL_ROWS=1`.
 - `xtx.sql_log` (unset): an environment (each SQL statement is appended to its `sql`) or a file name (one statement per line); the remote golden corpus is recorded with it.
 
 ## Documentation

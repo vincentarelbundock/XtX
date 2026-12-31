@@ -1,5 +1,6 @@
 ## Writes the plans of plans.txt again from what R does, from the root of the repository.
 library(XtX)
+options(xtx.threads = 1L)
 source("r/inst/tinytest/helpers.R")
 path <- "r/inst/golden/plans.txt"
 lines <- readLines(path)

@@ -32,7 +32,8 @@ def test_grouped_gram(kind):
                 out.output(gram=s.T @ s, G=g.G)
                 if return_scores:
                     out.output(scores=result)
-            assert len(d._log) == start + 1
+            # Returning the scores requires their own grouped result.
+            assert len(d._log) == start + (2 if return_scores else 1)
             assert out["G"] == 7
             np.testing.assert_allclose(out["gram"], ref.T @ ref)
             if return_scores:

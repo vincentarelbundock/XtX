@@ -15,8 +15,10 @@ op <- options(xtx.sql_log = log)
 ## An intermediate still in use and the number of groups must survive
 ## the projections between sweeps.
 out <- design_fuse({
-    first <- sweeps(D, list(g))
-    last <- sweeps(first, list(h, g, h))
+    first <- D - g %*% design_statistic(D, "mean", by = g)
+    second <- first - h %*% design_statistic(first, "mean", by = h)
+    third <- second - g %*% design_statistic(second, "mean", by = g)
+    last <- third - h %*% design_statistic(third, "mean", by = h)
     list(gram = crossprod(last, first), groups = g$G)
 })
 expect_identical(length(log$sql), 1L)

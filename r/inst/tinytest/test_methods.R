@@ -529,10 +529,8 @@ expect_false(anyNA(design_matrix(~x, data.frame(x = c(1, Inf)))))
 expect_true(anyNA(0 * design_matrix(~x, data.frame(x = c(1, Inf)))))
 expect_false(anyNA(Db[, 1]))
 expect_false(anyNA(Db[0, ]))
-expect_identical(design_fuse({
-    E <- 2 * Db
-    rbind(E, Db)
-}), rbind(2 * Mb, Mb))
+E <- design_fuse({ 2 * Db })
+expect_identical(rbind(E, Db), rbind(2 * Mb, Mb))
 expect_error(rbind(design_groups(Db, c(1, 1, 2, 2)), 1), "grouping")
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))

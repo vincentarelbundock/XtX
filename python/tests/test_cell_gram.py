@@ -34,7 +34,8 @@ def test_compressed(cells):
         plan = out.explain(result, analyze=True)
         out.output(**result)
     assert "compressed Gram" in plan["optimizations"]
-    assert [q["host_rows"] for q in plan["statements"]] == [1]
+    # The Gram and the two totals each transfer one row.
+    assert [q["host_rows"] for q in plan["statements"]] == [1, 1, 1]
     assert out["n"] == len(x) and out["groups"] == 6
     out["gram"][-1, -1] = out["yy"]
     np.testing.assert_allclose(out["gram"], x.T @ x, atol=1e-10)

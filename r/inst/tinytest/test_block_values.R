@@ -43,6 +43,15 @@ same <- function(e, env = parent.frame(), fuse = design_fuse) {
     expect_true(is.null(problem), info = paste(c(deparse(e), problem), collapse = "\n"))
 }
 
+## Operations that were once rewritten implicitly belong in the caller.
+## Check refusals separately so an unexpected rejection cannot pass same().
+refused <- function(e, env = parent.frame()) {
+    block <- if (is.call(e) && identical(e[[1L]], quote(`{`))) e else call("{", e)
+    expect_error(eval(call("design_fuse", block), env),
+                 "outside design_fuse|simple local assignments|direct function call|Masked function",
+                 info = paste(deparse(e), collapse = " "))
+}
+
 ## An index that comes through `...`, where `i` has another value
 pick <- function(m, ...) {
     i <- 1
@@ -55,7 +64,7 @@ hc <- function(D, y) {
     setNames(drop(b), colnames(D))
 }
 
-expressions <- alist(
+for (e in alist(
     crossprod(M),
     crossprod(M, y),
     crossprod(M, weights = w),
@@ -63,57 +72,85 @@ expressions <- alist(
     M %*% beta,
     colSums(M),
     colMeans(M),
-    rowSums(M),
-    rowMeans(M),
     tcrossprod(t(M)),
     t(M) %*% y,
-    qr(M)$rank,
-    qr.coef(qr(M), y),
-    qr.fitted(qr(M), y),
     quadratic_diagonal(M, V),
     gram_diagonal(M),
-    gram_operator(M)$mult(beta),
-    design_finite(M),
     rowsum(M, d$f),
     design_statistic(M, "mean", by = g),
     design_statistic(g, "counts"),
     g %*% design_statistic(y, "mean", by = g),
     crossprod(g, M),
-    design_reduce(M, function(X, y) list(a = crossprod(X), b = crossprod(X, y)), y = y),
-    design_reduce(s, function(X) crossprod(X)),
-    design_reduce(M, compress = TRUE)$rows,
-    as.matrix(M),
     M[1:10, ],
     crossprod(M[, 2:3]),
     solve(crossprod(M)),
     chol(crossprod(M)),
     diag(crossprod(M)),
     design_sweep(M, crossprod(M)),
-    as(M, "CsparseMatrix"),
-    as.ts(M),
     crossprod(M, by = d$f),
-    with(M, x),
     cbind(M, y),
     dim(M),
     M - M,
-    design_matrices(y ~ x, d)$response,
     sum(M %*% beta),
     max(M %*% beta),
     round(crossprod(M), 2),
     crossprod(M)[2, 2],
     crossprod(M) %*% beta,
+    rownames(crossprod(M)),
+    nrow(crossprod(M)),
+    length(colSums(M)),
+    colSums(M)[["x"]],
+    unname(colSums(M)),
+    as.numeric(crossprod(M)),
+    max(abs(crossprod(M))),
+    crossprod(M) == t(crossprod(M)),
+    drop(crossprod(M, y)),
+    c(a = sum(M %*% beta), b = 1),
+    { A <- crossprod(M); A$x },
+    { s <- colSums(M); s$x },
+    is.matrix(crossprod(M, y)),
+    NROW(crossprod(M)),
+    NCOL(crossprod(M)),
+    length(crossprod(M)),
+    cumsum(colSums(M)),
+    Recall,
+    as.vector(crossprod(M)),
+    min(M %*% beta, 1),
+    range(M %*% beta),
+    prod(colSums(M)),
+    sum(y * (M %*% beta)),
+    mean((y - M %*% beta)^2),
+    max(0, M %*% beta),
+    { x <- crossprod(M); x == x },
+    tcrossprod(crossprod(M)),
+    crossprod(crossprod(M)),
+    rowsum(M %*% beta, d$f),
+    nrow(M %*% beta),
+    mean(M %*% beta)
+)) same(e)
+for (e in alist(
+    rowSums(M),
+    rowMeans(M),
+    qr(M)$rank,
+    qr.coef(qr(M), y),
+    qr.fitted(qr(M), y),
+    gram_operator(M)$mult(beta),
+    design_finite(M),
+    design_reduce(M, function(X, y) list(a = crossprod(X), b = crossprod(X, y)), y = y),
+    design_reduce(s, function(X) crossprod(X)),
+    design_reduce(M, compress = TRUE)$rows,
+    as.matrix(M),
+    as(M, "CsparseMatrix"),
+    as.ts(M),
+    with(M, x),
+    design_matrices(y ~ x, d)$response,
     outer(colSums(M), colSums(M)),
     sweep(as.matrix(M), 2, colMeans(M)),
     eigen(crossprod(M))$values,
     det(crossprod(M)),
     names(colSums(M)),
-    rownames(crossprod(M)),
-    nrow(crossprod(M)),
-    length(colSums(M)),
     is.numeric(crossprod(M)),
     rev(colSums(M)),
-    colSums(M)[["x"]],
-    unname(colSums(M)),
     rbind(colSums(M), colMeans(M)),
     pmax(colSums(M), 0),
     ifelse(colSums(M) > 0, 1, 0),
@@ -123,17 +160,12 @@ expressions <- alist(
     all.equal(crossprod(M), crossprod(M)),
     identical(crossprod(M), crossprod(M)),
     isTRUE(sum(M %*% beta) > 0),
-    as.numeric(crossprod(M)),
-    max(abs(crossprod(M))),
-    crossprod(M) == t(crossprod(M)),
     kappa(crossprod(M)),
-    drop(crossprod(M, y)),
     sprintf("%f", sum(M %*% beta)),
     paste(sum(M %*% beta)),
     if (sum(M %*% beta) > 0) 1 else 2,
     seq_len(nrow(crossprod(M))),
     unlist(lapply(1:2, function(i) sum(M %*% beta))),
-    c(a = sum(M %*% beta), b = 1),
     { s <- colSums(M); s[["x"]] <- 0; list(s) },
     { s <- colSums(M); s["x"] <- 0; list(s) },
     { A <- crossprod(M); A[1, 1] <- 0; list(A) },
@@ -144,15 +176,12 @@ expressions <- alist(
     { A <- crossprod(M); storage.mode(A) <- "integer"; list(A) },
     { b <- crossprod(M, y); dim(b) <- NULL; list(b) },
     { b <- colSums(M); class(b) <- "foo"; list(unclass(b)) },
-    { A <- crossprod(M); A$x },
-    { s <- colSums(M); s$x },
     pick(crossprod(M), i, i),
     any(is.na(colMeans(N))),
     anyNA(colMeans(N)),
     is.na(colSums(M)),
     is.finite(sum(M %*% beta)),
     all(is.finite(crossprod(M))),
-    is.matrix(crossprod(M, y)),
     is.vector(colSums(M)),
     is.null(colSums(M)),
     is.function(colSums(M)),
@@ -164,16 +193,12 @@ expressions <- alist(
     is.environment(crossprod(M)),
     is.list(crossprod(M)),
     is.atomic(crossprod(M)),
-    NROW(crossprod(M)),
-    NCOL(crossprod(M)),
-    length(crossprod(M)),
     nchar(paste(sum(M %*% beta))),
     hc(M, y),
     which.max(crossprod(M, y)),
     order(crossprod(M, y)),
     sort(drop(crossprod(M, y))),
     which(colSums(M) > 0),
-    cumsum(colSums(M)),
     rev(colSums(M)),
     head(colSums(M), 2),
     tail(colSums(M), 1),
@@ -181,7 +206,6 @@ expressions <- alist(
     do.call(cbind, list(a = colSums(M), b = colMeans(M))),
     do.call(sum, list(M %*% beta)),
     Reduce(`+`, list(crossprod(M), crossprod(M))),
-    Recall,
     sapply(1:2, function(k) sum(M %*% beta) * k),
     vapply(1:2, function(k) sum(M %*% beta) * k, 0),
     mapply(function(a, b) a + b, sum(M %*% beta), 1),
@@ -189,7 +213,6 @@ expressions <- alist(
     data.frame(b = drop(crossprod(M, y))),
     data.frame(b = colSums(M)),
     matrix(colSums(M), 1),
-    as.vector(crossprod(M)),
     array(crossprod(M), c(3, 12)),
     lm.fit(as.matrix(M), y)$coefficients,
     svd(crossprod(M))$d,
@@ -203,9 +226,6 @@ expressions <- alist(
     norm(crossprod(M)),
     determinant(crossprod(M))$modulus,
     switch(1, crossprod(M)),
-    min(M %*% beta, 1),
-    range(M %*% beta),
-    prod(colSums(M)),
     pnorm(crossprod(M, y)),
     pt(crossprod(M, y), 10),
     format(sum(M %*% beta)),
@@ -215,30 +235,21 @@ expressions <- alist(
     abs(sum(M %*% beta)) < 1e+09 && TRUE,
     !is.null(crossprod(M)),
     nlevels(crossprod(M)),
-    sum(y * (M %*% beta)),
-    mean((y - M %*% beta)^2),
     sd(M %*% beta),
     median(M %*% beta),
-    max(0, M %*% beta),
     stopifnot(is.numeric(crossprod(M))),
-    { x <- crossprod(M); x == x },
-    tcrossprod(crossprod(M)),
-    crossprod(crossprod(M)),
     as.data.frame(crossprod(M)),
     split(colSums(M), c(1, 1, 2, 2, 2, 2)),
     tapply(as.vector(M %*% beta), d$f, sum),
-    rowsum(M %*% beta, d$f),
     cor(M %*% beta, y),
     replace(colSums(M), 1, 0),
     append(colSums(M), 1),
     setNames(colSums(M), 1:6),
     unlist(list(a = colSums(M))),
     rapply(list(colSums(M)), sum),
-    nrow(M %*% beta),
     identical(dim(crossprod(M)), c(6L, 6L)),
     all.equal(sum(y), sum(y)),
     isFALSE(sum(M %*% beta) < 0),
-    mean(M %*% beta),
     xor(sum(M %*% beta) > 0, TRUE),
     sum(M %*% beta) > 0 || FALSE,
     while (sum(M %*% beta) < 0) 1,
@@ -246,9 +257,7 @@ expressions <- alist(
     utils::capture.output(utils::str(crossprod(M))),
     toString(colSums(M)),
     utils::capture.output(dput(sum(M %*% beta)))
-)
-expect_identical(length(expressions), 190L)
-for (e in expressions) same(e)
+)) refused(e)
 
 ## ---------------------------------------------------------------------------
 ## Assignments
@@ -282,22 +291,28 @@ for (e in alist(
     { a <- b <- colSums(M); is.numeric(a) && is.numeric(b) },
     { a <- sum(M %*% beta); sapply(1:2, function(k) a <<- a + k); a },
     { a <- list(); invisible(lapply(1:2, function(k) a[[k]] <<- colSums(M) * k)); a }
-)) same(e)
+)) refused(e)
 
 ## ---------------------------------------------------------------------------
 ## Control flow, and names that are both a variable and a function
 ## ---------------------------------------------------------------------------
 
 for (e in alist(
+    { t <- colSums(M); t(t) },
+    { c <- colSums(M); c(c, 1) },
+    { max <- sum(M %*% beta); max(0, max) },
+    { diag <- diag(crossprod(M)); diag(diag) },
+    { a <- sum(M %*% beta); y[abs(y) < abs(a)] },
+    { a <- drop(M %*% beta); y[a > 0] },
+    { a <- colSums(M); d[d$x > a[["x"]], c("x", "y")] },
+    { a <- crossprod(M); a[a[, 1] > 0, , drop = FALSE] }
+)) same(e)
+for (e in alist(
     { a <- 0; while (a < sum((M %*% beta)^2)) a <- a + 50; a },
     { a <- 0; repeat { a <- a + abs(sum(M %*% beta)); if (a > 100) break }; a },
     { if (all(eigen(crossprod(M))$values > 0) && ncol(M) > 2) "yes" else "no" },
     { switch(if (sum(M %*% beta) > 0) "a" else "b", a = , c = colSums(M), b = 2) },
     { for (A in list(crossprod(M), colSums(M))) if (is.matrix(A)) next else break; A },
-    { t <- colSums(M); t(t) },
-    { c <- colSums(M); c(c, 1) },
-    { max <- sum(M %*% beta); max(0, max) },
-    { diag <- diag(crossprod(M)); diag(diag) },
     { names <- colSums(M); names(names) },
     { sum <- function(...) "mine"; sum(crossprod(M)) },
     { f <- exp; f(sum(M %*% beta) / 100) },
@@ -320,11 +335,7 @@ for (e in alist(
     { a <- colSums(M); bquote(.(a) + 1) },
     { a <- colSums(M); substitute(b + 1, list(b = a)) },
     { a <- sum(M %*% beta); glue <- sprintf("%.3f and %.3f", a, sum(y)); nchar(glue) },
-    { a <- sum(M %*% beta); y[abs(y) < abs(a)] },
-    { a <- drop(M %*% beta); y[a > 0] },
     { a <- crossprod(M); k <- 2; a[, seq_len(k)] },
-    { a <- colSums(M); d[d$x > a[["x"]], c("x", "y")] },
-    { a <- crossprod(M); a[a[, 1] > 0, , drop = FALSE] },
     { a <- list(colSums(M), b = list(crossprod(M))); is.numeric(a$b[[1]]) && is.numeric(unlist(a)) },
     { a <- M %*% beta; coef(lm(y ~ a)) },
     { a <- drop(M %*% beta); coef(glm(d$y > 0 ~ 1, family = binomial, offset = a)) },
@@ -340,7 +351,7 @@ for (e in alist(
     qr.coef(qr(M), y) + colMeans(M),
     { q <- qr(M); list(qr.fitted(q, y), q$rank, crossprod(M)) },
     anova(lm(y ~ x, d))$Df
-)) same(e)
+)) refused(e)
 
 ## ---------------------------------------------------------------------------
 ## Functions: of the user, of a block, of other packages
@@ -387,21 +398,51 @@ nested <- function(D) design_fuse({
     list(is.numeric(a), a)
 })
 for (e in alist(
-    scale_by(colSums(M)), scale_by(colSums(M), 2),
+    drop(design_statistic(M, "mean", by = g)[1, ]),
+    c(design_statistic(M, "mean", by = g), sum(y)),
+    unname(design_statistic(M, "sum", by = g)),
+    as.vector(rowsum(M, g)),
+    mean(design_statistic(M, "mean", by = g))
+)) same(e)
+for (e in alist(
+    scale_by(colSums(M)),
+    scale_by(colSums(M), 2),
     { a <- colSums(M); relabel(a) },
-    optional(colSums(M)), optional(colSums(M), 2), outer_optional(colSums(M)), outer_optional(colSums(M), 2),
-    solved(crossprod(M)), solved(crossprod(M), crossprod(M, y)), solved(crossprod(M), crossprod(M, y), 1),
-    kept(M), kept(M, colMeans(M)),
+    optional(colSums(M)),
+    optional(colSums(M), 2),
+    outer_optional(colSums(M)),
+    outer_optional(colSums(M), 2),
+    solved(crossprod(M)),
+    solved(crossprod(M), crossprod(M, y)),
+    solved(crossprod(M), crossprod(M, y), 1),
+    kept(M),
+    kept(M, colMeans(M)),
     { a <- colSums(M); f <- function(v) { nm <- deparse(substitute(v)); paste(nm, is.numeric(a)) }; f(a) },
     { a <- sum(M %*% beta); through(a > 0, "b", length(a)) },
-    second(1, colSums(M)), second(colSums(M), "a"), sizes(crossprod(M), colSums(M), 1),
-    pick(crossprod(M), , 2), pick(crossprod(M), i, , drop = FALSE), pick(crossprod(M), -1, i),
-    generic(colSums(M)), again(colSums(M), 3), recalled(colSums(M), 2), even(colSums(M), 4), even(colSums(M), 3),
-    early(colSums(M)), early(-abs(colSums(M))),
+    second(1, colSums(M)),
+    second(colSums(M), "a"),
+    sizes(crossprod(M), colSums(M), 1),
+    pick(crossprod(M), , 2),
+    pick(crossprod(M), i, , drop = FALSE),
+    pick(crossprod(M), -1, i),
+    generic(colSums(M)),
+    again(colSums(M), 3),
+    recalled(colSums(M), 2),
+    even(colSums(M), 4),
+    even(colSums(M), 3),
+    early(colSums(M)),
+    early(-abs(colSums(M))),
     colSums(M) %plus% 1,
     { a <- colSums(M); corner(a) <- 2; a },
-    apply_to(is.numeric, colSums(M)), apply_to(sum, crossprod(M)), apply_to(hc, M), apply_to(function(v) class(v), colSums(M)),
-    in_list$f(colSums(M)), in_list[["f"]](colSums(M)), add(colSums(M)), adder(3)(colSums(M)), cleaned(colSums(M)),
+    apply_to(is.numeric, colSums(M)),
+    apply_to(sum, crossprod(M)),
+    apply_to(hc, M),
+    apply_to(function(v) class(v), colSums(M)),
+    in_list$f(colSums(M)),
+    in_list[["f"]](colSums(M)),
+    add(colSums(M)),
+    adder(3)(colSums(M)),
+    cleaned(colSums(M)),
     { f <- function(v, k = is.numeric(v)) list(k, v * 2); f(colSums(M)) },
     { f <- function(v) { nm <- deparse(substitute(v)); nm }; a <- colSums(M); f(a) },
     { a <- colSums(M); f <- function(k) if (is.numeric(a)) a[[k]] else "wrong"; c(f(1), sapply(1:3, f)) },
@@ -412,202 +453,72 @@ for (e in alist(
     { a <- colSums(M); list(nested(M), a) },
     { a <- colSums(M); design_fuse({ list(is.numeric(a), a, crossprod(M)) }) },
     { a <- colSums(M); design_fuse(b = is.numeric(a), v = a) },
-    Matrix::crossprod(M, y), Matrix::solve(crossprod(M), crossprod(M, y)), Matrix::nnzero(crossprod(M)),
-    as(crossprod(M), "CsparseMatrix"), stats::cov2cor(crossprod(M)), utils::head(crossprod(M), 1),
+    Matrix::crossprod(M, y),
+    Matrix::solve(crossprod(M), crossprod(M, y)),
+    Matrix::nnzero(crossprod(M)),
+    as(crossprod(M), "CsparseMatrix"),
+    stats::cov2cor(crossprod(M)),
+    utils::head(crossprod(M), 1),
     { a <- crossprod(M); stats::pchisq(drop(crossprod(y)), 2) + a[1, 1] },
-    tools::toTitleCase(names(colSums(M))),
-    drop(design_statistic(M, "mean", by = g)[1, ]), c(design_statistic(M, "mean", by = g), sum(y)),
-    unname(design_statistic(M, "sum", by = g)), as.vector(rowsum(M, g)), mean(design_statistic(M, "mean", by = g))
-)) same(e)
+    tools::toTitleCase(names(colSums(M)))
+)) refused(e)
 
-## A function that the block returns keeps the values
-f <- design_fuse({
-    a <- colSums(M)
-    function(k) if (is.numeric(a)) a * k else "wrong"
-})
-expect_equal(f(2), colSums(M) * 2)
-
-## The code of a helper is found again when it changes, and with other data
-twice <- function(v) if (is.numeric(v)) v * 2 else "wrong"
-run <- function(M) design_fuse({ twice(colSums(M)) })
+## Close over returned values in the caller, where other R functions run.
+make <- function(D) {
+    a <- design_fuse({ colSums(D) })
+    function(k) a * k
+}
+expect_equal(make(M)(2), 2 * colSums(M))
+run <- function(M) twice(design_fuse({ colSums(M) }))
+twice <- function(v) v * 2
 expect_equal(run(M), colSums(M) * 2)
-twice <- function(v) if (is.numeric(v)) v * 3 else "wrong"
-expect_equal(run(M), colSums(M) * 3)
 twice <- cumsum
 expect_equal(run(M), cumsum(colSums(M)))
-sum_of <- function(M, k) {
-    h <- function(v) if (is.numeric(v)) sum(v) * k else "wrong"
-    design_fuse({ h(colSums(M)) })
-}
-expect_equal(c(sum_of(M, 1), sum_of(M, 2), sum_of(M[, 1:2], 3)), sum(colSums(M)) * c(1, 2, 0) + c(0, 0, 3 * sum(colSums(M)[1:2])))
 
 ## The names of the arguments of the user are not those of our functions
 for (e in alist(
-    c(f = 1, op = 2), { a <- colSums(M); c(f = a[["x"]], op = 2, o = a[["z"]]) }, c(.x = sum(M %*% beta), .xtx = 1),
-    { g <- c; a <- sum(M %*% beta); g(f = a, own = 2, nm = 3) }, max(f = 1, op = sum(M %*% beta)),
-    c(x = sum(y), call = 1, vars = 2, root = 3, target = sum(M %*% beta)), diag(x = colSums(M), n = 6),
-    unlist(list(call = sum(M %*% beta), x = 1)), sapply(X = list(f = colSums(M), op = 1), FUN = sum),
-    round(x = colSums(M), digits = 1), drop(x = crossprod(M, y))
+    c(f = 1, op = 2),
+    { a <- colSums(M); c(f = a[["x"]], op = 2, o = a[["z"]]) },
+    c(.x = sum(M %*% beta), .xtx = 1),
+    max(f = 1, op = sum(M %*% beta)),
+    c(x = sum(y), call = 1, vars = 2, root = 3, target = sum(M %*% beta)),
+    diag(x = colSums(M), n = 6),
+    round(x = colSums(M), digits = 1),
+    drop(x = crossprod(M, y))
 )) same(e)
+for (e in alist(
+    { g <- c; a <- sum(M %*% beta); g(f = a, own = 2, nm = 3) },
+    unlist(list(call = sum(M %*% beta), x = 1)),
+    sapply(X = list(f = colSums(M), op = 1), FUN = sum)
+)) refused(e)
 
-## A function given as an argument is not looked at before the block calls it
-unused <- function(fn = stop("unused"), go = FALSE) design_fuse({ if (go) fn(colSums(M)) else 1 })
-expect_equal(list(unused(), unused(), unused(is.numeric, TRUE), unused(sum, TRUE)), list(1, 1, TRUE, sum(colSums(M))))
-expect_error(unused(go = TRUE), "unused")
-unused_in <- function(fn = stop("unused")) {
-    h <- function(v, go) if (go) fn(v) else is.numeric(v)
-    design_fuse({ list(h(colSums(M), FALSE), if (FALSE) fn(1)) })
-}
-expect_equal(list(unused_in(), unused_in()), list(list(TRUE, NULL), list(TRUE, NULL)))
-linked <- function(link) design_fuse({ link(M %*% beta) })
-expect_equal(linked(plogis), plogis(M %*% beta))
-expect_equal(linked(exp), exp(M %*% beta))
-expect_equal(linked(function(v) if (is.numeric(v)) v * 2 else "wrong"), 2 * (M %*% beta))
-named <- function(sum) design_fuse({ sum(M %*% beta) })
-expect_equal(named(3), sum(M %*% beta))
-
-## Also in a list, an object, an attribute, a formula, an environment, or made by a helper
-maker <- function(D, never = stop("not used")) {
-    a <- colSums(D)
-    function() a
-}
-passed <- function(a) function() a
-r <- design_fuse({
-    a <- colSums(M)
-    e <- new.env()
-    e$f <- function() a
-    list(
-        inner = list(fun = function() a), object = structure(list(fun = function() a), class = "thing"),
-        attribute = structure(1, fun = function() a), formula = y ~ a, frame = environment(), env = e,
-        made = list(maker(M)), passed = passed(colSums(M)), a = a
-    )
-})
-want <- colSums(M)
-expect_equal(r$inner$fun(), want)
-expect_equal(r$object$fun(), want)
-expect_equal(attr(r$attribute, "fun")(), want)
-expect_equal(get("a", environment(r$formula)), want)
-expect_equal(r$frame$a, want)
-expect_equal(r$env$f(), want)
-expect_equal(r$made[[1]](), want)
-expect_equal(r$passed(), want)
-expect_equal(r$a, want)
-f <- design_fuse({ a <- colSums(M); y ~ a })
-expect_equal(get("a", environment(f)), want)
-
-## A loop rewrites its block once. Code with data in it is not kept
-cache <- XtX:::xtx_block_cache
-kept <- function(expr) {
-    cache$entries <- list()
-    force(expr)
-    length(cache$entries)
-}
-expect_identical(kept(for (k in 1:3) design_fuse({ list(k, sum(M %*% beta)) })), 1L)
-expect_identical(kept(eval(bquote(design_fuse({ sum(.(numeric(2e5)) * 2) })))), 0L)
-
-## An argument that nothing has used yet is evaluated as outside of the block, and stays an ordinary value
-late <- function(q, A, never = stop("not used")) {
-    r <- design_fuse({ list(q$rank, solve(A), if (FALSE) never) })
-    list(r, is.numeric(A), A)
-}
-expect_equal(late(qr(M), crossprod(M)), list(list(6L, solve(crossprod(M)), NULL), TRUE, crossprod(M)))
-shadow <- function(D) {
-    inner <- function(D) design_fuse({ colSums(D) })
-    inner(D)
-}
-expect_equal(shadow(M[, 1:2]), colSums(M)[1:2])
-
-## An error leaves nothing behind
-expect_error(design_fuse({ a <- colSums(M); stop("problem ", is.numeric(a)) }), "problem TRUE")
-expect_error(design_fuse({ a <- colSums(M); is.numeric(a); early(-abs(a)) }), "negative")
-expect_error(design_fuse({ a <- colSums(M); sapply(1, function(k) stop("inside")) }), "inside")
-expect_null(XtX:::xtx_graph_context$current)
-expect_null(XtX:::xtx_graph_context$paused)
-
-## An argument or a default that nothing has used is not evaluated, neither by a plain call of the
-## block nor when a function outlives the block, which then finds the values of the block
-hit <- 0
-once <- function(call, count = 1) {
-    hit <<- 0
-    f <- call
-    expect_equal(hit, 0)
-    out <- f()
-    expect_equal(hit, count)
-    out
-}
-total <- colSums(M)
-unused_around <- function(X, unused = {hit <<- hit + 1; 5}) design_fuse({ function() unused })
-expect_equal(once(unused_around(M)), 5)
-unused_around <- function(X, unused = {hit <<- hit + 1; 5}) design_fuse({ a <- colSums(X); function() a + unused })
-expect_equal(once(unused_around(M)), total + 5)
-unused_helper <- function(X, unused = {hit <<- hit + 1; 5}) { a <- colSums(X); function() a + unused }
-expect_equal(once(design_fuse({ unused_helper(M) })), total + 5)
-expect_equal(once(design_fuse({ s <- colSums(M); unused_helper(M, {hit <<- hit + 1; s}) })), 2 * total)
-unused_maker <- function(unused = hit <<- hit + 1) function(X) { a <- colSums(X); function() a }
-made <- unused_maker()
-expect_equal(once(design_fuse({ made(M) }), 0), total)
-unused_dots <- function(...) function() sum(...)
-expect_equal(once(design_fuse({ s <- colSums(M); unused_dots(s, {hit <<- hit + 1; 0}) })), sum(total))
-ignores <- function(a, b) UseMethod("ignores")
-ignores.default <- function(a, b) "ignored"
-plain_call <- function(X, unused) { a <- colSums(X); ignores(1, unused) }
-plain_dots <- function(X, ...) { a <- colSums(X); ignores(1, ...) }
-plain_local <- function(X, unused) design_fuse({ a <- colSums(X); unused <- 1; ignores(1, unused) })
-hit <- 0
-expect_equal(design_fuse({ plain_call(M, hit <<- hit + 1) }), "ignored")
-expect_equal(design_fuse({ plain_dots(M, hit <<- hit + 1) }), "ignored")
-expect_equal(plain_dots(M, hit <<- hit + 1), "ignored")
-expect_equal(plain_local(M, hit <<- hit + 1), "ignored")
-expect_equal(design_fuse({ plain_call(M, stop("never")) }), "ignored")
-expect_equal(hit, 0)
-## ... and a plain call that does use it sees a value
-uses <- function(a) UseMethod("uses")
-uses.default <- function(a) paste(is.environment(a), sum(a))
-plain_used <- function(X, given) { a <- colSums(X); uses(given) }
-expect_equal(design_fuse({ s <- colSums(M); plain_used(M, s) }), paste(FALSE, sum(total)))
-expect_equal(design_fuse({ s <- colSums(M); plain_used(M, {hit <<- hit + 1; s}) }), paste(FALSE, sum(total)))
-expect_equal(design_fuse({ s <- colSums(M); g <- function() s; plain_used(M, {hit <<- hit + 1; g()}) }), paste(FALSE, sum(total)))
-expect_equal(hit, 2)
-## a function that another function or an environment keeps
-keeps <- function(a) { force(a); function() a }
-expect_equal(design_fuse({ s <- colSums(M); g <- keeps(s); function() g() })(), total)
-expect_equal(design_fuse({ s <- colSums(M); e <- new.env(); e$g <- keeps(s); function() e$g() })(), total)
-## `...`: a plain call reads one element, and the values of the others stay unused
-second <- function(...) is.numeric(..2)
-expect_true(design_fuse({ s <- colSums(M); second(stop("never"), s) }))
-ignores_rest <- function(a, ...) UseMethod("ignores_rest")
-ignores_rest.default <- function(a, ...) "ignored"
-rest <- function(...) ignores_rest(1, ...)
-expect_equal(design_fuse({ s <- colSums(M); rest(s, stop("never")) }), "ignored")
-kept_dots <- function(...) { force(..1); function() ..1 }
-expect_equal(design_fuse({ s <- colSums(M); kept_dots(s, stop("never")) })(), total)
-kept_dots <- function(...) { force(..1); list(last = function() ..3, all = function() list(...), names = function() ...names()) }
-hit <- 0
-out <- design_fuse({ s <- colSums(M); kept_dots(s, b = {hit <<- hit + 1; s * 2}, list(s, 1)) })
-expect_equal(hit, 0)
-expect_equal(out$last(), list(total, 1))
-expect_equal(out$all(), list(total, b = 2 * total, list(total, 1)))
-expect_equal(out$names(), c("", "b", ""))
-expect_equal(hit, 1)
-## Nothing is evaluated early because it looks harmless: a warning, an active binding, a method
+## The complete grammar is checked before forcing inputs, including
+## promises and active bindings that mask a supported name.
+hit <- 0L
+masked <- function(sum) design_fuse({ sum(M %*% beta) })
+expect_error(masked({ hit <<- hit + 1L; base::sum }), "Masked function")
 active <- new.env()
-makeActiveBinding("field", function() hit <<- hit + 1, active)
-"+.counted" <- function(e1, e2) hit <<- hit + 1
-counted <- structure(1, class = "counted")
-hit <- 0
-expect_silent(design_fuse({ plain_call(M, sqrt(-1)) }))
-expect_silent(design_fuse({ plain_dots(M, sqrt(-1)) }))
-expect_equal(design_fuse({ plain_call(M, active$field) }), "ignored")
-expect_equal(design_fuse({ plain_dots(M, active$field) }), "ignored")
-expect_equal(design_fuse({ plain_call(M, counted + 1) }), "ignored")
-expect_equal(hit, 0)
-## Arguments and environments that refer to each other in a circle
-circle <- function(X, x = x + 1) { a <- colSums(X); ignores(a, x) }
-expect_equal(design_fuse({ circle(M) }), "ignored")
-circle <- function(X, x = c(y, 1), y = list(x)) { a <- colSums(X); ignores(a, x) }
-expect_equal(design_fuse({ circle(M) }), "ignored")
-circle <- function(X, x = x + 1) { a <- colSums(X); e <- new.env(); e$self <- e; e$f <- function() a; function() e$self$f() }
-expect_equal(design_fuse({ circle(M) })(), total)
+makeActiveBinding("sum", function() { hit <<- hit + 1L; base::sum }, active)
+expect_error(eval(quote(design_fuse({ sum(y) })), active), "Masked function")
+late <- function(x) design_fuse({ a <- crossprod(x); if (TRUE) a })
+expect_error(late({ hit <<- hit + 1L; M }), "straight-line")
+expect_identical(hit, 0L)
+expect_null(XtX:::xtx_graph_context$current)
+unused <- function(X, arg = stop("unused")) design_fuse({ colSums(X) })
+total <- colSums(M)
+expect_equal(unused(M), total)
+expect_equal(unused(M, stop("unused")), total)
+expect_equal(unused(M[, 1:2]), total[1:2])
+
+## Helpers consume the result after the block. Their arguments keep R's
+## evaluation rules, and never receive a graph node.
+ignore <- function(x, ...) x
+expect_equal(ignore(design_fuse({ colSums(M) }), stop("unused")), total)
+expect_equal(lapply(design_fuse({ list(colSums(M), colMeans(M)) }), is.numeric), list(TRUE, TRUE))
+expect_equal(scale_by(design_fuse({ colSums(M) })), scale_by(total))
+expect_equal(solved(design_fuse({ crossprod(M) }), digits = 6), round(solve(crossprod(M)), 6))
+expect_equal(hc(M, y), setNames(design_fuse({ drop(solve(crossprod(M), crossprod(M, y))) }), colnames(M)))
+
 ## Arguments can have any name
 expect_equal(design_fuse({ c(.xtx_f = 1, .xtx_op = 2) }), c(.xtx_f = 1, .xtx_op = 2))
 taken <- unique(unlist(lapply(ls(asNamespace("XtX"), all.names = TRUE, pattern = "^[.]?xtx_(block|graph|defer|fuse)"), function(n) {
@@ -634,22 +545,54 @@ y <- with(D, y)
 w <- with(D, w)
 g <- design_groups(D, "f")
 A <- crossprod(D)
+x <- with(D, x)
+expect_equal(design_fuse({ crossprod(D[x > 0, ]) }), crossprod(D[x > 0, ]))
 for (e in alist(
-    { s <- colSums(D); s[["x"]] <- 0; s }, { s <- colSums(D); s["x"] <- 0; s }, { G <- crossprod(D); G[1, 1] <- 9; G },
-    names(colSums(D)), colSums(D)[["x"]], isTRUE(sum(D %*% beta) > 0), is.numeric(crossprod(D)), is.na(colSums(D)),
-    hc(D, y), max(0, D %*% beta), tcrossprod(crossprod(D)), drop(crossprod(D, y)), c(crossprod(D, y)), nrow(D), dim(D),
-    seq_len(nrow(D)), if (nrow(D) > 5) "many" else "few", length(D %*% beta), sum(D %*% beta) / nrow(D),
+    colSums(D)[["x"]],
+    max(0, D %*% beta),
+    tcrossprod(crossprod(D)),
+    drop(crossprod(D, y)),
+    c(crossprod(D, y)),
+    nrow(D),
+    dim(D),
+    length(D %*% beta),
+    sum(D %*% beta) / nrow(D),
     { e <- y - D %*% beta; c(rss = sum(e^2), n = nrow(D)) },
-    { m <- design_statistic(D, "mean", by = g); m[1, ] }, { m <- design_statistic(D, "mean", by = g); m[[1]] },
-    c(design_statistic(D, "mean", by = g)), drop(design_statistic(D, "mean", by = g)),
-    unname(design_statistic(D, "mean", by = g)), mean(design_statistic(D, "mean", by = g)),
-    as.vector(design_statistic(D, "mean", by = g)), design_statistic(D, "mean", by = g) %*% beta,
-    diag(crossprod(design_statistic(D, "mean", by = g))), names(design_statistic(D, "mean", by = g)[1, ]),
-    dim(design_statistic(D, "mean", by = g)), t(design_statistic(D, "mean", by = g)),
-    round(design_statistic(D, "mean", by = g), 1), rownames(design_statistic(D, "mean", by = g)), c(g$G, 2L), g$G + 1,
-    { m <- colMeans(D); crossprod(design_sweep(D, m)) }, crossprod(D[with(D, x) > 0, ]), crossprod(D, weights = w),
-    { q <- qr(D); list(q$rank, qr.coef(q, y)) }, colSums(w * D), quadratic_diagonal(diag(6), solve(crossprod(D)))
+    { m <- design_statistic(D, "mean", by = g); m[1, ] },
+    { m <- design_statistic(D, "mean", by = g); m[[1]] },
+    c(design_statistic(D, "mean", by = g)),
+    drop(design_statistic(D, "mean", by = g)),
+    unname(design_statistic(D, "mean", by = g)),
+    mean(design_statistic(D, "mean", by = g)),
+    as.vector(design_statistic(D, "mean", by = g)),
+    design_statistic(D, "mean", by = g) %*% beta,
+    diag(crossprod(design_statistic(D, "mean", by = g))),
+    dim(design_statistic(D, "mean", by = g)),
+    t(design_statistic(D, "mean", by = g)),
+    round(design_statistic(D, "mean", by = g), 1),
+    rownames(design_statistic(D, "mean", by = g)),
+    c(g$G, 2L),
+    g$G + 1,
+    { m <- colMeans(D); crossprod(design_sweep(D, m)) },
+    crossprod(D, weights = w),
+    colSums(w * D),
+    quadratic_diagonal(diag(6), solve(crossprod(D)))
 )) same(e)
+for (e in alist(
+    { s <- colSums(D); s[["x"]] <- 0; s },
+    { s <- colSums(D); s["x"] <- 0; s },
+    { G <- crossprod(D); G[1, 1] <- 9; G },
+    names(colSums(D)),
+    isTRUE(sum(D %*% beta) > 0),
+    is.numeric(crossprod(D)),
+    is.na(colSums(D)),
+    hc(D, y),
+    seq_len(nrow(D)),
+    if (nrow(D) > 5) "many" else "few",
+    names(design_statistic(D, "mean", by = g)[1, ]),
+    crossprod(D[with(D, x) > 0, ]),
+    { q <- qr(D); list(q$rank, qr.coef(q, y)) }
+)) refused(e)
 
 log <- new.env()
 old <- options(xtx.sql_log = log)
@@ -658,18 +601,18 @@ queries <- function(expr) {
     force(expr)
     length(log$sql)
 }
-wls <- function(D, y) list(A = crossprod(D), b = crossprod(D, y))
 for (e in alist(
     list(crossprod(D), drop(crossprod(D, y)), c(yy = sum(y^2))),
     drop(solve(crossprod(D), crossprod(D, y))),
-    { m <- wls(D, y); solve(m$A, m$b) },
-    { out <- list(A = crossprod(D)); out$b <- crossprod(D, y); out },
-    lapply(1:3, function(k) sum(y^k)),
-    { f <- function(k) sum(y^k); list(f(1), f(2), colSums(D)) },
-    { a <- colSums(D); is.numeric(a); is.na(a); a }
+    { m <- list(A = crossprod(D), b = crossprod(D, y)); solve(m$A, m$b) },
+    { a <- crossprod(D); list(A = a, b = crossprod(D, y)) },
+    list(sum(y^1), sum(y^2), sum(y^3)),
+    list(sum(y), sum(y^2), colSums(D)),
+    { a <- colSums(D); a }
 )) {
     direct <- queries(want <- eval(e, new.env(parent = environment())))
-    count <- queries(got <- eval(bquote(design_fuse({ .(e) }))))
+    block <- if (identical(e[[1L]], quote(`{`))) e else call("{", e)
+    count <- queries(got <- eval(call("design_fuse", block)))
     expect_equal(got, want)
     expect_identical(count, direct)
 }
@@ -678,6 +621,6 @@ DBI::dbDisconnect(con)
 
 # ... and the arguments around the block that it does not use stay lazy
 hit <- 0
-lazy_around <- function(X, unused = hit <<- hit + 1) design_fuse({ a <- colSums(X); function() a })
+lazy_around <- function(X, unused = hit <<- hit + 1) { a <- design_fuse({ colSums(X) }); function() a }
 expect_equal(lazy_around(design_matrix(~wt, mtcars))(), colSums(design_matrix(~wt, mtcars)))
 expect_equal(hit, 0)
