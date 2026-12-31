@@ -760,6 +760,14 @@ def crossprod(x, other, weights, by, groups, max_size):
     w = _as_weights(weights, x.n)
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
+    # A selection of a scaled sibling still refers to the same parent.
+    # Pass its scale once as weights so the kernel can pack just the
+    # selected columns. Never reassociate two scales or a combination.
+    if (w is None and (cx is not None or cy is not None)
+            and isinstance(X, Design) and isinstance(Y, Design)
+            and X._scale is None and Y._scale is not None
+            and X._cache is Y._cache and X._structure is Y._structure and X._dense is Y._dense):
+        w, Y = Y._scale, X
     if Y is X:
         Y = None
         if cy is None and cx is not None:  # (all the columns of the same design: not the symmetric product)
