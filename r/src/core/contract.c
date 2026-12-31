@@ -86,6 +86,7 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
         xtx_release(mark);
         if (ok != XTX_ROW_OK) return 0;
         first += nr;
+        if (first < K && xtx_check_interrupt) xtx_check_interrupt();
     }
     return 1;
 }
