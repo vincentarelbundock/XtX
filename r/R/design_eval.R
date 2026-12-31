@@ -46,5 +46,5 @@ xtx_graph_tile_eval <- function(X, beta, ops, inputs, roots) {
     z <- .Call(C_xtx_graph_tiles, X, beta, ops, inputs, roots, nrow(X), design_threads(), FALSE)
     if (is.null(z)) return(NULL)
     list(gram = z$info, rhs = matrix(z$gradient, ncol = 1L),
-         value = if (roots[[3L]]) z$value)
+         value = if (roots[[3L]] >= 0L) z$value)
 }

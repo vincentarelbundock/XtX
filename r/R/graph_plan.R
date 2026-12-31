@@ -151,9 +151,8 @@ xtx_step_rows <- function(ids, get, nodes) {
     b <- if (!is.na(ids[5L])) as.double(get(ids[5L]))
     k <- ids[11L]
     inputs <- lapply(ids[11L + seq_len(k)], get)
-    code <- matrix(ids[-seq_len(11L + k)], ncol = 3L, byrow = TRUE)
-    code[, -1L] <- code[, -1L] + 1L
-    z <- xtx_graph_tile_eval(X, b, code, inputs, ids[c(7L, 6L, 8L)] + 1L)
+    code <- ids[-seq_len(11L + k)]
+    z <- xtx_graph_tile_eval(X, b, code, inputs, ids[6:8])
     if (is.null(z)) return(NULL)
     cn <- colnames(X)
     ## The name of a response is that of the first operand that has one.

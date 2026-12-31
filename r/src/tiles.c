@@ -267,25 +267,19 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* Keep the graph's instruction format. Remap input slots once per output
-   set, so inactive columns need not even materialize in the R process. */
+/* Only slots index R lists. Instructions and roots stay zero-based. */
 static SEXP recipe_code(const xtx_row_program *v)
 {
     const char *labels[] = {"ops", "roots", "slots", "uses_beta", ""};
     SEXP code = PROTECT(Rf_mkNamed(VECSXP, labels));
-    SEXP ops = PROTECT(allocMatrix(INTSXP, v->nodes, 3));
+    SEXP ops = PROTECT(allocVector(INTSXP, 3 * v->nodes));
+    memcpy(INTEGER(ops), v->ops, 3 * v->nodes * sizeof(int));
     SEXP roots = PROTECT(allocVector(INTSXP, 3));
-    INTEGER(roots)[0] = v->h + 1;
-    INTEGER(roots)[1] = v->g + 1;
-    INTEGER(roots)[2] = v->sum + 1;
+    INTEGER(roots)[0] = v->g;
+    INTEGER(roots)[1] = v->h;
+    INTEGER(roots)[2] = v->sum;
     SEXP slots = PROTECT(allocVector(INTSXP, v->inputs));
     for (int j = 0; j < v->inputs; j++) INTEGER(slots)[j] = v->slots[j] + 1;
-    for (int i = 0; i < v->nodes; i++) {
-        const int *op = v->ops + 3*i;
-        INTEGER(ops)[i] = op[0];
-        INTEGER(ops)[i + v->nodes] = op[1] + 1;
-        INTEGER(ops)[i + 2*v->nodes] = op[2] + 1;
-    }
     SET_VECTOR_ELT(code, 0, ops);
     SET_VECTOR_ELT(code, 1, roots);
     SET_VECTOR_ELT(code, 2, slots);
@@ -360,29 +354,21 @@ SEXP xtx_compile_recipe(SEXP code, SEXP outputs_in, SEXP count)
     return out;
 }
 
-/* The graph uses one-based instruction and input indices (zero for
-   absent operands), and orders the roots as Gram, RHS, sum (each optional).
-   The core callback writes the RHS first, then the Gram weights. */
+/* Both producers supply flat triples and roots (gradient, Gram, sum).
+   An absent root is -1. The core checks all instruction references. */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
                      SEXP rows, SEXP threads, SEXP recipe)
 {
-    if (!isInteger(ops) || !isMatrix(ops) || ncols(ops)!=3 ||
-        nrows(ops)<1 || nrows(ops)>XTX_EXPR_MAX || TYPEOF(inputs)!=VECSXP ||
-        XLENGTH(inputs)>XTX_EXPR_MAX || !isInteger(roots) || XLENGTH(roots)!=3 ||
+    if (!isInteger(ops) || isArray(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX ||
+        XLENGTH(ops)%3 || TYPEOF(inputs)!=VECSXP || XLENGTH(inputs)>XTX_EXPR_MAX ||
+        !isInteger(roots) || isArray(roots) || XLENGTH(roots)!=3 ||
         (!isNull(beta) && !isReal(beta))) return R_NilValue;
-    int n = asInteger(rows), nodes = nrows(ops), count = length(inputs);
-    const int *op = INTEGER_RO(ops), *r = INTEGER_RO(roots);
-    if (n<1 || r[0]<0 || r[1]<0 || r[2]<0 || !(r[0] || r[1] || r[2])) return R_NilValue;
-    int code[3*XTX_EXPR_MAX];
+    int n = asInteger(rows), nodes = length(ops)/3, count = length(inputs);
+    const int *r = INTEGER_RO(roots);
+    if (n<1 || (r[0]<0 && r[1]<0 && r[2]<0)) return R_NilValue;
     const double *values[XTX_EXPR_MAX] = {0};
     const int *integers[XTX_EXPR_MAX] = {0};
     xtx_len lengths[XTX_EXPR_MAX];
-    for (int i = 0; i < nodes; i++) {
-        if (op[nodes+i]<0 || op[2*nodes+i]<0) return R_NilValue;
-        code[3*i] = op[i];
-        code[3*i+1] = op[nodes+i]-1;
-        code[3*i+2] = op[2*nodes+i]-1;
-    }
     for (int i = 0; i < count; i++) {
         SEXP v = VECTOR_ELT(inputs,i);
         if (isObject(v)) return R_NilValue;
@@ -393,13 +379,13 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
         lengths[i] = XLENGTH(v);
     }
     xtx_expr_program program;
-    if (!xtx_expr_init(&program,n,nodes,code,count,values,integers,lengths,
-                       r[1]-1,r[0]-1,r[2]-1))
+    if (!xtx_expr_init(&program,n,nodes,INTEGER_RO(ops),count,values,integers,lengths,
+                       r[0],r[1],r[2]))
         return R_NilValue;
     /* Order zero needs no gradient or Gram storage. At order two the
        engine also uses a scratch gradient, zero when the RHS is absent. */
     int prepared = asLogical(recipe) == TRUE;
-    int order = r[0] ? 2 : r[1] || !prepared ? 1 : 0;
+    int order = program.h >= 0 ? 2 : (program.g >= 0 || !prepared ? 1 : 0);
     return tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
                      NULL,NULL,0,0,R_NilValue,0,R_NilValue,R_NilValue,R_NilValue,0,
                      &program,prepared);

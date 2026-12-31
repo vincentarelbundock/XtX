@@ -3,9 +3,9 @@ library(XtX)
 run <- XtX:::xtx_graph_tile_eval
 
 ## eta, mu, y, 1, 1 - mu, mu * (1 - mu), y - mu
-ops <- matrix(c(1L,0L,0L, 15L,1L,0L, 2L,1L,0L, 2L,2L,0L,
-                4L,4L,2L, 5L,2L,5L, 4L,3L,2L), ncol = 3L, byrow = TRUE)
-roots <- c(6L, 7L, 2L)
+ops <- c(1L,-1L,-1L, 15L,0L,-1L, 2L,0L,-1L, 2L,1L,-1L,
+         4L,3L,1L, 5L,1L,4L, 4L,2L,1L)
+roots <- c(6L, 5L, 1L)
 y <- mtcars$am
 for (X in list(design_matrix(~ wt, mtcars), design_matrix(~ wt + factor(cyl), mtcars))) {
     D <- as.matrix(X)
@@ -15,15 +15,15 @@ for (X in list(design_matrix(~ wt, mtcars), design_matrix(~ wt + factor(cyl), mt
                 rhs = unname(crossprod(D, y - mu)), value = sum(mu))
     for (x in list(D, X)) {
         expect_equal(run(x, b, ops, list(y, 1), roots), ref)
-        expect_equal(run(x, b, ops, list(y, 1), c(0L, 7L, 2L)),
+        expect_equal(run(x, b, ops, list(y, 1), c(6L, -1L, 1L)),
                      list(gram = NULL, rhs = ref$rhs, value = ref$value))
     }
 }
 
 ## Signed weights and no predictor or scalar reduction.
-direct <- matrix(c(2L,1L,0L, 2L,2L,0L), ncol = 3L, byrow = TRUE)
+direct <- c(2L, 0L, -1L, 2L, 1L, -1L)
 w <- mtcars$gear - 4
-pair <- function(x, w, y) run(x, NULL, direct, list(w, y), c(1L, 2L, 0L))
+pair <- function(x, w, y) run(x, NULL, direct, list(w, y), c(1L, 0L, -1L))
 expect_equal(pair(X, w, y), list(gram = unname(crossprod(D, w * D)),
                                   rhs = unname(crossprod(D, y)), value = NULL))
 expect_null(pair(X, w[-1L], y))
@@ -34,9 +34,14 @@ expect_null(pair(D * Inf, w, y))
 expect_null(run(X, NULL, ops, list(y, 1), roots))
 expect_null(run(X, b[-1L], ops, list(y, 1), roots))
 expect_null(run(X, b * 1e180, ops, list(y, 1), roots))
-expect_null(run(X, b, ops, list(y, 1), c(6L, 8L, 2L)))
-expect_null(run(X, b, ops, list(y, 1), c(6L, NA_integer_, 2L)))
-expect_null(run(X, b, ops[-1L, ], list(y, 1), roots))
+expect_null(run(X, b, ops, list(y, 1), c(7L, 5L, 1L)))
+expect_null(run(X, b, ops, list(y, 1), c(NA_integer_, 5L, 1L)))
+expect_null(run(X, b, ops, list(y, 1), rep(-1L, 3L)))
+expect_null(run(X, b, ops[-1L], list(y, 1), roots))
+expect_null(run(X, b, matrix(ops, ncol = 3L), list(y, 1), roots))
+expect_null(run(X, b, replace(ops, 5L, 1L), list(y, 1), roots))
+expect_equal(run(X, NULL, direct, list(w, y), c(0L, -1L, 0L)),
+             list(gram = NULL, rhs = unname(crossprod(D, w)), value = sum(w)))
 
 ## The tile reads integer and logical leaves directly, including scalar
 ## literals, and rejects missing values before they enter arithmetic.
