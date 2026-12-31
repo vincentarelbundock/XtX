@@ -537,12 +537,12 @@ class GroupStatistics:
     """One row of values per group, from :func:`design_statistic` with ``by=``.
 
     ``np.asarray(s)`` is the ``G x p`` matrix of values, and ``s[column]`` one of its columns.
-    ``pandas.DataFrame(s.values, columns=s.columns, index=s.index)`` is a labeled table.
+    ``pandas.DataFrame(s.to_numpy(), columns=s.columns, index=s.index)`` is a labeled table.
 
     Attributes
     ----------
-    values : numpy.ndarray
-        The ``G x p`` matrix.
+    values : numpy.ndarray or lazy remote result
+        The ``G x p`` matrix. For lazy remote groups, ``s.to_numpy()`` reads its values.
     columns : list of str
         The names of its columns, those of the design.
     levels : dict of numpy.ndarray

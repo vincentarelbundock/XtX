@@ -561,7 +561,12 @@ class RemoteColumn:
             lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (a, b))
         else:
             sql = ["(%s %s %s)" % (x, op, y) for x, y in zip(sa, sb)]
-        return RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
+        result = RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
+        # Name a centered column once. Later group means can then read it
+        # without repeating the arithmetic or retaining every earlier lookup.
+        if op == "-" and nb and nb[-1].id.startswith("__xtx_grp"):
+            return result.compute()
+        return result
 
     def _unary(self, f: Any) -> "RemoteColumn":
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)

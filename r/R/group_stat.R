@@ -39,7 +39,8 @@ xtx_group_stat <- function(g, stat, key, x, w, cn) {
     }
     k <- length(v) * (1L + (stat == "mean_sd"))
     structure(
-        list(group = g, sql = query(), k = k,
+        ## Repeated lookups of this statistic share a join in the merged frame.
+        list(group = g, sql = query(), k = k, stem = xtx_node_stem("grp", fr),
              cn = if (length(cn) == length(v)) rep(cn, length.out = k),
              nested = any(vapply(xtx_frame_nodes(fr), function(nd) nd$kind == "group", NA)),
              query = query, frame = fr, nkeys = length(keys), keys = keys,
@@ -83,7 +84,7 @@ xtx_group_join <- function(x) {
     key <- xtx_groups_key(x$group)
     keys <- unclass(key)$sql
     fr <- unclass(key)$frame
-    stem <- xtx_node_stem("grp", fr)
+    stem <- x$stem
     cols <- paste0(stem, "_", seq_len(x$k))
     ## A later sweep reads the previous rows twice. Bind them once
     ## when rendering the frame, after combining all input nodes.
@@ -142,12 +143,22 @@ xtx_group_join <- function(x) {
 #' @method crossprod xtx_group_stat
 crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
     args <- c(list(x), if (!missing(y)) list(y), list(...))
-    names(args) <- xtx_crossprod_names(sys.call(), parent.frame())
-    do.call(xtx_group_product, args)
-}
-
-xtx_group_product <- function(x, y = NULL, ..., columns = NULL, normalize = NULL) {
-    if (...length()) stop("Unexpected argument to grouped crossprod().", call. = FALSE)
+    ## Resolve names dropped by the primitive without putting a lazy
+    ## statistic in a literal call. Formatting that call on a database
+    ## error may request its dimensions while the connection is busy.
+    nm <- xtx_crossprod_names(sys.call(), parent.frame())
+    named <- nm != ""
+    free <- setdiff(c("x", "y"), nm[named])
+    if (length(nm) != length(args) || anyDuplicated(nm[named]) || sum(!named) > length(free) ||
+        !all(nm[named] %in% c("x", "y", "columns", "normalize"))) {
+        stop("Unexpected argument to grouped crossprod().", call. = FALSE)
+    }
+    nm[!named] <- free[seq_len(sum(!named))]
+    names(args) <- nm
+    x <- args$x
+    y <- args$y
+    columns <- args$columns
+    normalize <- args$normalize
     if (!is.null(y) && !identical(x, y)) {
         if (!is.null(columns) || !is.null(normalize)) stop("Only a self-product can select or normalize columns.")
         if (inherits(x, "xtx_group_stat")) x <- as.matrix(x)

@@ -308,7 +308,8 @@ xtx_column_products <- function(x, y = NULL) {
     m <- if (!is.null(y)) length(sql) - k
     fr <- unclass(z)$frame
     if (!length(xtx_frame_root(fr)$carried)) {
-        fr$nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
+        nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
+        fr <- xtx_frame_set(fr, xtx_frame_root(fr), nodes)
     }
     fr <- xtx_frame_ready(fr, sql, prune = TRUE)
     counts <- unname(Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr)))
