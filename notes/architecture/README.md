@@ -426,18 +426,23 @@ OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2 \
     Rscript notes/architecture/series.R > .arch/series.tsv
 ```
 
-For the downstream comparison also run
-`Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R`. The file
-argument points at a local downstream checkout. The script reads it and
-uses its objective functions in a separate environment. To include
-setup, backtracking and linear solves in the timings, run
+Run the original XtX.fit block with main and the prepared function with
+the draft. Set MAIN_LIB and DRAFT_LIB to the two R library directories.
+Each pair shares a solver trace on disk. The original block contains
+control flow outside the draft grammar. These commands compare the
+math and convergence, without testing downstream source compatibility.
 
 ```sh
 ulimit -c 0
 export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2
+compare_fits() {
+    R_LIBS="$MAIN_LIB" Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R "$@" --reference &&
+    R_LIBS="$DRAFT_LIB" Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R "$@"
+}
+mkdir -p .arch
+XTX_TRACE=.arch/trace.rds compare_fits
 for n in 200000 5000000; do
-    Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R --time "$n" > ".arch/fit$n.tsv"
-    Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R --time "$n" matched > ".arch/matched$n.tsv"
+    XTX_TRACE=".arch/matched$n.rds" compare_fits --time "$n" matched
 done
 ```
 

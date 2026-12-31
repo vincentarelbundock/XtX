@@ -3,12 +3,18 @@
 ## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R
 ## Optional argument points to XtX.fit/R/objective.R in a sibling checkout.
 ## Append --dense for eight measured rounds and one warm-up (iteration 0).
-## With --reference omit prepared calls for builds without the experiment.
+## Run main with --reference after the objective path, then the draft without it.
+## For trace and --time comparisons set XTX_TRACE to the same fresh RDS path
+## in both processes. Use a different file for each case.
 ## Set OMP_NUM_THREADS and the BLAS thread count to the same value (1 or 4).
 options(xtx.threads = 1L)
 library(XtX)
 args <- commandArgs(TRUE)
 path <- if (length(args) && args[[1L]] != "--dense") args[[1L]] else "../XtX.fit/R/objective.R"
+reference <- "--reference" %in% args
+trace_path <- Sys.getenv("XTX_TRACE")
+if (!"--dense" %in% args && !nzchar(trace_path)) stop("Set XTX_TRACE to a comparison file")
+baseline <- if (reference || "--dense" %in% args) list() else readRDS(trace_path)
 fit <- new.env(parent = globalenv())
 sys.source(path, envir = fit)
 cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n", file = stderr())
@@ -57,13 +63,13 @@ objectives <- list(logistic = logistic_products, poisson = poisson_products)
 methods_for <- function(family, X, y, a, offset) {
     kind <- fit$xo_objective(family, y, NULL, NULL)$kind
     rows <- fit$xo_rows(kind, y, a, NULL)
+    if (reference) return(list(original = function(b, second) fit$xo_products(X, b, rows, offset, second)))
     step <- XtX:::xtx_prepare_rows(objectives[[family]], X,
                                    fixed = list(y = y, active = as.double(a != 0)),
                                    rows = c("a", "offset"))
     force(offset)
     force(a)
     list(
-        original = function(b, second) fit$xo_products(X, b, rows, offset, second),
         prepared = function(b, second) {
             out <- if (!second) c("value", "gradient")
             step(b = b, offset = offset, a = a, outputs = out)
@@ -146,21 +152,18 @@ time_fits <- function(n, matched = FALSE) {
         z
     }
     cat("n\titeration\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\n")
+    method <- if (reference) "block" else "prepared"
     for (i in 0:17) {
-        pair <- list()
-        for (method in if (i %% 2) c("block", "prepared") else c("prepared", "block"))
-            pair[[method]] <- run(method)
-        u <- pair$block
-        v <- pair$prepared
-        gap <- max(abs(u$b - v$b))
-        stopifnot(u$converged, v$converged, u$iterations == v$iterations, u$rejected == v$rejected,
-                  length(u$trace) == length(v$trace), gap < 1e-9, abs(u$value - v$value) < 1e-9 * (1 + abs(u$value)))
-        for (method in names(pair)) {
-            z <- pair[[method]]
-            cat(paste(n, i, method, z$setup, z$ms, z$iterations, z$rejected,
-                      length(z$trace), z$value, gap, sep = "\t"), "\n", sep = "")
-        }
+        z <- run(method)
+        if (reference) baseline[[i + 1L]] <- z
+        u <- baseline[[i + 1L]]
+        gap <- max(abs(u$b - z$b))
+        stopifnot(u$converged, z$converged, u$iterations == z$iterations, u$rejected == z$rejected,
+                  length(u$trace) == length(z$trace), gap < 1e-9, abs(u$value - z$value) < 1e-9 * (1 + abs(u$value)))
+        cat(paste(n, i, method, z$setup, z$ms, z$iterations, z$rejected,
+                  length(z$trace), z$value, gap, sep = "\t"), "\n", sep = "")
     }
+    if (reference) saveRDS(baseline, trace_path)
 }
 
 ## Start each fit from the same dense matrix. Include the design wrapper,
@@ -223,7 +226,7 @@ time_dense <- function(threads) {
     }
 
     cat("n\tp\tthreads\titeration\tposition\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\tobjective_diff\n")
-    methods <- c("block", if (!"--reference" %in% args) "prepared", "dispatch", "base")
+    methods <- c(if (reference) "block" else "prepared", "dispatch", "base")
     for (i in 0:8) {
         ## Rotate each pair of forward and reverse rounds. With all four
         ## methods each occupies each position twice after the warm-up.
@@ -272,7 +275,11 @@ for (family in names(response)) {
     calls <- methods_for(family, X, response[[family]], a, offset)
     ## Deliberately poor intercept to exercise backtracking.
     start <- c(if (family == "logistic") 3 else -2.5, numeric(ncol(M) - 1L))
-    original <- newton(calls$original, start, sum(a))
+    if (reference) {
+        baseline[[family]] <- newton(calls$original, start, sum(a))
+        next
+    }
+    original <- baseline[[family]]
     prepared <- newton(calls$prepared, start, sum(a))
     for (key in c("converged", "iterations", "rejected", "value", "b")) {
         cat(family, key, "original", format(original[[key]], digits = 14),
@@ -297,6 +304,7 @@ for (family in names(response)) {
     stopifnot(all(gap < 1e-9))
 }
 
+if (reference) saveRDS(baseline, trace_path)
 ## One observation at a time. No absolute tolerance can detect a rounded
 ## zero in these residuals. Use a relative comparison even for the loss.
 tail_X <- design_matrix(matrix(1, 1L, 1L))
