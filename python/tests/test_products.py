@@ -9,7 +9,6 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import _plan
 
 
 @pytest.fixture(scope="module")
@@ -89,16 +88,12 @@ def test_paired_graph_execution(data, weighted):
     X, y, Y = np.asarray(D), data.y.to_numpy(), data[["y", "y2"]].to_numpy()
     b, V = np.arange(D.p, dtype=float)[:, None], np.eye(D.p)
     w = data["w"].to_numpy() if weighted else np.ones(D.n)
-    with (patch.object(_plan, "_normal_equations", wraps=_plan._normal_equations) as normal,
-          patch.object(_plan, "_predict", wraps=_plan._predict) as predict):
-        with XtX.design_fuse() as out:
-            weights = out.input(w) if weighted else None
-            out.output(gram=D.crossprod(weights=weights),
-                       rhs=D.T @ (weights[:, None] * Y if weighted else Y),
-                       single=D.T @ (weights * y if weighted else y),
-                       fit=D @ b, variance=XtX.quadratic_diagonal(D, V))
-        normal.assert_called_once()
-        predict.assert_called_once()
+    with XtX.design_fuse() as out:
+        weights = out.input(w) if weighted else None
+        out.output(gram=D.crossprod(weights=weights),
+                   rhs=D.T @ (weights[:, None] * Y if weighted else Y),
+                   single=D.T @ (weights * y if weighted else y),
+                   fit=D @ b, variance=XtX.quadratic_diagonal(D, V))
     np.testing.assert_allclose(out["gram"], X.T @ (w[:, None] * X), atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ (w[:, None] * Y), atol=1e-12)
     np.testing.assert_allclose(out["single"], X.T @ (w * y), atol=1e-12)
@@ -127,11 +122,10 @@ def test_response_gram_requested(data, n, width, weighted):
         assert np.shape(out[k]) == np.shape(ref)
 
 
-def test_oversized_response_workspace_falls_back(data):
+def test_oversized_response_without_response_square(data):
     D = design_matrix("~ f + x", data.iloc[:16])
     X = np.asarray(D)
     Y = np.ones((D.n, 20_000), order="F")
-    assert _plan._normal_equations(D, Y, None, False) is None
     with XtX.design_fuse() as out:
         out.output(gram=D.crossprod(), rhs=D.T @ Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
@@ -142,11 +136,8 @@ def test_wide_normal_equations(data):
     D = design_matrix("~ f + x", data)
     X = np.asarray(D)
     Y = np.asfortranarray(np.random.default_rng(7).normal(size=(D.n, 64)))
-    with patch.object(_plan, "_normal_equations", wraps=_plan._normal_equations) as normal:
-        with XtX.design_fuse() as out:
-            out.output(gram=D.crossprod(), rhs=D.T @ Y)
-        normal.assert_called_once()
-        assert np.shares_memory(normal.call_args.args[1], Y)
+    with XtX.design_fuse() as out:
+        out.output(gram=D.crossprod(), rhs=D.T @ Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
     assert out["rhs"].flags.f_contiguous
@@ -324,26 +315,20 @@ def test_remote_products(data):
 
 @pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize("with_rhs", [False, True])
-def test_graph_reuses_gram_without_aliasing(data, weighted, with_rhs):
-    from XtX import _diagonals, _ops
-
+def test_graph_repeated_gram_without_aliasing(data, weighted, with_rhs):
     D = design_matrix("~ f + x", data)
     X, Y = np.asarray(D), data[["y", "y2"]].to_numpy()
     w = data.w.to_numpy() if weighted else np.ones(len(data))
     expected = X.T @ (w[:, None] * X)
-    with (patch.object(_ops, "gram", wraps=_ops.gram) as gram,
-          patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal):
-        with XtX.design_fuse() as out:
-            weight = out.input(w) if weighted else None
-            out.output(diag=XtX.gram_diagonal(D, weights=weight),
-                       a=D.crossprod(weights=weight),
-                       b=D.T @ (weight * D) if weighted else D.T @ D,
-                       c=D.crossprod(weights=weight),
-                       diag2=XtX.gram_diagonal(D, weights=weight))
-            if with_rhs:
-                out.output(rhs=D.T @ (weight[:, None] * Y if weighted else Y))
-        gram.assert_called_once()
-        diagonal.assert_not_called()
+    with XtX.design_fuse() as out:
+        weight = out.input(w) if weighted else None
+        out.output(diag=XtX.gram_diagonal(D, weights=weight),
+                   a=D.crossprod(weights=weight),
+                   b=D.T @ (weight * D) if weighted else D.T @ D,
+                   c=D.crossprod(weights=weight),
+                   diag2=XtX.gram_diagonal(D, weights=weight))
+        if with_rhs:
+            out.output(rhs=D.T @ (weight[:, None] * Y if weighted else Y))
     for key in ("a", "b", "c", "diag", "diag2"):
         np.testing.assert_allclose(out[key], expected.diagonal() if key.startswith("diag") else expected, atol=1e-12)
         out[key][:] = np.nan
@@ -352,24 +337,19 @@ def test_graph_reuses_gram_without_aliasing(data, weighted, with_rhs):
 
 
 def test_graph_reuses_only_fresh_tiled_gram(data):
-    from XtX import _diagonals, _ops
-
     D = design_matrix("~ f + x", data)
     X, w, y = np.asarray(D), data.w.to_numpy(), data.y.to_numpy()
     expected = X.T @ (w[:, None] * X)
     with XtX.design_fuse() as out:
         earlier = out.compute(D.crossprod(weights=w))
         earlier[:] = np.nan
-        with (patch.object(_ops, "gram", wraps=_ops.gram) as gram,
-              patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal):
-            out.output(a=D.crossprod(weights=w), b=D.crossprod(weights=w),
-                       rhs=D.T @ (w * y), diag=XtX.gram_diagonal(D, weights=w))
-            report = out.explain(out.outputs, analyze=True)
-            assert "tiled row expressions" in report["optimizations"]
-            gram.assert_not_called()
-            diagonal.assert_not_called()
+        out.output(a=D.crossprod(weights=w), b=D.crossprod(weights=w),
+                   rhs=D.T @ (w * y), diag=XtX.gram_diagonal(D, weights=w))
+        report = out.explain(out.outputs, analyze=True)
+        assert "tiled row expressions" in report["optimizations"]
         later = out.compute(D.crossprod(weights=w))
         np.testing.assert_allclose(later, expected, atol=1e-12)
+    np.testing.assert_allclose(out["rhs"], X.T @ (w * y), atol=1e-12)
     np.testing.assert_allclose(out["a"], expected, atol=1e-12)
     out["a"][:] = np.nan
     np.testing.assert_allclose(out["b"], expected, atol=1e-12)

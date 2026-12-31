@@ -168,9 +168,10 @@ def test_gradient_without_gram(monkeypatch, loss):
     calls = []
 
     def check(*args):
-        assert args[-3] == -1  # no Hessian root
+        records = args[3]
+        assert np.all(records[:, 2] == -1)  # no matrix output
         result = run(*args)
-        assert result[0] is None
+        assert sorted(np.size(x) for x in result) == ([1] if loss else []) + [d.p]
         calls.append(True)
         return result
 

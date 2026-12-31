@@ -71,12 +71,11 @@ def without_skip(monkeypatch, f):
     def spec(s):
         return s if s[2] is None else (unaligned(s[0]), *s[1:])
 
-    rows, quad_sel, gram_sel, predict = _core.rows, _core.quad_sel, _core.gram_sel, _core.rows_predict
+    rows, quad_sel, gram_sel = _core.rows, _core.quad_sel, _core.gram_sel
     with monkeypatch.context() as m:
         m.setattr(_core, "rows", lambda op, s, *a: rows(op, spec(s), *a))
         m.setattr(_core, "quad_sel", lambda s, *a: quad_sel(spec(s), *a))
         m.setattr(_core, "gram_sel", lambda a, b, *r: gram_sel(spec(a), b and spec(b), *r))
-        m.setattr(_core, "rows_predict", lambda s, *a: predict(spec(s), *a))
         return f()
 
 

@@ -134,11 +134,13 @@ def test_repeated_factor_prediction_reads_current_codes_and_scales():
     for code in (2, 3, 0, 1):
         codes[0] = code
         y = np.where(codes == 0, np.nan, codes)
-        xb, q = _core.rows_predict(D, b, V, 2)
+        xb = _core.rows(0, D, b, None, 1, 2)[:, 0]
+        q = _core.rows(3, D, V, None, 1, 2)
         np.testing.assert_array_equal(xb, y)
         np.testing.assert_array_equal(q, y**2)
-        np.testing.assert_array_equal(_core.rows(3, D, V, None, 1, 2), q)
     scale = np.arange(len(codes), dtype=float)
-    xb, q = _core.rows_predict((D, scale, None, None, None), b, V, 2)
+    scaled = (D, scale, None, None, None)
+    xb = _core.rows(0, scaled, b, None, 1, 2)[:, 0]
+    q = _core.rows(3, scaled, V, None, 1, 2)
     np.testing.assert_array_equal(xb, scale * codes)
     np.testing.assert_array_equal(q, (scale * codes)**2)

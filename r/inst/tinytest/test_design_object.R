@@ -19,12 +19,12 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
-    struct_gram = function(x) .Call(ns$C_xtx_struct_gram, x, w, NULL, 1L),
+    struct_gram = function(x) .Call(ns$C_xtx_struct_gram, x, w, 1L),
     struct_gram_diag = function(x) .Call(ns$C_xtx_struct_gram_diag, x, w, 1L),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
     xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),
     mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
-    predict = function(x) .Call(ns$C_xtx_contract_predict, x, NULL, V, 1e6, 1L),
+    quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
     fe_gsum = function(x) .Call(ns$C_xtx_fe_struct_gsum, x, w, list(codes), 2L, 1L),
     cross = function(x) .Call(ns$C_xtx_cross, D, x, w, 1e6, 1L),
@@ -39,7 +39,7 @@ kernels <- list(
     jac_dense = function(x) .Call(ns$C_xtx_jac_dense, x, 1L),
     jac_entries = function(x) .Call(ns$C_xtx_jac_entries_mean, x, 5L),
     jac_finite = function(x) .Call(ns$C_xtx_jac_finite, x, 1L),
-    jac_predict = function(x) .Call(ns$C_xtx_jac_predict, x, NULL, NULL, V, NULL, 1L),
+    jac_quad = function(x) .Call(ns$C_xtx_jac_quad, x, NULL, V, NULL, 1L),
     gram_sel = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, 1:2, 2:3, w, NULL, NULL, 1L, 1L),
     gram_sel2 = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, 1:2, 2:3, w, NULL, NULL, 1L, 1L)
 )
@@ -98,7 +98,7 @@ for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.
 
 # columns outside the design
 expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, NULL, 1L, 1L), "out of range")
-expect_error(.Call(ns$C_xtx_jac_predict, D, p + 1L, NULL, matrix(1), NULL, 1L), "out of range")
+expect_error(.Call(ns$C_xtx_jac_quad, D, p + 1L, matrix(1), NULL, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")
 

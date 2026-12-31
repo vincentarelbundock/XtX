@@ -40,16 +40,16 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
     plan = _core.gop_plan(D, 5, 2)
     ones = np.ones(N, dtype=np.int32)
     calls = {
-        "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram": (D, w, None, 1), "gram_diag": (D, w, 1),
+        "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram": (D, w, 1), "gram_diag": (D, w, 1),
         "cross": (D, D, w, 1), "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
-        "contract_predict": (D, b, V, 1e6, 1), "contract_quad_sparse": (D,),
+        "contract_quad": (D, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, None, w, None, 1, 1), "quad_sel": ((D, None, None, None, [1]), V[:1, :1], None, 1),
-        "needed_terms": (joint, 1.0), "rows_predict": (joint, b, V, 1), "gram_many": (joint, w, b, 1),
+        "needed_terms": (joint, 1.0), "gram_many": (joint, w, b, 1),
         "gop_plan": (D, 5, 2), "gop_build": (D, plan, 1, w, b, None, b),
-        "tile_expr": (D, None, np.zeros((1, 3), dtype=np.intc), (w,), 0, -1, -1, 1),
+        "rows_quad": (3, joint, V, None, 1, 1),
     }
     for name, args in calls.items():
-        kernel = getattr(_core, name)
+        kernel = _core.rows if name == "rows_quad" else getattr(_core, name)
         kernel(*args)
         for k, a in enumerate(args):
             others = [None, TERMS, "D", small] if a is D else [TERMS, (small, *joint[1:]), (D, w[1:], *joint[2:]), (D, None, small, None, None),
@@ -58,10 +58,26 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
                 others.remove((small, *joint[1:]))
             for other in others:
                 if other is None and name in ("gop_plan", "gop_build") or a is D and other is small and name in (
-                        "fill", "sparse", "struct_ok", "contract_quad_sparse", "tile_expr"):
+                        "fill", "sparse", "struct_ok", "contract_quad_sparse"):
                     continue
                 with pytest.raises((TypeError, ValueError)):
                     kernel(*args[:k], other, *args[k + 1:])
+
+
+def test_row_program_requires_a_valid_design_and_matching_input():
+    D = _core.Design(N, 5, TERMS)
+    ops = np.array([[2, 0, -1]], dtype=np.intc)
+    records = np.array([[0, 0, -1, 0, 1, 0]], dtype=np.intc)
+
+    def run(x, n=N):
+        return _core.tile_expr((x,), (np.ones(n),), ops, records, 1)
+
+    score, = run(D)
+    np.testing.assert_array_equal(score, _core.fill(D, 1).sum(axis=0))
+    assert run(D, N - 1) is None
+    for invalid in (None, TERMS, "D"):
+        with pytest.raises((TypeError, ValueError)):
+            run(invalid)
 
 
 def test_group_sums_return_columns_and_validate_group_bounds():
