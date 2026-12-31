@@ -5,7 +5,23 @@ import pytest
 from scipy.special import expit
 
 import XtX
-from XtX._tiled import tiled
+from XtX._plan import KIND, RowProgram, rows
+
+
+def run(d, columns, ops, *results):
+    """Run named instructions and explicit (node, left, right, root, rank, logical) records."""
+    code = np.array([(KIND[op] if isinstance(op, str) else op, a, b) for op, a, b in ops],
+                    dtype=np.intc).reshape(-1, 3)
+    program = RowProgram((-1,), tuple(-2 - i for i in range(len(columns))),
+                         np.array(results, dtype=np.intc), code)
+    outside = (d, *columns)
+    return rows(program, lambda i: outside[-1 - i])
+
+
+INPUT = ("input", 0, -1)
+GRAM = (0, 0, 0, 0, 1, 0)
+SCORE = (1, 0, -1, 0, 1, 0)
+TOTAL = (2, -1, -1, 0, 1, 0)
 
 
 @pytest.fixture(autouse=True)
@@ -34,56 +50,59 @@ def test_expression(kind):
     beta = rng.normal(size=d.p) / 5
     y = rng.normal(size=n)
     # eta -> expit -> residual, curvature and residual sum of squares.
-    ops = [(1, -1, -1), (15, 0, -1), (2, 0, -1), (2, 1, -1), (4, 2, 1),
-           (4, 3, 1), (5, 1, 5), (5, 4, 4)]
-    gram, rhs, total = tiled(d, beta, ops, [y, 1.], g=4, h=6, total=7)
+    ops = [("projection", 0, 0), ("expit", 0, -1), ("input", 1, -1), ("input", 2, -1),
+           ("subtract", 2, 1), ("subtract", 3, 1), ("multiply", 1, 5), ("multiply", 4, 4)]
+    values = run(d, [beta, y, 1.], ops, (0, 0, 0, 6, 1, 0), (1, 0, -1, 4, 1, 0), (2, -1, -1, 7, 1, 0))
+    gram, rhs, total = values[0], values[1], values[2]
     p = expit(x @ beta)
     np.testing.assert_allclose(gram, x.T @ ((p * (1 - p))[:, None] * x), atol=1e-9)
     np.testing.assert_allclose(rhs, x.T @ (y - p), atol=1e-9)
     np.testing.assert_allclose(total, np.sum((y - p) ** 2))
 
     # No predictor, signed multipliers and optional outputs.
-    ops = [(2, 0, -1)]
-    gram, rhs, total = tiled(d, None, ops, [y], h=0)
-    assert rhs is None and total == 0
-    np.testing.assert_allclose(gram, x.T @ (y[:, None] * x), atol=1e-9)
-    gram, rhs, total = tiled(d, None, ops, [y], g=0)
-    assert gram is None and total == 0
-    np.testing.assert_allclose(rhs, x.T @ y, atol=1e-9)
-    gram, rhs, total = tiled(d, None, ops, [y], total=0)
-    assert gram is None and rhs is None
-    np.testing.assert_allclose(total, y.sum())
+    for record, ref in ((GRAM, x.T @ (y[:, None] * x)), (SCORE, x.T @ y), (TOTAL, y.sum())):
+        result = run(d, [y], [INPUT], record)
+        assert list(result) == [record[0]]
+        np.testing.assert_allclose(result[record[0]], ref, atol=1e-9)
 
 
 def test_reject_invalid_programs_and_fallback():
     d = XtX.from_array(np.eye(3))
-    one = (2, 0, -1)
-    for ops in [[], [one] * 129, [(2, 1, -1)], [(3, 0, 0)], [(1, -1, -1)], [(100, -1, -1)]]:
-        assert tiled(d, None, ops, [1.], h=0) is None
-    assert tiled(d, None, [one], [1.], h=1) is None
-    assert tiled(d, None, [one], [np.ones(2)], g=0) is None
-    assert tiled(d, None, [one], [np.ones(6)[::2]], g=0) is None
-    assert tiled(d * 2, None, [one], [1.], h=0) is None
-    for x in (np.nan, np.inf, 1e-300, 1e300):
-        result = tiled(d, None, [one], [x], g=0)
-        if x == 1e-300:  # tiny multipliers can retry, tiny designs cannot
-            np.testing.assert_array_equal(result[1], np.full(3, x))
-        else:
-            assert result is None
-        assert tiled(XtX.from_array(np.full((2, 2), x)), None, [one], [1.], g=0) is None
+    for ops in [[], [INPUT] * 129, [("input", 1, -1)], [("add", 0, 0)],
+                [("projection", -1, -1)], [(100, -1, -1)]]:
+        assert run(d, [1.], ops, GRAM) is None
+    for bad in [(0, 0, 0, 1, 1, 0), (0, 0, 1, 0, 1, 0), (0, -1, 0, 0, 1, 0)]:
+        assert run(d, [1.], [INPUT], bad) is None
+    assert run(d, [np.ones(2)], [INPUT], SCORE) is None
+    assert run(d, [np.ones(2)], [("projection", 0, 0)], TOTAL) is None
+    assert run(d * 2, [1.], [INPUT], GRAM) is None
+    # The host packs strided columns before binding them.
+    y = np.arange(6.)[::2]
+    np.testing.assert_array_equal(run(d, [y], [INPUT], SCORE)[1], y)
+    for x in (np.nan, np.inf):
+        assert run(d, [x], [INPUT], SCORE) is None
+        assert run(XtX.from_array(np.full((2, 2), x)), [1.], [INPUT], SCORE) is None
+    # The common executor accepts extreme finite operands when the result fits.
+    for x in (1e-300, 1e300):
+        np.testing.assert_array_equal(run(d, [x], [INPUT], SCORE)[1], np.full(3, x))
+        X = XtX.from_array(np.full((2, 2), x))
+        np.testing.assert_array_equal(run(X, [1.], [INPUT], SCORE)[1], np.full(2, 2*x))
     # A later power of zero must not hide the invalid square root.
-    assert tiled(d, None, [one, (13, 0, -1), (2, 1, -1), (7, 1, 2)], [-1., 0.], total=3) is None
+    ops = [INPUT, ("sqrt", 0, -1), ("input", 1, -1), ("power", 1, 2)]
+    assert run(d, [-1., 0.], ops, (0, -1, -1, 3, 1, 0)) is None
 
 
 def test_nonfinite_intermediates_cannot_be_masked():
     d = XtX.from_array(np.ones((7, 1)))
     # Overflow in a shared expression must trigger fallback even when the
     # requested result would be a finite comparison, reciprocal or sign.
-    chain = [(2, 0, -1), (5, 0, 0), (14, 1, -1), (2, 1, -1)]
-    for op in [(17, 2, 3), (6, 3, 2), (16, 2, -1), (15, 2, -1)]:
-        assert tiled(d, None, chain + [op], [1e200, 1.], total=4) is None
+    chain = [INPUT, ("multiply", 0, 0), ("absolute", 1, -1), ("input", 1, -1)]
+    total = (2, -1, -1, 4, 1, 0)
+    for op in [("less", 2, 3), ("divide", 3, 2), ("sign", 2, -1), ("expit", 2, -1)]:
+        assert run(d, [1e200, 1.], chain + [op], total) is None
     # Also guard the branch that propagates the invalid value to a product.
-    assert tiled(d, None, chain + [(17, 2, 3), (3, 2, 3)], [1e200, 1.], g=5, total=4) is None
+    ops = chain + [("less", 2, 3), ("add", 2, 3)]
+    assert run(d, [1e200, 1.], ops, (1, 0, -1, 5, 1, 0), total) is None
 
 
 def test_graph_and_prepared_keep_projection_order_across_roots():
@@ -111,7 +130,7 @@ def test_graph_and_prepared_keep_projection_order_across_roots():
             np.testing.assert_allclose(result, expected[key], rtol=1e-14, atol=0)
 
 
-def test_graph_retries_subnormal_products_without_host_fallback():
+def test_graph_preserves_subnormal_products_without_host_fallback():
     D = XtX.from_array(np.eye(2))
     b = np.array([0., -740.])
     with np.errstate(under="ignore"), XtX.design_fuse() as out:
@@ -140,14 +159,15 @@ def test_tiny_signed_products_preserve_cancellation():
     w = np.array([2.**-332, -2.**-334, 2.**-600])
     u = np.array([2.**-332, -2.**-333, 2.**-600])
     d = XtX.from_array(x)
-    ops = [(2, 0, -1), (2, 1, -1)]
-    for g, h in ((0, 1), (0, -1), (-1, 1)):
-        gram, score, total = tiled(d, None, ops, [u, w], g=g, h=h, total=1)
-        if g >= 0:
-            np.testing.assert_array_equal(score, [2.**-280])
-        if h >= 0:
-            np.testing.assert_array_equal(gram, [[2.**40]])
-        assert total == w.sum()
+    ops = [INPUT, ("input", 1, -1)]
+    gram, total = (0, 0, 0, 1, 1, 0), (2, -1, -1, 1, 1, 0)
+    for records in ((SCORE, gram), (SCORE,), (gram,)):
+        result = run(d, [u, w], ops, *records, total)
+        if SCORE in records:
+            np.testing.assert_array_equal(result[1], [2.**-280])
+        if gram in records:
+            np.testing.assert_array_equal(result[0], [[2.**40]])
+        assert result[2] == w.sum()
 
 
 @pytest.mark.parametrize("threads", [1, 4])
@@ -157,9 +177,9 @@ def test_product_ranges_across_workers(threads):
     x[::25000] = np.eye(5)
     w = np.zeros(len(x))
     w[::25000] = [2.**-1074, 2.**-332, 2.**-500, 2.**332, -2.**-770]
-    gram, score, _ = tiled(XtX.from_array(x), None, [(2, 0, -1)], [w], g=0, h=0)
-    np.testing.assert_array_equal(score, w[::25000])
-    np.testing.assert_array_equal(gram, np.diag(w[::25000]))
+    result = run(XtX.from_array(x), [w], [INPUT], SCORE, GRAM)
+    np.testing.assert_array_equal(result[1], w[::25000])
+    np.testing.assert_array_equal(result[0], np.diag(w[::25000]))
 
 
 @pytest.mark.parametrize("kind", ["dense", "factor"])
@@ -189,8 +209,9 @@ def test_graph_tiles_exactly_the_requested_reductions(kind, mask):
         if "total" in keys:
             out.output(total=np.sum(w))
         steps = out._plan(out._state(out.outputs))[1]
-        rows = [[name for name, i in zip(ref, ids[:3]) if i >= 0] for step, ids in steps if step == "rows"]
-        assert rows == [keys]
+        programs = [program for step, program in steps if step == "rows"]
+        assert len(programs) == 1
+        assert programs[0].outputs == tuple(out.outputs[key].number for key in keys)
         assert "tiled row expressions" in out.explain(out.outputs, analyze=True)["optimizations"]
     assert list(out) == keys
     for key in keys:

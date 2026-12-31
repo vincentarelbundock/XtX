@@ -1,11 +1,18 @@
 if (!at_home()) exit_file("at home only")
 library(XtX)
+previous_threads <- options(xtx.threads = 1L)
+
+source("inspect_graph.R")
 
 ## Check plan selection as well as numerical agreement. Ineligible cases
 ## must keep the original operations and all requested intermediates.
 tile_plans <- function(x) {
+    force(x)  # Finish recording inline expressions before the planner reads node state.
     steps <- XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, x)$steps
-    lapply(unname(steps[names(steps) == "rows"]), function(s) c("gram", "rhs", "value")[s[1:3] >= 0L])
+    lapply(unname(steps[names(steps) == "rows"]), function(s) {
+        results <- XtX:::xtx_row_code(s)$results
+        ifelse(results[2L, ] < 0L, "value", ifelse(results[3L, ] < 0L, "rhs", "gram"))
+    })
 }
 ## The planned pass runs, and gives the results.
 ran <- function(x) {
@@ -23,7 +30,7 @@ z <- eta + (y - m) / w
 expected <- list(G = crossprod(X, weights = w), B = crossprod(X, w * z),
                  loss = sum(log1p(exp(eta)) - eta * y))
 for (style in 1:3) {
-    got <- design_fuse({
+    got <- inspect_graph({
         eta <- X %*% b + off
         m <- plogis(eta)
         w <- m * (1 - m)
@@ -40,7 +47,7 @@ for (style in 1:3) {
 ## Direct vector inputs require no predictor. Preserve the response name.
 Y <- matrix(y, ncol = 1L, dimnames = list(NULL, "response"))
 weights <- as.vector(w)
-plain <- design_fuse({
+plain <- inspect_graph({
     ans <- list(G = crossprod(X, X, weights = weights), B = crossprod(X, weights * Y))
     plans <- tile_plans(ans)
     run <- ran(ans)
@@ -51,7 +58,7 @@ expect_equal(plain, list(G = expected$G, B = crossprod(X, weights * Y)))
 
 ## Returning a row intermediate or using it in a second reduction keeps
 ## the shared operation live. Reject other prediction shapes as well.
-eligible <- design_fuse({
+eligible <- inspect_graph({
     eta <- X %*% b
     w <- exp(eta)
     ans <- list(crossprod(X, weights = w), crossprod(X, w * y))
@@ -59,23 +66,24 @@ eligible <- design_fuse({
       length(tile_plans(c(ans, list(mean(eta))))))
 })
 expect_identical(eligible, c(1L, 0L, 0L))
-expect_equal(design_fuse({
+expect_equal(inspect_graph({
     eta <- X %*% cbind(b, b)
     length(tile_plans(list(crossprod(X, weights = eta), crossprod(X, eta * y))))
 }), 0L)
-expect_equal(design_fuse({
+expect_equal(inspect_graph({
     eta <- X %*% b
     length(tile_plans(list(crossprod(X, weights = cos(eta)), crossprod(X, eta * y))))
 }), 0L)
 ## Rejected arithmetic must still report the ordinary R error.
+wrong_shape <- matrix(1, 2L, 2L)
 expect_error(design_fuse({
     eta <- X %*% b
-    list(crossprod(X, weights = eta), crossprod(X, eta * matrix(1, 2L, 2L)))
+    list(crossprod(X, weights = eta), crossprod(X, eta * wrong_shape))
 }), "non-conformable")
 
 ## Integer and logical responses stay in their original representation.
 for (response in list(as.integer(y), y != 0)) {
-    result <- design_fuse({
+    result <- inspect_graph({
         eta <- X %*% b
         m <- exp(eta)
         ans <- list(crossprod(X, weights = m), crossprod(X, m * eta + (response - m)))
@@ -99,7 +107,7 @@ beta <- numeric(ncol(D))
 target <- mtcars$wt - mtcars$wt[1L]  # include a zero residual
 tau <- 0.35
 for (quantile in c(FALSE, TRUE)) {
-    ans <- design_fuse({
+    ans <- inspect_graph({
         e <- D %*% beta - target
         if (quantile) {
             g <- tau - (e < 0)
@@ -111,7 +119,7 @@ for (quantile in c(FALSE, TRUE)) {
         result <- list(gradient = crossprod(D, g), value = value)
         plans <- tile_plans(result)
         run <- ran(result)
-        stopifnot(length(plans) == 1L, identical(plans[[1L]], c("rhs", "value")), run)
+        stopifnot(length(plans) == 1L, identical(plans[[1L]], c("value", "rhs")), run)
         result
     })
     residual <- D %*% beta - target
@@ -126,7 +134,7 @@ counts <- design_fuse({
 expect_identical(counts$n, sum(residual < 0))
 ## A gradient and a sum on different designs each get their own pass.
 ## A prediction that the caller gets is computed once, apart.
-expect_identical(design_fuse({
+expect_identical(inspect_graph({
     e <- D %*% beta - target
     gradient <- crossprod(D, sign(e))
     other <- sum(abs(X %*% b))
@@ -141,3 +149,5 @@ V <- diag(ncol(D))
 expect_equal(design_fuse({
     list(D %*% beta, quadratic_diagonal(D, V), crossprod(D, exp(D %*% beta)), crossprod(D, D %*% beta - cbind(q = target)))
 }), list(D %*% beta, quadratic_diagonal(D, V), crossprod(D, exp(D %*% beta)), crossprod(D, D %*% beta - cbind(q = target))))
+
+options(previous_threads)

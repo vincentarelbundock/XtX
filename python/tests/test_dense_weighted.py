@@ -107,20 +107,28 @@ def test_extreme_scaled_entry_does_not_erase_a_representable_product():
             assert G[0, 1] == G[1, 0] == w[0]
 
 
-def test_last_panel_rejected_even_after_retry():
+def test_last_panel_checks_invalid_inputs_and_result_overflow():
     from XtX import _core
 
-    # Dead projection, only a weighted Gram. No invalid panel can be
-    # dropped if other workers succeed or the executor retries.
+    # A constant weight uses the general row accumulator. Keep the last
+    # entry isolated so a dropped tiny contribution would be observable.
     M = np.ones((65539, 3), order="F")
+    M[:, -1] = 0.
     ops = np.array([[2, 0, -1]], dtype=np.intc)
+    results = np.array([[0, 0, 0, 0, 2, 0]], dtype=np.intc)
     threads = XtX.options()["threads"]
-    for invalid in (np.nan, 1e-300, 1e300):
-        M[-1, -1] = invalid
-        assert _core.tile_expr(M, None, ops, (1.,), -1, 0, -1, threads) is None
-    M[-1, -1] = 1.
-    gram, _, _ = _core.tile_expr(M, None, ops, (1.,), -1, 0, -1, threads)
-    np.testing.assert_array_equal(gram, np.full((3, 3), len(M)))
+
+    def run(last):
+        M[-1, -1] = last
+        return _core.tile_expr((M,), (1.,), ops, results, threads)
+
+    for invalid in (np.nan, np.inf, 1e300):
+        assert run(invalid) is None
+    for last in (1e-300, 1.):
+        gram, = run(last)
+        np.testing.assert_array_equal(gram, [[len(M), len(M), last],
+                                             [len(M), len(M), last],
+                                             [last, last, last * last]])
 
 
 def test_only_the_diagonal_overflows_after_cancellation():
