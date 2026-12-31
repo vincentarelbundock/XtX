@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 from formulaic import model_matrix
 import XtX
-from XtX._prepared import _own_rows
 
 XtX.options(threads=threads)
 print("Python", XtX.__file__, "threads", XtX.options()["threads"], file=sys.stderr)
@@ -43,8 +42,8 @@ d = pd.DataFrame(dict(x=rng.normal(size=n), f=pd.Categorical(rng.permutation(np.
 X = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer)
 y = rng.poisson(np.exp(0.3 * d.x.to_numpy())).astype(float)
 B = rng.normal(size=(reps + 2, X.shape[1])) / 10
-bind = _own_rows(X, fixed={"y": y})
-calls = dict(prepared_repeated=bind(repeated), prepared_factored=bind(factored),
+calls = dict(prepared_repeated=XtX.design_prepare(repeated, X, fixed={"y": y}),
+             prepared_factored=XtX.design_prepare(factored, X, fixed={"y": y}),
              block_repeated=lambda b: block(repeated, b), block_factored=lambda b: block(factored, b))
 print("build\tlang\tthreads\tround\tmethod\tcall_ms\tchecksum\tmax_scaled_error")
 for i, b in enumerate(B, -1):

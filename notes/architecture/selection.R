@@ -1,5 +1,5 @@
 # One process per build and budget. Set OMP_NUM_THREADS and BLAS threads
-# before launch. Snapshot and binding are one-time costs repeated in the TSV.
+# before launch. Compilation and binding are one-time costs repeated in the TSV.
 library(XtX)
 threads <- as.integer(Sys.getenv("OMP_NUM_THREADS"))
 reps <- as.integer(Sys.getenv("REPS", "16"))
@@ -31,12 +31,12 @@ y <- as.double(v[n * p + seq_len(n)] > 0)
 B <- matrix(tail(v, (reps + 2L) * p) / 8, p)
 clock <- function() 1000 * as.numeric(Sys.time())
 start <- clock()
-bind <- XtX:::xtx_own_rows(X, fixed = list(y = y))
+bind <- design_compile(logistic, fixed = "y")
 ready <- clock()
-step <- bind(logistic)
+step <- bind(X, fixed = list(y = y))
 bound <- clock()
 select <- list(value = "value", gradient = "gradient", hessian = "hessian", all = NULL)
-cat("build\tlang\tthreads\tround\toutputs\tsnapshot_ms\tbind_ms\tcall_ms\tchecksum\tmax_scaled_error\n")
+cat("build\tlang\tthreads\tround\toutputs\tcompile_ms\tbind_ms\tcall_ms\tchecksum\tmax_scaled_error\n")
 for (i in -1:reps) {
     b <- B[, i + 2L]
     results <- times <- list()

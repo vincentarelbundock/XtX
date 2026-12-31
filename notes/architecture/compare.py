@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from scipy.special import expit
 import XtX
-from XtX._prepared import prepare
+from XtX import design_prepare
 
 
 def logistic(X, b, y, offset, a):
@@ -36,7 +36,7 @@ with TemporaryDirectory(dir=".arch") as tmp:
     for threads in (1, 4):
         XtX.options(threads=threads)
         expected = logistic(X, b, y, offset, a)
-        step = prepare(logistic, X, fixed={"y": y}, rows=("offset", "a"))
+        step = design_prepare(logistic, X, fixed={"y": y}, rows=("offset", "a"))
         script = f"""
 options(xtx.threads = {threads}L)
 library(XtX)
@@ -61,7 +61,7 @@ a <- v(n)
 offset <- v(n)
 close(f)
 expected <- logistic(X, b, y, offset, a)
-step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y), rows = c("offset", "a"))
+step <- XtX::design_prepare(logistic, X, fixed = list(y = y), rows = c("offset", "a"))
 out <- file("output", "wb")
 for (i in 1:7) {{
     wanted <- c("value", "gradient", "hessian")[as.logical(intToBits(i)[1:3])]

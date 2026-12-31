@@ -47,10 +47,10 @@ def logistic(X, b, y):
 
 
 if "prepared" in methods:
-    from XtX._prepared import prepare
+    from XtX import design_prepare
 
     start = perf_counter()
-    step = prepare(logistic, X, fixed={"y": y}, coefficients="b")
+    step = design_prepare(logistic, X, fixed={"y": y}, coefficients="b")
     prep = 1000 * (perf_counter() - start)
 
 
@@ -73,26 +73,9 @@ def prepared(full):
     return step(b=b) if full else step(b=b, outputs="gradient")
 
 
-# "native" opts into this comparison in both hosts. Python's bound baseline
-# calls the existing interpreter entry point directly, not a native callback.
-# Compile and bind once, leaving only tile_expr and its result allocation timed.
-if "native" in methods:
-    from XtX import _core
-    from XtX._prepared import _compile, _snapshot
-
-    roots, literals, variants = _compile(logistic, "b", ("y",))
-    assert tuple(name for name, _ in roots) == ("gradient", "hessian")
-    matrix, _, _ = _snapshot(X)
-    inputs = (y,) + literals
-    bound = {}
-    for output in outputs:
-        mask = 3 if output == "full" else 1
-        ops, active, uses_beta, g, h, total = variants[mask - 1]
-        args = tuple(inputs[j] for j in active)
-        bound[output] = (matrix, b if uses_beta else None, ops, args, g, h, total, threads)
-
-
 calls = dict(dispatch=dispatch, block=block, prepared=prepared)
+if not methods or set(methods) - calls.keys():
+    raise ValueError("Python METHODS must contain dispatch, block or prepared.")
 assert set(outputs) <= {"gradient", "full"} and reps > 0
 jobs = [(method, output) for output in outputs for method in methods]
 if dense and os.getenv("SKIP_SLOW") == "1" and ("dispatch", "full") in jobs:
@@ -107,20 +90,11 @@ for i in range(reps + 1):
     for job in reversed(jobs) if i % 2 else jobs:
         method, output = job
         full = output == "full"
-        if method == "native":
-            fn, args = _core.tile_expr, bound[output]
-        else:
-            fn, args = calls[method], (full,)
+        fn = calls[method]
         start = perf_counter()
-        value = fn(*args)
+        value = fn(full)
         times[job].append(1000 * (perf_counter() - start))
-        if method == "native":
-            assert value is not None, job
         if i == 0:
-            if method == "native":
-                hessian, gradient, _ = value
-                assert (hessian is not None) == full
-                value = dict(gradient=gradient, hessian=hessian) if full else dict(gradient=gradient)
             results[job] = value
         del value  # Keep releasing the previous result outside the next measurement.
 
@@ -146,8 +120,7 @@ for job, z in results.items():
         assert np.max(diff) < 1e-8, (job, name, np.max(diff))
         error = max(error, np.max(diff))
     first, *raw = times[job]
-    name = "bound" if method == "native" else method
-    print(os.environ["REVISION"], "Python", versions, threads, label, n, p, name, output,
+    print(os.environ["REVISION"], "Python", versions, threads, label, n, p, method, output,
           construct, prep if method == "prepared" else "NA", first, median(raw), min(raw), max(raw), peak,
           np.sum(z["gradient"]**2), np.sum(z["hessian"]**2) if full else "NA", error,
           ",".join(map(str, raw)), sep="\t")

@@ -13,7 +13,7 @@ products <- function(X, b) {
     z <- as.vector(X %*% b)
     list(v = sum(z), g = crossprod(X, z), H = crossprod(X, X * z))
 }
-step <- XtX:::xtx_prepare_rows(products, matrix(1, 8L, p))
+step <- XtX::design_prepare(products, matrix(1, 8L, p))
 b <- rep(1, p)
 stopifnot(identical(step(b = b, outputs = "v"), list(v = 8 * p)),
           identical(step(b = b, outputs = "g"), list(g = rep(8 * p, p))))

@@ -46,9 +46,9 @@ def trial(X, b, y):
 def evaluator(method, M, y):
     X = M if method == "numpy" else XtX.from_array(M)
     if method == "prepared":
-        from XtX._prepared import prepare
+        from XtX import design_prepare
 
-        step = prepare(logistic, X, fixed={"y": y})
+        step = design_prepare(logistic, X, fixed={"y": y})
         return lambda b, second: step(b=b, outputs=None if second else ("value", "gradient"))
 
     def evaluate(b, second):

@@ -9,8 +9,8 @@ logistic <- function(X, b, y) {
     p <- plogis(as.vector(X %*% b))
     list(g = crossprod(X, y - p), H = crossprod(X, X * (p * (1 - p))))
 }
-bind <- XtX:::xtx_compile_rows(logistic, rows = "y")
-fixed <- XtX:::xtx_compile_rows(logistic, fixed = "y")
+bind <- XtX::design_compile(logistic, rows = "y")
+fixed <- XtX::design_compile(logistic, fixed = "y")
 elapsed <- function(call) {
     start <- Sys.time()
     force(call)

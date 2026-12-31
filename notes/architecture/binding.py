@@ -1,4 +1,4 @@
-"""Time the full creation of a callable separately from taking ownership."""
+"""Time compilation and two bindings with the same input data."""
 from time import perf_counter
 
 import numpy as np
@@ -7,7 +7,6 @@ from formulaic import model_matrix
 from scipy.special import expit
 
 import XtX
-from XtX._prepared import _own_rows
 
 XtX.options(threads=1)
 
@@ -25,23 +24,23 @@ def run(n):
     y = rng.integers(2, size=n).astype(float)
     for i in range(18):
         start = perf_counter()
-        bind = _own_rows(X, fixed={"y": y})
+        plan = XtX.design_compile(logistic, fixed="y")
         ready = perf_counter()
-        step = bind(logistic)
-        compiled = perf_counter()
-        another = bind(logistic)
+        step = plan.bind(X, fixed={"y": y})
+        bound = perf_counter()
+        another = plan.bind(X, fixed={"y": y})
         end = perf_counter()
-        print("Python", n, i, 1000 * (ready - start), 1000 * (compiled - ready),
-              1000 * (end - compiled), sep="\t")
+        print("Python", n, i, 1000 * (ready - start), 1000 * (bound - ready),
+              1000 * (end - bound), sep="\t")
         # Releasing a previous snapshot can free several large arrays.
         if i < 17:
-            del step, another, bind
+            del step, another, plan
     b = np.zeros(X.shape[1])
     first, second = step(b=b), another(b=b)
     for key in first:
         np.testing.assert_array_equal(first[key], second[key])
 
 
-print("host", "n", "iteration", "ownership_ms", "bind_ms", "rebind_ms", sep="\t")
+print("host", "n", "iteration", "compile_ms", "bind_ms", "rebind_ms", sep="\t")
 for n in (100, 200000, 5000000):
     run(n)

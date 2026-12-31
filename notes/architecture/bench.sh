@@ -2,7 +2,8 @@
 # From the worktree root after installing both packages:
 #   bash notes/architecture/bench.sh --smoke
 #   THREADS=4 LANGUAGES=R bash notes/architecture/bench.sh f fg
-#   METHODS='dispatch block prepared native' bash notes/architecture/bench.sh small
+#   LANGUAGES=R METHODS='dispatch block prepared native' bash notes/architecture/bench.sh small
+#   REVISION=main METHODS='dispatch block' bash notes/architecture/bench.sh --smoke
 #   SKIP_SLOW=1 bash notes/architecture/bench.sh > measurements.tsv
 # One process per language, thread budget and case. To isolate a peak RSS:
 #   METHODS=prepared OUTPUTS=gradient bash notes/architecture/bench.sh 128
@@ -10,16 +11,27 @@
 ulimit -c 0
 set -euo pipefail
 ulimit -v 33554432
-export MALLOC_ARENA_MAX=2 R_LIBS="$PWD/.arch/lib"
-export REVISION="$(git rev-parse --short=12 HEAD)" SMOKE=0
+export MALLOC_ARENA_MAX=2 R_LIBS="${R_LIBS:-$PWD/.arch/lib}"
+export REVISION="${REVISION:-$(git rev-parse --short=12 HEAD)}" SMOKE=0
 export METHODS="${METHODS:-dispatch block prepared}" OUTPUTS="${OUTPUTS:-gradient full}"
-# "native" uses a hand-written R callback and the prebound Python interpreter.
-if [[ " $METHODS " == *" native "* && " ${LANGUAGES:-R python} " == *" R "* ]]; then
-    if [[ ! -f .arch/native.so || notes/architecture/native.c -nt .arch/native.so ||
-          .arch/lib/XtX/include/xtx_tiles.h -nt .arch/native.so ]]; then
-        cp notes/architecture/native.c .arch/native.c
-        (cd .arch && PKG_CPPFLAGS=-I./lib/XtX/include R CMD SHLIB --preclean native.c) >&2
+# Only R has a public native tile callback.
+python_methods=()
+for method in $METHODS; do
+    case $method in
+        dispatch|block|prepared) python_methods+=("$method") ;;
+        native) ;;
+        *) echo "Unknown method $method" >&2; exit 2 ;;
+    esac
+done
+if [[ " $METHODS " == *" native "* ]]; then
+    if [[ " ${LANGUAGES:-R python} " != *" R "* ]]; then
+        echo "The native callback requires R in LANGUAGES." >&2
+        exit 2
     fi
+    include=$(Rscript -e 'cat(system.file("include", package = "XtX", mustWork = TRUE))')
+    mkdir -p .arch
+    cp notes/architecture/native.c .arch/native.c
+    (cd .arch && PKG_CPPFLAGS="-I$include" R CMD SHLIB --preclean native.c) >&2
 fi
 default=(small f fg f5 fg5 10 128 512)
 if [[ ${1:-} == --smoke ]]; then
@@ -53,7 +65,8 @@ for t in ${THREADS:-1 4}; do
             case $lang in
                 R) Rscript notes/architecture/bench.R "$tag" "$n" "${REPS:-$reps}" ;;
                 python)
-                    python/.venv/bin/python notes/architecture/bench.py "$tag" "$n" "${REPS:-$reps}" ;;
+                    if (( ${#python_methods[@]} == 0 )); then continue; fi
+                    METHODS="${python_methods[*]}" "${PYTHON:-python/.venv/bin/python}" notes/architecture/bench.py "$tag" "$n" "${REPS:-$reps}" ;;
                 *) echo "Unknown language $lang" >&2; exit 2 ;;
             esac
         done

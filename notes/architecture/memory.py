@@ -2,7 +2,7 @@
 from pathlib import Path
 import numpy as np
 import XtX
-from XtX._prepared import prepare
+from XtX import design_prepare
 
 
 def products(X, b):
@@ -12,7 +12,7 @@ def products(X, b):
 
 XtX.options(threads=1)
 p = 24000
-step = prepare(products, np.ones((8, p)))
+step = design_prepare(products, np.ones((8, p)))
 b = np.ones(p)
 assert step(b=b, outputs="v") == {"v": 8. * p}
 result = step(b=b, outputs="g")

@@ -41,7 +41,7 @@ if ("native" %in% methods) {
 prep <- NA_real_
 if ("prepared" %in% methods) {
     start <- Sys.time()
-    step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y), coefficients = "b")
+    step <- XtX::design_prepare(logistic, X, fixed = list(y = y), coefficients = "b")
     prep <- elapsed(start)
 }
 

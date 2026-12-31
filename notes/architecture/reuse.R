@@ -24,7 +24,7 @@ d <- data.frame(x = rnorm(n), f = factor(sample(rep_len(1:100, n))))
 X <- design_matrix(~ x + f, d)
 y <- as.double(rpois(n, exp(0.3 * d$x)))
 B <- matrix(rnorm(ncol(X) * (reps + 2L)) / 10, ncol(X))
-bind <- XtX:::xtx_own_rows(X, fixed = list(y = y))
+bind <- function(fun) design_prepare(fun, X, fixed = list(y = y))
 # The R block keeps the one-column predictor. as.vector() would force it
 # before the graph can combine all three reductions.
 calls <- list(

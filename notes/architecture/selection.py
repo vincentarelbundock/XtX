@@ -12,7 +12,6 @@ for key in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS"):
 
 import numpy as np
 import XtX
-from XtX._prepared import _own_rows
 
 XtX.options(threads=threads)
 print("Python", XtX.__file__, "threads", XtX.options()["threads"], file=sys.stderr)
@@ -40,12 +39,12 @@ X = XtX.from_array(M)
 y = (v[n * p:n * p + n] > 0).astype(float)
 B = v[n * p + n:].reshape((-1, p)) / 8
 start = perf_counter()
-bind = _own_rows(X, fixed={"y": y})
+plan = XtX.design_compile(logistic, fixed="y")
 ready = perf_counter()
-step = bind(logistic)
+step = plan.bind(X, fixed={"y": y})
 bound = perf_counter()
 select = dict(value="value", gradient="gradient", hessian="hessian", all=None)
-print("build\tlang\tthreads\tround\toutputs\tsnapshot_ms\tbind_ms\tcall_ms\tchecksum\tmax_scaled_error")
+print("build\tlang\tthreads\tround\toutputs\tcompile_ms\tbind_ms\tcall_ms\tchecksum\tmax_scaled_error")
 for i, b in enumerate(B, -1):
     results, times = {}, {}
     for key in reversed(select) if i % 2 else select:

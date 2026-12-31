@@ -33,9 +33,9 @@ for p in map(int, sys.argv[1:]):
                      legacy=lambda: X.crossprod(weights=w),
                      blas=lambda: M.T @ (w[:, None] * M))
         if os.environ["PREPARED"] == "1":
-            from XtX._prepared import prepare
+            from XtX import design_prepare
 
-            step = prepare(products, X, fixed={"w": w})
+            step = design_prepare(products, X, fixed={"w": w})
             calls["prepared"] = lambda: step(b=b, outputs="hessian")["hessian"]
         ref = M.T @ (w[:, None] * M)
         raw = {key: [] for key in calls}

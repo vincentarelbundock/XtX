@@ -23,7 +23,7 @@ for (p in as.integer(commandArgs(TRUE))) {
                       legacy = function() crossprod(X, weights = w),
                       blas = function() crossprod(M, M * w))
         if (Sys.getenv("PREPARED") == "1") {
-            step <- XtX:::xtx_prepare_rows(products, X, fixed = list(w = w))
+            step <- XtX::design_prepare(products, X, fixed = list(w = w))
             calls$prepared <- function() step(b = b, outputs = "hessian")$hessian
         }
         ref <- crossprod(M, M * w)

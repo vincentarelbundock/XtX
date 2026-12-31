@@ -1,6 +1,6 @@
-## From the architecture worktree, with the private XtX build installed:
+## From the architecture worktree, with the desired XtX build installed:
 ## ulimit -c 0
-## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R
+## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R --dense
 ## Optional argument points to XtX.fit/R/objective.R in a sibling checkout.
 ## Append --dense for eight measured rounds and one warm-up (iteration 0).
 ## Run main with --reference after the objective path, then the draft without it.
@@ -10,14 +10,22 @@
 options(xtx.threads = 1L)
 library(XtX)
 args <- commandArgs(TRUE)
-path <- if (length(args) && args[[1L]] != "--dense") args[[1L]] else "../XtX.fit/R/objective.R"
 reference <- "--reference" %in% args
+args <- args[args != "--reference"]
+path <- if (length(args) && !startsWith(args[[1L]], "--")) {
+    first <- args[[1L]]
+    args <- args[-1L]
+    first
+} else "../XtX.fit/R/objective.R"
 trace_path <- Sys.getenv("XTX_TRACE")
 if (!"--dense" %in% args && !nzchar(trace_path)) stop("Set XTX_TRACE to a comparison file")
 baseline <- if (reference || "--dense" %in% args) list() else readRDS(trace_path)
-fit <- new.env(parent = globalenv())
-sys.source(path, envir = fit)
-cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n", file = stderr())
+message("XtX ", find.package("XtX"))
+if (reference) {
+    fit <- new.env(parent = globalenv())
+    sys.source(path, envir = fit)
+    message("objective.R MD5 ", unname(tools::md5sum(path)))
+}
 
 ## Use the same objective implementation as XtX.fit on one side. On the
 ## other, define its row mathematics explicitly. A zero-weight row must
@@ -61,10 +69,12 @@ poisson_products <- function(X, b, y, active, a, offset) {
 
 objectives <- list(logistic = logistic_products, poisson = poisson_products)
 methods_for <- function(family, X, y, a, offset) {
-    kind <- fit$xo_objective(family, y, NULL, NULL)$kind
-    rows <- fit$xo_rows(kind, y, a, NULL)
-    if (reference) return(list(original = function(b, second) fit$xo_products(X, b, rows, offset, second)))
-    step <- XtX:::xtx_prepare_rows(objectives[[family]], X,
+    if (reference) {
+        kind <- fit$xo_objective(family, y, NULL, NULL)$kind
+        rows <- fit$xo_rows(kind, y, a, NULL)
+        return(list(original = function(b, second) fit$xo_products(X, b, rows, offset, second)))
+    }
+    step <- XtX::design_prepare(objectives[[family]], X,
                                    fixed = list(y = y, active = as.double(a != 0)),
                                    rows = c("a", "offset"))
     force(offset)
@@ -139,7 +149,7 @@ time_fits <- function(n, matched = FALSE) {
             active <- a != 0
             fun <- if (matched) logistic_shared else logistic_products
             fixed <- if (matched) list(y = y * active, active = active) else list(y = y, active = as.double(active))
-            step <- XtX:::xtx_prepare_rows(fun, X, fixed = fixed, rows = c("a", "offset"))
+            step <- XtX::design_prepare(fun, X, fixed = fixed, rows = c("a", "offset"))
             products <- function(b, second) {
                 out <- if (!second) c("value", "gradient")
                 step(b = b, a = a, offset = offset, outputs = out)
@@ -191,7 +201,7 @@ time_dense <- function(threads) {
             active <- a != 0
             response <- y * active
             if (method == "prepared") {
-                step <- XtX:::xtx_prepare_rows(logistic_shared, X, fixed = list(y = response, active = active),
+                step <- XtX::design_prepare(logistic_shared, X, fixed = list(y = response, active = active),
                                                rows = c("a", "offset"))
                 products <- function(b, second) {
                     out <- if (!second) c("value", "gradient")
@@ -228,8 +238,7 @@ time_dense <- function(threads) {
     cat("n\tp\tthreads\titeration\tposition\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\tobjective_diff\n")
     methods <- c(if (reference) "block" else "prepared", "dispatch", "base")
     for (i in 0:8) {
-        ## Rotate each pair of forward and reverse rounds. With all four
-        ## methods each occupies each position twice after the warm-up.
+        ## Rotate each pair of forward and reverse rounds.
         if (i %% 2L) methods <- c(methods[-1L], methods[1L])
         order <- if (i %% 2L) methods else rev(methods)
         batch <- list()
@@ -255,9 +264,9 @@ if ("--dense" %in% args) {
     quit(save = "no")
 }
 
-if (length(args) >= 3L && args[2] == "--time") {
+if (length(args) >= 2L && args[1] == "--time") {
     options(xtx.threads = 4L)
-    time_fits(as.integer(args[3]), matched = length(args) >= 4L && args[4] == "matched")
+    time_fits(as.integer(args[2]), matched = length(args) >= 3L && args[3] == "matched")
     quit(save = "no")
 }
 

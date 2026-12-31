@@ -21,7 +21,7 @@ block <- function(b) {
 elapsed <- function(start) 1000 * as.numeric(difftime(Sys.time(), start, units = "secs"))
 batch <- function(prepared) {
     t0 <- Sys.time()
-    step <- if (prepared) XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y)) else block
+    step <- if (prepared) XtX::design_prepare(logistic, X, fixed = list(y = y)) else block
     setup <- elapsed(t0)
     times <- numeric(25)
     checksum <- 0
