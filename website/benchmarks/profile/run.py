@@ -19,6 +19,7 @@ from launch import PY, run
 SEED, GROUPS, THREADS, BLAS, REPS = 4601, 64, 4, 1, 3
 CPUS = "0,2,4,6"
 LIMIT = 2e-8
+EXTRA = 6
 METHODS = ("base-r", "xtx-r", "numpy", "xtx-python")
 MODES = ("ready", "build")
 LAYOUTS = ("mixed", "interaction", "continuous")
@@ -72,8 +73,8 @@ def metadata():
                if line.startswith("model name"))
     return dict(revision=(BUILD / "rev").read_text().strip(), sourceHash=digest(manifest),
                 box=cpu, platform=f"{platform.system()} {platform.release()}",
-                threads=THREADS, blas=BLAS, cpus=CPUS, groups=GROUPS, reps=REPS, seed=SEED,
-                timing="Median milliseconds per call across three batches after one warmup. Range shows minimum and maximum.")
+                threads=THREADS, blas=BLAS, cpus=CPUS, groups=GROUPS, reps=REPS, extra=EXTRA, seed=SEED,
+                timing="Median milliseconds per call across three or nine batches. The range shows minimum and maximum.")
 
 
 def fixtures(folder, n, p, layout):
@@ -111,10 +112,9 @@ def compare(path, reference, length):
     return maximum
 
 
-def panel(folder, layout, n, p, method):
+def panel(folder, layout, n, p, method, ops, reps, *, baseline=False):
     cmd = ["Rscript", "--vanilla", HERE / "panel.R"] if method.endswith("-r") else [PY, HERE / "panel.py"]
-    ops = PILOT if n == 1_000_000 else IDS
-    args = [folder, layout, n, p, THREADS, REPS, method, "both", ",".join(ops)]
+    args = [folder, layout, n, p, THREADS, reps, method, "both", ",".join(ops)]
     output = run("final", cmd + args, THREADS, BLAS, CPUS)
     samples = {}
     for line in output.splitlines():
@@ -127,7 +127,7 @@ def panel(folder, layout, n, p, method):
     for mode, op in itertools.product(MODES, ops):
         path = folder / f"check-{mode}-{op}"
         reference = folder / f"base-{op}"
-        if method == "base-r" and mode == "ready":
+        if baseline and mode == "ready":
             path.replace(reference)
             path = reference
         error = compare(path, reference, lengths(n, p)[op])
@@ -135,16 +135,37 @@ def panel(folder, layout, n, p, method):
             path.unlink()
         raw = {}
         times = []
-        for i in range(1, REPS + 1):
+        for i in range(1, reps + 1):
             ms, batch = samples.pop((mode, op, i))
             times.append(ms)
             raw[f"ms{i}"], raw[f"batch{i}"] = ms, batch
         rows.append(dict(op=op, layout=layout, n=n, p=p, threads=THREADS, method=method,
                          mode=mode, ms=median(times), low=min(times), high=max(times),
-                         reps=REPS, error=error, **raw))
+                         reps=reps, error=error, **raw))
     if samples:
         raise ValueError(f"Unexpected timing lines: {samples.keys()}")
     return rows
+
+
+def short_or_variable(rows):
+    return {r["op"] for r in rows if r["ms"] < 15 or r["high"] > 3 * r["low"]}
+
+
+def confirm(folder, layout, n, p, method, rows):
+    # Treat both modes alike, irrespective of which was faster.
+    selected = short_or_variable(rows)
+    if not selected:
+        return
+    more = panel(folder, layout, n, p, method, [op for op in IDS if op in selected], EXTRA)
+    original = {(r["op"], r["mode"]): r for r in rows}
+    for r in more:
+        old = original[r["op"], r["mode"]]
+        for i in range(1, EXTRA + 1):
+            for col in ("ms", "batch"):
+                old[f"{col}{REPS+i}"] = r[f"{col}{i}"]
+        times = [old[f"ms{i}"] for i in range(1, REPS + EXTRA + 1)]
+        old.update(ms=median(times), low=min(times), high=max(times), reps=len(times),
+                   error=max(old["error"], r["error"]))
 
 
 def now():
@@ -155,7 +176,7 @@ def publish(dest, rows, meta):
     dest.mkdir(parents=True, exist_ok=True)
     csv_path, js_path = dest / "results.csv.tmp", dest / "results.js.tmp"
     with csv_path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
+        writer = csv.DictWriter(f, fieldnames=max(rows, key=len).keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     meta.update(date=now(), maxError=max(r["error"] for r in rows))
@@ -211,7 +232,9 @@ def main():
                 generated = True
             for old in folder.glob("check-*"):
                 old.unlink()
-            checked = panel(folder, layout, n, p, method)
+            ops = PILOT if n == 1_000_000 else IDS
+            checked = panel(folder, layout, n, p, method, ops, REPS, baseline=method == "base-r")
+            confirm(folder, layout, n, p, method, checked)
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(checked, allow_nan=False))
             temp.replace(path)

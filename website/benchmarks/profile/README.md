@@ -73,11 +73,22 @@ fall below 1e-8 within 40 iterations. See the operation descriptions in
 
 ## Reading the numbers
 
-One warmup per operation and mode sets a batch size targeting 3 ms, capped
-at 512 calls. Each CSV row records three per-call millisecond readings
-(`ms1` through `ms3`) and their call counts (`batch1` through `batch3`).
-The median, minimum and maximum of those readings are `ms`, `low` and `high`.
-They describe this run on this machine. They are not confidence intervals.
+A warmup per operation and mode sets a batch size targeting 3 ms, capped
+at 512 calls. The first three batches determine whether to repeat a pair.
+If either mode has a median below 15 ms or its maximum exceeds three times
+its minimum, measure six more batches of **both** modes for that method
+in a fresh process. The warmup and numerical check run again. This rule
+applies to every method regardless of which one was faster.
+
+The first publication used a separate confirmation sweep after the initial
+grid. Short R calls sometimes took several milliseconds longer than in a
+second process. The runner now schedules that check immediately after the
+initial process. All readings count equally, including the original three.
+The CSV gives the number of batches in `reps`, average milliseconds per call
+in `ms1` through `ms9`, and calls per batch in `batch1` through `batch9`.
+Blank fields indicate that three batches were enough. The median, minimum
+and maximum of the readings are `ms`, `low` and `high`. Ranges describe
+variation on this machine.
 
 Each warmup output is flattened in column-major order, with multiple results
 concatenated in declaration order. Sparse outputs are expanded after timing.
