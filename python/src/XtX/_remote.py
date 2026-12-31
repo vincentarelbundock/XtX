@@ -276,8 +276,14 @@ class RemoteTransposed:
 
     def __matmul__(self, y: Any) -> np.ndarray:
         D = self.design
-        if unwrap(y) is D:
+        other = unwrap(y)
+        if other is D:
             return D.crossprod()
+        if isinstance(other, _RemoteRows) and other._base is D._base:
+            # One scale on each side. A single scaled operand must
+            # contribute its weight once, including its sign.
+            w = other._s if D._s is None else D._s if other._s is None else D._s * other._s
+            return D._base.crossprod(weights=w)
         ys, vec = _responses(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
