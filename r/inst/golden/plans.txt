@@ -77,8 +77,8 @@ collect cross cross
 
 ## the caller gets the prediction
 R: e = D %*% b; m = exp(drop(e)); e; crossprod(D, weights = m); crossprod(D, y - m)
-Python: e = D @ b; m = np.exp(e); e; D.crossprod(weights=m); D.T @ (y - m)
-rows gram cross none predicts 3 1 -1 1 0 1 1 -1 -1 9 0 -1 2 0 -1 4 2 1
+Python: e = D @ b[:, None]; m = np.exp(np.reshape(e, -1)); e; D.crossprod(weights=m); D.T @ (y - m)
+rows gram cross none predicts save product roots 0 ranks 2 3 1 -1 1 0 1 1 -1 -1 9 0 -1 2 0 -1 4 2 1
 collect product gram cross
 
 ## a gradient alone
@@ -276,9 +276,9 @@ drop subtract
 collect gram cross sum
 
 ## shared prediction and reductions
-R: f = E %*% b; e = y - f; f; crossprod(E, w * e); sum(e * e); colSums(E); gram_diagonal(E, weights = w)
-Python: f = E @ b; e = y - f; f; E.T @ (w * e); (e * e).sum(); E.sum(); gram_diagonal(E, weights=w)
-panel product cross colsum gram_diagonal sum
+R: f = E %*% b; e = y - f; f; crossprod(E, e); sum(e * e); colSums(E); gram_diagonal(E, weights = w)
+Python: f = E @ b[:, None]; e = y[:, None] - f; f; E.T @ e; (e * e).sum(); E.sum(); gram_diagonal(E, weights=w)
+panel product cross colsum gram_diagonal sum roots 0 2 -1 3 4 ranks 2 2 1 1 0
 collect product cross sum colsum gram_diagonal
 
 ## only the diagonal
@@ -290,7 +290,7 @@ collect diagonal
 ## share a projected diagonal and a response
 R: diag(crossprod(E, weights = w)); crossprod(E, y); colSums(E)
 Python: np.diagonal(E.crossprod(weights=w)); E.T @ y; E.sum()
-panel diagonal cross colsum
+panel diagonal cross colsum roots 0 1 -1 ranks 1 1 1
 collect diagonal cross colsum
 
 ## full Gram still needed
@@ -327,3 +327,34 @@ together gram
 solve solve solve
 drop gram
 collect solve solve
+
+## shared selection
+R: G = crossprod(D); G[1, 2]; diag(G)
+Python: G = D.crossprod(); G[0, 1]; np.diag(G)
+selection none selection diagonal
+collect selection diagonal
+
+## stream a private product
+R: diag(D %*% V %*% t(D))
+Python: np.diag(D @ V @ D.T)
+stream diagonal none none
+collect diagonal
+
+## contract a retained product
+R: H = D %*% V; H; diag(H %*% t(D))
+Python: H = D @ V; H; np.diag(H @ D.T)
+call product
+contraction diagonal product none
+collect product diagonal
+
+## diagonal through transpose
+R: diag(t(crossprod(D)))
+Python: np.diag(D.crossprod().T)
+diagonal diagonal
+collect diagonal
+
+## ordinary weighted arrays
+R: m = plogis(drop(M %*% b)); m; crossprod(M, y - m); crossprod(M, (m * (1 - m)) * M)
+Python: X = block.input(M); m = expit(X @ b); m; X.T @ (y - m); X.T @ ((m * (1 - m))[:, None] * X)
+rows cross cross none predicts save expit roots 1 ranks 1 6 4 -1 1 0 2 1 -1 -1 15 0 -1 2 0 -1 4 2 1 5 1 3 2 1 -1 4 5 1
+collect expit cross cross

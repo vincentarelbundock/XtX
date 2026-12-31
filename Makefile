@@ -1,4 +1,4 @@
-.PHONY: sync sync-check fuzz-plan hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check fuzz-plan plan-oracle hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
@@ -26,6 +26,16 @@ FUZZ_PLAN = $(or $(TMPDIR),/tmp)/xtx-fuzz-plan
 fuzz-plan: ## Random graphs for the planner of design_fuse(), with ASan and UBSan
 	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c -o $(FUZZ_PLAN)
 	ASAN_OPTIONS=detect_leaks=0 $(FUZZ_PLAN) $(FUZZ_GRAPHS)
+
+# Evaluate small valid graphs twice, with the R and NumPy shape rules.
+ORACLE_GRAPHS ?= 1000000
+ORACLE_SEED ?= 7
+
+plan-oracle: ## Check numeric values, types and shapes against eager graph evaluation
+	@set -eu; d=$$(mktemp -d); trap 'rm -f "$$d/plan.o" "$$d/oracle"; rmdir "$$d"' EXIT; \
+	  $(CC) -std=c99 -O2 -Wall -Wextra -Ic/include -c c/src/plan.c -o "$$d/plan.o"; \
+	  $(CXX) -std=c++17 -O2 -Wall -Wextra -Ic/include tools/plan-oracle.cpp "$$d/plan.o" -o "$$d/oracle"; \
+	  "$$d/oracle" $(ORACLE_GRAPHS) $(ORACLE_SEED)
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)
 	git config core.hooksPath tools/hooks

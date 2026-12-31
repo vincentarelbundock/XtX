@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 set.seed(351)
 dat <- data.frame(x = rnorm(117), g = factor(seq_len(117) %% 5L))

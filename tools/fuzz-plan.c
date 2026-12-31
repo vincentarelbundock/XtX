@@ -198,7 +198,18 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
                         whole(y) && whole(a[2])) fail("a product of integers in double", a[j], p, size);
                 }
                 break;
-            case XTX_STEP_PREDICT: INPUTS(a[0]); INPUTS(a[1]); set[0] = a[0]; set[1] = a[1]; sets = own = 2; break;
+            case XTX_STEP_PREDICT:
+                INPUTS(a[0]);
+                if (len == 3) {
+                    NEED(a[2], "the projected prediction matrix is missing");
+                    own = 1; /* the diagonal can still stream on retry */
+                } else {
+                    INPUTS(a[1]);
+                    own = 2;
+                }
+                set[sets++] = a[0];
+                set[sets++] = a[1];
+                break;
             case XTX_STEP_SOLVE:
                 for (int j = 0; j < len; j++) {
                     if (len < 2 || kind(a[j]) != XTX_OP_SOLVE || arity(a[j]) != 2 ||
@@ -275,6 +286,29 @@ static void check_weight_views(void)
     }
 }
 
+/* A scalar is broadcast only for the row expression using it.
+   A separate sum of that same scalar must not be a panel reduction. */
+static void check_scalar_sum(void)
+{
+    n = 5;
+    m = 0;
+    operation(0, XTX_OP_SAME, 1, NUMBER, 0);
+    operation(1, XTX_EXPR_MUL, 2, X_VECTOR, 0);
+    operation(2, XTX_OP_CROSS, 2, DENSE, 1);
+    operation(3, XTX_OP_COLSUM, 1, DENSE, 0);
+    operation(4, XTX_OP_SUM, 1, 0, 0);
+    memset(state, 0, sizeof state);
+    state[2] = state[3] = state[4] = XTX_OP_REQUESTED;
+    int size = 0;
+    int *p = xtx_plan(n, m, graph, state, OUTSIDE, outside, value, 0, stage, &size);
+    if (!p) fail("no scalar plan", 0, NULL, 0);
+    for (int k = 1; k < size; k += p[k] + 1) if (p[k+1] == XTX_STEP_PANEL) {
+        const int *a = p + k + 2;
+        for (int j = 0; j < a[3]; j++) if (a[4+j] == 4) fail("scalar in panel", 4, p, size);
+    }
+    free(p);
+}
+
 int main(int argc, char **argv)
 {
     long graphs = argc > 1 ? atol(argv[1]) : 3000000;
@@ -282,6 +316,7 @@ int main(int argc, char **argv)
     if (!seed) seed = 1;
     start = seed;
     check_weight_views();
+    check_scalar_sum();
     int most = 0;
     for (graph_number = 0; graph_number < graphs; graph_number++) {
         int any = draw(2), few = draw(3) ? 0 : 1 + draw(2), integers = draw(2), recycle = draw(2), again = 1, size = 0;

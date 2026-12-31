@@ -105,8 +105,11 @@ def random_block(seed):
         made = max((i for i, line in enumerate(lines) if line.startswith(f"{v} = ")), default=None)
         if made is not None and not any(re.search(rf"= .*\b{v}\b", line) for line in lines[made + 1:]):
             result(v)
-    if not out:
-        result(f"X.T @ v{k}")
+    # Mix projected, streamed and full results with the row expressions.
+    env.update(M=rng.normal(size=(n, 4)), V=rng.normal(size=(4, 4)), idx=rng.integers(4, size=3))
+    lines.append("M = inp(M)")
+    result(rng.choice(["np.diag(X @ V @ X.T)", "np.diag(M @ X.T)", "(X.T @ X)[np.ix_(idx, idx)]",
+                       "np.diag(M.T @ M)", "X.sum(axis=0)", "np.linalg.solve(M.T @ M, b)"]))
     return "\n".join([*lines, f"results = [{', '.join(out)}]"]), env
 
 

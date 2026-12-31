@@ -409,6 +409,7 @@ plan_text <- function(code) {
     z <- cos(seq_len(n))
     at <- list(D = design_matrix(~ x + f, d), E = design_matrix(cbind(one = 1, x = d$x, z = z)), w = w, z = z, y = sin(seq_len(n)),
                i = seq_len(n), b = c(0.1, 0.2, 0.3), a = c(1, 2, 3), V = diag(3) + 0.1)
+    at$M <- unname(as.matrix(at$E))
     at$S <- w * at$D
     at$Y <- cbind(at$y, z)
     lines <- strsplit(code, "; ", fixed = TRUE)[[1L]]
@@ -427,9 +428,16 @@ plan_text <- function(code) {
         step <- names(steps)[k]
         name <- function(ids) ifelse(ids < 0L, "none", kind[pmax(ids, 0L) + 1L])
         if (step == "diagonal") return(paste(step, name(s[1L])))
-        if (step == "panel") return(paste(c(step, name(s[4L + seq_len(s[4L])])), collapse = " "))
+        if (step == "panel") {
+            m <- s[4L]
+            j <- 4L + seq_len(m)
+            return(paste(c(step, name(s[j]), "roots", s[j + 2L*m], "ranks", s[j + 3L*m]), collapse = " "))
+        }
         if (step == "rows") {
-            program <- c(s[6:11], s[-seq_len(12L + 3L*s[12L] + s[11L])])
+            m <- s[12L]
+            j <- 12L + seq_len(m)
+            saved <- if (m) c("save", name(s[j]), "roots", s[j + m], "ranks", s[j + 2L*m])
+            program <- c(saved, s[6:11], s[-seq_len(12L + 3L*m + s[11L])])
             return(paste(c(step, name(s[1:3]), if (is.na(s[5L])) "alone" else "predicts", program), collapse = " "))
         }
         if (step == "gram") {

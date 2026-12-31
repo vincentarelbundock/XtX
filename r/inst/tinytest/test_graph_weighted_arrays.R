@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 set.seed(18)
 for (shape in list(c(57L, 5L), c(19L, 1L), c(1L, 1L), c(4L, 4L))) {

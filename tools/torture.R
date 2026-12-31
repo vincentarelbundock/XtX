@@ -25,7 +25,20 @@ gop <- function(D, w = NULL, rhs = NULL) {
     A <- gram_operator(D, w, 1, rhs = rhs)
     list(A$cells, A$compact, A$diagonal, A$transpose, A$mult(seq_len(ncol(D))), A$precondition(diag(ncol(D))[, 1:2]))
 }
+N <- design_matrix(~ x + z, d)
+bn <- seq_len(ncol(N)) / 10
+y <- sin(i)
+Y <- cbind(y, w)
 ops <- list(
+    selection = function() design_fuse({ G <- crossprod(D); list(G[cbind(1:3, 3:1)], diag(G)) }),
+    response_squares = function() design_fuse({ list(crossprod(D), crossprod(D, Y), crossprod(Y)) }),
+    stream = function() design_fuse({ diag(D %*% V %*% t(D)) }),
+    stored = function() design_fuse({
+        r <- y - D %*% b
+        mu <- plogis(r)
+        list(crossprod(D, mu * D), crossprod(D, r), sum(r^2), r)
+    }),
+    panel = function() design_fuse({ list(colSums(N), crossprod(N, y), diag(crossprod(N)), N %*% bn) }),
     gop_rows = function() gop(D, w, cbind(i, i)),
     gop_cells = function() gop(E, w, cbind(i, i)),
     gop_pairs = function() gop(pairs),

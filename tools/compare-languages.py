@@ -52,6 +52,13 @@ MEMORY_TERMS = [("poly(z, 2)", "poly(z, 2)"), ("C(f, contr.sum)", "C(f, contr.su
 # operands. A bound of 0 is for equal numbers. Arrays by group have the groups first in Python and last in R. A pattern
 # in fourth place is for the formulas with which the operation must be an error: the data changed, or have a new level.
 MEMORY = [
+    ("design_fuse({crossprod(D)[I, J, drop = FALSE]})",
+     "XtX.design_fuse(g=lambda: (D.T @ D)[np.ix_(I, J)])['g']", "A[:, I].T @ A[:, J]"),
+    ("design_fuse({diag(D %*% V %*% t(D))})",
+     "XtX.design_fuse(q=lambda: np.diag(D @ V @ D.T))['q']", "((A @ aV) * A).sum(1)"),
+    ("design_fuse({diag(M %*% t(D))})",
+     "XtX.design_fuse(q=lambda: np.diag(M @ D.T))['q']", "(abs(M) * A).sum(1)"),
+    ("design_fuse({diag(crossprod(M))})", "plain_diagonal(M)", "(M * M).sum(0)"),
     ("as.matrix(D)", "np.asarray(D)", "0 * A + A.max(0)"),  # (poly() and bs() are accurate to the size of a column)
     ("D %*% b", "D @ b", "A @ ab"),
     ("D %*% B", "D @ B", "A @ aB"),
@@ -173,6 +180,13 @@ def to_r(v):
     return f"c({', '.join(items)})"
 
 
+def plain_diagonal(matrix):
+    with XtX.design_fuse() as block:
+        x = block.input(matrix)
+        block.output(diagonal=np.diag(x.T @ x))
+    return block["diagonal"]
+
+
 def flat(values):
     return np.concatenate([np.ravel(v) for v in values.values()])
 
@@ -234,7 +248,7 @@ def case(seed, kind, operations):
     warnings.simplefilter("ignore")
     (formula_r, formula), shared = draw(seed, kind)
     rng, d = np.random.default_rng([seed, 1]), shared["d"]
-    env = {"np": np, "XtX": XtX, "flat": flat, "rows": rows, "design": design, "d": d}
+    env = {"np": np, "XtX": XtX, "plain_diagonal": plain_diagonal, "flat": flat, "rows": rows, "design": design, "d": d}
     code = [f"d <- {to_r(d)}"]
     if kind == "memory":
         D = env["D"] = design(formula, d)
@@ -264,6 +278,7 @@ def case(seed, kind, operations):
         for name, size, most in (("I", p, p), ("J", p, p), ("rows", n, n)):
             i = rng.integers(0, size, rng.integers(1, most + 1))
             operands[name] = i
+        operands["M"] = rng.normal(size=(n, p))
         labels = shared["keys"][np.unique(codes)]
         code.append(f"labels <- as.character({to_r(labels)})")
         env["masks"] = [by == v for v in labels]

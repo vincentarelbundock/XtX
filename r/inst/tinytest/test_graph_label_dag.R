@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 ## Each update reuses one graph result twice. Label lookup should visit

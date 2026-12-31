@@ -74,4 +74,18 @@ expect_true(after[2L] > 0L)
 expect_equal(after[1L], threads)
 mu <- plogis(drop(X %*% b))
 expect_equal(z[[2L]], crossprod(X, (mu * (1 - mu)) * X))
+
+# The same single-worker call with a Hessian larger than its packed
+# design panel should leave the entire BLAS team available.
+X <- matrix(rnorm(512L * 384L), 512L)
+b <- rep(0.01, ncol(X))
+y <- runif(nrow(X))
+invisible(state())
+z <- design_fuse({
+    mu <- plogis(drop(X %*% b))
+    list(crossprod(X, y - mu), crossprod(X, (mu * (1 - mu)) * X))
+})
+expect_equal(state(), c(threads, 0L))
+mu <- plogis(drop(X %*% b))
+expect_equal(z[[2L]], crossprod(X, (mu * (1 - mu)) * X))
 options(old)

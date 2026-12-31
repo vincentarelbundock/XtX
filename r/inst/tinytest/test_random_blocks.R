@@ -72,7 +72,13 @@ random_block <- function(seed) {
         made <- max(grep(paste0("^", v, " <- "), lines), 0L)
         if (made && !any(grepl(paste0("<- .*\\b", v, "\\b"), lines[-seq_len(made)]))) result(v)
     }
-    if (!length(out)) result("crossprod(X, v%d)", k)
+    ## Also vary output requirements independently of the row expressions.
+    env$M <- matrix(rnorm(n * 4L), n)
+    env$V <- matrix(rnorm(16L), 4L)
+    env$idx <- sample.int(4L, 3L, replace = TRUE)
+    result("%s", sample(c("diag(X %*% V %*% t(X))", "diag(M %*% t(X))",
+                    "crossprod(X)[idx, idx]", "diag(crossprod(M))", "colSums(X)",
+                    "solve(crossprod(M), b)"), 1L))
     code <- c(lines, sprintf("list(%s)", paste(out, collapse = ", ")))
     list(code = code, f = eval(parse(text = c("function() {", code, "}")), env))
 }

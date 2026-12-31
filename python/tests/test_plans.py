@@ -33,6 +33,7 @@ def _text(code):
     names["Y"] = np.column_stack([names["y"], z])
     with XtX.design_fuse() as block:
         names["block"], out = block, []
+        names["M"] = np.column_stack([np.ones(40), x, z])
         for line in code.split("; "):
             name, equal, expression = line.partition(" = ")
             if equal and name.isalpha():
@@ -50,9 +51,13 @@ def _text(code):
         if step == "diagonal":
             return kind(s[:1])
         if step == "panel":
-            return kind(s[4:4 + s[3]])
+            m = s[3]
+            return [*kind(s[4:4+m]), "roots", *s[4+2*m:4+3*m], "ranks", *s[4+3*m:4+4*m]]
         if step == "rows":
-            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *s[5:11], *s[12 + 3*s[11] + s[10]:]]
+            m = s[11]
+            saved = ["save", *kind(s[12:12+m]), "roots", *s[12+m:12+2*m], "ranks", *s[12+2*m:12+3*m]] if m else []
+            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *saved,
+                    *s[5:11], *s[12 + 3*m + s[10]:]]
         if step == "gram":
             return [*kind(s[:1]), *(v for j in range(3, len(s), 3) for v in (*kind(s[j:j + 1]), s[j + 2]))]
         return [] if step == "again" else kind(s)
@@ -60,6 +65,6 @@ def _text(code):
     return [" ".join(map(str, [step, *line(step, s)])) for step, s in steps]
 
 
-@pytest.mark.parametrize("code, steps", _blocks())
+@pytest.mark.parametrize("code, steps", list(_blocks()))
 def test_same_plan_as_r(code, steps):
     assert _text(code) == steps

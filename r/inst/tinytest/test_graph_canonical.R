@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 D <- design_matrix(cbind(one = 1, x = 1:30, y = (1:30)^2))
 y <- as.double(seq_len(nrow(D)))

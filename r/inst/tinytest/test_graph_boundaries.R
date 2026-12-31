@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 ## Compare values and inspect the plan before forcing any of the outputs.
