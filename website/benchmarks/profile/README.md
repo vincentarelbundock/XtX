@@ -5,7 +5,10 @@ Run from the repository root on Linux. The runner expects the study's archived
 SciPy, pandas and Formulaic, and R with Matrix and microbenchmark. To recreate
 a missing archive, use `bash notes/architecture/study/build.sh <revision> final`
 with the revision in the published metadata. For the initial publication the archived package
-revision was `d01018a9`. The build script requires a fresh destination. The runner checks the archived source manifest before measuring.
+revision was `d01018a9`. The build script requires a fresh destination. To
+keep multiple builds, change `final` to a new name when building and pass
+`--archive NAME` to the runner. It checks the archived source manifest before
+measuring.
 
 ```sh
 ulimit -c 0
@@ -63,7 +66,7 @@ subtracts column means. Sparse conversion requests compressed sparse columns.
 QR solves for the first four responses. The logistic step returns the score
 and information at the first prediction vector with no penalty. Both
 XtX bindings fix the outcome during preparation and pass the coefficients
-at evaluation. The published step timings come from a separate rerun of
+at evaluation. The first publication used a separate rerun of
 all four methods after aligning that choice.
 
 Full logistic and Poisson fits start at zero, penalize every coefficient including any

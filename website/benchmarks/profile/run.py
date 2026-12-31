@@ -74,7 +74,7 @@ def metadata():
     return dict(revision=(BUILD / "rev").read_text().strip(), sourceHash=digest(manifest),
                 box=cpu, platform=f"{platform.system()} {platform.release()}",
                 threads=THREADS, blas=BLAS, cpus=CPUS, groups=GROUPS, reps=REPS, extra=EXTRA, seed=SEED,
-                timing="Median milliseconds per call across three or nine batches. The range shows minimum and maximum.")
+                timing="Median milliseconds per call across three or nine batches.")
 
 
 def fixtures(folder, n, p, layout):
@@ -115,7 +115,7 @@ def compare(path, reference, length):
 def panel(folder, layout, n, p, method, ops, reps, *, baseline=False):
     cmd = ["Rscript", "--vanilla", HERE / "panel.R"] if method.endswith("-r") else [PY, HERE / "panel.py"]
     args = [folder, layout, n, p, THREADS, reps, method, "both", ",".join(ops)]
-    output = run("final", cmd + args, THREADS, BLAS, CPUS)
+    output = run(BUILD.name, cmd + args, THREADS, BLAS, CPUS)
     samples = {}
     for line in output.splitlines():
         mode, op, rep, batch, ms = line.split("\t")
@@ -189,11 +189,16 @@ def publish(dest, rows, meta):
 
 
 def main():
+    global BUILD
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", default=BUILD.name, help="Name of the build under .arch/study")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--smoke", action="store_true")
     mode.add_argument("--full", action="store_true")
     args = parser.parse_args()
+    if not args.archive or args.archive in (".", "..") or Path(args.archive).name != args.archive:
+        parser.error("--archive must be a build name")
+    BUILD = BUILD.with_name(args.archive)
     home = ROOT / ".arch/profile"
     work = home / ("smoke" if args.smoke else "full")
     work.mkdir(parents=True, exist_ok=True)
