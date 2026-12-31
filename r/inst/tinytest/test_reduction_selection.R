@@ -207,4 +207,12 @@ local({
         expect_identical(wide$zx, z$zx)
         expect_identical(wide$gram, step(u = u, w = w, outputs = "gram")$gram)
     }
+
+    ## Unit weights cannot signal the risk in the numeric column.
+    d$x[] <- 0
+    d$x[1:5] <- u[1:5]
+    step <- bind(list(X = design_matrix(~ x + f, d), Z = Z))
+    z <- step(u = rep(1, n), w = w, outputs = c("score", "gram"))
+    expect_identical(z$score[2], 1)
+    expect_identical(z$gram[1, 2], 1)
 })

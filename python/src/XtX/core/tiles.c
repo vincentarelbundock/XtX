@@ -811,7 +811,7 @@ enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
 
 /* A mapped design may also appear in a product with a general
    design. Choose storage per contraction, not across the whole program. */
-static void column_panel(row_panel *x, const plan *q, int block, int threads)
+static void column_panel(row_panel *x, const plan *q, int block)
 {
     x->active = q->active;
     x->intercept = -1;
@@ -837,9 +837,15 @@ static void column_panel(row_panel *x, const plan *q, int block, int threads)
                                 t->nn ? t->num[0]+q->n*k : NULL};
         }
     }
-    /* The intercept is the sum of the indicators including the omitted
-       level. Trade its slot for that level in one factor. Predictions
-       still read the original coefficients in their original order. */
+}
+
+/* The intercept is the sum of the indicators including the omitted
+   level. Trade its slot for that level in one factor. Predictions
+   still read the original coefficients in their original order.
+   This requires both weight and product range screens so either can
+   trigger a retry in row order. Only the paired path checks both. */
+static void partition_intercept(row_panel *x, const plan *q, int threads)
+{
     if (x->intercept != 0 || x->columns[0].col != 0 || x->columns[0].index || x->columns[0].value) return;
     /* Bound the cost of summing level margins across a Gram by a
        row scan. Use only this design and the requested thread budget
@@ -1440,10 +1446,13 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
     if (block > EXPR_ROWS) block = EXPR_ROWS;
     row_panel base[XTX_EXPR_MAX] = {0};
+    p.paired = can_pair_products();
     if (!codes) for (int j = 0; j < nd; j++) {
         if (!p.gather[j] || !d[j].S || !d[j].validated) continue;
         plan q = {.n=n,.p=d[j].p};
-        if (layout(&q,d[j].S)) column_panel(base+j,&q,block,threads);
+        if (!layout(&q,d[j].S)) continue;
+        column_panel(base+j,&q,block);
+        if (p.paired) partition_intercept(base+j,&q,threads);
     }
     /* Retain computed dense weights only within a shared budget.
        Mixed contractions also need general rows of any mapped operand. */
@@ -1528,7 +1537,6 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             x->value = xtx_alloc((size_t)d[j].p*block,sizeof(double));
         }
     }
-    p.paired = can_pair_products();
     /* Second-order losses in a double correction grow on the scale
        (n*epsilon)^2 times the largest term. Use the wide path when
        nonzero contributions leave a reciprocal interval whose ratio

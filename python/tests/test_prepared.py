@@ -987,5 +987,11 @@ def test_factor_margins_keep_compensation_across_retries(threads):
         for k in ("xz", "zx"):
             np.testing.assert_array_equal(wide[k], got[k])
         np.testing.assert_array_equal(wide["gram"], step(u=u, w=w, outputs="gram")["gram"])
+
+        # A numeric column alone can require the original row order.
+        d["x"] = u
+        step = plan.bind({"X": design_matrix("~ x + f", d), "Z": Z})
+        z = step(u=np.ones(n), w=w, outputs=("score", "gram"))
+        assert z["score"][1] == z["gram"][0, 1] == 1.
     finally:
         XtX.options(**previous)
