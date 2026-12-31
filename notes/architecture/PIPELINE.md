@@ -1,5 +1,89 @@
 # Shared row execution
 
+## Factor measurements through 98846a60
+
+**Keep the PR in draft.** The changes cut warm times by 27–33% for
+200k and 5M rows. Four of ten cases met the 1.25× target against main.
+Both tiny cases and both 200k R cases passed. The two-factor Python step
+at 5M still takes almost twice as long as main.
+
+### Complete R logistic fits
+
+[Fit data](factor-fits.tsv) from [fit.R](fit.R) with `--time` and
+`matched`. Each build ran 17 measured fits after one warmup, starting
+from a constructed design with one 100-level factor and a numeric column.
+Times include setup, line searches, solves and convergence. Main uses
+XtX.fit's objective. Prepared builds use the equivalent row function.
+The downstream code still needs migration.
+
+| Rows | Main | Previous draft | Factor changes | With shared checks | Final setup |
+|---|---:|---:|---:|---:|---:|
+| 200k | 42.4 | 31.1 | 27.7 | 24.9 | 3.2 |
+| 5M | 486.9 | 636.5 | 572.1 | 512.0 | 36.6 |
+
+All times are medians in milliseconds. All builds converged with the
+same counts of iterations, rejected proposals and objective calls.
+The largest absolute coefficient difference from main was 3.9e-16.
+These are separate process runs. Treat the remaining 5% gap at 5M
+cautiously given run-to-run variation.
+
+### Warm logistic steps
+
+[Individual samples](factor-steps.tsv) from [bench.R](bench.R) and
+[bench.py](bench.py) include prediction, logistic arithmetic, gradient
+and Hessian. They exclude preparation. Main runs the block at 4f94fb5e.
+The previous draft is 1e1c23be. Commit 3545072e includes both factor
+changes and 98846a60 also shares checks across live arithmetic.
+The largest scaled difference against the benchmark references was
+5.2e-14. The references use the structured design to avoid materializing
+large matrices.
+
+| Case | R main | R previous | R final | Python main | Python previous | Python final |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 rows | 0.436 | 0.024 | 0.024 | 0.049 | 0.007 | 0.006 |
+| 200k one factor | 0.885 | 0.914 | 0.670 | 0.409 | 0.821 | 0.582 |
+| 200k two factors | 1.099 | 1.521 | 1.046 | 0.514 | 1.399 | 0.959 |
+| 5M one factor | 12.048 | 23.494 | 16.411 | 9.204 | 21.409 | 15.051 |
+| 5M two factors | 15.095 | 38.483 | 26.303 | 11.868 | 34.929 | 23.399 |
+
+All runs used four XtX and BLAS threads pinned to CPUs 0, 2, 4 and 6.
+For 100 rows each process ran 101 measured calls. At 200k and 5M we
+pooled 41 and 15 calls per process respectively. First we ran main,
+previous and 3545072e in both orders. Then we ran 98846a60, main,
+previous and 98846a60. Each process had one warmup. The table retains
+all timed calls including a slow previous Python run at 200k.
+
+### Ordinary operations
+
+[Separate calls](factor-operations.tsv) used the same 200k designs,
+precomputed coefficients, residuals and weights, and 41 measured calls
+per operation after one warmup. These are short diagnostic runs.
+
+* With two factors, Python prediction fell from 0.195 to 0.091 ms and
+  the score from 0.354 to 0.175 ms. The weighted product stayed near
+  0.182 ms. Main's score was 0.089 ms.
+* R's two-factor weighted product fell from 0.887 to 0.635 ms. Main
+  took 0.352 ms. Prediction and score changed little.
+
+### What changed
+
+The executor separates numeric projections from level lookups, decodes
+common contrasts by subtraction and updates pairs of numeric products
+in row order. It uses compensated additions for eligible indicator cells
+and chooses storage per product. The [execution guide](PLANNER.md) covers
+overflow retries and shared nonfinite checks. The new tests exercise an
+overflowing intermediate passed to a logistic function and a mixed
+product requested alongside a cancellation-sensitive score.
+
+Compensation has a limited scope. With a factor and a dense column of
+ones, the general mixed product still loses the unit in 1e20 + 1 − 1e20
+on this machine. The compensated indicator score retains it. This is
+tracked in kata wn31.
+
+Both packages rebuilt. The standard R suite returned 28,002 checks in
+158 files with no failures. Python reported 3,331 passes and 349 skips.
+The C source copies passed `make sync-check`.
+
 ## Compact term accumulators through e0bf8f4c
 
 **Keep the PR in draft.** The larger factor cases still miss the 1.25×

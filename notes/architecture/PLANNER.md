@@ -74,20 +74,36 @@ Workers take contiguous chunks and combine partial results in chunk order.
 The compiler records the axes, weight expression and output shape once.
 The execution strategy follows from the bound inputs.
 
-* For a validated mapped design, `column_layout` resolves one coefficient
+A check on a live sum, difference or product of two row vectors also
+checks both inputs. Every NaN or infinity in either vector propagates to
+that result. Other operations can hide an error, for example by raising
+a NaN to the power zero. Their inputs must still be checked. A dormant
+consumer never covers a check.
+
+* For a validated mapped design, `column_panel` resolves one coefficient
   per active column of each term. `pair_size` gives the number of live
   cells for a pair. A self-product of mutually exclusive indicators needs
   a vector. With an intercept its diagonal already exists in another
   block. `column_product` updates packed cells and `column_cells` expands
   them into the final dense matrix. The same layout handles signed,
-  rectangular contractions of two different mapped designs.
+  rectangular contractions of two different mapped designs. Identity
+  and first-level reference codes use a shift after checking the
+  contrast map. Other maps use a lookup.
 * Grouping, unsupported contrasts, mixed layouts requiring dense row
-  gathering, and quadratic forms use the general row iterator.
+  gathering, and quadratic forms use the general row iterator. A mixed
+  product can request general rows without changing how another
+  contraction on the same factor design accumulates its result.
 * The dense kernels can take a single instruction directly. Computed
   weights can also feed a separate dense update.
 
-The local reduction buffers retain extended precision where available.
-[The precision experiments](PIPELINE.md) explain the tradeoff.
+Numeric products accumulate in long double. For pure indicator cells
+the worker can instead store a double sum and its accumulated TwoSum
+residual in the same space. This requires 53-bit double arithmetic,
+a 64-bit long double significand, enough space and no excess precision
+during evaluation. At the last panel the worker combines these parts in
+long double. If either part overflows, the worker repeats just the
+affected reductions in long double over its chunk. Other results keep
+their original sums. See the [measurements](PIPELINE.md).
 
 A dense symmetric reduction can pass supplied weights directly to
 `xtx_dense_weighted`. Computed weights use the same kernel after the
