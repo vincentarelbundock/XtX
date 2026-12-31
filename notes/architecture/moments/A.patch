@@ -1,0 +1,60 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -959 +959 @@
+-                          double tmp[][EXPR_ROWS], const double **v)
++                          double tmp[][EXPR_ROWS], const double **v, const double *eta)
+@@ -966 +966,2 @@
+-        if (op == XTX_EXPR_ONE) {
++        if (op == XTX_EXPR_ETA && eta) v[j] = eta;
++        else if (op == XTX_EXPR_ONE) {
+@@ -1066,0 +1068,17 @@
++
++typedef struct { row_pass *p; int g,h,total; } bridge;
++static double pilot(const void *ctx, xtx_len first, int n, const double *e, const double *q, double *g, double *h)
++{
++    const bridge *b = ctx;
++    double tmp[XTX_EXPR_MAX][EXPR_ROWS];
++    const double *v[XTX_EXPR_MAX];
++    long double total = 0;
++    for (int j=0; j<n; j+=EXPR_ROWS) {
++        int m = n-j < EXPR_ROWS ? n-j : EXPR_ROWS;
++        if (!evaluate_chunk(b->p,NULL,first+j,m,tmp,v,e+j)) return NAN;
++        if (g) memcpy(g+j,v[b->g],m*sizeof(double));
++        if (h) memcpy(h+j,v[b->h],m*sizeof(double));
++        if (b->total>=0) for (int r=0;r<m;r++) total += v[b->total][r];
++    }
++    return (double) total;
++}
+@@ -1121 +1139 @@
+-        if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
++        if (!evaluate_chunk(p,panels,at,m,tmp,v,NULL)) return 0;
+@@ -1231,0 +1250,29 @@
++
++    if (nd == 1 && !codes && d[0].S && d[0].validated) {
++        bridge z={&p,-1,-1,-1};
++        int eta=-1, sum=-1, g=-1, h=-1;
++        for(int j=0;j<nodes;j++) if(p.use.live[j]) {
++            if(ops[3*j]==XTX_EXPR_QUAD) goto skip;
++            if(ops[3*j]==XTX_EXPR_ETA) {
++                if(eta!=-1) goto skip;
++                eta=ops[3*j+2];
++            }
++        }
++        if(eta<0 || !columns[eta].real) goto skip;
++        for(int j=0;j<nr;j++){
++            int a=results[6*j+1],b=results[6*j+2],op=results[6*j+3];
++            if(a==XTX_ROW_OUTPUT) goto skip;
++            if(a<0 && sum<0) {sum=j; z.total=op;}
++            else if(a==0 && b<0 && g<0) {g=j; z.g=op;}
++            else if(a==0 && b==0 && h<0) {h=j; z.h=op;}
++            else goto skip;
++        }
++        if(g<0) goto skip;
++        xtx_tiles *tiles=xtx_tiles_new(d[0].S,NULL,n,d[0].p,h>=0?2:1,1);
++        if(!tiles || !(tiles->indexed || tiles->group)) goto skip;
++        double value=xtx_tiles_collect(tiles,columns[eta].real,NULL,threads,pilot,&z,NULL,out[g],h>=0?out[h]:NULL,NULL);
++        if(sum>=0) out[sum][0]=value;
++        return isfinite(value) && xtx_core_all_finite(out[g],d[0].p) &&
++               (h<0 || xtx_core_all_finite(out[h],(xtx_len)d[0].p*d[0].p));
++    }
++    skip:

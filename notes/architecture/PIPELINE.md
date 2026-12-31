@@ -1,5 +1,15 @@
 # Shared row execution
 
+## Structured kernel experiment at bfdd3f4c
+
+The [factor experiment](moments/README.md) reached parity with main
+using ordinary double sums. Compensated sums missed the performance
+target in six of eight cases. Both approaches lost a small product
+residual that the draft retains on this host. A nonnegative-weight
+shortcut also changed the score when the Hessian was selected.
+We kept the existing executor and added regression tests to both
+languages. The experimental patches in the notes stay out of the builds.
+
 ## Factor measurements through 98846a60
 
 **Keep the PR in draft.** The changes cut warm times by 27–33% for

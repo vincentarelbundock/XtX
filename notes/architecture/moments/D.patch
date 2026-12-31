@@ -1,0 +1,27 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -959 +959 @@
+-                          double tmp[][EXPR_ROWS], const double **v)
++                          double *tmp, const double **v)
+@@ -964 +964,2 @@
+-        double *z = tmp[j];
++        double *z = tmp;
++        tmp += m;
+@@ -1074 +1075 @@
+-    double unit_value = 1, tmp[XTX_EXPR_MAX][EXPR_ROWS];
++    double unit_value = 1, tmp[XTX_EXPR_MAX * EXPR_ROWS];
+@@ -1257,0 +1259,8 @@
++    int partition = block;
++    int live = 0;
++    for(int j=0; j<nodes; ++j) live += p.use.live[j];
++    if (!codes && d[0].S && d[0].validated) {
++        int max_rows = xtx_block_rows(1+width,XTX_BLAS_PANEL);
++        while (2*block <= BLOCK && 2*block <= max_rows && 2*block*live <= EXPR_ROWS*XTX_EXPR_MAX)
++            block *= 2;
++    }
+@@ -1295 +1304 @@
+-    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G+width),
++    int T = xtx_reduce_threads(threads,xtx_block_count(n,partition),(double)n*(nodes+len/G+width),
+@@ -1327 +1336 @@
+-        xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
++        xtx_len first = xtx_chunk_start(n,T,t,partition), end = xtx_chunk_start(n,T,t+1,partition);

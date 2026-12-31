@@ -1,0 +1,34 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -1083,0 +1084 @@
++    if(h){ int neg=0; for(int j=0;j<n;j++) neg |= h[j]<0; if(neg) return NAN; }
+@@ -1273,0 +1275,4 @@
++        row_pass local=p;
++        z.p=&local;
++        local.covered[z.g]=1;
++        if(h>=0) local.covered[z.h]=1;
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -1167,0 +1168 @@
++static double block_dot(const double *,const double *,int);
+@@ -1548 +1549,2 @@
+-                    compensated_dot(ws->Gd+id,ws->gd_err+id,P->buf+k*BLOCK,right+j*BLOCK,nb);
++                    if(k==j) two_add(ws->Gd+id,ws->gd_err+id,block_dot(P->buf+k*BLOCK,right+j*BLOCK,nb));
++                    else compensated_dot(ws->Gd+id,ws->gd_err+id,P->buf+k*BLOCK,right+j*BLOCK,nb);
+@@ -1599 +1601 @@
+-		if(ws->err) compensated_cells(M,ws->err[0]+m->off,F,shift,a,b,hi);
++		if(ws->err && m->a>=0) compensated_cells(M,ws->err[0]+m->off,F,shift,a,b,hi);
+@@ -1963,0 +1966,11 @@
++    const gplan *G=&q->G;
++    double **part=xtx_alloc(G->nm+1,sizeof(double*));
++    xtx_len *size=xtx_alloc(G->nm+1,sizeof(xtx_len));
++    for(int t=0;t<T;t++){
++        int k=0;
++        for(int i=0;i<G->nm;i++) if(G->m[i].a<0) {
++            part[k]=q->ws[t].acc[0]+G->m[i].off;
++            size[k++]=G->cell[G->m[i].cell].len;
++        }
++        xtx_sums_init(&q->ws[t].sums,xtx_chunk_start(q->S.n,T,t+1,BLOCK)-xtx_chunk_start(q->S.n,T,t,BLOCK),G->scalar,k,part,size);
++    }
+@@ -1979,0 +1993 @@
++    for(int t=0;t<q->T;t++) xtx_sums_end(&q->ws[t].sums);
