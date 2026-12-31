@@ -49,15 +49,16 @@ local({
     expect_equal(unname(crossprod(design_matrix(missing), c(0, 1, 1))),
                  unname(crossprod(missing, c(0, 1, 1))))
 
-    ## Validation can split the storage. Keep every BLAS dot product whole
-    ## in either orientation, including when a cancellation leaves one bit.
+    ## Every column has exact sum one regardless of the row order.
+    ## A BLAS reference can lose it. Scores preserve the residual,
+    ## while projection still uses the host's whole BLAS product.
     set.seed(16)
     A <- matrix(0, 133L, 8193L)
     for (j in seq_len(ncol(A))) A[sample(nrow(A), 3L), j] <- c(2^54, -2^54, 1)
     ones <- rep(1, nrow(A))
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        expect_identical(as.vector(crossprod(design_matrix(A), ones)), as.vector(crossprod(A, ones)))
+        expect_identical(as.vector(crossprod(design_matrix(A), ones)), rep(1, ncol(A)))
         expect_identical(design_matrix(t(A)) %*% ones, unname(t(A) %*% ones))
     }
 
