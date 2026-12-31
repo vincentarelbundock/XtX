@@ -46,7 +46,10 @@ def logistic(X, b, y):
     return dict(gradient=X.T @ u, hessian=X.T @ (w[:, None] * X))
 
 
-if "prepared" in methods:
+if "plain" in methods:
+    M = data if dense else np.asarray(X)
+
+if {"prepared", "split"}.intersection(methods):
     from XtX import design_prepare
 
     start = perf_counter()
@@ -73,9 +76,18 @@ def prepared(full):
     return step(b=b) if full else step(b=b, outputs="gradient")
 
 
-calls = dict(dispatch=dispatch, block=block, prepared=prepared)
+def plain(full):
+    return logistic(M, b, y) if full else dict(gradient=M.T @ (y - expit(M @ b)))
+
+
+def split(full):
+    assert full
+    return {**step(b=b, outputs="gradient"), **step(b=b, outputs="hessian")}
+
+
+calls = dict(dispatch=dispatch, block=block, prepared=prepared, plain=plain, split=split)
 if not methods or set(methods) - calls.keys():
-    raise ValueError("Python METHODS must contain dispatch, block or prepared.")
+    raise ValueError(f"Expected methods from {list(calls)}.")
 assert set(outputs) <= {"gradient", "full"} and reps > 0
 jobs = [(method, output) for output in outputs for method in methods]
 if dense and os.getenv("SKIP_SLOW") == "1" and ("dispatch", "full") in jobs:
@@ -121,6 +133,6 @@ for job, z in results.items():
         error = max(error, np.max(diff))
     first, *raw = times[job]
     print(os.environ["REVISION"], "Python", versions, threads, label, n, p, method, output,
-          construct, prep if method == "prepared" else "NA", first, median(raw), min(raw), max(raw), peak,
+          construct, prep if method in ("prepared", "split") else "NA", first, median(raw), min(raw), max(raw), peak,
           np.sum(z["gradient"]**2), np.sum(z["hessian"]**2) if full else "NA", error,
           ",".join(map(str, raw)), sep="\t")

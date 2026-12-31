@@ -39,13 +39,17 @@ if ("native" %in% methods) {
     native <- dll$arch_logistic
 }
 prep <- NA_real_
-if ("prepared" %in% methods) {
+if ("plain" %in% methods) M <- if (dense) data else as.matrix(X)
+if (any(c("prepared", "split") %in% methods)) {
     start <- Sys.time()
     step <- XtX::design_prepare(logistic, X, fixed = list(y = y), coefficients = "b")
     prep <- elapsed(start)
 }
 
 calls <- list(
+    plain.gradient = function() list(gradient = crossprod(M, y - plogis(M %*% b))),
+    plain.full = function() logistic(M, b, y),
+    split.full = function() c(step(b = b, outputs = "gradient"), step(b = b, outputs = "hessian")),
     dispatch.gradient = function() list(gradient = crossprod(X, y - plogis(X %*% b))),
     dispatch.full = function() logistic(X, b, y),
     block.gradient = function() design_fuse({
@@ -98,7 +102,7 @@ for (j in order) {
     stopifnot(is.finite(error), error < 1e-8)
     raw <- ms[-1L, j]
     cat(paste(Sys.getenv("REVISION"), "R", versions, threads, a[1], n, p, jobs$method[j],
-              jobs$output[j], construct, if (jobs$method[j] == "prepared") prep else NA,
+              jobs$output[j], construct, if (jobs$method[j] %in% c("prepared", "split")) prep else NA,
               ms[1L, j], median(raw), min(raw), max(raw), peak, sum(z$gradient^2),
               if (full) sum(z$hessian^2) else NA, error, paste(raw, collapse = ","), sep = "\t"), "\n", sep = "")
 }

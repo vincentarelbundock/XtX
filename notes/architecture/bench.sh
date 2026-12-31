@@ -18,11 +18,15 @@ export METHODS="${METHODS:-dispatch block prepared}" OUTPUTS="${OUTPUTS:-gradien
 python_methods=()
 for method in $METHODS; do
     case $method in
-        dispatch|block|prepared) python_methods+=("$method") ;;
+        dispatch|block|prepared|plain|split) python_methods+=("$method") ;;
         native) ;;
         *) echo "Unknown method $method" >&2; exit 2 ;;
     esac
 done
+if [[ " $METHODS " == *" split "* && $OUTPUTS != full ]]; then
+    echo "Use OUTPUTS=full for split calls." >&2
+    exit 2
+fi
 if [[ " $METHODS " == *" native "* ]]; then
     if [[ " ${LANGUAGES:-R python} " != *" R "* ]]; then
         echo "The native callback requires R in LANGUAGES." >&2
