@@ -133,3 +133,30 @@ def test_rectangular_product_replays_cancellation_and_checks_last_column(threads
         Y[-1, -1] = np.nan
         assert np.isnan((X.T @ Y)[:, -1]).all()
         Y[-1, -1] = 0.
+
+
+def scores(X, u, v):
+    return dict(s=X.T @ u, t=X.T @ v)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_dense_score_keeps_low_bits_when_a_sibling_retries(threads):
+    XtX.options(threads=threads)
+    n = 131075
+    Z = np.ones((n, 2), order="F")
+    Z[[0, -1], 1] += 2.**-27
+    u, v = np.zeros((2, n))
+    u[[0, 1, -1]] = [1e40, 1., -1e40]
+    v[[0, 4, -1]] = [2.**26, 2.**-30, -2.**26]
+    for X in (matrix_term(Z), XtX.from_array(Z)):
+        step = XtX.design_prepare(scores, X, coefficients=None, rows=("u", "v"))
+        both = step(u=u, v=v)
+        for name, expected in (("s", 1.), ("t", 2.**-30)):
+            np.testing.assert_array_equal(both[name], np.full(2, expected))
+            np.testing.assert_array_equal(step(u=u, v=v, outputs=name)[name], both[name])
+        np.testing.assert_array_equal(X.T @ u, both["s"])
+        np.testing.assert_array_equal(X.T @ v, both["t"])
+        if np.finfo(np.longdouble).nmant > 52:
+            w = np.zeros(n)
+            w[:2] = [1 - 2.**-27, -1.]
+            np.testing.assert_array_equal(X.T @ w, [-2.**-27, -2.**-54])

@@ -154,3 +154,35 @@ local({
         }
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 131075L
+    Z <- matrix(1, n, 2L)
+    Z[c(1L, n), 2L] <- 1 + 2^-27
+    d <- data.frame(row = seq_len(n))
+    d$Z <- Z
+    scores <- function(X, u, v) list(s = crossprod(X, u), t = crossprod(X, v))
+    u <- v <- numeric(n)
+    ## Opposite products span workers and the last partial vector.
+    u[c(1L, 2L, n)] <- c(1e40, 1, -1e40)
+    v[c(1L, 5L, n)] <- c(2^26, 2^-30, -2^26)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        for (X in list(design_matrix(~ 0 + Z, d), design_matrix(Z))) {
+            step <- design_prepare(scores, X, coefficients = NULL, rows = c("u", "v"))
+            both <- step(u = u, v = v)
+            expect_identical(both$s, c(1, 1))
+            expect_identical(both$t, rep(2^-30, 2L))
+            for (out in c("s", "t")) expect_identical(step(u = u, v = v, outputs = out), both[out])
+            expect_identical(as.vector(crossprod(X, u)), both$s)
+            expect_identical(as.vector(crossprod(X, v)), both$t)
+            if (.Machine$longdouble.digits > 53) {
+                w <- numeric(n)
+                w[1:2] <- c(1 - 2^-27, -1)
+                expect_identical(as.vector(crossprod(X, w)), c(-2^-27, -2^-54))
+            }
+        }
+    }
+})

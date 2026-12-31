@@ -802,7 +802,7 @@ typedef struct {
     double *value;
 } row_panel;
 
-enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
+enum { EXPR_VALUES = (64 * 1024) / sizeof(double) };
 
 /* A mapped design may also appear in a product with a general
    design. Choose storage per contraction, not across the whole program. */
@@ -917,15 +917,57 @@ static int can_pair_products(void)
     return sizeof(dot_pair) == sizeof(long double) && __builtin_cpu_supports("fma");
 }
 
+static inline void add_pair(dot_pair *sum, dot_pair *error, dot_pair v)
+{
+    dot_pair prev = *sum, next = prev+v, z = next-prev;
+    *error += (prev-(next-z))+(v-z);
+    *sum = next;
+}
+
 static inline void add_dot(dot_pair *sum, dot_pair *error, double a, double b, double lo, double hi)
 {
     double p = a*b;
     /* Report a range failure with the other nonfinite cells below. */
     if (fabs(p) > hi || (fabs(p) < lo && a && b)) p = NAN;
-    dot_pair v = {p,fma(a,b,-p)}, prev = *sum;
-    dot_pair next = prev+v, z = next-prev;
-    *error += (prev-(next-z))+(v-z);
-    *sum = next;
+    add_pair(sum,error,(dot_pair){p,fma(a,b,-p)});
+}
+
+/* Four independent dots on consecutive rows. Keep the product and
+   its FMA residual in separate compensated sums, as in add_dot.
+   Merge the lanes into the same pair format before the next block.
+   A range exception replays this score on every worker. */
+static ROW_INLINE int packed_score(const double *x, const double *y, int m, long double *dst,
+                                   int width, const row_pass *pass, int last)
+{
+    typedef double quad __attribute__((vector_size(32),aligned(8),may_alias));
+    quad h = {0}, l = {0}, eh = {0}, el = {0};
+    typedef long long mask __attribute__((vector_size(32)));
+    mask bad = {0};
+    int i = 0;
+    for (; i+4 <= m; i+=4) {
+        quad a = *(const quad *)(x+i), b = *(const quad *)(y+i), p = a*b, r;
+        for (int j = 0; j < 4; j++) r[j] = fma(a[j], b[j], -p[j]);
+        quad mag;
+        for (int j = 0; j < 4; j++) mag[j] = fabs(p[j]);
+        bad |= (mag > pass->max_term) | ((mag < pass->min_term) & (a != 0.0) & (b != 0.0));
+        quad sum = h+p, z = sum-h;
+        eh += (h-(sum-z))+(p-z);
+        h = sum;
+        sum = l+r;
+        z = sum-l;
+        el += (l-(sum-z))+(r-z);
+        l = sum;
+    }
+    dot_pair s = *(dot_pair *)dst, c = *(dot_pair *)(dst+width);
+    for (int j = 0; j < 4; j++) {
+        if (bad[j]) return 0;
+        add_pair(&s,&c,(dot_pair){h[j],l[j]});
+        c += (dot_pair){eh[j],el[j]};
+    }
+    for (; i < m; i++) add_dot(&s,&c,x[i],y[i],pass->min_term,pass->max_term);
+    *(dot_pair *)dst = s;
+    *(dot_pair *)(dst+width) = c;
+    return !last || (isfinite(s[0]) && isfinite(s[1]) && isfinite(c[0]) && isfinite(c[1]));
 }
 
 static ROW_INLINE int packed_product(const row_column *a, const row_column *b,
@@ -954,6 +996,7 @@ static ROW_INLINE int packed_product(const row_column *a, const row_column *b,
 #define ROW_TARGETS
 #define ROW_INLINE inline
 #define can_pair_products() 0
+#define packed_score(...) 0
 #define packed_product(...) 0
 #endif
 
@@ -1110,12 +1153,12 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
 }
 
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
-                          double tmp[][EXPR_ROWS], const double **v)
+                          double *tmp, const double **v)
 {
     for (int j = 0; j < p->nodes; j++) {
         if (!p->use.live[j]) continue;
         int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
-        double *z = tmp[j];
+        double *z = tmp + j*m;
         v[j] = z;
         if (op == XTX_EXPR_ONE) {
             for (int i = 0; i < m; i++) z[i] = 1;
@@ -1226,7 +1269,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
 {
     int status = 1;
     int unit_count = 1, unit_index = 0;
-    double unit_value = 1, tmp[XTX_EXPR_MAX][EXPR_ROWS];
+    double unit_value = 1, tmp[EXPR_VALUES];
     const double *v[XTX_EXPR_MAX];
     row_column one = {0};
     row_panel unit = {.columns=&one,.active=1,.index=&unit_index,.count=&unit_count,.value=&unit_value};
@@ -1288,6 +1331,14 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
                     long double *dst = acc+p->offset[k]+j;
+                    if (p->paired && !replay) {
+                        if (!packed_score(col,v[r[3]],m,dst,d->p,p,at+m == end)) {
+                            retry[k] = 1;
+                            status = -1;
+                            break;
+                        }
+                        continue;
+                    }
                     long double sum = *dst, correction = dst[d->p];
                     for (int i = 0; i < m; i++) add_term(&sum,&correction,(long double)col[i]*v[r[3]][i]);
                     *dst = sum;
@@ -1491,9 +1542,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (results[1] == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
             return dense_projection(d+ops[1],columns[ops[2]].real,threads,out[0]);
     }
-    for (int j = 0; j < nd; j++) if (p.use.design[j]) width += d[j].p;
+    /* Divide the same scratch space among the program's instructions.
+       Use the full program shape so selecting outputs keeps row boundaries. */
+    for (int j = 0; j < nd; j++) {
+        if (d[j].p >= PTRDIFF_MAX-width) return 0;
+        width += d[j].p;
+    }
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
-    if (block > EXPR_ROWS) block = EXPR_ROWS;
+    if (block > EXPR_VALUES/nodes) block = EXPR_VALUES/nodes;
     row_panel base[XTX_EXPR_MAX] = {0};
     p.paired = can_pair_products();
     if (!codes) for (int j = 0; j < nd; j++) {
@@ -1561,8 +1617,11 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     if (complete == nr) return XTX_ROW_OK;
     xtx_len len = p.offset[nr];
-    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G+width),
-                               2.0*(len+width*block));
+    /* Partition by row. A large expression buffer need not serialize a
+       short input. Only gathered rows need private copies of the design. */
+    double scratch = len;
+    for (int j = 0; j < nd; j++) if (p.gather[j]) scratch += (double)d[j].p*block;
+    int T = xtx_reduce_threads(threads,n,(double)n*(nodes+len/G+width),2.0*scratch);
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     memset(panels,0,(size_t)T*nd*sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));
@@ -1603,7 +1662,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
 #endif
         for (worker = 0; worker < T; worker++) {
             int t = worker;
-            xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
+            xtx_len first = xtx_chunk_start(n,T,t,1), end = xtx_chunk_start(n,T,t+1,1);
             row_panel *local = panels+(size_t)t*nd;
             /* A wide retry also restores row order for intercepts.
                Grouping extreme magnitudes by level can erase a unit
@@ -1651,7 +1710,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (b >= 0) xtx_zero(out[k],size);
             const row_panel *layout = wide[k] ? panels : base;
             column_cells(layout+a,b < 0 ? &unit : layout+b,d[a].p,&totals,out[k]);
-        } else for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cells(&totals,j,0,1,1);
+        } else {
+            int paired = totals.paired && p.route[k] == DENSE_SCORE;
+            for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cells(&totals,j,paired,1,1);
+        }
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
             if (panels[a].columns && panels[a].intercept >= 0) {
