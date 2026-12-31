@@ -123,6 +123,17 @@ local({
                 ## The correction itself has to preserve the unit.
                 w[2:4] <- c(1e16, 1, -1e16)
                 check(w)
+
+                ## Only the first worker crosses the range threshold.
+                ## The products have opposite residuals of magnitude 2^-71.
+                ## Rounding only one of them changes the answer.
+                w[] <- 0
+                w[c(1L, n - 1L)] <- c(1, -1) * (1 - 2^-44)
+                w[3L] <- 2^-42
+                z <- step(w = w)
+                expect_identical(z$gram[1, 3], 2^-42)
+                expect_identical(z$score[3], 2^-42)
+                expect_identical(z$total, 2^-42)
             }
         }
     }

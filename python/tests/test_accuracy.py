@@ -118,6 +118,14 @@ def test_opposite_products_preserve_intervening_unit(threads, n):
             w[1:4] = [1e16, 1., -1e16]
             check(w)
 
+            # Only one worker crosses the range threshold. Rounding
+            # one product alone would leave an extra residual of 2^-71.
+            w.fill(0.)
+            w[[0, -2]] = np.array([1., -1.]) * (1 - 2.**-44)
+            w[2] = 2.**-42
+            out = step(w=w)
+            assert out["gram"][0, 2] == out["score"][2] == out["total"] == 2.**-42
+
             def distinct(X, w, u):
                 return dict(g=X.T @ u, H=X.T @ (w[:, None] * X))
 
