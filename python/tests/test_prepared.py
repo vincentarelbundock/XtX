@@ -58,6 +58,41 @@ def design(request):
     return D, X
 
 
+def test_reductions_without_coefficients(design):
+    def products(X, w, y):
+        return dict(gram=X.T @ (w[:, None] * X), score=X.T @ y, total=np.sum(y))
+
+    D, X = design
+    w = np.resize([1., -2., 0., 3.], len(X))
+    y = np.linspace(-1., 2., len(X))
+    ref = products(X, w, y)
+    step = prepare(products, D, coefficients=None, rows=["w", "y"])
+    invalid = np.full(len(X), np.nan)
+    for names in (None, ("score", "gram"), ("total", "score"), ("gram",), ("score",), ("total",)):
+        keys = tuple(ref) if names is None else names
+        got = step(y=invalid if keys == ("gram",) else y, w=w if "gram" in keys else invalid, outputs=names)
+        assert tuple(got) == keys
+        for name in keys:
+            assert np.shape(got[name]) == np.shape(ref[name])
+            np.testing.assert_allclose(got[name], ref[name], rtol=2e-12, atol=1e-10)
+        if "gram" in keys:
+            np.testing.assert_array_equal(got["gram"], got["gram"].T)
+    with pytest.raises(ValueError):
+        step(w=invalid, y=y, outputs="gram")
+    with pytest.raises(ValueError):
+        step(w=w, y=invalid, outputs="score")
+    with pytest.raises(ValueError):
+        step(w=w, y=y, b=np.zeros(X.shape[1]))
+    with pytest.raises(ValueError):
+        prepare(products, D, rows=["w", "y"])
+
+    fixed = prepare(products, D, coefficients=None, fixed={"y": y, "w": w})
+    got = fixed()
+    assert tuple(got) == tuple(ref)
+    for key, value in got.items():
+        np.testing.assert_allclose(value, ref[key], rtol=2e-12, atol=1e-10)
+
+
 def test_all_output_masks_and_order(design):
     D, X = design
     rng = np.random.default_rng(32)

@@ -2,7 +2,7 @@
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
-CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/keys.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c c/src/plan.c c/src/recipe.c
+CORE_FILES = c/include/xtx_core.h c/include/xtx_accelerate.h c/include/xtx_sbuf.h c/src/tiles.c c/src/cells.c c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/keys.c c/src/chol.c c/src/assemble.c c/src/sql.c c/src/sqltext.c c/src/dialect.c c/src/fuse.c c/src/plan.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
 sync: ## Copy the files of the C core (c/) that changed into the R and Python packages
@@ -24,7 +24,7 @@ FUZZ_GRAPHS ?= 5000000
 FUZZ_PLAN = $(or $(TMPDIR),/tmp)/xtx-fuzz-plan
 
 fuzz-plan: ## Random graphs for the planner of design_fuse(), with ASan and UBSan
-	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c c/src/recipe.c -o $(FUZZ_PLAN)
+	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c -o $(FUZZ_PLAN)
 	ASAN_OPTIONS=detect_leaks=0 $(FUZZ_PLAN) $(FUZZ_GRAPHS)
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)

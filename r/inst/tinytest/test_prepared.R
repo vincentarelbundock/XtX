@@ -76,6 +76,34 @@ local({
         expect_error(step(b = b, offset = offset, a = matrix(a)))
     }
 
+    ## These reductions depend only on row inputs. No coefficient vector
+    ## is required, even when all inputs are fixed at preparation.
+    products <- function(X, w, y) {
+        list(gram = crossprod(X, X * w), score = crossprod(X, y), total = sum(y))
+    }
+    signed <- rep_len(c(1, -2, 0, 3), n)
+    response <- seq(-1, 2, length.out = n)
+    expected <- products(M, signed, response)
+    expected$gram <- unname(expected$gram)
+    expected$score <- as.vector(expected$score)
+    invalid <- rep(NaN, n)
+    for (X in list(M, design_matrix(M), design_matrix(~ x * f, d))) {
+        step <- prepare(products, X, coefficients = NULL, rows = c("w", "y"))
+        check(step(y = response, w = signed), expected)
+        for (out in list(c("score", "gram"), c("total", "score"), "gram", "score", "total")) {
+            got <- step(y = if (identical(out, "gram")) invalid else response,
+                        w = if ("gram" %in% out) signed else invalid, outputs = out)
+            check(got, expected[out])
+            if ("gram" %in% out) expect_identical(got$gram, t(got$gram))
+        }
+        expect_error(step(w = invalid, y = response, outputs = "gram"))
+        expect_error(step(w = signed, y = invalid, outputs = "score"))
+        expect_error(step(w = signed, y = response, b = b))
+        expect_error(prepare(products, X, rows = c("w", "y")))
+        fixed_step <- prepare(products, X, coefficients = NULL, fixed = list(y = response, w = signed))
+        check(fixed_step(), expected)
+    }
+
     ## Independent decimal references for exp(-x), rounded to binary64.
     ## Above 40 the corrections in log1p(t), t/(1+t), t/(1+t)^2 are
     ## below one ulp. An absolute tolerance would accept an incorrect zero.

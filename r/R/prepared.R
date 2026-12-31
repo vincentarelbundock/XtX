@@ -38,7 +38,9 @@ xtx_own_rows <- function(X, fixed = list()) {
 
     function(fun, coefficients = "b", rows = character()) {
         strings <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
-        if (!strings(coefficients) || length(coefficients) != 1L) stop("Declare one coefficient name.")
+        if (!is.null(coefficients) && (!strings(coefficients) || length(coefficients) != 1L)) {
+            stop("Declare one coefficient name or NULL for a function without a projection.")
+        }
         if (!strings(rows)) stop("Declare row inputs with a character vector of names.")
         dynamic <- c(coefficients, rows)
         if ("outputs" %in% dynamic) stop("The name 'outputs' is reserved for output selection.")
@@ -54,8 +56,10 @@ xtx_own_rows <- function(X, fixed = list()) {
             if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
                 stop("Supply each dynamic input once by name: ", paste(dynamic, collapse = ", "), ".")
             }
-            beta <- values[[coefficients]]
-            xtx_recipe_column(beta, p, coefficients)
+            if (!is.null(coefficients)) {
+                beta <- values[[coefficients]]
+                xtx_recipe_column(beta, p, coefficients)
+            }
             for (k in rows) xtx_recipe_column(values[[k]], n, k)
 
             if (is.null(outputs)) outputs <- labels

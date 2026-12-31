@@ -1,9 +1,11 @@
-/* Standalone checks for the private compiler. Build with c/src/recipe.c
+/* Standalone checks for the common compiler. Build with c/src/plan.c
    and -Ic/include. The two hosts consume the same compact instruction lists. */
 #include "xtx_core.h"
 #include <assert.h>
 #include <stdio.h>
 #include <math.h>
+#include <limits.h>
+#include <string.h>
 
 static unsigned seed = 43;
 static unsigned next(void)
@@ -12,24 +14,45 @@ static unsigned next(void)
     return seed >> 8;
 }
 
-static int check(const xtx_recipe_source *src)
+#define LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#define ONE(kind,a) kind,0,1,a
+#define TWO(kind,a,b) kind,0,2,a,b
+
+/* Check every successful compilation, including mutated graphs. Recover
+   the output order from the records independently of the compiler. */
+static int check(int size, const int *graph, int columns, int literals, const double *values)
 {
-    xtx_recipe r;
-    char error[256];
-    if (!xtx_recipe_compile(&r,src,error)) {
+    xtx_row_program variants[8] = {0};
+    char error[256] = {0};
+    int outputs = xtx_prepare_plan(size,graph,columns,literals,values,variants,error);
+    if (!outputs) {
         assert(error[0]);
         return 0;
     }
-    assert(r.outputs >= 1 && r.outputs <= 3);
-    for (int mask = 1; mask < (1 << r.outputs); mask++) {
-        const xtx_row_program *v = &r.variants[mask];
+    assert(outputs >= 1 && outputs <= 3);
+    int kinds[3], found = 0;
+    for (int i = 0; i < size; ) {
+        assert(size-i >= 3);
+        int op = graph[i], n = graph[i+2];
+        assert(n >= 0 && n <= size-i-3);
+        if (op == XTX_OP_SUM || op == XTX_OP_CROSS || op == XTX_OP_GRAM) {
+            assert(found < outputs);
+            kinds[found++] = op == XTX_OP_SUM ? 0 : op == XTX_OP_CROSS ? 1 : 2;
+        }
+        i += 3+n;
+    }
+    assert(found == outputs);
+    for (int mask = 1; mask < (1 << outputs); mask++) {
+        const xtx_row_program *v = variants+mask;
         assert(v->nodes > 0 && v->nodes <= XTX_EXPR_MAX);
         int roots[] = {v->sum,v->g,v->h};
         int seen[XTX_EXPR_MAX] = {0}, eta = 0, count = 0;
-        for (int j = 0; j < r.outputs; j++) {
-            int k = roots[r.kinds[j]];
-            assert((k >= 0) == !!(mask & (1 << j)));
-            if (k >= 0) { assert(k < v->nodes); seen[k] = 1; }
+        int active[3] = {0};
+        for (int j = 0; j < outputs; j++) active[kinds[j]] = !!(mask & (1 << j));
+        for (int j = 0; j < 3; j++) {
+            int k = roots[j];
+            if (!active[j]) assert(k == -1);
+            else { assert(k >= 0 && k < v->nodes); seen[k] = 1; }
         }
         for (int j = v->nodes - 1; j >= 0; j--) {
             const int *op = v->ops + 3*j;
@@ -37,17 +60,19 @@ static int check(const xtx_recipe_source *src)
             if (op[0] == XTX_EXPR_ETA) eta++;
             else if (op[0] == XTX_EXPR_INPUT) {
                 assert(op[1] >= 0 && op[1] < v->inputs && op[1] < XTX_EXPR_MAX);
-                assert(v->slots[op[1]] >= 0 && v->slots[op[1]] < src->inputs + r.constants);
+                assert(v->slots[op[1]] >= 0 && v->slots[op[1]] < columns + literals);
                 count++;
             } else {
-                assert(op[1] >= 0 && op[1] < j && op[2] >= -1 && op[2] < j);
+                int n = xtx_row_arity(op[0]);
+                assert(n && op[1] >= 0 && op[1] < j);
+                assert(n == 1 ? op[2] == -1 : op[2] >= 0 && op[2] < j);
                 seen[op[1]] = 1;
                 if (op[2] >= 0) seen[op[2]] = 1;
             }
         }
-        assert(!!eta == v->uses_eta && count == v->inputs);
+        assert(eta == v->uses_eta && count == v->inputs);
     }
-    return 1;
+    return outputs;
 }
 
 /* Both forms of capture share this instruction emitter. An n by 1
@@ -83,72 +108,73 @@ static void builder_checks(void)
 
 static void repeated_checks(void)
 {
-    const xtx_recipe_source source = {
-        .nodes = 7, .outputs = 3,
-        .op = {"project","constant","add","constant","add","constant","add"},
-        .a = {-1,0.,0,0.,0,-0.,0}, .b = {-1,-1,1,-1,3,-1,5},
-        .names = {"f","g","H"}, .kinds = {"sum","transpose","contract"},
-        .roots = {2,4,6}
+    const int graph[] = {
+        TWO(XTX_OP_PRODUCT,-1,-2),
+        TWO(XTX_EXPR_ADD,0,-4), TWO(XTX_EXPR_ADD,0,-5), TWO(XTX_EXPR_ADD,0,-6),
+        ONE(XTX_OP_SUM,1), TWO(XTX_OP_CROSS,-1,2), TWO(XTX_OP_GRAM,-1,3)
     };
-    xtx_recipe r;
+    const double values[] = {0.,0.,-0.};
+    xtx_row_program variants[8] = {0};
     char error[256];
-    assert(xtx_recipe_compile(&r,&source,error));
-    assert(r.constants == 2 && !signbit(r.values[0]) && signbit(r.values[1]));
-    const xtx_row_program *v = r.variants+7;
+    assert(xtx_prepare_plan(LEN(graph),graph,1,3,values,variants,error) == 3);
+    const xtx_row_program *v = variants+7;
     assert(v->sum == v->g && v->sum != v->h && v->nodes == 5);
-    assert(r.variants[3].nodes == 3 && r.variants[4].slots[0] == 1);
+    /* The unused column still occupies slot zero. The second positive
+       zero shares the first's slot, and negative zero keeps its own. */
+    assert(variants[3].nodes == 3 && variants[3].slots[0] == 1);
+    assert(variants[4].slots[0] == 3);
+}
+
+static void boundary_checks(void)
+{
+    /* One external column plus unary operations. At the limit there
+       are exactly XTX_EXPR_MAX records including the final sum. */
+    int graph[4*(XTX_EXPR_MAX+1)], size = 0;
+    for (int i = 0; i < XTX_EXPR_MAX; i++) {
+        const int neg[] = {ONE(XTX_EXPR_NEG,i ? i-1 : -3)};
+        memcpy(graph+size,neg,sizeof neg);
+        size += LEN(neg);
+        if (i >= XTX_EXPR_MAX-2) {
+            const int sum[] = {ONE(XTX_OP_SUM,i)};
+            memcpy(graph+size,sum,sizeof sum);
+            assert(check(size+LEN(sum),graph,1,0,NULL) == (i == XTX_EXPR_MAX-2));
+        }
+    }
 }
 
 int main(void)
 {
     builder_checks();
     repeated_checks();
-    const xtx_recipe_source source = {
-        .nodes = 7, .inputs = 2, .outputs = 3,
-        .op = {"project","column","log","column","sub","constant","mul"},
-        .a = {-1,1,1,0,3,1.25e-2,5}, .b = {-1,-1,-1,-1,0,-1,4},
-        .names = {"H","value","s"}, .kinds = {"contract","sum","transpose"},
-        .roots = {2,4,6}
+    boundary_checks();
+    const int graph[] = {
+        TWO(XTX_OP_PRODUCT,-1,-2), ONE(XTX_EXPR_LOG,-4), TWO(XTX_EXPR_SUB,-3,0),
+        TWO(XTX_EXPR_MUL,-5,2), TWO(XTX_OP_GRAM,-1,1), ONE(XTX_OP_SUM,2),
+        TWO(XTX_OP_CROSS,-1,3)
     };
-    assert(check(&source));
-    xtx_recipe_source x = source;
-    x.roots[1] = 5;
-    assert(!check(&x)); /* A scalar cannot be summed over the design. */
-    x = source;
-    x.kinds[0] = "sum";
-    assert(!check(&x));
-    x = source;
-    x.a[6] = NAN;
-    assert(!check(&x));
-    x = source;
-    for (int j = x.nodes; j < XTX_EXPR_MAX; j++) {
-        x.op[j] = "neg";
-        x.a[j] = j-1;
-        x.b[j] = -1;
-        x.nodes++;
-        x.roots[2] = j;
-    }
-    assert(check(&x));
-    x.nodes++;
-    assert(!check(&x));
-    const char *ops[] = {"project","constant","column","neg","add","maximum","invalid",NULL};
-    double bad[] = {-2,-1,0,1,2,0.5,1e100,-INFINITY,NAN};
+    const double values[] = {1.25e-2}, invalid[] = {NAN};
+    assert(check(LEN(graph),graph,2,1,values) == 3);
+    assert(!check(LEN(graph),graph,2,1,invalid));
+    assert(!check(LEN(graph)-1,graph,2,1,values));
+    const int column[] = {ONE(XTX_OP_SUM,-3)};
+    assert(check(LEN(column),column,1,0,NULL) == 1);
+    assert(!check(LEN(column),column,0,1,values)); /* Scalar sum. */
+    const int twice[] = {ONE(XTX_OP_SUM,-3),ONE(XTX_OP_SUM,-3)};
+    assert(!check(LEN(twice),twice,1,0,NULL));
+    const int bad[] = {INT_MIN,-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6,INT_MAX,
+                       XTX_EXPR_NEG,XTX_EXPR_ADD,XTX_EXPR_MAXIMUM,XTX_OP_PRODUCT,
+                       XTX_OP_CROSS,XTX_OP_SUM,XTX_OP_GRAM};
     for (int i = 0; i < 20000; i++) {
-        x = source;
+        int x[LEN(graph)];
+        memcpy(x,graph,sizeof x);
         int edits = 1 + next()%6;
         for (int j = 0; j < edits; j++) {
-            int k = next()%7;
-            switch (next()%6) {
-            case 0: x.op[k] = ops[next()%8]; break;
-            case 1: x.a[k] = bad[next()%9]; break;
-            case 2: x.b[k] = bad[next()%9]; break;
-            case 3: x.roots[k%3] = bad[next()%9]; break;
-            case 4: x.inputs = (int)(next()%132)-1; break;
-            case 5: x.outputs = (int)(next()%6)-1; break;
-            }
+            int k = next()%LEN(x);
+            x[k] = bad[next()%LEN(bad)];
         }
-        check(&x);
+        int size = i%4 ? LEN(x) : (int)(next()%LEN(x));
+        check(size,x,2,1,values);
     }
-    puts("Recipe compiler checks passed.");
+    puts("Row planner checks passed.");
     return 0;
 }

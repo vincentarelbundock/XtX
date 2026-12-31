@@ -210,7 +210,7 @@ maximum scaled difference in the grid was 2.80 × 10⁻¹³, measured as
 ## What is shared and what is still duplicated
 
 The [block planner](../../c/src/plan.c) and the
-[prepared compiler](../../c/src/recipe.c) now use the same
+[prepared compiler at that revision](https://github.com/vincentarelbundock/XtX/blob/a6159ccc/c/src/recipe.c) now use the same
 `xtx_row_load`, `xtx_row_apply` and `xtx_row_program`. This shares
 operand numbering, input packing, arity, type and shape bookkeeping
 and the instruction format read by the [tile engine](../../c/src/tiles.c).

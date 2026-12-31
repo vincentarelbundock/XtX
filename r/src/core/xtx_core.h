@@ -584,27 +584,6 @@ static inline int xtx_row_arity(int op)
 int xtx_row_load(xtx_row_builder *, int op, int slot, int type, int ndim, xtx_row_term *);
 int xtx_row_apply(xtx_row_builder *, int mode, int op, xtx_row_term, xtx_row_term, xtx_row_term *);
 
-/* A prepared function selects up to three reductions in declaration order.
-   Fixed and dynamic columns precede the constants in the input list. */
-#define XTX_RECIPE_NAME 64
-typedef struct {
-    int outputs, constants;
-    char names[3][XTX_RECIPE_NAME];
-    int kinds[3]; /* 0 for sum, 1 for transpose, 2 for contract */
-    double values[XTX_EXPR_MAX];
-    xtx_row_program variants[8]; /* index by nonempty output mask */
-} xtx_recipe;
-/* Zero-based, topologically ordered operands. A column indexes the
-   declared inputs and a constant contains its literal value in a.
-   Use -1 for absent operands. The compiler validates before casting. */
-typedef struct {
-    int nodes, inputs, outputs;
-    const char *op[XTX_EXPR_MAX], *names[3], *kinds[3];
-    double a[XTX_EXPR_MAX], b[XTX_EXPR_MAX], roots[3];
-} xtx_recipe_source;
-/* Returns 1 on success, 0 with a diagnostic in error[256]. */
-int xtx_recipe_compile(xtx_recipe *, const xtx_recipe_source *, char *error);
-
 /* Fill columns[0..inputs) before binding. INT_MIN denotes missing data.
    Snapshot the host triples and check references before running workers.
    Return zero on malformed instructions or invalid dimensions. */
@@ -1272,7 +1251,7 @@ int xtx_sql_fusible(const char *sql, int base_only);
 
    graph: for each of the n operations its kind, whether it sums over the rows (0 or 1; the planner knows it already of
    products, sums and means), the number of its inputs, and the inputs. An input from 0 up is an earlier operation; -1, -2, ... are the values from outside of the block, which
-   the host numbers by identity. Kinds 3 to 17 are the arithmetic of the row programs (XTX_EXPR_*). An operation with
+   the host numbers by identity. Kinds 3 to 19 are the arithmetic of the row programs (XTX_EXPR_*). An operation with
    arguments that its kind does not list below has them too as inputs, after those, or is XTX_OP_HOST with the
    operations that it reads. Two operations of one kind, not XTX_OP_HOST, with the same inputs are one operation: the
    host records only the first, when these are operations, numbers, or a grouping. */
@@ -1330,6 +1309,13 @@ enum {
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */
 const char *xtx_plan_name(int table, int k);
+/* Compile a closed row calculation from the same records as a block.
+   External operands -1 and -2 denote the design and coefficients. Row
+   vectors follow, then numeric literals. Reduction order numbers the
+   requested outputs. Pass eight slots for the nonempty output masks.
+   Return the number of outputs or zero with a diagnostic in error[256]. */
+int xtx_prepare_plan(int size, const int *graph, int columns, int literals,
+                     const double *values, xtx_row_program *variants, char *error);
 /* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
    a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,

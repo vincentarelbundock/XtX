@@ -77,6 +77,28 @@ for name in reference:
 case weights and offsets. [fit.R](fit.R) also shows Poisson, a line
 search and a comparison with `XtX.fit`'s `xo_products()`.
 
+## Products without a predictor
+
+A function can request any combination of a weighted product, a transpose
+product and a sum without projecting a coefficient vector. The same
+compiler chooses the inputs needed by each output subset.
+
+```r
+products <- function(X, w, y) {
+    list(gram = crossprod(X, X * w), score = crossprod(X, y), total = sum(y))
+}
+step <- XtX:::xtx_prepare_rows(products, X, coefficients = NULL, rows = c("w", "y"))
+step(w = rep(1, nrow(X)), y = y, outputs = "gram")
+```
+
+```python
+def products(X, w, y):
+    return dict(gram=X.T @ (w[:, None] * X), score=X.T @ y, total=np.sum(y))
+
+step = prepare(products, X, coefficients=None, rows=("w", "y"))
+step(w=np.ones(len(y)), y=y, outputs="gram")
+```
+
 ## Contract
 
 - Declare the design as `X` and the coefficient vector as `b` or specify
@@ -133,7 +155,7 @@ function syntax, so even an unsupported function can incur a copy.
 The front ends read a restricted, straight-line subset of ordinary host
 syntax. Neither invokes the estimator during preparation. Use simple
 assignments to fresh names and finish with a named list or dictionary of
-reductions. Use one projection and at most one reduction of each kind.
+reductions. Use at most one projection and one reduction of each kind.
 Output labels are ASCII identifiers up to 63 bytes.
 
 | Operation | R | Python |
@@ -158,16 +180,16 @@ a fallback that silently runs an unsupported function.
 
 ## Execution and numerical behavior
 
-The two translators produce the same operations. The block planner and
-prepared functions share the C builder for typed row instructions. It
-shares repeated calculations with identical operands in the same order
+The R and Python translators emit the same numbered operation records as
+captured blocks. Both go through the [C planner](../../c/src/plan.c).
+Blocks discover eligible reductions while scheduling. A prepared function
+declares them explicitly and requests each nonempty output subset once.
+The same compiler walks the dependencies of the requested reductions.
+It shares repeated calculations with identical operands in the same order
 and with the same type and shape. For example, writing `exp(eta)` in the
 loss, score and weights produces one exponential instruction. It never
-reorders a product or a sum. Both R producers now pass the core's
-zero-based instruction triples and output indices through unchanged. The
-[C compiler](../../c/src/recipe.c) validates row and scalar dependencies
-and traces each of at most seven output subsets backwards. It stores
-compact instruction arrays with active input slots. The limits are 128
+reorders a product or a sum. Each output subset has compact
+instructions with its active input slots. The limits are 128
 row instructions and 128 inputs and constants combined. No model name
 or distribution family enters the compiler.
 
@@ -220,7 +242,7 @@ make py-install
 Rscript tools/test-r.R 4
 PYTEST_XDIST_AUTO_NUM_WORKERS=2 make py-test
 cc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Ic/include tools/test-recipe.c c/src/recipe.c -o .arch/check
+    -Ic/include tools/test-recipe.c c/src/plan.c -o .arch/check
 ASAN_OPTIONS=detect_leaks=0 .arch/check
 FUZZ_GRAPHS=150000 make fuzz-plan
 python/.venv/bin/python notes/architecture/compare.py

@@ -3761,64 +3761,39 @@ static PyObject *recipe_variant(const xtx_row_program *v)
     return Py_BuildValue("NNiiii", ops, inputs, v->uses_eta, v->g, v->h, v->sum);
 }
 
-static int recipe_fields(PyObject *fields, int limit, PyObject **a, PyObject **b, PyObject **c)
+static PyObject *py_prepare_plan(PyObject *self, PyObject *args)
 {
-    if (!PyArg_ParseTuple(fields, "O!O!O!", &PyTuple_Type, a, &PyTuple_Type, b, &PyTuple_Type, c))
-        return -1;
-    Py_ssize_t n = PyTuple_GET_SIZE(*a);
-    if (n < 1 || n > limit || PyTuple_GET_SIZE(*b) != n || PyTuple_GET_SIZE(*c) != n) {
-        PyErr_Format(PyExc_ValueError, "Expected 1 to %d entries in each instruction field", limit);
-        return -1;
-    }
-    return (int)n;
-}
+    PyArrayObject *graph, *literals;
+    PyObject *columns;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "O!OO!:prepare_plan", &PyArray_Type, &graph,
+                          &columns, &PyArray_Type, &literals)) return NULL;
+    if (!PyLong_CheckExact(columns))
+        return PyErr_Format(PyExc_TypeError, "Expected an integer column count");
+    long ncols = PyLong_AsLong(columns);
+    if (PyErr_Occurred()) return NULL;
+    if (ncols < 0 || ncols > INT_MAX ||
+        PyArray_NDIM(graph) != 1 || PyArray_TYPE(graph) != NPY_INT ||
+        !PyArray_ISCARRAY_RO(graph) || PyArray_SIZE(graph) > INT_MAX ||
+        PyArray_NDIM(literals) != 1 || PyArray_TYPE(literals) != NPY_DOUBLE ||
+        !PyArray_ISCARRAY_RO(literals) || PyArray_SIZE(literals) > INT_MAX)
+        return PyErr_Format(PyExc_ValueError, "Expected a flat intc graph, column count and flat float64 literals");
 
-static PyObject *py_recipe_compile(PyObject *self, PyObject *args)
-{
-    PyObject *rows, *results, *ops, *a, *b, *labels, *kinds, *roots;
-    xtx_recipe_source src = {0};
-    if (!PyArg_ParseTuple(args, "O!O!i", &PyTuple_Type, &rows, &PyTuple_Type, &results, &src.inputs))
-        return NULL;
-    src.nodes = recipe_fields(rows,XTX_EXPR_MAX,&ops,&a,&b);
-    if (src.nodes < 0) return NULL;
-    src.outputs = recipe_fields(results,3,&labels,&kinds,&roots);
-    if (src.outputs < 0) return NULL;
-    for (int i = 0; i < src.nodes; i++) {
-        src.op[i] = str_of(PyTuple_GET_ITEM(ops,i));
-        if (!src.op[i]) return NULL;
-        src.a[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(a,i));
-        if (PyErr_Occurred()) return NULL;
-        src.b[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(b,i));
-        if (PyErr_Occurred()) return NULL;
+    xtx_row_program variants[8] = {0};
+    char msg[256];
+    int outputs = xtx_prepare_plan((int)PyArray_SIZE(graph), (const int *)PyArray_DATA(graph),
+                                   (int)ncols, (int)PyArray_SIZE(literals),
+                                   (const double *)PyArray_DATA(literals), variants, msg);
+    if (!outputs) return PyErr_Format(PyExc_ValueError, "%s", msg);
+    int masks = (1 << outputs) - 1;
+    PyObject *out = PyTuple_New(masks);
+    if (!out) return NULL;
+    for (int i = 1; i <= masks; i++) {
+        if (put(out, i - 1, recipe_variant(&variants[i])) < 0) {
+            Py_DECREF(out);
+            return NULL;
+        }
     }
-    for (int i = 0; i < src.outputs; i++) {
-        src.names[i] = str_of(PyTuple_GET_ITEM(labels,i));
-        if (!src.names[i]) return NULL;
-        src.kinds[i] = str_of(PyTuple_GET_ITEM(kinds,i));
-        if (!src.kinds[i]) return NULL;
-        src.roots[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(roots,i));
-        if (PyErr_Occurred()) return NULL;
-    }
-    xtx_recipe recipe;
-    char error[256];
-    if (!xtx_recipe_compile(&recipe,&src,error))
-        return PyErr_Format(PyExc_ValueError, "%s", error);
-
-    int masks = (1 << recipe.outputs) - 1;
-    PyObject *out = NULL, *outputs = PyTuple_New(recipe.outputs);
-    PyObject *constants = PyTuple_New(recipe.constants), *variants = PyTuple_New(masks);
-    if (!outputs || !constants || !variants) goto done;
-    for (int i = 0; i < recipe.outputs; i++)
-        if (put(outputs, i, Py_BuildValue("si", recipe.names[i], recipe.kinds[i])) < 0) goto done;
-    for (int i = 0; i < recipe.constants; i++)
-        if (put(constants, i, PyFloat_FromDouble(recipe.values[i])) < 0) goto done;
-    for (int i = 1; i <= masks; i++)
-        if (put(variants, i - 1, recipe_variant(&recipe.variants[i])) < 0) goto done;
-    out = Py_BuildValue("OOO", outputs, constants, variants);
-done:
-    Py_XDECREF(outputs);
-    Py_XDECREF(constants);
-    Py_XDECREF(variants);
     return out;
 }
 
@@ -4418,7 +4393,7 @@ static PyMethodDef methods[] = {
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
-    {"recipe_compile", py_recipe_compile, METH_VARARGS, "Compile validated row operations for a prepared function."},
+    {"prepare_plan", py_prepare_plan, METH_VARARGS, "Compile a row graph for each requested output subset."},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},

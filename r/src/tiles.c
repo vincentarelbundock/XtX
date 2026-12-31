@@ -288,69 +288,24 @@ static SEXP recipe_code(const xtx_row_program *v)
     return code;
 }
 
-static int recipe_size(SEXP x, int limit)
+SEXP xtx_prepare_plan_call(SEXP graph, SEXP columns, SEXP literals)
 {
-    if (TYPEOF(x) != VECSXP || XLENGTH(x) != 3) error("Expected three instruction fields");
-    R_xlen_t n = XLENGTH(VECTOR_ELT(x,0));
-    if (n < 1 || n > limit || XLENGTH(VECTOR_ELT(x,1)) != n || XLENGTH(VECTOR_ELT(x,2)) != n)
-        error("Expected 1 to %d entries in each instruction field", limit);
-    return (int)n;
-}
-
-SEXP xtx_compile_recipe(SEXP code, SEXP outputs_in, SEXP count)
-{
-    xtx_recipe_source src = {0};
-    src.nodes = recipe_size(code,XTX_EXPR_MAX);
-    src.outputs = recipe_size(outputs_in,3);
-    src.inputs = asInteger(count);
-    SEXP op = VECTOR_ELT(code,0), a = VECTOR_ELT(code,1), b = VECTOR_ELT(code,2);
-    SEXP labels = VECTOR_ELT(outputs_in,0), kinds = VECTOR_ELT(outputs_in,1);
-    SEXP roots = VECTOR_ELT(outputs_in,2);
-    if (!isString(op) || !isReal(a) || !isReal(b) ||
-        !isString(labels) || !isString(kinds) || !isReal(roots))
-        error("Invalid instruction field types");
-    int np = 0;
-    for (int i = 0; i < src.nodes; i++) {
-        SEXP name = PROTECT(STRING_ELT(op,i)); np++;
-        if (name == NA_STRING) error("Missing operation");
-        src.op[i] = CHAR(name);
-        src.a[i] = REAL_ELT(a,i);
-        src.b[i] = REAL_ELT(b,i);
-    }
-    for (int i = 0; i < src.outputs; i++) {
-        SEXP name = PROTECT(STRING_ELT(labels,i)); np++;
-        SEXP kind = PROTECT(STRING_ELT(kinds,i)); np++;
-        if (name == NA_STRING || kind == NA_STRING) error("Missing output declaration");
-        src.names[i] = CHAR(name);
-        src.kinds[i] = CHAR(kind);
-        src.roots[i] = REAL_ELT(roots,i);
-    }
-    xtx_recipe *r = (xtx_recipe *) R_alloc(1, sizeof(xtx_recipe));
+    if (!isInteger(graph) || isObject(graph) || isArray(graph) || XLENGTH(graph) > INT_MAX ||
+        !isInteger(columns) || isObject(columns) || isArray(columns) || XLENGTH(columns) != 1 ||
+        INTEGER_ELT(columns,0) < 0 ||
+        !isReal(literals) || isObject(literals) || isArray(literals) || XLENGTH(literals) > INT_MAX)
+        error("Expected a flat integer graph, column count and flat double literals.");
+    xtx_row_program *variants = (xtx_row_program *)R_alloc(8, sizeof(xtx_row_program));
+    memset(variants, 0, 8 * sizeof(*variants));
     char msg[256];
-    if (!xtx_recipe_compile(r,&src,msg)) error("%s",msg);
-    UNPROTECT(np);
-
-    const char *fields[] = {"outputs", "constants", "variants", ""};
-    const char *results[] = {"value", "gradient", "info"};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP, fields));
-    SEXP outputs = PROTECT(allocVector(STRSXP, r->outputs));
-    SEXP names = PROTECT(allocVector(STRSXP, r->outputs));
-    for (int i = 0; i < r->outputs; i++) {
-        SET_STRING_ELT(outputs, i, mkChar(results[r->kinds[i]]));
-        SET_STRING_ELT(names, i, mkChar(r->names[i]));
-    }
-    setAttrib(outputs, R_NamesSymbol, names);
-    SEXP constants = PROTECT(allocVector(VECSXP, r->constants));
-    for (int i = 0; i < r->constants; i++)
-        SET_VECTOR_ELT(constants, i, ScalarReal(r->values[i]));
-    int masks = (1 << r->outputs) - 1;
-    SEXP variants = PROTECT(allocVector(VECSXP, masks));
+    int outputs = xtx_prepare_plan(length(graph), INTEGER_RO(graph), INTEGER_ELT(columns,0),
+                                   length(literals), REAL_RO(literals), variants, msg);
+    if (!outputs) error("%s", msg);
+    int masks = (1 << outputs) - 1;
+    SEXP out = PROTECT(allocVector(VECSXP, masks));
     for (int mask = 1; mask <= masks; mask++)
-        SET_VECTOR_ELT(variants, mask-1, recipe_code(&r->variants[mask]));
-    SET_VECTOR_ELT(out, 0, outputs);
-    SET_VECTOR_ELT(out, 1, constants);
-    SET_VECTOR_ELT(out, 2, variants);
-    UNPROTECT(5);
+        SET_VECTOR_ELT(out, mask-1, recipe_code(&variants[mask]));
+    UNPROTECT(1);
     return out;
 }
 

@@ -15,6 +15,7 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
+from ._plan import KIND
 
 
 def _names(value, what):
@@ -80,7 +81,9 @@ def _snapshot(X):
 _NUMPY = {"sum": np.sum, "exp": np.exp, "log": np.log, "log1p": np.log1p, "expm1": np.expm1,
           "sqrt": np.sqrt, "abs": np.abs, "maximum": np.maximum}
 _DIRECT = {"expit": expit, "abs": abs, "dict": dict}
-_BINARY = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
+_BINARY = {ast.Add: "add", ast.Sub: "subtract", ast.Mult: "multiply", ast.Div: "divide"}
+_CALL = {"abs": "absolute", "expit": "stable_expit"}
+_REDUCTIONS = ("sum", "cross", "gram")  # sum, transpose product, weighted Gram
 
 
 def _fail(node, reason):
@@ -151,19 +154,26 @@ class _Function:
     def __init__(self, fun, beta, columns):
         self.fun = fun
         self.beta = beta
-        self.inputs = ("X", beta, *columns)
-        self.columns = {name: i for i, name in enumerate(columns)}
-        self.values = {}
+        self.inputs = ("X", *columns) if beta is None else ("X", beta, *columns)
+        # Planner operands -1 and -2 name X and beta, even if beta is absent.
+        # Fixed and dynamic row columns precede literals in the input tuple.
+        self.ncolumns = len(columns)
+        self.values = {name: -3 - i for i, name in enumerate(columns)}
         self.reductions = {}
-        self.ops = []
-        self.scalars = {-1}  # absent second operand of a unary operation
+        self.graph = []
+        self.nodes = 0
+        self.literals = []
+        self.scalars = set()
         self.project = None
 
-    def emit(self, op, a=-1, b=-1):
-        if op == "constant" or (op not in ("column", "project") and a in self.scalars and b in self.scalars):
-            self.scalars.add(len(self.ops))
-        self.ops.append((op, a, b))
-        return len(self.ops) - 1
+    def emit(self, op, *args):
+        index = self.nodes
+        self.graph.extend((KIND[op], 0, len(args), *args))
+        self.nodes += 1
+        # Validate assigned reductions even when they are never returned.
+        if all(arg in self.scalars for arg in args):
+            self.scalars.add(index)
+        return index
 
     def binding(self, name):
         code = self.fun.__code__
@@ -185,10 +195,6 @@ class _Function:
         if isinstance(node, ast.Name):
             if node.id in self.values:
                 return self.values[node.id]
-            if node.id in self.columns:
-                slot = self.emit("column", self.columns[node.id])
-                self.values[node.id] = slot
-                return slot
             _fail(node, f"expected an input column or earlier row expression, got {node.id!r}")
         if isinstance(node, ast.Constant) and type(node.value) in (float, int):
             try:
@@ -197,15 +203,18 @@ class _Function:
                 _fail(node, "numeric literal is out of range")
             if not math.isfinite(value) or value != node.value:
                 _fail(node, "numeric literal is not representable as a finite double")
-            return self.emit("constant", value)
+            slot = -3 - self.ncolumns - len(self.literals)
+            self.literals.append(value)
+            self.scalars.add(slot)
+            return slot
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-            return self.emit("neg", self.row(node.operand))
+            return self.emit("negative", self.row(node.operand))
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Lt):
-            return self.emit("lt", self.row(node.left), self.row(node.comparators[0]))
+            return self.emit("less", self.row(node.left), self.row(node.comparators[0]))
         if isinstance(node, ast.BinOp):
             if isinstance(node.op, ast.MatMult) and _name(node.left, "X") and _name(node.right, self.beta):
                 if self.project is None:
-                    self.project = self.emit("project")
+                    self.project = self.emit("product", -1, -2)
                 return self.project
             if type(node.op) in _BINARY:
                 return self.emit(_BINARY[type(node.op)], self.row(node.left), self.row(node.right))
@@ -216,7 +225,7 @@ class _Function:
             arity = 2 if op == "maximum" else 1
             if node.keywords or len(node.args) != arity:
                 _fail(node, f"{op} expects {arity} positional argument(s)")
-            return self.emit(op, *(self.row(arg) for arg in node.args))
+            return self.emit(_CALL.get(op, op), *(self.row(arg) for arg in node.args))
         _fail(node, f"unsupported row expression ({type(node).__name__})")
 
     def reduction(self, node):
@@ -242,12 +251,12 @@ class _Function:
                         weight = self.row(w.value)
                         if weight in self.scalars:
                             _fail(w, "a scalar cannot be indexed as a row vector")
-                        return "contract", weight
+                        return "gram", self.emit("column", weight)
                 _fail(w, "row weights require an explicit column axis: w[:, None] * X")
             root = self.row(rhs)
             if root in self.scalars:
                 _fail(node, "a transpose product requires a row vector")
-            return "transpose", root
+            return "cross", root
         return None
 
     def outputs(self, node):
@@ -293,10 +302,20 @@ class _Function:
         if not isinstance(last, ast.Return) or last.value is None:
             _fail(last, "expected a final return of named reductions")
         results = self.outputs(last.value)
-        if self.project is None:
+        if self.beta is not None and self.project is None:
             _fail(f, f"expected a projection X @ {self.beta}")
         _verify_source(tree, self.fun)
-        return _core.recipe_compile(tuple(zip(*self.ops)), tuple(zip(*results)), len(self.columns))
+        # Append only the requested reductions, in dictionary order. The
+        # planner numbers output masks by this order, not assignment order.
+        for _, op, root in results:
+            if op == "sum":
+                self.emit(op, root)
+            else:
+                self.emit(op, -1, root)
+        variants = _core.prepare_plan(np.asarray(self.graph, dtype=np.intc), self.ncolumns,
+                                      np.asarray(self.literals, dtype=np.float64))
+        outputs = tuple((name, _REDUCTIONS.index(op)) for name, op, _ in results)
+        return outputs, tuple(self.literals), variants
 
 
 def _compile(fun, beta, columns):
@@ -316,6 +335,8 @@ def prepare(fun, X, fixed=None, coefficients="b", rows=()):
     arithmetic and known functions are accepted. Captures and control flow
     are rejected. The function itself is never invoked.
 
+    Pass coefficients=None for reductions without X @ b and omit the
+    coefficient argument from the function and each invocation.
     Bind every changing input by name at each invocation. A string or sequence
     of output names selects a subset. The default is all in declaration order.
     """
@@ -332,10 +353,13 @@ def _own_rows(X, fixed=None):
     frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
 
     def bind(fun, coefficients="b", rows=()):
-        coefficients = _names(coefficients, "Coefficients")
-        if len(coefficients) != 1:
-            raise ValueError("Declare one coefficient name.")
-        beta = coefficients[0]
+        if coefficients is None:
+            coefficients, beta = (), None
+        else:
+            coefficients = _names(coefficients, "Coefficients")
+            if len(coefficients) != 1:
+                raise ValueError("Declare one coefficient name.")
+            beta = coefficients[0]
         rows = _names(rows, "Rows")
         dynamic = coefficients + rows
         if "outputs" in dynamic:
@@ -354,7 +378,7 @@ def _own_rows(X, fixed=None):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
             mask = sum(bits[k] for k in names)
             ops, active, uses_beta, g, h, total = variants[mask - 1]
-            b = _column(values[beta], p, beta)
+            b = None if beta is None else _column(values[beta], p, beta)
             inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
             args = tuple(_bind(inputs[i]) for i in active)
             result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads())
