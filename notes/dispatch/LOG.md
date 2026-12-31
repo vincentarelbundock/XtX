@@ -37,3 +37,9 @@ R and Python transform term components for positive integral powers and absolute
 ## 4. Column operations
 
 Single-column as.vector and c preserve the SQL relation. Tests that require a read now use as.vector(as.matrix(x)) and still verify query counts. Grouped sums take a remote key. Python design_groups validates ownership and column identity. Base sweep is not generic and expands constants before dispatch. The remote operator accepts the resulting matrix only after checking its columns are constant across rows. Use design_sweep for large tables to avoid that host allocation. R QR extra moments excluded from value comparison, names retained. Revised logit and both reports pass. make test 27758 results with zero failures, make py-test 3302 passed, 349 skipped.
+
+## 5. Weighted products
+
+Vincent added three same-source model tests to section 4 and requested parallel work on separate files. The lead owns the core, synchronization and publishing. Open follow-ups rrtv for compact spline storage and dme9 for general penalties in gram_operator(). A baseline run already overlapped builds and tests when the isolation instruction arrived. Leave it running, repeat reference blocks in isolation and keep heavy work out of all further timing runs.
+
+Before removing the argument, transfer the scaled Gram route. The original Python 512-column direct Gram took 9.1 seconds at one thread in the preliminary run. The scaled copy took the unrelated-design path. Share the symmetric kernel for the same design, preserve the outer scale of combinations and SQL operands, and pack weighted panels for dense BLAS. R test_crossprod_weights passed 214 checks. Python DuckDB compared the two spellings on ordinary and already scaled designs, exactly equal and symmetric. make sync-check passed, make test 27758 results clean, make py-test 3302 passed and 349 skipped.

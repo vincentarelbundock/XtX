@@ -3797,6 +3797,41 @@ done:
     return out;
 }
 
+typedef struct { const double *x, *w; int n, p, threads, ok; double *out; } weighted_job;
+static void do_dense_weighted(void *v)
+{
+    weighted_job *a = v;
+    a->ok = xtx_dense_weighted(a->x, a->n, a->p, a->w, a->threads, a->out);
+}
+
+static PyObject *py_dense_weighted(PyObject *self, PyObject *args)
+{
+    PyObject *x, *w;
+    int threads;
+    if (!PyArg_ParseTuple(args, "OOi", &x, &w, &threads)) return NULL;
+    PyArrayObject *X = as_array(x, NPY_FLOAT64, 1, 1);
+    if (!X) return NULL;
+    PyArrayObject *W = as_array(w, NPY_FLOAT64, 1, 1);
+    PyObject *out = NULL;
+    if (!W) goto done;
+    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(W) != 1 || PyArray_DIM(X, 0) != PyArray_SIZE(W)
+        || PyArray_DIM(X, 0) > INT_MAX || PyArray_DIM(X, 1) > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "Expected a matrix and one weight per row.");
+        goto done;
+    }
+    npy_intp shape[] = {PyArray_DIM(X, 1), PyArray_DIM(X, 1)};
+    out = PyArray_EMPTY(2, shape, NPY_DOUBLE, 1);
+    if (!out) goto done;
+    weighted_job job = {PyArray_DATA(X), PyArray_DATA(W), (int)PyArray_DIM(X, 0),
+                        (int)shape[0], threads_of(threads), 0, PyArray_DATA((PyArrayObject *)out)};
+    if (run_core(do_dense_weighted, &job) < 0) Py_CLEAR(out);
+    else if (!job.ok) Py_SETREF(out, Py_NewRef(Py_None));
+done:
+    Py_DECREF(X);
+    Py_XDECREF(W);
+    return out;
+}
+
 typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
 static void do_dense_quad(void *v)
 {
@@ -4224,6 +4259,7 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
+    {"dense_weighted", py_dense_weighted, METH_VARARGS, "Symmetric row-weighted Gram or None."},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},

@@ -627,7 +627,10 @@ class DesignCombination(_Algebra):
 
     def _scaled(self, s: Any) -> "DesignCombination":
         a = _scale_vector(s, self.n)
-        return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a, _checked=True)
+        out = DesignCombination(list(self._parts), a if self._outer is None else self._outer * a, _checked=True)
+        out._scaled_from = self
+        out._multiplier = a
+        return out
 
 
 # ----------------------------------------------------------------------
@@ -930,6 +933,11 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
     w = _as_weights(weights, x.n)
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
+    if (w is None and isinstance(X, Design) and isinstance(Y, Design)
+            and X._cache is Y._cache and X._scale is None and Y._scale is not None):
+        w, Y = Y._scale, X
+    if w is None and isinstance(X, DesignCombination) and getattr(Y, "_scaled_from", None) is X:
+        w, Y = Y._multiplier, X
     if Y is X:
         Y = None
         if cy is None and cx is not None:  # (all the columns of the same design: not the symmetric product)

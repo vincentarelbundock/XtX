@@ -629,6 +629,7 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
    and xb = X b unless b is NULL.
    Returns 0 when V is out of the bounds of the structured kernels or a result is
    not finite (the host then computes the products as written). */
+int xtx_dense_weighted(const double *X, int n, int p, const double *w, int threads, double *out);
 int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
                         const double *b, double *xb);
 

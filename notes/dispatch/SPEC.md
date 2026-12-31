@@ -111,6 +111,14 @@ Write this test before changing behaviour. It is the main deliverable after the 
 - Designs: numeric only, one factor, two factors, interaction, varying slopes, no intercept, sum and Helmert contrasts, rank deficient, one-level factor, missing values.
 - A list `unsupported` holds the operations that stay errors on a database, each with a short reason and the expected message. It should be short, and the test fails when an entry starts working. Extend the approach of `test_routes.R` rather than duplicating it, and drop its block and named routes.
 
+**Vincent’s additional models.** In each language run the same function on dense matrices, local designs and DuckDB. Check against dense references and verify gradients and Hessians by finite differences once. Use general algebra only and explain any unsupported case.
+
+- Gaussian and logistic ridge with an unpenalised intercept. Reuse G and the right-hand side across several penalty values for a fixed system. Recompute the working system as the logistic coefficients change.
+- Gaussian location and log scale with distinct designs on the same rows. Include the summed log likelihood, both scores and all exact Hessian blocks, including the signed mixed product.
+- Spline basis columns with a factor and a non-diagonal penalty S. Store basis columns in the database table. Compute coefficients and effective degrees of freedom by solving against the right-hand side and G.
+
+Compact spline storage and general penalties in gram_operator() are separate follow-ups.
+
 **Naming the other columns.** `with(X, y)` works on both backends in R. For clusters, a remote design refuses `with(X, cl)` as `by`. Accept a remote column as `by` in `design_statistic()`, `rowsum()` and `design_groups()`, in R and Python, so that a function receives `cl` and passes it on. In memory it is a vector. Do not keep the whole data frame alive in the design to make `with(X, cl)` work in memory.
 
 **R details.** A residual `y - X %*% b` is an n x 1 matrix. `X * e` must keep working for vectors, n x 1 matrices and remote columns, as must `drop(e)`, `c(e)` and `as.vector(e)`: on a remote column the last two are the column itself, never a download. Base functions that are not generic cannot dispatch. For `plogis()`, `pnorm()`, `dnorm()`, `pmax()`, `ifelse()` choose the least surprising mechanism that also works inside an unmodified downstream function, such as an `Ops`/`Math` group method where one exists or `with(X, plogis(...))`. If a function cannot work without masking a base function, do not mask it. Give an error that names the spelling that works on both backends, such as `1 / (1 + exp(-eta))`, put it in `unsupported`, and use that spelling in the documentation.
@@ -251,7 +259,7 @@ Not in scope: caching `X'X` in the design, HC combinations in one statement, rep
 - Edit the core in `c/` only, then `make sync` and `make sync-check`.
 - Numerical decisions, thresholds and SQL belong in the core. R and Python keep the same names and behaviour. Prefer fewer arguments and base R or NumPy conventions.
 - `python/.venv` of the other checkout imports that checkout's tree. Create the environment of this worktree with `make py-install`, install R into a private library, and print the path of the loaded package in every benchmark.
-- `ulimit -c 0` before R or Python. Limit memory with `ulimit -v` for anything that might allocate n x n. At most one benchmark at a time. Run independent test suites in parallel within the machine's limits.
+- `ulimit -c 0` before R or Python. Limit memory with `ulimit -v` for anything that might allocate n x n. At most one benchmark at a time. Run independent test suites in parallel within the machine's limits. Vincent requires parallel agents on disjoint files for independent tasks and review. Only the lead edits c/, runs sync, commits and pushes. Never overlap benchmarks with heavy work.
 - The gate is local: `make test`, `make py-test`, the full tier once before the end, `make databases` if containers are available, `python tools/compare-languages.py 0:20`, `make sync-check`, `R CMD check` as CRAN. Do not wait for GitHub CI. A skipped check is reported as skipped.
 - Do not weaken, skip or delete a failing test to pass. If a golden result changes, explain why the new one is right.
 - When a route fails twice, stop and look for the cause instead of adding a special case. An improvement must speed up one operation or serve every database query. If it needs to recognise a particular formula, it does not go in.

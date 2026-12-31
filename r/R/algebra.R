@@ -113,7 +113,12 @@ xtx_scale <- function(x, s) {
         t$scale <- xtx_times(t$scale, s)
         t
     })
-    xtx_from_terms(terms)
+    out <- xtx_from_terms(terms)
+    if (length(terms) == 2L) {
+        out$cache$parent <- x$cache
+        out$cache$multiplier <- as.double(s)
+    }
+    out
 }
 
 xtx_from_terms <- function(terms) {
@@ -1373,6 +1378,10 @@ xtx_crossprod_sparse <- function(W, X) {
 xtx_gram_weights <- function(x, y, weights = NULL) {
     w <- NULL
     tx <- xtx_terms(x)
+    if (length(tx) == 2L && !is.null(y) && identical(y$cache$parent, x$cache) &&
+        xtx_safe_scale(y$cache$multiplier) && is.null(weights)) {
+        return(list(x = x, y = NULL, w = y$cache$multiplier))
+    }
     if (!is.null(weights)) {
         if (length(tx) == 2L && (is.null(y) || identical(x, y)) && xtx_safe_scale(weights)) {
             return(list(x = x, y = NULL, w = weights))
@@ -1524,6 +1533,14 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     x <- xw$x
     y <- xw$y
     w <- xtx_row_vector(xw$w, n)
+    if (is.null(y) && is.double(w) && !is.null(w) && identical(x$path, "dense") &&
+        is.double(x$dense) && !is.object(x$dense)) {
+        out <- .Call(C_xtx_dense_weighted, x$dense, w, design_threads())
+        if (!is.null(out)) {
+            dimnames(out) <- nm
+            return(out)
+        }
+    }
     ## With only numeric terms BLAS multiplies the actual columns. Check the
     ## result for overflow or missing data instead of scanning X.
     if (is.null(y) && is.null(w) && !xtx_is_comb(x) && is.null(x$cache$struct_ok) &&

@@ -45,7 +45,10 @@ def _scale_column(D: Any, s: Any, op: str) -> RemoteColumn:
 def scaled(D: Any, s: Any, op: str) -> "RemoteScaled":
     """``s * D`` or ``D / s``, D a RemoteDesign or a RemoteScaled (scales multiply)."""
     col = _scale_column(D._base, s, op)
-    return RemoteScaled(D._base, col if D._s is None else D._s * col)
+    out = RemoteScaled(D._base, col if D._s is None else D._s * col)
+    out._source_scale = D._s
+    out._multiplier = col
+    return out
 
 
 class RemoteScaled(_RemoteRows):

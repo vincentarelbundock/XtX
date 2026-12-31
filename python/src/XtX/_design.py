@@ -480,6 +480,10 @@ class Design(MatrixProtocol):
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
+        if self._scale is None and self._dense is not None and w is not None:
+            out = _core.dense_weighted(self._dense, w, n_threads())
+            if out is not None:
+                return out
         # Numeric Gram products multiply the actual columns. Check
         # the result for overflow or missing data instead of scanning X.
         if (w is None and self._scale is None and self._structure is not None

@@ -327,6 +327,8 @@ class RemoteTransposed:
             return D.crossprod()
         other = unwrap(y)
         if isinstance(other, _RemoteRows) and other._base is D._base:
+            if D._s is not None and getattr(other, "_source_scale", None) is D._s:
+                return D._base._moments([], other._multiplier, True, scale=D._s)["xtx"]
             w = other._s if D._s is None else D._s if other._s is None else D._s * other._s
             return D._base._moments([], w, True)["xtx"]
         ys, vec = _responses(y)
