@@ -1221,9 +1221,8 @@ void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double
    Numeric expressions and the row filter are SQL strings translated by the
    host; levels, contrasts and the assembly of the results are not here. */
 
-/* A letter of SQL's keywords in lower case; is it a letter?  ASCII only, whatever the locale. */
+/* A letter of SQL's keywords in lower case.  ASCII only, whatever the locale. */
 int xtx_sql_lower(int c);
-int xtx_sql_alpha(int c);
 /* The SQL of other databases (dialect.c).  The number of a dialect: 0 "duckdb", "postgres", "sqlite", "mysql",
    "mariadb", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
 int xtx_sql_dialect(const char *name);
@@ -1236,10 +1235,9 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
    character itself), its bytes s..e, and the matching bracket m. */
 typedef struct { char k; int s, e, m; } xtx_sql_token;
 int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
-/* In a statement of n tokens t: is token i the word w (given in lower case)?  The token after i, past a bracket that i
-   opens.  The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
+/* In a statement of n tokens t: is token i the word w (given in lower case)?
+   The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
 int xtx_sql_is(const char *sql, const xtx_sql_token *t, int n, int i, const char *w);
-int xtx_sql_after(const xtx_sql_token *t, int i);
 int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi, const char *w);
 
 /* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
