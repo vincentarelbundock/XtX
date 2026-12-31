@@ -10,20 +10,14 @@
 #'   Names are ignored. Values are never recycled.
 #' @param op One of `"-"` (the default), `"+"`, `"*"` or `"/"`.
 #' @return A dense matrix in memory, or lazy columns on the database.
-#'   Remote arithmetic runs in the query that consumes the result. Inside
-#'   [design_fuse()], `stats` may itself be a deferred result.
+#'   Remote arithmetic runs in the query that consumes the result.
 #' @examples
 #' D <- design_matrix(~ 0 + wt + hp, mtcars)
-#' design_fuse({
-#'     centered <- design_sweep(D, colMeans(D))
-#'     scaled <- design_sweep(centered, c(1, 100), "/")
-#'     crossprod(scaled)
-#' })
+#' centered <- design_sweep(D, colMeans(D))
+#' scaled <- design_sweep(centered, c(1, 100), "/")
+#' crossprod(scaled)
 #' @export
 design_sweep <- function(x, stats, op = "-") {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("design_sweep", list(x, stats, op)))
-    }
     if (!is.character(op) || length(op) != 1L || !op %in% c("-", "+", "*", "/")) {
         stop("`op` must be one of '-', '+', '*' or '/'.", call. = FALSE)
     }

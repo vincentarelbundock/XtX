@@ -222,8 +222,8 @@ xtx_dialect <- function(D) if (xtx_is_db(xtx_con(D))) xtx_con(D)$dialect else "d
 ## `keys` (SQL expressions over the source of D; xtx_sql_reduce() in
 ## core/xtx_core.h says what its columns are).
 xtx_sql_reduce <- function(D, stat, keys, x, w = NULL, source = sprintf("(%s)", D$src$select),
-                           strict = FALSE, constant = FALSE, text = NULL) {
-    xtx_sql_text(D, "reduce", stat, source, D$filter, keys, x, w, xtx_dialect(D), strict, constant, text)
+                           strict = FALSE, text = NULL) {
+    xtx_sql_text(D, "reduce", stat, source, D$filter, keys, x, w, xtx_dialect(D), strict, FALSE, text)
 }
 
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
@@ -267,7 +267,6 @@ xtx_sql_run <- function(D, p, retry = FALSE) {
              "Store its values in a column first.", call. = FALSE)
     }
     out <- vector("list", nrow(p$items))
-    if (length(p$sql) > 1L && !is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, p$sql)
     for (k in seq_along(p$sql)) {
         res <- xtx_sql_decode(D, xtx_query(D, p$sql[[k]]))
         masks <- p$masks[[k]]

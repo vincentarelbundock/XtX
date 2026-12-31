@@ -140,9 +140,6 @@
 #' }
 #' @export
 design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("design_statistic", list(x, stat, by, weights), TRUE))
-    }
     if (inherits(x, "xtx_groups")) {
         checkmate::assert_choice(stat, c("counts", "nested", "balanced", "singletons", "min_size",
                                          "max_size", "occupied", "components"))
@@ -158,12 +155,16 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (is.list(by) && is.null(oldClass(by)) && any(vapply(by, function(g) is.list(g) && !is.null(g$weights), NA))) {
         return(lapply(by, function(g) design_statistic(x, stat, g, weights)))
     }
-    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
-    if (inherits(by, "xtx_groups") && isTRUE(by$lazy)) {
+    if (inherits(by, "xtx_groups") && isTRUE(by$lazy) && stat %in% c("sum", "mean", "sd")) {
         result <- xtx_lazy_stat(x, stat, by, weights)
+        if (inherits(result, "xtx_group_stat") && is.null(weights) && stat != "sum" &&
+            (xtx_is_any_design(x) || xtx_is_column(x))) {
+            result$lookup <- list(stat = stat, x = x, group = by)
+        }
         if (!is.null(result)) return(result)
         by$lazy <- NULL
     }
+    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
     if (xtx_is_sub(x)) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
@@ -458,7 +459,6 @@ xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
         stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
     }
     ## Set first-occurrence labels on the completed matrix, never on a graph node.
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("rowsum", list(x, group, FALSE), TRUE))
     ugroup <- unique(group[!is.na(group)])
     out <- design_statistic(x, "sum", by = xtx_match_values(group, ugroup)) # NA stays NA: an error there
     rownames(out) <- as.character(ugroup)

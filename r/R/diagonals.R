@@ -26,7 +26,6 @@
 #' gram_diagonal(X)
 #' @export
 gram_diagonal <- function(x, weights = NULL) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("gram_diagonal", list(x, weights), TRUE))
     if (xtx_is_sub(x)) {
         out <- gram_diagonal(xtx_sub_of(x), weights)[xtx_sub_cols(x)]
         names(out) <- colnames(x)

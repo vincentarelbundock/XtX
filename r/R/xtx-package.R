@@ -39,7 +39,7 @@
 #' without forming the dense matrix.
 #'
 #' [design_matrix()] builds the design. [design_matrices()] aligns it
-#' with the response, weights and offset. [design_fuse()] shares work
+#' with the response, weights and offset. [design_prepare()] shares work
 #' across products, predictions and reductions. Reusing a design with
 #' [gram_operator()] reuses its layout when weights change.
 #' For streamed data see [design_reduce()].
@@ -82,7 +82,7 @@
 #'   that `as.matrix()` and the conversion to a sparse matrix collect in
 #'   memory without `force = TRUE`.
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
-#'   `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.
+#'   `design_reduce(compress = TRUE)` may have.
 #'
 #' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()]) compute each row independently, so their results do
 #' not depend on the number of threads. One exception: the dense columns of

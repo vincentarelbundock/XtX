@@ -580,9 +580,6 @@ xtx_column_operand <- function(x) {
 
 #' @export
 Ops.xtx_column <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
     if (nargs() == 1L) {
         u <- unclass(e1)
@@ -611,6 +608,10 @@ Ops.xtx_column <- function(e1, e2) {
             stop(sprintf("`%s` is not supported for remote columns.", op), call. = FALSE)
         )
         return(xtx_column_name(xtx_column(u$frame, sql), u$cn))
+    }
+    if (op %in% c("-", "/") && xtx_is_column(e1) && xtx_is_column(e2)) {
+        out <- if (op == "-") xtx_group_center(e1, e2) else xtx_group_standardize(e1, e2)
+        if (!is.null(out)) return(out)
     }
     frame <- xtx_column_frame(e1, e2)
     ## a column of text against a string (the response of a remote frame
@@ -751,9 +752,6 @@ is.infinite.xtx_column <- function(x) {
 
 #' @export
 Math.xtx_column <- function(x, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, list(x, ...)))
-    }
     if (.Generic == "log") {
         return(xtx_column_log(x, ...))
     }

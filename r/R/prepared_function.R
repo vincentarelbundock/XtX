@@ -1,3 +1,29 @@
+xtx_statements <- function(code, head_of, bind) {
+    if (head_of(code) != "{") return(code)
+    if (length(code) < 2L) stop("Expected a final expression.")
+    for (i in seq_len(length(code) - 2L)) {
+        stmt <- code[[i + 1L]]
+        if (!head_of(stmt) %in% c("<-", "=") || length(stmt) != 3L || !is.symbol(stmt[[2L]])) {
+            stop("Only simple local assignments may precede the result.")
+        }
+        bind(as.character(stmt[[2L]]), stmt[[3L]])
+    }
+    code[[length(code)]]
+}
+
+## Inspect binding locations before reading values. Attached Matrix
+## supplies standard S4 generics for several otherwise base operations.
+xtx_trusted_binding <- function(name, e) {
+    if (identical(e, emptyenv()) || bindingIsActive(name, e)) return(FALSE)
+    if (identical(e, baseenv()) || identical(e, asNamespace("base"))) return(TRUE)
+    for (package in if (name == "plogis") "stats" else c("Matrix", "XtX")) {
+        attached <- paste0("package:", package)
+        if (identical(e, asNamespace(package)) ||
+            (attached %in% search() && identical(e, as.environment(attached)))) return(TRUE)
+    }
+    FALSE
+}
+
 xtx_recipe_names <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
 
 xtx_row_plan <- function(fun, designs, coefficients, fixed, rows) {
@@ -27,17 +53,18 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
         stop("Required function arguments must be exactly ", paste(inputs, collapse = ", "), " without defaults or dots.")
     }
 
-    unary <- xtx_plan_unary[c("-", "exp", "log", "log1p", "expm1", "sqrt", "abs")]
-    unary["plogis"] <- "stable_expit"
-    binary <- c(xtx_plan_binary[c("+", "-", "*", "/", "<")], pmax = "maximum")
+    unary <- c("-" = "negative", exp = "exp", log = "log", log1p = "log1p", expm1 = "expm1",
+               sqrt = "sqrt", abs = "absolute", plogis = "stable_expit")
+    binary <- c("+" = "add", "-" = "subtract", "*" = "multiply", "/" = "divide", "<" = "less", pmax = "maximum")
     allowed <- c(names(unary), names(binary), "(", "{", "<-", "=", "drop", "as.vector",
                  "%*%", "return", "list", "sum", "crossprod")
-    graph <- xtx_new_graph()
-    X <- lapply(designs, function(name) xtx_plan_input(graph, c(the$plan$type[["design"]], 2, 0, 0, 0, 0)))
-    vector_input <- function(name) xtx_plan_input(graph, xtx_plan_value(numeric()))
-    b <- lapply(coefficient, vector_input)
-    bindings <- c(setNames(X, designs), setNames(lapply(columns, vector_input), columns))
-    placeholders <- seq_along(graph$outside)
+    ## External inputs have negative indices, then literals in order of use.
+    ids <- -seq_along(inputs)
+    X <- ids[seq_along(designs)]
+    b <- ids[length(X) + seq_along(coefficient)]
+    bindings <- setNames(as.list(ids[c(seq_along(X), length(X) + length(b) + seq_along(columns))]), c(designs, columns))
+    constants <- records <- list()
+    shared <- new.env(parent = emptyenv())
     checked <- character()
     head_of <- function(x) {
         if (!is.call(x) || is.object(x) || !is.symbol(x[[1L]])) stop("Expected a direct call to a supported function.")
@@ -59,7 +86,15 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
     }
 
     projected <- logical(length(coefficient))
-    emit <- function(kind, ...) xtx_plan_emit(graph, kind, c(...))
+    emit <- function(kind, ...) {
+        record <- c(the$plan$kind[[kind]], ...)
+        key <- paste(record, collapse = " ")
+        if (!is.null(shared[[key]])) return(shared[[key]])
+        id <- length(records)
+        shared[[key]] <- id
+        records[[id + 1L]] <<- record
+        id
+    }
     row <- function(x) {
         if (is.object(x)) stop("Objects are not row expressions.")
         if (is.symbol(x)) {
@@ -69,7 +104,13 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
         }
         if ((is.integer(x) || is.double(x)) && length(x) == 1L && is.null(attributes(x))) {
             if (!is.finite(x)) stop("Expected a finite numeric literal.")
-            return(xtx_plan_number(graph, as.double(x)))
+            value <- as.double(x)
+            ## Keep positive and negative zero distinct.
+            for (i in seq_along(constants)) {
+                if (identical(constants[[i]], value, num.eq = FALSE)) return(-length(inputs) - i)
+            }
+            constants[[length(constants) + 1L]] <<- value
+            return(-length(inputs) - length(constants))
         }
         op <- head_of(x)
         if (length(x) == 2L) {
@@ -115,9 +156,12 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
         } else stop("Expected a sum or a cross-product for ", labels[i], ".")
     }
     if (!all(projected)) stop("Expected a projection for each declared coefficient vector.")
-    code <- xtx_row_code(xtx_plan_steps(graph)$steps$rows)
+    type <- the$plan$type
+    about <- c(rep.int(type[["design"]], length(X)), rep.int(type[["vector"]], length(b) + length(columns)),
+               rep.int(type[["scalar"]], length(constants)))
+    code <- xtx_row_code(.Call(C_xtx_graph_plan, as.integer(unlist(records)), as.integer(about)))
     code$outputs <- setNames(match(outputs, code$results[1L, ]), labels)
-    code$constants <- graph$outside[-placeholders]
+    code$constants <- constants
     code
 }
 

@@ -7,7 +7,6 @@ those levels.  No row-level key comes to Python, and nothing depends on the orde
 
 from __future__ import annotations
 
-from ._graph import record, executing, active, requested_counts
 from functools import cached_property
 
 import contextlib
@@ -42,7 +41,6 @@ class RemoteGroups:
       column of the design;
     * ``g1.T @ g2``: the number of rows in each pair of groups, a SciPy sparse ``G1 x G2`` matrix (CSR).
       Use ``g1.T @ (w * g2)`` to sum the remote weight column w in each pair.
-      See :func:`design_fuse` for products that stay in DuckDB.
 
     A grouping belongs to its design: using it with another design (even one made again from the same
     table) raises an error.  A key value that is not among the levels (the table changed since the grouping
@@ -100,23 +98,10 @@ class RemoteGroups:
     def G(self):
         if hasattr(self, "_size"):
             return self._size
-        graph = active()
-        if graph is not None and "_metadata" not in self.__dict__:
-            return graph.add("group_count", RemoteGroups._group_count, (self,), {}, scan=True)
         return len(self._index)
-
-    def _group_count(self):
-        if hasattr(self, "_size") or "_metadata" in self.__dict__ or not self.design._duckdb:
-            return self.G
-        grouped = _grouped(self, ["1"], True, "sum", None)
-        self._size = int(self.design._query(_core.sql_text("count", grouped.sql))["n"].iloc[0])
-        return self._size
 
     @property
     def counts(self):
-        graph = active()
-        if graph is not None:
-            return graph.add("counts", _Counts, (self,), {})
         if self.lazy and "_metadata" not in self.__dict__:
             return _Counts(self)
         return self._metadata[1]
@@ -146,7 +131,6 @@ class RemoteGroups:
         self.design._expr(weights, "weights")
         return WeightedGroups(self, weights)
 
-    @record
     def __matmul__(self, values: Any):
         """The value of each row's group (``values`` has one value, or row, per group, in the order of ``levels``):
         a lazy column of the design, from a join on the key.  ``Z - g @ ((g.T @ Z) / g.counts[:, None])`` takes
@@ -199,7 +183,7 @@ class RemoteGroups:
         """Sums or means (G x p) of the columns of D, its rows multiplied by `scale`, through the statements of
         design_statistic(by=key)."""
         self._check_design(D)
-        if (self.lazy or executing.get() is not None) and D.p:
+        if self.lazy and D.p:
             from ._remote_columns import design_columns
 
             z = design_columns(D) if scale is None else scale * design_columns(D)
@@ -234,7 +218,6 @@ class RemoteGroupsT:
     def shape(self) -> tuple[int, int]:
         return (self.groups.G, self.groups.n)
 
-    @record
     def __matmul__(self, other: Any) -> Any:
         from ._groups import Groups
         from ._remote import RemoteDesign, _responses
@@ -260,7 +243,7 @@ class RemoteGroupsT:
             raise TypeError("`g.T @ y`: y must be a remote design, a grouping of it, a column or SQL expression of "
                             "the table (a string), a column of the design, or a list of them.")
         ys, vec = _responses(other)
-        if g.lazy or executing.get() is not None:
+        if g.lazy:
             lazy = _grouped(g, ys, vec, "sum", None)
             if lazy is not None:
                 return lazy
@@ -409,12 +392,12 @@ def _metadata_from_rows(df, key, conv, declared=True):
     return lv.rename(key), counts
 
 
-def _reduce(D, stat, source, keys, exprs, w=None, strict=False, constant=False):
+def _reduce(D, stat, source, keys, exprs, w=None, strict=False):
     """The statement of a statistic of columns within groups, as the core writes it (xtx_sql_reduce() in
     core/sqltext.c).  `keys`: pairs of _group_key().  `strict`: for a join or another statement to read, where the database itself refuses a missing
     key and an invalid weight."""
     return _core.sql_text("reduce", stat, source, D._filter, [k for k, _ in keys], exprs, w,
-                          D._dialect, strict, constant, [c is not None for _, c in keys])
+                          D._dialect, strict, False, [c is not None for _, c in keys])
 
 
 def _grouped(g, ys, vec, stat, weights):
@@ -474,7 +457,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         self.nodes = nodes
         self.nested = any(nd.id.startswith("__xtx_grp") for nd in nodes)
         self.g, self.vec, self.stat = g, vec, stat
-        self.k = len(exprs) * (1 + (stat == "mean_sd"))
+        self.k = len(exprs)
         self.ndim = 1 if vec else 2
 
     def query(self, source, strict=True):
@@ -537,6 +520,40 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
             return _Grouped(self.g, self.exprs, self.vec, "mean", self.nodes)
         return np.asarray(self) / other
 
+    def sum(self, axis=None, dtype=None, out=None, **kwargs):
+        if axis != 0 or dtype is not None or out is not None or kwargs:
+            return np.asarray(self).sum(axis, dtype, out, **kwargs)
+        cols = list(range(1, self.k + 1))
+        sql = _core.sql_text("aggregates", self.sql, "1 = 1", ["sum"] * self.k + ["null"] * self.k,
+                             [f"s.v{j}" for j in cols], cols * 2)
+        row = self.g.design._query(sql)
+        self.g._size = int(row["n"].iloc[0])
+        v = row.to_numpy(dtype=float, na_value=np.nan)[0]
+        totals = np.where(v[self.k:2 * self.k] > 0, np.nan, v[:self.k])
+        return totals[0] if self.vec else totals
+
+    def crossprod(self, *, columns=None, normalize=None):
+        """Self-product of selected columns divided rowwise by sqrt of a column."""
+        index = np.arange(1, self.k + 1)
+        selected = index if columns is None else index[columns]
+        if selected.ndim != 1 or not len(selected):
+            raise ValueError("Select one or more grouped columns.")
+        if normalize is not None and (isinstance(normalize, bool) or not isinstance(normalize, (int, np.integer))):
+            raise ValueError("Normalization requires one grouped column index.")
+        scale = None if normalize is None else int(index[normalize])
+        d = self.g.design
+        row = d._query(_core.sql_text("gram", self.sql, selected, scale))
+        one = row.iloc[0]
+        self.g._size = int(one["n"])
+        d._remember_n(int(one["nr"]))
+        if scale is not None and one["valid"] != one["n"]:
+            a = np.asarray(self).reshape(-1, self.k)
+            z = a[:, selected - 1] / np.sqrt(a[:, normalize, None])
+            result = z.T @ z
+        else:
+            result = _row_gram(row, len(selected))
+        return result[0, 0] if self.vec and columns is None else result
+
     def lookup(self):
         from ._remote_columns import RemoteColumn, _Node, _stem
 
@@ -545,12 +562,11 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         names = [f"{stem}_{j}" for j in range(self.k)]
         cte = f"{stem}_rows" if self.nested else None
         nodes = self.nodes if self.nested else ()
-        count = self.g if self.g in requested_counts.get() and "_metadata" not in self.g.__dict__ else None
-        items = _core.sql_text("joined", names, None if count is None else f"{stem}_ng")
+        items = _core.sql_text("joined", names)
         key, conv = self.g._sql_key()
 
         def lookup_join(sql):
-            return _core.sql_text("join", f"({sql})", key, conv is not None, count is not None)
+            return _core.sql_text("join", f"({sql})", key, conv is not None, False)
 
         join = lookup_join(self.query(cte) if cte else self.sql)
         shared = None
@@ -561,7 +577,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
             if p.id.startswith("__xtx_p") and p.join and len(p.columns) == 1:
                 name = f"{stem}_rows"
                 shared = (p.id, name, lookup_join(self.query(name)))
-        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, count, tuple(names), shared,
+        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, tuple(names), shared,
                    self.nodes)
         return RemoteColumn(D, [f"s.{name}" for name in names], nodes + (nd,), vec=self.vec)
 
@@ -594,15 +610,11 @@ class _GroupedTranspose:
     def __array__(self, dtype=None, copy=None):
         return np.asarray(self.x, dtype=dtype).T
 
-    @record
     def __matmul__(self, other):
         x = self.x
         if other is not x:
             return np.asarray(self) @ other
-        row = x.g.design._query(_core.sql_text("gram", x.sql, range(1, x.k + 1)))
-        x.g._size = int(row["n"].iloc[0])
-        out = _row_gram(row, x.k)
-        return out[0, 0] if x.vec else out
+        return x.crossprod()
 
 
 def _remote_group_diagnostic(g, stat, h):

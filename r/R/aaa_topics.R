@@ -36,7 +36,7 @@
 #'   rounding). `weights` is given by name (`crossprod(x, w)` is
 #'   `t(X) %*% w`), with a design as `x` and a design or `NULL` as `y`: the
 #'   other products scale an operand instead, `crossprod(w * x, y)` for a
-#'   numeric `y`. Use [design_fuse()] to compute several products together.
+#'   numeric `y`. Use [design_prepare()] to compute several products together.
 #' * `crossprod(x[, i], x[, j], weights = w)`: a block of `X'WX`, in the
 #'   order of `i` and `j` (repeats kept). When the block has at most a
 #'   sixteenth as many entries as the full product, or the full product
@@ -117,6 +117,10 @@
 #' `w * D` in `crossprod(D, w * D)`. Scales are combined before any product
 #' is taken: `as.matrix(s2 * (s1 * D))` is `(s2 * s1) * as.matrix(D)`. A
 #' result that would combine more than two designs is an error.
+#'
+#' With a divisor `S` of the same dimensions and more than one column,
+#' `D / S` divides each entry by the corresponding entry of `S`. This returns
+#' a matrix in memory or columns on a database.
 #'
 #' @section Subsets:
 #' `x[i, ]` keeps the rows `i`: the factor codes and numeric variables of

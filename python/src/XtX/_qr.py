@@ -28,7 +28,6 @@ from scipy.linalg import solve_triangular
 from ._numpy import unwrap
 from . import _core, _ops, _qr_remote
 from ._design import Design, _as_float_matrix, design_finite, from_array
-from ._graph import eager
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn
 from ._remote_scaled import RemoteScaled
@@ -343,7 +342,6 @@ class DesignQR:
             return np.ldexp(self._R, self._e[self.pivot])
         return self._R.copy()
 
-    @eager
     def coef(self, y: Any) -> np.ndarray:
         """Least squares coefficients of ``y``; NaN for the columns not kept
         (R: ``qr.coef()``, NA)."""
@@ -351,19 +349,16 @@ class DesignQR:
         b = self._full(self._coef(Y), np.nan)
         return self._out(b, vec, bands, self._e)
 
-    @eager
     def fitted(self, y: Any) -> np.ndarray:
         """The fitted values (the projection of ``y`` on the kept columns)."""
         Y, vec, bands = self._y(y)
         return self._rows(self._fitted(Y), vec, bands, ".fitted")
 
-    @eager
     def resid(self, y: Any) -> np.ndarray:
         """The residuals ``y - fitted(y)``."""
         Y, vec, bands = self._y(y)
         return self._rows(Y - self._fitted(Y), vec, bands, ".resid")
 
-    @eager
     def qty(self, y: Any) -> np.ndarray:
         """The first ``rank`` entries of Q'y."""
         Y, vec, bands = self._y(y)
@@ -371,20 +366,17 @@ class DesignQR:
         out = _bs(self._R11(), self._xty(self._x, Y)[keep], True)
         return self._out(out, vec, bands)
 
-    @eager
     def qy(self, y: Any) -> np.ndarray:
         """Q y for ``y`` with ``rank`` rows (n values: Q is n x rank)."""
         Z, vec, bands = self._y(y, self.rank)
         return self._rows(self._x @ self._full(_bs(self._R11(), Z)), vec, bands, ".qy")
 
-    @eager
     def Q(self) -> np.ndarray:
         """The n x rank matrix Q (R's ``qr.Q()``; not the complete Q)."""
         if self._G is not None and self.rank == 0:
             raise ValueError("The rank of the design is 0: Q has no columns.")
         return self._rows(self._x @ self._full(_bs(self._R11(), np.eye(self.rank))), False, None, ".Q")
 
-    @eager
     def solve(self, b: Any = None) -> np.ndarray:
         """The solution of X z = b (a square or full-rank design; R's
         ``solve()``); with no ``b``, the inverse of a square design.
@@ -421,7 +413,6 @@ def _factor(x: Any, tol: float, colexp: np.ndarray | None = None, Y: RemoteColum
     return rank if rank < 0 else DesignQR(products, tol, colexp, rank, pivot.astype(np.intp) - 1, *factors)
 
 
-@eager
 def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     """The QR factorization of a design, as R's ``qr()`` of a design matrix.
 

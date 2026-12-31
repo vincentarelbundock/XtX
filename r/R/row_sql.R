@@ -1,19 +1,7 @@
-## Blocks can decline before sending SQL. Never resolve a pending layout
-## to decide whether an ordinary block is eligible.
-xtx_sql_row_design <- function(x, block = TRUE) {
-    inherits(x, "xtx_remote") && !xtx_is_sub(x) &&
-        (!block || (xtx_remote_ready(x) && !length(x$nodes))) &&
-        is.null(x$scale) && !xtx_is_db(xtx_con(x))
-}
-
 ## A direct reference must agree with the SQL generated from its name.
 ## Use only the freshly quoted identifier in the query.
-xtx_sql_row_column <- function(x, D = NULL) {
+xtx_sql_row_column <- function(x, D) {
     ref <- if (xtx_is_column(x)) unclass(x)
-    if (is.null(D)) {
-        D <- ref$frame
-        if (!xtx_sql_row_design(D)) return(NULL)
-    }
     name <- if (is.null(ref)) x else ref$label
     if (!xtx_recipe_names(name) || length(name) != 1L || !name %in% names(D$src$types) ||
         !D$src$types[[name]] %in% c("double", "integer", "logical")) return(NULL)
@@ -22,22 +10,19 @@ xtx_sql_row_column <- function(x, D = NULL) {
     sql
 }
 
-xtx_run_sql_rows <- function(code, designs, columns, by, then, block) {
-    decline <- function(message) {
-        if (!block) stop(message, call. = FALSE)
-        NULL
-    }
+xtx_run_sql_rows <- function(code, designs, columns, by, then) {
     D <- designs[[1L]]
     frames <- c(designs, lapply(Filter(xtx_is_column, columns), function(x) unclass(x)$frame))
-    same <- function(x) xtx_sql_row_design(x, block) && identical(xtx_con(D), xtx_con(x)) &&
+    same <- function(x) inherits(x, "xtx_remote") && !xtx_is_sub(x) && is.null(x$scale) &&
+        !xtx_is_db(xtx_con(x)) && identical(xtx_con(D), xtx_con(x)) &&
         identical(D$src$select, x$src$select)
     if (!all(vapply(frames, same, NA))) {
-        return(decline("Expected unscaled DuckDB designs and columns from the same source."))
+        stop("Expected unscaled DuckDB designs and columns from the same source.", call. = FALSE)
     }
     filters <- vapply(frames, `[[`, "", "filter")
     widths <- vapply(designs, function(x) x$p, 0L)
     if (any(widths < 1L | as.double(widths)^2 > the$table_cap)) {
-        return(decline("Design width exceeds the SQL column selector budget."))
+        stop("Design width exceeds the SQL column selector budget.", call. = FALSE)
     }
 
     first <- length(code$design_names) + length(code$coefficients)
@@ -46,15 +31,14 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then, block) {
     for (i in seq_along(columns)) {
         slot <- -code$columns[[i]]
         x <- columns[[i]]
-        column <- if (block) xtx_is_column(x) else slot > first && slot <= last
-        if (column) {
+        if (slot > first && slot <= last) {
             sql <- xtx_sql_row_column(x, D)
-            if (is.null(sql)) return(decline("Use a numeric source column name or a simple column reference."))
+            if (is.null(sql)) stop("Use a numeric source column name or a simple column reference.", call. = FALSE)
             inputs[[i]] <- sql
         } else {
             if (is.object(x) || !(is.numeric(x) || is.logical(x)) || !length(x) ||
-                (!is.null(dim(x)) && !(block && is.matrix(x) && ncol(x) == 1L)) || any(!is.finite(x))) {
-                return(decline("Expected finite numeric coefficients and literals."))
+                !is.null(dim(x)) || any(!is.finite(x))) {
+                stop("Expected finite numeric coefficients and literals.", call. = FALSE)
             }
             inputs[[i]] <- xtx_sql_double(x)
         }
@@ -76,7 +60,7 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then, block) {
     pairs <- if (!is.null(then)) as.integer(then$results[2:3, ])
     query <- .Call(C_xtx_c_rows_sql, source, lapply(parts, `[[`, "sql"), inputs, code$ops,
                    as.integer(results), by, pairs)
-    if (is.null(query)) return(decline("Unsupported row program for DuckDB."))
+    if (is.null(query)) stop("Unsupported row program for DuckDB.", call. = FALSE)
     ## From this point a failure belongs to this query. Never retry it.
     result <- xtx_query(D, query)
     keys <- NULL

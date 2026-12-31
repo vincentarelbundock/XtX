@@ -488,3 +488,21 @@ xtx_within_value <- function(old, new, nm) {
     }
     new
 }
+
+## The remote version of stats::plogis for with().
+xtx_plogis <- function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
+    if (!any(vapply(list(q, location, scale, lower.tail, log.p), xtx_is_column, NA))) {
+        return(stats::plogis(q, location, scale, lower.tail, log.p))
+    }
+    one <- function(v) is.numeric(v) && length(v) == 1L && is.finite(v)
+    if (!isFALSE(log.p) || !one(location) || !one(scale) || scale <= 0) {
+        stop(
+            "plogis() of a remote column: `location` and `scale` must be numbers, `scale` positive, and `log.p` FALSE.",
+            call. = FALSE
+        )
+    }
+    if (location != 0 || scale != 1) q <- (q - location) / scale
+    if (!isTRUE(lower.tail)) q <- -q
+    fr <- unclass(q)$frame
+    xtx_column_name(xtx_column(fr, xtx_sql_fn("plogis", xtx_column_arith(q))), unclass(q)$cn)
+}

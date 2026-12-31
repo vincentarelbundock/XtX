@@ -9,10 +9,8 @@ setOldClass("xtx_matrix")
 #'   for `*` and `/`.
 #' @export
 Ops.xtx_matrix <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         if (op == "+") {
             return(e1)
@@ -494,9 +492,6 @@ xtx_summary_method <- function(op) {
     columns <- startsWith(op, "col")
     average <- endsWith(op, "Means")
     function(x, na.rm = FALSE, dims = 1, ...) {
-        if (columns && !is.null(xtx_graph_context$current)) {
-            return(xtx_defer(op, list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-        }
         xtx_no_extra_args(op, ...)
         xtx_defaults_only(na.rm, dims)
         if (columns) {
@@ -556,7 +551,6 @@ setMethod("rowMeans", "xtx_matrix", xtx_summary_method("rowMeans"))
 #' quadratic_diagonal(X, diag(2))
 #' @export
 quadratic_diagonal <- function(x, V) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("quadratic_diagonal", list(x, V)))
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
         checkmate::assert_true(all(is.finite(V)))
@@ -838,9 +832,6 @@ xtx_row_cost <- function(J) {
 #' @rdname design_methods
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!inherits(x, "xtx_matrix")) {
         return(xtx_left_mult(x, y))
     }
@@ -870,16 +861,11 @@ xtx_left_mult <- function(M, x) {
 
 ## Resolve argument names in the dispatched frame. R drops these names
 ## for primitives, even when the second argument is a weight or grouping.
-## All design methods record the same call or execute the same named route.
 xtx_crossprod_method <- function(product, columns = FALSE) {
     force(product)
     function(x, y = NULL, ...) {
         args <- c(list(x), if (!missing(y)) list(y), list(...))
         a <- xtx_crossprod_args(sys.call(), args, parent.frame())
-        if (!is.null(xtx_graph_context$current) || is.null(product)) {
-            if (!is.null(a)) args <- Filter(Negate(is.null), a)
-            return(xtx_defer("crossprod", args, TRUE))
-        }
         if (is.null(a)) return(product(x, y))
         if (!columns) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
         if (!is.null(a$weights) || !is.null(a$by)) {
@@ -926,7 +912,7 @@ crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
 ## and those of arguments forwarded through `...` (lapply(designs,
 ## crossprod, weights = w)) from the dots of the caller, in `env`. `args`:
 ## the values, in the order of the call.
-xtx_crossprod_args <- function(call, args, env = NULL) {
+xtx_crossprod_names <- function(call, env) {
     cl <- as.list(call)[-1L]
     nm <- names(cl) %||% character(length(cl))
     dots <- vapply(cl, identical, NA, quote(...))
@@ -934,6 +920,11 @@ xtx_crossprod_args <- function(call, args, env = NULL) {
         dn <- tryCatch(eval(quote(...names() %||% character(...length())), env), error = function(e) NULL)
         nm <- unlist(lapply(seq_along(cl), function(k) if (dots[k]) dn else nm[k])) %||% character()
     }
+    nm
+}
+
+xtx_crossprod_args <- function(call, args, env = NULL) {
+    nm <- xtx_crossprod_names(call, env)
     if (all(nm == "")) {
         ## (a third argument was once ignored)
         if (length(args) > 2L) {
@@ -1229,9 +1220,6 @@ print.xtx_t <- function(x, ...) {
 
 #' @export
 `%*%.xtx_t` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     tx <- inherits(x, "xtx_t")
     ty <- inherits(y, "xtx_t")
     if (tx && !ty) {

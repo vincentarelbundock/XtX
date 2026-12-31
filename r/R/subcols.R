@@ -276,9 +276,6 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @export
 `%*%.xtx_sub` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!xtx_is_sub(x)) {
         return(xtx_left_mult(x, y))
     }
@@ -330,11 +327,9 @@ chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
 ## Arithmetic: scales and combinations of the parents, the same columns.
 #' @export
 Ops.xtx_sub <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
     f <- get(op, envir = baseenv())
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         return(xtx_sub(f(xtx_sub_of(e1)), xtx_sub_cols(e1)))
     }

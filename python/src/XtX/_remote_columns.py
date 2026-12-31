@@ -13,7 +13,6 @@ R's ``xtx_p_quad()``).
 
 from __future__ import annotations
 
-from ._graph import record
 
 import itertools
 from dataclasses import dataclass, field
@@ -59,8 +58,7 @@ class _Node:
     join: str  # " LEFT JOIN ..." or ""
     deps: tuple = ()
     cte: str | None = None
-    count_group: Any = None
-    columns: tuple = ()  # generated output names, excluding group count markers
+    columns: tuple = ()  # generated output names, in projection order
     shared_input: tuple | None = None  # optional (producer id, CTE name, join)
     held: tuple = field(default=(), compare=False, repr=False)  # nodes whose SQL is in `join`: their tables stay
 
@@ -85,7 +83,7 @@ def _render_nodes(source, nodes, required=None):
         if trim:
             if i + 1 < len(nodes) and nodes[i + 1].cte and pending:
                 # Direct references, not transitive dependencies. Keep all
-                # original keys, filter inputs, and requested group counts.
+                # original keys and filter inputs.
                 refs = required + " " + " ".join(n.items + " " + n.join for n in nodes[i + 1:])
                 dead = [name for name in pending if name not in refs]
                 drop = [col for name in dead for col in pending.pop(name)]
@@ -441,7 +439,6 @@ class RemoteColumn:
             v = v != 0
         return v if per else v[0]
 
-    @record
     def sum(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The sum of the values (``np.sum(col)`` calls it): ``axis=None``, of all of them (a number); ``axis=0``,
         of each column (a number for a column made from a vector, k numbers for a matrix column); ``axis=1``, of
@@ -472,19 +469,16 @@ class RemoteColumn:
         """
         return self._summary("sum", axis, dtype, out)
 
-    @record
     def mean(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The mean of the values (``np.mean(col)`` calls it): the sum (see :meth:`sum`, the same rules and one
         query) over the number of values.  No row gives NaN, with numpy's ``RuntimeWarning``."""
         return self._summary("mean", axis, dtype, out)
 
-    @record
     def min(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The smallest value (``np.min(col)`` calls it), with the axes and the single query of :meth:`sum`: NaN if
         a value is NULL or NaN (as ``np.min``); no row raises ``ValueError``, as numpy does."""
         return self._summary("min", axis, dtype, out)
 
-    @record
     def max(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The largest value (``np.max(col)`` calls it), with the rules of :meth:`min`."""
         return self._summary("max", axis, dtype, out)
@@ -572,7 +566,6 @@ class RemoteColumn:
     def _unary(self, f: Any) -> "RemoteColumn":
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
 
-    @record
     def __add__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col + D`: the design gives its columns)
             return NotImplemented
@@ -581,7 +574,6 @@ class RemoteColumn:
     def __radd__(self, o: Any) -> "RemoteColumn":
         return self._binary("+", o, self)
 
-    @record
     def __sub__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col - D`: the design gives its columns)
             return NotImplemented
@@ -590,7 +582,6 @@ class RemoteColumn:
     def __rsub__(self, o: Any) -> "RemoteColumn":
         return self._binary("-", o, self)
 
-    @record
     def __mul__(self, o: Any) -> "RemoteColumn":
         from ._remote_groups import RemoteGroups
 
@@ -601,7 +592,6 @@ class RemoteColumn:
     def __rmul__(self, o: Any) -> "RemoteColumn":
         return self._binary("*", o, self)
 
-    @record
     def __truediv__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):
             return NotImplemented
@@ -610,7 +600,6 @@ class RemoteColumn:
     def __rtruediv__(self, o: Any) -> "RemoteColumn":
         return self._binary("/", o, self)
 
-    @record
     def __pow__(self, o: Any) -> "RemoteColumn":
         return self._binary("**", self, o)
 
@@ -631,7 +620,6 @@ class RemoteColumn:
         if o._design is not self._design:
             self._operand(o)  # (the error)
 
-    @record
     def __matmul__(self, o: Any) -> Any:
         """The products of the n x k matrix of the values, as numpy computes them: ``Z @ b`` (b a vector of k
         numbers, or a k x m matrix) is a lazy column; ``y @ x`` and ``y @ Z``, y a vector, are y'x and y'Z, one
@@ -807,7 +795,6 @@ class RemoteColumnT:
     def __repr__(self) -> str:
         return "Transpose of " + repr(self._column)
 
-    @record
     def __matmul__(self, o: Any) -> np.ndarray:
         """Z'X, k x m (Z'y, k values), in one query: ``o`` columns of the same design, or the design (scaled or
         not).  A missing value in a column makes its products NaN, as in numpy."""
@@ -850,20 +837,15 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     # Only exact expressions from the design filter are known present.
     present = {f"({a.sql})" for a in D._vars if a.kind == "numeric"}
     one = f"({_sql_double(1)})"  # (the intercept, in design_columns())
-    counts = [nd for nd in z._nodes if nd.count_group is not None]
     row = D._query(_core.sql_text("products", z._relation(" ".join(z._sql)), D._filter, z._sql,
-                                  [2 if e == one else e in present for e in original], 0 if y is None else k,
-                                  [nd.id for nd in counts]))
+                                  [2 if e == one else e in present for e in original], 0 if y is None else k, []))
     D._remember_n(row["n"].iloc[0])
-    for i, nd in enumerate(counts):
-        nd.count_group._size = int(row[f"g{i + 1}"].iloc[0])
     out = _row_gram(row, k, None if y is None else len(right))
     if rows is not None or cols is not None:
         return out[np.ix_(rows if rows is not None else range(k), cols if cols is not None else range(out.shape[1]))]
     return out
 
 
-@record
 def column_stack(tup: Any) -> Any:
     """Columns side by side: :func:`numpy.column_stack` for remote columns.
 

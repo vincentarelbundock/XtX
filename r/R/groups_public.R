@@ -66,9 +66,8 @@
 #' @section Missing keys:
 #' Every row of the design must have a group: a key with a missing value
 #' (`NA` or `NaN` in memory, SQL `NULL` or `NaN` remotely) in a row of the
-#' design is an error, on both backends, also in the products of groupings
-#' within [design_fuse()]. Select the rows first: for a remote
-#' design, `D[DBI::SQL("k IS NOT NULL"), ]`; in memory, make the design from
+#' design is an error, on both backends, also in products of groupings.
+#' Select the rows first: for a remote design, `D[DBI::SQL("k IS NOT NULL"), ]`; in memory, make the design from
 #' the rows with a key. Missing values in the *columns* are kept: as
 #' [rowsum()] does, `design_statistic(x, "sum", by = g)` gives `NA` for a
 #' group with a missing value.
@@ -113,9 +112,13 @@
 #'   designs in the database until needed. For example, with
 #'   `g <- design_groups(D, "firm", lazy = TRUE)`, both
 #'   `g %*% design_statistic(Z, "mean", by = g)` and
-#'   `crossprod(crossprod(g, Z))` use a grouped subquery. The default
-#'   (`NULL`) defers level discovery and returns ordinary statistics outside
-#'   a block. Use `FALSE` to read and validate levels immediately.
+#'   `crossprod(crossprod(g, Z))` use a grouped subquery. For a lazy
+#'   matrix `S <- crossprod(g, Z)`, `colSums(S)` returns just the totals.
+#'   `crossprod(S, columns = 2:3, normalize = 1)` takes the self-product of
+#'   columns 2 and 3 after dividing by the square root of column 1.
+#'   Invalid divisors cause the calculation to finish in R. The default
+#'   (`NULL`) defers level discovery and returns ordinary statistics.
+#'   Use `FALSE` to read and validate levels immediately.
 #'   Printing, indexing and arithmetic read the matrix. Use `as.matrix()`
 #'   for other matrix functions. In memory the result stays a matrix.
 #' @param levels `NULL`, or the levels of a grouping made before (its
@@ -827,29 +830,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   the sums of the weights in each pair of groups.
 #'
 #' @section Sparse row scaling:
-#' Inside a [design_fuse()] block, the single column `d <- crossprod(g, w)`
-#' can divide each row of `N <- crossprod(g, w * h)` or a grouped matrix
-#' `b <- crossprod(g, w * X)` by its group total. Sparse row divisors must
-#' be finite and nonzero. Signed weights are allowed.
-#'
-#' With single-key groupings on DuckDB and a weight column, the following
-#' expressions can share a query that returns the occupied triangle of the
-#' product and the right-hand side. The cross-tab stays in the database.
-#'
-#' ```r
-#' design_fuse({
-#'     N <- crossprod(g, w * h)
-#'     d <- crossprod(g, w)
-#'     b <- crossprod(g, w * X)
-#'     list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-#' })
-#' ```
-#'
-#' The self-join for `S` pairs all levels of `h` within each group of `g`.
-#' Its work can grow quadratically in the number of levels per group.
-#' To compute locally, collect `design_compute(list(N = N, d = d, b = b))`
-#' inside the block and use [Matrix::Diagonal()] with the reciprocals of
-#' the collected group totals.
+#' Use `d <- as.numeric(as.matrix(crossprod(g, w)))` for group totals.
+#' For finite nonzero totals, `Matrix::Diagonal(x = 1 / d) %*% N`
+#' divides the rows of `N <- crossprod(g, w * h)` by their totals.
 #'
 #' @param y For the algebra with groupings: a grouping, design, column or
 #'   values, as in the section on it.
@@ -868,9 +851,6 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' @rdname design_groups
 #' @export
 `%*%.xtx_groups` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!inherits(x, "xtx_groups") || inherits(y, "xtx_groups")) {
         stop("Only `grouping %*% values` is supported, with the grouping first.", call. = FALSE)
     }
@@ -907,9 +887,6 @@ crossprod.xtx_groups <- xtx_crossprod_method(function(x, y) {
 #' @rdname design_groups
 #' @export
 Ops.xtx_groups <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     if (.Generic != "*" || nargs() != 2L) {
         stop("A grouping takes only weights: `w * g`.", call. = FALSE)
     }
@@ -979,10 +956,7 @@ xtx_group_learn <- function(cache, G, levels = NULL, counts = NULL) {
     if (!name %in% c("codes", "G", "levels")) return(unclass(x)[[name]])
     cache <- attr(x, "group_cache")
     if (is.null(cache[[name]])) {
-        graph <- xtx_graph_context$current
-        if (name == "G" && !is.null(graph)) {
-            return(xtx_graph_add(graph, "group_count", xtx_group_count, list(x), TRUE))
-        }
+        if (name == "G" && isTRUE(x$lazy)) return(xtx_group_count(x))
         xtx_group_info(x)
         ## (a lookup of the codes, for the few statements that need them)
         if (name == "codes") cache$codes <- xtx_c_lookup(seq_len(cache$G), cache$key, cache$levels)

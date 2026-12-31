@@ -353,7 +353,7 @@ only for a combination of two designs, \code{J <- D1 - D0}, does
 rounding). \code{weights} is given by name (\code{crossprod(x, w)} is
 \code{t(X) \%*\% w}), with a design as \code{x} and a design or \code{NULL} as \code{y}: the
 other products scale an operand instead, \code{crossprod(w * x, y)} for a
-numeric \code{y}. Use \code{\link[=design_fuse]{design_fuse()}} to compute several products together.
+numeric \code{y}. Use \code{\link[=design_prepare]{design_prepare()}} to compute several products together.
 \item \code{crossprod(x[, i], x[, j], weights = w)}: a block of \verb{X'WX}, in the
 order of \code{i} and \code{j} (repeats kept). When the block has at most a
 sixteenth as many entries as the full product, or the full product
@@ -439,6 +439,10 @@ between two counterfactual data sets, and weighted designs such as
 \code{w * D} in \code{crossprod(D, w * D)}. Scales are combined before any product
 is taken: \code{as.matrix(s2 * (s1 * D))} is \code{(s2 * s1) * as.matrix(D)}. A
 result that would combine more than two designs is an error.
+
+With a divisor \code{S} of the same dimensions and more than one column,
+\code{D / S} divides each entry by the corresponding entry of \code{S}. This returns
+a matrix in memory or columns on a database.
 }
 
 \section{Subsets}{

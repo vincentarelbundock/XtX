@@ -37,7 +37,6 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 
 from __future__ import annotations
 
-from ._graph import active, record
 
 import ast
 import itertools
@@ -50,7 +49,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import _core, _explain
+from . import _core
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
 from ._remote_dialects import dialect_of, driver_error
@@ -169,7 +168,6 @@ class _RemoteRows:
         """The transposed design: ``D.T @ y`` is X'y."""
         return RemoteTransposed(self)
 
-    @record
     def __mul__(self, s: Any):
         """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
         :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
@@ -180,11 +178,13 @@ class _RemoteRows:
 
     __rmul__ = __mul__
 
-    @record
     def __truediv__(self, s: Any):
-        """``D / s``: rows scaled by ``1 / s``."""
+        """Divide by a row scale, or entrywise by matching remote columns."""
+        from ._remote_columns import RemoteColumn
         from ._remote_scaled import scaled
 
+        if isinstance(s, RemoteColumn) and s.k > 1:
+            return self._arithmetic("/", s)
         return scaled(self, s, "/")
 
     def __neg__(self):
@@ -195,7 +195,6 @@ class _RemoteRows:
     def __pos__(self):
         return self
 
-    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
         design): p x p. On scaled rows, ``s * D``, that is X' diag(s^2 weights) X.
@@ -239,14 +238,12 @@ class _RemoteRows:
         X = design_columns(self)
         return X._binary(op, other, X) if reflected else X._binary(op, X, other)
 
-    @record
     def __add__(self, other: Any) -> Any:
         return self._arithmetic("+", other)
 
     def __radd__(self, other: Any) -> Any:
         return self._arithmetic("+", other, True)
 
-    @record
     def __sub__(self, other: Any) -> Any:
         return self._arithmetic("-", other)
 
@@ -277,7 +274,6 @@ class RemoteTransposed:
     def shape(self) -> tuple[int, int]:
         return self.design.shape[::-1]
 
-    @record
     def __matmul__(self, y: Any) -> np.ndarray:
         D = self.design
         if unwrap(y) is D:
@@ -484,8 +480,7 @@ class RemoteDesign(_RemoteRows):
     n, p : int
         The rows used (those with no missing variable) and the columns.
         Products and level queries cache the number of rows. Asking for ``n``
-        before it is known sends one count query. Within ``design_fuse()``,
-        ``n`` can be a deferred result supplied by another operation.
+        before it is known sends one count query.
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec
@@ -612,24 +607,14 @@ class RemoteDesign(_RemoteRows):
         if self._n is None:
             self._n = int(count)
 
-    def _row_count(self) -> int:
+    @property
+    def n(self) -> int:
         if self._n is None:
-            if _explain.previewing.get():
-                raise _explain.Pending()
             df = self._query(_core.sql_text("count", self._source, self._filter))
             self._remember_n(df["n"].iloc[0])
         return self._n
 
-    @property
-    def n(self):
-        graph = active()
-        if graph is not None and self._n is None:
-            return graph.add("row_count", RemoteDesign._row_count, (self,), {}, scan=True)
-        return self._row_count()
-
     def _query(self, sql: str) -> pd.DataFrame:
-        if _explain.previewing.get():
-            raise _explain.Captured(self, [sql])
         self._log.append(sql)
         try:
             with in_turn(self._con):
@@ -648,7 +633,6 @@ class RemoteDesign(_RemoteRows):
             if re.search(r"exp\(1001\)", text, re.IGNORECASE):  # (MySQL and MariaDB)
                 raise ValueError("A factor has a value that is not one of its levels: " + _CHANGED) from e
             raise
-        _explain.observe(self._con, self._source, sql, frame)
         return frame
 
     def _nodes(self, *xs: Any) -> tuple:
@@ -730,8 +714,6 @@ class RemoteDesign(_RemoteRows):
         if (len(sqls) > 1 or guard) and _core.sql_volatile(base, []):
             raise ValueError("This operation needs several scans and a SQL expression can change between them. "
                              "Store its values in a column first.")
-        if _explain.previewing.get():
-            raise _explain.Captured(self, sqls)
         results = []
         for sql in sqls:
             df = self._query(sql)
@@ -879,7 +861,6 @@ class RemoteDesign(_RemoteRows):
                 out = out / den[:, None]
         return ug, out, rows
 
-    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0), weighted by `weights` (a column or SQL expression of the table), or row sums
         (axis=1, unweighted): a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -889,7 +870,6 @@ class RemoteDesign(_RemoteRows):
             return row_sums(self)
         return self._colsums(None, weights, False)
 
-    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0), weighted by `weights` (sum(w x) / sum(w)), or row means (axis=1, unweighted):
         a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -949,7 +929,6 @@ class RemoteDesign(_RemoteRows):
         out._held = (self._held, nodes)
         return out
 
-    @record
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
         matrix for K columns)."""
@@ -996,7 +975,7 @@ class RemoteDesign(_RemoteRows):
         return w
 
     def __len__(self) -> int:
-        return self._row_count()
+        return self.n
 
     def __repr__(self) -> str:
         return f"<RemoteDesign {self.n} x {self.p}: {', '.join(self.columns[:6])}{', ...' if self.p > 6 else ''}>"
@@ -1112,12 +1091,9 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     log: Any = [] if _LOG_SQL else deque(maxlen=0)
 
     def run(q: str):
-        if _explain.previewing.get():
-            raise _explain.Pending()
         log.append(q)
         with in_turn(con):
             rows = con.execute(q).fetchall()
-        _explain.observe(con, None, q)
         return rows
 
     duckdb = dialect_of(con) == "duckdb"

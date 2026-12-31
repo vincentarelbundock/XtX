@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ._graph import record
 
 from dataclasses import replace
 from typing import Any
@@ -116,7 +115,6 @@ class _LocalMatrix(MatrixProtocol):
         X = self.to_numpy()
         return X if dtype is None else X.astype(dtype, copy=False)
 
-    @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
@@ -133,7 +131,6 @@ class _LocalMatrix(MatrixProtocol):
         out = self._tmatmul(b) if transpose else self._matmul(b)
         return out[:, 0] if vec else out
 
-    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
                   max_size: float = float(_core.GROUP_MAX)) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
@@ -197,7 +194,6 @@ class _LocalMatrix(MatrixProtocol):
 
         return crossprod(self, other, weights, by, groups, max_size)
 
-    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0, weighted by `weights`) or row sums (axis=1). For the sums of each group, see
         :func:`design_statistic`."""
@@ -205,7 +201,6 @@ class _LocalMatrix(MatrixProtocol):
             return self @ np.ones(self.p)
         return self._column_sums(_as_weights(weights, self.n))
 
-    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1). For the means of each group, see
         :func:`design_statistic`."""
@@ -274,7 +269,6 @@ class _LocalMatrix(MatrixProtocol):
             a = np.full(self.n, a[0])
         return a
 
-    @record
     def __mul__(self, s: Any) -> Any:
         """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
         or one value per row. Every product (``D @ B``, ``D.T @ Y``,
@@ -284,11 +278,12 @@ class _LocalMatrix(MatrixProtocol):
 
     __rmul__ = __mul__
 
-    @record
     def __truediv__(self, s: Any) -> Any:
-        """``D / s``: scale row i by ``1 / s[i]``."""
+        """Divide by a row scale, or entrywise for a matrix of the same shape."""
         if isinstance(s, _LocalMatrix):
             raise ValueError("`*` and `/` between two designs are not supported.")
+        if isinstance(s, np.ndarray) and self.p > 1 and s.shape == self.shape:
+            return np.asarray(self) / floats(s)
         return self._scaled(1.0 / as_row_scale(s, self.n))
 
     def __neg__(self) -> Any:
@@ -301,7 +296,6 @@ class _LocalMatrix(MatrixProtocol):
     # Combinations and columns (R: `D1 - D0`, `D[, j]`)
     # ------------------------------------------------------------------
 
-    @record
     def __add__(self, other: Any) -> Any:
         """``D1 + D0`` and ``D1 - D0``: a :class:`DesignCombination` of two
         designs (scaled or not) with the same columns, model spec and rows,
@@ -316,7 +310,6 @@ class _LocalMatrix(MatrixProtocol):
 
         return add(other, self, 1)
 
-    @record
     def __sub__(self, other: Any) -> Any:
         from ._algebra import add
 
@@ -794,7 +787,6 @@ class Transposed(TransposedMatrix):
     def __init__(self, design: _LocalMatrix):
         self.design = design
 
-    @record
     def __matmul__(self, Y: Any) -> np.ndarray:
         D = self.design
         Y = unwrap(Y)
@@ -935,7 +927,6 @@ def _is_symmetric(V: np.ndarray) -> bool:
     return bool(np.array_equal(V, V.T))
 
 
-@record
 def quadratic_diagonal(x: Any, V: Any) -> Any:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
@@ -951,8 +942,7 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     Returns
     -------
     numpy.ndarray or RemoteColumn
-        An array with one value per row, or a lazy column for a remote design. Use :func:`design_fuse` to share work
-        with ``x @ b``.
+        An array with one value per row, or a lazy column for a remote design.
 
     Examples
     --------
@@ -1016,7 +1006,6 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     return out
 
 
-@record
 def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
     """Column statistics, or grouping diagnostics.
 

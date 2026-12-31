@@ -230,10 +230,7 @@ class _Function(GraphBuilder):
                 _fail(f, f"expected a projection using {name}")
         _verify_source(tree, self.fun)
         outputs = {name: self.emit(op, *args) for name, op, *args in results}
-        _, steps = self.plan()
-        if len(steps) != 1 or steps[0][0] != "rows":
-            raise ValueError("Expected one row reduction step.")
-        program = steps[0][1]
+        program = self.plan()
         slots = {name: program.outputs.index(node) for name, node in outputs.items()}
         return slots, self.literals(), program
 
@@ -374,13 +371,16 @@ class _CompiledRows(NamedTuple):
                 groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count), levels, widths)
         keys = ("keys",) if grouped and finish is None else ()
 
-        def step(*, outputs=None, **values):
-            if values.keys() != set(dynamic):
-                raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
+        def select(outputs):
             names = labels if outputs is None else _names(outputs, "Outputs")
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            selected = [slots[k] for k in names]
+            return names, [slots[k] for k in names]
+
+        def step(*, outputs=None, **values):
+            if values.keys() != set(dynamic):
+                raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
+            names, selected = select(outputs)
             unique = list(dict.fromkeys(selected)) if aliases else selected
             betas = tuple(_column(values[k], None, k) for k in self.coefficients)
             inputs = tuple(data.column(values[k], k) for k in self.rows)
@@ -400,7 +400,35 @@ class _CompiledRows(NamedTuple):
                 out[label] = value.copy() if isinstance(value, np.ndarray) else value
             return out
 
-        return step
+        return _BoundStep(step, select, "duckdb" if data.remote else "memory", grouped, program, finish)
+
+
+class _BoundStep:
+    def __init__(self, run, select, backend, grouped, program, finish):
+        self.run = run
+        self.select = select
+        self.backend = backend
+        self.grouped = grouped
+        self.reductions = tuple("sum" if left < 0 else "transpose" if right < 0 else "crossprod"
+                                for left, right in (finish or program).results[:, 1:3])
+        self.stages = 1 if finish is None else 2
+
+    def __call__(self, /, *, outputs=None, **values):
+        return self.run(outputs=outputs, **values)
+
+
+def design_explain(step, outputs=None):
+    """Describe a bound step without evaluating expressions or querying a database.
+
+    The returned dictionary reports backend, grouping, stage count, output
+    names in requested order and each output's final reduction.
+    """
+    if not isinstance(step, _BoundStep):
+        raise TypeError("Expected a bound step from design_prepare or design_compile(...).bind(...).")
+    names, selected = step.select(outputs)
+    reductions = {name: step.reductions[index] for name, index in zip(names, selected)}
+    return dict(backend=step.backend, grouped=step.grouped, outputs=names,
+                reductions=reductions, stages=step.stages)
 
 
 class _OwnedRows:

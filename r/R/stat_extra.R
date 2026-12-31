@@ -1,6 +1,6 @@
 ## Column reductions beyond sums and means. Resolve column names and row
 ## alignment before choosing a local or SQL implementation.
-xtx_stat_extra <- function(x, stat, by, weights, constant = FALSE) {
+xtx_stat_extra <- function(x, stat, by, weights) {
     if (!is.null(weights) && !stat %in% c("var", "sd")) {
         stop("Only sums, means, variances and standard deviations take weights.", call. = FALSE)
     }
@@ -8,7 +8,7 @@ xtx_stat_extra <- function(x, stat, by, weights, constant = FALSE) {
         if (!length(by) || !all(vapply(by, inherits, NA, "xtx_groups"))) {
             stop("A list `by` must hold groupings made by design_groups().", call. = FALSE)
         }
-        return(lapply(by, function(g) xtx_stat_extra(x, stat, g, weights, constant)))
+        return(lapply(by, function(g) xtx_stat_extra(x, stat, g, weights)))
     }
     g <- if (inherits(by, "xtx_groups")) by
     if (xtx_is_any_design(x)) {
@@ -39,7 +39,7 @@ xtx_stat_extra <- function(x, stat, by, weights, constant = FALSE) {
             if (!xtx_is_group_name(by)) stop("For remote rows, use a grouping or a column name.", call. = FALSE)
             g <- xtx_bare_groups(unclass(x)$frame, by)
         }
-        return(xtx_extra_sql(x, stat, g, weights, cn, constant))
+        return(xtx_extra_sql(x, stat, g, weights, cn))
     }
     xtx_extra_local(x, stat, by, weights, cn)
 }
@@ -86,10 +86,10 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
     xtx_stat_names(out, cn)
 }
 
-xtx_extra_sql <- function(x, stat, g, w, cn, constant) {
+xtx_extra_sql <- function(x, stat, g, w, cn) {
     key <- if (!is.null(g)) xtx_groups_key(g)
     db <- xtx_is_db(xtx_con(xtx_column_frame(key, x, w)))
-    result <- xtx_group_stat(g, stat, key, x, w, cn, constant)
+    result <- xtx_group_stat(g, stat, key, x, w, cn)
     if (is.null(g) || stat == "varying") {
         row <- xtx_query(result$frame, result$query(strict = FALSE))
         if (isTRUE(row$bad_weight > 0)) xtx_frequency_error()

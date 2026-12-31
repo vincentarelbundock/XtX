@@ -1,11 +1,9 @@
 """Bind a row program to columns of one DuckDB source."""
 
-import os
-
 import numpy as np
 
 from . import _core
-from ._plan import TYPE, _row_operand, unpack
+from ._plan import _row_operand, unpack
 from ._remote import RemoteDesign, _sql_double
 from ._remote_columns import RemoteColumn, _render_nodes, design_columns
 from ._remote_source import _connection
@@ -36,21 +34,6 @@ def column_sql(base, x):
     return col
 
 
-def describe(x):
-    """Zero denotes the shared, unknown observation count. Never query levels here."""
-    if os.environ.get("XTX_SQL_ROWS") != "1":
-        return None
-    if type(x) is RemoteDesign and x._duckdb and not x._pending_levels:
-        # Prediction for an uncached ENUM would fetch a dictionary during translation.
-        if any(v.kind == "factor" and x._types[v.col].startswith("ENUM")
-               and v.col not in vars(x).get("_enum_dicts", {}) for v in x._vars):
-            return None
-        return (TYPE["design"], 2, 0, x.p, 0, 0) if x.p else None
-    if type(x) is RemoteColumn and x._design._duckdb and not x._nodes and x._label and len(x._label) == 1:
-        return TYPE["double"], 1 if x._vec else 2, 0, 1, 0, 0
-    return None
-
-
 def _source(designs):
     filters = tuple(dict.fromkeys(d._filter for d in designs))
     return _core.sql_text("row_source", designs[0]._source, filters)
@@ -64,37 +47,21 @@ def group_key(base, by):
     return (sql if convert is None else _core.sql_text("fn", "text", [sql])), convert
 
 
-def execute(ops, designs, columns, records, groups, finish, block):
-    """Only decline before submitting SQL. Execution errors belong to the caller."""
+def execute(ops, designs, columns, records, groups, finish):
     base = designs[0]
     inputs = []
     owners = []
-    try:
-        # Ordinary remote arithmetic requires identity, even for the same table.
-        if block and (not base._duckdb or any(d is not base for d in designs)):
-            return None
-        for x in columns:
-            if isinstance(x, RemoteColumn):
-                if block:
-                    if x._design is not base:
-                        return None
-                    x = column_sql(base, x)
-                inputs.append(tuple(x._sql))
-                owners.append(x._design)
-            else:
-                vector = np.atleast_1d(_row_operand(x))
-                if block and (not vector.size or not np.isfinite(vector).all()):
-                    return None
-                inputs.append(tuple(map(_sql_double, vector)))
-        matrices = tuple(map(design_columns, designs))
-        source = _render_nodes(_source(designs + tuple(owners)), tuple(n for m in matrices for n in m._nodes))
-        pairs = None if finish is None else np.ascontiguousarray(finish.results[:, 1:3])
-        args = (groups[0], pairs) if groups else ()
-        sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), ops, records, *args)
-    except (TypeError, ValueError, NotImplementedError):
-        if block:
-            return None
-        raise
+    for x in columns:
+        if isinstance(x, RemoteColumn):
+            inputs.append(tuple(x._sql))
+            owners.append(x._design)
+        else:
+            inputs.append(tuple(map(_sql_double, np.atleast_1d(_row_operand(x)))))
+    matrices = tuple(map(design_columns, designs))
+    source = _render_nodes(_source(designs + tuple(owners)), tuple(n for m in matrices for n in m._nodes))
+    pairs = None if finish is None else np.ascontiguousarray(finish.results[:, 1:3])
+    args = (groups[0], pairs) if groups else ()
+    sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), ops, records, *args)
     try:
         frame = base._query(sql)
     except Exception as exc:
@@ -115,8 +82,6 @@ def execute(ops, designs, columns, records, groups, finish, block):
         levels = np.asarray(levels)
     rows = frame.to_numpy(dtype=np.float64, na_value=np.nan)
     if not np.isfinite(rows).all():
-        if block:
-            raise ValueError("Non-finite value in DuckDB row reduction.")
         return None
     widths = tuple(d.p for d in designs)
     if finish is not None:

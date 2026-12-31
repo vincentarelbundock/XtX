@@ -30,12 +30,12 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
 ## to read, where the database itself refuses a missing key and an invalid
 ## weight; `query(source, strict, text)`: the statement over another relation
 ## than the frame, or for as.matrix(), which checks its rows.
-xtx_group_stat <- function(g, stat, key, x, w, cn, constant = FALSE) {
+xtx_group_stat <- function(g, stat, key, x, w, cn) {
     keys <- unclass(key)$sql
     v <- unclass(x)$sql
     fr <- xtx_frame_ready(xtx_column_frame(key, x, w), c(keys, v, unclass(w)$sql), prune = TRUE)
     query <- function(source = sprintf("(%s)", fr$src$select), strict = TRUE, text = NULL) {
-        xtx_sql_reduce(fr, stat, keys, v, unclass(w)$sql, source, strict, isTRUE(constant), text)
+        xtx_sql_reduce(fr, stat, keys, v, unclass(w)$sql, source, strict, text)
     }
     k <- length(v) * (1L + (stat == "mean_sd"))
     structure(
@@ -73,7 +73,7 @@ xtx_row_gram <- function(row, k, cn = NULL, m = NULL) {
 xtx_group_count <- function(g) {
     cache <- attr(g, "group_cache")
     if (!is.null(cache$G)) return(cache$G)
-    if (xtx_is_db(xtx_con(g$design))) return(g$G)
+    if (xtx_is_db(xtx_con(g$design))) return(xtx_group_info(g)$G)
     grouped <- xtx_lazy_stat(1, "sum", g, NULL)
     xtx_group_learn(cache, xtx_query(g$design, xtx_sql_count(g$design, grouped$sql))$n)
     cache$G
@@ -95,8 +95,7 @@ xtx_group_join <- function(x) {
         sql <- x$query(cte)
     }
     cache <- attr(x$group, "group_cache")
-    requested <- !is.null(cache) && is.null(cache$G) && !xtx_is_db(xtx_con(x$group$design)) &&
-        any(vapply(xtx_graph_context$counts, identical, NA, cache))
+    requested <- !is.null(cache) && is.null(cache$G) && isTRUE(x$group$lazy) && !xtx_is_db(xtx_con(x$group$design))
     count <- if (requested) paste0(stem, "_ng")
     items <- xtx_sql_text(fr, "joined", cols, count)
     lookup_join <- function(sql) xtx_sql_text(fr, "join", sprintf("(%s)", sql), keys, NULL, requested)
@@ -134,21 +133,57 @@ xtx_group_join <- function(x) {
         }
     }
     nd$cte <- cte
-    xtx_column_name(xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols)), x$cn)
+    out <- xtx_column_name(xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols)), x$cn)
+    attr(out, "xtx_lookup") <- x$lookup
+    out
 }
 
 #' @export
 #' @method crossprod xtx_group_stat
 crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
-    if (!is.null(y)) {
+    args <- c(list(x), if (!missing(y)) list(y), list(...))
+    names(args) <- xtx_crossprod_names(sys.call(), parent.frame())
+    do.call(xtx_group_product, args)
+}
+
+xtx_group_product <- function(x, y = NULL, ..., columns = NULL, normalize = NULL) {
+    if (...length()) stop("Unexpected argument to grouped crossprod().", call. = FALSE)
+    if (!is.null(y) && !identical(x, y)) {
+        if (!is.null(columns) || !is.null(normalize)) stop("Only a self-product can select or normalize columns.")
         if (inherits(x, "xtx_group_stat")) x <- as.matrix(x)
         if (inherits(y, "xtx_group_stat")) y <- as.matrix(y)
-        return(crossprod(x, y, ...))
+        return(crossprod(x, y))
     }
-    row <- xtx_query(x$group$design, xtx_sql_text(x$frame, "gram", x$sql, seq_len(x$k)))
+    cols <- columns %||% seq_len(x$k)
+    check <- function(j) is.numeric(j) && is.null(dim(j)) && length(j) > 0L &&
+        all(is.finite(j) & j >= 1 & j <= x$k & j == floor(j))
+    if (!check(cols) || (!is.null(normalize) && (length(normalize) != 1L || !check(normalize)))) {
+        stop("Invalid grouped column index.", call. = FALSE)
+    }
+    row <- xtx_query(x$group$design, xtx_sql_text(x$frame, "gram", x$sql, cols, normalize))
     xtx_group_learn(attr(x$group, "group_cache"), row$n)
-    xtx_row_gram(row, x$k, x$cn)
+    if (!is.null(normalize) && row$valid != row$n) {
+        m <- as.matrix(x)
+        return(crossprod(m[, cols, drop = FALSE] / sqrt(m[, normalize])))
+    }
+    xtx_row_gram(row, length(cols), x$cn[cols])
 }
+
+setOldClass("xtx_group_stat")
+
+#' @export
+setMethod("colSums", "xtx_group_stat", function(x, na.rm = FALSE, dims = 1L) {
+    if (na.rm || dims != 1L) return(colSums(as.matrix(x), na.rm, dims))
+    j <- seq_len(x$k)
+    sql <- xtx_sql_text(x$frame, "aggregates", x$sql, "1 = 1",
+                        rep(c("sum", "null"), each = x$k), paste0("s.v", j), rep(j, 2L))
+    row <- xtx_query(x$group$design, sql)
+    xtx_group_learn(attr(x$group, "group_cache"), row$n)
+    out <- as.numeric(row[j])
+    out[as.numeric(row[x$k + j]) > 0] <- NA_real_
+    names(out) <- x$cn
+    out
+})
 
 #' @export
 dim.xtx_group_stat <- function(x) c(x$group$G, x$k)

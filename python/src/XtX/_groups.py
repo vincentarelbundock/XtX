@@ -9,7 +9,6 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
-from ._graph import record
 
 from typing import Any
 
@@ -314,7 +313,6 @@ class Groups:
 
     # --- g @ values ---------------------------------------------------
 
-    @record
     def __matmul__(self, values: Any) -> np.ndarray:
         """The value of each row's group: ``values[codes - 1]``, for a
         vector or a ``G x k`` matrix of values (NaN for a row without a
@@ -345,7 +343,6 @@ class GroupsT:
     def shape(self) -> tuple[int, int]:
         return (self.groups.G, self.groups.n)
 
-    @record
     def __matmul__(self, other: Any) -> Any:
         from ._design import Design, _group_sums
         from ._options import n_threads
@@ -405,7 +402,11 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
         and validates them immediately. With True, keep sums and means on a remote grouping in SQL. For
         example, use ``g = XtX.design_groups(D, "firm", lazy=True)``, then
         ``s = g.T @ Z``. Both ``s.T @ s`` and ``g @ (s / g.counts[:, None])``
-        use grouped subqueries. Indexing or ``np.asarray(s)`` reads the values.
+        use grouped subqueries. With a grouped matrix, ``s.sum(axis=0)`` reads
+        just the totals. ``s.crossprod(columns=[1, 2], normalize=0)`` computes
+        the self-product after dividing columns 1 and 2 by the square root
+        of column 0. Invalid divisors cause the calculation to finish in
+        NumPy. Indexing or ``np.asarray(s)`` reads the values.
         Keep the source unchanged. In memory this option has no effect.
     levels
         None, or the ``levels`` of a grouping made before (a dict or a data

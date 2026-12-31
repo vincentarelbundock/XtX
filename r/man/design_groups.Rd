@@ -52,9 +52,13 @@ grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
 designs in the database until needed. For example, with
 \code{g <- design_groups(D, "firm", lazy = TRUE)}, both
 \code{g \%*\% design_statistic(Z, "mean", by = g)} and
-\code{crossprod(crossprod(g, Z))} use a grouped subquery. The default
-(\code{NULL}) defers level discovery and returns ordinary statistics outside
-a block. Use \code{FALSE} to read and validate levels immediately.
+\code{crossprod(crossprod(g, Z))} use a grouped subquery. For a lazy
+matrix \code{S <- crossprod(g, Z)}, \code{colSums(S)} returns just the totals.
+\code{crossprod(S, columns = 2:3, normalize = 1)} takes the self-product of
+columns 2 and 3 after dividing by the square root of column 1.
+Invalid divisors cause the calculation to finish in R. The default
+(\code{NULL}) defers level discovery and returns ordinary statistics.
+Use \code{FALSE} to read and validate levels immediately.
 Printing, indexing and arithmetic read the matrix. Use \code{as.matrix()}
 for other matrix functions. In memory the result stays a matrix.}
 
@@ -129,9 +133,8 @@ session instead, as \code{\link[=rowsum]{rowsum()}} does.
 
 Every row of the design must have a group: a key with a missing value
 (\code{NA} or \code{NaN} in memory, SQL \code{NULL} or \code{NaN} remotely) in a row of the
-design is an error, on both backends, also in the products of groupings
-within \code{\link[=design_fuse]{design_fuse()}}. Select the rows first: for a remote
-design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
+design is an error, on both backends, also in products of groupings.
+Select the rows first: for a remote design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
 the rows with a key. Missing values in the \emph{columns} are kept: as
 \code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a
 group with a missing value.
@@ -190,28 +193,9 @@ the sums of the weights in each pair of groups.
 
 \section{Sparse row scaling}{
 
-Inside a \code{\link[=design_fuse]{design_fuse()}} block, the single column \code{d <- crossprod(g, w)}
-can divide each row of \code{N <- crossprod(g, w * h)} or a grouped matrix
-\code{b <- crossprod(g, w * X)} by its group total. Sparse row divisors must
-be finite and nonzero. Signed weights are allowed.
-
-With single-key groupings on DuckDB and a weight column, the following
-expressions can share a query that returns the occupied triangle of the
-product and the right-hand side. The cross-tab stays in the database.
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{design_fuse(\{
-    N <- crossprod(g, w * h)
-    d <- crossprod(g, w)
-    b <- crossprod(g, w * X)
-    list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-\})
-}\if{html}{\out{</div>}}
-
-The self-join for \code{S} pairs all levels of \code{h} within each group of \code{g}.
-Its work can grow quadratically in the number of levels per group.
-To compute locally, collect \code{design_compute(list(N = N, d = d, b = b))}
-inside the block and use \code{\link[Matrix:Diagonal]{Matrix::Diagonal()}} with the reciprocals of
-the collected group totals.
+Use \code{d <- as.numeric(as.matrix(crossprod(g, w)))} for group totals.
+For finite nonzero totals, \code{Matrix::Diagonal(x = 1 / d) \%*\% N}
+divides the rows of \code{N <- crossprod(g, w * h)} by their totals.
 }
 
 \examples{

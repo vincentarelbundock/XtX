@@ -12,7 +12,7 @@ without forming the dense matrix.
 }
 \details{
 \code{\link[=design_matrix]{design_matrix()}} builds the design. \code{\link[=design_matrices]{design_matrices()}} aligns it
-with the response, weights and offset. \code{\link[=design_fuse]{design_fuse()}} shares work
+with the response, weights and offset. \code{\link[=design_prepare]{design_prepare()}} shares work
 across products, predictions and reductions. Reusing a design with
 \code{\link[=gram_operator]{gram_operator()}} reuses its layout when weights change.
 For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
@@ -56,7 +56,7 @@ argument \code{chunk_size} of \code{\link[=design_matrix]{design_matrix()}}.
 that \code{as.matrix()} and the conversion to a sparse matrix collect in
 memory without \code{force = TRUE}.
 \item \code{xtx.remote_compress_max} (default \code{1e6}): the most distinct rows that
-\code{design_fuse(compress = TRUE)} and \code{design_reduce(compress = TRUE)} may have.
+\code{design_reduce(compress = TRUE)} may have.
 }
 
 The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do

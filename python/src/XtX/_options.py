@@ -99,7 +99,7 @@ def options(**kwargs: Any) -> dict[str, Any]:
         everything on one thread with OpenBLAS, also set the environment
         variable ``OPENBLAS_NUM_THREADS=1``.
     remote_compress_max : float
-        The most distinct rows that ``design_fuse(compress=True)`` and
+        The most distinct rows that ``design_cells()`` and
         ``design_reduce(compress=True)`` may have (default 1e6).
 
     Returns

@@ -8,7 +8,7 @@
 #' `design %*% beta` runs directly on the variables.
 #'
 #' See [design_matrices()] to get the design, response, weights and
-#' offset on the same rows, and [design_fuse()] to compute several
+#' offset on the same rows, and [design_prepare()] to compute several
 #' products of one design together.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a

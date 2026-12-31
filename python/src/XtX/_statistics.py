@@ -10,7 +10,7 @@ from ._groups import Groups, GroupStatistics, _by_codes, _na_msg
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
 
-def statistic(x, stat, by=None, weights=None, *, constant=False):
+def statistic(x, stat, by=None, weights=None):
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
     from ._remote_columns import RemoteColumn
@@ -19,7 +19,7 @@ def statistic(x, stat, by=None, weights=None, *, constant=False):
     if weights is not None and stat not in ("var", "sd"):
         raise ValueError(f"'{stat}' does not accept weights.")
     if isinstance(x, (RemoteDesign, RemoteScaled, RemoteColumn)):
-        return _remote(x, stat, by, weights, constant)
+        return _remote(x, stat, by, weights)
     return _local(x, stat, by, weights)
 
 
@@ -72,8 +72,7 @@ def _local(x, stat, by, weights):
     return out[0] if by is None else GroupStatistics(out, x.columns, levels)
 
 
-def _remote(x, stat, by, weights, constant):
-    from ._graph import executing
+def _remote(x, stat, by, weights):
     from ._remote_columns import RemoteColumn, design_columns, _nodes_used, _render_nodes
     from ._remote_dialects import DialectConnection
     from ._remote_groups import RemoteGroups, _Grouped, _metadata_from_rows, _reduce
@@ -91,7 +90,7 @@ def _remote(x, stat, by, weights, constant):
     group = by if isinstance(by, RemoteGroups) else None
     if group is not None:
         group._check_design(D)
-        if stat in ("sum", "mean") and (group.lazy or executing.get() is not None):
+        if stat in ("sum", "mean") and group.lazy:
             # Use the same SQL grouping and shared lookup nodes as g.T @ z.
             from ._remote_groups import _grouped
 
@@ -105,15 +104,14 @@ def _remote(x, stat, by, weights, constant):
     nodes = D._nodes(z, by, weights)
     w = None if weights is None else D._expr(weights, "weights")
     nodes = _nodes_used(nodes, " ".join([*z._sql, key[0] if key else "", w or ""]))
-    lazy = (group is not None and stat != "varying" and weights is None and
-            (group.lazy or executing.get() is not None))
+    lazy = group is not None and stat != "varying" and weights is None and group.lazy
     if lazy:
         if not duckdb:
             group._metadata  # validate the keys before a lookup discards them
         return GroupStatistics(_Grouped(group, z._sql, False, stat, nodes), columns, None)
 
     def query(source):
-        return _reduce(D, stat, source, [key] if key else [], z._sql, w, constant=constant)
+        return _reduce(D, stat, source, [key] if key else [], z._sql, w)
 
     source = _render_nodes(D._source, nodes, query("") if duckdb else None)
     df = D._query(query(f"({source})"))

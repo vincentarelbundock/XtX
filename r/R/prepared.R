@@ -137,7 +137,7 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         data$by$widths <- data$by$widths[code$design_names][-code$designs]
     }
 
-    function(..., outputs = NULL) {
+    step <- function(..., outputs = NULL) {
         values <- list(...)
         keys <- names(values)
         if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
@@ -149,10 +149,7 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         }
         if (!data$remote) for (k in code$rows) xtx_recipe_column(values[[k]], data$n, k)
 
-        if (is.null(outputs)) outputs <- labels
-        if (!xtx_recipe_names(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
-            stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
-        }
+        outputs <- xtx_output_names(outputs, labels)
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
         selected <- positions[outputs]
         slots <- if (aliases) unique(selected) else selected
@@ -168,6 +165,25 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         if (aliases) ans <- ans[match(selected, slots)]
         setNames(ans, outputs)
     }
+    ## Store only the execution description. Inspection never needs the data,
+    ## including pending database layouts or call-time arguments.
+    results <- if (is.null(then)) code$results else then$results
+    reductions <- ifelse(results[2L, positions] < 0L, "sum",
+                         ifelse(results[3L, positions] < 0L, "transpose", "crossprod"))
+    attr(step, "xtx_program") <- list(
+        backend = if (data$remote) "duckdb" else "memory",
+        grouped = !is.null(data$by), stages = if (is.null(then)) 1L else 2L,
+        outputs = labels, reductions = setNames(reductions, labels)
+    )
+    step
+}
+
+xtx_output_names <- function(outputs, labels) {
+    if (is.null(outputs)) return(labels)
+    if (!xtx_recipe_names(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
+        stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
+    }
+    outputs
 }
 
 xtx_recipe_column <- function(x, size, name) {

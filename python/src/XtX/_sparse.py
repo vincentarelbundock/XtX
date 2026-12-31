@@ -1,4 +1,4 @@
-"""Weighted cross-tabulations inside design_fuse()."""
+"""Weighted cross-tabulations for grouping matrices."""
 
 from dataclasses import dataclass
 

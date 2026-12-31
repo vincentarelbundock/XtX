@@ -290,9 +290,7 @@ xtx_col_type <- function(x) {
     "other"
 }
 
-## Capture a preview before logging or sending any SQL.
 xtx_query <- function(D, sql) {
-    if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     if (isTRUE(getOption("xtx.remote_debug"))) {
         message(sql)
     }
@@ -1001,7 +999,7 @@ xtx_remote_rows <- function(D) {
     n <- D$cache$n %||% D$n
     if (!is.null(n)) return(n)
     ## Never recurse into a busy driver to print dimensions in an error.
-    if (!is.null(xtx_graph_context$busy) && identical(xtx_graph_context$busy, xtx_con(D))) return(NA_real_)
+    if (!is.null(the$db_busy) && identical(the$db_busy, xtx_con(D))) return(NA_real_)
     xtx_remote_set_n(D, xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
 }
 
@@ -1111,10 +1109,6 @@ xtx_fmt_count <- function(n) format(n, big.mark = ",", scientific = FALSE, trim 
 
 #' @export
 dim.xtx_remote <- function(x) {
-    graph <- xtx_graph_context$current
-    if (!is.null(graph) && is.null(xtx_nrows(x))) {
-        return(xtx_graph_add(graph, "remote_dim", dim, list(x), TRUE))
-    }
     c(xtx_remote_rows(x), x$p)
 }
 
@@ -1237,9 +1231,6 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
 
 #' @export
 `%*%.xtx_remote` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!inherits(x, "xtx_remote")) {
         return(xtx_left_mult(x, y))
     }
@@ -1308,10 +1299,8 @@ xtx_remote_weighted <- function(D, weights) {
 
 #' @export
 Ops.xtx_remote <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         if (op == "+") {
             return(e1)

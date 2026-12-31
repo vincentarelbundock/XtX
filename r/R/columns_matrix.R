@@ -73,6 +73,19 @@ xtx_is_rowwise <- function(y, D) {
     if (is.null(dim(y))) length(y) == nrow(D) else identical(as.numeric(dim(y)), as.numeric(dim(D)))
 }
 
+## A group lookup can return one divisor per entry. A single column
+## still scales the rows of a structured design.
+xtx_matrix_divisor <- function(x, y) {
+    if (!xtx_is_any_design(x)) return(FALSE)
+    if (xtx_is_remote(x)) {
+        if (!xtx_is_column(y) || xtx_ncols(y) <= 1L) return(FALSE)
+        width <- if (xtx_is_sub(x)) length(xtx_sub_cols(x)) else x$p
+        if (xtx_ncols(y) != width) stop("non-conformable arguments", call. = FALSE)
+        return(TRUE)
+    }
+    is.matrix(y) && ncol(y) > 1L && xtx_is_rowwise(y, x)
+}
+
 ## `D - Z` and `Z - D` (or `+`), a design and columns: columns, or NULL when
 ## the operands are something else.
 xtx_ops_columns <- function(op, e1, e2) {
@@ -82,6 +95,10 @@ xtx_ops_columns <- function(op, e1, e2) {
     }
     if (!xtx_is_rowwise(if (d1) e2 else e1, if (d1) e1 else e2)) {
         return(NULL)
+    }
+    if (op == "-" && d1 && xtx_is_column(e2)) {
+        out <- xtx_group_center(e1, e2)
+        if (!is.null(out)) return(out)
     }
     f <- get(op, envir = baseenv())
     if (d1) f(xtx_design_columns(e1), e2) else f(e1, xtx_design_columns(e2))
@@ -112,10 +129,6 @@ xtx_cbind <- function(..., deparse.level = 1) {
         ex <- as.list(substitute(list(...)))[-1L]
         sym <- vapply(ex, is.symbol, NA)
         if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
-    }
-    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
-        names(args) <- nm
-        return(xtx_defer("cbind", c(args, list(deparse.level = 0L))))
     }
     keep <- !vapply(args, is.null, NA)
     args <- args[keep]
@@ -189,9 +202,6 @@ xtx_rbind <- function(..., deparse.level = 1) {
         if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
     }
     names(args) <- nm
-    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
-        return(xtx_defer("rbind", c(args, list(deparse.level = 0L))))
-    }
     if (any(vapply(args, function(a) xtx_is_column(a) || xtx_is_remote(a), NA))) {
         stop("The rows of remote data stay in the database: make a view of both tables, and one design of it.", call. = FALSE)
     }
@@ -221,9 +231,6 @@ rbind.xtx_groups <- xtx_rbind
 
 #' @export
 rbind.xtx_group_stat <- xtx_rbind
-
-#' @export
-rbind.xtx_graph_node <- xtx_rbind
 
 ## Which values of a design are missing: those of its matrix.
 #' @rdname design_methods
@@ -300,7 +307,7 @@ xtx_column_products <- function(x, y = NULL) {
     sql <- unclass(z)$sql
     m <- if (!is.null(y)) length(sql) - k
     fr <- unclass(z)$frame
-    if (length(xtx_graph_context$counts) && !length(xtx_frame_root(fr)$carried)) {
+    if (!length(xtx_frame_root(fr)$carried)) {
         fr$nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
     }
     fr <- xtx_frame_ready(fr, sql, prune = TRUE)
@@ -342,9 +349,6 @@ crossprod.xtx_column <- xtx_crossprod_method(function(x, y) {
 #' @rdname design_methods
 #' @export
 `%*%.xtx_column` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!xtx_is_column(x) || !is.numeric(y) || is.object(y)) {
         stop(
             "Only `x %*% b`, `b` a numeric vector or matrix, and `crossprod(x, y)` multiply remote columns.",

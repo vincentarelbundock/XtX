@@ -17,13 +17,11 @@ from . import _core
 from ._algebra import DesignColumns, DesignCombination, _jspec
 from ._design import Design, _LocalMatrix, _as_weights
 from ._options import n_threads
-from ._graph import record
 from ._numpy import floats, unwrap
 
 _GRAM_DIAG = 6
 
 
-@record
 def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     """diag(X' diag(weights) X): the weighted sums of squares of the columns, ``(w[:, None] * X**2).sum(0)``.
 
