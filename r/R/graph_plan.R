@@ -196,12 +196,12 @@ xtx_row_code <- function(ids) {
 xtx_primitive <- function(X, op, value, Y = NULL) {
     designs <- if (is.null(Y)) list(X) else list(X, Y)
     code <- the$plan$primitive[[op]]
-    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list())[[1L]]
+    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), allow_overflow = op == "weighted")[[1L]]
 }
 
 ## Selection happens once. An outer product names the grouped results
 ## it needs, in the same compact order for the local and SQL executors.
-xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL, block = FALSE) {
+xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL, block = FALSE, allow_overflow = FALSE) {
     if (!is.null(then)) {
         results <- then$results[, selected, drop = FALSE]
         operands <- then$inputs[results[2:3, ] + 1L]
@@ -219,7 +219,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     }
     groups <- if (is.null(by)) 1L else length(by$keys)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
-               design_threads(), by$codes, groups)
+               design_threads(), by$codes, groups, allow_overflow)
     if (is.null(z) || is.null(by)) return(z)
     if (!is.null(then)) return(xtx_run_rows(then, z, list()))
     xtx_row_results(z, code$results, by$widths, by$keys)

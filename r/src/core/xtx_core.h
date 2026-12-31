@@ -565,6 +565,8 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
    over rows, optionally multiplying by the left and right design rows.
    Grouped results contain G consecutive column-major blocks.
    Results follow request order. All arrays remain owned by the caller. */
+/* A completed product can have overflowing cells alongside finite ones. */
+enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G);

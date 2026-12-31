@@ -197,15 +197,12 @@ xtx_jac_matrix <- function(J) {
     if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
 }
 
-## A single right-hand side enters the row kernel as a vector. Both
-## orientations of a design product return a one-column matrix in R.
+## Structured products use the same kernel for one or many columns.
+## Dense products with a single vector use the row executor.
 xtx_vector_product <- function(x, v, transpose) {
-    if (xtx_is_comb(x) || is.object(v) ||
+    if (!identical(x$path, "dense") || !is.double(v) || is.object(v) ||
+        !identical(getOption("matprod"), "default") ||
         (!is.null(dim(v)) && (!is.matrix(v) || ncol(v) != 1L))) return(NULL)
-    ## Keep a dense dot product whole, including under cancellation.
-    if (identical(x$path, "dense")) {
-        if (!is.double(v) || !identical(getOption("matprod"), "default")) return(NULL)
-    }
     out <- xtx_primitive(x, if (transpose) "transpose" else "project", as.double(v))
     if (is.null(out)) return(NULL)
     dim(out) <- c(length(out), 1L)

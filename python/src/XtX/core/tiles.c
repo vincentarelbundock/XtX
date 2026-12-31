@@ -1083,7 +1083,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 /* Retry just this contraction with the extended accumulator. */
                 xtx_row_input w = {p.weights[k],NULL,n};
                 int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0,2,0};
-                if (!reduce_rows(1,d+a,1,&w,1,input,1,product,out+k,threads,NULL,1,0)) return 0;
+                if (reduce_rows(1,d+a,1,&w,1,input,1,product,out+k,threads,NULL,1,0) != XTX_ROW_OK) return 0;
             }
             continue;
         }
@@ -1097,7 +1097,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     for (xtx_len i = 0; i < j; i++) z[j+i*cols] = z[i+j*cols];
             }
         }
-        if (!xtx_core_all_finite(out[k],size)) return 0;
+        if (!xtx_core_all_finite(out[k],size))
+            return nr == 1 && a >= 0 && a == b && !codes ? XTX_ROW_OVERFLOW : XTX_ROW_DECLINED;
     }
     return 1;
 }

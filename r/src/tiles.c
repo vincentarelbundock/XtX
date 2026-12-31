@@ -242,7 +242,7 @@ SEXP xtx_snapshot(SEXP x)
    A missing design is -1. XTX_ROW_OUTPUT on the left keeps each row.
    Keep the requested order and allocate only the requested outputs. */
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
-                     SEXP codes, SEXP groups)
+                     SEXP codes, SEXP groups, SEXP allow_overflow)
 {
     if (TYPEOF(designs)!=VECSXP || !XLENGTH(designs) || XLENGTH(designs)>XTX_EXPR_MAX ||
         TYPEOF(columns)!=VECSXP || XLENGTH(columns)>XTX_EXPR_MAX ||
@@ -286,7 +286,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
                                      : allocVector(REALSXP,shape.rows);
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
-    if (!xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G))
+    int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G);
+    if (status != XTX_ROW_OK && !(status == XTX_ROW_OVERFLOW && asLogical(allow_overflow) == TRUE))
         goto decline;
     /* The core stores each group contiguously. In R each row of the
        returned matrix is one group, with products flattened by column. */

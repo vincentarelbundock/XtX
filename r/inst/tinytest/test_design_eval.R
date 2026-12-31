@@ -90,7 +90,11 @@ local({
              scores = design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
     })
     expect_identical(z$xty, crossprod(D, Y))
-    expect_identical(z$first[, 1L], z$xty[, 1L])
+    ## The first three identical design rows contribute exactly one copy.
+    M <- as.matrix(D)
+    exact <- M[1L, ] - 3 * M[4L, ] + 2 * M[5L, ]
+    expect_equal(z$first[, 1L], exact)
+    expect_identical(crossprod(D, Y[, 1L])[, 1L], z$xty[, 1L])
     expect_equal(z$xtwx, crossprod(D, w * D))
     expect_equal(z$scores, design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
 })

@@ -3656,7 +3656,7 @@ static void do_rows(void *v)
 {
     rows_job *a = v;
     a->ok = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
-                            a->nr, a->results, a->out, a->threads, a->codes, a->G);
+                            a->nr, a->results, a->out, a->threads, a->codes, a->G) == XTX_ROW_OK;
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)

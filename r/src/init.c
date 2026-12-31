@@ -17,7 +17,7 @@ SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_snapshot(SEXP);
 SEXP xtx_dense_snapshot(SEXP);
-SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_rows_sql(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
 
@@ -83,7 +83,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_snapshot", (DL_FUNC) &xtx_snapshot, 1},
     {"xtx_dense_snapshot", (DL_FUNC) &xtx_dense_snapshot, 1},
-    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
+    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 8},
     {"xtx_c_rows_sql", (DL_FUNC) &xtx_c_rows_sql, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},

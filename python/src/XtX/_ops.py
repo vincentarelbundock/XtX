@@ -41,17 +41,25 @@ def contraction(X, w, Y=None):
         if w is not None:
             return None
         w, Y = Y._scale, Y._unscaled()
-    if w is None and (X._dense is None or (Y is not None and Y._dense is None)):
+    # A single row scale of the same design is a weighted Gram. Keep both
+    # spellings on the same path, including range checks and fallback.
+    if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
+            and X._dense is Y._dense and (w is None or w.size == X.n)):
+        return X.crossprod(weights=w)
+    # Structured products use cell tables and the core's scale-folding checks.
+    if X._dense is None or (Y is not None and Y._dense is None):
         return None
     from ._plan import primitive
 
-    # A row-scaled copy shares both the underlying design and its cache.
-    if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
-            and X._dense is Y._dense):
-        Y = None
     if w is None:
         return primitive(X, "gram" if Y is None else "cross", None, Y)
-    return primitive(X, "weighted" if Y is None else "mixed", w, Y)
+    if Y is not None:
+        return primitive(X, "mixed", w, Y)
+    if not X._dense.flags.f_contiguous:
+        return None
+    from ._rows import dense_weighted_gram
+
+    return dense_weighted_gram(X._dense, w, X._threads())
 
 
 def xty(D, Y):

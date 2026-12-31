@@ -493,8 +493,6 @@ class Design(MatrixProtocol):
             return _ops.gram(self, w)
         if self._structure is not None:
             return _rows.gram(self, w)
-        if w is not None and self._scale is None and self._dense.flags.f_contiguous:
-            return _rows.dense_weighted_gram(self._dense, w, n_threads())
         G = np.zeros((self.p, self.p))
         for i0, i1, X in _ops.dense_chunks(self):
             G += X.T @ X if w is None else _rows.dense_weighted_gram(X, w[i0:i1], n_threads())
