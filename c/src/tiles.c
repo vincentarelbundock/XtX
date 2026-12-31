@@ -846,7 +846,9 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
         int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
         double *z = tmp[j];
         v[j] = z;
-        if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
+        if (op == XTX_EXPR_ONE) {
+            for (int i = 0; i < m; i++) z[i] = 1;
+        } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
             const xtx_row_design *d = p->design+a;

@@ -3482,10 +3482,12 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
-/* plan_names(): the numbers of the kinds of operations, of the types of values and of the steps, by name */
+static PyObject *plan_ints(const int *x, int n);
+
+/* Operation kinds, value types, steps and the row programs of ordinary products. */
 static PyObject *py_plan_names(PyObject *self, PyObject *args)
 {
-    PyObject *out = PyTuple_New(3);
+    PyObject *out = PyTuple_New(4);
     for (int t = 0; out && t < 3; t++) {
 	PyObject *d = PyDict_New();
 	if (!d) { Py_CLEAR(out); break; }
@@ -3498,6 +3500,27 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
 	    if (bad) { Py_CLEAR(out); break; }
 	}
 	if (!out) break;
+    }
+    if (!out) return NULL;
+    PyObject *programs = PyDict_New();
+    if (!programs) { Py_DECREF(out); return NULL; }
+    PyTuple_SET_ITEM(out, 3, programs);
+    int code[XTX_EXPR_MAX];
+    for (int i = 0; ; i++) {
+        const char *name = xtx_primitive_name(i);
+        if (!name) break;
+        int n = xtx_primitive_code(i, code);
+        if (n <= 0 || n > XTX_EXPR_MAX) {
+            Py_DECREF(out);
+            return PyErr_Format(PyExc_RuntimeError, "Invalid row program for %s", name);
+        }
+        PyObject *packet = plan_ints(code, n);
+        if (!packet || PyDict_SetItemString(programs, name, packet) < 0) {
+            Py_XDECREF(packet);
+            Py_DECREF(out);
+            return NULL;
+        }
+        Py_DECREF(packet);
     }
     return out;
 }
@@ -3828,7 +3851,7 @@ static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
 
 typedef struct {
     const char *source, **designs, **inputs, *key;
-    int meat;
+    int npairs, *pairs;
     int nd, nc, nodes, nr, widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
     int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
     char *sql;
@@ -3838,18 +3861,18 @@ static void do_rows_sql(void *v)
 {
     row_sql_job *a = v;
     a->sql = xtx_rows_sql(a->source, a->nd, a->widths, a->designs, a->nc, a->lengths,
-                          a->inputs, a->nodes, a->ops, a->nr, a->results, a->key, a->meat);
+                          a->inputs, a->nodes, a->ops, a->nr, a->results, a->key, a->npairs, a->pairs);
 }
 
 static PyObject *py_rows_sql(PyObject *self, PyObject *args)
 {
-    PyObject *designs, *columns, *out = NULL;
+    PyObject *designs, *columns, *pairs = Py_None, *out = NULL;
     PyArrayObject *ops, *results;
     pool P = {0};
     row_sql_job job = {0};
     (void)self;
-    if (!PyArg_ParseTuple(args, "sO!O!O!O!|zp", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
-                          &PyArray_Type, &ops, &PyArray_Type, &results, &job.key, &job.meat)) return NULL;
+    if (!PyArg_ParseTuple(args, "sO!O!O!O!|zO", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &results, &job.key, &pairs)) return NULL;
     job.nodes = row_records(ops, 3, job.ops);
     job.nr = row_records(results, 6, job.results);
     if (!job.nodes || !job.nr || !PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
@@ -3857,6 +3880,20 @@ static PyObject *py_rows_sql(PyObject *self, PyObject *args)
         return PyErr_Format(PyExc_ValueError, "Invalid row SQL program");
     job.nd = (int)PyTuple_GET_SIZE(designs);
     job.nc = (int)PyTuple_GET_SIZE(columns);
+    if (pairs != Py_None) {
+        PyArrayObject *a = (PyArrayObject *)pairs;
+        if (!PyArray_Check(pairs) || PyArray_TYPE(a) != NPY_INT || !PyArray_ISCARRAY_RO(a) ||
+            PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) != 2 || PyArray_DIM(a, 0) > INT_MAX)
+            return PyErr_Format(PyExc_ValueError, "Expected a contiguous two-column array of integer pairs");
+        job.npairs = (int)PyArray_DIM(a, 0);
+        if (job.npairs) {
+            /* Copy indices before run_core releases the GIL. */
+            size_t bytes = (size_t)PyArray_NBYTES(a);
+            job.pairs = pool_alloc(&P, bytes);
+            if (!job.pairs) goto done;
+            memcpy(job.pairs, PyArray_DATA(a), bytes);
+        }
+    }
     job.designs = row_sql_fields(&P, designs, job.widths);
     if (!job.designs) goto done;
     job.inputs = row_sql_fields(&P, columns, job.lengths);
@@ -4480,7 +4517,7 @@ static PyMethodDef methods[] = {
     /* 6099 */
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
-    {"plan_names", py_plan_names, METH_NOARGS, "The numbers of the kinds, types and steps of plan()."},
+    {"plan_names", py_plan_names, METH_NOARGS, "Operation kinds, value types, steps and ordinary row programs."},
     {"plan", py_plan, METH_VARARGS, "The stages and the steps of a design_fuse() block."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},

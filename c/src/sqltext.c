@@ -1190,15 +1190,16 @@ static int row_operation(sbuf *sql, int op, int left, int right)
 
 char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
                    int nc, const int *lengths, const char *const *inputs,
-                   int nodes, const int *ops, int nr, const int *results, const char *key, int meat)
+                   int nodes, const int *ops, int nr, const int *results, const char *key,
+                   int npairs, const int *pairs)
 {
     xtx_row_selection use;
     if (!xtx_row_dependencies(&use,nd,nc,nodes,ops,nr,results) ||
         !source || !widths || !design_columns || (nc && (!lengths || !inputs))) return NULL;
-    if (meat && !key) return NULL;
+    if (npairs < 0 || npairs > XTX_EXPR_MAX || (npairs && (!key || !pairs))) return NULL;
+    for (int j = 0; j < 2*npairs; j++) if (pairs[j] < 0 || pairs[j] >= nr) return NULL;
     for (int j = 0; j < nr; j++) {
-        int a = results[6*j+1], b = results[6*j+2];
-        if (a == XTX_ROW_OUTPUT || (meat && (a < 0 || b >= 0))) return NULL;
+        if (results[6*j+1] == XTX_ROW_OUTPUT || (npairs && results[6*j+2] >= 0)) return NULL;
     }
     size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
     for (int j = 0; j < nd; j++) {
@@ -1221,7 +1222,8 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     for (int j = 0; j < nodes; j++) if (use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
         if (op == XTX_EXPR_QUAD) goto fail;
-        if (op == XTX_EXPR_INPUT) {
+        if (op == XTX_EXPR_ONE) sb_printf(&q,", 1.0::DOUBLE AS v%d",j);
+        else if (op == XTX_EXPR_INPUT) {
             if (lengths[a] != 1) goto fail;
             sb_printf(&q,", CAST((%s) AS DOUBLE) AS v%d",inputs[cx[a]],j);
         } else if (op == XTX_EXPR_ETA) {
@@ -1252,37 +1254,40 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     for (int j = 0; j < nd; j++) if (use.design[j])
         for (int k = 0; k < widths[j]; k++) sb_printf(&q," AND isfinite(x%d_%d)",j,k);
     sb_puts(&q,", FALSE)) THEN ");
-    size_t pos = 0;
-    for (int j = 0; j < nr; j++) {
-        int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
-        int rows = a < 0 ? 1 : widths[a], cols = b < 0 ? 1 : widths[b];
-        for (int col = 0; col < cols; col++) for (int row = 0; row < rows; row++) {
-            int swap = a == b && row > col;
-            if (pos) sb_puts(&q,", ");
-            sb_printf(&q,"coalesce(sum(v%d",root);
-            if (a >= 0) sb_printf(&q," * x%d_%d",a,swap ? col : row);
-            if (b >= 0) sb_printf(&q," * x%d_%d",b,swap ? row : col);
-            sb_puts(&q,"),0.0)");
-            if (!pos) sb_puts(&q," ELSE error('Non-finite prepared row expression') END");
-            sb_printf(&q," AS r%zu",pos++);
-        }
-    }
-    sb_printf(&q," FROM xtx_stage%d",last);
-    if (key) sb_puts(&q," GROUP BY group_key)");
-    if (key && !meat) sb_puts(&q," SELECT * FROM xtx_grouped ORDER BY group_key");
-    if (meat) {
-        size_t start = 0, cell = 0;
-        sb_puts(&q," SELECT ");
-        for (int j = 0; j < nr; j++) {
-            int p = widths[results[6*j+1]];
-            for (int col = 0; col < p; col++) for (int row = 0; row < p; row++) {
-                if (cell) sb_puts(&q,", ");
-                sb_printf(&q,"coalesce(sum(r%zu * r%zu),0.0) AS m%zu",
-                          start+row,start+col,cell++);
+    /* Both stages are contractions. In the outer stage the design
+       columns are the results of the grouped query, in result order. */
+    size_t base[XTX_EXPR_MAX];
+    int width[XTX_EXPR_MAX];
+    for (int stage = 0; stage <= (npairs != 0); stage++) {
+        size_t pos = 0;
+        if (stage) sb_puts(&q," SELECT ");
+        for (int j = 0; j < (stage ? npairs : nr); j++) {
+            int a = stage ? pairs[2*j] : results[6*j+1];
+            int b = stage ? pairs[2*j+1] : results[6*j+2];
+            int rows = stage ? width[a] : a < 0 ? 1 : widths[a];
+            int cols = stage ? width[b] : b < 0 ? 1 : widths[b];
+            if (!stage) { base[j] = pos; width[j] = rows; }
+            for (int col = 0; col < cols; col++) for (int row = 0; row < rows; row++) {
+                int swap = a == b && row > col;
+                int l = swap ? col : row, r = swap ? row : col;
+                if (pos) sb_puts(&q,", ");
+                if (stage) sb_printf(&q,"coalesce(sum(r%zu * r%zu",base[a]+l,base[b]+r);
+                else {
+                    sb_printf(&q,"coalesce(sum(v%d",results[6*j+3]);
+                    if (a >= 0) sb_printf(&q," * x%d_%d",a,l);
+                    if (b >= 0) sb_printf(&q," * x%d_%d",b,r);
+                }
+                sb_puts(&q,"),0.0)");
+                if (!stage && !pos) sb_puts(&q," ELSE error('Non-finite prepared row expression') END");
+                sb_printf(&q," AS r%zu",pos++);
             }
-            start += p;
         }
-        sb_puts(&q," FROM xtx_grouped");
+        if (stage) sb_puts(&q," FROM xtx_grouped");
+        else {
+            sb_printf(&q," FROM xtx_stage%d",last);
+            if (key) sb_puts(&q," GROUP BY group_key)");
+            if (key && !npairs) sb_puts(&q," SELECT * FROM xtx_grouped ORDER BY group_key");
+        }
     }
     return sb_keep(&q);
 fail:

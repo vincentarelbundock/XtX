@@ -544,7 +544,7 @@ enum {
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
     XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
-    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD
+    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD, XTX_EXPR_ONE
 };
 typedef struct {
     const sctx *S;
@@ -592,7 +592,9 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
     }
     for (int j = nodes-1; j >= 0; j--) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
+        if (op == XTX_EXPR_ONE) {
+            if (a != -1 || b != -1) return 0;
+        } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
             if (use->live[j]) use->design[a] = 1;
         } else if (op == XTX_EXPR_INPUT) {
@@ -613,7 +615,8 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
    host's trusted column and literal encoders. Free the returned string. */
 char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
                    int nc, const int *lengths, const char *const *inputs,
-                   int nodes, const int *ops, int nr, const int *results, const char *key, int meat);
+                   int nodes, const int *ops, int nr, const int *results, const char *key,
+                   int npairs, const int *pairs);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,

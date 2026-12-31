@@ -301,10 +301,10 @@ static void read_values(SEXP x, int k, xtx_value *v)
 	v[i] = (xtx_value) {(int) d[0], (int) d[1], (xtx_len) d[2], (xtx_len) d[3], (int) d[4], (int) d[5]};
 }
 
-/* The numbers of the kinds of operations, of the types of values and of the steps, by name. */
+/* Operation kinds, value types, steps and the row programs of ordinary products. */
 SEXP xtx_graph_names(void)
 {
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SEXP out = PROTECT(allocVector(VECSXP, 4));
     for (int t = 0; t < 3; t++) {
 	int k, n = 0;
 	for (k = 0; k < 256; k++) n += xtx_plan_name(t, k) != NULL;
@@ -316,7 +316,21 @@ SEXP xtx_graph_names(void)
 	    SET_STRING_ELT(nm, n++, mkChar(xtx_plan_name(t, k)));
 	}
     }
-    UNPROTECT(1);
+    int count = 0, code[XTX_EXPR_MAX];
+    while (xtx_primitive_name(count)) count++;
+    SEXP programs = PROTECT(allocVector(VECSXP, count));
+    SEXP names = PROTECT(allocVector(STRSXP, count));
+    for (int i = 0; i < count; i++) {
+        const char *name = xtx_primitive_name(i);
+        int n = xtx_primitive_code(i, code);
+        if (n <= 0 || n > XTX_EXPR_MAX) error("Invalid row program for %s", name);
+        SET_STRING_ELT(names, i, mkChar(name));
+        SEXP packet = SET_VECTOR_ELT(programs, i, allocVector(INTSXP, n));
+        memcpy(INTEGER(packet), code, (size_t)n * sizeof(int));
+    }
+    setAttrib(programs, R_NamesSymbol, names);
+    SET_VECTOR_ELT(out, 3, programs);
+    UNPROTECT(3);
     return out;
 }
 
@@ -380,7 +394,7 @@ static SEXP row_sql_string(void *sql)
 }
 
 SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP results,
-                    SEXP key, SEXP meat)
+                    SEXP key, SEXP pairs)
 {
     if (TYPEOF(source) != STRSXP || XLENGTH(source) != 1 || STRING_ELT(source,0) == NA_STRING ||
         TYPEOF(designs) != VECSXP || !XLENGTH(designs) || XLENGTH(designs) > XTX_EXPR_MAX ||
@@ -389,7 +403,8 @@ SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP resul
         !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > 6*XTX_EXPR_MAX ||
         XLENGTH(results)%6 ||
         (!isNull(key) && (TYPEOF(key) != STRSXP || XLENGTH(key) != 1 || STRING_ELT(key,0) == NA_STRING)) ||
-        !isLogical(meat) || XLENGTH(meat) != 1 || asLogical(meat) == NA_LOGICAL)
+        (!isNull(pairs) && (!isInteger(pairs) || isArray(pairs) ||
+                            XLENGTH(pairs)%2 || XLENGTH(pairs)/2 > INT_MAX)))
         error("Invalid prepared SQL arguments");
     const char *group = isNull(key) ? NULL : translateCharUTF8(STRING_ELT(key,0));
     int widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
@@ -397,6 +412,8 @@ SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP resul
     const char **values = row_sql_parts(inputs,lengths);
     char *sql = xtx_rows_sql(translateCharUTF8(STRING_ELT(source,0)), LENGTH(designs), widths, cols,
                              LENGTH(inputs), lengths, values, LENGTH(ops)/3, INTEGER_RO(ops),
-                             LENGTH(results)/6, INTEGER_RO(results), group, asLogical(meat));
+                             LENGTH(results)/6, INTEGER_RO(results), group,
+                             isNull(pairs) ? 0 : (int)(XLENGTH(pairs)/2),
+                             isNull(pairs) ? NULL : INTEGER_RO(pairs));
     return sql ? R_ExecWithCleanup(row_sql_string,sql,free,sql) : R_NilValue;
 }
