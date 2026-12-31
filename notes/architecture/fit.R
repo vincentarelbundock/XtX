@@ -8,7 +8,7 @@ args <- commandArgs(TRUE)
 path <- if (length(args)) args[[1L]] else "../XtX.fit/R/objective.R"
 fit <- new.env(parent = globalenv())
 sys.source(path, envir = fit)
-cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n")
+cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n", file = stderr())
 
 ## Use the same objective implementation as XtX.fit on one side. On the
 ## other, define its row mathematics explicitly. A zero-weight row must
@@ -90,6 +90,63 @@ newton <- function(products, b, scale) {
         if (!accepted) break
     }
     list(converged = FALSE, iterations = iteration, rejected = rejected, b = b, value = z$value, trace = trace)
+}
+
+## Optional complete fits. Use the downstream products with the same
+## Newton solver in both arms. The design and input data are available
+## before each fit, all setup specific to either arm is timed.
+time_fits <- function(n) {
+    set.seed(2027)
+    d <- data.frame(x = rnorm(n), f = factor(sample(rep_len(1:100, n))))
+    X <- design_matrix(~ x + f, d)
+    a <- sample(c(0, 0.5, 1, 2, 3), n, replace = TRUE)
+    offset <- runif(n, -0.25, 0.25)
+    eta <- -0.3 + 0.4 * d$x + as.integer(d$f) / 200 + offset
+    y <- as.double(rbinom(n, 1, plogis(eta)))
+    offset[a == 0] <- 1000
+    start <- c(3, numeric(ncol(X) - 1L))
+    scale <- sum(a)
+    run <- function(method) {
+        t <- Sys.time()
+        if (method == "block") {
+            rows <- fit$xo_rows(2L, y, a, NULL)
+            products <- function(b, second) fit$xo_products(X, b, rows, offset, second)
+        } else {
+            step <- XtX:::xtx_prepare_rows(logistic_products, X,
+                fixed = list(y = y, active = as.double(a != 0)), rows = c("a", "offset"))
+            products <- function(b, second) {
+                out <- if (!second) c("value", "gradient")
+                step(b = b, a = a, offset = offset, outputs = out)
+            }
+        }
+        setup <- 1000 * as.numeric(difftime(Sys.time(), t, units = "secs"))
+        z <- newton(products, start, scale)
+        z$ms <- 1000 * as.numeric(difftime(Sys.time(), t, units = "secs"))
+        z$setup <- setup
+        z
+    }
+    cat("n\titeration\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\n")
+    for (i in 0:17) {
+        pair <- list()
+        for (method in if (i %% 2) c("block", "prepared") else c("prepared", "block"))
+            pair[[method]] <- run(method)
+        u <- pair$block
+        v <- pair$prepared
+        gap <- max(abs(u$b - v$b))
+        stopifnot(u$converged, v$converged, u$iterations == v$iterations, u$rejected == v$rejected,
+                  length(u$trace) == length(v$trace), gap < 1e-9, abs(u$value - v$value) < 1e-9 * (1 + abs(u$value)))
+        for (method in names(pair)) {
+            z <- pair[[method]]
+            cat(paste(n, i, method, z$setup, z$ms, z$iterations, z$rejected,
+                      length(z$trace), z$value, gap, sep = "\t"), "\n", sep = "")
+        }
+    }
+}
+
+if (length(args) >= 3L && args[2] == "--time") {
+    options(xtx.threads = 4L)
+    time_fits(as.integer(args[3]))
+    quit(save = "no")
 }
 
 set.seed(2027)
