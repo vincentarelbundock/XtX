@@ -41,7 +41,6 @@ typedef struct {
     const int *graph, *state;
     const xtx_value *outside, *value;
     int *stage, *at;
-    int *use;                    /* how many operations to run read each one */
     int *over;                   /* it needs nothing more: it has its value, or another step gives it */
     int *late, *work, *mark, *memo;
     int marks;
@@ -183,23 +182,28 @@ static void end(plan *P, int at)
     if (P->out.n - at == 2) P->out.n = at; /* (nothing to do) */
     else P->out.x[at] = P->out.n - at - 1;
 }
-static void step(plan *P, int which, int a, int b)
+static void call(plan *P, int i)
 {
-    int at = begin(P, which);
-    put(&P->out, a);
-    if (b != NONE) put(&P->out, b);
+    int at = begin(P, XTX_STEP_CALL);
+    put(&P->out, i);
     end(P, at);
 }
 
-/* Count the readers of each operation, among those that must still run. */
-static void count_uses(plan *P)
+/* Trace the outputs backwards, stopping at values already supplied.
+   A candidate row pass can provide several of these values at once. */
+static int dependencies(plan *P, int *live, int pass)
 {
-    memset(P->use, 0, (size_t) P->n * sizeof(int));
-    for (int i = P->n - 1; i >= 0; i--) {
-        if (!pending(P, i)) continue;
-        if (!P->use[i] && !has(P, i, XTX_OP_REQUESTED)) { P->over[i] = 1; continue; }
-        for (int j = 0; j < arity(P, i); j++) if (input(P, i, j) >= 0) P->use[input(P, i, j)]++;
+    for (int i = 0; i < P->n; i++) live[i] = has(P,i,XTX_OP_REQUESTED) ? 0 : -1;
+    for (int i = P->n-1; i >= 0; i--) {
+        if (live[i] < 0 || P->over[i]) continue;
+        if (pass && P->mark[i] == -pass) continue;
+        if (pass && P->mark[i] == pass) return 0; /* a row intermediate escapes */
+        for (int j = 0; j < arity(P,i); j++) {
+            int ref = input(P,i,j);
+            if (ref >= 0) live[ref] = 0;
+        }
     }
+    return 1;
 }
 
 typedef struct { int step, type, ndim; } term;
@@ -378,22 +382,6 @@ static void write_rows(program *A)
     end(P,at);
 }
 
-/* No dependency can disappear into a pass if a caller still needs it. */
-static int private_rows(program *A)
-{
-    plan *P = A->P;
-    for (int i = 0; i < P->n; i++) P->work[i] = P->use[i];
-    for (int i = 0; i < A->nr; i++) P->mark[A->results[i][0]] = -A->mark;
-    for (int i = 0; i < P->n; i++) if (abs(P->mark[i]) == A->mark)
-        for (int j = 0; j < arity(P,i); j++) {
-            int k = input(P,i,j);
-            if (k >= 0) P->work[k]--;
-        }
-    for (int i = 0; i < P->n; i++)
-        if (P->mark[i] == A->mark && (P->work[i] || has(P,i,XTX_OP_REQUESTED))) return 0;
-    return 1;
-}
-
 /* A stage supplies a set of independent reductions. Compile their union
    once. If a block cannot fuse the entire set, leave incompatible pieces
    to the host. A closed function requires every declared result. */
@@ -403,12 +391,14 @@ static int row_program(plan *P, const int *ids, int n)
     program A = {.P=P,.n=-1,.mark=++P->marks};
     for (int i = 0; i < n; i++) if (!reduction(&A,ids[i])) return 0;
     if (!A.nd && (P->state || design_slot(&A,-1) < 0)) return 0;
-    if (P->state && ((n == 1 && A.nodes == 1 && A.ops[0][0] == XTX_EXPR_INPUT) || !private_rows(&A))) return 0;
-    write_rows(&A);
     if (P->state) {
-        for (int i = 0; i < n; i++) P->over[ids[i]] = 1;
-        count_uses(P);
+        if (n == 1 && A.nodes == 1 && A.ops[0][0] == XTX_EXPR_INPUT) return 0;
+        for (int i = 0; i < n; i++) P->mark[ids[i]] = -A.mark;
+        if (!dependencies(P,P->work,A.mark)) return 0;
+        for (int i = 0; i < P->n; i++)
+            if (P->work[i] < 0 || P->mark[i] == -A.mark) P->over[i] = 1;
     }
+    write_rows(&A);
     return 1;
 }
 
@@ -501,24 +491,23 @@ static void plan_reductions(plan *P, int s)
     end(P, at);
     /* The sums above can have supplied the number of rows. */
     for (int i = 0; i < n; i++)
-        if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) == XTX_OP_ROW_COUNT) step(P, XTX_STEP_CALL, i, NONE);
+        if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) == XTX_OP_ROW_COUNT) call(P,i);
 }
 
 /* One schedule per request. The host can evaluate the dependencies of
    an unavailable row kernel directly. */
 static void plan_steps(plan *P)
 {
-    count_uses(P);
     plan_constants(P);
     plan_counts(P);
     plan_row_programs(P);
     for (int s = 0; s <= P->max; s += 2) {
         for (int i = 0; i < P->n; i++)
-            if (pending(P,i) && P->stage[i] == s && !P->late[i]) step(P,XTX_STEP_CALL,i,NONE);
+            if (pending(P,i) && P->stage[i] == s && !P->late[i]) call(P,i);
         plan_reductions(P,s+1);
     }
     for (int i = 0; i < P->n; i++)
-        if (pending(P,i) && P->late[i]) step(P,XTX_STEP_CALL,i,NONE);
+        if (pending(P,i) && P->late[i]) call(P,i);
 }
 
 /* The stage of each operation: -1 when nothing needs it, even for algebra, odd for sums over rows, which run at the
@@ -526,9 +515,7 @@ static void plan_steps(plan *P)
 static void schedule(plan *P)
 {
     int *stage = P->stage;
-    for (int i = 0; i < P->n; i++) stage[i] = has(P, i, XTX_OP_REQUESTED) ? 0 : -1;
-    for (int i = P->n - 1; i >= 0; i--) if (stage[i] >= 0 && !has(P, i, XTX_OP_DONE))
-        for (int j = 0; j < arity(P, i); j++) if (input(P, i, j) >= 0) stage[input(P, i, j)] = 0;
+    dependencies(P,stage,0);
     P->max = 0;
     for (int i = 0; i < P->n; i++) {
         if (stage[i] < 0 || has(P, i, XTX_OP_DONE)) continue;
@@ -542,7 +529,7 @@ static void schedule(plan *P)
 int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
               const xtx_value *value, int recycle, int *stage, int *size)
 {
-    enum { PARTS = 7 };
+    enum { PARTS = 6 };
     if (n < 0 || m < 0 || outsides < 0 || n > INT_MAX / 2 / PARTS) return NULL;
     if (!state) {
         if (outsides < 1 || outsides > 2 * XTX_EXPR_MAX || outside[0].type != XTX_VALUE_DESIGN) return NULL;
@@ -553,9 +540,9 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
     int *mem = calloc((size_t)n * PARTS + 1,sizeof(int)), *out = NULL;
     if (!mem) return NULL;
     plan P = {.outsides = outsides, .recycle = recycle, .graph = graph, .state = state, .outside = outside, .value = value,
-              .stage = stage, .at = mem, .use = mem + n, .over = mem + 2 * (size_t)n,
-              .late = mem + 3 * (size_t)n, .work = mem + 4 * (size_t)n,
-              .mark = mem + 5 * (size_t)n, .memo = mem + 6 * (size_t)n};
+              .stage = stage, .at = mem, .over = mem + n,
+              .late = mem + 2 * (size_t)n, .work = mem + 3 * (size_t)n,
+              .mark = mem + 4 * (size_t)n, .memo = mem + 5 * (size_t)n};
     if (!read_graph(&P,m,outsides,n)) goto done;
     for (int i = 0; i < outsides; i++) if (outside[i].type == XTX_VALUE_SCALED &&
         (outside[i].design >= 0 || outside[i].design < -outsides || outside[i].scale >= 0 || outside[i].scale < -outsides ||
