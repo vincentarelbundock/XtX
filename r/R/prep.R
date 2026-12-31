@@ -64,7 +64,8 @@ xtx_prep <- function() {
     the$compress_max <- defaults[[2L]]
     the$group_max <- defaults[[3L]]
     the$plan <- .Call(C_xtx_graph_names)
-    names(the$plan) <- c("kind", "type", "step")
+    names(the$plan) <- c("kind", "type", "step", "primitive")
+    the$plan$primitive <- lapply(the$plan$primitive, xtx_row_code)
 }
 
 ## Returns list(t, data, rho, contrasts), or NULL when the preparation code

@@ -21,7 +21,7 @@ const char *xtx_plan_name(int table, int k)
         [XTX_OP_INVERSE] = "inverse", [XTX_OP_PRODUCT] = "product", [XTX_OP_CROSS] = "cross", [XTX_OP_GRAM] = "gram",
         [XTX_OP_GRAM_DIAGONAL] = "gram_diagonal", [XTX_OP_QUADRATIC] = "quadratic", [XTX_OP_SUM] = "sum",
         [XTX_OP_MEAN] = "mean", [XTX_OP_LOOKUP] = "lookup", [XTX_OP_SWEEP] = "sweep", [XTX_OP_VARYING] = "varying",
-        [XTX_OP_GROUP_COUNT] = "group_count", [XTX_OP_ROW_COUNT] = "row_count"};
+        [XTX_OP_GROUP_COUNT] = "group_count", [XTX_OP_ROW_COUNT] = "row_count", [XTX_OP_MAP] = "map"};
     static const char *const types[] = {
         [XTX_VALUE_OTHER] = "other", [XTX_VALUE_DOUBLE] = "double", [XTX_VALUE_INTEGER] = "integer",
         [XTX_VALUE_LOGICAL] = "logical", [XTX_VALUE_DENSE] = "dense", [XTX_VALUE_DESIGN] = "design",
@@ -76,7 +76,7 @@ static int read_graph(plan *P, int size, int outside, int limit)
 static int reduces(const plan *P, int i)
 {
     switch (kind(P, i)) {
-    case XTX_OP_CROSS: case XTX_OP_GRAM: case XTX_OP_GRAM_DIAGONAL: case XTX_OP_SUM: case XTX_OP_MEAN: return 1;
+    case XTX_OP_MAP: case XTX_OP_CROSS: case XTX_OP_GRAM: case XTX_OP_GRAM_DIAGONAL: case XTX_OP_SUM: case XTX_OP_MEAN: return 1;
     case XTX_OP_PRODUCT:
         if (arity(P, i) && input(P, i, 0) >= 0 && kind(P, input(P, i, 0)) == XTX_OP_TRANSPOSE) return 1;
     }
@@ -293,13 +293,14 @@ static int compile(program *A, int i, int depth, term *out)
     } else if (op == XTX_OP_COLUMN && n == 1) {
         if (!compile(A, input(P, i, 0), depth, out) || out->ndim != 1) return 0;
         out->ndim = 2;
-    } else if (op == XTX_OP_PRODUCT && n == 2) {
+    } else if ((op == XTX_OP_PRODUCT || (!P->state && op == XTX_OP_QUADRATIC)) && n == 2) {
         int d = same(P, input(P, i, 0));
         int c = same(P, input(P, i, 1));
         int x = design_slot(A,d), beta = slot(A->columns,&A->nc,c);
         const xtx_value *u = known(P,c);
         if (x < 0 || beta < 0 || !is_column(u,known(P,d)->cols) || !is_number(u->type)) return 0;
-        if (!emit(A,XTX_EXPR_ETA,x,beta,XTX_VALUE_DOUBLE,u->ndim,out)) return 0;
+        int code = op == XTX_OP_PRODUCT ? XTX_EXPR_ETA : XTX_EXPR_QUAD;
+        if (!emit(A,code,x,beta,XTX_VALUE_DOUBLE,u->ndim,out)) return 0;
     } else if (n && n == xtx_row_arity(op)) {
         term a, b = {-1,0,0};
         if (!compile(A, input(P, i, 0), depth, &a) ||
@@ -317,7 +318,10 @@ static int reduction(program *A, int i)
 {
     plan *P = A->P;
     int left = -1, right = -1, root, x, y, w, by = NONE;
-    if (kind(P,i) == XTX_OP_SUM && arity(P,i) == 1) {
+    if (!P->state && kind(P,i) == XTX_OP_MAP && arity(P,i) == 1) {
+        left = XTX_ROW_OUTPUT;
+        root = input(P,i,0);
+    } else if (kind(P,i) == XTX_OP_SUM && arity(P,i) == 1) {
         root = input(P,i,0);
     } else {
         if (!crossed(P,i,&x,&y,&w)) return 0;
@@ -603,4 +607,38 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
 done:
     free(mem);
     return out;
+}
+
+/* Ordinary calls are closed expressions with symbolic extents. Compile
+   their graphs once instead of encoding the executor layout in two hosts.
+   Outside slots are X, the numerical argument, and optionally Y. */
+static const struct {
+    const char *name;
+    int inputs, length, graph[14];
+} primitives[] = {
+    {"project",   2, 9, {XTX_OP_PRODUCT,0,2,-1,-2, XTX_OP_MAP,0,1,0}},
+    {"quadratic", 2, 9, {XTX_OP_QUADRATIC,0,2,-1,-2, XTX_OP_MAP,0,1,0}},
+    {"transpose", 2, 5, {XTX_OP_CROSS,0,2,-1,-2}},
+    {"weighted",  2,10, {XTX_EXPR_MUL,0,2,-1,-2, XTX_OP_CROSS,0,2,-1,0}},
+    {"mixed",     3,10, {XTX_EXPR_MUL,0,2,-3,-2, XTX_OP_CROSS,0,2,-1,0}}
+};
+
+const char *xtx_primitive_name(int i)
+{
+    return i >= 0 && (size_t)i < sizeof primitives / sizeof *primitives ? primitives[i].name : NULL;
+}
+
+int xtx_primitive_code(int i, int *out)
+{
+    if (!xtx_primitive_name(i) || !out) return 0;
+    const xtx_value args[] = {{XTX_VALUE_DESIGN,2,0,0,0,0}, {XTX_VALUE_DOUBLE,1,0,1,0,0},
+                              {XTX_VALUE_DESIGN,2,0,0,0,0}};
+    int n = 0;
+    int *plan = xtx_plan(0,primitives[i].length,primitives[i].graph,NULL,primitives[i].inputs,
+                         args,NULL,1,NULL,&n);
+    if (!plan) return 0;
+    int len = n > 3 && n-3 <= XTX_EXPR_MAX && plan[1] == n-2 && plan[2] == XTX_STEP_ROWS ? n-3 : 0;
+    if (len) memcpy(out,plan+3,len*sizeof(int));
+    free(plan);
+    return len;
 }

@@ -17,7 +17,7 @@ from ._options import n_threads
 from ._remote_groups import RemoteGroups
 from ._sweep import design_sweep
 
-KIND, TYPE, STEP = _core.plan_names()
+KIND, TYPE, STEP, _PACKETS = _core.plan_names()
 STEP_NAMES = {v: k for k, v in STEP.items()}
 
 # The function of an operation, never an unrelated one with the same name or a reduction method.
@@ -47,7 +47,9 @@ def _lower(name, fun, args, kw):
         a, b = args
         if name == "lookup":
             return "lookup", args
-        if type(a) in (Transposed, TransposedAlgebra):
+        from ._remote import RemoteTransposed
+
+        if type(a) in (Transposed, TransposedAlgebra, RemoteTransposed):
             return "cross", (a.design, b)
         return "product", args
     if name == "crossprod" and n == 1 and kw.keys() <= {"weights"}:
@@ -208,14 +210,9 @@ def primitive(X, op, value, Y=None):
     """A single instruction with a row, transpose or product output."""
     matrices = tuple(d._dense if d._dense is not None else d._core_design()
                      for d in ((X,) if Y is None else (X, Y)))
-    source = {"project": "projection", "quadratic": "quadratic_form"}.get(op, "input")
-    emit = source != "input"
-    right = len(matrices) - 1 if op == "weighted" else -1
     if op == "quadratic":
         value = value.ravel(order="F")
-    program = RowProgram(tuple(range(len(matrices))), (0,),
-                         np.array([[0, -2 if emit else 0, right, 0, 1 + (right >= 0), 0]], dtype=np.intc),
-                         np.array([[KIND[source], 0, 0 if emit else -1]], dtype=np.intc))
+    program = _PRIMITIVES[op if Y is None else "mixed"]
     ans = program.execute(matrices, lambda _: value, n_threads())
     return None if ans is None else ans[0]
 
@@ -237,6 +234,9 @@ def decode_rows(ids):
     records = np.asarray(rest[end:], dtype=np.intc)
     return RowProgram(tuple(rest[:nd]), tuple(rest[nd:end]), records[:6 * nr].reshape(nr, 6),
                       records[6 * nr:].reshape(-1, 3))
+
+
+_PRIMITIVES = {name: decode_rows(packet) for name, packet in _PACKETS.items()}
 
 
 def rows(program, get):

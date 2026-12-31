@@ -82,6 +82,11 @@ xtx_plan_input <- function(graph, about, x = NULL) {
 ## and the numbers of the design and the weights of a scaled design.
 xtx_plan_value <- function(x, graph = NULL) {
     other <- numeric(6L)
+    if (isTRUE(getOption("xtx.sql_rows", FALSE))) {
+        ## Zero is the common symbolic row count. Never ask DuckDB for n.
+        if (xtx_sql_row_design(x)) return(c(the$plan$type[["design"]], 2, 0, x$p, 0, 0))
+        if (xtx_sql_row_column(x)) return(c(the$plan$type[["double"]], 1, 0, 1, 0, 0))
+    }
     if (inherits(x, "xtx_matrix")) {
         d <- dim(x)
         if (!d[1L] || !d[2L] || d[1L] > .Machine$integer.max) return(other)
@@ -190,11 +195,7 @@ xtx_row_code <- function(ids) {
 
 xtx_primitive <- function(X, op, value, Y = NULL) {
     designs <- if (is.null(Y)) list(X) else list(X, Y)
-    source <- switch(op, project = "projection", quadratic = "quadratic_form", "input")
-    emit <- source != "input"
-    right <- if (op == "weighted") length(designs) - 1L else -1L
-    code <- list(ops = as.integer(c(the$plan$kind[[source]], 0L, if (emit) 0L else -1L)),
-                 results = c(0L, if (emit) -2L else 0L, right, 0L, 1L + (right >= 0L), 0L))
+    code <- the$plan$primitive[[if (is.null(Y)) op else "mixed"]]
     xtx_run_rows(code, designs, list(value))[[1L]]
 }
 
@@ -222,11 +223,16 @@ xtx_grouped_rows <- function(z, keys, results, widths) {
 xtx_step_rows <- function(code, get, nodes) {
     if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(NULL)
     designs <- lapply(code$designs, get)
-    for (X in designs) {
-        if (xtx_is_remote(X) || xtx_is_sub(X) ||
-            !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
+    columns <- lapply(code$columns, get)
+    if (any(vapply(designs, xtx_is_remote, NA))) {
+        if (!isTRUE(getOption("xtx.sql_rows", FALSE))) return(NULL)
+        z <- xtx_sql_row_block(code, designs, columns)
+    } else {
+        for (X in designs) {
+            if (xtx_is_sub(X) || !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
+        }
+        z <- xtx_run_rows(code, designs, columns)
     }
-    z <- xtx_run_rows(code, designs, lapply(code$columns, get))
     if (is.null(z)) return(NULL)
     ## The name of a response is that of the first operand that has one.
     label <- function(x) {

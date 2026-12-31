@@ -1297,7 +1297,7 @@ enum {
     XTX_OP_LOOKUP,		/* g, M: the row of M of the group of each row */
     XTX_OP_SWEEP,		/* X: each column with one number of its own */
     XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
-    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
+    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT, XTX_OP_MAP
 };
 enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2 };
 /* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
@@ -1318,6 +1318,9 @@ enum {
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */
 const char *xtx_plan_name(int table, int k);
+/* Compile ordinary operations once when the host loads the library. */
+const char *xtx_primitive_name(int i);
+int xtx_primitive_code(int i, int *out);
 /* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
    a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
