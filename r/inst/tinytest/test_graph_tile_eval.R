@@ -106,3 +106,35 @@ local({
     expect_warning(bad <- design_fuse({ crossprod(X, sqrt(X %*% b)) }), "NaNs produced")
     expect_true(all(is.nan(bad)))
 })
+
+## Tiny signed multipliers can cancel ordinary ones. Keep them together
+## when a single power of two puts the whole product in range.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    x <- matrix(2^c(319, 320, 320), 3L)
+    w <- c(2^-332, -2^-334, 2^-600)
+    u <- c(2^-332, -2^-333, 2^-600)
+    for (roots in list(c(0L, 1L, 1L), c(-1L, 1L, 1L), c(0L, -1L, 1L))) {
+        z <- run(x, NULL, direct, list(u, w), roots)
+        if (roots[1] >= 0L) expect_identical(z$rhs, matrix(2^-280))
+        if (roots[2] >= 0L) expect_identical(z$gram, matrix(2^40))
+        expect_identical(z$value, sum(w))
+    }
+})
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    M <- matrix(0, 100001L, 5L)
+    ii <- seq.int(1L, nrow(M), by = 25000L)
+    M[ii, ] <- diag(5)
+    w <- numeric(nrow(M))
+    w[ii] <- c(2^-1074, 2^-332, 2^-500, 2^332, -2^-770)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        z <- run(M, NULL, c(2L, 0L, -1L), list(w), c(0L, 0L, -1L))
+        expect_identical(z$rhs, matrix(w[ii]))
+        expect_identical(z$gram, diag(w[ii]))
+    }
+})

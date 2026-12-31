@@ -880,27 +880,34 @@ static double stable_expit(double x)
 }
 
 
-/* A product multiplier can lie below XTX_PRODUCT_LO even for a modest
-   predictor. Separate the linear reductions by magnitude, as for QR
-   responses. Each nonzero number is scaled into the safe interval by
-   an exact power of two. Keep original row values for other consumers. */
-static const int shifts[] = {0, 512, 896};
+/* A tiny derivative need not be added separately from a cancelling
+   neighbour. On retry, find the largest magnitude in each reduction.
+   Scale as many rows together as possible, starting at that magnitude.
+   Only values still too small after scaling need another pass. */
+typedef struct {
+    double peak[2], *remaining;
+    int shift[2];
+} product_range;
 
-static int band_copy(double *dst, const double *src, int n, int band)
+static int scaled_copy(double *dst, const double *src, int n, product_range *r, int k)
 {
+    /* A negative shift denotes the initial measurement. */
     for (int i = 0; i < n; i++) {
         double x = src[i], a = fabs(x);
-        if (!isfinite(a)) return 0;
-        int group = a >= XTX_PRODUCT_LO ? 0 : a >= 0x1p-768 ? 1 : 2;
-        dst[i] = band == group ? scalbn(x, shifts[band]) : 0;
+        if (!(a <= XTX_PRODUCT_HI)) return 0;
+        dst[i] = 0;
+        if (a > r->peak[k]) continue;
+        double z = r->shift[k] < 0 ? 0 : scalbn(x,r->shift[k]);
+        if (fabs(z) >= XTX_PRODUCT_LO) dst[i] = z;
+        else if (a > r->remaining[k]) r->remaining[k] = a;
     }
-    return xtx_core_safe_product(dst,n);
+    return 1;
 }
 
 /* Bound stack scratch for the longest legal program on every worker.
    The caller discards all partial reductions on a nonfinite return. */
 static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
-                            const double *eta, double *g, double *h, int band)
+                            const double *eta, double *g, double *h, product_range *range)
 {
     const xtx_row_program *p = &bound->code;
     if (!p->nodes || first < 0 || n < 0 || first > bound->n - n ||
@@ -967,19 +974,19 @@ static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
             }
             /* Reject invalid intermediates even if a later operation
                masks the error, e.g. sqrt(-1) raised to the power zero. */
-            if (band < 0 && (j == p->g || j == p->h)) {
+            if (!range && (j == p->g || j == p->h)) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
             } else if (bound->check[j] && !xtx_core_all_finite(v[j], m)) return NAN;
         }
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
-            else if (band < 0) memcpy(g+off, v[p->g], m*sizeof(double));
-            else if (!band_copy(g+off,v[p->g],m,band)) return NAN;
+            else if (!range) memcpy(g+off, v[p->g], m*sizeof(double));
+            else if (!scaled_copy(g+off,v[p->g],m,range,0)) return NAN;
         }
         if (h) {
             if (p->h < 0) memset(h+off, 0, m*sizeof(double));
-            else if (band < 0) memcpy(h+off, v[p->h], m*sizeof(double));
-            else if (!band_copy(h+off,v[p->h],m,band)) return NAN;
+            else if (!range) memcpy(h+off, v[p->h], m*sizeof(double));
+            else if (!scaled_copy(h+off,v[p->h],m,range,1)) return NAN;
         }
         if (p->sum >= 0) {
             const double *z = v[p->sum];
@@ -992,7 +999,7 @@ static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
 
 typedef struct {
     const xtx_bound_rows *program;
-    int band;
+    product_range *range;
 } recipe_part;
 
 static double tile_part(const void *context, xtx_len first, int n,
@@ -1000,13 +1007,27 @@ static double tile_part(const void *context, xtx_len first, int n,
 {
     const recipe_part *part = context;
     (void)q;
-    return evaluate_expr(part->program,first,n,eta,g,h,part->band);
+    if (!part->range)
+        return evaluate_expr(part->program,first,n,eta,g,h,NULL);
+    double remaining[2] = {0};
+    product_range local = *part->range;
+    local.remaining = remaining;
+    double value = evaluate_expr(part->program,first,n,eta,g,h,&local);
+#ifdef _OPENMP
+#pragma omp critical(xtx_product_range)
+#endif
+    {
+        for (int k = 0; k < 2; k++)
+            if (remaining[k] > part->range->remaining[k])
+                part->range->remaining[k] = remaining[k];
+    }
+    return value;
 }
 
 static double expr_pass(const xtx_tiles *tiles, const double *beta, int threads,
-                        int band, double *g, double *H)
+                        product_range *range, double *g, double *H)
 {
-    recipe_part part = {tiles->expr, band};
+    recipe_part part = {tiles->expr, range};
     void *mark = xtx_mark();
     double value = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,g,H);
     xtx_release(mark);
@@ -1041,17 +1062,31 @@ double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
         int rows = xtx_block_rows(p+3,XTX_BLAS_PANEL);
         if (layout.rows > rows) layout.rows = rows;
     }
-    double value = expr_pass(&layout,beta,threads,-1,g,H);
+    double value = expr_pass(&layout,beta,threads,NULL,g,H);
     if (!isfinite(value) && g) {
-        value = expr_pass(&layout,beta,threads,0,g,H);
+        double remaining[2] = {0};
+        product_range r = {{XTX_PRODUCT_HI,XTX_PRODUCT_HI},remaining,{-1,-1}};
+        value = expr_pass(&layout,beta,threads,&r,g,H);
         if (!isfinite(value)) return NAN;
         double *dg = xtx_alloc(p,sizeof(double));
         double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
-        for (int band = 1; band <= 2; band++) {
-            double v = expr_pass(&layout,beta,threads,band,dg,dH);
+        /* Each shift covers at least 663 binary exponents. The full
+           supported range needs at most three nonempty passes. */
+        for (int pass = 0; remaining[0] || remaining[1]; pass++) {
+            if (pass == 3) return NAN;
+            for (int k = 0; k < 2; k++) {
+                double hi = r.peak[k] = remaining[k];
+                remaining[k] = 0;
+                r.shift[k] = 0;
+                if (hi) {
+                    int shift = ilogb(XTX_PRODUCT_HI) - ilogb(hi);
+                    r.shift[k] = shift - (scalbn(hi,shift) > XTX_PRODUCT_HI);
+                }
+            }
+            double v = expr_pass(&layout,beta,threads,&r,dg,dH);
             if (!isfinite(v)) return NAN;
-            for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],-shifts[band]);
-            for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],-shifts[band]);
+            for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],-r.shift[0]);
+            for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],-r.shift[1]);
         }
     }
     if (!isfinite(value) || (g && !xtx_core_all_finite(g,p)) ||

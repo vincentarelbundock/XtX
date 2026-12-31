@@ -132,3 +132,31 @@ def test_graph_preserves_host_errors_on_decline():
     with np.errstate(invalid="raise"), pytest.raises(FloatingPointError):
         with XtX.design_fuse() as out:
             out.output(score=D.T @ np.sqrt(D @ np.array([-1.])))
+
+
+def test_tiny_signed_products_preserve_cancellation():
+    # In row order the two large terms cancel before the residual.
+    x = np.array([[2.**319], [2.**320], [2.**320]])
+    w = np.array([2.**-332, -2.**-334, 2.**-600])
+    u = np.array([2.**-332, -2.**-333, 2.**-600])
+    d = XtX.from_array(x)
+    ops = [(2, 0, -1), (2, 1, -1)]
+    for g, h in ((0, 1), (0, -1), (-1, 1)):
+        gram, score, total = tiled(d, None, ops, [u, w], g=g, h=h, total=1)
+        if g >= 0:
+            np.testing.assert_array_equal(score, [2.**-280])
+        if h >= 0:
+            np.testing.assert_array_equal(gram, [[2.**40]])
+        assert total == w.sum()
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_product_ranges_across_workers(threads):
+    XtX.options(threads=threads)
+    x = np.zeros((100001, 5))
+    x[::25000] = np.eye(5)
+    w = np.zeros(len(x))
+    w[::25000] = [2.**-1074, 2.**-332, 2.**-500, 2.**332, -2.**-770]
+    gram, score, _ = tiled(XtX.from_array(x), None, [(2, 0, -1)], [w], g=0, h=0)
+    np.testing.assert_array_equal(score, w[::25000])
+    np.testing.assert_array_equal(gram, np.diag(w[::25000]))
