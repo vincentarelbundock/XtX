@@ -443,7 +443,7 @@ class Design(MatrixProtocol):
             (sorted labels, as :func:`design_statistic`). Then the Gram
             matrices X_g' diag(w_g) Y_g of every group, from one pass over
             the rows (a few large groups of one structured design,
-            averaging 2,000 rows or more: the structured product of each
+            averaging 2,048 rows or more: the structured product of each
             group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
             ``out[g]``, in the order of ``by.levels``). Every group keeps
             all the columns: a group without a factor level has zeros in

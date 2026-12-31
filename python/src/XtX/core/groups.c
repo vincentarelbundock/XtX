@@ -42,14 +42,13 @@ void xtx_codes_check(const int *c, xtx_len n, int G)
    Grouped sums of the columns of a matrix
    ------------------------------------------------------------------------ */
 
-/* G x k matrix of sums of the columns of W (n x k) within codes 1..G.  On
-   several threads: fixed row chunks with their own sums, added in chunk
-   order (xtx_reduce_threads()); one thread is the single-threaded pass. */
+/* G x k sums of W (n x k) within codes 1..G. Workers own disjoint
+   columns, or fixed row chunks combined in order for k = 1. */
 static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
 		      xtx_len i0, xtx_len i1, double *o)
 {
-    /* Contiguous row-major inputs can be read in place. When columns
-       are split across workers k is one but the original stride remains. */
+    /* Contiguous row-major inputs can be read in place. Partitions of
+       columns retain the original row stride. */
     if (stride) {
         for (xtx_len i = i0; i < i1; i++) {
             double *row = o + (codes[i] - 1);
@@ -67,36 +66,28 @@ static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w
 typedef struct {
     const int *codes;
     const double *w;
-    double **acc;
+    double *out;
     xtx_len n;
-    int G, k, column_threads, stride;
-    xtx_sums *sums;   /* per worker, or per column */
+    int G, k, stride, columns;
+    xtx_sums sums;
 } group_job;
-
-static void group_rows(const group_job *job, int t, int k, const double *w, xtx_len start, xtx_len end, int last, double *o)
-{
-    for (xtx_len i = start, m; i < end; i += m) {
-	m = xtx_sums_room(&job->sums[t], end - i);
-	gsum_rows(job->codes, job->n, job->G, k, w, job->stride, i, i + m, o);
-	xtx_sums_add(&job->sums[t], m);
-    }
-    if (last) xtx_sums_end(&job->sums[t]);
-}
 
 static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
-    const group_job *job = ctx;
-    if (job->column_threads > 1) {
-        int j;
+    group_job *jobs = ctx;
+    int count = jobs->columns, j;
+    if (first && t > 0) xtx_zero(jobs[t].out, jobs[t].G);
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(job->column_threads) schedule(dynamic, 1)
+#pragma omp parallel for num_threads(count) schedule(static) if(count > 1)
 #endif
-        for (j = 0; j < job->k; j++)
-            group_rows(job, j, 1, job->w + (xtx_len) j * (job->stride ? 1 : job->n), start, end, last,
-                       job->acc[0] + (xtx_len) j * job->G);
-    } else {
-        if (first && t > 0) xtx_zero(job->acc[t], (xtx_len) job->G * job->k);
-        group_rows(job, t, job->k, job->w, start, end, last, job->acc[t]);
+    for (j = 0; j < count; j++) {
+        group_job *p = &jobs[t + j];
+        for (xtx_len i = start, m; i < end; i += m) {
+            m = xtx_sums_room(&p->sums, end - i);
+            gsum_rows(p->codes, p->n, p->G, p->k, p->w, p->stride, i, i + m, p->out);
+            xtx_sums_add(&p->sums, m);
+        }
+        if (last) xtx_sums_end(&p->sums);
     }
 }
 
@@ -105,29 +96,25 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     xtx_codes_check(codes, n, G);
     xtx_len len = (xtx_len) G * k;
     memset(o, 0, sizeof(double) * (size_t) len);
-    int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
     if (!n || !k) return;
-    /* Columns on threads (Tc of them, ceil(k / Tc) passes over the rows,
-       no extra work, the sums of one thread) or chunks of rows (T, k / T
-       passes, then T - 1 copies of the G x k sums to add up, each costing
-       G k / n passes): the split with less work. */
-    int Tc = n >= XTX_RED_MIN_ROWS ? xtx_worker_count(nt, k) : 1;
-    double cost_col = (double) ((k + Tc - 1) / Tc),
-	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
-    if (Tc > 1 && cost_col <= cost_row) T = 1;
-    else Tc = 1;
-    double **acc = T > 1 ? xtx_chunk_acc(o, T, len) : &o;
-    group_job job = { codes, w, acc, n, G, k, Tc, row_major ? k : 0, NULL };
-    if (Tc > 1) {
-	job.sums = (xtx_sums *) xtx_alloc(k, sizeof(xtx_sums));
-	for (int j = 0; j < k; j++) {
-	    double *column = o + (xtx_len) j * G;
-	    xtx_len size = G;
-	    xtx_sums_init(&job.sums[j], n, 1, 1, &column, &size);
-	}
-    } else job.sums = xtx_sums_new(n, T, k, acc, len);
-    xtx_reduce_batches(n, T, 1, 1, Tc > 1 ? cost_col : k, group_batch, &job);
-    xtx_combine(acc, T, len);
+    /* Prefer disjoint columns: workers write straight to the output
+       and use no private copies. Split rows for a single column. */
+    int T = xtx_reduce_threads(nt, k == 1 ? n : k, (double) n * k, k == 1 ? G : 0);
+    int rows = k == 1 ? T : 1, cols = k == 1 ? 1 : T;
+    double **acc = rows > 1 ? xtx_chunk_acc(o, rows, len) : &o;
+    group_job *jobs = (group_job *) xtx_alloc(T, sizeof(group_job));
+    for (int t = 0; t < T; t++) {
+        int r = rows == 1 ? 0 : t, c = cols == 1 ? 0 : t;
+        xtx_len col = xtx_chunk_start(k, cols, c, 1);
+        int width = (int) (xtx_chunk_start(k, cols, c + 1, 1) - col);
+        xtx_len size = (xtx_len) width * G;
+        xtx_len nr = xtx_chunk_start(n, rows, r + 1, 1) - xtx_chunk_start(n, rows, r, 1);
+        jobs[t] = (group_job) { codes, w + col * (row_major ? 1 : n), acc[r] + col * G,
+                                n, G, width, row_major ? k : 0, cols, {0} };
+        xtx_sums_init(&jobs[t].sums, nr, width, 1, &jobs[t].out, &size);
+    }
+    xtx_reduce_batches(n, rows, 1, 1, xtx_block_count(k, cols), group_batch, jobs);
+    xtx_combine(acc, rows, len);
 }
 
 /* ------------------------------------------------------------------------
@@ -363,34 +350,37 @@ int xtx_stat_next(xtx_stat *A)
    and the level's entries are then sorted by b_k.  On several threads,
    each takes a range of levels of a (about n / T rows): the entries are
    the same on any number of threads. */
-typedef struct { int j; double x; } ct_entry;
 
-static int ct_cmp(const void *u, const void *v)
+/* In-place heapsort on the unique keys in a crosstab row. Move values
+   with their keys so sorting needs no per-worker copy of the row. */
+static void ct_sort(int *jj, double *xx, xtx_len m)
 {
-    int a = ((const ct_entry *) u)->j, b = ((const ct_entry *) v)->j;
-    return (a > b) - (a < b);
-}
-
-/* sort entries jj[0..m), xx[0..m) by jj (unique) */
-static void ct_sort(int *jj, double *xx, xtx_len m, ct_entry *tmp)
-{
-    int sorted = 1;
-    for (xtx_len e = 1; e < m; e++) if (jj[e] < jj[e - 1]) { sorted = 0; break; }
-    if (sorted) return;
-    if (m <= 32) {
-	for (xtx_len e = 1; e < m; e++) {
-	    int jv = jj[e];
-	    double xv = xx[e];
-	    xtx_len f = e;
-	    while (f > 0 && jj[f - 1] > jv) { jj[f] = jj[f - 1]; xx[f] = xx[f - 1]; f--; }
-	    jj[f] = jv;
-	    xx[f] = xv;
-	}
-	return;
+    xtx_len i = 1;
+    while (i < m && jj[i - 1] < jj[i]) i++;
+    if (i >= m) return;
+    xtx_len root = m / 2;
+    while (m > 1) {
+        /* Build the max heap from the bottom up. Then repeatedly move
+           the largest key to its final position and repair the heap. */
+        xtx_len pos = root ? --root : --m;
+        int j = jj[pos];
+        double x = xx[pos];
+        if (pos == m) {
+            jj[m] = jj[0];
+            xx[m] = xx[0];
+            pos = 0;
+        }
+        while (pos < m / 2) {
+            xtx_len child = 2 * pos + 1;
+            if (child + 1 < m && jj[child + 1] > jj[child]) child++;
+            if (jj[child] <= j) break;
+            jj[pos] = jj[child];
+            xx[pos] = xx[child];
+            pos = child;
+        }
+        jj[pos] = j;
+        xx[pos] = x;
     }
-    for (xtx_len e = 0; e < m; e++) { tmp[e].j = jj[e]; tmp[e].x = xx[e]; }
-    qsort(tmp, (size_t) m, sizeof(ct_entry), ct_cmp);
-    for (xtx_len e = 0; e < m; e++) { jj[e] = tmp[e].j; xx[e] = tmp[e].x; }
 }
 
 struct xtx_crosstab {
@@ -403,8 +393,7 @@ struct xtx_crosstab {
     int *lv;            /* levels of thread t: lv[t] .. lv[t + 1] */
     int **mark;         /* per thread: a marker (level of a + 1) over b_k */
     xtx_len **pos;      /* ... and a position */
-    ct_entry **tmp;     /* sorting buffers for the largest level */
-    double **total;     /* the sums of a long row, NULL when none is longer than BLOCK */
+    double **total;     /* the sums of a long row */
 };
 
 #define CT_ROW(P, t) ((P)->sorted ? (t) : (xtx_len) (P)->ord[t])
@@ -430,10 +419,12 @@ xtx_crosstab *xtx_crosstab_begin(const int *a, xtx_len n, int Ga, int K, const i
     for (int g = 1; g <= Ga; g++) start[g] += start[g - 1];
     int *ord = NULL;
     if (!sorted) {
-	xtx_len *pos = (xtx_len *) xtx_alloc((size_t) Ga + 1, sizeof(xtx_len));
-	memcpy(pos, start, sizeof(xtx_len) * ((size_t) Ga + 1));
+	if (n > INT_MAX) xtx_error("too many rows for the crosstab permutation");
 	ord = (int *) xtx_alloc((size_t) n, sizeof(int));
-	for (xtx_len i = 0; i < n; i++) ord[pos[a[i] - 1]++] = (int) i;
+	/* Reuse starts as cursors, then shift the resulting ends back. */
+	for (xtx_len i = 0; i < n; i++) ord[start[a[i] - 1]++] = (int) i;
+	memmove(start + 1, start, (size_t) Ga * sizeof(*start));
+	start[0] = 0;
     }
     P->start = start;
     P->ord = ord;
@@ -455,18 +446,18 @@ xtx_crosstab *xtx_crosstab_begin(const int *a, xtx_len n, int Ga, int K, const i
     for (int k = 0; k < K; k++) if (Gb[k] > Gmax) Gmax = Gb[k];
     P->mark = (int **) xtx_alloc((size_t) T, sizeof(int *));
     P->pos = (xtx_len **) xtx_alloc((size_t) T, sizeof(xtx_len *));
+    P->total = (double **) xtx_alloc((size_t) T, sizeof(double *));
     for (int t = 0; t < T; t++) {
 	P->mark[t] = (int *) xtx_alloc((size_t) Gmax + 1, sizeof(int));
 	P->pos[t] = (xtx_len *) xtx_alloc((size_t) Gmax + 1, sizeof(xtx_len));
+	/* A row can have at most as many distinct b as observations or
+	   levels. Only the largest row assigned to this worker matters. */
+	xtx_len rows = 0;
+	for (int g = lv[t]; g < lv[t + 1]; g++)
+	    if (start[g + 1] - start[g] > rows) rows = start[g + 1] - start[g];
+	xtx_len cells = rows < Gmax ? rows : Gmax;
+	P->total[t] = rows > BLOCK ? (double *) xtx_alloc((size_t) cells, sizeof(double)) : NULL;
     }
-    xtx_len mmax = 0;
-    for (int g = 0; g < Ga; g++) if (start[g + 1] - start[g] > mmax) mmax = start[g + 1] - start[g];
-    P->tmp = (ct_entry **) xtx_alloc((size_t) T, sizeof(ct_entry *));
-    for (int t = 0; t < T; t++)
-	P->tmp[t] = mmax > 32 ? (ct_entry *) xtx_alloc((size_t) mmax, sizeof(ct_entry)) : NULL;
-    P->total = (double **) xtx_alloc((size_t) T, sizeof(double *));
-    for (int t = 0; t < T; t++)
-	P->total[t] = mmax > BLOCK ? (double *) xtx_alloc((size_t) Gmax, sizeof(double)) : NULL;
     return P;
 }
 
@@ -493,10 +484,10 @@ xtx_len xtx_crosstab_count(const xtx_crosstab *P, int k, int *pp)
 	    pp[g + 1] = c;
 	}
     }
-    double nnz = 0.0;
-    for (int g = 0; g < Ga; g++) nnz += pp[g + 1];
-    if (nnz > INT_MAX) xtx_error("the crosstab has too many entries");
-    for (int g = 0; g < Ga; g++) pp[g + 1] += pp[g];
+    for (int g = 0; g < Ga; g++) {
+	if (pp[g + 1] > INT_MAX - pp[g]) xtx_error("the crosstab has too many entries");
+	pp[g + 1] += pp[g];
+    }
     return pp[Ga];
 }
 
@@ -518,7 +509,9 @@ void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int 
 	for (int g = lv[t]; g < lv[t + 1]; g++) {
 	    xtx_len e0 = pp[g], e = e0, cells = pp[g + 1] - e0;
 	    /* long rows in two levels, as xtx_sums */
-	    xtx_len every = w && total && start[g + 1] - start[g] > (cells > 16 ? 128 * cells : BLOCK) ? (cells > 16 ? 128 * cells : BLOCK) : 0;
+	    xtx_len every = XTX_SUM_INTERVAL * cells;
+	    if (every < BLOCK) every = BLOCK;
+	    if (!w || start[g + 1] - start[g] <= every) every = 0;
 	    if (every) xtx_zero(total, cells);
 	    for (xtx_len q = start[g]; q < start[g + 1]; q++) {
 		xtx_len i = CT_ROW(P, q);
@@ -535,7 +528,7 @@ void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int 
 		    for (xtx_len c = 0; c < e - e0; c++) { total[c] += xx[e0 + c]; xx[e0 + c] = 0.0; }
 	    }
 	    if (every) for (xtx_len c = 0; c < cells; c++) xx[e0 + c] += total[c];
-	    ct_sort(jj + e0, xx + e0, e - e0, P->tmp[t]);
+	    ct_sort(jj + e0, xx + e0, e - e0);
 	}
     }
 }
@@ -621,7 +614,7 @@ static inline int rg_same(const rg_keys *K, xtx_len a, xtx_len b)
 }
 
 /* The patterns of the rows of K: each row's 1-based id in mp (in order of
-   first appearance), and their number U; or -1 as soon as more than
+   first appearance) if requested, and their number U; or -1 as soon as more than
    `limit` distinct rows are seen (then mp is partly written). */
 static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int *mp)
 {
@@ -638,7 +631,7 @@ static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int *mp)
 	while (slot[s] && !rg_same(K, slot[s] - 1, i))
 	    s = (s + 1) & mask;
 	if (slot[s]) {
-	    mp[i] = mp[slot[s] - 1];
+	    if (mp) mp[i] = mp[slot[s] - 1];
 	    continue;
 	}
 	if (++U > limit) {
@@ -648,7 +641,7 @@ static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int *mp)
 	if (U > size / 2) {
 	    xtx_len old_size = size;
 	    size *= 2;
-	    for (int step = 1; step < 3 && size < 2 * n; step++) size *= 2;
+	    for (int step = 1; step < 3 && size / 2 < n && size / 2 < limit; step++) size *= 2;
 	    mask = size - 1;
 	    int *next = (int *) calloc((size_t) size, sizeof(int));
 	    if (!next) {
@@ -668,7 +661,7 @@ static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int *mp)
 	    while (slot[s]) s = (s + 1) & mask;
 	}
 	slot[s] = (int) i + 1;
-	mp[i] = U;
+	if (mp) mp[i] = U;
     }
     free(slot);
     return U;
@@ -692,12 +685,53 @@ xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *c
     return U;
 }
 
+/* Group 1-based integer codes in first-appearance order. Use a direct
+   lookup if the product of levels fits cap, otherwise hash as above.
+   Supply n ints at *ids for row ids. With *ids NULL the product must
+   fit and the returned ids index the full grid, first factor fastest.
+   Return -1 on exceeding cap or -2 for a code outside a direct lookup.
+   Hashing compares raw integers and does not require in-range codes. */
+xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n,
+                        int cap, int **ids, int **first)
+{
+    if (k < 1 || cap < 1 || cap > n) xtx_error("invalid number of cells");
+    int size = 1, *stride = (int *) xtx_alloc(k, sizeof(int));
+    for (int j = 0; j < k; j++) {
+        if (levels[j] < 1) xtx_error("missing factor levels");
+        stride[j] = size;
+        size = size > cap / levels[j] ? 0 : size * levels[j];
+    }
+    /* When the Cartesian product fits the search range, level codes
+       provide a collision-free index. Allocate ids only for seen cells. */
+    int *map = *ids;
+    if (!size && !map) xtx_error("cell table exceeds capacity");
+    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, cap, map, first);
+    int m = 0, *slot = (int *) xtx_alloc(size, sizeof(int)), *rows = (int *) xtx_alloc(size, sizeof(int));
+    memset(slot, 0, size * sizeof(int));
+    for (int i = 0; i < n; i++) {
+        if (!(i & 65535) && xtx_check_interrupt) xtx_check_interrupt();
+        int key = 0;
+        for (int j = 0; j < k; j++) {
+            int code = codes[j][i];
+            if (code < 1 || code > levels[j]) return -2;
+            key += (code - 1) * stride[j];
+        }
+        if (!slot[key]) {
+            rows[m++] = i + 1;
+            slot[key] = m;
+        }
+        if (map) map[i] = slot[key];
+    }
+    if (!map) *ids = slot;
+    *first = rows;
+    return m;
+}
+
 xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit)
 {
     if (n > INT_MAX) xtx_error("too many rows");
     rg_keys K = {0, ndbl, NULL, dc};
-    int *mp = (int *) xtx_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
-    return rg_hash_rows(&K, n, limit, mp);
+    return rg_hash_rows(&K, n, limit, NULL);
 }
 
 /* Exact row patterns across batches. Unlike xtx_group_rows there is no

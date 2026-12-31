@@ -281,3 +281,20 @@ def test_operator_of_scipy(data):
     x, info = cg(A, b, rtol=1e-12, M=LinearOperator(A.shape, A.precondition))
     assert info == 0
     np.testing.assert_allclose(x, np.linalg.solve(G, b), rtol=1e-6)
+
+
+@pytest.mark.parametrize("formula,n,cells", [("~ a + b", 2400, None), ("~ a * b", 1700, 1200)])
+def test_repeated_gram_plan(formula, n, cells):
+    rng = np.random.default_rng(809)
+    i = np.arange(n) % 1200
+    d = pd.DataFrame({"a": pd.Categorical(i % 40), "b": pd.Categorical(i // 40)})
+    D = design_matrix(formula, d)
+    X = np.asarray(D)
+    v = rng.normal(size=(D.p, 2))
+    y = rng.normal(size=n)
+    for w in (rng.uniform(size=n), rng.normal(size=n)):
+        op = XtX.gram_operator(D, weights=w, ridge=0.1, rhs=y)
+        assert op.compact and op.cells == cells
+        np.testing.assert_allclose(op.mult(v), X.T @ (w[:, None] * (X @ v)) + 0.1 * v, atol=1e-9)
+        np.testing.assert_allclose(op.transpose, X.T @ y, atol=1e-9)
+        np.testing.assert_allclose(op.diagonal, w @ (X * X) + 0.1, atol=1e-9)

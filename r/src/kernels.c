@@ -226,10 +226,9 @@ SEXP xtx_jac_finite(SEXP x, SEXP nthreads_)
     return out;
 }
 
-SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb, SEXP n, SEXP entries)
+SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb)
 {
-    int use = xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb), asReal(n), asReal(entries));
-    return ScalarLogical(use < 0 ? NA_LOGICAL : use);
+    return ScalarLogical(xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb)));
 }
 
 SEXP xtx_large_groups(SEXP codes, SEXP G)
@@ -362,6 +361,23 @@ SEXP xtx_call_center_check(SEXP product, SEXP target, SEXP T)
     SEXP out = PROTECT(allocMatrix(REALSXP, p, p));
     int ok = xtx_center_check(m, p, REAL_RO(product), REAL_RO(target), REAL_RO(T), REAL(out));
     UNPROTECT(1);
+    return ok ? out : R_NilValue;
+}
+
+SEXP xtx_call_center_terms(SEXP x, SEXP vars)
+{
+    xtx_design D;
+    sctx S;
+    xtx_read_design(&D, x);
+    design_terms(&S, &D, D.vars);
+    int nv = LENGTH(vars);
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP K = PROTECT(allocMatrix(REALSXP, S.p, S.p));
+    SEXP member = PROTECT(allocMatrix(INTSXP, nv, S.p));
+    int ok = xtx_center_terms(&S, nv, INTEGER_RO(vars), REAL(K), INTEGER(member));
+    SET_VECTOR_ELT(out, 0, K);
+    SET_VECTOR_ELT(out, 1, member);
+    UNPROTECT(3);
     return ok ? out : R_NilValue;
 }
 

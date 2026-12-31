@@ -170,14 +170,6 @@ void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
     accelerate_end(threads);
 }
 
-double xtx_ddot(int n, const double *x, int incx, const double *y, int incy)
-{
-    int threads = accelerate_begin();
-    double out = F77_CALL(ddot)(&n, x, &incx, y, &incy);
-    accelerate_end(threads);
-    return out;
-}
-
 void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
 	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
 {

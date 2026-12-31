@@ -570,45 +570,6 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         return _GroupedTranspose(self)
 
 
-def _same_mean(x, g, means):
-    """Match an unweighted mean, including the sums divided by group counts."""
-    from ._graph import _Node
-    from ._remote import RemoteDesign
-    from ._remote_columns import RemoteColumn
-    if not isinstance(means, _Node) or not isinstance(x, (RemoteDesign, RemoteColumn)):
-        return False
-    if means.name == "design_statistic":
-        args = means.args
-        return (len(args) in (2, 3) and unwrap(args[0]) is x and args[1] == "mean"
-                and (args[2] if len(args) == 3 else means.kw.get("by")) is g
-                and not means.kw.keys() - {"by"})
-    if means.name == "divide" and not means.kw:
-        sums = means.args[0]
-        return (isinstance(sums, _Node) and sums.name == "matmul"
-                and isinstance(sums.args[0], RemoteGroupsT) and sums.args[0].groups is g
-                and unwrap(sums.args[1]) is x)
-    return False
-
-
-def _remote_within(x, g, means):
-    from ._groups import GroupStatistics
-    if isinstance(means, GroupStatistics):
-        means = means.values
-    from ._remote_columns import _render_nodes
-    if isinstance(means, _Grouped) and means.stat == "mean" and not means.vec and not means.nested:
-        D = g.design
-        src = _render_nodes(D._source, means.nodes)
-        sql = _core.sql_text("within", D._dialect, g.G, f"({src})", D._filter,
-                             g._sql_key()[0], means.exprs, D._n or 0)
-        if sql:
-            row = D._query(sql)
-            if row.pop("valid").fillna(False).iloc[0]:
-                D._remember_n(row["n"].iloc[0])
-                return _row_gram(row, means.k)
-    z = x - g @ means
-    return z.T @ z
-
-
 def _row_gram(row, k, m=None):
     """The symmetric matrix whose upper triangle, by column, is in the first columns of a row; with m, the k x m matrix
     there. n1, ..., if any: the values present in each column of the factor (of the k, then of the m), of the row's n."""

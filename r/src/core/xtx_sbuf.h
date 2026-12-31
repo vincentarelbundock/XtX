@@ -19,18 +19,25 @@ typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 static inline void sb_init(sbuf *b) { b->p = NULL; b->n = b->cap = 0; b->bad = 0; }
 static inline void sb_free(sbuf *b) { free(b->p); sb_init(b); }
 
+static inline int sb_reserve(sbuf *b, size_t len)
+{
+    size_t cap = b->cap ? b->cap : 256;
+    char *q;
+    if (b->bad) return 0;
+    if (len >= SIZE_MAX - b->n) { b->bad = 1; return 0; }
+    size_t need = b->n + len + 1;
+    if (need <= b->cap) return 1;
+    while (cap < need) cap = cap > SIZE_MAX / 2 ? need : cap * 2;
+    q = (char *) realloc(b->p, cap);
+    if (!q) { b->bad = 1; return 0; }
+    b->p = q;
+    b->cap = cap;
+    return 1;
+}
+
 static inline void sb_add(sbuf *b, const char *s, size_t len)
 {
-    if (b->bad) return;
-    if (b->n + len + 1 > b->cap) {
-        size_t cap = b->cap ? b->cap : 256;
-        char *q;
-        while (cap < b->n + len + 1) cap *= 2;
-        q = (char *) realloc(b->p, cap);
-        if (!q) { b->bad = 1; return; }
-        b->p = q;
-        b->cap = cap;
-    }
+    if (!sb_reserve(b, len)) return;
     memcpy(b->p + b->n, s, len);
     b->n += len;
     b->p[b->n] = '\0';
@@ -38,24 +45,19 @@ static inline void sb_add(sbuf *b, const char *s, size_t len)
 
 static inline void sb_puts(sbuf *b, const char *s) { sb_add(b, s, strlen(s)); }
 
+/* Format in the available tail, retrying only if the buffer has to grow. */
 static inline void sb_printf(sbuf *b, const char *fmt, ...)
 {
-    char tmp[128];
-    va_list ap;
-    int k;
-    va_start(ap, fmt);
-    k = vsnprintf(tmp, sizeof tmp, fmt, ap);
-    va_end(ap);
-    if (k < 0) { b->bad = 1; return; }
-    if ((size_t) k < sizeof tmp) { sb_add(b, tmp, (size_t) k); return; }
-    {
-        char *big = (char *) malloc((size_t) k + 1);
-        if (!big) { b->bad = 1; return; }
+    if (!sb_reserve(b, 0)) return;
+    for (;;) {
+        va_list ap;
+        size_t room = b->cap - b->n;
         va_start(ap, fmt);
-        vsnprintf(big, (size_t) k + 1, fmt, ap);
+        int k = vsnprintf(b->p + b->n, room, fmt, ap);
         va_end(ap);
-        sb_add(b, big, (size_t) k);
-        free(big);
+        if (k < 0) { b->bad = 1; return; }
+        if ((size_t) k < room) { b->n += (size_t) k; return; }
+        if (!sb_reserve(b, (size_t) k)) return;
     }
 }
 

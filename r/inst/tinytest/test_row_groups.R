@@ -66,3 +66,26 @@ g <- row_groups(design_matrix(~x, data.frame(x = as.double(keys))))
 u <- unique(keys)
 expect_identical(g$map, match(keys, u))
 expect_identical(g$first, match(u, keys))
+
+# Cached partitions retain first occurrence order in the table and hash
+# routes. Large Cartesian keys cannot be represented exactly as doubles.
+local({
+    regroup <- XtX:::xtx_regroup
+    a <- c(2L, 1L, 2L, 2L, 1L, 2L)
+    b <- c(1L, 2L, 2L, 1L, 2L, 2L)
+    ref <- list(map = c(1L, 2L, 3L, 1L, 2L, 3L), first = 1:3)
+    expect_identical(regroup(a, 2L, b, 2L), ref)
+    expect_identical(regroup(a, 2L, b, 3L), ref)
+    expect_identical(regroup(a, 2L, b, 4L), ref)
+    expect_identical(regroup(a + 100000000L, 200000000L, b, 200000000L), ref)
+    expect_identical(regroup(integer(), 0L), list(map = integer(), first = integer()))
+    expect_identical(regroup(c(2L, 1L, 2L, NA, 0L, NA), 2L),
+                     list(map = c(1L, 2L, 1L, 3L, 4L, 3L), first = c(1L, 2L, 4L, 5L)))
+    D <- design_matrix(~ f, data.frame(f = factor(a)))
+    J <- XtX:::as_jac(D)
+    old <- options(xtx.dedup = TRUE)
+    on.exit(options(old))
+    expect_identical(XtX:::xtx_dedup_groups(J, b), ref)
+    expect_identical(XtX:::xtx_dedup_groups(J, rep(0L, length(a))), J$cache$groups)
+    expect_identical(XtX:::xtx_dedup_groups(J, rep(NA_integer_, length(a))), J$cache$groups)
+})

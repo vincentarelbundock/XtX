@@ -1,12 +1,13 @@
-"""X'X and X'y where the core chooses another loop: rows sorted by the factors, terms with a single column (two levels)
-in the dense part, few dense columns in place (as r/inst/tinytest/test_gram_kernels.R)."""
+"""X'X and X'y with sorted and shuffled factors, including one-column
+contrasts packed alongside numeric columns for X'X."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
 
-FORMULAS = ["~ x + f", "~ x * f", "~ f * g", "~ 0 + f:x + z", "~ x + z + f + g", "~ a + b + c + e",
+FORMULAS = ["~ x + a", "~ x + a + e", "~ x * a + e",
+            "~ x + f", "~ x * f", "~ f * g", "~ 0 + f:x + z", "~ x + z + f + g", "~ a + b + c + e",
             "~ a * b * c * e", "~ x * (a + b + c + e) + f", "~ x:a + z:b + c + e + u + a:b",
             "~ C(a, contr.sum) + C(b, contr.sum) + c + e + u + x", "~ 0 + x + z + I(x**2) + I(z**2) + x:z",
             "~ poly(x, 5) * poly(z, 4)", "~ poly(x, 6) * poly(z, 5)"]

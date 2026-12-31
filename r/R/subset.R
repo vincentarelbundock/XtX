@@ -64,10 +64,7 @@ xtx_carry_groups <- function(x, out, rows) {
     if (is.null(g)) {
         return(invisible(NULL))
     }
-    m <- g$map[rows]
-    map <- match(m, unique(m))
-    first <- match(seq_len(max(0L, map)), map)
-    out$cache$groups <- list(map = map, first = first)
+    out$cache$groups <- xtx_regroup(g$map[rows], length(g$first))
     invisible(NULL)
 }
 

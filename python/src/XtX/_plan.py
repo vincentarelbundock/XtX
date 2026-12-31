@@ -182,13 +182,13 @@ def rows(ids, get):
     return out
 
 
-def _normal_equations(x: Design, Y: np.ndarray, w: np.ndarray | None) -> np.ndarray:
-    """The Gram matrix of [X Y]."""
-    return _ops.gram(x, w, Y)
+def _normal_equations(x: Design, Y: np.ndarray, w: np.ndarray | None, response_gram: bool):
+    """Compute the response square only when requested."""
+    return _ops.gram(x, w, Y, pair=not response_gram)
 
 
 def gram(ids, get):
-    """X'WX, X'WY and Y'WY from the Gram matrix of [X Y]."""
+    """Share design moments for X'WX, X'WY and any requested Y'WY."""
     gram, x, w, *rest = ids
     d = get(x)
     w = None if w == NONE else _vector(get(w))
@@ -196,19 +196,36 @@ def gram(ids, get):
         return None
     parts = list(zip(rest[::3], rest[1::3], rest[2::3]))
     ys = {y: get(y) for _, y, _ in parts}
-    Y = np.asfortranarray(np.column_stack(list(ys.values())), dtype=np.float64)
-    if not _core.safe_product(Y):
-        return None
-    G, p = _normal_equations(d, Y, w), d.p
-    at, start = {}, p
+    at, start = {}, 0
     for y, v in ys.items():
         stop = start + (1 if v.ndim == 1 else v.shape[1])
         at[y] = start if v.ndim == 1 else slice(start, stop)
         start = stop
-    out = {gram: G[:p, :p].copy(order="F")}
+    if len(ys) == 1:
+        Y = np.asfortranarray(next(iter(ys.values())), dtype=np.float64)
+    else:
+        Y = np.empty((d.n, start), dtype=np.float64, order="F")
+        for y, v in ys.items():
+            Y[:, at[y]] = v
+    if not _core.safe_product(Y):
+        return None
+    own_gram = any(own for _, _, own in parts)
+    result = _normal_equations(d, Y, w, own_gram)
+    if result is None:
+        return None
+    if own_gram:
+        p = d.p
+        G = result[:p, :p].copy(order="F")
+        rhs, square = result[:p, p:], result[p:, p:]
+    else:
+        G, rhs = result
+    out = {gram: G}
     for i, y, own in parts:
-        block = G[at[y], at[y]] if own else G[:p, at[y]]
-        out[i] = block.copy(order="F") if isinstance(block, np.ndarray) else block
+        block = square[at[y], at[y]] if own else rhs[:, at[y]]
+        # Release the augmented matrix and keep repeated results independent.
+        if (own_gram or len(parts) > 1) and isinstance(block, np.ndarray):
+            block = block.copy(order="F")
+        out[i] = block
     return out
 
 

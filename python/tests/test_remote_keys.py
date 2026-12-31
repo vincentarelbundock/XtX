@@ -28,8 +28,10 @@ def test_text_keys_compare_by_value(backend, collation):
         groups = XtX.design_groups(d, "f")
         np.testing.assert_array_equal(groups.counts, counts)
         np.testing.assert_array_equal(groups.T @ "x", [1, 6, 3, 5, 6])
-        # Both the sparse test of a single level and the joined prediction.
+        # Dummies, paired contrasts and the joined prediction.
         np.testing.assert_array_equal((d @ np.eye(5)[0]).sum(), 1)
+        np.testing.assert_array_equal((d @ np.array([1, -1, 0, 0, 0])).sum(), -1)
+        np.testing.assert_array_equal((d @ np.array([1, -1, 0, 0, 4])).sum(), 3)
         np.testing.assert_array_equal((d @ np.arange(5)).sum(), 11)
         result = XtX.design_fuse(gram=lambda: d.crossprod(), rhs=lambda: d.T @ "x")
         np.testing.assert_array_equal(result["gram"], np.diag(counts))

@@ -106,9 +106,8 @@ xtx_struct_mult <- function(d, B) {
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.
 xtx_quad_sparse_rows <- function(d) {
-    ncol(d) >= 128L &&
-        xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
-                 .Call(C_xtx_contract_quad_sparse, d))
+    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
+             .Call(C_xtx_contract_quad_sparse, d))
 }
 
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL

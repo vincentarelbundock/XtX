@@ -142,7 +142,6 @@ typedef void (*dgemv_t)(char *, int *, int *, double *, double *, int *, double 
 			double *, double *, int *);
 typedef void (*dsyrk_t)(char *, char *, int *, int *, double *, double *, int *, double *,
 			double *, int *);
-typedef double (*ddot_t)(int *, double *, int *, double *, int *);
 typedef void (*dtrmm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
 			int *, double *, int *); /* (and dtrsm) */
 typedef void (*dpotrf_t)(char *, int *, double *, int *, int *);
@@ -150,7 +149,6 @@ typedef void (*dpotrf_t)(char *, int *, double *, int *, int *);
 static dgemm_t blas_dgemm;
 static dgemv_t blas_dgemv;
 static dsyrk_t blas_dsyrk;
-static ddot_t blas_ddot;
 static dtrmm_t blas_dtrmm, blas_dtrsm;
 static dpotrf_t lapack_dpotrf;
 
@@ -179,14 +177,6 @@ void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
     int threads = accelerate_begin();
     blas_dsyrk((char *) uplo, (char *) trans, &n, &k, &alpha, (double *) A, &lda, &beta, C, &ldc);
     accelerate_end(threads);
-}
-
-double xtx_ddot(int n, const double *x, int incx, const double *y, int incy)
-{
-    int threads = accelerate_begin();
-    double out = blas_ddot(&n, (double *) x, &incx, (double *) y, &incy);
-    accelerate_end(threads);
-    return out;
 }
 
 void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
@@ -354,8 +344,7 @@ static int load_blas(void)
     blas_dgemm = (dgemm_t) blas_pointer(capi, "dgemm");
     blas_dgemv = blas_dgemm ? (dgemv_t) blas_pointer(capi, "dgemv") : NULL;
     blas_dsyrk = blas_dgemv ? (dsyrk_t) blas_pointer(capi, "dsyrk") : NULL;
-    blas_ddot = blas_dsyrk ? (ddot_t) blas_pointer(capi, "ddot") : NULL;
-    blas_dtrmm = blas_ddot ? (dtrmm_t) blas_pointer(capi, "dtrmm") : NULL;
+    blas_dtrmm = blas_dsyrk ? (dtrmm_t) blas_pointer(capi, "dtrmm") : NULL;
     blas_dtrsm = blas_dtrmm ? (dtrmm_t) blas_pointer(capi, "dtrsm") : NULL;
     Py_DECREF(capi);
     if (!blas_dtrsm || !(mod = PyImport_ImportModule("scipy.linalg.cython_lapack"))) return -1;
@@ -451,8 +440,15 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
 typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
 static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
 
-typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G; } gram_job;
-static void do_gram(void *v) { gram_job *a = v; xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G); }
+typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; } gram_job;
+static void do_gram(void *v)
+{
+    gram_job *a = v;
+    if (a->rhs)
+	a->ok = xtx_core_struct_pair(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs);
+    else
+	xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G);
+}
 
 typedef struct { const sctx *S; int G, Q; } rows_job;
 static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_fits(a->S, 1, &a->G) ? xtx_core_gsum_rows(a->S) : -1; }
@@ -794,9 +790,14 @@ static int optional_matrix(PyObject *o, Py_ssize_t n, PyArrayObject **out, int *
     if (o == Py_None) return 0;
     PyArrayObject *a = as_array(o, NPY_FLOAT64, 1, 1);
     if (!a) return -1;
-    if (PyArray_DIM(a, 0) != n) {
+    if (!PyArray_NDIM(a) || PyArray_DIM(a, 0) != n) {
 	Py_DECREF(a);
 	PyErr_SetString(PyExc_ValueError, "one row per row of the design");
+	return -1;
+    }
+    if (PyArray_NDIM(a) == 2 && PyArray_DIM(a, 1) > INT_MAX) {
+	Py_DECREF(a);
+	PyErr_SetString(PyExc_OverflowError, "too many response columns");
 	return -1;
     }
     *K = PyArray_NDIM(a) == 2 ? (int) PyArray_DIM(a, 1) : 1;
@@ -887,11 +888,11 @@ fail:
 
 static PyObject *py_gram(PyObject *self, PyObject *args)
 {
-    int nthreads, K;
-    PyObject *w_o, *Y_o, *out = NULL;
+    int nthreads, K, pair = 0;
+    PyObject *w_o, *Y_o, *out = NULL, *rhs = NULL;
     PyArrayObject *w = NULL, *Y = NULL;
     const design *D;
-    if (!PyArg_ParseTuple(args, "O&OOi", a_design, &D, &w_o, &Y_o, &nthreads)) return NULL;
+    if (!PyArg_ParseTuple(args, "O&OOi|p", a_design, &D, &w_o, &Y_o, &nthreads, &pair)) return NULL;
     Py_ssize_t n = D->S.n;
     int p = D->S.p;
     if (w_o != Py_None) {
@@ -900,22 +901,38 @@ static PyObject *py_gram(PyObject *self, PyObject *args)
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
     if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    npy_intp dims[2] = {p + K, p + K};
+    if (!pair && (K > INT_MAX - p || K > INT_MAX - D->S.nt)) {
+	PyErr_SetString(PyExc_OverflowError, "too many response columns");
+	goto fail;
+    }
+    int width = pair ? p : p + K;
+    npy_intp dims[2] = {width, width};
     out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!out) goto fail;
+    if (pair) {
+	dims[1] = K;
+	rhs = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+	if (!rhs) goto fail;
+    }
     {
 	const double *wp = w ? (const double *) PyArray_DATA(w) : NULL;
 	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
 	double *G = (double *) PyArray_DATA((PyArrayObject *) out);
-	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G};
+	double *B = rhs ? (double *) PyArray_DATA((PyArrayObject *) rhs) : NULL;
+	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1};
 	if (run_core(do_gram, &job) < 0) goto fail;
+	if (!job.ok) {
+	    Py_CLEAR(rhs);
+	    Py_SETREF(out, Py_NewRef(Py_None));
+	}
     }
     Py_XDECREF(w);
     Py_XDECREF(Y);
-    return out;
+    return rhs ? Py_BuildValue("NN", out, rhs) : out;
 fail:
     Py_XDECREF(w);
     Py_XDECREF(Y);
+    Py_XDECREF(rhs);
     Py_XDECREF(out);
     return NULL;
 }
@@ -1108,6 +1125,48 @@ typedef struct {
     void *out;
 } rows_op_job;
 
+/* Bound the lookup and first-row arrays together by the size of the
+   row map. Rebuild on each call because NumPy codes can change. */
+static xtx_len factor_groups(const sctx *S, int **ids, int **first)
+{
+    if (S->n <= 1 || S->n > INT_MAX) return 0;
+    const int *codes[SMAXC];
+    int levels[SMAXC], k = 0, size = 1;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *T = &S->t[t];
+        if (T->nn) return 0;
+        for (int f = 0; f < T->nf; f++) {
+            int L = T->nrc[f], j = 0;
+            if (T->adj[f] || L < 1) return 0;
+            while (j < k && codes[j] != T->code[f]) j++;
+            if (j < k) {
+                if (levels[j] != L) return 0;
+                continue;
+            }
+            if (k == SMAXC || size > S->n / 2 / L) return 0;
+            size *= L;
+            codes[k] = T->code[f];
+            levels[k++] = L;
+        }
+    }
+    if (!k) return 0;
+    *ids = xtx_alloc(S->n, sizeof(int));
+    return xtx_code_groups(k, codes, levels, S->n, size, ids, first);
+}
+
+static void predict_rows(const jspec *X, const xtx_jrows *J, const double *V,
+                         int threads, double *q, const double *b, double *xb)
+{
+    int *ids = NULL, *first = NULL;
+    xtx_len m = X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
+    xtx_rows_predict(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q, b, xb);
+    /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
+    if (m > 0) for (xtx_len i = X->n; i-- > 0;) {
+        q[i] = q[ids[i] - 1];
+        if (xb) xb[i] = xb[ids[i] - 1];
+    }
+}
+
 static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
@@ -1118,7 +1177,7 @@ static void do_rows_op(void *v)
     case 0: xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, n, a->A, NULL, 1, a->T, (double *) a->out); break;
-    case 3: xtx_rows_predict(&J, NULL, n, a->A, a->T, (double *) a->out, NULL, NULL); break;
+    case 3: predict_rows(a->X, &J, a->A, a->T, (double *) a->out, NULL, NULL); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, NULL, n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
@@ -1200,12 +1259,10 @@ fail:
 
 static PyObject *py_gram_select_plan(PyObject *self, PyObject *args)
 {
-    double pp, n, entries;
+    double pp;
     int na, nb;
-    if (!PyArg_ParseTuple(args, "diidd", &pp, &na, &nb, &n, &entries)) return NULL;
-    int use = xtx_gram_select(pp, na, nb, n, entries);
-    if (use < 0) Py_RETURN_NONE;
-    return PyBool_FromLong(use);
+    if (!PyArg_ParseTuple(args, "dii", &pp, &na, &nb)) return NULL;
+    return PyBool_FromLong(xtx_gram_select(pp, na, nb));
 }
 
 static PyObject *py_large_groups(PyObject *self, PyObject *args)
@@ -1513,7 +1570,7 @@ static PyObject *py_max_threads(PyObject *self, PyObject *args)
 #endif
 }
 
-/* min_chunk_rows([rows]): the core's minimum rows of a reduction's chunk
+/* min_chunk_rows([rows]): the core's scheduling scale in rows
    (8192), for the tests: set to `rows` when given; returns the previous
    value. */
 static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
@@ -2020,6 +2077,35 @@ static PyObject *py_center_check(PyObject *self, PyObject *args)
     }
 done:
     Py_XDECREF(prod); Py_XDECREF(target); Py_XDECREF(T);
+    return out;
+}
+
+static PyObject *py_center_terms(PyObject *self, PyObject *args)
+{
+    const design *D;
+    PyObject *a, *b, *out = NULL, *member = NULL;
+    if (!PyArg_ParseTuple(args, "O&OO", a_design, &D, &a, &b)) return NULL;
+    PyArrayObject *vars = as_array(a, NPY_INT, 0, 2);
+    PyArrayObject *shift = as_array(b, NPY_DOUBLE, 0, 2);
+    if (!vars || !shift) goto done;
+    npy_intp p = D->S.p, nv = PyArray_SIZE(shift);
+    if (nv != PyArray_SIZE(vars) || nv > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent QR shift dimensions");
+        goto done;
+    }
+    member = grp_new_array(2, (npy_intp[]){nv, p}, NPY_INT, 1);
+    if (!member) goto done;
+    out = grp_new_array(2, (npy_intp[]){p, p}, NPY_DOUBLE, 1);
+    if (out) {
+        int ok;
+        Py_BEGIN_ALLOW_THREADS
+        ok = xtx_center_terms(&D->S, (int) nv, PyArray_DATA(vars), grp_ARR_DATA(out), grp_ARR_DATA(member)) &&
+             xtx_center_closed(p, nv, grp_ARR_DATA(out), grp_ARR_DATA(member), PyArray_DATA(shift), NULL, grp_ARR_DATA(out));
+        Py_END_ALLOW_THREADS
+        if (!ok) Py_SETREF(out, Py_NewRef(Py_None));
+    }
+done:
+    Py_XDECREF(vars); Py_XDECREF(shift); Py_XDECREF(member);
     return out;
 }
 
@@ -3836,7 +3922,7 @@ static void do_rpredict(void *v)
     jspec_rows(a->J, &J);
     if (a->J->cols)
 	xtx_rows_predict_sel(&J, (const int *) PyArray_DATA(a->J->cols), a->k, a->V, NULL, a->T, a->q, a->b, a->xb);
-    else xtx_rows_predict(&J, NULL, a->J->n, a->V, a->T, a->q, a->b, a->xb);
+    else predict_rows(a->J, &J, a->V, a->T, a->q, a->b, a->xb);
 }
 
 static PyObject *predict(PyObject *args, int rows)
@@ -4209,7 +4295,7 @@ static PyMethodDef methods[] = {
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
-    {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Select a Gram kernel, or request the row cost."},
+    {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Use selected columns if the full temporary is oversized."},
     {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
     {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
     {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
@@ -4239,12 +4325,13 @@ static PyMethodDef methods[] = {
     {"threads", py_threads, METH_VARARGS, "The threads to use of those available."},
     {"cpu_quota", py_cpu_quota, METH_VARARGS, "The CPUs that the control groups of the process allow."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP, or in a forked process)."},
-    {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
+    {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "Scheduling scale in rows (tests)."},
     /* w0a0 */
     {"col_norms", py_col_norms, METH_O, "Scaled Euclidean column norms."},
     {"center_rows", py_center_rows, METH_O, "Number of rows in the centering prototype."},
     {"center_shift", py_center_shift, METH_O, "The constant to subtract from a variable."},
     {"center_check", py_center_check, METH_VARARGS, "Check and clean a prototype shift transform."},
+    {"center_terms", py_center_terms, METH_VARARGS, "Construct a shift transform directly from the terms."},
     {"center_closed", py_center_closed, METH_VARARGS, "Construct the closed shift transform."},
     {"qr_factor", py_qr_factor, METH_VARARGS, "Factor of a design from the products that a function gives."},
     {"qr_solve", py_qr_solve, METH_VARARGS, "Refined least squares coefficients from a factor."},

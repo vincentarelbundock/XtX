@@ -156,7 +156,11 @@ def _centering(x: Design):
     base = x._unscaled() if x._scale is not None else x
     if base._structure is not None:
         shift = _shifted_variables(base)
-        T = _shift_matrix(base, shift) if shift else None
+        if not shift:
+            return None
+        T = _core.center_terms(base._core_design(), list(shift), list(shift.values()))
+        if T is None:
+            T = _shift_matrix(base, shift)
         if T is None:
             return None
         xs = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))

@@ -88,6 +88,7 @@ static void *grow(fusion *f, void *p, int n, size_t size)	/* room for one more a
 {
     void *q;
     if (n > 0 && (n & (n - 1))) return p;
+    if (n > INT_MAX / 2 || (size_t) n > SIZE_MAX / size / 2) { f->bad = 1; return p; }
     q = realloc(p, (size_t) (n > 0 ? 2 * n : 1) * size);
     if (!q) f->bad = 1;
     return q ? q : p;
@@ -131,18 +132,27 @@ static char *finish(fusion *f, sbuf *b)		/* the text, never NULL unless memory r
     return b->p;
 }
 
+static unsigned text_hash(const char *s)
+{
+    unsigned h = 5381;
+    for (; *s; s++) h = h * 33u + (unsigned char) *s;
+    return h;
+}
+
 /* The number of a text: the same for the same text. */
 static int intern(fusion *f, char *s)
 {
-    unsigned h = 5381;
-    const char *c;
+    unsigned h;
     int i;
     if (!s) return 0;
-    for (c = s; *c; c++) h = h * 33u + (unsigned char) *c;
+    h = text_hash(s);
     if (f->nhash) for (i = f->hash[h % (unsigned) f->nhash]; i >= 0; i = f->chain[i])
 	if (!strcmp(f->intern[i], s)) { free(s); return i; }
     if (f->nintern >= f->nhash) {
-	int m = f->nhash ? 2 * f->nhash : 1024, *hh = (int *) malloc((size_t) m * sizeof(int));
+	if (f->nhash > INT_MAX / 2 || (size_t) f->nhash > SIZE_MAX / sizeof(char *) / 2) {
+            free(s); f->bad = 1; return 0;
+        }
+        int m = f->nhash ? 2 * f->nhash : 1024, *hh = (int *) malloc((size_t) m * sizeof(int));
 	int *cc = (int *) realloc(f->chain, (size_t) m * sizeof(int));
 	char **ss = (char **) realloc(f->intern, (size_t) m * sizeof(char *));
 	if (cc) f->chain = cc;
@@ -153,9 +163,7 @@ static int intern(fusion *f, char *s)
 	f->nhash = m;
 	for (i = 0; i < m; i++) hh[i] = -1;
 	for (i = 0; i < f->nintern; i++) {
-	    unsigned g = 5381;
-	    for (c = f->intern[i]; *c; c++) g = g * 33u + (unsigned char) *c;
-	    g %= (unsigned) m;
+	    unsigned g = text_hash(f->intern[i]) % (unsigned) m;
 	    cc[i] = hh[g];
 	    hh[g] = i;
 	}
@@ -1074,14 +1082,13 @@ static int has_keys(const group *g, const request *r)
 
 static int same_keys(const group *g, const request *r)
 {
-    int i, k, n = 0;
+    int i, k;
     if (!has_keys(g, r)) return 0;
     for (i = 0; i < r->nitem; i++) if (r->key[i]) {
 	for (k = 0; k < g->nkey && g->key[k] != r->id[i]; k++) { }
 	if (k == g->nkey) return 0;
-	n++;
     }
-    return n > 0 || !g->nkey;
+    return 1;
 }
 
 /* Do two requests have the same grouping sets of the same keys? */

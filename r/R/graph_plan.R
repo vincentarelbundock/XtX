@@ -173,7 +173,7 @@ xtx_step_values <- function(ids, values) {
     list(ids[keep], values[keep])
 }
 
-## X'WX, X'WY and Y'WY from the Gram matrix of cbind(X, Y).
+## Share X'WX and X'WY. Only form the augmented Gram when Y'WY is requested.
 xtx_step_gram <- function(ids, get) {
     X <- get(ids[2L])
     w <- if (!is.na(ids[3L])) as.double(get(ids[3L]))
@@ -182,23 +182,20 @@ xtx_step_gram <- function(ids, get) {
     ys <- lapply(of, get)
     Y <- if (length(ys) == 1L) ys[[1L]] else do.call(cbind, ys)
     if (!is.double(Y)) storage.mode(Y) <- "double"
-    p <- ncol(X)
-    G <- xtx_response_gram(X, Y, w)
-    if (is.null(G)) return(NULL)
-    last <- p + cumsum(vapply(ys, NCOL, 1L))
-    cn <- colnames(X)
-    block <- function(i, j, a, b) {
-        out <- G[i, j, drop = FALSE]
-        dimnames(out) <- if (!is.null(a) || !is.null(b)) list(a, b)
-        out
-    }
+    z <- xtx_gram_xty(X, Y, w, response_gram = any(parts[3L, ] != 0L))
+    if (is.null(z)) return(NULL)
+    last <- cumsum(vapply(ys, NCOL, 1L))
     values <- lapply(seq_len(ncol(parts)), function(k) {
+        own <- parts[3L, k] != 0L
+        if (length(ys) == 1L) return(if (own) z$yty else z$xty)
         i <- match(parts[2L, k], of)
         j <- seq.int(to = last[i], length.out = NCOL(ys[[i]]))
         yn <- colnames(ys[[i]])
-        if (parts[3L, k]) block(j, j, yn, yn) else block(seq_len(p), j, cn, yn)
+        out <- if (own) z$yty[j, j, drop = FALSE] else z$xty[, j, drop = FALSE]
+        dimnames(out) <- if (!own) list(colnames(X), yn) else if (!is.null(yn)) list(yn, yn)
+        out
     })
-    list(c(ids[1L], parts[1L, ]), c(list(block(seq_len(p), seq_len(p), cn, cn)), values))
+    list(c(ids[1L], parts[1L, ]), c(list(z$xtx), values))
 }
 
 ## X b and diag(X V X').

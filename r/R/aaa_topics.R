@@ -38,17 +38,16 @@
 #'   other products scale an operand instead, `crossprod(w * x, y)` for a
 #'   numeric `y`. Use [design_fuse()] to compute several products together.
 #' * `crossprod(x[, i], x[, j], weights = w)`: a block of `X'WX`, in the
-#'   order of `i` and `j` (repeats kept). On a wide design (the block at most a
-#'   sixteenth of `X'X`, and `X'X` with more entries than `4 n a`, `a` the
-#'   entries of a row), or one whose full product would not take the
-#'   structured kernels, it is computed from the entries of
+#'   order of `i` and `j` (repeats kept). When the block has at most a
+#'   sixteenth as many entries as the full product, or the full product
+#'   cannot use the structured kernels, it is computed from
 #'   the selected columns only, row by row, without the `p x p` product (a
 #'   block of a few columns of a design with a factor of 20,000 levels costs
 #'   one pass over the rows); otherwise it is the full product at the
 #'   columns. Remotely, always the full product (one scan) at the columns.
 #' * `crossprod(x, y, weights = NULL, by = g, groups = NULL, max_size = 1e8)`:
 #'   the Gram matrices `t(X_g) %*% Y_g` of the rows of each group, from one pass over
-#'   the rows (a few large groups of one structured design, averaging 2,000
+#'   the rows (a few large groups of one structured design, averaging 2,048
 #'   rows or more: the structured product of each group's rows), as a `ncol(x)` by `ncol(y)` by `G` array (the third dimension
 #'   named by the levels of a key of one variable). `x` and `y` (`NULL`:
 #'   `x`) are designs in memory or columns of them; with `weights = w`,

@@ -48,8 +48,8 @@ for (ids in list(c(1L, NA_integer_, 2L, 3L, 1L, NA_integer_), c(1, NaN, 2, 3, 1,
 }
 
 ## Partial last block, different widths, nontrivial numeric matrix terms:
-## 2 blocks of 2048 rows and 627, on two threads (chunks of at least 64
-## rows; 8192 by default, XtX:::xtx_min_chunk_rows()).
+## 2 blocks of 2048 rows and 627, on two threads (scheduling scale of 64
+## rows, 8192 by default, XtX:::xtx_min_chunk_rows()).
 n <- 4723L
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
 d <- data.frame(x = rnorm(n), y = rnorm(n))

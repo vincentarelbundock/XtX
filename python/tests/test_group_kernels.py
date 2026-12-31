@@ -25,6 +25,45 @@ def test_group_sum_matches_rowsum_bits():
         _core.group_sum(codes, G - 1, W, 1)
 
 
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("width", [2, 7])
+def test_group_sum_column_partitions(order, width):
+    # Unequal column slices must keep the full row stride. Each column
+    # visits rows in serial order across multiple partial sums.
+    rng = np.random.default_rng(42)
+    codes = rng.integers(1, 18, 40003, dtype=np.int32)
+    w = np.array(rng.normal(size=(codes.size, width)), order=order)
+    expected = np.column_stack([
+        _core.group_sum(codes, 17, col.copy(), 1) for col in w.T
+    ])
+    np.testing.assert_array_equal(_core.group_sum(codes, 17, w, 4), expected)
+
+
+@pytest.mark.parametrize("groups", [65535, 65536, 65537])
+def test_group_sum_chunk_order(groups):
+    # Four equal chunks of one column. Cancellation distinguishes a left
+    # fold from pairwise addition, including in the last partial slice.
+    codes = np.tile(np.arange(1, groups + 1, dtype=np.int32), 16)
+    w = np.repeat([2.0**56, 1., -(2.0**56), 1.], 4 * groups)
+    result = _core.group_sum(codes, groups, w, 4)
+    np.testing.assert_array_equal(result, np.full(groups, 4.))
+
+
+@pytest.mark.parametrize("width", [1, 32, 33])
+def test_crosstab_skewed_buckets(width):
+    # One long bucket, one short bucket and empty buckets. Descending
+    # codes exercise odd and even heap sizes.
+    a = np.ones(32769, dtype=np.int32)
+    a[-1] = 4
+    b = (width - np.arange(a.size, dtype=np.int32) % width)
+    weights = np.arange(a.size, dtype=float) % 7
+    p, j, x = _core.crosstab(a, 4, b, width, weights, 4)
+    np.testing.assert_array_equal(p, [0, width, width, width, width + 1])
+    np.testing.assert_array_equal(j, np.r_[np.arange(width), b[-1] - 1])
+    np.testing.assert_array_equal(x[:-1], np.bincount(b[:-1] - 1, weights[:-1]))
+    assert x[-1] == weights[-1]
+
+
 @pytest.mark.parametrize("weighted", [False, True])
 def test_crosstab(weighted):
     rng = np.random.default_rng(2)
@@ -84,6 +123,18 @@ def test_key_groups(x):
 
 def test_key_groups_missing():
     assert _core.key_groups([np.arange(2), np.array([1.0, np.nan])]) == 2
+
+
+@pytest.mark.parametrize("last", [16, 17, 1_000_000])
+def test_sparse_factor_key_order(last):
+    # The inclusive span crosses four times the row count.
+    a = np.array([last, 1, 4, last], dtype=np.int32)
+    for key in (a, (a, last)):
+        codes, size, (levels,), counts = _core.key_groups([key])
+        assert size == 3
+        np.testing.assert_array_equal(levels, [1, 4, last])
+        np.testing.assert_array_equal(codes, [3, 1, 2, 3])
+        np.testing.assert_array_equal(counts, [1, 1, 2])
 
 
 def test_mixed_structured_sums_and_gram():

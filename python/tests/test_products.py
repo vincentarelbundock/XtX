@@ -106,6 +106,53 @@ def test_paired_graph_execution(data, weighted):
     np.testing.assert_allclose(out["variance"], (X**2).sum(axis=1))
 
 
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("n,width", [(400, 1), (400, 2), (400, 64), (16, 2)])
+def test_response_gram_requested(data, n, width, weighted):
+    D = design_matrix("~ f + x", data.iloc[:n])
+    X = np.asarray(D)
+    B = np.random.default_rng(6).normal(size=(D.p, width))
+    if width == 1:
+        B = B[:, 0]
+    Y = X @ B
+    w = data.w.to_numpy()[:n] if weighted else np.ones(n)
+    with XtX.design_fuse() as out:
+        z = D @ B
+        a = out.input(w) if weighted else None
+        az = (a * z if width == 1 else a[:, None] * z) if weighted else z
+        out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+    WY = w * Y if width == 1 else w[:, None] * Y
+    for k, ref in dict(gram=X.T @ (w[:, None] * X), rhs=X.T @ WY, own=Y.T @ WY).items():
+        np.testing.assert_allclose(out[k], ref, atol=1e-10)
+        assert np.shape(out[k]) == np.shape(ref)
+
+
+def test_oversized_response_workspace_falls_back(data):
+    D = design_matrix("~ f + x", data.iloc[:16])
+    X = np.asarray(D)
+    Y = np.ones((D.n, 20_000), order="F")
+    assert _plan._normal_equations(D, Y, None, False) is None
+    with XtX.design_fuse() as out:
+        out.output(gram=D.crossprod(), rhs=D.T @ Y)
+    np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
+    np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
+
+
+def test_wide_normal_equations(data):
+    D = design_matrix("~ f + x", data)
+    X = np.asarray(D)
+    Y = np.asfortranarray(np.random.default_rng(7).normal(size=(D.n, 64)))
+    with patch.object(_plan, "_normal_equations", wraps=_plan._normal_equations) as normal:
+        with XtX.design_fuse() as out:
+            out.output(gram=D.crossprod(), rhs=D.T @ Y)
+        normal.assert_called_once()
+        assert np.shares_memory(normal.call_args.args[1], Y)
+    np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
+    np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
+    assert out["rhs"].flags.f_contiguous
+    assert not np.shares_memory(out["gram"], out["rhs"])
+
+
 def _scalar_loss(kind, y, w, eta):
     if kind == "gaussian":
         return w * (y - eta)**2 / 2, w * (eta - y), w

@@ -28,9 +28,9 @@ def xty(D, Y):
     return _core.contract_xty(D._core_design(), Y, D._threads())
 
 
-def gram(D, w=None, Y=None):
-    """[X Y]' diag(w) [X Y]."""
-    return _core.gram(D._core_design(), w, Y, D._threads())
+def gram(D, w=None, Y=None, *, pair=False):
+    """Augmented Gram, or just the pair X'WX and X'WY."""
+    return _core.gram(D._core_design(), w, Y, D._threads(), pair)
 
 
 def mult(D, B):

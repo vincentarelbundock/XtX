@@ -42,6 +42,19 @@ def test_zeros_of_a_factor_meet_a_product_that_overflows():
             same(D.T @ D, X.T @ X)
 
 
+@pytest.mark.parametrize("n", [2047, 2048, 2049, 4097])
+def test_narrow_interaction_panel(n):
+    rng = np.random.default_rng(19)
+    data = pd.DataFrame(rng.normal(size=(n, 3)), columns=list("abc"))
+    # Force the ordered fallback after a complete panel has been written.
+    data.loc[n - 1, ["a", "b"]] = 1e65
+    design = design_matrix("~ a * b + c", data)
+    cols = [design.p - 1, 1, 0]
+    x = np.asarray(design)[:, cols]
+    v = np.diag([0.5, 2., 3.])
+    same(XtX.quadratic_diagonal(design[:, cols], v), ((x @ v) * x).sum(1))
+
+
 # selected_row() finds every request of a column, and the panel of products is checked
 def test_quadratic_form_of_many_selected_products():
     rng = np.random.default_rng(8)

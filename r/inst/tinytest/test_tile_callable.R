@@ -36,7 +36,7 @@ if (ok != 0L) {
 dll <- dyn.load(file.path(dir, paste0("client", .Platform$dynlib.ext)))
 
 set.seed(2)
-n <- 60000L # several chunks of at least 8192 rows
+n <- 60000L # several blocks per worker
 d <- data.frame(x = rnorm(n), z = rnorm(n), f = factor(sample(5L, n, TRUE)), g = factor(sample(8L, n, TRUE)))
 y <- as.numeric(rbinom(n, 1L, 0.4))
 off <- rnorm(n) / 5

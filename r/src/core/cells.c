@@ -5,7 +5,7 @@
    combination: within it, a row is a numeric basis of q columns (the first
    is 1) times a sparse map from basis coordinates to coefficients, so that
    the q x q weighted moments of the cells are enough for every product.
-   With too many cells, additive factors use the moments of each pair of
+   Additive factors can instead use the moments of each pair of
    levels, in a sparse triangle. Other designs read their rows, in the host.
 
    The state is two arrays that belong to the host, which can keep, copy or
@@ -56,7 +56,7 @@ typedef struct {
    of row i is 1 (ids NULL), ids[i], or, with a and b,
    ids[a[i] - 1 + na (b[i] - 1)]. */
 typedef struct {
-    int m, terms, na, nb;
+    int m, terms, na;
     const int *coordinates, *ids, *a, *b;
 } pair_block;
 enum { ONE, FACTOR, BYROW, TABLE };  /* how a block finds the group of a row */
@@ -172,10 +172,9 @@ typedef struct {
     const sterm **fterm; /* nf: a term with the factor, and */
     int *fcomp, *fvar;   /* its index there; its variable */
     const sterm **t;     /* nt: the terms but the intercept */
-    int *degree;         /* nt: number of factors */
-    int *source, *start; /* nt: the pure term (from 1; 0: the intercept) with the
-			    same numeric variables, and its first basis column */
-    char *has;           /* nf x nt */
+    int **owner;         /* nt: factor ids in each term, in component order */
+    int *start;          /* nt: first matching numeric basis column */
+    int crossed;         /* any term combining multiple factors */
     const sterm **pure;  /* npure: the terms without a factor */
     int *root;           /* q */
 } terms;
@@ -196,7 +195,7 @@ static int read_terms(const sctx *S, terms *D)
     D->t = (const sterm **) xtx_alloc(at_least_one(S->nt), sizeof(sterm *));
     for (int j = 0; j < S->nt; j++) {
 	const sterm *T = S->t + j;
-	if (T->L < 0) return 0;
+	if (T->L < 0 || T->nf > INT_MAX - slots) return 0;
 	slots += T->nf;
 	if (T->nf || T->nn) D->t[D->nt++] = T;
 	else if (one >= 0) return 0;
@@ -208,13 +207,15 @@ static int read_terms(const sctx *S, terms *D)
     D->fcomp = (int *) xtx_alloc(slots, sizeof(int));
     D->fvar = (int *) xtx_alloc(slots, sizeof(int));
     int *owner = (int *) xtx_alloc(slots, sizeof(int));
-    for (int j = 0, s = 0; j < nt; j++)
-	for (int c = 0; c < D->t[j]->nf; c++, s++) {
+    D->owner = (int **) xtx_alloc(nt, sizeof(int *));
+    for (int j = 0; j < nt; j++) {
+	D->owner[j] = owner;
+	for (int c = 0; c < D->t[j]->nf; c++) {
 	    const sterm *T = D->t[j];
 	    if (!T->cmap[c] || T->adj[c]) return 0;
 	    int f = 0;
 	    while (f < D->nf && D->fvar[f] != T->fvar[c]) f++;
-	    owner[s] = f;
+	    *owner++ = f;
 	    if (f < D->nf) {
 		const sterm *U = D->fterm[f];
 		int d = D->fcomp[f];
@@ -229,20 +230,16 @@ static int read_terms(const sctx *S, terms *D)
 	    D->fterm[D->nf] = T;
 	    D->fcomp[D->nf++] = c;
 	}
+    }
     int nf = D->nf;
-    D->has = (char *) xtx_alloc((size_t) nf * nt, 1);
-    memset(D->has, 0, (size_t) nf * nt);
-    D->degree = (int *) xtx_alloc(nt, sizeof(int));
-    D->source = (int *) xtx_alloc(nt, sizeof(int));
     D->start = (int *) xtx_alloc(nt, sizeof(int));
     D->pure = (const sterm **) xtx_alloc(nt, sizeof(sterm *));
     int *alone = (int *) xtx_alloc(nf, sizeof(int));
     memset(alone, 0, sizeof(int) * (size_t) nf);
-    for (int j = 0, s = 0; j < nt; j++) {
+    for (int j = 0; j < nt; j++) {
 	const sterm *T = D->t[j];
-	D->degree[j] = T->nf;
-	for (int c = 0; c < T->nf; c++, s++) D->has[owner[s] + (size_t) nf * j] = 1;
-	if (T->nf == 1 && !T->nn) alone[owner[s - 1]]++;
+	D->crossed |= T->nf > 1;
+	if (T->nf == 1 && !T->nn) alone[D->owner[j][0]]++;
 	if (T->nf) continue;
 	for (int i = 0; i < D->npure; i++) if (same_numeric(D->pure[i], T)) return 0;
 	D->pure[D->npure++] = T;
@@ -263,7 +260,6 @@ static int read_terms(const sctx *S, terms *D)
 	    while (i < D->npure && !same_numeric(D->pure[i], T)) i++;
 	    if (i++ == D->npure) return 0;
 	}
-	D->source[j] = i;
 	D->start[j] = first[i];
 	k += T->ns;
 	if (k > INT_MAX) return 0;
@@ -313,8 +309,7 @@ static void coefficients(const terms *D, int j, const int *level, int *out)
     const sterm *T = D->t[j];
     int col = T->off + 1, none = 0;
     for (int c = 0; c < T->nf; c++) {
-	int f = 0;
-	while (D->fvar[f] != T->fvar[c]) f++;
+	int f = D->owner[j][c];
 	int a = T->cmap[c][level[f]];
 	if (a < 0) none = 1;
 	else col += a * T->fstride[c];
@@ -325,42 +320,6 @@ static void coefficients(const terms *D, int j, const int *level, int *out)
 /* ------------------------------------------------------------------------
    Cells.
    ------------------------------------------------------------------------ */
-
-/* The one-based cell of each row and *first (scratch), the one-based first
-   row of each cell. Codes are 1 .. levels[j]. Returns the number of cells,
-   or -1 when there are more than cap < n. */
-static xtx_len cell_map(int k, const int *const *codes, const int *levels, int n,
-                        int cap, int *map, int **first)
-{
-    if (k < 1 || cap < 1 || cap >= n) xtx_error("invalid number of cells");
-    int size = 1, *stride = (int *) xtx_alloc(k, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        if (levels[j] < 1) xtx_error("missing factor levels");
-        stride[j] = size;
-        size = size > cap / levels[j] ? 0 : size * levels[j];
-    }
-    /* When the Cartesian product fits the search range, level codes
-       provide a collision-free index. Allocate ids only for seen cells. */
-    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, cap, map, first);
-    int m = 0, *slot = (int *) xtx_alloc(size, sizeof(int)), *rows = (int *) xtx_alloc(size, sizeof(int));
-    memset(slot, 0, size * sizeof(int));
-    for (int i = 0; i < n; i++) {
-        interrupt(i);
-        int key = 0;
-        for (int j = 0; j < k; j++) {
-            int code = codes[j][i];
-            if (code < 1 || code > levels[j]) xtx_error("invalid factor code");
-            key += (code - 1) * stride[j];
-        }
-        if (!slot[key]) {
-            rows[m++] = i + 1;
-            slot[key] = m;
-        }
-        map[i] = slot[key];
-    }
-    *first = rows;
-    return m;
-}
 
 /* One complete factorial, over the factors of `part`: writes it to `b` and
    marks its coefficients in `seen`, or returns 0. In a factorial the
@@ -393,9 +352,10 @@ static int add_part(const terms *D, int one, int m, const int *tag, const int *i
 	*local = (int *) xtx_alloc(q, sizeof(int)), *where = (int *) xtx_alloc(q, sizeof(int));
     memset(times, 0, sizeof(int) * (size_t) q);
     for (int i = 1; i < k; i++) {
-	int in = 0;
-	for (int f = 0; f < nf; f++) in |= (one < 0 || f == one) && D->has[f + (size_t) nf * term[i]];
-	if (in) { rows[nr++] = i; times[tag[i] - 1]++; }
+	int j = term[i];
+	if (!D->t[j]->nf || (one >= 0 && D->owner[j][0] != one)) continue;
+	rows[nr++] = i;
+	times[tag[i] - 1]++;
     }
     for (int h = 0; h < q; h++) {
 	if (!times[h]) continue;
@@ -421,16 +381,16 @@ static int add_part(const terms *D, int one, int m, const int *tag, const int *i
     for (int c = 0; c < nc; c++) {
 	const int *ix = index + (xtx_len) k * (first ? first[cell[c]] : cell[c]);
 	for (int r = 0; r < nr; r++) {
-	    int d = D->degree[term[rows[r]]];
+	    int d = D->t[term[rows[r]]]->nf;
 	    xtx_len i = where[tag[rows[r]] - 1] + (xtx_len) l * c;
 	    if (ix[rows[r]] && d > most[i]) { dest[i] = ix[rows[r]]; most[i] = d; }
 	}
     }
-    int *position = (int *) xtx_alloc(p, sizeof(int));
+    int *position = crossed ? (int *) xtx_alloc(p, sizeof(int)) : NULL;
     for (xtx_len i = 0; i < len; i++) {
 	if (!dest[i] || seen[dest[i] - 1]) return 0;
 	seen[--dest[i]] = 1;
-	position[dest[i]] = (int) i + 1;
+	if (crossed) position[dest[i]] = (int) i + 1;
     }
     int head[4] = {l, nc, groups, crossed ? count : 0};
     append(b, head, 4);
@@ -447,7 +407,7 @@ static int add_part(const terms *D, int one, int m, const int *tag, const int *i
 	    int h = where[tag[rows[r]] - 1], a = ix[rows[r]], odd = 0;
 	    if (a) {
 		if (!seen[a - 1]) return 0;
-		odd = (D->degree[term[rows[r]]] ^ most[h + (xtx_len) l * c]) & 1;
+		odd = (D->t[term[rows[r]]]->nf ^ most[h + (xtx_len) l * c]) & 1;
 		a = position[a - 1];
 	    }
 	    sign[filled[h]++ + count * (h + (xtx_len) l * c)] = odd ? -a : a;
@@ -476,8 +436,7 @@ static void add_cells(const terms *D, int p, int m, const int *map, int n, const
     append(b, index, (xtx_len) k * m);
     append(b, map, n);
     /* the factorials, if they and the basis have every coefficient once */
-    int crossed = 0, parts = 0;
-    for (int j = 0; j < D->nt; j++) crossed |= D->degree[j] > 1;
+    int crossed = D->crossed, parts = 0;
     char *seen = (char *) xtx_alloc(p, 1);
     memset(seen, 0, p);
     xtx_len before = b->n;
@@ -500,7 +459,7 @@ typedef struct { int rows, *id, *tag; } levels_id;
 
 typedef struct {
     int q, pass;
-    double left;         /* the visits of rows that pairs must save */
+    double left;         /* remaining coefficient visits allowed for pairs */
     xtx_len moments;     /* before this block */
     xtx_len *count;      /* p + 1: entries of each column of the triangle */
     int *diag, *row, *at;
@@ -537,21 +496,35 @@ static int add_products(pattern *H, int m, const levels_id *x, const int *la, co
     return 1;
 }
 
-static int add_pairs(const terms *D, int p, int n, const int *const *codes, double work, ints *b, int *head)
+static int add_pairs(const terms *D, int p, int n, const int *const *codes,
+		     double work, double bytes, ints *b, int *head)
 {
-    int nf = D->nf, q = D->q, blocks = 1 + nf + nf * (nf - 1) / 2, widest = q;
+    int nf = D->nf, q = D->q, widest = q;
+    double blocks = 1 + (double) nf * (nf + 1.0) / 2;
+    if (blocks > INT_MAX) return 0;
+    /* Only additive designs reach this path. Each pair visits two
+       coefficients. Bound these visits by the factor entries of the rows. */
     levels_id *x = (levels_id *) xtx_alloc(nf, sizeof(levels_id));
+    for (int f = 0; f < nf; f++) x[f].rows = 0;
+    for (int j = 0; j < D->nt; j++) if (D->t[j]->nf) x[D->owner[j][0]].rows += D->t[j]->ns;
+    double edges = 0, ids = 0;
+    for (int f = 0; f < nf; f++) {
+	for (int g = 0; g < f; g++) {
+	    double slots = fmin(n, (double) levels_of(D, f) * levels_of(D, g));
+	    ids += slots;
+	    edges += (double) x[f].rows * x[g].rows * slots;
+	}
+	if (2 * edges >= (double) n * (D->k - q) || ids * sizeof(int) > bytes) return 0;
+    }
     int *level = (int *) xtx_alloc(nf, sizeof(int));
     for (int f = 0; f < nf; f++) {
-	int nl = levels_of(D, f), rows = 0;
-	for (int j = 0; j < D->nt; j++) if (D->has[f + (size_t) nf * j]) rows += D->t[j]->ns;
-	x[f].rows = rows;
+	int nl = levels_of(D, f), rows = x[f].rows;
 	if (rows > widest) widest = rows;
 	x[f].id = (int *) xtx_alloc((size_t) rows * nl, sizeof(int));
 	x[f].tag = (int *) xtx_alloc(rows, sizeof(int));
 	for (int l = 0; l < nl; l++)
 	    for (int j = 0, r = 0; j < D->nt; j++) {
-		if (!D->has[f + (size_t) nf * j]) continue;
+		if (!D->t[j]->nf || D->owner[j][0] != f) continue;
 		level[f] = l;
 		coefficients(D, j, level, x[f].id + r + (xtx_len) rows * l);
 		for (int u = 0; u < D->t[j]->ns; u++) x[f].tag[r++] = D->start[j] + u + 1;
@@ -565,28 +538,24 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes, doub
     memset(zero, 0, sizeof(int) * (size_t) most);
     /* the observed pairs of levels of each two factors */
     typedef struct { int m, how, i, j; const int *la, *lb, *ids; xtx_len nids; } group;
-    group *G = (group *) xtx_alloc(blocks, sizeof(group));
+    group *G = (group *) xtx_alloc((size_t) blocks, sizeof(group));
     int nb = 0;
     G[nb++] = (group) {1, ONE, 0, 0, NULL, NULL, NULL, 0};
     for (int i = 0; i < nf; i++) {
 	G[nb++] = (group) {levels_of(D, i), FACTOR, i, 0, NULL, NULL, NULL, 0};
 	for (int j = 0; j < i; j++) {
 	    const int *two[2] = {codes[i], codes[j]};
-	    int nl[2] = {levels_of(D, i), levels_of(D, j)}, *map = (int *) xtx_alloc(n, sizeof(int)), *first = NULL;
+	    int nl[2] = {levels_of(D, i), levels_of(D, j)}, *map, *first = NULL;
 	    double table = (double) nl[0] * nl[1];
-	    xtx_len m = n > 1 ? cell_map(2, two, nl, n, n - 1, map, &first) : -1;
+	    map = table < n ? NULL : xtx_alloc(n, sizeof(int));
+	    xtx_len m = xtx_code_groups(2, two, nl, n, n - 1, &map, &first);
+	    if (m == -2) xtx_error("invalid factor code");
 	    if (m < 1) { m = n; for (int r = 0; r < n; r++) map[r] = r + 1; }
 	    int *la = (int *) xtx_alloc((size_t) m, sizeof(int)), *lb = (int *) xtx_alloc((size_t) m, sizeof(int));
 	    for (xtx_len g = 0; g < m; g++) {
 		xtx_len r = first ? first[g] - 1 : g;
 		la[g] = two[0][r] - 1;
 		lb[g] = two[1][r] - 1;
-	    }
-	    /* the smaller of a table of the pairs and an id per row */
-	    if (table < n) {
-		map = (int *) xtx_alloc((size_t) table, sizeof(int));
-		memset(map, 0, sizeof(int) * (size_t) table);
-		for (xtx_len g = 0; g < m; g++) map[la[g] + (xtx_len) nl[0] * lb[g]] = (int) g + 1;
 	    }
 	    G[nb++] = (group) {(int) m, table < n ? TABLE : BYROW, i, j, la, lb, map, table < n ? (xtx_len) table : n};
 	}
@@ -615,6 +584,12 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes, doub
 	if (H.pass) break;
 	for (int j = 0; j <= p; j++) { xtx_len c = H.count[j]; H.count[j] = nnz; nnz += c; }
 	if (nnz > INT_MAX || H.moments > INT_MAX) return 0;
+	/* Compare the serialized triangle and values with the cell map,
+	   indices and moments. Common solver arrays cancel out. */
+	double ints_used = 2. * p + 1 + 2. * nnz;
+	for (int g = 0; g < nb; g++)
+	    if (nc[g]) ints_used += 5. + nc[g] + G[g].nids;
+	if (ints_used * sizeof(int) + nnz * sizeof(double) > bytes) return 0;
 	int *v = add(b, 2 * (xtx_len) p + 1 + 2 * nnz);
 	H.diag = v;
 	for (int j = 0; j < p; j++) v[j] = -1;
@@ -643,7 +618,14 @@ static const pair_block *read_pairs(const gplan *P, xtx_len len, const terms *D)
     pair_block *B = (pair_block *) xtx_alloc(at_least_one(P->npair), sizeof(pair_block));
     memset(B, 0, sizeof(pair_block) * (size_t) P->npair);
     const int **codes = (const int **) xtx_alloc(D->nf, sizeof(int *));
-    for (int f = 0; f < D->nf; f++) codes[f] = codes_of(D, f);
+    /* Validate once per factor before using its codes both as slots and
+       as subscripts into every table involving that factor. */
+    for (int f = 0; f < D->nf; f++) {
+	codes[f] = codes_of(D, f);
+	int levels = levels_of(D, f), bad = 0;
+	for (int i = 0; i < P->n; i++) bad |= codes[f][i] < 1 || codes[f][i] > levels;
+	if (bad) xtx_error("invalid Gram code");
+    }
     double total = 0;
     for (int g = 0; g < P->npair; g++) {
 	const int *h = take(&r, 5, 0, INT_MAX);
@@ -653,14 +635,16 @@ static const pair_block *read_pairs(const gplan *P, xtx_len len, const terms *D)
 	b->terms = h[4];
 	total += (double) b->m * b->terms;
 	b->coordinates = take(&r, b->terms, 1, P->q * P->q);
-	if (h[1] == FACTOR) b->ids = codes[h[2]];
-	if (h[1] == BYROW) b->ids = take_any(&r, P->n);
+	if (h[1] == FACTOR) {
+	    if (b->m != levels_of(D, h[2])) invalid_plan();
+	    b->ids = codes[h[2]];
+	}
+	if (h[1] == BYROW) b->ids = take(&r, P->n, 1, b->m);
 	if (h[1] == TABLE) {
 	    b->a = codes[h[2]];
 	    b->b = codes[h[3]];
 	    b->na = levels_of(D, h[2]);
-	    b->nb = levels_of(D, h[3]);
-	    b->ids = take_any(&r, (double) b->na * b->nb);
+	    b->ids = take_any(&r, (double) b->na * levels_of(D, h[3]));
 	}
     }
     if (r.at != r.len || total != P->nmoment) invalid_plan();
@@ -670,47 +654,62 @@ static const pair_block *read_pairs(const gplan *P, xtx_len len, const terms *D)
 static void pair_moments(int n, int q, const double *const *basis, const double *w,
                          int nblocks, const pair_block *blocks, double *out)
 {
-    int width = 1;
-    for (int k = 0; k < nblocks; k++) if (blocks[k].terms > width) width = blocks[k].terms;
-    const double **u = (const double **) xtx_alloc(width, sizeof(double *));
-    const double **v = (const double **) xtx_alloc(width, sizeof(double *));
+    /* Keep each row panel hot across all groupings. Their independent
+       partial-sum intervals are whole multiples of BLOCK. */
+    xtx_sums *sums = xtx_alloc(at_least_one(nblocks), sizeof(xtx_sums));
+    int *slot = xtx_alloc(BLOCK, sizeof(int));
+    double *one = xtx_alloc(BLOCK, sizeof(double));
+    double work = 0;
+    for (int r = 0; r < BLOCK; r++) one[r] = 1;
+    double *start = out;
     for (int k = 0; k < nblocks; k++) {
         const pair_block *b = blocks + k;
         int m = b->m, t = b->terms;
         if (m < 1 || t < 1) xtx_error("invalid Gram block dimensions");
-        for (int j = 0; j < t; j++) {
-            int c = b->coordinates[j] - 1;
-            if (c < 0 || c / q >= q) xtx_error("invalid Gram coordinate");
-            u[j] = c % q ? basis[c % q] : NULL;
-            v[j] = c / q ? basis[c / q] : NULL;
-        }
-        xtx_zero(out, (xtx_len) m * t);
         xtx_len size = (xtx_len) m * t;
-        xtx_sums sums;
-        xtx_sums_init(&sums, n, 2 * t, 1, &out, &size);
-        for (int from = 0, to; from < n; from = to) {
-            to = from + (int) xtx_sums_room(&sums, n - from);
-            for (int i = from; i < to; i++) {
-                interrupt(i);
-                int key = i;
-                if (b->a) {
-                    if (b->a[i] < 1 || b->a[i] > b->na || b->b[i] < 1 || b->b[i] > b->nb)
-                        xtx_error("invalid Gram code");
-                    key = b->a[i] - 1 + b->na * (b->b[i] - 1);
-                }
-                int group = b->ids ? b->ids[key] : 1;
-                if (group < 1 || group > m) xtx_error("invalid Gram slot");
-                double weight = w ? w[i] : 1, *z = out + group - 1;
-                for (int j = 0; j < t; j++) {
-                    double r = v[j] ? weight * v[j][i] : weight;
-                    z[(xtx_len) j * m] += u[j] ? r * u[j][i] : r;
-                }
-            }
-            xtx_sums_add(&sums, to - from);
-        }
-        xtx_sums_end(&sums);
-        out += (xtx_len) m * t;
+        xtx_zero(out, size);
+        xtx_sums_init(sums + k, n, 2. * t, 1, &out, &size);
+        out += size;
     }
+    for (int i = 0, nr; i < n; i += nr) {
+        out = start;
+        nr = n - i < BLOCK ? n - i : BLOCK;
+        const double *wi = w ? w + i : one;
+        for (int k = 0; k < nblocks; k++) {
+            const pair_block *b = blocks + k;
+            int m = b->m;
+            const int *ids;
+            if (b->a) {
+                for (int r = 0; r < nr; r++) {
+                    int a = b->a[i + r], l = b->b[i + r];
+                    slot[r] = b->ids[a - 1 + (xtx_len) b->na * (l - 1)];
+                    if (slot[r] < 1 || slot[r] > m) xtx_error("invalid Gram slot");
+                }
+                ids = slot;
+            } else ids = b->ids ? b->ids + i : NULL;
+            for (int j = 0; j < b->terms; j++) {
+                int c = b->coordinates[j] - 1;
+                const double *u = c % q ? basis[c % q] + i : one;
+                const double *v = c / q ? basis[c / q] + i : one;
+                double *z = out + (xtx_len) m * j;
+                /* Coordinate zero just sums the weights. Without ids
+                   the grouping is global, so accumulate in a scalar. */
+                if (!c && ids) {
+                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r];
+                } else if (ids) {
+                    for (int r = 0; r < nr; r++) z[ids[r] - 1] += wi[r] * v[r] * u[r];
+                } else {
+                    double sum = z[0];
+                    for (int r = 0; r < nr; r++) sum += wi[r] * v[r] * u[r];
+                    z[0] = sum;
+                }
+                xtx_contraction_work(&work, nr);
+            }
+            xtx_sums_add(sums + k, nr);
+            out += (xtx_len) m * b->terms;
+        }
+    }
+    for (int k = 0; k < nblocks; k++) xtx_sums_end(sums + k);
 }
 
 /* ------------------------------------------------------------------------
@@ -726,14 +725,14 @@ static int add_blocks(const sctx *S, ints *b)
     for (int j = 0; j < S->nt; j++) {
 	const sterm *T = S->t + j;
 	if (T->nf != 1 || T->nn > 1 || !T->cmap[0] || (T->nn && T->nnc[0] != 1) || !T->count) continue;
-	int base = -1, several = 0;
+	int base = -1;
 	for (int i = 0; i < S->nt; i++) {
 	    const sterm *U = S->t + i;
 	    if (U->nf || U->nn != T->nn || (T->nn && U->nvar[0] != T->nvar[0]) || U->count != 1) continue;
-	    several = base >= 0;
+	    if (base >= 0) { base = -1; break; }
 	    base = U->off;
 	}
-	if (base < 0 || several) continue;
+	if (base < 0) continue;
 	int v[3] = {base, T->off, T->count};
 	append(b, v, 3);
 	nb++;
@@ -745,45 +744,39 @@ xtx_len xtx_core_gop_plan(const sctx *S, int p, int moments, int **plan)
 {
     ints b = {NULL, 0, 0};
     terms D;
-    int *head = (int *) xtx_alloc(HEAD, sizeof(int));
-    memset(head, 0, sizeof(int) * HEAD);
-    head[KIND] = ROWS;
+    int head[HEAD] = {0};
     head[NCOL] = p;
     add(&b, HEAD);
     if (S) head[NBLOCK] = add_blocks(S, &b);
     if (S && S->n > 1 && moments && read_terms(S, &D) && (moments > 1 || D.nf == 1)) {
-	int n = (int) S->n, nf = D.nf, additive = nf > 1;
+	int n = (int) S->n, nf = D.nf;
 	const int **codes = (const int **) xtx_alloc(nf, sizeof(int *));
 	int *levels = (int *) xtx_alloc(nf, sizeof(int));
 	for (int f = 0; f < nf; f++) { codes[f] = codes_of(&D, f); levels[f] = levels_of(&D, f); }
-	/* The work of a product: the terms that the rows read twice, or those
-	   of the cells and their moments. A map of the rows costs a visit per
-	   factor. Stop looking for cells once they cannot save work. */
-	double k = D.k, q = D.q, rows = 2. * n * k, limit = floor((rows - (double) n * nf) / (2 * k + q * q));
-	int *map = (int *) xtx_alloc(n, sizeof(int)), *first = NULL;
-	xtx_len m = limit >= 1 ? cell_map(nf, codes, levels, n, limit < n ? (int) limit : n - 1, map, &first) : -1;
+	/* Compare repeated products. The map is prepared once. Each cell
+	   gathers and scatters k entries and visits q squared moments. */
+	double k = D.k, q = D.q, rows = 2. * n * k, cell = 2 * k + q * q;
+	int limit = (int) (rows / cell);
+	int *map = limit >= 1 ? xtx_alloc(n, sizeof(int)) : NULL, *first = NULL;
+	xtx_len m = map ? xtx_code_groups(nf, codes, levels, n, limit, &map, &first) : -1;
+	if (m == -2) xtx_error("invalid factor code");
 	xtx_len before = b.n;
 	append(&b, D.root, D.q);
 	head[NROW] = n;
 	head[NBASIS] = D.q;
 	head[NENTRY] = D.k;
-	for (int j = 0; j < D.nt; j++) additive &= D.degree[j] < 2;
-	if (m > 0) {
+	/* Pair summaries require additional row scans. Keep cheap cell
+	   products when even one more pass costs as much as the product. */
+	double work = m > 0 ? m * cell - n : rows;
+	double bytes = m > 0 ? (n + k + k * m) * sizeof(int) + m * q * q * sizeof(double) : INFINITY;
+	xtx_len start = b.n;
+	if (nf > 1 && !D.crossed && work > 0 && add_pairs(&D, p, n, codes, work, bytes, &b, head))
+	    head[KIND] = PAIRS;
+	else if (m > 0) {
+	    b.n = start;
 	    head[KIND] = CELLS;
 	    head[COUNT] = (int) m;
 	    add_cells(&D, p, (int) m, map, n, first, codes, &b, head);
-	} else if (additive) {
-	    /* An upper bound on the number of pairs of coefficients. Each has
-	       two ends: take the triangle only when it cannot visit more
-	       coefficients than the rows. */
-	    double edges = 0, ends = 0, *width = (double *) xtx_alloc(nf, sizeof(double));
-	    for (int f = 0; f < nf; f++) {
-		width[f] = 0;
-		for (int j = 0; j < D.nt; j++) if (D.has[f + (size_t) nf * j]) width[f] += D.t[j]->ns;
-		ends += width[f];
-		for (int g = 0; g < f; g++) edges += width[f] * width[g] * fmin(n, (double) levels[f] * levels[g]);
-	    }
-	    if (2 * edges < n * ends && add_pairs(&D, p, n, codes, rows, &b, head)) head[KIND] = PAIRS;
 	}
 	if (head[KIND] == ROWS) {
 	    b.n = before;
@@ -808,7 +801,7 @@ typedef struct {
     double *common, *part;  /* the factor of the basis; then per part, those of
 			       its cells (l l m), what they share with the basis
 			       (l m x q) and the factor of what is left (q q) */
-    double size;
+    xtx_len size;
 } numbers;
 
 static xtx_len part_size(const gplan *P, const gpart *g)
@@ -817,28 +810,31 @@ static xtx_len part_size(const gplan *P, const gpart *g)
     return lm * g->l + lm * P->q + (xtx_len) P->q * P->q;
 }
 
-/* The parts of the numbers at v; with v NULL, only their size. */
-static numbers layout_numbers(const gplan *P, int solver, double *v)
+/* Check a supplied length before forming pointers. During sizing and
+   construction the length follows from the plan (len = -1). */
+static numbers layout_numbers(const gplan *P, int solver, double *v, xtx_len len)
 {
-    numbers N;
+    numbers N = {0};
     xtx_len p = P->p, q2 = (xtx_len) P->q * P->q;
     xtx_len ridge = 2, d = ridge + p, D = d + p, pivot = D + p, values = pivot + P->nblock;
-    xtx_len at = values + (P->kind == CELLS ? q2 * P->m : P->kind == PAIRS ? P->nnz : 0);
-#define PLACE(at) (v ? v + (at) : NULL)
-    N.solver = v;
-    N.ridge = PLACE(ridge);
-    N.d = PLACE(d);
-    N.D = PLACE(D);
-    N.pivot = PLACE(pivot);
-    N.values = PLACE(values);
-    N.common = PLACE(at);
-    N.part = PLACE(at + q2);
-#undef PLACE
-    if (solver == XTX_GOP_FACTORS && P->kind == CELLS && P->npart) {
-	at += q2;
-	for (int j = 0; j < P->npart; j++) at += part_size(P, P->part + j);
+    xtx_len common = values + (P->kind == CELLS ? q2 * P->m : P->kind == PAIRS ? P->nnz : 0);
+    int factors = solver == XTX_GOP_FACTORS && P->kind == CELLS && P->npart;
+    N.size = common;
+    if (factors) {
+	N.size += q2;
+	for (int j = 0; j < P->npart; j++) N.size += part_size(P, P->part + j);
     }
-    N.size = (double) at;
+    if (!v) return N;
+    if (len >= 0 && (N.size != len || (!factors && v[1] == XTX_GOP_FACTORS)))
+	xtx_error("invalid numbers of a Gram operator");
+    N.solver = v;
+    N.ridge = v + ridge;
+    N.d = v + d;
+    N.D = v + D;
+    N.pivot = v + pivot;
+    N.values = v + values;
+    N.common = v + common;
+    if (factors) N.part = N.common + q2;
     return N;
 }
 
@@ -846,7 +842,7 @@ xtx_len xtx_core_gop_size(const int *plan, xtx_len len, int solver)
 {
     gplan P;
     plan_read(plan, len, 0, &P);
-    return (xtx_len) layout_numbers(&P, solver, NULL).size;
+    return layout_numbers(&P, solver, NULL, -1).size;
 }
 
 /* mom: the q x q moments of each cell; diag (p): diag(X'WX); prod (p x
@@ -1120,7 +1116,7 @@ int xtx_core_gop_build(const int *plan, xtx_len len, const sctx *S, int solver, 
     gplan P;
     terms D;
     plan_read(plan, len, 1, &P);
-    numbers N = layout_numbers(&P, solver, v);
+    numbers N = layout_numbers(&P, solver, v, -1);
     int p = P.p;
     if (P.kind != ROWS) {
 	if (!S || S->n != P.n || S->p != p || !read_terms(S, &D) || D.q != P.q ||
@@ -1158,9 +1154,8 @@ int xtx_core_gop_build(const int *plan, xtx_len len, const sctx *S, int solver, 
 static numbers read_numbers(const gplan *P, const double *v, xtx_len len)
 {
     int solver = len > 1 && v[0] >= XTX_GOP_NONE && v[0] <= XTX_GOP_FACTORS ? (int) v[0] : -1;
-    numbers N = layout_numbers(P, solver, (double *) v);
-    if (solver < 0 || N.size != (double) len) xtx_error("invalid numbers of a Gram operator");
-    return N;
+    if (solver < 0) xtx_error("invalid numbers of a Gram operator");
+    return layout_numbers(P, solver, (double *) v, len);
 }
 
 void xtx_core_gop_mult(const int *plan, xtx_len len, const double *v, xtx_len nv, int nrhs, const double *x, double *z)

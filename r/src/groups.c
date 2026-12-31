@@ -21,11 +21,11 @@
 
 typedef struct {
     int nint, ndbl;
+    int *levels;
     const int **ic;       /* integer key columns */
     const double **dc;    /* double key columns */
 } keycols;
 
-static void add_int(keycols *K, const int *x) { K->ic[K->nint++] = x; }
 static void add_dbl(keycols *K, const double *x) { K->dc[K->ndbl++] = x; }
 
 /* The key columns of a design: those of the variables of its terms. */
@@ -34,7 +34,10 @@ static void design_keys(keycols *K, const xtx_design *D, SEXP variable)
     for (int i = 0; i < D->nvar; i++) {
 	SEXP v = VECTOR_ELT(variable, i);
 	if (!D->used[i]) continue;
-	if (D->nlevs[i] > 0) add_int(K, INTEGER_RO(v));
+	if (D->nlevs[i] > 0) {
+	    if (K->levels) K->levels[K->nint] = D->nlevs[i];
+	    K->ic[K->nint++] = INTEGER_RO(v);
+	}
 	else for (int j = 0; j < D->columns[i]; j++) add_dbl(K, REAL_RO(v) + (R_xlen_t) j * D->n);
     }
 }
@@ -45,6 +48,24 @@ static int design_nkeys(const xtx_design *D)
     for (int i = 0; i < D->nvar; i++)
 	if (D->used[i]) total += D->nlevs[i] > 0 ? 1 : D->columns[i];
     return total;
+}
+
+static SEXP group_keys(keycols K, int n)
+{
+    SEXP map = PROTECT(allocVector(INTSXP, n));
+    int *ids = INTEGER(map), *first;
+    /* Missing or zero-based codes still group by their exact bits. */
+    R_xlen_t U = -2;
+    if (n && K.nint && !K.ndbl)
+	U = xtx_code_groups(K.nint, K.ic, K.levels, n, n, &ids, &first);
+    if (U == -2) U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, n, ids, &first);
+    SEXP fst = PROTECT(allocVector(INTSXP, U));
+    if (U > 0) memcpy(INTEGER(fst), first, sizeof(int) * (size_t) U);
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, map);
+    SET_VECTOR_ELT(out, 1, fst);
+    UNPROTECT(3);
+    return out;
 }
 
 /* .Call(C_xtx_row_groups, x), x one or two designs with their scales
@@ -64,6 +85,7 @@ SEXP xtx_row_groups(SEXP x)
     if (two && D[1].n != n) error("internal error: designs of different sizes");
     keycols K;
     K.nint = K.ndbl = 0;
+    K.levels = (int *) R_alloc(cap, sizeof(int));
     K.ic = (const int **) R_alloc(cap, sizeof(int *));
     K.dc = (const double **) R_alloc(cap, sizeof(double *));
     for (int k = 0; k <= two; k++) design_keys(&K, D + k, VECTOR_ELT(variable, k));
@@ -74,16 +96,21 @@ SEXP xtx_row_groups(SEXP x)
 	add_dbl(&K, REAL_RO(s));
     }
 
-    SEXP map = PROTECT(allocVector(INTSXP, n));
-    int *first;
-    R_xlen_t U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, (double) n, INTEGER(map), &first);
-    SEXP fst = PROTECT(allocVector(INTSXP, U));
-    if (U > 0) memcpy(INTEGER(fst), first, sizeof(int) * (size_t) U);
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(out, 0, map);
-    SET_VECTOR_ELT(out, 1, fst);
-    UNPROTECT(4);
+    SEXP out = group_keys(K, n);
+    UNPROTECT(1);
     return out;
+}
+
+/* Refine cached row ids by another partition, or renumber a subset. */
+SEXP xtx_regroup(SEXP a, SEXP b, SEXP levels)
+{
+    int k = isNull(b) ? 1 : 2;
+    if (TYPEOF(a) != INTSXP || (k == 2 && (TYPEOF(b) != INTSXP || XLENGTH(a) != XLENGTH(b))) ||
+	TYPEOF(levels) != INTSXP || XLENGTH(levels) != k)
+	error("invalid row group codes");
+    const int *codes[] = {INTEGER_RO(a), k == 2 ? INTEGER_RO(b) : NULL};
+    keycols K = {k, 0, INTEGER(levels), codes, NULL};
+    return group_keys(K, LENGTH(a));
 }
 
 /* .Call(C_xtx_distinct_rows, x, limit)
@@ -153,7 +180,7 @@ SEXP xtx_c_patterns_add(SEXP ptr, SEXP x, SEXP keys, SEXP sums,
     int nk = length(keys), ns = length(sums);
     if (width >= INT_MAX - nk || ns >= INT_MAX - nk - width)
         error("too many pattern columns");
-    keycols K = {0, 0, (const int **)R_alloc(width+1, sizeof(int *)),
+    keycols K = {0, 0, NULL, (const int **)R_alloc(width+1, sizeof(int *)),
                         (const double **)R_alloc(width+nk+1, sizeof(double *))};
     if (dense) {
         const double *X = REAL_RO(v);

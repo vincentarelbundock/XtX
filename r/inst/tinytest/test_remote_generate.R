@@ -131,7 +131,14 @@ expect_true(grepl(" THEN CAST\\(\\(enum_code\\([^=]*\\) \\+ 1\\) = [0-9]+ AS DOU
 expect_identical(one$joins, "")
 dense <- XtX:::xtx_sql_predict(D1, matrix(rnorm(ncol(D1)), ncol = 1L))
 expect_true(grepl("list_extract([", dense$preds, fixed = TRUE)) # a list of the values by the code
-expect_true(grepl('CAST((s."h" COLLATE "binary") AS VARCHAR) = xtx_p1.k1', dense$joins, fixed = TRUE))
+## Treatment coding leaves two nonzero levels, so both use direct tests.
+for (level in c("bb", "cc")) {
+    expect_true(grepl(sprintf("= '%s' AS DOUBLE)", level), dense$preds, fixed = TRUE))
+}
+## Without the intercept all three levels are nonzero and need a join.
+Dh <- design_matrix(~ 0 + h, con, table = "pd")
+all_h <- XtX:::xtx_sql_predict(Dh, matrix(1:3 + 0, ncol = 1L))
+expect_true(grepl('CAST((s."h" COLLATE "binary") AS VARCHAR) = xtx_p1.k1', all_h$joins, fixed = TRUE))
 Dt <- design_matrix(~tf, con, table = "pd")
 pt <- XtX:::xtx_sql_predict(Dt, matrix(rnorm(ncol(Dt)), ncol = 1L))
 expect_true(grepl("^ LEFT JOIN \\(VALUES \\(", pt$joins)) # text: a joined table of the values

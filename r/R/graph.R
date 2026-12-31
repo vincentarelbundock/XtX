@@ -247,17 +247,6 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
         if (z$op == "-" && length(z$args) == 2L) {
             x <- z$args[[1L]]
             rhs <- z$args[[2L]]
-            if (xtx_graph_node(rhs) && rhs$op == "%*%" && inherits(rhs$args[[1L]], "xtx_deferred_groups")) {
-                g <- rhs$args[[1L]]
-                m <- rhs$args[[2L]]
-                if (!is.null(attr(g, "group_cache")$G) && xtx_graph_node(m) &&
-                    m$op == "design_statistic" && identical(m$args, list(x, "mean", g, NULL)) &&
-                    (inherits(x, "xtx_remote") || xtx_is_column(x))) {
-                    args <- list(x, g, m)
-                    op <- "within_gram"
-                    fun <- xtx_remote_within
-                }
-            }
             if (xtx_graph_node(rhs) && rhs$op == "%*%" && inherits(rhs$args[[1L]], "xtx_groups") &&
                 !inherits(rhs$args[[1L]]$design, "xtx_remote") &&
                 (inherits(x, "xtx_matrix") || (!is.object(x) && is.matrix(x) && is.numeric(x)))) {

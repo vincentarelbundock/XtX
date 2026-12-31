@@ -108,7 +108,7 @@ def test_gram_diagonal_threads():
     from XtX import _core
 
     rng = np.random.default_rng(5)
-    n = 400  # chunks of at least 64 rows (8192 by default)
+    n = 400  # scheduling scale lowered to 64 rows (8192 by default)
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
     G = design_matrix("~ x * f", d)
     w = rng.uniform(size=n)

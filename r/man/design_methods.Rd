@@ -355,17 +355,16 @@ rounding). \code{weights} is given by name (\code{crossprod(x, w)} is
 other products scale an operand instead, \code{crossprod(w * x, y)} for a
 numeric \code{y}. Use \code{\link[=design_fuse]{design_fuse()}} to compute several products together.
 \item \code{crossprod(x[, i], x[, j], weights = w)}: a block of \verb{X'WX}, in the
-order of \code{i} and \code{j} (repeats kept). On a wide design (the block at most a
-sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
-entries of a row), or one whose full product would not take the
-structured kernels, it is computed from the entries of
+order of \code{i} and \code{j} (repeats kept). When the block has at most a
+sixteenth as many entries as the full product, or the full product
+cannot use the structured kernels, it is computed from
 the selected columns only, row by row, without the \verb{p x p} product (a
 block of a few columns of a design with a factor of 20,000 levels costs
 one pass over the rows); otherwise it is the full product at the
 columns. Remotely, always the full product (one scan) at the columns.
 \item \code{crossprod(x, y, weights = NULL, by = g, groups = NULL, max_size = 1e8)}:
 the Gram matrices \code{t(X_g) \%*\% Y_g} of the rows of each group, from one pass over
-the rows (a few large groups of one structured design, averaging 2,000
+the rows (a few large groups of one structured design, averaging 2,048
 rows or more: the structured product of each group's rows), as a \code{ncol(x)} by \code{ncol(y)} by \code{G} array (the third dimension
 named by the levels of a key of one variable). \code{x} and \code{y} (\code{NULL}:
 \code{x}) are designs in memory or columns of them; with \code{weights = w},

@@ -316,13 +316,6 @@ int xtx_sql_column_limit(const char *dialect)
     return INT_MAX;
 }
 
-void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect)
-{
-    sc->max_columns = xtx_sql_column_limit(dialect);
-    sc->prune_sets = dialect && !strcmp(dialect, "duckdb");
-    sc->has_sets = xtx_sql_has_sets(dialect);
-}
-
 static void scan_clear_plan(xtx_sqlscan *sc)
 {
     int k;
@@ -330,6 +323,14 @@ static void scan_clear_plan(xtx_sqlscan *sc)
     free(sc->st); free(sc->istmt); free(sc->icol); free(sc->iowner);
     sc->st = NULL; sc->istmt = sc->icol = sc->iowner = NULL;
     sc->nst = sc->planned = 0;
+}
+
+void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect)
+{
+    if (sc->planned) scan_clear_plan(sc);
+    sc->max_columns = xtx_sql_column_limit(dialect);
+    sc->prune_sets = dialect && !strcmp(dialect, "duckdb");
+    sc->has_sets = xtx_sql_has_sets(dialect);
 }
 
 void xtx_sqlscan_free(xtx_sqlscan *sc)
@@ -594,7 +595,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
 {
     int i, j, k, ok = 0;
     int nsets = 0, ntop = 0, nall = 0, nue = 0;
-    int **sets = NULL, *nset = NULL, *top = NULL, *all = NULL, *items = NULL, *taken = NULL;
+    int **sets = NULL, *nset = NULL, *all = NULL, *items = NULL, *set_id = NULL;
     int **tops = NULL, *ntops = NULL;
     double ctop = 0, one, few, cap = sc->nby ? 256.0 : XTX_TABLE_CAP;	/* cells; the most values of a statement */
     int *idx = NULL, *local = NULL;
@@ -606,30 +607,31 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     sc->iowner = (int *) calloc((size_t) sc->ni, sizeof(int));
     sets = (int **) malloc((size_t) sc->ni * sizeof(int *));
     nset = (int *) malloc((size_t) sc->ni * sizeof(int));
-    top = (int *) malloc((size_t) sc->ni * sizeof(int));
+    set_id = (int *) malloc((size_t) sc->ni * sizeof(int));
     items = (int *) malloc((size_t) sc->ni * sizeof(int));
-    taken = (int *) calloc((size_t) sc->ni, sizeof(int));
     tops = (int **) malloc((size_t) sc->ni * sizeof(int *));
     ntops = (int *) malloc((size_t) sc->ni * sizeof(int));
     sc->st = (sqlstmt *) calloc((size_t) sc->ni, sizeof(sqlstmt));
     all = union_of(sc->ni, (const int *const *) sc->U, sc->nU, &nall);
-    if (!sc->istmt || !sc->icol || !sc->iowner || !sets || !nset || !top || !items || !taken || !tops || !ntops ||
+    if (!sc->istmt || !sc->icol || !sc->iowner || !sets || !nset || !set_id || !items || !tops || !ntops ||
 	!sc->st || !all)
 	goto done;
     /* the distinct sets of the items, in order of first use */
     for (i = 0; i < sc->ni; i++) {
 	for (j = 0; j < nsets; j++)
 	    if (nset[j] == sc->nU[i] && memcmp(sets[j], sc->U[i], (size_t) nset[j] * sizeof(int)) == 0) break;
+	set_id[i] = j;
 	if (j == nsets) { sets[nsets] = sc->U[i]; nset[nsets++] = sc->nU[i]; }
     }
-    /* the largest: those not within a larger one */
+    /* The maximal sets, in first-use order. */
     for (j = 0; j < nsets; j++) {
-	int inside = 0;
-	for (k = 0; k < nsets; k++)
-	    if (nset[k] > nset[j] && within(nset[j], sets[j], nset[k], sets[k])) { inside = 1; break; }
-	if (!inside) top[ntop++] = j;
+        for (k = 0; k < nsets; k++)
+            if (nset[k] > nset[j] && within(nset[j], sets[j], nset[k], sets[k])) break;
+        if (k < nsets) continue;
+        tops[ntop] = sets[j];
+        ntops[ntop++] = nset[j];
+        ctop += cells_of(sc, nset[j], sets[j]);
     }
-    for (j = 0; j < ntop; j++) { tops[j] = sets[top[j]]; ntops[j] = nset[top[j]]; ctop += cells_of(sc, ntops[j], tops[j]); }
     idx = malloc((size_t) sc->ni * sizeof(int));
     if (!idx || (nue = scan_exprs(sc, idx)) < 0) goto done;
     local = calloc((size_t) nue + 1, sizeof(int));
@@ -649,19 +651,15 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;
 	sc->nst = 1;
     } else {
-	/* each distinct set by itself, one statement each */
-	for (i = 0; i < sc->ni; i++) {
+	/* Each distinct set by itself, in the same order as above. */
+	for (i = 0; i < nsets; i++) {
 	    int m = 0;
-	    if (taken[i]) continue;
-	    for (j = i; j < sc->ni; j++)
-		if (!taken[j] && sc->nU[j] == sc->nU[i] && memcmp(sc->U[j], sc->U[i], (size_t) sc->nU[i] * sizeof(int)) == 0) {
-		    taken[j] = 1; items[m++] = j;
-		}
+	    for (j = 0; j < sc->ni; j++) if (set_id[j] == i) items[m++] = j;
 	    /* A single set (even the empty set of a dense Gram) can be
 	       wider than the backend permits. Keep item order within it. */
 	    for (int start = 0; start < m;) {
-		const int *one = sc->U[i];
-		int none = sc->nU[i], room = sc->max_columns - sc->nby - none, end = start;
+		const int *one = sets[i];
+		int none = nset[i], room = sc->max_columns - sc->nby - none, end = start;
 		/* If the keys alone exhaust the budget, let the backend
 		   diagnose the unsplittable key projection. */
 		if (room < 1) room = m;
@@ -680,7 +678,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     }
     ok = 1;
 done:
-    free(idx); free(local); free(sets); free(nset); free(top); free(items); free(taken); free(tops); free(ntops); free(all);
+    free(idx); free(local); free(sets); free(nset); free(set_id); free(items); free(tops); free(ntops); free(all);
     if (!ok) { scan_clear_plan(sc); return -1; }
     sc->planned = 1;
     return sc->nst;
@@ -762,18 +760,18 @@ static char *pair_product(int na, const char *const *a, int nb, const char *cons
     if (!na || !nb) return product(na + nb, na ? a : b, w);
     if (!(f[0] = operand(na, a)) || !(f[1] = operand(nb, b))) return NULL;
     if (!w || !guard) return product(2, f, w);
-    qsort(f, 2, sizeof(char *), cmp_bytes);
-    x = f[0]; y = f[1];
+    int order = strcmp(f[0], f[1]);
+    x = f[order > 0]; y = f[order <= 0];
     sb_init(&s);
     sb_puts(&s, "CASE WHEN ");
-    if (strcmp(x, y)) {
+    if (order) {
 	sb_printf(&s, "%s = 0 OR abs(%s) > ", x, x);
 	double_into(&s, DBL_MAX);
 	sb_puts(&s, " OR ");
     }
     within_range(&s, x, y, DBL_MIN, DBL_MAX);
     sb_printf(&s, " THEN %s * %s * %s", x, y, w);
-    if (strcmp(x, y)) {
+    if (order) {
 	sb_puts(&s, " WHEN ");
 	within_range(&s, x, w, DBL_MIN, DBL_MAX);
 	sb_printf(&s, " THEN %s * %s * %s", x, w, y);
@@ -1209,8 +1207,9 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
 	const char *code;
 	sbuf one, m;
 	int used = 0;
-	for (t = 0; t < g->npart; t++)
-	    for (i = 0; g->part[t].ncols > 0 && i < g->part[t].nS; i++) used |= g->part[t].S[i] == j;
+	for (t = 0; !used && t < g->npart; t++)
+	    for (i = 0; g->part[t].ncols > 0 && i < g->part[t].nS; i++)
+		if (g->part[t].S[i] == j) { used = 1; break; }
 	if (!used || g->var[j - 1].kind != XTX_SQL_FACTOR || !pv->set || pred_same_levels(pv)) continue;
 	sb_init(&one);
 	sb_init(&m);
@@ -1281,28 +1280,25 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	const sqlpart *P = &g->part[t];
 	const predpart *T = &q->pt[t];
 	double *V = NULL;
-	int *used = NULL, *nz = NULL, *rest = NULL, nused = 0, nrest = 0;
+	int *rest = NULL, nrest = 0;
 	size_t *nzrow = NULL;
 	size_t Lt;
 	sbuf N;
-	const char **ms = NULL;
+	int swap = P->nM == 2 && strcmp(P->M[0], P->M[1]) > 0;
 	sb_init(&N);
 	if (P->ncols <= 0) continue;
 	if (!T->set || T->Lt < 1) { rc = -2; break; }
 	Lt = (size_t) T->Lt;
 	/* V = C_t B_t: the values of the term at each combined level, per column of B (as the product C %*% B[cols, ]) */
 	V = (double *) calloc(Lt * (size_t) (K > 0 ? K : 1), sizeof(double));
-	used = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
-	nz = (int *) calloc((size_t) (K > 0 ? K : 1), sizeof(int));
 	rest = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
-	ms = (const char **) malloc(sizeof(char *) * (size_t) (P->nM + 1));
-	nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
-	if (!V || !used || !nz || !rest || !ms || !nzrow) { rc = -1; goto term_done; }
+	if (!T->map) nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
+	if (!V || !rest || (!T->map && !nzrow)) { rc = -1; goto term_done; }
 	if (T->map) {
 	    /* an index map: one column per level at most, so each V[a] gets one term, as from the matrix */
 	    size_t a;
 	    for (i = 0; i < P->ncols; i++)
-		if (T->cols[i] - 1 < 0 || T->cols[i] - 1 >= p) { rc = -2; goto term_done; }
+		if (T->cols[i] < 1 || T->cols[i] > p) { rc = -2; goto term_done; }
 	    for (a = 0; a < Lt; a++) {
 		int c = T->map[a], row;
 		if (c < 0) continue;
@@ -1316,10 +1312,11 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    }
 	}
 	for (i = 0; i < P->ncols && !T->map; i++) {
-	    int row = T->cols[i] - 1;
+	    int row = T->cols[i];
 	    const double *Ci = T->C + (size_t) i * Lt;
 	    size_t a, m = 0;
-	    if (row < 0 || row >= p) { rc = -2; goto term_done; }
+	    if (row < 1 || row > p) { rc = -2; goto term_done; }
+	    row--;
 	    /* (a zero of C or B adds nothing: the contrasts are mostly zeros, the selections of columns too) */
 	    for (a = 0; a < Lt; a++) if (Ci[a] != 0) nzrow[m++] = a;
 	    if (!m) continue;
@@ -1332,65 +1329,51 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    }
 	}
 	/* N_t: the product of the numeric columns, sorted by bytes, each followed by " * " */
-	for (i = 0; i < P->nM; i++) ms[i] = P->M[i];
-	if (P->nM == 2) qsort(ms, 2, sizeof(char *), cmp_bytes);
 	for (i = 0; i < P->nM; i++) {
-	    if (!pred_numeric(g, ms[i], &N)) { rc = -2; goto term_done; }
+	    if (!pred_numeric(g, P->M[swap ? 1 - i : i], &N)) { rc = -2; goto term_done; }
 	    sb_puts(&N, " * ");
 	}
 	if (N.bad) { rc = -1; goto term_done; }
-	/* the columns of B this term enters: all of them for a product */
+	/* Dummies and pairwise contrasts (including sum contrasts) need
+	   one or two tests each. A table for all such columns would grow
+	   quadratically. Keep zeros in products for NULLs. */
 	for (j = 0; j < K; j++) {
-	    size_t a;
-	    for (a = 0; a < Lt; a++) if (V[(size_t) j * Lt + a] != 0) nz[j]++;
-	    if (!q->select || nz[j] > 0) used[nused++] = j;
-	}
-	if (!nused) goto term_done;
-	if (T->Lt == 1) {
-	    for (i = 0; i < nused; i++) {
-		sbuf *o;
-		j = used[i];
-		o = &c.pred[j];
-		pred_piece(&c, j);
-		if (q->select && N.n > 0 && V[j] == 1) sb_add(o, N.p, N.n - 3);
-		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, V[j]); }
+	    const double *v = V + (size_t) j * Lt;
+	    sbuf *o = &c.pred[j];
+	    size_t a, at[2];
+	    int nz = 0;
+	    for (a = 0; a < Lt; a++) if (v[a] != 0) {
+		if (nz == 2) break;
+		at[nz++] = a;
 	    }
-	    goto term_done;
-	}
-	/* Sparse columns (few levels have a value, the others zero: the dummies of selected columns, sum-to-zero
-	   contrasts): a test of each such level, instead of a list or a joined table of all of them per column (20 MB
-	   of SQL and 50x the time for the dummies of 1,000 levels).  Per row and column, a list or a join costs about
-	   0.03 ns per level, a test about 0.06-0.08 ns per factor tested (DuckDB 1.x, 1e6 rows): tests while they are
-	   at most half the levels. */
-	for (i = 0; i < nused; i++) {
-	    int hot;
-	    j = used[i];
-	    hot = nz[j] > 0 && (nz[j] == 1 || 2.0 * nz[j] * P->nS <= (double) T->Lt);
-	    if (hot) {
-		const double *Vj = V + (size_t) j * Lt;
-		size_t a;
-		int first = 1;
+	    if (q->select && !nz) continue;
+	    if (Lt == 1) {
 		pred_piece(&c, j);
-		if (N.n) sb_add(&c.pred[j], N.p, N.n);
-		if (nz[j] > 1) sb_puts(&c.pred[j], "(");
-		for (a = 0; a < Lt; a++) {
-		    int s;
-		    if (Vj[a] == 0) continue;
-		    if (!first) sb_puts(&c.pred[j], " + ");
-		    first = 0;
-		    if (Vj[a] != 1) { double_into(&c.pred[j], Vj[a]); sb_puts(&c.pred[j], " * "); }
-		    for (s = 0; s < P->nS; s++) {
-			int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
-			if (s) sb_puts(&c.pred[j], " * ");
-			sb_puts(&c.pred[j], "CAST(");
-			if (!pred_level_test(&c, &c.pred[j], P->S[s], level)) { rc = -2; goto term_done; }
-			sb_puts(&c.pred[j], " AS DOUBLE)");
-		    }
-		}
-		if (nz[j] > 1) sb_puts(&c.pred[j], ")");
-	    } else {
+		if (q->select && N.n && v[0] == 1) sb_add(o, N.p, N.n - 3);
+		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, v[0]); }
+		continue;
+	    }
+	    if (!nz || a < Lt || (nz == 2 && (Lt == 2 || !isfinite(v[at[0]]) || !isfinite(v[at[1]])))) {
 		rest[nrest++] = j;
+		continue;
 	    }
+	    pred_piece(&c, j);
+	    if (N.n) sb_add(o, N.p, N.n);
+	    if (nz == 2) sb_puts(o, "(");
+	    for (i = 0; i < nz; i++) {
+		int s;
+		a = at[i];
+		if (i) sb_puts(o, " + ");
+		if (v[a] != 1) { double_into(o, v[a]); sb_puts(o, " * "); }
+		for (s = 0; s < P->nS; s++) {
+		    int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
+		    if (s) sb_puts(o, " * ");
+		    sb_puts(o, "CAST(");
+		    if (!pred_level_test(&c, o, P->S[s], level)) { rc = -2; goto term_done; }
+		    sb_puts(o, " AS DOUBLE)");
+		}
+	    }
+	    if (nz == 2) sb_puts(o, ")");
 	}
 	if (!nrest) goto term_done;
 	{
@@ -1420,13 +1403,12 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		sb_free(&lev);
 	    } else {
 		/* a joined table per set of the factors (the same one for the terms that share them) */
-		int ti, same = 0;
+		int ti;
 		predtab *tb = NULL;
-		for (ti = 0; ti < ntabs && !same; ti++) {
+		for (ti = 0; ti < ntabs; ti++) {
 		    if (tabs[ti].nS != P->nS) continue;
-		    same = 1;
-		    for (i = 0; i < P->nS; i++) if (tabs[ti].S[i] != P->S[i]) same = 0;
-		    if (same) tb = &tabs[ti];
+		    for (i = 0; i < P->nS && tabs[ti].S[i] == P->S[i]; i++) {}
+		    if (i == P->nS) { tb = &tabs[ti]; break; }
 		}
 		if (!tb) {
 		    tb = &tabs[ntabs++];
@@ -1452,7 +1434,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    }
 	}
     term_done:
-	free(V); free(used); free(nz); free(rest); free((void *) ms); free(nzrow);
+	free(V); free(rest); free(nzrow);
 	if (N.bad && !rc) rc = -1;
 	sb_free(&N);
     }

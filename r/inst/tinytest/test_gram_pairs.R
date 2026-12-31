@@ -44,3 +44,25 @@ expect_equal(unname(A$mult(V)), V)
 Q <- unserialize(serialize(D, NULL))
 expect_equal(gram_operator(Q)$mult(V), crossprod(M, M %*% V))
 expect_equal(B$mult(V), crossprod(M, w * (M %*% V)))
+
+# The same level grid can be represented by a sparse triangle for
+# additive terms. Crossed terms need the joint cells.
+local({
+    grid <- expand.grid(a = factor(1:40), b = factor(1:30))
+    for (n in c(2400L, 1700L)) {
+        d <- grid[rep_len(seq_len(nrow(grid)), n), ]
+        additive <- n == 2400L
+        D <- design_matrix(if (additive) ~ a + b else ~ a * b, d)
+        M <- as.matrix(D)
+        v <- matrix(rnorm(ncol(D) * 2L), ncol(D))
+        y <- rnorm(n)
+        for (w in list(runif(n), rnorm(n))) {
+            op <- gram_operator(D, w, ridge = .1, rhs = y)
+            expect_true(op$compact)
+            if (additive) expect_null(op$cells) else expect_equal(op$cells, nrow(grid))
+            expect_equal(op$mult(v), crossprod(M, w * (M %*% v)) + .1 * v)
+            expect_equal(op$transpose, drop(crossprod(M, y)))
+            expect_equal(op$diagonal, colSums(w * M^2) + .1)
+        }
+    }
+})

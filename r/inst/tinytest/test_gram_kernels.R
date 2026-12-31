@@ -1,7 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
-# X'X and X'y where the core chooses another loop: rows sorted by the factors,
-# terms with a single column (two levels) in the dense part, few dense columns
-# in place.
+# X'X and X'y with sorted and shuffled factors, including one-column
+# contrasts packed alongside numeric columns for X'X.
 library(XtX)
 set.seed(33)
 near <- function(got, a, b) {
@@ -14,6 +13,7 @@ frame <- function(n) {
     d
 }
 formulas <- list(
+    ~ x + a, ~ x + a + e, ~ x * a + e,
     ~ x * f, ~ f * g, ~ x + z + f + g, ~ a + b + c + e, ~ a * b * c * e, ~ x * (a + b + c + e) + f,
     ~ x:a + z:b + c + e + u + a:b, ~ 0 + x + z + I(x^2) + x:z, ~ poly(x, 6) * poly(z, 5)
 )

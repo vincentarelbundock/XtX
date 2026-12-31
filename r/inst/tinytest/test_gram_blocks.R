@@ -48,8 +48,7 @@ near(crossprod(w * D[, I], D[, J]), crossprod(X[, I], w * X[, J]))
 near(crossprod(D[, I], D), crossprod(X[, I], X))
 near(crossprod(D, D[, J]), crossprod(X, X[, J]))
 expect_identical(dimnames(crossprod(D[, I], D[, J])), list(colnames(X)[I], colnames(X)[J]))
-## by name, and the kernel itself (the dispatch picks the full product for
-## this narrow design)
+## by name, and the kernel itself
 near(crossprod(D[, c("x", "fb", "x")]), crossprod(X[, c("x", "fb", "x")]))
 near(sel(D, NULL, I, I), crossprod(X[, I]))
 near(sel(D, NULL, I, J), crossprod(X[, I], X[, J]))
@@ -73,6 +72,15 @@ near(sel(Dd, NULL, I, J), crossprod(X[, I], X[, J]))
 near(crossprod(Dd[, I], Dd), crossprod(X[, I], X))
 near(crossprod(Dd[, I], w * Dd[, seq_len(p)]), crossprod(X[, I], w * X))
 near(crossprod(Dd, Dd[, J]), crossprod(X, X[, J]))
+
+## A narrow request stays direct even below 64 columns or with many rows.
+local({
+    for (p in c(63L, 128L)) {
+        x <- design_matrix(~ ., as.data.frame(matrix(rnorm(4096L * (p - 1L)), 4096L)))
+        expect_true(XtX:::xtx_sel_pays(x, NULL, 2L, 2L))
+        near(crossprod(x[, c(1L, p)]), crossprod(as.matrix(x)[, c(1L, p)]))
+    }
+})
 
 ## a wide design (implicit treatment contrasts): the block is computed from
 ## its columns, without the p x p product, and equals the dense columns
@@ -120,7 +128,7 @@ local({
     same_na(sel(Dn, wn * Dn, c(1, 5), c(1, 4)), crossprod(Xn[, c(1, 5)], wn * Xn[, c(1, 4)]))
 })
 
-## threads: the same values (chunks of at least 64 rows, 8192 by default;
+## threads: the same values (scheduling scale lowered to 64 rows, 8192 by default;
 ## the structured kernels' blocks of 2048 rows: 4 blocks)
 local({
     m <- 6500
@@ -245,18 +253,18 @@ local({
 
 ## Empty middle group, dropped rows, stable order at the batch threshold.
 local({
-    codes <- rep(c(3L, 1L, 0L), 3000)
+    codes <- rep(c(3L, 1L, 0L), 3072)
     plan <- .Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)
-    expect_identical(plan[[1L]], c(seq.int(2L, 9000L, 3L), seq.int(1L, 9000L, 3L)))
-    expect_identical(plan[[2L]], c(0L, 3000L, 3000L, 6000L))
+    expect_identical(plan[[1L]], c(seq.int(2L, 9216L, 3L), seq.int(1L, 9216L, 3L)))
+    expect_identical(plan[[2L]], c(0L, 3072L, 3072L, 6144L))
     codes[1L] <- 0L
     expect_true(is.null(.Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)))
 })
 
 ## A narrow block of a wide parent and a batch with few selected rows.
 local({
-    codes <- rep(1L, 2000)
-    D <- design_matrix(~ 0 + f, data.frame(f = factor(rep(1:500, 4))))
+    codes <- rep(1L, 2048)
+    D <- design_matrix(~ 0 + f, data.frame(f = factor(rep(1:512, 4))))
     expect_true(is.null(XtX:::xtx_gram_groups_loop(D, NULL, 1L, 1L, codes, 1L)))
     near(crossprod(D[, 1], by = codes, max_size = 1), array(4, c(1, 1, 1)))
     codes[-1] <- 0L

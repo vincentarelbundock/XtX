@@ -11,6 +11,7 @@
  *  missing value: see INF_ERROR).
  */
 
+#include <limits.h>
 #include "xtx_sbuf.h"
 
 enum { DUCKDB, POSTGRES, SQLITE, MYSQL, MARIADB, SPARK, TRINO, BIGQUERY, NDIALECT };
@@ -58,8 +59,10 @@ static int name_char(int c) { return name_start(c) || digit(c) || c == '$'; }
 /* The tokens of a statement (malloc'ed): 1, 0 when memory runs out, -1 when its brackets or quotes do not match. */
 int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
 {
-    int i = 0, n = 0, len = (int) strlen(z), top = -1;
-    token *tok = (token *) malloc(((size_t) len + 1) * sizeof(token));
+    int i = 0, n = 0, top = -1;
+    size_t bytes = strlen(z);
+    int len = bytes > INT_MAX || bytes >= SIZE_MAX / sizeof(token) ? -1 : (int) bytes;
+    token *tok = len < 0 ? NULL : (token *) malloc((bytes + 1) * sizeof(token));
     *out = tok;
     *count = 0;
     if (!tok) return 0;
@@ -597,8 +600,9 @@ static int own_table(const trans *x)
 {
     int i;
     for (i = 0; i < x->n; i++) {
-	const char *s = x->sql + x->t[i].s + 5;
-	if (x->t[i].k != 'q' || strncmp(s - 5, "\"xtx_", 5)) continue;
+	const char *s = x->sql + x->t[i].s;
+	if (x->t[i].k != 'q' || strncmp(s, "\"xtx_", 5)) continue;
+	s += 5;
 	s += strspn(s, "abcdefghijklmnopqrstuvwxyz");
 	if (*s == '_' && strspn(s + 1, "0123456789abcdef") >= 8) return 1;
     }
@@ -701,7 +705,7 @@ static void put_condition(trans *x, int lo, int hi)
 	put(x, ")");
 	return;
     }
-    cols = (int *) malloc((size_t) (x->n + 1) * sizeof(int));
+    cols = (int *) malloc(((size_t) (b - a) + 1) * sizeof(int));
     if (!cols) { x->b.bad = 1; return; }
     n = numeric_columns(x, a, b, cols);
     wrap(x, "((", a, b, ")");
@@ -715,7 +719,7 @@ static void put_condition(trans *x, int lo, int hi)
 static void put_from(trans *x, int lo, int from, int end)
 {
     int stop = find(x, from, end, "union"), where = find(x, from, stop, "where"), n, k;
-    int *cols = (int *) malloc((size_t) (x->n + 1) * sizeof(int));
+    int *cols = (int *) malloc(((size_t) (stop - lo) + 1) * sizeof(int));
     if (!cols) { x->b.bad = 1; return; }
     n = numeric_columns(x, lo, stop, cols);
     emit(x, from, n ? where : end);
@@ -833,12 +837,13 @@ static void put_select(trans *x, int lo, int hi)
     int distinct = is(x, items, "distinct"), sets = group + 4 < hi && is(x, group + 2, "grouping") &&
 	x->t[group + 4].k == '(' && x->t[group + 4].m > group + 5;
     int sets_lo = sets ? group + 5 : 0, sets_hi = sets ? x->t[group + 4].m : 0;
+    enum { SQLITE_COMPOUND_LIMIT = 500 };
     int count = 0, nested = 0, all = 0;
     /* SQLite limits each compound SELECT to 500 terms by default. Keep
        the same masks and outer ORDER/LIMIT across nested compounds. */
     if (sets && x->d == SQLITE) {
-	for (s = sets_lo; s < sets_hi && count <= 500; s = after(x, s) + 1) count++;
-	nested = count > 500;
+	for (s = sets_lo; s < sets_hi && count <= SQLITE_COMPOUND_LIMIT; s = after(x, s) + 1) count++;
+	nested = count > SQLITE_COMPOUND_LIMIT;
 	count = 0;
     }
     if (distinct) items++;
@@ -848,7 +853,7 @@ static void put_select(trans *x, int lo, int hi)
     }
     for (s = sets_lo; !all; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
 	int split = sets && in(x, NO_SETS), slo = split ? s + 1 : -1, shi = split ? x->t[s].m : -1;
-	if (nested && count++ % 500 == 0) {
+	if (nested && count++ % SQLITE_COMPOUND_LIMIT == 0) {
 	    put(x, first ? "SELECT * FROM (" : ") UNION ALL SELECT * FROM (");
 	    first = 1;
 	}
@@ -1047,13 +1052,6 @@ static void emit(trans *x, int lo, int hi)
 /* ------------------------------------------------------------------------
    Interface
    ------------------------------------------------------------------------ */
-/* Plans are enabled per engine only after testing both its aggregate
-   semantics and its execution cost. Unknown dialects keep the join. */
-int xtx_sql_has_group_covariance(int dialect)
-{
-    return dialect == DUCKDB;
-}
-
 int xtx_sql_dialect(const char *name)
 {
     int d;

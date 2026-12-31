@@ -231,8 +231,8 @@ SEXP xtx_struct_info(SEXP x)
     return ScalarReal(width);
 }
 
-/* X'WX (p x p); with Y (or NULL), that of [X Y] (see xtx_core_struct_gram()). */
-SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
+/* With dimnames for the two outputs, write X'WX and X'WY directly. */
+static SEXP struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
@@ -245,10 +245,37 @@ SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
     }
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
+    if (!isNull(dn)) {
+	if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
+	SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
+	SEXP rhs = PROTECT(allocMatrix(REALSXP, S.p, K));
+	if (!xtx_core_struct_pair(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs))) {
+	    UNPROTECT(3);
+	    return R_NilValue;
+	}
+	setAttrib(G, R_DimNamesSymbol, VECTOR_ELT(dn, 0));
+	setAttrib(rhs, R_DimNamesSymbol, VECTOR_ELT(dn, 1));
+	SEXP out = PROTECT(allocVector(VECSXP, 2));
+	SET_VECTOR_ELT(out, 0, G);
+	SET_VECTOR_ELT(out, 1, rhs);
+	UNPROTECT(4);
+	return out;
+    }
+    if (K > INT_MAX - S.p || K > INT_MAX - S.nt) error("too many response columns");
     SEXP G = PROTECT(allocMatrix(REALSXP, S.p + K, S.p + K));
     xtx_core_struct_gram(&S, w, Y, K, asInteger(nthreads_), REAL(G));
     UNPROTECT(2);
     return G;
+}
+
+SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
+{
+    return struct_gram(x, w_, Y_, nthreads_, R_NilValue);
+}
+
+SEXP xtx_struct_pair(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
+{
+    return struct_gram(x, w_, Y_, nthreads_, dn);
 }
 
 /* A lower bound on the absolute value of every non-zero entry of the

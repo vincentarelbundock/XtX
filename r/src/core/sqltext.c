@@ -11,16 +11,31 @@
 
 #define NAN_SQL "CAST('NaN' AS DOUBLE)"
 
+/* A polynomial in `x`, a SQL expression: the coefficients of the highest degree first (Horner). */
+typedef struct { const char *x; int n; const char *co[9]; } polynomial;
+
+static void polynomial_into(sbuf *b, const polynomial *p)
+{
+    int i;
+    for (i = 1; i < p->n; i++) sb_puts(b, "(");
+    sb_puts(b, p->co[0]);
+    for (i = 1; i < p->n; i++) sb_printf(b, " * %s + %s)", p->x, p->co[i]);
+}
+
 /* `sql` with $1, $2, ... replaced by the arguments. */
-static void fill(sbuf *b, const char *sql, const char *const *a)
+static void expand(sbuf *b, const char *sql, const char *const *a, const polynomial *p)
 {
     const char *d;
     for (; (d = strchr(sql, '$')); sql = d + 2) {
         sb_add(b, sql, (size_t) (d - sql));
-        sb_puts(b, a[d[1] - '1']);
+        int i = d[1] - '1';
+        if (p) polynomial_into(b, p + i);
+        else sb_puts(b, a[i]);
     }
     sb_puts(b, sql);
 }
+
+static void fill(sbuf *b, const char *sql, const char *const *a) { expand(b, sql, a, NULL); }
 
 /* Is `s` a number as double_into() writes it, or its negation?  Its value (NULL is not one).  In a locale
    with a decimal comma a fraction is not recognised, and gets the general text of an expression. */
@@ -210,17 +225,6 @@ char *xtx_sql_fn_once(const char *name, int n, const char *const *a)
 /* ------------------------------------------------------------------------
    Macros of DuckDB, for functions of R that it has not, or not to the last digits
    ------------------------------------------------------------------------ */
-/* A polynomial in `x`, a SQL expression: the coefficients of the highest degree first (Horner). */
-typedef struct { const char *x; int n; const char *co[9]; } polynomial;
-
-static void polynomial_into(sbuf *b, const polynomial *p)
-{
-    int i;
-    for (i = 1; i < p->n; i++) sb_puts(b, "(");
-    sb_puts(b, p->co[0]);
-    for (i = 1; i < p->n; i++) sb_printf(b, " * %s + %s)", p->x, p->co[i]);
-}
-
 /* pnorm.c (Cody 1969) and qnorm.c (Wichura 1988, AS 241) of R's nmath: the numerator and the denominator of each of their
    three ratios. */
 #define QNORM_R "(0.180625 - (p - 0.5)*(p - 0.5))"
@@ -344,21 +348,13 @@ static const struct { const char *name, *args; const polynomial *p; const char *
 
 char *xtx_sql_macro(const char *name)
 {
-    const char *a[6];
-    sbuf b, p[6];
+    sbuf b;
     size_t i;
-    int j;
     for (i = 0; i < sizeof macros / sizeof macros[0] && strcmp(name, macros[i].name); i++) ;
     if (i == sizeof macros / sizeof macros[0]) return NULL;
     sb_init(&b);
     sb_printf(&b, "CREATE OR REPLACE TEMP MACRO %s(%s) AS (", name, macros[i].args);
-    for (j = 0; macros[i].p && j < 6; j++) {
-        sb_init(&p[j]);
-        polynomial_into(&p[j], macros[i].p + j);
-        a[j] = p[j].p;
-    }
-    fill(&b, macros[i].sql, a);
-    for (j = 0; macros[i].p && j < 6; j++) sb_free(&p[j]);
+    expand(&b, macros[i].sql, NULL, macros[i].p);
     sb_puts(&b, ")");
     return sb_take(&b);
 }
@@ -783,74 +779,6 @@ char *xtx_sql_parquet(int n, const char *const *files)
     return sb_take(&b);
 }
 
-/* The rows of a within Gram: the key as g, and the columns as x1, ... */
-static void within_rows(sbuf *b, const char *source, const char *filter, const char *key, int p, const char *const *x)
-{
-    int i;
-    sb_printf(b, " FROM (SELECT %s AS g", key);
-    for (i = 0; i < p; i++) sb_printf(b, ", CAST((%s) AS DOUBLE) AS x%d", x[i], i + 1);
-    sb_printf(b, " FROM %s AS s WHERE %s) AS input_rows", source, filter);
-}
-
-/* Moments within each group avoid subtracting large second moments.  Only a small number of groups, known already: the
-   state of a group is quadratic in p.  Values that are not finite or extreme are kept out of DuckDB's covariance kernel:
-   a group that is not complete sends the caller to the ordinary join. */
-char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
-                     int p, const char *const *x, double n)
-{
-    sbuf b;
-    int i, j, k = 0;
-    sb_init(&b);
-    /* For narrow matrices with many small groups a partition can avoid
-       building and joining a large table of means. Require cached counts.
-       SQLite covering indexes can still favor a join for singleton groups. */
-    if (p >= 1 && p <= 2 && groups >= 50000 && n >= groups && n <= 2.0 * groups &&
-        (dialect == xtx_sql_dialect("postgres") ||
-         (dialect == xtx_sql_dialect("sqlite") && n >= 1.5 * groups))) {
-        sb_puts(&b, "SELECT ");
-        for (j = 1; j <= p; j++) {
-            for (i = 1; i <= j; i++) {
-                sb_printf(&b, "CASE WHEN COUNT(v%d) = COUNT(*)", i);
-                if (i != j) sb_printf(&b, " AND COUNT(v%d) = COUNT(*)", j);
-                sb_printf(&b, " THEN COALESCE(SUM(v%d * v%d), 0) END AS p%d, ", i, j, ++k);
-            }
-        }
-        sb_puts(&b, "1 AS valid, COUNT(*) AS n FROM (SELECT ");
-        for (i = 1; i <= p; i++) {
-            if (i > 1) sb_puts(&b, ", ");
-            sb_printf(&b, "x%d - CASE WHEN COUNT(x%d) OVER grp = COUNT(*) OVER grp "
-                      "THEN SUM(x%d) OVER grp / COUNT(*) OVER grp END AS v%d", i, i, i, i);
-        }
-        within_rows(&b, source, filter, key, p, x);
-        sb_puts(&b, " WINDOW grp AS (PARTITION BY g)) AS centered");
-        return sb_take(&b);
-    }
-    if (!xtx_sql_has_group_covariance(dialect) || groups <= 0 || groups > 2000 || p < 1 || p > 3)
-        return sb_take(&b);
-    sb_puts(&b, "SELECT ");
-    for (i = 1; i <= p * (p + 1) / 2; i++) sb_printf(&b, "SUM(m%d) AS p%d, ", i, i);
-    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS n FROM (SELECT COUNT(*) AS n, ");
-    for (j = 1; j <= p; j++) {
-        for (i = 1; i <= j; i++) {
-            if (i == j) sb_printf(&b, "VAR_POP(v%d)", i);
-            else sb_printf(&b, "COVAR_POP(v%d, v%d)", i, j);
-            sb_printf(&b, " * COUNT(*) AS m%d, ", ++k);
-        }
-    }
-    for (i = 1; i <= p; i++) {
-        if (i > 1) sb_puts(&b, " AND ");
-        sb_printf(&b, "COUNT(v%d) = COUNT(*)", i);
-    }
-    /* (a missing key: the ordinary join refuses it) */
-    if (dialect == 0) sb_puts(&b, " AND NOT (" KEY_MISSING("g") ")");
-    sb_puts(&b, " AS ok FROM (SELECT g");
-    for (i = 1; i <= p; i++)
-        sb_printf(&b, ", CASE WHEN ABS(x%d) <= 1e6 THEN x%d END AS v%d", i, i, i);
-    within_rows(&b, source, filter, key, p, x);
-    sb_puts(&b, ") AS bounded GROUP BY g) AS moments");
-    return sb_take(&b);
-}
-
 /* ------------------------------------------------------------------------
    Tables that several statistics read
    ------------------------------------------------------------------------ */
@@ -1051,7 +979,7 @@ char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const
 /* The arguments of each: s a string, S strings, n a number, N numbers; ? it may be absent (no entries, or left out at
    the end). */
 static const struct { const char *op, *sig; } builders[] = {
-    {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
+    {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss?s?S"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
@@ -1114,9 +1042,6 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         if (q.dialect < 0 || (q.text && a[9].n != q.nkeys)) return -2;
         *out = xtx_sql_reduce(&q);
     }
-    else if (!strcmp(op, "within"))
-        *out = xtx_sql_within(xtx_sql_dialect(str(a)), num(a + 1), str(a + 2), str(a + 3), str(a + 4), a[5].n, a[5].s,
-                              a[6].n ? a[6].x[0] : 0);
     else if (!strcmp(op, "var_ok")) {
         if (a[4].n != a[3].n) return -2;
         *out = xtx_sql_var_ok(num(a), str(a + 1), a[2].n, a[2].s, a[3].n, a[3].s, ints(a + 4));

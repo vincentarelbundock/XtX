@@ -24,8 +24,8 @@ xtx_in_fork <- function() {
 ## threads do not exist (see r/src/init.c).
 xtx_max_threads <- function() .Call(C_xtx_omp_max_threads)
 
-## For the tests: the fewest rows of a chunk of a threaded reduction (8192;
-## also half of it per chunk of R's fill), set to `n` (unless NULL) so that
+## For the tests: the scheduling scale in rows (8192 by default).
+## Set to a smaller `n` (unless NULL) so that
 ## the threaded paths run on small data. Returns the previous value
 ## (invisibly when setting). Restore it with xtx_min_chunk_rows(8192).
 xtx_min_chunk_rows <- function(n = NULL) {

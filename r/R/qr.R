@@ -421,9 +421,8 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NUL
 ## the design of the shifted frame X~ = X T and T unit upper triangular, or
 ## NULL. As xtx_center() does for remote designs: only variables whose mean
 ## is large compared with their spread, and only when such a T exists
-## (checked on prototype rows built, like the shifted design, from the
-## frame's columns as stored).
-xtx_center_memory <- function(mt, mf, contrasts, cache = NULL) {
+## (from the terms themselves, or checked on prototype rows).
+xtx_center_memory <- function(mt, mf, contrasts, cache = NULL, design = NULL) {
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)
@@ -451,6 +450,20 @@ xtx_center_memory <- function(mt, mf, contrasts, cache = NULL) {
     hit <- xtx_center_cached(cache, means$shift)
     if (!is.null(hit)) {
         return(hit)
+    }
+    ## When removing a shifted variable always leaves an earlier term
+    ## with the same contrasts, the expansion needs no prototype solve.
+    if (!is.null(design)) {
+        shift <- means$shift
+        terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(mf)) - 1L)
+        if (!is.null(terms)) {
+            Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift, NULL)
+            if (is.null(Tm)) return(NULL)
+            if (!is.null(cache)) {
+                cache$center_closed[[xtx_center_key(shift)]] <- list(K = terms[[1L]], member = terms[[2L]], names = names(shift))
+            }
+            return(list(shift = shift, T = Tm))
+        }
     }
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt

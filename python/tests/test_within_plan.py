@@ -21,6 +21,6 @@ def test_small_known_groups_within():
                 out.output(gram=w.T @ w)
             if not shift:
                 assert len(d._log) == start + 1
-                assert "COVAR_POP" in d._log[-1]
+                assert "JOIN" in d._log[-1]
             w = d - g @ ((g.T @ d) / g.counts[:, None])
             np.testing.assert_allclose(out["gram"], w.T @ w, atol=1e-9)

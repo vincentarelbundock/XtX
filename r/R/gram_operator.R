@@ -22,16 +22,17 @@
 #' With q basis columns including the intercept and m observed groups,
 #' the operator stores m weighted q by q moment matrices. Subsequent
 #' products use these matrices and the term map without reading rows.
-#' The planner compares the number of terms touched by rows and
-#' grouped products. If joint grouping does not save work, additive
-#' designs can use a sparse triangle of pairwise crossproducts when
-#' the number of possible pairs is small enough to reduce term visits.
+#' The planner bounds the number of cells by comparing coefficient and
+#' moment visits per product with the work of reading the original rows.
+#' For additive designs it also considers a sparse triangle of pairwise
+#' crossproducts. When both representations fit, pairs must save at least
+#' one row pass in estimated work and fit within the cell storage budget.
 #' Otherwise products use the original rows. Set `cells = FALSE` to disable cross-factor summaries.
 #'
 #' For a full factorial with the same varying basis for every group,
 #' local Cholesky solves and a Schur complement for shared coefficients
 #' give an exact preconditioner when the blocks are well conditioned.
-#' Additive factors use separate marginal corrections. Empty groups,
+#' Additive cell plans use separate marginal corrections. Empty groups,
 #' rank loss, partial interactions or penalties that couple transformed
 #' coefficients can require simpler preconditioning. The Gram product
 #' always includes all terms and the original diagonal penalty.

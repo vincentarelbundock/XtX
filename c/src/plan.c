@@ -47,7 +47,7 @@ typedef struct {
     int *over;                   /* it needs nothing more: it has its value, or another step gives it */
     int *partner;                /* X b and diag(X V X') of one design */
     int *late, *work, *mark, *memo;
-    int marks, later;            /* later: a plan with values computed since the request began */
+    int marks;
     ints out;
 } plan;
 
@@ -115,15 +115,12 @@ static int split(const plan *P, int x, int *w, int *by)
         return v->design;
     }
     if (!readable(P, x) || kind(P, x) != XTX_EXPR_MUL || arity(P, x) != 2) return x;
-    for (int j = 0; j < 2; j++) {
-        int d = same(P, input(P, x, j)), o = same(P, input(P, x, 1 - j));
-        if (d < 0 && is_local(type_of(P, d)) && !(o < 0 && is_local(type_of(P, o)))) {
-            *w = o;
-            *by = x;
-            return d;
-        }
-    }
-    return x;
+    int a = same(P, input(P, x, 0)), b = same(P, input(P, x, 1));
+    int left = a < 0 && is_local(type_of(P, a)), right = b < 0 && is_local(type_of(P, b));
+    if (left == right) return x; /* exactly one operand must be an outside design */
+    *w = left ? b : a;
+    *by = x;
+    return left ? a : b;
 }
 
 /* The operands of a product X'Y, in the forms cross(X, Y), t(X) %*% Y and cross(X) (then y = x). */
@@ -177,8 +174,8 @@ static int response(const plan *P, int i, int *d, int *w, int *y)
     if (kind(P, i) == XTX_OP_GRAM || !crossed(P, i, &x, y, w)) return 0;
     *d = split(P, x, w, &by);
     if (!is_local(type_of(P, *d))) return 0;
-    x = split(P, *y, &x, &by);
-    return !is_local(type_of(P, x));
+    int scale;
+    return !is_local(type_of(P, split(P, *y, &scale, &by)));
 }
 
 /* ---- Writing the plan ---- */
@@ -187,8 +184,9 @@ static void put(ints *a, int x)
 {
     if (a->bad) return;
     if (a->n == a->cap) {
+        if (a->cap > INT_MAX / 2 || (size_t) a->cap > SIZE_MAX / sizeof(int) / 2) { a->bad = 1; return; }
         int cap = a->cap ? 2 * a->cap : 256;
-        int *y = cap > a->cap ? realloc(a->x, (size_t) cap * sizeof(int)) : NULL;
+        int *y = realloc(a->x, (size_t) cap * sizeof(int));
         if (!y) { a->bad = 1; return; }
         a->x = y;
         a->cap = cap;
@@ -360,8 +358,8 @@ static int row_program(plan *P, int a, int b)
     /* a logical vector scales no rows, but a host may take it as weights */
     if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && !is_number(h.type)))) return 0;
     if (!compile(&A, y, 0, &g) || !g.ndim || !is_number(g.type)) return 0;
-    /* Without X b the pair below is as fast or faster on a structured design. */
-    if (A.coef == NONE && ((a < 0 && A.nodes == A.inputs) || (P->later && type_of(P, d) == XTX_VALUE_DESIGN))) return 0;
+    /* A response alone with no operations needs no row program. */
+    if (a < 0 && A.nodes == A.inputs) return 0;
     int sum = related(P, A.mark), n = P->n;
     if (sum >= 0 && (!compile(&A, input(P, sum, 0), 0, &s) || !s.ndim || s.type == XTX_VALUE_INTEGER)) return 0;
     /* What a program computes is not kept: nothing else may need it. (compile() did not meet diag(w) X, so that one is
@@ -405,10 +403,7 @@ static void plan_row_programs(plan *P)
     for (int b = 0; b < P->n; b++) if (product_to_plan(P, b)) row_program(P, -1, b);
 }
 
-/* ---- X' diag(w) X with X' diag(w) Y, from one Gram matrix of [X Y] ---- */
-
-/* The pair copies the p x p block out of a larger matrix, which costs more than a second pass over few rows. */
-static int pair_pays(xtx_len n, xtx_len p) { return p * p <= 8 * n; }
+/* ---- X' diag(w) X with X' diag(w) Y, from shared moments ---- */
 
 /* The right hand side Y of X' diag(w) Y: `y` alone when the product has the weights already, or the other factor
    of diag(w) Y. NONE when the weights differ, or when w * Y is not a product of doubles: it can overflow (int8).
@@ -460,10 +455,10 @@ static int plan_pairs(plan *P)
         if (!product_to_plan(P, a) || kind(P, a) == XTX_OP_GRAM_DIAGONAL || !gram(P, a, &d, &w, &by) ||
             (w != NONE) != weighted || type_of(P, d) != XTX_VALUE_DESIGN) continue;
         const xtx_value *X = known(P, d), *v = known(P, w);
-        if (!pair_pays(X->rows, X->cols)) continue;
+        if (X->cols < 1 || X->cols >= INT_MAX) continue;
         if (v && (!is_column(v, X->rows) || (!is_number(v->type) && v->type != XTX_VALUE_LOGICAL))) continue;
         int *found = P->work, k = 0, later = 0;
-        xtx_len width = 0, most = X->cols > 8 ? X->cols : 8;
+        xtx_len width = 0;
         for (int b = 0; b < n; b++) {
             int d2, have, y;
             if (!product_to_plan(P, b) || !response(P, b, &d2, &have, &y) || d2 != d) continue;
@@ -479,13 +474,9 @@ static int plan_pairs(plan *P)
                 continue;
             }
             if (!is_number(u->type) || (u->ndim != 1 && u->ndim != 2) || u->rows != X->rows || u->cols < 1) continue;
-            /* A wide right hand side would only compute Y'Y to throw it away. */
-            if (width + u->cols > most) {
-                int wanted = 0;
-                for (int i = 0; i < n && !wanted && !width; i++)
-                    wanted = product_to_plan(P, i) && y >= 0 && response_gram(P, i, y, w);
-                if (!wanted) continue;
-            }
+            if (u->cols > INT_MAX - X->cols - width) continue;
+            /* Several operands require a contiguous copy in the host. */
+            if (width && (double) X->rows * (width + u->cols) * sizeof(double) > XTX_RED_MAX_BYTES) continue;
             width += u->cols;
             found[k++] = b;
         }
@@ -505,6 +496,9 @@ static int plan_pairs(plan *P)
             continue;
         }
         if (!k) continue;
+        /* Only an explicit response Gram needs an augmented square and
+           a copy of X'X. Otherwise assemble X'X and X'Y directly. */
+        int augment = X->cols <= X->rows / X->cols && width <= X->cols;
         int at = begin(P, XTX_STEP_GRAM);
         put(&P->out, a); put(&P->out, d); put(&P->out, w);
         for (int j = 0; j < k; j++) {
@@ -513,7 +507,7 @@ static int plan_pairs(plan *P)
             y = unweighted(P, y, w, have);
             put(&P->out, found[j]); put(&P->out, y); put(&P->out, 0);
             P->over[found[j]] = 1;
-            if (y >= 0) for (int i = 0; i < n; i++) if (product_to_plan(P, i) && response_gram(P, i, y, w)) {
+            if (augment && y >= 0) for (int i = 0; i < n; i++) if (product_to_plan(P, i) && response_gram(P, i, y, w)) {
                 put(&P->out, i); put(&P->out, y); put(&P->out, 1);
                 P->over[i] = 1;
             }
@@ -527,16 +521,6 @@ static int plan_pairs(plan *P)
 
 /* ---- Copies, constants and counts ---- */
 
-/* Does operation i take w as its argument `weights`? It must have one value per row there, while diag(w) X also takes a
-   number: the first cannot stand on the second unless w is known to be such a vector. */
-static int explicit(const plan *P, int i, int d, int w)
-{
-    int k = kind(P, i);
-    const xtx_value *v = known(P, w), *X = known(P, d);
-    return w != NONE && (k == XTX_OP_GRAM || k == XTX_OP_GRAM_DIAGONAL) &&
-        !(is_column(v, X->rows) && (is_number(v->type) || v->type == XTX_VALUE_LOGICAL));
-}
-
 /* The same Gram matrix twice, or its diagonal: it is computed once. */
 static void plan_copies(plan *P)
 {
@@ -544,18 +528,20 @@ static void plan_copies(plan *P)
         int d, w, by, d2, w2;
         P->copy[i] = -1;
         if (!pending(P, i) || !(P->stage[i] & 1) || has(P, i, XTX_OP_DECLINED) || !gram(P, i, &d, &w, &by)) continue;
-        int diagonal = kind(P, i) == XTX_OP_GRAM_DIAGONAL, own = explicit(P, i, d, w);
-        /* Of those that are the same, the first that checks the weights is computed, or else the first. */
+        /* Pick the first equivalent full Gram, including i itself. A scalar may
+           scale X but cannot be explicit weights. Until w is known to be a
+           vector, prefer a Gram that validates it, even for a diagonal. */
+        const xtx_value *v = known(P, w);
+        int check = w != NONE && !(is_column(v, known(P, d)->rows) && (is_number(v->type) || v->type == XTX_VALUE_LOGICAL));
+        int best = -1;
         for (int j = 0; j < P->n; j++) {
-            if (j == i || kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
+            if (kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
             if (pending(P, j) ? P->stage[j] != P->stage[i] : !has(P, j, XTX_OP_FRESH)) continue;
             if (!gram(P, j, &d2, &w2, &by) || d2 != d || w2 != w) continue;
-            if (explicit(P, j, d, w)) {
-                if (j < i || !own || diagonal) P->copy[i] = j;
-                break;
-            }
-            if (P->copy[i] < 0 && !own && (j < i || diagonal)) P->copy[i] = j;
+            if (!check || kind(P, j) == XTX_OP_GRAM) { best = j; break; }
+            if (best < 0 && kind(P, i) != XTX_OP_GRAM_DIAGONAL) best = j;
         }
+        if (best != i) P->copy[i] = best;
     }
 }
 
@@ -634,18 +620,18 @@ static void run(plan *P, int i)
     finish(P, i);
 }
 
-/* Operations of stage s that `to` needs, in their order. Returns whether `not` is among them. */
-static int needs(plan *P, int to, int not, int s, int execute)
+/* Run the prerequisites of the second prediction only if none needs the first. */
+static int prepare_pair(plan *P, int first, int second, int s)
 {
     int *need = P->work;
-    memset(need, 0, (size_t) (to + 1) * sizeof(int));
-    need[to] = 1;
-    for (int i = to; i >= 0; i--) if (need[i] && pending(P, i) && P->stage[i] == s) {
-        if (i == not) return 1;
+    memset(need, 0, (size_t) (second + 1) * sizeof(int));
+    need[second] = 1;
+    for (int i = second; i >= 0; i--) if (need[i] && pending(P, i) && P->stage[i] == s) {
+        if (i == first) return 0;
         for (int j = 0; j < arity(P, i); j++) if (input(P, i, j) >= 0) need[input(P, i, j)] = 1;
     }
-    if (execute) for (int i = 0; i < to; i++) if (need[i] && pending(P, i) && P->stage[i] == s) run(P, i);
-    return 0;
+    for (int i = 0; i < second; i++) if (need[i] && pending(P, i) && P->stage[i] == s) run(P, i);
+    return 1;
 }
 
 static void plan_algebra(plan *P, int s)
@@ -653,12 +639,9 @@ static void plan_algebra(plan *P, int s)
     for (int i = 0; i < P->n; i++) {
         if (!pending(P, i) || P->stage[i] != s || P->late[i]) continue;
         int j = P->partner[i];
-        if (j >= 0 && pending(P, j) && !P->late[j] && !needs(P, j, i, s, 0)) {
-            needs(P, j, i, s, 1);
-            int q = kind(P, i) == XTX_OP_QUADRATIC ? i : j, at = begin(P, XTX_STEP_PREDICT);
-            put(&P->out, i + j - q);
-            put(&P->out, q);
-            end(P, at);
+        if (j >= 0 && pending(P, j) && !P->late[j] && prepare_pair(P, i, j, s)) {
+            int quadratic = kind(P, i) == XTX_OP_QUADRATIC;
+            step(P, XTX_STEP_PREDICT, quadratic ? j : i, quadratic ? i : j);
             finish(P, i);
             finish(P, j);
         } else run(P, i);
@@ -704,23 +687,24 @@ static void plan_requested(plan *P, int late)
 /* `plain`: each operation by itself, without passes, copies or another plan. */
 static void plan_steps(plan *P, int plain)
 {
-    if (plain) for (int i = 0; i < P->n; i++) P->copy[i] = -1;
+    if (plain) for (int i = 0; i < P->n; i++) P->copy[i] = P->partner[i] = -1;
     else plan_copies(P);
     count_uses(P);
     plan_constants(P);
     plan_counts(P);
     int again = 0;
-    for (int s = 0; s <= P->max && !again; s += 2) {
+    if (!plain) {
+        plan_row_programs(P);
+        again = plan_pairs(P);
+        sweep(P);
+        /* Partners share a stage, so running earlier stages cannot change a later pairing. */
+        plan_predictions(P);
+    }
+    for (int s = 0; s <= P->max; s += 2) {
         if (s && !plain && asks_again(P, s + 1)) { again = 1; break; }
-        if (!s && !plain) {
-            plan_row_programs(P);
-            again = plan_pairs(P);
-            sweep(P);
-        }
-        if (plain) for (int i = 0; i < P->n; i++) P->partner[i] = -1;
-        else plan_predictions(P);
         plan_algebra(P, s);
-        if (!again) plan_reductions(P, s + 1);
+        if (again) break;
+        plan_reductions(P, s + 1);
     }
     if (again) {
         step(P, XTX_STEP_AGAIN, 0, NONE);
@@ -786,7 +770,6 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
         if (m - pos < 3 || graph[pos + 1] < 0 || graph[pos + 1] > 1 || graph[pos + 2] < 0 || graph[pos + 2] > m - pos - 3 ||
             state[i] < 0 || state[i] > 31) goto done;
         P.at[i] = pos;
-        P.later |= state[i] & XTX_OP_FRESH;
         for (int j = 0; j < graph[pos + 2]; j++)
             if (graph[pos + 3 + j] >= i || graph[pos + 3 + j] < -outsides) goto done;
         pos += 3 + graph[pos + 2];

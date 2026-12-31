@@ -20,6 +20,7 @@
 /* The most steps of refinement, and passes over the data. */
 #define XTX_QR_STEPS 3
 #define XTX_QR_PASSES 6
+#define XTX_QR_BATCH 32  /* columns per host product or residual check */
 
 /* A scaled sum of squares avoids overflowing or losing small columns
    when measuring suspect residuals. */
@@ -64,8 +65,11 @@ double xtx_center_shift(xtx_len n, const double *x)
 
 int xtx_center_rows(xtx_len p)
 {
+    /* The prototype and shifted copy each hold up to 16 million doubles.
+       Keep the oversampling and minimum for rare levels in narrow designs. */
     if (p <= 0 || p > 2000) return 0;
-    return p < 50 ? 200 : 4 * (int) p;
+    int rows = 4 * (int) p;
+    return rows < 200 ? 200 : rows;
 }
 
 /* The column of an interaction can contain both unit entries and a
@@ -99,6 +103,61 @@ int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *
             if (i >= j && fabs(T[k] - (i == j)) > 1e-8 * s) return 0;
             out[k] = i >= j ? (i == j) : (fabs(T[k]) < 1e-10 * s ? 0. : T[k]);
         }
+    }
+    return 1;
+}
+
+/* Does b have the columns of a with numeric component d removed?
+   Dropping a scalar leaves every column stride unchanged. A factor can
+   have different contrasts in different terms, even at the same width. */
+static int without_numeric(const sterm *a, int d, const sterm *b)
+{
+    if (b->nn != a->nn - 1 || b->nf != a->nf || b->count != a->count) return 0;
+    for (int i = 0; i < b->nn; i++) {
+        int j = i + (i >= d);
+        if (a->nvar[j] != b->nvar[i] || a->nnc[j] != b->nnc[i] || a->nstride[j] != b->nstride[i]) return 0;
+    }
+    for (int f = 0; f < a->nf; f++) {
+        if (a->fvar[f] != b->fvar[f] || a->nrc[f] != b->nrc[f] || a->fnc[f] != b->fnc[f] ||
+            a->fstride[f] != b->fstride[f] || a->adj[f] != b->adj[f] || !a->cmap[f] != !b->cmap[f]) return 0;
+        size_t n = a->nrc[f];
+        if (a->cmap[f]) {
+            if (a->cmap[f] != b->cmap[f] && memcmp(a->cmap[f], b->cmap[f], n * sizeof(int))) return 0;
+        } else if (a->cm[f] != b->cm[f] && memcmp(a->cm[f], b->cm[f], n * a->fnc[f] * sizeof(double))) return 0;
+    }
+    return 1;
+}
+
+/* Build the unit-shift transform for xtx_center_closed, one variable at
+   a time. Replacing x by x-1 subtracts the earlier term without x, with
+   all previous substitutions already applied to both terms. Thus x:z
+   becomes x:z - z - (x - 1). Otherwise leave the transform to the host. */
+int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member)
+{
+    size_t p = S->p;
+    memset(K, 0, p * p * sizeof(double));
+    memset(member, 0, p * nv * sizeof(int));
+    for (size_t j = 0; j < p; j++) K[j * p + j] = 1.;
+    for (int v = 0; v < nv; v++) {
+        int found = 0;
+        for (int t = 0; t < S->nt; t++) {
+            const sterm *a = &S->t[t];
+            if (!a->count) continue;
+            for (int d = 0; d < a->nn; d++) {
+                if (a->nvar[d] != vars[v]) continue;
+                if (a->nnc[d] != 1 || member[(size_t) a->off * nv + v]) return 0;
+                int u = 0;
+                while (u < t && !without_numeric(a, d, &S->t[u])) u++;
+                if (u == t) return 0;
+                found = 1;
+                for (int c = 0; c < a->count; c++) {
+                    size_t j = a->off + c, k = S->t[u].off + c;
+                    member[j * nv + v] = 1;
+                    for (size_t i = 0; i <= k; i++) K[j * p + i] -= K[k * p + i];
+                }
+            }
+        }
+        if (!found) return 0;
     }
     return 1;
 }
@@ -147,11 +206,11 @@ static double gram_error(double n)
 /* Judge k suspects (1-based) from their residual and column norms measured in
    the data: 0 for underflow, 1 when none is independent (the factorization
    stands), 2 when one is. */
-static int recheck(const double *diag, int k, const int *suspects, const double *res, const double *norm, double tol)
+static int recheck(const double *G, size_t stride, int k, const int *suspects, const double *res, const double *norm, double tol)
 {
     int out = 1;
     for (int i = 0; i < k; i++) {
-	if (norm[i] > 0 && !(diag[suspects[i] - 1] > 0)) return 0;
+	if (norm[i] > 0 && !(G[(suspects[i] - 1) * stride] > 0)) return 0;
 	/* dqrdc2 keeps a tie, but a zero residual never adds rank. */
 	double ratio = norm[i] > 0 ? res[i] / norm[i] : 0;
 	if (ratio > 0 && ratio >= tol) out = 2;
@@ -319,11 +378,11 @@ static double kappa2(int k, int ld, const double *R)
    about 1e4, and rounding passes for a residual above suspect_band().
    b (k values): scratch. */
 static double judge_error(int p, int k, double n, const double *G, int j, const int *acc,
-			  const double *Rw, const double *x, double *b)
+			  const double *R, const double *x, double *b)
 {
     double size = sqrt(G[j + (xtx_len) j * p]);
     memcpy(b, x, sizeof(double) * (size_t) k);
-    solve_upper(k, p, Rw, b);
+    solve_upper(k, p, R, b);
     for (int a = 0; a < k; a++) size += fabs(b[a]) * sqrt(G[acc[a] + (xtx_len) acc[a] * p]);
     return gram_error(n) * size * size;
 }
@@ -342,76 +401,60 @@ static double judge_error(int p, int k, double n, const double *G, int j, const 
    rounding error (judge_error()), cannot be judged from G (nor can a zero
    norm in G, which can be underflow).  Such a column is provisionally moved
    and listed in the result for the caller to check, with recheck(), but for
-   one with dres[j] = 0, known to be zero (the others: NaN).
+   one known to be zero.
 
    Output: R (p x p, column-major) is upper triangular in pivoted order, with
    zeros below the diagonal and in the block of the moved columns' residuals;
    pivot (p values) and suspects (*nsus values) are 1-based; the return value
    is the rank.  Scratch memory comes from xtx_alloc(). */
-static int chol_pivot(int p, const double *G, double tol, double n, const double *dres,
+static int chol_pivot(int p, const double *G, double tol, double n, int trust_zeros,
 		      double *R, int *pivot, int *suspects, int *nsus)
 {
     double band = suspect_band(tol);
     int p1 = p > 0 ? p : 1, lup = n < p ? (int) n : p;
     int *acc = (int *) xtx_alloc(p1, sizeof(int));
     int *rej = (int *) xtx_alloc(p1, sizeof(int));
-    int *sus = suspects;
-    int *rest = (int *) xtx_alloc(p1, sizeof(int));
-    double *Rw = (double *) xtx_alloc((size_t) p * p1, sizeof(double));
-    double *x = (double *) xtx_alloc(p1, sizeof(double));
     double *coef = (double *) xtx_alloc(p1, sizeof(double));
-    int k = 0, nrej = 0, ns = 0, nrest = 0;
+    int k = 0, nrej = 0, ns = 0, j = 0;
 
     /* Both triangular solves can take cubic time. Poll between columns,
        outside the dot products. */
-    for (int j = 0; j < p; j++) {
+    for (; j < p && k < lup; j++) {
 	if (xtx_check_interrupt && j % 8 == 0) xtx_check_interrupt();
-	if (k >= lup) {
-	    rest[nrest++] = j;
+	double gjj = G[j + (xtx_len) j * p];
+	if (gjj == 0 && trust_zeros) {
+	    rej[nrej++] = j;
 	    continue;
 	}
-	double gjj = G[j + (xtx_len) j * p];
-	/* forward substitution: x = R11^-T G[acc, j] */
+	/* Solve in the next free column. Rejected columns are overwritten. */
+	double *x = R + (size_t) k * p;
 	for (int a = 0; a < k; a++) x[a] = G[acc[a] + (xtx_len) j * p];
-	solve_trans(k, p, Rw, x);
+	solve_trans(k, p, R, x);
 	double d = gjj - dot(k, x, x);
-	if (dres[j] == 0) {
-	    rej[nrej++] = j;
-	} else if (d <= band * gjj || d <= judge_error(p, k, n, G, j, acc, Rw, x, coef)) {
-	    /* within rounding of the rule: the caller checks it against the
-	       data */
-	    sus[ns++] = j;
-	    rej[nrej++] = j;
-	} else if (gjj > 0.0 && isfinite(d)) { /* (the band is above the rule) */
-	    double *rk = Rw + (size_t) k * p;
-	    memcpy(rk, x, sizeof(double) * (size_t) k);
-	    rk[k] = sqrt(d);
+	if (d <= band * gjj || d <= judge_error(p, k, n, G, j, acc, R, x, coef)) {
+	    suspects[ns++] = j + 1;
+	} else if (gjj > 0.0 && isfinite(d)) {
+	    x[k] = sqrt(d);
+	    memset(x + k + 1, 0, sizeof(double) * (p - k - 1));
 	    acc[k++] = j;
-	} else {
-	    rej[nrej++] = j;
+	    continue;
 	}
+	rej[nrej++] = j;
     }
 
-    for (int a = 0; a < k; a++) {
-	if (xtx_check_interrupt && a % 8 == 0) xtx_check_interrupt();
-	double *col = R + (xtx_len) a * p;
-	memcpy(col, Rw + (size_t) a * p, sizeof(double) * (a + 1));
-	memset(col + a + 1, 0, sizeof(double) * (p - a - 1));
-    }
     /* columns not taken, in pivoted order (untested, then moved):
        R12 = R11^-T G[acc, j] */
     for (int a = 0; a < k; a++) pivot[a] = acc[a] + 1;
-    for (int q = 0; q < nrest; q++) pivot[k + q] = rest[q] + 1;
-    for (int q = 0; q < nrej; q++) pivot[k + nrest + q] = rej[q] + 1;
+    for (int q = j; q < p; q++) pivot[q - nrej] = q + 1;
+    for (int q = 0; q < nrej; q++) pivot[p - nrej + q] = rej[q] + 1;
     for (int q = k; q < p; q++) {
 	if (xtx_check_interrupt && q % 8 == 0) xtx_check_interrupt();
 	int j = pivot[q] - 1;
 	double *col = R + (xtx_len) q * p;
 	memset(col + k, 0, sizeof(double) * (p - k));
 	for (int a = 0; a < k; a++) col[a] = G[acc[a] + (xtx_len) j * p];
-	solve_trans(k, p, Rw, col);
+	solve_trans(k, p, R, col);
     }
-    for (int q = 0; q < ns; q++) suspects[q]++;
     *nsus = ns;
     return k;
 }
@@ -626,13 +669,14 @@ typedef struct {
 } design;
 
 /* P = X'(X W) for the coefficients W (k x h) of k columns of X, or of the
-   shifted design, 32 columns at a time. */
+   shifted design, one batch at a time. */
 static void products(const design *D, int shifted, int k, const int *cols, int h, const double *W, double *P)
 {
     size_t p = D->p, k1 = k;
-    double *M = (double *) xtx_alloc(p * 32, sizeof(double));
-    for (int i = 0; i < h; i += 32) {
-	int b = h - i < 32 ? h - i : 32;
+    void *mark = xtx_mark();
+    double *M = (double *) xtx_alloc(p * (h < XTX_QR_BATCH ? h : XTX_QR_BATCH), sizeof(double));
+    for (int i = 0; i < h; i += XTX_QR_BATCH) {
+	int b = h - i < XTX_QR_BATCH ? h - i : XTX_QR_BATCH;
 	memset(M, 0, sizeof(double) * p * b);
 	for (int u = 0; u < b; u++)
 	    for (int a = 0; a < k; a++) M[cols[a] - 1 + u * p] = W[a + (i + u) * k1];
@@ -640,9 +684,10 @@ static void products(const design *D, int shifted, int k, const int *cols, int h
 	for (int u = 0; u < b; u++)
 	    for (int a = 0; a < k; a++) P[a + (i + u) * k1] = M[cols[a] - 1 + u * p];
     }
+    xtx_release(mark);
 }
 
-/* Residual and column norms of m <= 32 suspects for recheck(): project them
+/* Residual and column norms of m <= XTX_QR_BATCH suspects for recheck(): project them
    on the columns accepted before each, and correct the projection from the
    data until the residuals are settled (once, but for columns that X'X barely
    tells apart); infinite when they never are. */
@@ -650,9 +695,10 @@ static void residuals(const design *D, const double *G, const double *R, int ran
 		      int m, const int *suspects, double tol, double *res, double *norm)
 {
     size_t p = D->p;
+    void *mark = xtx_mark();
     double *M = (double *) xtx_alloc(p * m * 2, sizeof(double)), *H = (double *) xtx_alloc(p * m, sizeof(double));
-    double *x = (double *) xtx_alloc(p, sizeof(double)), step[32], last[32], all[64];
-    int before[32], zero = 0, done = 0;
+    double *x = (double *) xtx_alloc(p, sizeof(double)), step[XTX_QR_BATCH], last[XTX_QR_BATCH], all[2 * XTX_QR_BATCH];
+    int before[XTX_QR_BATCH], zero = 0, done = 0;
     memset(M, 0, sizeof(double) * p * m * 2);
     for (int u = 0; u < m; u++) {
 	int j = suspects[u] - 1, a = 0;
@@ -684,9 +730,10 @@ static void residuals(const design *D, const double *G, const double *R, int ran
 	    if (first && norm[u] == 0) norm[u] = last[u] = all[m + z++];
 	}
 	done = settled(m, res, norm, step, last, tol);
-	memcpy(last, step, sizeof last);
+	if (!done) for (int u = 0; u < m; u++) last[u] = step[u];
     }
     for (int u = 0; done < 0 && u < m; u++) res[u] = INFINITY;
+    xtx_release(mark);
 }
 
 /* The pivoted Cholesky factor of G = X'X with lm()'s rule (chol_pivot()), whose
@@ -697,21 +744,18 @@ static void residuals(const design *D, const double *G, const double *R, int ran
 static int gram_factor(const design *D, int remote, const double *G, double tol, double n,
 		       double *R, int *pivot, double *loss)
 {
-    int p = D->p, blocked = p >= 128 && n >= p, m = 0, z = 0;
+    int p = D->p, blocked = p > 0 && n >= p, m = 0, z = 0;
     size_t p1 = p;
-    double *diag = (double *) xtx_alloc(p1 + 1, sizeof(double)), *dres = (double *) xtx_alloc(p1 + 1, sizeof(double));
-    int *found = (int *) xtx_alloc(p1 + 1, sizeof(int)), *suspects = (int *) xtx_alloc(p1 + 1, sizeof(int));
-    double smallest = -1, res[32], norm[32];
+    double smallest = -1, res[XTX_QR_BATCH], norm[XTX_QR_BATCH];
     for (int j = 0; j < p; j++) {
-	double d = diag[j] = G[j * (p1 + 1)];
+	double d = G[j * (p1 + 1)];
 	/* Only a design in memory can be factored in another way. */
 	if (!remote && (d > 1e280 || (d > 0 && d < 1e-280))) return -1;
 	if (!(d > 0)) blocked = 0;
 	/* A zero norm needs no recheck if underflow is ruled out. */
 	if (d == 0 && !remote && smallest < 0) D->ask(D->host, "smallest", 0, NULL, &smallest, 1);
-	dres[j] = d == 0 && smallest > 0 && smallest * smallest > 1e-300 ? 0 : NAN;
     }
-    /* A wide design of full rank needs no pivoting: its factor by blocks is
+    /* A design of full rank needs no pivoting: its factor by blocks is
        taken when it leaves no column in doubt, with an extra margin above the
        band of suspects for differences in rounding.  With R's columns scaled
        to unit norm, judge_error() leaves none when |R^-1|_1^2 < 1 /
@@ -720,20 +764,23 @@ static int gram_factor(const design *D, int remote, const double *G, double tol,
 	memcpy(R, G, sizeof(double) * p1 * p);
 	int ok = chol_upper(p, R);
 	for (int j = 0; ok && j < p; j++) {
-	    if (!(R[j * (p1 + 1)] > sqrt(2 * suspect_band(tol) * diag[j]))) ok = 0;
+	    if (!(R[j * (p1 + 1)] > sqrt(2 * suspect_band(tol) * G[j * (p1 + 1)]))) ok = 0;
 	    pivot[j] = j + 1;
 	}
 	if (ok && (*loss = kappa2(p, p, R)) < 1 / gram_error(n)) return p;
     }
-    int rank = chol_pivot(p, G, tol, n, dres, R, pivot, found, &m);
+    int *found = xtx_alloc(p1 + 1, sizeof(int));
+    int trust_zeros = smallest > 0 && smallest * smallest > 1e-300;
+    int rank = chol_pivot(p, G, tol, n, trust_zeros, R, pivot, found, &m);
     /* Blocks of suspects, those with a zero norm first, until one is
        independent. */
-    for (int i = 0; i < m; i++) if (diag[found[i] - 1] == 0) suspects[z++] = found[i];
-    for (int i = 0; i < m; i++) if (diag[found[i] - 1] != 0) suspects[z++] = found[i];
-    for (int i = 0; i < m; i += 32) {
-	int b = m - i < 32 ? m - i : 32;
+    int *suspects = xtx_alloc((size_t) m + 1, sizeof(int));
+    for (int i = 0; i < m; i++) if (G[(found[i] - 1) * (p1 + 1)] == 0) suspects[z++] = found[i];
+    for (int i = 0; i < m; i++) if (G[(found[i] - 1) * (p1 + 1)] != 0) suspects[z++] = found[i];
+    for (int i = 0; i < m; i += XTX_QR_BATCH) {
+	int b = m - i < XTX_QR_BATCH ? m - i : XTX_QR_BATCH;
 	residuals(D, G, R, rank, pivot, b, suspects + i, tol, res, norm);
-	int verdict = recheck(diag, b, suspects + i, res, norm, tol);
+	int verdict = recheck(G, p1 + 1, b, suspects + i, res, norm, tol);
 	if (verdict == 0) return -1;
 	if (verdict == 2) {
 	    *loss = INFINITY;
@@ -758,20 +805,15 @@ static void unshift(int m, int k, const int *cols, int p, const double *T, doubl
     }
 }
 
-static int all_finite(size_t n, const double *x)
-{
-    for (size_t i = 0; i < n; i++) if (!isfinite(x[i])) return 0;
-    return 1;
-}
-
 /* T and X~'X~ of the shifted design X~ = X T, or 0 without one. */
 static int shift(const design *D, double **T, double **Gs)
 {
     size_t p2 = (size_t) D->p * D->p;
     *T = (double *) xtx_alloc(p2 + 1, sizeof(double));
+    if (!D->ask(D->host, "shift", 0, NULL, *T, p2)) return 0;
     *Gs = (double *) xtx_alloc(p2 + 1, sizeof(double));
-    return D->ask(D->host, "shift", 0, NULL, *T, p2) && D->ask(D->host, "shifted gram", 0, NULL, *Gs, p2) &&
-	all_finite(p2, *Gs);
+    return D->ask(D->host, "shifted gram", 0, NULL, *Gs, p2) &&
+	xtx_core_all_finite(*Gs, p2);
 }
 
 /* in[j] is 1 for the first `rank` columns of the pivot, 0 for the others. */
@@ -815,11 +857,12 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
     } else {
 	ask(host, "gram", 0, NULL, G, p1 * p);
     }
-    if (!all_finite(p1 * p, G)) return XTX_QR_NOT_FINITE;
+    if (!xtx_core_all_finite(G, p1 * p)) return XTX_QR_NOT_FINITE;
     ask(host, "rows", 0, NULL, &n, 1);
     double loss;
-    int rank = gram_factor(&D, remote, G, tol, n, R, pivot, &loss), sure = loss < INFINITY;
+    int rank = gram_factor(&D, remote, G, tol, n, R, pivot, &loss);
     if (rank < 0) return XTX_QR_NO_FACTOR;
+    int sure = loss < INFINITY;
     if (sure && rank == 0) return 0;
 
     /* The normal equations lose about kappa^2 * eps (kappa: the condition number
@@ -848,20 +891,31 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
     double *B = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
     for (int j = 0; j < k; j++)
 	for (int i = 0; i < k; i++) S[i + j * k1] = (shifted ? Gs : G)[cols[i] - 1 + (cols[j] - 1) * p1];
-    memcpy(A, S, sizeof(double) * k1 * k);
-    int enough = shifted && sure && chol_upper(k, A) && kappa2(k, k, A) <= XTX_QR_AGAIN;
+    int enough = 0;
+    if (shifted && sure) {
+	memcpy(A, S, sizeof(double) * k1 * k);
+	enough = chol_upper(k, A) && kappa2(k, k, A) <= XTX_QR_AGAIN;
+    }
     if (!enough) {
-	double *W = (double *) xtx_alloc(k1 * k + 1, sizeof(double)), *P = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
-	int *order = (int *) xtx_alloc(k1 + 1, sizeof(int)), h = split(k, S, B, order, W), again = h;
+	/* A is overwritten after the passes and S is dead after split.
+	   Use them for the basis and its products, each at most k by k. */
+	double *W = A, *P = S;
+	int *order = (int *) xtx_alloc(k1 + 1, sizeof(int));
+	void *mark = xtx_mark();
+	int h = split(k, S, B, order, W), again = h;
+	xtx_release(mark);
 	for (int i = 0; i < XTX_QR_PASSES && again > 0; i++) {
 	    products(&D, shifted, k, cols, h, W, P);
 	    again = pass(k, h, tol, order, P, W, B);
+	    xtx_release(mark);
 	}
 	if (again < 0) return XTX_QR_NO_FACTOR;
 	for (int j = 0; j < k; j++) memcpy(A + (order[j] - 1) * k1, B + j * k1, sizeof(double) * k1);
     }
-    memcpy(B, A, sizeof(double) * k1 * k);
-    if (shifted) unshift(k, k, cols, p, T, B);
+    if (shifted) {
+	memcpy(B, A, sizeof(double) * k1 * k);
+	unshift(k, k, cols, p, T, B);
+    } else B = A;
     if (!enough) {
 	rank = rule(k, k, p, cols, n, sure ? 0 : tol, B, pivot);
 	kept(p, rank, pivot, in);

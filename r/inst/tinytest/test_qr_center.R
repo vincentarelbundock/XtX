@@ -354,3 +354,27 @@ local({
     expect_null(XtX:::xtx_center_cached(cache, c(x = 1)))
     expect_null(XtX:::xtx_center_sample(list(p = 2001L)))
 })
+
+# The expansion of a product of shifted variables uses the same contrast
+# columns in each lower-order term, including dense contrasts. It works
+# even when some levels have no rows.
+da <- data.frame(x = 100L + rep(1:4, 6), z = 5.5 + rep(c(-1, 1), 12), f = gl(3, 8, 24))
+levels(da$f) <- c("a", "b", "c", "unused")
+for (ct in c("contr.sum", "contr.treatment")) {
+    Da <- design_matrix(~ x * z * f, da, contrasts.arg = list(f = ct))
+    h <- .Call(XtX:::C_xtx_center_terms, Da, match(c("x", "z"), names(Da$vars)) - 1L)
+    expect_false(is.null(h))
+    a <- xtx_p_center(Da)
+    expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)
+}
+# With no z main effect, shifting x in x:z has no earlier term to subtract.
+Da <- design_matrix(~ x + x:z, da)
+expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
+
+# The full dummy columns of f:x use both the intercept and contrasts
+# of f. The prototype can recover this change of basis.
+set.seed(91)
+Da <- design_matrix(~ f + f:x, droplevels(da))
+expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
+a <- xtx_p_center(Da)
+expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)

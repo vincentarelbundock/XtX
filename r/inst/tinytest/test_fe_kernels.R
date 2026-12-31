@@ -90,7 +90,7 @@ expect_equal(unname(as.list(ct$levels)), unname(as.list(lv)), check.attributes =
 
 # ---- sums of the FE fits on several threads (xtx_fe_gsum(),
 # xtx_fe_struct_gsum(), xtx_fe_crosstabs()), with
-# chunks of at least 64 rows (XtX:::xtx_min_chunk_rows(), 8192 by default;
+# scheduling scale lowered to 64 rows (XtX:::xtx_min_chunk_rows(), 8192 by default;
 # the structured sums split the rows in blocks of 2048 rows: 4 blocks)
 old_threads <- design_threads()
 old_chunk <- XtX:::xtx_min_chunk_rows(64)

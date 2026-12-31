@@ -49,7 +49,7 @@ static inline double to_double(uint64_t u)
 static int load(const xtx_key *k, xtx_len from, int m, uint64_t *u)
 {
     int missing = 0;
-    if (k->kind == XTX_KEY_INT) {
+    if (k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES) {
 	const int *x = (const int *) k->x + from;
 	if (k->na) for (int i = 0; i < m; i++) missing |= x[i] == INT_MIN;
 	for (int i = 0; i < m; i++) u[i] = from_int(x[i]);
@@ -83,16 +83,7 @@ static int load(const xtx_key *k, xtx_len from, int m, uint64_t *u)
    work arrays of the same length. */
 static void sort_keys(uint64_t *k, int *o, int m, uint64_t *k2, int *o2)
 {
-    if (m < 64) {
-	for (int i = 1; i < m; i++) {
-	    uint64_t ki = k[i];
-	    int oi = o[i], j = i;
-	    for (; j > 0 && k[j - 1] > ki; j--) { k[j] = k[j - 1]; o[j] = o[j - 1]; }
-	    k[j] = ki;
-	    o[j] = oi;
-	}
-	return;
-    }
+    if (m <= 1) return;
     /* by byte, from the last: a byte that is the same everywhere is skipped */
     enum { BYTES = 8 };
     int count[BYTES][256];
@@ -123,6 +114,14 @@ static void sort_keys(uint64_t *k, int *o, int m, uint64_t *k2, int *o2)
    the code points in UTF-8, and of the C locale). Eight bytes at a time. */
 static void sort_texts(const char *const *s, size_t at, int *o, int m, uint64_t *k, uint64_t *k2, int *o2)
 {
+    /* Prefix collisions often leave pairs. One comparison orders both
+       suffixes without a radix histogram per pair. */
+    if (m == 2) {
+        if (strcmp(s[o[0]] + at, s[o[1]] + at) > 0) {
+            int t = o[0]; o[0] = o[1]; o[1] = t;
+        }
+        return;
+    }
     while (m > 1) {
 	for (int i = 0; i < m; i++) {
 	    const unsigned char *c = (const unsigned char *) s[o[i]] + at;
@@ -211,19 +210,17 @@ TABLE_PASSES(double, double)
 
 enum { TABLE, HASH, MISSING };
 
-/* The way to code a variable: by a table for whole numbers in a range not
-   much larger than the rows (and for the codes of a factor), by hashing for
-   other values. lo: the first value of the table, hi: the last. */
+/* Limit the map to four ints per row, even for a sparse subset of factor
+   codes. Wider spans use hashing and sorting of observed levels only. */
 static int choose(const xtx_key *k, xtx_len n, uint64_t *lo, uint64_t *hi)
 {
-    double most = 4.0 * (double) n > 1e6 ? 4.0 * (double) n : 1e6;
-    if (most > INT_MAX / 2) most = INT_MAX / 2;
+    uint64_t most = n > INT_MAX / 8 ? INT_MAX / 2 : 4 * (uint64_t) n;
     if (k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES) {
 	int a, b;
 	range_int((const int *) k->x, n, &a, &b);
 	*lo = from_int(a);
 	*hi = from_int(b);
-	if (k->kind == XTX_KEY_CODES) return a < 1 || b > k->G ? MISSING : TABLE;
+	if (k->kind == XTX_KEY_CODES && (a < 1 || b > k->G)) return MISSING;
 	if (k->na && a == INT_MIN) return MISSING;
     } else if (k->kind == XTX_KEY_INT64) {
 	int64_t a, b;
@@ -248,7 +245,7 @@ static int choose(const xtx_key *k, xtx_len n, uint64_t *lo, uint64_t *hi)
     } else {
 	return HASH;
     }
-    return (double) (*hi - *lo) < most ? TABLE : HASH;
+    return *hi - *lo < most ? TABLE : HASH;
 }
 
 static void code_table(const xtx_key *k, xtx_len n, uint64_t lo, int R, int *out, coding *c)
@@ -321,7 +318,7 @@ static int code_hash(const xtx_key *k, xtx_len n, int *out, coding *c)
     uint64_t u[BATCH];
     int room = 512, G = 0, last = -1, text = k->kind == XTX_KEY_TEXT;
     uint64_t *level = (uint64_t *) xtx_alloc((size_t) room, sizeof(uint64_t));
-    xtx_len *first = (xtx_len *) xtx_alloc((size_t) room, sizeof(xtx_len)); /* (of a text) */
+    xtx_len *first = text ? (xtx_len *) xtx_alloc((size_t) room, sizeof(xtx_len)) : NULL;
     int *count = (int *) xtx_alloc((size_t) room, sizeof(int));
     size_t cap = (size_t) room * 2;
     slot *table = new_table(cap, level, 0);

@@ -881,35 +881,11 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     return _core.cross(_core_design(x), _core_design(y), w, n_threads())
 
 
-def _row_entries(D: Design) -> float:
-    """The entries of a row of a structured design: per term, the product of its components' columns (one for a
-    factor whose contrasts are an index map)."""
-    a = 0.0
-    for _off, _count, comps in D._core_design().terms:
-        e = 1.0
-        for c in comps:
-            if c[0] == "f":
-                e *= 1.0 if isinstance(c[3], tuple) else float(np.shape(c[3])[1])
-            else:
-                e *= float(np.shape(c[2])[1]) if np.ndim(c[2]) == 2 else 1.0
-        a += e
-    return a
-
-
-def _sel_pays(x: Any, na: int, nb: int, w: Any, *, symmetric: bool = False) -> bool:
-    """Ask the core whether to use the selected columns, estimating row cost only on demand."""
-    full_fast = (isinstance(x, Design) and x._scale is None and x.structured
-                 and (w is None or _core.all_finite(w)))
-    if not full_fast:
-        return True
-    pp = float(x.p) * float(x.p)
-    plan = _core.gram_select_plan(pp, na, nb, x.n, -1)
-    if plan is not None:
-        return plan
-    # A symmetric numeric selection reads only its own columns.
-    direct = symmetric and all(not c or (len(c) == 1 and c[0][0] == "n")
-                               for _, _, c in x._core_design().terms)
-    return _core.gram_select_plan(pp, na, nb, x.n, na if direct else _row_entries(x))
+def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
+    """Avoid checking the entire parent when a full product would be oversized."""
+    return (_core.gram_select_plan(float(x.p) * x.p, na, nb)
+            or not isinstance(x, Design) or x._scale is not None or not x.structured
+            or (w is not None and not _core.all_finite(w)))
 
 
 def _group_codes(by: Any, x: Any) -> tuple:
@@ -954,7 +930,7 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
     if by is None:
         if Y is None and cx is None and cy is None:
             return X.crossprod(weights=w)
-        if Y is None and not _sel_pays(X, nx, ny, w, symmetric=cx is cy):
+        if Y is None and not _sel_pays(X, nx, ny, w):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         out = _cross(X, Y, w) if Y is not None and cx is None and cy is None else None

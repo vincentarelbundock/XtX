@@ -70,7 +70,6 @@ void xtx_dgemv(const char *trans, int m, int n, double alpha, const double *A,
 	       int lda, const double *x, int incx, double beta, double *y, int incy);
 void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 	       const double *A, int lda, double beta, double *C, int ldc);
-double xtx_ddot(int n, const double *x, int incx, const double *y, int incy);
 void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
 	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb);
 void xtx_dtrsm(const char *side, const char *uplo, const char *transa, const char *diag,
@@ -132,33 +131,23 @@ static inline int xtx_worker_count(int requested, xtx_len units)
    depends only on the requested threads and the problem's dimensions);
    with T = 1 the code path is the single-threaded one.
 
-   xtx_reduce_threads(): T for a reduction over `rows` rows costing `work`
-   multiply-adds in all, with accumulators of `acc` doubles.  One thread for
-   small problems (fewer than XTX_RED_MIN_ROWS rows or XTX_RED_MIN_WORK
-   multiply-adds per thread), and fewer threads when the extra accumulators
-   would take more than XTX_RED_MAX_BYTES, or adding them up would cost more
-   than a quarter of the work.
-
-   XTX_RED_MIN_ROWS is the global xtx_red_min_rows (8192), and the work
-   minimum is proportional to it (2.5e5 multiply-adds at 8192 rows), so
-   that the tests can lower both and run the threaded paths on small data
-   (xtx_set_min_chunk_rows(); R: XtX:::xtx_min_chunk_rows(), Python:
-   XtX._core.min_chunk_rows()).  The packages never change it. */
+   Limit workers by independent units (rows or whole blocks) and scratch.
+   Give each worker at least one chunk of useful work. Combining all
+   extra accumulators should cost at most one worker's share of the work.
+   For a simple sum each row contributes one unit per column. */
 extern xtx_len xtx_red_min_rows;
 #define XTX_RED_MIN_ROWS xtx_red_min_rows
-#define XTX_RED_MIN_WORK (2.5e5 / 8192.0 * (double) xtx_red_min_rows)
 /* Sets xtx_red_min_rows (at least 1; 8192 restores the default) and
    returns its previous value; not while the core runs. */
 xtx_len xtx_set_min_chunk_rows(xtx_len rows);
 #define XTX_RED_MAX_BYTES 268435456.0
 
-static inline int xtx_reduce_threads(int requested, xtx_len rows, double work, double acc)
+static inline int xtx_reduce_threads(int requested, xtx_len units, double work, double acc)
 {
-    int T = xtx_worker_count(requested, rows / XTX_RED_MIN_ROWS);
+    int T = xtx_worker_count(requested, units);
     while (T > 1) {
-	double extra = (double) (T - 1) * acc;
-	if (work >= XTX_RED_MIN_WORK * T && extra * sizeof(double) <= XTX_RED_MAX_BYTES &&
-	    4.0 * extra <= work)
+	double extra = (double) (T - 1) * acc, share = work / T;
+	if (share >= XTX_RED_MIN_ROWS && extra <= share && extra * sizeof(double) <= XTX_RED_MAX_BYTES)
 	    break;
 	T--;
     }
@@ -174,18 +163,20 @@ static inline xtx_len xtx_chunk_start(xtx_len rows, int T, int t, xtx_len unit)
     return i < rows ? i : rows;
 }
 
-/* acc[0][j] += acc[1][j] + ... + acc[T - 1][j], in that order, j < len. */
+/* Give each worker a contiguous slice. Add one array at a time so the
+   inner loop can vectorize without changing the order of any sum. */
 static inline void xtx_combine(double **acc, int T, xtx_len len)
 {
     if (T <= 1) return;
-    xtx_len j;
+    int parts = xtx_worker_count(T, len / XTX_RED_MIN_ROWS), part;
 #ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static) if(len >= 65536)
+#pragma omp parallel for num_threads(parts) schedule(static) if(parts > 1)
 #endif
-    for (j = 0; j < len; j++) {
-	double s = acc[0][j];
-	for (int t = 1; t < T; t++) s += acc[t][j];
-	acc[0][j] = s;
+    for (part = 0; part < parts; part++) {
+	xtx_len start = xtx_chunk_start(len, parts, part, 1);
+	xtx_len end = xtx_chunk_start(len, parts, part + 1, 1);
+	for (int t = 1; t < T; t++)
+	    for (xtx_len j = start; j < end; j++) acc[0][j] += acc[t][j];
     }
 }
 
@@ -197,7 +188,7 @@ static inline double **xtx_chunk_acc(double *first, int T, xtx_len len)
     double **acc = (double **) xtx_alloc(T, sizeof(double *));
     acc[0] = first;
     for (int t = 1; t < T; t++)
-	acc[t] = (double *) xtx_alloc(len > 0 ? len : 1, sizeof(double));
+	acc[t] = (double *) xtx_alloc(at_least_one(len), sizeof(double));
     return acc;
 }
 
@@ -262,6 +253,10 @@ static inline void xtx_contraction_work(double *work, double cost)
    refer to that worker's chunk. work is the estimated work per row. */
 typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
+
+/* Target at most one merge per 128 elementary updates. This also sets
+   rounding boundaries for weighted crosstabs, which need no block alignment. */
+#define XTX_SUM_INTERVAL 128
 
 /* Sums in two levels.  A cell that adds its rows one at a time has an error
    that grows with their number when they all round the same way: 9e-11 for
@@ -439,6 +434,10 @@ double xtx_core_min_nonzero(const sctx *S);
    (n x K) may be NULL (K = 0). */
 void xtx_core_struct_gram(const sctx *S, const double *w, const double *Y, int K,
 			  int nthreads, double *G);
+/* Separate X'WX and X'WY outputs. Returns zero before writing either
+   output if the response workspace requires separate evaluation. */
+int xtx_core_struct_pair(const sctx *S, const double *w, const double *Y, int K,
+                         int nthreads, double *G, double *rhs);
 /* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
    weights computed on the way: one block or more per call, w[0] the weight of
    row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
@@ -472,7 +471,8 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
 void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
 
 /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
-   Sdd (qd x qd, the dense part), A[t] [qd, L_t, ns_t], Mself[t]
+   Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
+   A[t] [qd, L_t, ns_t], Mself[t]
    [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
    terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
    (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
@@ -597,10 +597,9 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
    (terms with no component skipped).  xtx_core_gsum_rows(): Q. */
 int xtx_core_gsum_rows(const sctx *S);
-/* Are the Q x G[k] tables of acceptable size, or do the row entries serve
-   better?  The bound is relative to the G x p sums that every kernel returns:
-   a fixed one sent fits with millions of levels to a kernel five times
-   slower. */
+/* Can all Q x G[k] tables together fit the scratch budget or the size
+   of the largest grouped result including a column of weights?
+   Worker accumulators are budgeted separately by xtx_reduce_threads. */
 int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
 			  const double *w, int nthreads, double **mats);
@@ -728,11 +727,9 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* Selection for a block of a structured product. pp = parent columns'
-   product; na, nb = requested dimensions. Pass entries = -1 first:
-   returns -1 only when an estimate of row entries is needed, otherwise
-   1 for the selected kernel and 0 for the full product. */
-int xtx_gram_select(double pp, int na, int nb, double n, double entries);
+/* Use the selected kernel to avoid a large full temporary (pp entries)
+   for a requested block of na by nb entries. */
+int xtx_gram_select(double pp, int na, int nb);
 /* Grouped product of a single structured design. First check dimensions,
    then count the rows in groups 1..G (0 or invalid codes are omitted).
    A false result at either stage selects the row kernel. Otherwise
@@ -899,6 +896,14 @@ int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, in
    1-based first row of each pattern.  n beyond INT_MAX is an error. */
 xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *const *dc,
 		       xtx_len n, double limit, int *map, int **first);
+/* Group 1-based integer codes in first-appearance order. Use a direct
+   lookup if the product of levels fits cap, otherwise hash as above.
+   Supply n ints at *ids for row ids. With *ids NULL the product must
+   fit and the returned ids index the full grid, first factor fastest.
+   Return -1 on exceeding cap or -2 for a code outside a direct lookup.
+   Hashing compares raw integers and does not require in-range codes. */
+xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n,
+                        int cap, int **ids, int **first);
 /* One-pass bounded pattern table across batches. Keys are copied by
    value. Add returns zero on reaching either limit with a new key; then
    discard the table. The host must free the table even after an unwind.
@@ -972,6 +977,9 @@ double xtx_center_shift(xtx_len n, const double *x);
 int xtx_center_rows(xtx_len p);
 int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
                      const double *T, double *out);
+/* Derive K and membership directly when every shifted scalar has the
+   matching lower-order terms. Otherwise return zero for the prototype. */
+int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member);
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
                       const double *shift, const double *T, double *out);
 
@@ -1440,7 +1448,6 @@ const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
    each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
 char *xtx_sql_var_ok(int kind, const char *col, int nsql, const char *const *sql,
 		     int nin, const char *const *inputs, const int *isdbl);
-int xtx_sql_has_group_covariance(int dialect);
 /* The conditions joined, each in parentheses, by AND ("TRUE" when none): all of a term's variables present. */
 char *xtx_sql_all_ok(int n, const char *const *conds);
 /* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */
@@ -1577,11 +1584,6 @@ char *xtx_sql_join(const char *table, int n, const char *const *keys, const int 
 char *xtx_sql_joined(int n, const char *const *names, const char *count, int found);
 /* That join with a table of constants, on one key: n levels (SQL), and p numbers for each, level after level. */
 char *xtx_sql_join_values(int n, const char *const *levels, int p, const double *x, const char *key, int text);
-/* The within-group Gram of the columns `x` by one key, in `groups` groups of `n` rows in all (0: not known): p1, ... (its
-   upper triangle by column), valid, n.  An empty statement, or a result that is not valid, sends the host to the
-   ordinary join with the means. */
-char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
-                     int p, const char *const *x, double n);
 /* The rows by pair of a level of the keys `a` and one of the keys `b`, or by level of `a` (nb = 0).  One row: nc pairs that
    occur, lo and hi, the fewest and the most rows of one, ns, the pairs of one row, ng and nh, the levels of each side (with
    b), and bad: is a key missing?  With `edges`, a row by pair: the ranks i and j of the levels, ncell and bad. */

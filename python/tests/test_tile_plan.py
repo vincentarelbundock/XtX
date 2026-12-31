@@ -26,7 +26,9 @@ def step(d, y, b, *, explicit=False, keep=False):
         out.output(**targets)
     assert LABEL not in repeat["optimizations"]
     assert (LABEL in preview["optimizations"]) == (not keep)
-    assert (LABEL in report["optimizations"]) == (not keep)
+    # When p is requested the preview cannot inline it. After p is
+    # materialized, a structured design can tile the remaining products.
+    assert (LABEL in report["optimizations"]) == (not keep or d.structured)
     return out
 
 
@@ -56,7 +58,12 @@ def test_weighted_graph(matrix, explicit, structured):
     for name, value in out.items():
         assert np.shape(value) == np.shape(plain[name])
         np.testing.assert_allclose(value, plain[name], rtol=1e-10, atol=1e-9)
-    np.testing.assert_allclose(plain["p"], expit(X @ b))
+    eta = X @ b
+    p = expit(eta)
+    w = p * (1 - p)
+    np.testing.assert_allclose(plain["p"], p)
+    np.testing.assert_allclose(plain["A"], X.T @ (w.reshape(-1, 1) * X), rtol=1e-10, atol=1e-9)
+    np.testing.assert_allclose(plain["B"], X.T @ (w * eta + (y - p)), rtol=1e-10, atol=1e-9)
 
 
 def test_direct_and_unary():

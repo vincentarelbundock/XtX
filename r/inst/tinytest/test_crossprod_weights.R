@@ -109,7 +109,7 @@ expect_error(crossprod(D, weights = w, by = gr, max_size = 100), "max_size")
 ## few large groups: the structured product of each group's rows
 local({
     set.seed(11)
-    m <- 6000
+    m <- 3L * 2048L
     dl <- data.frame(y = rnorm(m), x = rnorm(m), f = factor(sample(4, m, TRUE)), g = sample(3, m, TRUE))
     Dl <- design_matrix(y ~ x * f, dl)
     Xl <- as.matrix(Dl)

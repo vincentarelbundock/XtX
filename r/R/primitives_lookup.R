@@ -338,7 +338,7 @@ xtx_p_center <- function(x) {
     if (is.null(mt) || is.null(mf)) {
         return(NULL)
     }
-    ctr <- xtx_center_memory(mt, mf, x$contrasts, cache = attr(x$setup, "xtx_shared"))
+    ctr <- xtx_center_memory(mt, mf, x$contrasts, cache = attr(x$setup, "xtx_shared"), design = x)
     if (is.null(ctr)) {
         return(NULL)
     }

@@ -596,13 +596,17 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
     }
     if (!is.null(group)) {
         ## patterns within groups: combine the cached ids with the group codes
-        group[is.na(group)] <- 0L
-        key <- (g$map - 1) * (max(group) + 1) + group
-        u <- unique(key)
-        map <- match(key, u)
-        first <- match(seq_along(u), map)
-        g <- list(map = map, first = first)
+        if (anyNA(group)) group[is.na(group)] <- 0L
+        g <- xtx_regroup(g$map, length(g$first), as.integer(group), max(1L, group))
     }
+    g
+}
+
+## Combine integer partitions in first-appearance order. A Cartesian key
+## stored in a double can lose low bits when both id ranges are large.
+xtx_regroup <- function(map, levels, other = NULL, other_levels = NULL) {
+    g <- .Call(C_xtx_regroup, map, other, as.integer(c(levels, other_levels)))
+    names(g) <- c("map", "first")
     g
 }
 
@@ -618,25 +622,22 @@ xtx_groups_from_designs <- function(J) {
     if (is.null(g1)) {
         return(NULL)
     }
-    map <- g1$map
     if (!is.null(J$design2)) {
         g2 <- J$design2$cache$groups
         if (is.null(g2)) {
             return(NULL)
         }
-        key <- (map - 1) * length(g2$first) + g2$map # exact: below 2^53
-        map <- match(key, unique(key))
+        g1 <- xtx_regroup(g1$map, length(g1$first), g2$map, length(g2$first))
     }
-    first <- match(seq_len(max(0L, map)), map)
     for (s in list(J$scale, J$scale2)) {
         if (
             length(s) > 1L &&
-                !identical(s, s[first][map], num.eq = FALSE, single.NA = FALSE)
+                !identical(s, s[g1$first][g1$map], num.eq = FALSE, single.NA = FALSE)
         ) {
             return(NULL)
         }
     }
-    list(map = map, first = first)
+    g1
 }
 
 ## The cost of the search for identical rows per row (hashing the row,
@@ -1101,7 +1102,7 @@ xtx_gram_block <- function(x, y, w = NULL) {
     px <- s$cx %||% seq_len(ncol(s$X))
     py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
     block <- !is.null(s$cx) || !is.null(s$cy)
-    if (block && xtx_sel_pays(s$X, s$Y, length(px), length(py), w, symmetric = identical(s$cx, s$cy))) {
+    if (block && xtx_sel_pays(s$X, s$Y, length(px), length(py), w)) {
         out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
         dimnames(out) <- list(colnames(x), colnames(y %||% x))
         return(out)
@@ -1440,7 +1441,8 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     rows <- NULL
     ## The direct path reads only the selection. Avoid scanning the whole
     ## parent for duplicates unless explicitly requested.
-    direct <- sym && !is.null(cx) && xtx_direct_numeric(x) && !isTRUE(getOption("xtx.dedup"))
+    direct <- is.null(B) && (!is.null(cx) || !is.null(cy)) && xtx_direct_numeric(x) &&
+        !isTRUE(getOption("xtx.dedup"))
     if (is.null(B) && !direct) {
         cost <- xtx_row_cost(A)
         g <- xtx_dedup_groups(A, codes, cost = cost * cost * na * nb / max(1, ncol(x))^2 + cost)
@@ -1465,33 +1467,15 @@ xtx_direct_numeric <- function(x) {
     !xtx_is_comb(x) && kernel_ok(x) && !any(x$setup$nlevs > 0L) && all(colSums(x$setup$factors != 0L) <= 1L)
 }
 
-## The core requests the row cost only for narrow blocks of large
-## products. Evaluating it eagerly would sample rows on the common path.
-xtx_sel_pays <- function(x, y, na, nb, weights = NULL, symmetric = FALSE) {
-    xw <- xtx_gram_weights(x, y, weights)
-    full_fast <- if (is.null(xw$y)) {
-        xtx_struct_ok(xw$x)
-    } else {
-        !xtx_is_comb(xw$x) &&
-            !xtx_is_comb(xw$y) &&
-            xtx_struct_ok(xw$x) &&
-            xtx_struct_ok(xw$y) &&
-            !any(xw$x$setup$nlevs > 0L) &&
-            !any(xw$y$setup$nlevs > 0L)
-    }
-    if (!full_fast) {
-        return(TRUE)
-    }
+## Avoid checking the entire parent when a full product would be oversized.
+xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
     pp <- as.double(ncol(x)) * ncol(y %||% x)
-    plan <- .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), -1)
-    if (!is.na(plan)) {
-        return(plan)
-    }
-    a <- if (symmetric && is.null(xw$y) && xtx_direct_numeric(xw$x)) na else xtx_row_cost(as_jac(xw$x))
-    if (!is.null(xw$y)) {
-        a <- a + xtx_row_cost(as_jac(xw$y))
-    }
-    .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), a)
+    if (.Call(C_xtx_gram_select_plan, pp, na, nb)) return(TRUE)
+    xw <- xtx_gram_weights(x, y, weights)
+    if (is.null(xw$y)) return(!xtx_struct_ok(xw$x))
+    xtx_is_comb(xw$x) || xtx_is_comb(xw$y) ||
+        any(xw$x$setup$nlevs > 0L) || any(xw$y$setup$nlevs > 0L) ||
+        !xtx_struct_ok(xw$x) || !xtx_struct_ok(xw$y)
 }
 
 ## t(X) %*% Y of two (scaled) designs from the core's sums by cell, unnamed;
@@ -1579,45 +1563,36 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     out
 }
 
-## The Gram matrix of [X z] when the structured kernels can take z as one more numeric
-## variable of the design (the bounds of xtx_struct_ok() on its values,
-## those of xtx_gram() on the weights): every entry is then the sum that
-## the two products below would add, over the same rows in the same
-## blocks, and the moments of X'WX among the columns of X are those of
-## xtx_gram() itself, but X'Wz comes from the BLAS product of the dense
-## columns with z among them (and from the moments of z by cell of each
-## term with factors) instead of a product of its own, which may round
-## differently in the last bits. Returns NULL outside the structured path.
-xtx_response_gram <- function(x, z, w = NULL) {
-    n <- nrow(x)
-    if (
-        !xtx_is_comb(x) &&
-            xtx_struct_ok(x) &&
-            is.double(z) &&
-            (if (is.matrix(z)) nrow(z) == n else length(z) == n) &&
-            (is.null(w) || (is.numeric(w) && length(w) == n)) &&
-            xtx_can_fold(z, w)
-    ) {
-        return(xtx_struct_gram(x, xtx_row_vector(w, n), if (is.matrix(z) || is.null(attributes(z))) z else as.vector(z)))
-    }
-    NULL
-}
-
-## Extract requested blocks of the symmetric product of [X Y]. NULL: the
-## caller evaluates the original expressions in their original order, as
-## (w * X)'Y and X'(w * Y) can overflow differently.
+## Share the design moments for X'WX and X'Wz. Dense products and
+## per-cell sums may round differently in the last bits. On decline keep
+## the original order since (w * X)'z and X'(w * z) may overflow differently.
 xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
-    G <- xtx_response_gram(x, z, w)
-    if (is.null(G)) return(NULL)
-    ix <- seq_len(ncol(x))
-    iy <- ncol(x) + seq_len(NCOL(z))
+    n <- nrow(x)
+    if (xtx_is_comb(x) || !xtx_struct_ok(x) || !is.double(z) ||
+        (if (is.matrix(z)) nrow(z) != n else length(z) != n) ||
+        (!is.null(w) && (!is.numeric(w) || length(w) != n)) || !xtx_can_fold(z, w)) {
+        return(NULL)
+    }
+    w <- xtx_row_vector(w, n)
     cn <- colnames(x)
     yn <- colnames(z)
-    out <- list(xtx = G[ix, ix, drop = FALSE], xty = G[ix, iy, drop = FALSE])
-    dimnames(out$xtx) <- list(cn, cn)
-    dimnames(out$xty) <- list(cn, yn)
-    if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
-    out
+    if (!is.matrix(z) && !is.null(attributes(z))) z <- as.vector(z)
+    if (!response_gram) {
+        dn <- list(list(cn, cn), list(cn, yn))
+        out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn)
+        if (!is.null(out)) names(out) <- c("xtx", "xty")
+        return(out)
+    }
+    G <- xtx_struct_gram(x, w, z)
+    ix <- seq_len(ncol(x))
+    iy <- ncol(x) + seq_len(NCOL(z))
+    xx <- G[ix, ix, drop = FALSE]
+    xy <- G[ix, iy, drop = FALSE]
+    yy <- G[iy, iy, drop = FALSE]
+    dimnames(xx) <- list(cn, cn)
+    dimnames(xy) <- list(cn, yn)
+    if (!is.null(yn)) dimnames(yy) <- list(yn, yn)
+    list(xtx = xx, xty = xy, yty = yy)
 }
 
 ## A plain design with row scales that the structured kernels can handle

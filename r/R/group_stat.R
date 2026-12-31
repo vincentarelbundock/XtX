@@ -48,21 +48,6 @@ xtx_group_stat <- function(g, stat, key, x, w, cn, constant = FALSE) {
     )
 }
 
-## Use the very same key, columns and row filter as the mean.
-## The input to this rewrite is always an unweighted mean of x by g.
-xtx_remote_within <- function(x, g, m) {
-    centered <- x - g %*% m
-    if (!inherits(m, "xtx_group_stat") || m$nkeys != 1L || m$nested) return(crossprod(centered))
-    fr <- m$frame
-    sql <- xtx_sql_text(fr, "within", xtx_dialect(fr), g$G, sprintf("(%s)", fr$src$select), fr$filter, m$keys,
-                        m$expressions, xtx_nrows(fr) %||% 0)
-    if (!nzchar(sql)) return(crossprod(centered))
-    row <- xtx_query(fr, sql)
-    if (!isTRUE(as.logical(row$valid))) return(crossprod(centered))
-    xtx_remote_set_n(fr, row$n)
-    xtx_row_gram(row, m$k, unclass(centered)$cn)
-}
-
 ## The symmetric matrix whose upper triangle, by column, is in the first
 ## columns of a row; with m, the k x m matrix there. n1, ..., if any: the
 ## values present in each column of the factor (of the k, then of the m), of

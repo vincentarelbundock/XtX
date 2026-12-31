@@ -89,7 +89,7 @@ for (k in names(ref)) {
     expect_true(matches_reference(r1[[k]], ref[[k]], atol), info = paste("1 thread, stored:", k))
 }
 
-# the threaded checks on 6500 rows: chunks of at least 64 rows
+# the threaded checks on 6500 rows: scheduling scale lowered to 64 rows
 # (XtX:::xtx_min_chunk_rows(), 8192 by default); the structured kernels
 # split the rows in blocks of 2048 rows, so 4 blocks for up to 4 threads
 small <- 1:6500
@@ -180,8 +180,7 @@ for (nt in unique(c(1L, min(2L, .Call(XtX:::C_xtx_omp_max_threads))))) {
     expect_true(strict_identical(batch_results(1024, nt), batch_results(2, nt)), info = paste(nt, "threads, batches"))
 }
 
-# The 65th column and last row each start a partial tile. Use small
-# integers so dense reference products are exact on every BLAS.
+# Use small integers so dense reference products are exact on every BLAS.
 local({
     saved <- XtX:::xtx_min_chunk_rows(128)
     op <- options(xtx.structured = TRUE)
@@ -189,6 +188,14 @@ local({
         XtX:::xtx_min_chunk_rows(saved)
         options(op)
     })
+    # Exercise the production tile boundary without repeating a large
+    # reference product. Both the final column and row start a new tile.
+    v <- as.double(rep_len(-3:3, 2049L))
+    b0 <- as.double(rep_len(1:5, 513L))
+    wide <- outer(v, b0)
+    tiled <- design_matrix(~ 0 + wide)
+    expect_identical(unname(crossprod(tiled, weights = v)), sum(v^3) * outer(b0, b0))
+
     n <- 4097L
     a <- matrix(sample(-3:3, n * 65L, TRUE) * 1.0, n)
     b <- matrix(sample(-3:3, n * 69L, TRUE) * 1.0, n)
@@ -269,3 +276,22 @@ if (.Call(XtX:::C_xtx_omp_max_threads) >= 3L) {
 
 design_threads(old_threads)
 options(old_opts)
+
+# Numeric columns and factor moments share the same grouped accumulator.
+# Check both groupings, including the implicit weight sum and a partial block.
+local({
+    i <- seq_len(13001L)
+    D <- design_matrix(~ x + f2 + y + z + x:f2, d[i, ])
+    codes <- list(d$g[i], as.integer(d$f1[i]))
+    for (weight in list(NULL, w[i])) {
+        X <- as.matrix(D)
+        if (!is.null(weight)) X <- weight * X
+        for (nt in c(1L, 4L)) {
+            M <- .Call(XtX:::C_xtx_fe_struct_gsum, D, weight, codes, c(40L, 12L), nt)
+            for (k in seq_along(codes)) {
+                got <- .Call(XtX:::C_xtx_contract_gsum, D, M[[k]])
+                expect_equal(unname(got), unname(rowsum(X, codes[[k]])), tolerance = 1e-12)
+            }
+        }
+    }
+})

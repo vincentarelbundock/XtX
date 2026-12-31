@@ -3,15 +3,11 @@
 #include "xtx_core.h"
 #include <math.h>
 #include <limits.h>
-#ifdef __SSE2__
-#include <emmintrin.h>
-#include <float.h>
-#endif
 #include <string.h>
 
 struct xtx_tiles {
     xtx_len n;
-    int p, order, rows, indexed;
+    int p, order, rows, indexed, active;
     xtx_len scratch;
     const double *matrix;
     xtx_tile_buffer buffer;
@@ -94,6 +90,8 @@ static int layout(plan *a, const sctx *s)
             first |= !t->off;
         }
     }
+    /* One nonzero at most per mapped factor or interaction. */
+    a->active = intercept + numeric + factors + slopes;
     if (!factors && !slopes) return 1;
     const sterm *f = a->group, *i = a->interaction;
     /* group_tile() and expand() read the coefficient of one intercept, in the first column. */
@@ -101,8 +99,7 @@ static int layout(plan *a, const sctx *s)
         (!i || (i->fvar[0] == f->fvar[0] && i->fsel[0] == f->fsel[0] &&
                 i->num[0] == a->slope && i->count == f->count && i->off > f->off &&
                 i->off > a->slope_col && i->nrc[0] == f->nrc[0] &&
-                (i->cmap[0] == f->cmap[0] ||
-                 !memcmp(i->cmap[0],f->cmap[0],i->nrc[0]*sizeof(int)))))) {
+                !memcmp(i->cmap[0],f->cmap[0],i->nrc[0]*sizeof(int))))) {
         a->groups = f->count + 1;
         return 1;
     }
@@ -116,8 +113,7 @@ static void size_panel(plan *a)
     xtx_len width = 1+a->order;
     if (a->V) width++;
     if (!a->group && !a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
-    a->rows = xtx_block_rows(width,XTX_BLAS_PANEL);
-    if (a->pass) a->rows = BLOCK; /* that of its kernels */
+    a->rows = a->pass ? BLOCK : xtx_block_rows(width,XTX_BLAS_PANEL);
     if (a->rows > a->n) a->rows = (int)a->n;
     a->scratch = width * a->rows;
 }
@@ -179,19 +175,12 @@ static int collect(const plan *a, xtx_len first, int m, const double *X,
     int count = X ? a->p : a->design->nt;
     for (int j = 0; j < count; j++) {
         const sterm *t = X ? NULL : a->design->t+j;
-        if (t && !t->count) continue;
         int indexed = t && t->nf;
         int cols = t && !indexed ? t->count : 1;
         for (int k = 0; k < cols; k++) {
             int col = X ? j : t->off+k;
             const double *x = X ? X+(xtx_len)j*m :
                 t->nn ? t->num[0]+first+(xtx_len)k*a->n : NULL;
-            if (X && !z->scores) {
-                double d = 0;
-                for (int i = 0; i < m; i++) d += x[i]*(h[i]*x[i]);
-                z->diagonal[col] += d;
-                continue;
-            }
             double d = 0;
             for (int i = 0; i < m; i++) {
                 xtx_len r = first+i;
@@ -255,20 +244,14 @@ static int indexed_row(const plan *a, xtx_len r, double *values)
     int n = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (!t->count) continue;
-        if (t->nf) {
-            int k = group_index(t,r);
-            if (k < 0 || k > t->count) return -1;
-            if (!k) continue;
-            cols[n] = t->off+k-1;
-            values[n++] = t->nn ? t->num[0][r] : 1;
-        } else {
-            cols[n] = t->off;
-            values[n++] = t->nn ? t->num[0][r] : 1;
-            for (int k = 1; k < t->count; k++) {
-                cols[n] = t->off+k;
-                values[n++] = t->num[0][r+(xtx_len)k*a->n];
-            }
+        int k = t->nf ? group_index(t,r) : 1;
+        if (k < 0 || k > t->count) return -1;
+        if (!k) continue;
+        cols[n] = t->off+k-1;
+        values[n++] = t->nn ? t->num[0][r] : 1;
+        if (!t->nf) for (int u = 1; u < t->count; u++) {
+            cols[n] = t->off+u;
+            values[n++] = t->num[0][r+(xtx_len)u*a->n];
         }
     }
     return n;
@@ -292,6 +275,13 @@ static double evaluate(const plan *a, xtx_len first, int m, double *e, double *g
     return value;
 }
 
+static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
+{
+    if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
+    else for (int j = 0; j < a->p; j++)
+        memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
+}
+
 /* The only BLAS operands are private packed panels and the read-only
    coefficient vector. No n by p copy is required. */
 static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
@@ -301,9 +291,7 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *e = buf, *g = a->order ? e+m : NULL;
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
     double *X = e + (1+a->order+extra_h(a))*m;
-    if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
-    else for (int j = 0; j < p; j++)
-        memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
+    pack_numeric(a,first,m,X);
     if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
@@ -410,7 +398,6 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
     if (!grad) xtx_zero(e,m);
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (!t->count) continue;
         if (!t->nf) {
             for (int k = 0; k < t->count; k++) {
                 const double *x = t->nn ? t->num[0] + first + (xtx_len)k*a->n : NULL;
@@ -429,19 +416,14 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             if (!grad) {
                 const double *v = a->level[j];
                 const int *code = t->code[0]+first;
-                unsigned lo = (unsigned) (1 - t->adj[0]), top = (unsigned) t->nrc[0], bad = 0;
-                double odd = 0;
-                if (x) for (int r = 0; r < m; r++) {
-                    unsigned l = (unsigned) code[r] - lo, out = l >= top;
-                    bad |= out;
-                    odd += x[r]*0.0;
-                    e[r] += x[r]*v[out ? 0 : l];
-                } else for (int r = 0; r < m; r++) {
-                    unsigned l = (unsigned) code[r] - lo, out = l >= top;
-                    bad |= out;
-                    e[r] += v[out ? 0 : l];
+                unsigned lo = (unsigned)(1-t->adj[0]), top = (unsigned)t->nrc[0], bad = 0;
+                for (int r = 0; r < m; r++) {
+                    unsigned l = (unsigned)code[r]-lo;
+                    bad |= l >= top;
+                    double b = v[l < top ? l : 0];
+                    e[r] += x ? x[r]*b : b;
                 }
-                if (bad || odd != 0) return 0;
+                if (bad || (x && !xtx_core_all_finite(x,m))) return 0;
                 continue;
             }
             for (int r = 0; r < m; r++) {
@@ -484,8 +466,7 @@ static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
             if (grad) grad[c] += g[i]*values[j];
             double w = h[i]*values[j];
             double *out = H+(xtx_len)c*a->p;
-            for (int k = 0; k < j; k++) out[cols[k]] += values[k]*w;
-            out[c] += values[j]*w;
+            for (int k = 0; k <= j; k++) out[cols[k]] += values[k]*w;
         }
     }
     return 1;
@@ -542,18 +523,16 @@ typedef struct { const plan *a; worker *w; } job;
 static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int last)
 {
     job *J = ctx;
-    const plan *a = J->a;
     worker *w = J->w+t;
-    plan local;
-    if (w->cols || a->pass) {
-        local = *a;
-        local.cols = w->cols;
-        local.worker = t;
-        a = &local;
+    plan local = *J->a;
+    local.cols = w->cols;
+    local.worker = t;
+    const plan *a = &local;
+    if (initial) {
+        w->value = 0;
+        if (a->pass) xtx_row_pass_clear(a->pass,t);
+        if (a->gram) xtx_gram_sum_rows(a->gram,t,first,first,NULL,1);
     }
-    if (initial) w->value = 0;
-    if (initial && a->pass) xtx_row_pass_clear(a->pass,t);
-    if (initial && a->gram) xtx_gram_sum_rows(a->gram,t,first,first,NULL,1);
     for (xtx_len i = first; i < end; i += a->rows) {
         int m = end-i < a->rows ? (int)(end-i) : a->rows;
         w->value += a->pass ? structured_tile(a,i,m,w->buf) :
@@ -628,7 +607,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         for (int j = 0; j < s->nt; j++) {
             const sterm *t = s->t+j;
             a.level[j] = NULL;
-            if (!t->nf || !t->count) continue;
+            if (!t->nf) continue;
             a.level[j] = (double *) xtx_alloc(t->nrc[0], sizeof(double));
             for (int l = 0; l < t->nrc[0]; l++)
                 a.level[j][l] = t->cmap[0][l] < 0 ? 0 : beta[t->off + t->cmap[0][l]];
@@ -641,12 +620,17 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (extra_h(&a)) size += a.rows;
     xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
-    double work = a.group || a.indexed || a.pass ? 32 : p + ng + nh, acc = (double)(a.group ? nm : ng+nh), more = 0;
-    if (a.pass) work += xtx_row_pass_work(a.pass,&acc);
+    /* Bound sparse work by active entries and their upper triangle.
+       Group moments update only the intercept and slope. */
+    double acc = a.group ? nm : ng+nh, more = 0;
+    double work = p + ng + nh;
+    if (a.pass) work = xtx_row_pass_work(a.pass,&acc);
+    else if (a.group || a.indexed) {
+        double d = a.group ? 1 + (a.slope != NULL) : a.active;
+        work = a.active + (ng ? d : 0) + (nh ? d*(d+1)/2 : 0);
+    }
     if (a.gram) work += xtx_gram_sum_work(a.gram,&more);
-    work *= a.n;
-    int T = xtx_reduce_threads(threads,a.n,work,acc+more);
-    T = xtx_worker_count(T,xtx_block_count(a.n,a.rows));
+    int T = xtx_reduce_threads(threads,xtx_block_count(a.n,a.rows),work*a.n,acc+more);
     double **G = !a.group && ng ? xtx_chunk_acc(g,T,ng) : NULL;
     double **B = !a.group && nh ? xtx_chunk_acc(H,T,nh) : NULL;
     double **M = nm ? xtx_chunk_acc((double *)xtx_alloc(nm,sizeof(double)),T,nm) : NULL;
@@ -679,10 +663,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (a.pass) xtx_row_pass_begin(a.pass,T);
     if (a.gram) xtx_gram_sum_begin(a.gram,T);
     job J = {&a,w};
-    xtx_reduce_batches(a.n,T,a.rows,a.rows,work/a.n,run,&J);
+    xtx_reduce_batches(a.n,T,a.rows,a.rows,work,run,&J);
     if (G) xtx_combine(G,T,ng);
-    if (B) xtx_combine(B,T,nh);
-    if (B) mirror_upper(H,p);
+    if (B) {
+        xtx_combine(B,T,nh);
+        mirror_upper(H,p);
+    }
     if (a.pass && g) xtx_row_pass_end(a.pass,g);
     if (a.gram) xtx_gram_sum_end(a.gram,H);
     if (M) {
@@ -732,9 +718,7 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     for (xtx_len i=0; i<n; i+=rows) {
         if (xtx_check_interrupt) xtx_check_interrupt();
         int m = n-i < rows ? (int)(n-i) : rows;
-        if (S) xtx_core_numeric_block(S,i,m,m,X);
-        else for (int j=0; j<p; j++)
-            memcpy(X+(xtx_len)j*m,matrix+(xtx_len)j*n+i,m*sizeof(double));
+        pack_numeric(a,i,m,X);
         xtx_dgemm("N","N",m,nrhs,p,1,X,m,beta,p,0,Y,m);
         if (w) for (int j=0; j<nrhs; j++)
             for (int r=0; r<m; r++) Y[(xtx_len)j*m+r] *= w[i+r];
@@ -806,27 +790,8 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
     return 1;
 }
 
-/* A finite check on each intermediate must also catch a NaN that
-   a later comparison could hide. Reduce unordered or too-large lanes. */
-static int expr_finite(const double *x, int n)
-{
-#ifdef __SSE2__
-    const __m128d hi = _mm_set1_pd(DBL_MAX), sign = _mm_set1_pd(-0.0);
-    __m128d bad = _mm_setzero_pd();
-    for (int i = 0; i + 1 < n; i += 2) {
-        __m128d v = _mm_andnot_pd(sign, _mm_loadu_pd(x+i));
-        bad = _mm_or_pd(bad, _mm_cmpnle_pd(v, hi));
-    }
-    return !_mm_movemask_pd(bad) && (!(n & 1) || isfinite(x[n-1]));
-#else
-    return xtx_core_all_finite(x,n);
-#endif
-}
-
-/* Dispatch once per short vector, keeping a typical program in L1. At
-   most 64 KiB of double scratch per worker, even for a very large tile.
+/* Bound stack scratch for the longest legal program on every worker.
    The caller discards all partial reductions on a nonfinite return. */
-#define EXPR_ROWS 64
 double xtx_tile_expr(const void *context, xtx_len first, int n,
                      const double *eta, const double *q, double *g, double *h)
 {
@@ -835,6 +800,7 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
         (n && p->uses_eta && !eta)) return NAN;
     (void)q;
     const double *v[XTX_EXPR_MAX];
+    enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
     double tmp[XTX_EXPR_MAX][EXPR_ROWS];
     long double total = 0;
     for (int off = 0; off < n; ) {
@@ -845,20 +811,20 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
             v[j] = z;
             if (s->op == XTX_EXPR_ETA) v[j] = eta + off;
             else if (s->op == XTX_EXPR_INPUT) {
-                if (s->integer) {
-                    const int *src = s->integer + (s->a ? first+off : 0);
+                if (!s->a) {
+                    /* Broadcast scalars once, including the shorter tail. */
+                    if (off) continue;
+                    if (s->integer && *s->integer == INT_MIN) return NAN;
+                    double scalar = s->integer ? *s->integer : *s->input;
+                    for (int i = 0; i < m; i++) z[i] = scalar;
+                } else if (s->integer) {
+                    const int *src = s->integer + first + off;
                     for (int i = 0; i < m; i++) {
-                        int t = src[i*s->a];
-                        if (t == INT_MIN) return NAN;
-                        z[i] = (double)t;
+                        if (src[i] == INT_MIN) return NAN;
+                        z[i] = (double)src[i];
                     }
                     continue;
-                }
-                if (s->a) v[j] = s->input + first + off;
-                else if (!off) {
-                    double scalar = *s->input;
-                    for (int i = 0; i < m; i++) z[i] = scalar;
-                }
+                } else v[j] = s->input + first + off;
             } else {
                 const double *x = v[s->a], *y = s->b < 0 ? NULL : v[s->b];
 #define EXPR_OP(code, expr) case XTX_EXPR_##code: for (int i = 0; i < m; i++) z[i] = (expr); break
@@ -890,7 +856,7 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
                masks the error, e.g. sqrt(-1) raised to the power zero. */
             if (j == p->g || j == p->h) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
-            } else if (s->check && !expr_finite(v[j], m)) return NAN;
+            } else if (s->check && !xtx_core_all_finite(v[j], m)) return NAN;
         }
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
@@ -908,4 +874,3 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
     }
     return (double)total;
 }
-#undef EXPR_ROWS

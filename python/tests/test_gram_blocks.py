@@ -103,6 +103,16 @@ def test_blocks_representations(case):
     near(Dd.crossprod(Dd[:, b]), X.T @ X[:, b])
 
 
+@pytest.mark.parametrize("p", [63, 128])
+def test_narrow_request_in_tall_design(p):
+    data = pd.DataFrame(np.random.default_rng(1).normal(size=(4096, p - 1)),
+                        columns=[f"x{i}" for i in range(p - 1)])
+    d = design_matrix("1+" + "+".join(data.columns), data)
+    assert _sel_pays(d, 2, 2, None)
+    a = np.asarray(d)[:, [0, p - 1]]
+    near(d[:, [0, p - 1]].crossprod(), a.T @ a)
+
+
 def test_wide_design_block():
     rng = np.random.default_rng(7)
     m, L = 3000, 2500
@@ -143,7 +153,7 @@ def test_blocks_nonfinite(case):
 
 
 def test_threads_same_values():
-    # chunks of at least 64 rows (8192 by default); the structured kernels' blocks of 2048 rows: 4 blocks
+    # scheduling scale lowered to 64 rows (8192 by default); the structured kernels' blocks of 2048 rows: 4 blocks
     from XtX import _core
 
     rng = np.random.default_rng(3)
@@ -283,14 +293,14 @@ def test_groups_few_large():
 
 
 def test_group_partition_order():
-    # Exactly 2,000 selected rows per group on average, including an
+    # Exactly one block per group on average, including an
     # empty middle group. Preserve source order within each segment.
     from XtX import _core
 
-    codes = np.tile(np.array([3, 1, 0], dtype=np.int32), 3000)
+    codes = np.tile(np.array([3, 1, 0], dtype=np.int32), 3072)
     order, cuts = _core.gram_partition(2, 2, 2, codes, 3, None)
-    np.testing.assert_array_equal(cuts, [0, 3000, 3000, 6000])
-    np.testing.assert_array_equal(order, np.r_[1:9000:3, 0:9000:3])
+    np.testing.assert_array_equal(cuts, [0, 3072, 3072, 6144])
+    np.testing.assert_array_equal(order, np.r_[1:9216:3, 0:9216:3])
     codes[0] = 0
     assert _core.gram_partition(2, 2, 2, codes, 3, None) is None
 
@@ -298,8 +308,8 @@ def test_group_partition_order():
 def test_groups_narrow_block_and_small_batch():
     from XtX._algebra import _gram_groups_loop
 
-    codes = np.ones(2000, dtype=np.int32)
-    D = design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(500).astype(str), 4)}))
+    codes = np.ones(2048, dtype=np.int32)
+    D = design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(512).astype(str), 4)}))
     j = np.array([0])
     assert _gram_groups_loop(D, None, j, j, None, codes, 1) is None
     near(D[:, 0].crossprod(by=codes, max_size=1), [[[4.0]]])

@@ -767,3 +767,23 @@ def test_pickle(shift, dense):
     for q2 in (pickle.loads(pickle.dumps(q)), copy.deepcopy(q)):
         np.testing.assert_array_equal(q2.coef(y), q.coef(y))
         np.testing.assert_array_equal(q2.fitted(y), q.fitted(y))
+
+
+def test_center_from_terms(monkeypatch):
+    from XtX import _qr
+
+    # All lower-order terms are present. No random prototype is needed.
+    d = pd.DataFrame({"x": np.arange(12) + 100., "z": [4., 6.] * 6, "f": list("abc") * 4})
+    D = design_matrix("~ x * z * f", d)
+    monkeypatch.setattr(_qr, "_shift_matrix", lambda *_: pytest.fail("unexpected prototype solve"))
+    T, centered = _qr._centering(D)
+    np.testing.assert_allclose(np.asarray(D) @ T, np.asarray(centered), atol=1e-12)
+
+    # A main effect with a different contrast of the same width cannot be
+    # subtracted from the interaction. Both are contrasts of variable 0.
+    codes = np.array([1, 2, 3], dtype=np.int32)
+    f = ("f", 0, codes, (np.array([-1, 0, 1], dtype=np.int32), 2))
+    g = ("f", 0, codes, (np.array([0, 1, -1], dtype=np.int32), 2))
+    x = ("n", 1, np.array([1., 2., 3.]))
+    design = _core.Design(3, 4, [(0, 2, [f]), (2, 2, [x, g])])
+    assert _core.center_terms(design, [1], [2.]) is None

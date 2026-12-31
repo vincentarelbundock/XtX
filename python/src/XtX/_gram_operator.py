@@ -2,7 +2,7 @@
 
 A design of factors with treatment contrasts and of numeric variables has few distinct combinations of levels. The
 weighted sums of products of its numeric variables within each combination (a cell) are enough for all the products,
-which then read no row. With too many cells, additive factors use the sums by pair of levels, in a sparse triangle.
+which then read no row. Additive factors can use a sparse triangle of pairwise sums when this saves work.
 The core does all this (core/cells.c). Other designs read their rows. What does not depend on the weights is kept in the
 design.
 """

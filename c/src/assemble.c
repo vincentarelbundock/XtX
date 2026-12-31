@@ -39,6 +39,20 @@ static int factored(const xtx_rdesign *D, int t)
     return !(D->C && D->C[t]) && T->L > 0 && T->ns > 0 && T->kc > 0;
 }
 
+/* A missing level skips the cell. Invalid levels fail on both the dense
+   and direct routes, including factors present only in the second term. */
+static int cell_code(const xtx_rdesign *D, const sterm *T, int f, const int *const *code, xtx_len i)
+{
+    if (T->fvar[f] < 0 || T->fvar[f] >= D->nvar)
+        xtx_error("internal error: a factor of a term is not a variable of the design");
+    const int *c = code[T->fvar[f]];
+    if (!c) xtx_error("internal error: the cells do not carry the codes of variable %d", T->fvar[f] + 1);
+    int a = c[i];
+    if (a == 0 || a == INT_MIN) return 0;
+    if (a < 0 || a > T->nrc[f]) xtx_error("internal error: a cell with a level that variable %d does not have", T->fvar[f] + 1);
+    return a;
+}
+
 /* The level of a cell in term T's factors (0-based, the first factor
    fastest), or -1 when a code is missing (0, or INT_MIN: R's NA).  lv: the
    level of each factor, when not NULL. */
@@ -46,13 +60,8 @@ static xtx_len cell_level(const xtx_rdesign *D, const sterm *T, const int *const
 {
     xtx_len F = 0, stride = 1;
     for (int f = 0; f < T->nf; f++) {
-	if (T->fvar[f] < 0 || T->fvar[f] >= D->nvar)
-	    xtx_error("internal error: a factor of a term is not a variable of the design");
-	const int *c = code[T->fvar[f]];
-	if (!c) xtx_error("internal error: the cells do not carry the codes of variable %d", T->fvar[f] + 1);
-	int a = c[i];
-	if (a == 0 || a == INT_MIN) return -1;
-	if (a < 0 || a > T->nrc[f]) xtx_error("internal error: a cell with a level that variable %d does not have", T->fvar[f] + 1);
+	int a = cell_code(D, T, f, code, i);
+	if (!a) return -1;
 	if (lv) lv[f] = a - 1;
 	F += (xtx_len) (a - 1) * stride;
 	stride *= T->nrc[f];
@@ -110,16 +119,18 @@ static void by_row(const double *A, int l, int k, int **rp_, int **ri_, double *
 	    if (A[a + (xtx_len) l * j] != 0.0) { rp[a + 1]++; nnz++; }
     if (nnz > INT_MAX) xtx_error("the contrasts of a term are too large");
     for (int a = 0; a < l; a++) rp[a + 1] += rp[a];
-    int *ri = (int *) xtx_alloc(at_least_one(nnz), sizeof(int)), *cur = (int *) xtx_alloc((size_t) l + 1, sizeof(int));
+    int *ri = (int *) xtx_alloc(at_least_one(nnz), sizeof(int));
     double *rv = (double *) xtx_alloc(at_least_one(nnz), sizeof(double));
-    memcpy(cur, rp, sizeof(int) * (size_t) l);
+    /* Use row starts as write cursors. They become row ends on fill. */
     for (int j = 0; j < k; j++)
 	for (int a = 0; a < l; a++) {
 	    double v = A[a + (xtx_len) l * j];
 	    if (v == 0.0) continue;
-	    ri[cur[a]] = j;
-	    rv[cur[a]++] = v;
+	    ri[rp[a]] = j;
+	    rv[rp[a]++] = v;
 	}
+    memmove(rp + 1, rp, sizeof(int) * (size_t) l);
+    rp[0] = 0;
     *rp_ = rp; *ri_ = ri; *rv_ = rv;
 }
 
@@ -157,15 +168,16 @@ static void rows_prepare(const xtx_rdesign *D, rrows *R, int t)
 	for (xtx_len a = 0; a < L; a++) gp[a + 1] += gp[a];
 	int *gi = (int *) xtx_alloc(at_least_one(nnz), sizeof(int));
 	double *gv = (double *) xtx_alloc(at_least_one(nnz), sizeof(double));
-	xtx_len *cur = (xtx_len *) xtx_alloc((size_t) L + 1, sizeof(xtx_len));
-	memcpy(cur, gp, sizeof(xtx_len) * (size_t) L);
+	/* As in by_row(), advance starts to ends in place. */
 	for (int j = 0; j < count; j++)
 	    for (xtx_len a = 0; a < L; a++) {
 		double v = C[a + L * j];
 		if (v == 0.0) continue;
-		gi[cur[a]] = T->off + j;
-		gv[cur[a]++] = v;
+		gi[gp[a]] = T->off + j;
+		gv[gp[a]++] = v;
 	    }
+	memmove(gp + 1, gp, sizeof(xtx_len) * (size_t) L);
+	gp[0] = 0;
 	R->gp = gp; R->gi = gi; R->gv = gv;
     } else {
 	int nf = T->nf > 0 ? T->nf : 1;
@@ -235,6 +247,17 @@ static int ikey_cmp(const void *a, const void *b)
     return x->idx < y->idx ? -1 : x->idx > y->idx;
 }
 
+/* Indices are already in tie order. Preserve that order for equal keys. */
+static void order_items(ikey *ord, int n)
+{
+    for (int i = 1; i < n; i++) {
+	if (ord[i - 1].key > ord[i].key) {
+	    qsort(ord, (size_t) n, sizeof(ikey), ikey_cmp);
+	    return;
+	}
+    }
+}
+
 static void check_term(const xtx_rdesign *D, int t)
 {
     if (t < 0 || t >= D->nt) xtx_error("internal error: a sum of a term that the design does not have");
@@ -257,7 +280,9 @@ static void gram_cells_direct(const xtx_rdesign *D, rrows *RA, rrows *RB, rwork 
 	if (m == 0.0) continue;
 	xtx_len na = level_entries(D, RA, &W[0], A, u, x->code, i, &ca, &va);
 	if (na <= 0) continue;
-	xtx_len nb = level_entries(D, RB, &W[1], B, v, x->code, i, &cb, &vb);
+	xtx_len nb = na;
+	if (samepart) { cb = ca; vb = va; }
+	else nb = level_entries(D, RB, &W[1], B, v, x->code, i, &cb, &vb);
 	if (nb <= 0) continue;
 	for (xtx_len a = 0; a < na; a++) {
 	    double ma = m * va[a];
@@ -286,13 +311,13 @@ void xtx_core_remote_gram(xtx_rdesign *D, int ni, const xtx_ritem *it, double *G
 	ord[j].key = (xtx_len) s * D->nt + t;
 	ord[j].idx = j;
     }
-    qsort(ord, (size_t) ni, sizeof(ikey), ikey_cmp);
+    order_items(ord, ni);
     rrows *R = (rrows *) xtx_alloc(at_least_one(D->nt), sizeof(rrows));
     memset(R, 0, sizeof(rrows) * at_least_one(D->nt));
     rwork W[2];
     memset(W, 0, sizeof(W));
     for (int j0 = 0; j0 < ni; ) {
-	int j1 = j0;
+	int j1 = j0 + 1;
 	while (j1 < ni && ord[j1].key == ord[j0].key) j1++;
 	int s = (int) (ord[j0].key / D->nt), t = (int) (ord[j0].key % D->nt);
 	const sterm *A = &D->t[s], *B = &D->t[t];
@@ -327,10 +352,8 @@ void xtx_core_remote_gram(xtx_rdesign *D, int ni, const xtx_ritem *it, double *G
 			int ok = 1;
 			for (int c = 0; c < nx && ok; c++) {
 			    int g = xpos[c];
-			    const int *code = x->code[B->fvar[g]];
-			    if (!code) xtx_error("internal error: the cells do not carry the codes of variable %d", B->fvar[g] + 1);
-			    int a = code[i];
-			    if (a < 1 || a > B->nrc[g]) ok = 0;
+			    int a = cell_code(D, B, g, x->code, i);
+			    if (!a) ok = 0;
 			    else Fx += (xtx_len) (a - 1) * xstr[c];
 			}
 			if (!ok) continue;
@@ -377,13 +400,13 @@ void xtx_core_remote_xty(xtx_rdesign *D, int K, int ni, const xtx_ritem *it, dou
 	ord[j].key = it[j].t1;
 	ord[j].idx = j;
     }
-    qsort(ord, (size_t) ni, sizeof(ikey), ikey_cmp);
+    order_items(ord, ni);
     rrows *R = (rrows *) xtx_alloc(at_least_one(D->nt), sizeof(rrows));
     memset(R, 0, sizeof(rrows) * at_least_one(D->nt));
     rwork W;
     memset(&W, 0, sizeof(W));
     for (int j0 = 0; j0 < ni; ) {
-	int j1 = j0;
+	int j1 = j0 + 1;
 	while (j1 < ni && ord[j1].key == ord[j0].key) j1++;
 	int t = (int) ord[j0].key;
 	const sterm *T = &D->t[t];
@@ -441,12 +464,12 @@ void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, do
        cells of each term with a component, [L, ns] */
     int dense = 1;
     double Q = 1.0;
-    for (int t = 0; t < D->nt && dense; t++) {
+    for (int t = 0; t < D->nt; t++) {
 	const sterm *T = &D->t[t];
 	if (!factored(D, t)) { dense = 0; break; }
 	if (T->nf + T->nn > 0) Q += (double) T->L * T->ns;
     }
-    if (dense && Q * G > table_cap(D)) dense = 0;
+    if (Q > INT_MAX || Q * G > table_cap(D)) dense = 0; /* q is passed as int */
     for (int j = 0; j < ni; j++) {
 	check_term(D, it[j].t1);
 	if (!it[j].grp) xtx_error("internal error: cells with no groups");

@@ -457,10 +457,6 @@ class Scope(dict):
                 g, means = lookup.args
                 if isinstance(x, _Node) and x.name == "input":
                     x = x.args[0]
-                if isinstance(g, RemoteGroups) and ("_metadata" in vars(g) or "_size" in vars(g)):
-                    from ._remote_groups import _remote_within, _same_mean
-                    if _same_mean(x, g, means):
-                        return self.add("within_gram", _remote_within, (x, g, means), {}, scan=True)
                 if isinstance(g, Groups) and (isinstance(x, Design) or
                                               (type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "fiu")):
                     return self.add("within_gram", _within, (x, g, means), {}, scan=True)
