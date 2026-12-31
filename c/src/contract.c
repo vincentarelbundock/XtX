@@ -424,11 +424,14 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
     return 1;
 }
 
-int xtx_core_quad_sparse_rows(const sctx *S)
+int xtx_core_quad_sparse_rows(const sctx *S, int ordered)
 {
     /* Width is independent of row selection. On tall, narrow designs
        even a few active entries per row cost more than table lookups. */
-    if (S->p < 128) return 0;
+    /* For a written product the alternative has to compute p projected
+       values per row. Sparse dot products cost at most support squared,
+       even when the cheaper unordered table kernel would win. */
+    if (!ordered && S->p < 128) return 0;
     double entries = 0.0;
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];

@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 for (D in list(design_matrix(~ wt * factor(cyl), mtcars),
                design_matrix(cbind(x = mtcars$wt, y = mtcars$mpg)))) {
@@ -33,3 +34,27 @@ expect_equal(design_fuse({
 expect_equal(design_fuse({
     list(crossprod(D), crossprod(D)[, 2], crossprod(D)[2, 3, drop = FALSE])
 }), list(G, G[, 2], G[2, 3, drop = FALSE]))
+
+# A large rectangle or axis request defers to the ordinary symmetric Gram.
+local({
+    D <- design_matrix(matrix(seq_len(137 * 20), 137))
+    k <- 20:2
+    h <- 1:10
+    step <- function(i, j) {
+        node <- list(op = "[", args = list(NULL, i, j))
+        XtX:::xtx_step_selection(c(-1L, 0L), function(id) D, list(node))
+    }
+    expect_null(step(k, k))
+    expect_null(step(quote(expr = ), h))
+    expect_equal(design_fuse({crossprod(D)[k, k]}), crossprod(D)[k, k])
+    expect_equal(design_fuse({crossprod(D)[, h]}), crossprod(D)[, h])
+})
+
+local({
+    D <- design_matrix(~ wt * factor(cyl), mtcars)
+    i <- rep(c(2, 1, 2), 20)
+    j <- rep(c(3, 4), 25)
+    node <- list(op = "[", args = list(NULL, i, j))
+    answer <- XtX:::xtx_step_selection(c(-1L, 0L), function(id) D, list(node))
+    expect_equal(answer[[2L]][[1L]], crossprod(D)[i, j])
+})

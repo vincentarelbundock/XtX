@@ -100,6 +100,8 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     read them at execution, so keep them stable until the block finishes. Make a copy before recording
     if a later write through any alias must be invisible. ``out.compute(x)`` caches the requested node,
     which may itself be a view. Mutating its concrete value can affect later consumers of that node.
+    Unrequested dependencies may run again on the next call and read the current inputs. If you
+    plan to read many individual entries of a matrix G, use ``G = out.compute(G)`` before the loop.
     Use ``out.compute(x).copy()`` for independent edits to an array. A deferred variable belongs to
     its block only and ``isinstance(x, np.ndarray)`` is False. Use separate blocks for iterations that
     update inputs and do not nest contexts.

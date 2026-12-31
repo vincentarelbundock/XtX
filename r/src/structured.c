@@ -479,11 +479,11 @@ SEXP xtx_contract_predict(SEXP x, SEXP b, SEXP V, SEXP cap, SEXP threads)
 }
 
 /* Is the row kernel better than the tables for diag(X V X')? */
-SEXP xtx_contract_quad_sparse(SEXP x)
+SEXP xtx_contract_quad_sparse(SEXP x, SEXP ordered)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
-    int r = xtx_core_quad_sparse_rows(&S);
+    int r = xtx_core_quad_sparse_rows(&S, asLogical(ordered));
     UNPROTECT(1);
     return ScalarLogical(r);
 }

@@ -381,6 +381,12 @@ SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP rows_, SE
     return out;
 }
 
+SEXP xtx_call_selection_strategy(SEXP n, SEXP p, SEXP nr, SEXP nc, SEXP axes, SEXP dense, SEXP structured)
+{
+    return mkString(xtx_selection_strategy(asInteger(n), asInteger(p), asInteger(nr), asInteger(nc),
+                                            asLogical(axes), asLogical(dense), asLogical(structured)));
+}
+
 SEXP xtx_call_center_rows(SEXP p)
 {
     return ScalarInteger(xtx_center_rows(asInteger(p)));

@@ -484,7 +484,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE, final = FALSE) {
                 panel = xtx_step_panel(ids, get, nodes),
                 rows = xtx_step_rows(ids, get, nodes),
                 gram = xtx_step_gram(ids, get),
-                predict = xtx_step_predict(ids, nodes),
+                predict = xtx_step_predict(ids, nodes, get),
                 copy = xtx_step_copy(ids, get, nodes)
             )
             if (is.null(several)) {
@@ -495,7 +495,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE, final = FALSE) {
                     selection = which(vapply(nodes[at[-1L]], function(node) node$op == "[", NA)) + 1L,
                     panel = 4L + seq_len(ids[4L]),
                     rows = c(1:3, 12L + seq_len(ids[12L])),
-                    predict = 1:2, 1L
+                    predict = if (length(ids) == 3L) 1L else 1:2, 1L
                 )
                 target <- at[own[ids[own] >= 0L]]
                 ## A failed stream can still contract a materialized left product.

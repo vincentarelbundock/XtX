@@ -196,3 +196,18 @@ def test_plain_trace_uses_diagonal_and_preserves_rank_changes(trace):
         z = trace(a.T @ a)
         x.resize((2,2,2), refcheck=False)
         np.testing.assert_array_equal(out.compute(z), np.trace(x.T@x))
+
+
+def test_compute_only_retains_requested_nodes():
+    a = np.arange(3.)
+    with XtX.design_fuse() as out:
+        x = out.input(a)
+        shared = x * 2
+        np.testing.assert_array_equal(out.compute(shared + 1), [1., 3., 5.])
+        a[:] = 5.
+        # A dropped dependency reads the current array when evaluated again.
+        np.testing.assert_array_equal(out.compute(shared + 2), [12., 12., 12.])
+        out.compute(shared)
+        a[:] = 10.
+        out.output(z=shared + 3)
+    np.testing.assert_array_equal(out["z"], [13., 13., 13.])

@@ -34,7 +34,7 @@ xtx_plan_kind <- function(op, args, graph) {
     switch(op,
         "%*%" = {
             if (inherits(x, "xtx_t")) return(list("cross", list(x$design, args[[2L]])))
-            if (inherits(args[[2L]], "xtx_t") && inherits(args[[2L]]$design, "xtx_matrix")) {
+            if (inherits(args[[2L]], "xtx_t") && inherits(args[[2L]]$design, c("xtx_matrix", "xtx_sub"))) {
                 return(list("right_transpose", list(x, args[[2L]]$design)))
             }
             if (inherits(x, "xtx_groups") && is.null(x$weights)) {
@@ -396,6 +396,24 @@ xtx_step_solves <- function(nodes) {
 
 ## diag(M %*% t(D)). A private M = D %*% V can be produced a block
 ## at a time. Keep the written multiplication order even for asymmetric V.
+xtx_project_rows <- function(x, b, V) {
+    ## Compute only the projected columns active in this row. Preserve
+    ## both product orders, including with a symmetric but cancelling V.
+    cols <- NULL
+    if (xtx_is_sub(x)) {
+        cols <- xtx_sub_cols(x)
+        ## The parent product combines repeated columns in parent order.
+        if (is.unsorted(cols, strictly = TRUE)) return(NULL)
+        x <- xtx_sub_of(x)
+    }
+    if (is.null(cols) && !xtx_is_comb(x) && !xtx_quad_sparse_rows(x, ordered = TRUE)) {
+        return(NULL)
+    }
+    J <- as_jac(x)
+    if (!jac_kernel_ok(J) || !xtx_safe_product(V) || !xtx_design_bounded(x)) return(NULL)
+    .Call(C_xtx_jac_predict, J, cols, b, V, NULL, design_threads())
+}
+
 xtx_step_contraction <- function(ids, get, stream = FALSE) {
     D <- get(if (stream) ids[2L] else ids[3L])
     M <- get(if (stream) ids[3L] else ids[2L])
@@ -403,8 +421,10 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
     if (is.object(M) || !is.matrix(M) || !is.numeric(M) || ncol(M) != p ||
         (stream && nrow(M) != p)) return(NULL)
     if (!is.double(M)) storage.mode(M) <- "double"
-    dense <- identical(D$path, "dense")
-    bounded <- !dense && xtx_struct_ok(D, sums = TRUE)
+    sub <- xtx_is_sub(D)
+    combined <- sub || xtx_is_comb(D)
+    dense <- !combined && identical(D$path, "dense")
+    bounded <- !combined && !dense && xtx_struct_ok(D, sums = TRUE)
     if (stream && (!dense || (is.double(D$dense) && identical(getOption("matprod"), "default")))) {
         ## The tile kernels form each block of D V in ordinary product
         ## order and consume it immediately, including for mixed designs.
@@ -412,8 +432,9 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
             if (!xtx_safe_product(D$dense)) return(NULL)
             z <- .Call(C_xtx_dense_quad, D$dense, M, design_threads())
         } else {
-            if (!bounded) return(NULL)
-            z <- .Call(C_xtx_stream, D, M, design_threads())
+            if (!bounded && !combined) return(NULL)
+            z <- xtx_project_rows(D, NULL, M)$diag_xvxt
+            if (is.null(z) && !combined) z <- .Call(C_xtx_stream, D, M, design_threads())
         }
         if (is.null(z)) return(NULL)
         if (isTRUE(D$plain)) names(z) <- rownames(D$dense)
@@ -426,7 +447,8 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
     step <- .Call(C_xtx_repair_rows, p)
     for (k in seq(1L, length.out = ceiling(n / step), by = step)) {
         rows <- k:min(n, k + step - 1)
-        X <- if (dense) D$dense[rows, , drop = FALSE] else as.matrix(xtx_rows(D, rows, FALSE))
+        X <- if (dense) D$dense[rows, , drop = FALSE] else if (sub) as.matrix(D[rows, ]) else
+            as.matrix(xtx_rows(D, rows, FALSE))
         if (!bounded && !xtx_safe_product(X)) return(NULL)
         left <- if (stream) X %*% M else M[rows, , drop = FALSE]
         if (stream && !xtx_safe_product(left)) return(NULL)
@@ -439,20 +461,24 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
 }
 
 ## X b and diag(X V X').
-xtx_step_predict <- function(ids, nodes) {
+xtx_step_predict <- function(ids, nodes, get) {
     fit <- nodes[[ids[1L] + 1L]]$args
     x <- xtx_graph_value(fit[[1L]])
     b <- xtx_graph_value(fit[[2L]])
-    V <- xtx_graph_value(nodes[[ids[2L] + 1L]]$args[[2L]])
+    projected <- length(ids) == 3L
+    V <- if (projected) get(ids[3L]) else xtx_graph_value(nodes[[ids[2L] + 1L]]$args[[2L]])
     p <- ncol(x)
     if (is.object(b) || !is.numeric(b) || length(b) != p || NCOL(b) != 1L || !all(is.finite(b)) ||
         is.object(V) || !is.matrix(V) || !is.numeric(V) || any(dim(V) != p) || !all(is.finite(V))) return(NULL)
     storage.mode(V) <- "double"
-    z <- xtx_joint_prediction(x, as.double(b), V)
+    z <- if (projected) {
+        if (!xtx_safe_product(b)) return(NULL)
+        xtx_project_rows(x, as.double(b), V)
+    } else xtx_joint_prediction(x, as.double(b), V)
     if (is.null(z)) return(NULL)
     xb <- matrix(z$xb, ncol = 1L)
     if (!is.null(colnames(b))) colnames(xb) <- colnames(b)
-    list(ids, list(xb, z$diag_xvxt))
+    list(ids[1:2], list(xb, z$diag_xvxt))
 }
 
 ## The same Gram matrix as another operation, or its diagonal.
@@ -545,18 +571,42 @@ xtx_step_selection <- function(ids, get, nodes) {
         v <- c(k$i, k$j)
         anyNA(v) || any(v > p)
     }, NA))) return(NULL)
-    ## A row and the corresponding column use one response. Keep the
-    ## existing scratch budget when preparing several responses.
+    ## Resolve selectors here, then let the shared core compare each
+    ## distinct rectangle with a full Gram before expanding coordinates.
+    dense <- identical(x$path, "dense")
+    strategy <- function(nr, nc, axes = FALSE) {
+        .Call(C_xtx_selection_strategy, nrow(x), p, nr, nc, axes, dense, !dense && xtx_struct_ok(x))
+    }
+    project <- function(route, u, v) {
+        if (route == "product") {
+            if (!dense) return(crossprod(x, xtx_p_columns(x, v)))
+            left <- if (is.null(u)) x$dense else x$dense[, u, drop = FALSE]
+            return(crossprod(left, x$dense[, v, drop = FALSE]))
+        }
+        if (route == "pairs") {
+            if (is.null(u)) u <- seq_len(p)
+            z <- xtx_selection_pairs(x, rep.int(u, length(v)), rep(v, each = length(u)))
+            return(matrix(z, length(u)))
+        }
+        xtx_gram_sel(x, cx = u, cy = v)
+    }
+    for (s in seq_along(keys)) {
+        k <- keys[[s]]
+        if (isTRUE(k$pair) || is.null(k$i) || is.null(k$j)) next
+        u <- unique(k$i)
+        v <- unique(k$j)
+        route <- strategy(length(u), length(v))
+        if (route == "full") return(NULL)
+        keys[[s]] <- c(k, list(u = u, v = v, route = route))
+    }
+    ## A row and the corresponding column use one response.
     axes <- unique(unlist(lapply(keys, function(k) {
         if (is.null(k$i)) k$j else if (is.null(k$j)) k$i
     })))
     if (length(axes)) {
-        fits <- length(axes) <= .Call(C_xtx_repair_rows, nrow(x))
-        C <- if (fits && identical(x$path, "dense")) {
-            crossprod(x$dense, x$dense[, axes, drop = FALSE])
-        } else if (fits && xtx_struct_ok(x)) {
-            crossprod(x, xtx_p_columns(x, axes))
-        } else xtx_gram_sel(x, cy = axes)
+        route <- strategy(p, length(axes), TRUE)
+        if (route == "full") return(NULL)
+        C <- project(route, NULL, axes)
         dimnames(C) <- list(dn, dn[axes])
     }
     ## Whole columns can supply rows and rectangles in either orientation.
@@ -585,10 +635,10 @@ xtx_step_selection <- function(ids, get, nodes) {
     coords <- keys[pending]
     if (length(coords) == 1L && !isTRUE(coords[[1L]]$pair)) {
         k <- coords[[1L]]
-        u <- unique(k$i)
-        v <- unique(k$j)
-        if (!any(u %in% axes) && !any(v %in% axes)) {
-            z <- xtx_gram_sel(x, cx = u, cy = v)
+        u <- k$u
+        v <- k$v
+        if ((!diagonal || k$route != "pairs") && !any(u %in% axes) && !any(v %in% axes)) {
+            z <- project(k$route, u, v)
             dimnames(z) <- list(dn[u], dn[v])
             answers[[pending]] <- z[match(k$i, u), match(k$j, v), drop = k$drop]
             return(finish())

@@ -39,6 +39,26 @@ const char *xtx_plan_name(int table, int k)
 #undef NAME
 }
 
+/* A projected rectangle visits nr + nc selected values and nr * nc
+   products per row. Once this reaches the triangular dot count, retain
+   the symmetric Gram and let the host index it. Count distinct indices,
+   before expanding a rectangle or materializing any design columns. */
+const char *xtx_selection_strategy(xtx_len n, int p, int nr, int nc, int axes, int dense, int structured)
+{
+    if (n < 0 || p < 0 || nr < 0 || nc < 0 || nr > p || nc > p) return "full";
+    if (!nr || !nc) return "empty";
+    long long cells = (long long) nr * nc;
+    if (cells + nr + nc >= (long long) p * (p + 1LL) / 2) return "full";
+    /* Only pack selected dense columns within the existing workspace.
+       Structured projections share moment tables within the same bound
+       for their two coordinate vectors. Larger selections stream rows. */
+    if (dense && (axes ? nc : (long long) nr + nc) <= xtx_block_rows(n, XTX_DENSE_BLOCK))
+        return "product";
+    if (structured && axes && nc == 1) return "product";
+    if (structured && cells <= XTX_DENSE_BLOCK / 2) return "pairs";
+    return "rows";
+}
+
 typedef struct { int *x, n, cap, bad; } ints;
 
 typedef struct {
@@ -891,14 +911,24 @@ static void plan_counts(plan *P)
 
 /* ---- The order ---- */
 
+/* A private D V projected directly onto D has the same two inputs
+   as a quadratic. The host still needs its original product order. */
+static int projected_prediction(const plan *P, int i)
+{
+    return kind(P, i) == XTX_OP_DIAGONAL && P->at[i] >= 0 && P->graph[P->at[i]] == XTX_OP_PRODUCT;
+}
+
 static void plan_predictions(plan *P)
 {
     for (int i = 0; i < P->n; i++) P->partner[i] = -1;
     int indexed = 0;
     for (int q = 0; q < P->n; q++) {
         int w, by;
-        if (!pending(P, q) || kind(P, q) != XTX_OP_QUADRATIC || arity(P, q) != 2 || has(P, q, XTX_OP_DECLINED)) continue;
+        if (!pending(P, q) || arity(P, q) != 2 || has(P, q, XTX_OP_DECLINED)) continue;
+        if (kind(P, q) != XTX_OP_QUADRATIC && !projected_prediction(P, q)) continue;
         int x = same(P, input(P, q, 0));
+        /* Dense plain readers must retain the host's product and metadata. */
+        if (projected_prediction(P, q) && type_of(P, x) == XTX_VALUE_DENSE) continue;
         if (!is_local(type_of(P, split(P, x, &w, &by)))) continue;
         if (!indexed) {
             clear_lists(P);
@@ -981,8 +1011,13 @@ static void plan_algebra(plan *P, int s)
         if (kind(P, i) == XTX_OP_SOLVE && plan_solves(P, i, s)) continue;
         int j = P->partner[i];
         if (j >= 0 && pending(P, j) && !P->late[j] && prepare_pair(P, i, j, s)) {
-            int quadratic = kind(P, i) == XTX_OP_QUADRATIC;
-            step(P, XTX_STEP_PREDICT, quadratic ? j : i, quadratic ? i : j);
+            int fit = kind(P, i) == XTX_OP_PRODUCT ? i : j;
+            int q = fit == i ? j : i;
+            int at = begin(P, XTX_STEP_PREDICT);
+            put(&P->out, fit);
+            put(&P->out, q);
+            if (projected_prediction(P, q)) put(&P->out, input(P, q, 1));
+            end(P, at);
             finish(P, i);
             finish(P, j);
         } else run(P, i);
@@ -1137,7 +1172,7 @@ static int projectable(const plan *P, int i, int demand)
     if (op == XTX_OP_RIGHT_TRANSPOSE) {
         if (demand != DIAGONAL || n != 2) return 0;
         int d = input(P, i, 1);
-        return d < 0 && is_design(type_of(P, d));
+        return d < 0 && (is_local(type_of(P, d)) || type_of(P, d) == XTX_VALUE_SCALED);
     }
     demand &= ~RETRY;
     if (op == XTX_OP_GRAM) {

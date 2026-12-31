@@ -92,3 +92,38 @@ def test_separately_written_full_gram_supplies_indices():
         np.testing.assert_array_equal(col, full[:, 2])
         assert cell == full[2, 0]
         assert not np.shares_memory(col, full)
+
+
+@pytest.mark.parametrize("key", [
+    (slice(1, None), slice(1, None)),
+    np.ix_(np.arange(19, 0, -1), np.arange(1, 20)),
+    (slice(None), np.arange(10)),
+])
+def test_large_projection_uses_full_gram(monkeypatch, key):
+    from XtX import _core, _algebra
+
+    D = XtX.from_array(np.random.default_rng(4).normal(size=(137, 20)))
+    expected = (D.T @ D)[key]
+
+    def no_projection(*args, **kwargs):
+        pytest.fail("the full symmetric product does less work")
+
+    monkeypatch.setattr(_core, "gram_pairs", no_projection)
+    monkeypatch.setattr(_algebra, "_gram_sel", no_projection)
+    with XtX.design_fuse() as f:
+        np.testing.assert_array_equal(f.compute((D.T @ D)[key]), expected)
+
+
+def test_rectangle_counts_distinct_axes_and_preserves_repetition():
+    x = np.random.default_rng(13).normal(size=(71, 12))
+    d = XtX.from_array(x)
+    i = np.tile([-1, 3, 3], 20)
+    j = np.tile([5, 4], 25)
+    key = np.ix_(i, j)
+    with XtX.design_fuse() as f:
+        g = d.T @ d
+        z = g[key]
+        # The compact rectangle needs four products, even though the
+        # expanded result contains more elements than the full Gram.
+        result = f.compute(z)
+        np.testing.assert_allclose(result, (x.T @ x)[key])

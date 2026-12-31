@@ -242,6 +242,7 @@ def _matrix_product(node):
     if node.graph.compress or node.graph.closed or node.value is not _missing:
         return False
     from ._design import Design, Transposed
+    from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra
 
     if node.fun is Design.crossprod.__wrapped__:
         return len(node.args) == 1 and type(node.args[0]) is Design and node.kw.keys() <= {"weights"}
@@ -251,8 +252,9 @@ def _matrix_product(node):
             if node.graph.records[node.offset] in (kinds["gram"], kinds["right_transpose"]):
                 return True
         a, b = node.args
-        if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
-                and a.fun is operator.matmul and type(a.args[0]) is Design):
+        local = (Design, DesignColumns, DesignCombination)
+        if (type(b) in (Transposed, TransposedAlgebra) and type(b.design) in local and isinstance(a, _Node)
+                and a.fun is operator.matmul and type(a.args[0]) in local):
             return _matrix_operand(a.args[1])
         # Transposed.__matmul__ unwraps Formulaic's model matrix proxy.
         # Use the same identity test before lowering its default trace.
@@ -331,15 +333,16 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
             return (p, p)
         if self.name == "design_sweep":
             x = self.args[0] if self.args else self.kw["x"]
-            return x.shape if hasattr(x, "shape") else np.shape(x)
+            shape = getattr(x, "shape", None)
+            return shape if shape is not None else np.shape(x)
         if self.name in ("input", "inv", "standardize"):
             return self.args[0].shape
         if self.name == "transpose":
             return self.args[0].shape[::-1]
         if self.name == "solve" and len(self.args) == 2:
             return self.args[1].shape
-        if self.name in ("matmul", "lookup") and all(hasattr(x, "shape") for x in self.args):
-            left, right = (x.shape for x in self.args)
+        if self.name in ("matmul", "lookup"):
+            left, right = (getattr(x, "shape", ()) for x in self.args)
             if 1 <= len(left) <= 2 and 1 <= len(right) <= 2:
                 return left[:-1] + right[1:]
         return np.shape(self.graph.compute(self))
@@ -720,17 +723,18 @@ class Scope(dict):
         for step, ids in self._plan(state, values)[1]:
             if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction", "stream"):
                 if step == "predict":
-                    ans = planner.predict(ids, nodes)
+                    ans = planner.predict(ids, nodes, get)
                 elif step == "selection":
                     ans = planner.selection(ids, get, nodes)
                 elif step == "diagonal":
                     i, x, w = ids
-                    if outside.plain and x in outside.plain.values() and not planner._bounded(get(x)):
+                    d = get(x)
+                    if d._dense is not None and not planner._bounded(d):
                         # A discarded off-diagonal could signal an exception.
                         # Keep NumPy's original multiplication on retry.
                         outside.about[-1-x] = None
                         return True
-                    ans = {i: planner.gram_diagonal(get(x), weights=None if w == planner.NONE else get(w))}
+                    ans = {i: planner.gram_diagonal(d, weights=None if w == planner.NONE else get(w))}
                 elif step == "copy":
                     ans = planner.copy(ids, get, nodes)
                 else:
@@ -738,6 +742,8 @@ class Scope(dict):
                 if ans is None:
                     # The rest of the plan needs these: run them apart.
                     own = ids[4:4 + ids[3]] if step == "panel" else ids[:{"rows": 3, "predict": 2}.get(step, 1)]
+                    if step == "predict" and len(ids) == 3:
+                        own = ids[:1]  # Keep the diagonal eligible for an independent stream.
                     if step == "selection":
                         # The full Gram needed for indexing can supply the diagonal too.
                         own = [i for i in ids[1:] if nodes[i].fun is operator.getitem]

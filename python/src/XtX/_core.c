@@ -1784,8 +1784,9 @@ fail:
 static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
 {
     const design *D;
-    if (!PyArg_ParseTuple(args, "O&", a_design, &D)) return NULL;
-    return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S));
+    int ordered = 0;
+    if (!PyArg_ParseTuple(args, "O&|p", a_design, &D, &ordered)) return NULL;
+    return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S, ordered));
 }
 
 /* contract_gsum(design, M): the G x p sums of the design's columns
@@ -3733,6 +3734,14 @@ done:
     return out;
 }
 
+static PyObject *py_selection_strategy(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p, nr, nc, axes, dense, structured;
+    if (!PyArg_ParseTuple(args, "niiippp", &n, &p, &nr, &nc, &axes, &dense, &structured)) return NULL;
+    return PyUnicode_FromString(xtx_selection_strategy(n, p, nr, nc, axes, dense, structured));
+}
+
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
 {
     Py_ssize_t width;
@@ -4543,6 +4552,7 @@ static PyMethodDef methods[] = {
     /* 0hc1 */
     {"plan_names", py_plan_names, METH_NOARGS, "The numbers of the kinds, types and steps of plan()."},
     {"plan", py_plan, METH_VARARGS, "The stages and the steps of a design_fuse() block."},
+    {"selection_strategy", py_selection_strategy, METH_VARARGS, "Execution strategy for a Gram rectangle."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},

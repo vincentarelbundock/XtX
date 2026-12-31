@@ -102,9 +102,10 @@ xtx_struct_mult <- function(d, B) {
 ## For wide designs with few nonzeros per row the row kernel avoids
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.
-xtx_quad_sparse_rows <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
-             .Call(C_xtx_contract_quad_sparse, d))
+xtx_quad_sparse_rows <- function(d, ordered = FALSE) {
+    key <- if (ordered) "project_sparse" else "quad_sparse"
+    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, key,
+             .Call(C_xtx_contract_quad_sparse, d, ordered))
 }
 
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL

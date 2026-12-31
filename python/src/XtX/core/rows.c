@@ -1259,17 +1259,17 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
 
 /* x V x' for the entries (columns c, values x) of a row: each entry of z,
    the projection of x on its column of V in double, like the matrix product
-   X V; the final sum in long double, like rowSums(). */
+   X V; the final sum also in double, like (X V) X'. */
 static double quad_row(const int *c, const double *x, int m, const double *v, int p)
 {
-    long double s = 0.0;
+    double s = 0.0;
     for (int t = 0; t < m; t++) {
 	const double *vt = v + (xtx_len) c[t] * p;
 	double acc = 0.0;
 	for (int u = 0; u < m; u++) acc += x[u] * vt[c[u]];
-	s += (long double) (x[t] * acc);
+	s += x[t] * acc;
     }
-    return (double) s;
+    return s;
 }
 
 static double abs_sum(const double *v, int m)

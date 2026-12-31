@@ -50,7 +50,8 @@ def _lower(name, fun, args, kw):
             return "lookup", args
         if type(a) in (Transposed, TransposedAlgebra):
             return "cross", (a.design, b)
-        if (isinstance(a, _Node) and type(b) is Transposed and type(b.design) is Design
+        if (isinstance(a, _Node) and type(b) in (Transposed, TransposedAlgebra)
+                and type(b.design) in (Design, DesignCombination, DesignColumns)
                 and not a.graph.compress):
             return "right_transpose", (a, b.design)
         return "product", args
@@ -410,16 +411,36 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
     return (xb, q) if outer is None else (outer * xb, outer**2 * q)
 
 
-def predict(ids, nodes):
+def _project(x, b, V):
+    """Only project onto the columns active in this row. Keep both dots in product order."""
+    cols = None
+    if type(x) is DesignColumns:
+        cols, x = x._cols, x._parent
+        # The parent's product collapses repeats and sorts columns before
+        # summing. For those cases contract its actual product instead.
+        if np.any(cols[1:] <= cols[:-1]):
+            return None
+    if type(x) is DesignCombination and x._outer is not None:
+        return None
+    if type(x) is Design and x._scale is None and cols is None:
+        if x._structure is None or not _core.contract_quad_sparse(x._core_design(), True):
+            return None
+    return _core.rows_predict(_jspec(x, cols), b, V, n_threads())
+
+
+def predict(ids, nodes, get):
     """X b and diag(X V X')."""
-    fit, diagonal = ids
+    fit, diagonal = ids[:2]
 
     def read(x):
         return unwrap(x.value if isinstance(x, _Node) else x)
 
     x, b = map(read, nodes[fit].args)
-    V = read(nodes[diagonal].args[1])
-    if type(x) not in (Design, DesignCombination) or not _bounded(x):
+    projected = len(ids) == 3
+    V = get(ids[2]) if projected else read(nodes[diagonal].args[1])
+    if type(x) not in (Design, DesignCombination) and not (projected and type(x) is DesignColumns):
+        return None
+    if not _bounded(x):
         return None
     for v, shapes in ((b, ((x.p,), (x.p, 1))), (V, ((x.p, x.p),))):
         if type(v) is not np.ndarray or v.shape not in shapes or v.dtype.kind not in "fiu":
@@ -428,7 +449,7 @@ def predict(ids, nodes):
     b, V = _vector(b), np.asarray(V, dtype=np.float64)
     if not _core.safe_product(b) or not _core.safe_product(V):
         return None
-    ans = _predict(x, b, V)
+    ans = _project(x, b, V) if projected else _predict(x, b, V)
     return ans and {fit: ans[0][:, None] if column else ans[0], diagonal: ans[1]}
 
 
@@ -451,6 +472,11 @@ def stream(ids, get):
     D, V = get(d), get(v)
     if type(V) is not np.ndarray or V.shape != (D.p, D.p) or V.dtype.kind not in "fiu":
         return None
+    if type(D) is not Design or D._scale is not None:
+        if not _bounded(D) or not _core.safe_product(V):
+            return None
+        ans = _project(D, None, V)
+        return None if ans is None else {i: ans[1]}
     x = D._dense
     if x is not None and not _matrix(x):
         return None
@@ -464,7 +490,10 @@ def stream(ids, get):
         result = _core.dense_quad(x, V, D._threads())
     else:
         V = np.asfortranarray(V, dtype=np.float64)
-        result = _core.contract_mult(D._core_design(), V, D._threads(), True)
+        if not _core.safe_product(V):
+            return None
+        ans = _project(D, None, V)
+        result = ans[1] if ans is not None else _core.contract_mult(D._core_design(), V, D._threads(), True)
     return None if result is None else {i: result}
 
 
@@ -479,11 +508,11 @@ def contraction(ids, get):
         return None
     n = min(len(M), D.n)
     out = np.empty(n)
-    for start, stop, block in _ops.dense_chunks(D):
-        stop = min(stop, n)
-        np.einsum("ij,ij->i", M[start:stop], block[:stop-start], out=out[start:stop])
-        if stop == n:
-            break
+    step = _core.block_rows(D.p)
+    for start in range(0, n, step):
+        stop = min(start + step, n)
+        block = D._fill_rows(start, stop) if type(D) is Design else np.asarray(D[start:stop])
+        np.einsum("ij,ij->i", M[start:stop], block, out=out[start:stop])
     return {i: out}
 
 
@@ -510,18 +539,56 @@ def _gram_key(key, record=False):
     return pair if any(k is not None for k in pair) else None
 
 
+def _rectangle(positions, a, b):
+    """Separate Cartesian selectors from paired advanced indices before broadcasting."""
+    if type(a) is slice or type(b) is slice:
+        i, j = positions[(a,)], positions[(b,)]
+        if np.ndim(i) == np.ndim(j) == 1:
+            return i, j
+    elif (type(a) is np.ndarray and type(b) is np.ndarray and a.ndim == b.ndim == 2
+          and a.shape[1] == b.shape[0] == 1):
+        return positions[a[:, 0]], positions[b[0]]
+    return None
+
+
 def selection(ids, get, nodes):
     """Share columns, distinct cell pairs and any diagonal supplied by their moments."""
     from ._algebra import _core_design, _gram_sel
 
     x = get(ids[0])
-    if not (_bounded(x) if x._structure is None else x._verdict()):
-        return None
     p = x.p
+    dense = x._structure is None
+    if not dense and not x._verdict():
+        return None
+
+    def strategy(nr, nc, whole=False):
+        return _core.selection_strategy(x.n, p, nr, nc, whole, dense, not dense and x.structured)
+
+    def project(route, u, v):
+        if route == "empty":
+            return np.empty((p if u is None else len(u), len(v)))
+        if route == "product":
+            if dense:
+                left = x._dense if u is None else x._dense[:, u]
+                return left.T @ x._dense[:, v]
+            e = np.zeros(p)
+            e[v] = 1.
+            return (x.T @ (x @ e))[:, None]
+        if route == "pairs":
+            rows = positions if u is None else u
+            coords = np.empty((2, len(rows), len(v)), dtype=np.int32)
+            coords[0] = rows[:, None]
+            coords[1] = v
+            result = _core.gram_pairs(_core_design(x), coords.reshape(2, -1), n_threads(), True)
+            return result.reshape(len(rows), len(v))
+        return _gram_sel(x, u, cy=v)
+
     axes, pairs, answers = {}, {}, {}
+    rectangle = None
     positions = np.arange(p)
     diagonal = ids[-1] if nodes[ids[-1]].fun in (np.diag, np.diagonal, gram_diagonal.__wrapped__) else None
-    for i in (ids[1:] if diagonal is None else ids[1:-1]):
+    readers = ids[1:] if diagonal is None else ids[1:-1]
+    for i in readers:
         key = _gram_key(nodes[i].args[1])
         if key is None:
             return None
@@ -530,6 +597,16 @@ def selection(ids, get, nodes):
             if a is None or b is None:
                 axes[i] = (b is None, positions[(b if a is None else a,)])
             else:
+                rect = _rectangle(positions, a, b)
+                if rect is not None:
+                    u, ia = np.unique(rect[0], return_inverse=True)
+                    v, ib = np.unique(rect[1], return_inverse=True)
+                    route = strategy(len(u), len(v))
+                    if route == "full":
+                        return None
+                    if len(readers) == 1 and (route != "pairs" or diagonal is None):
+                        rectangle = i, route, u, v, ia, ib
+                        continue
                 # Zero-stride views let NumPy interpret mixed slices, masks,
                 # paired indexing and Cartesian np.ix_ without a p by p grid.
                 rows = np.broadcast_to(positions[:, None], (p, p))
@@ -539,31 +616,16 @@ def selection(ids, get, nodes):
 
     if axes:
         wanted = np.unique(np.concatenate([np.ravel(k) for _, k in axes.values()]))
-        if len(wanted) == p and p > 1:
-            return None  # Every axis is needed. Retain the specialized full Gram.
-        # A compact structured request can share one moment traversal with
-        # scattered entries. Keep larger rectangles on the row kernel so
-        # expanding their paired coordinates cannot exhaust scratch space.
-        if (x.structured and len(wanted) > 1 and
-                p <= _core.block_rows(2 * sum(k.size for _, k in axes.values()))):
-            for i, (row, k) in axes.items():
-                r = positions.reshape((p,) + (1,) * np.ndim(k))
-                pairs[i] = np.broadcast_arrays(k[..., None], positions) if row else np.broadcast_arrays(r, k)
-            axes.clear()
+        route = strategy(p, len(wanted), True)
+        if route == "full":
+            return None
+    if dense and not _bounded(x):
+        return None
+    if rectangle is not None:
+        i, route, u, v, ia, ib = rectangle
+        answers[i] = project(route, u, v)[np.ix_(ia, ib)]
     if axes:
-        if len(wanted) == 1:
-            j = wanted.item()
-            if x._structure is None:
-                col = x._dense.T @ x._dense[:, j]
-            else:
-                e = np.zeros(p)
-                e[j] = 1.
-                col = x.T @ (x @ e)
-            c = col[:, None]
-        elif len(wanted):
-            c = _gram_sel(x, None, cy=wanted)
-        else:
-            c = np.empty((p, 0))
+        c = project(route, None, wanted)
         # Column positions in the compact result, including duplicates.
         slot = np.full(p, -1, dtype=np.intp)
         slot[wanted] = np.arange(len(wanted))

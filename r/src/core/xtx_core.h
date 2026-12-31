@@ -681,7 +681,7 @@ int xtx_core_dense_quad(xtx_dense_input X, xtx_len n, int p, xtx_dense_input V, 
 /* Is the design wide with few non-zeros per row, so that a row kernel
    beats xtx_core_predict()?  The maximum support over all levels, so that
    the answer is the same on a subset of rows. */
-int xtx_core_quad_sparse_rows(const sctx *S);
+int xtx_core_quad_sparse_rows(const sctx *S, int ordered);
 
 /* diag(X'WX) (w NULL: 1), in out (p). */
 void xtx_gram_diag_term(const sterm *term, const double *moments, int p, double *out);
@@ -1339,7 +1339,7 @@ enum {
                                    store count, parallel arrays of targets, registers and ranks,
                                    the inputs, the instructions (three numbers each) */
     XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
-    XTX_STEP_PREDICT,		/* X b, diag(X V X') */
+    XTX_STEP_PREDICT,		/* X b, diag(X V X') [, V for a projected product] */
     XTX_STEP_CALL,		/* run this operation */
     XTX_STEP_SCORES,		/* operation, S: S'S of the next step, where the caller gets S anyway */
     XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
@@ -1357,6 +1357,9 @@ enum {
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */
 const char *xtx_plan_name(int table, int k);
+/* Dispatch after the host resolves mutable selectors. Counts are distinct
+   rows and columns. For whole axes nr = p and nc counts their union. */
+const char *xtx_selection_strategy(xtx_len n, int p, int nr, int nc, int axes, int dense, int structured);
 /* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
    a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
