@@ -19,6 +19,12 @@ local({
                 u <- numeric(n)
                 u[c(1, 2, n / 2, n)] <- c(large, 1, -large, -3)
                 want <- c(1, -3)
+                X <- design$X
+                expect_identical(as.numeric(crossprod(X, u)), want)
+                expect_identical(unname(crossprod(X, X * u)), diag(want))
+                z <- design_fuse({list(g = crossprod(X, u), H = crossprod(X, X * u))})
+                expect_identical(as.numeric(z$g), want)
+                expect_identical(unname(z$H), diag(want))
                 for (keys in list("g", "xz", "zx", c("g", "xz", "zx"), c("zx", "g", "xz"))) {
                     got <- step(u = u, outputs = keys)
                     expect_identical(names(got), keys)

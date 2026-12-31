@@ -46,10 +46,16 @@ def contraction(X, w, Y=None):
     if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
             and X._dense is Y._dense and (w is None or w.size == X.n)):
         return X.crossprod(weights=w)
-    # Structured products use cell tables and the core's scale-folding checks.
-    if X._dense is None or (Y is not None and Y._dense is None):
-        return None
     from ._plan import primitive
+
+    # Give symmetric weighted products the same compensated indicator
+    # sums as a prepared reduction. Keep cell tables for other structures.
+    if X._dense is None:
+        if Y is None and w is not None and w.size == X.n and X.structured:
+            return primitive(X, "weighted", w)
+        return None
+    if Y is not None and Y._dense is None:
+        return None
 
     if w is None:
         return primitive(X, "gram" if Y is None else "cross", None, Y)
