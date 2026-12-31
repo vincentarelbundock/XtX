@@ -8,8 +8,9 @@ languages. The branch still has two ways to discover operations and a
 real cost for taking ownership of data. A general speedup for large
 models and a lower maintenance burden remain unproven.
 
-The comparator here is the existing block implementation in the same
-build. The branch began at `bcdb4323`. These measurements do not compare
+The [later comparison with main](COMPARISON.md) times two separate builds.
+The comparator on this page is the block implementation in the same build.
+The branch began at `bcdb4323`. These measurements do not compare
 against a separate build of a later main branch.
 
 The timing sections below cover the first round. See the

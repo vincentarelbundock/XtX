@@ -6,6 +6,9 @@ functions on a common matrix. Someone can use that improvement without
 preparing a function. The advantage of compiling a whole function varies
 by workload.
 
+The [next experiment](COMPARISON.md) separates matrix validation from
+execution and revisits the single-thread regression below.
+
 ## Ordinary weighted products
 
 The expressions are `crossprod(X, X * w)` and `X.T @ (w[:, None] * X)`.

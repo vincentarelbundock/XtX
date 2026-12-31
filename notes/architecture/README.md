@@ -7,11 +7,12 @@ for a local XtX design. Choose the required outputs at each call.
 
 The current public API, block planner and SQL paths stay in place.
 Preparation takes a function. It accepts no text specification.
-[Results and limitations](RESULTS.md) include one-time costs, warm
+[Comparison with main](COMPARISON.md) covers complete fits, ordinary
+products and the effect of reusing validated data and repeated expressions.
+[First results](RESULTS.md) include one-time costs, warm
 performance and the comparison with downstream optimization.
 [Shared dense product results](WEIGHTED.md) cover ordinary and prepared
-weighted cross-products, complete fits in both languages and the current
-regression checks.
+weighted cross-products and the first complete dense fits in both languages.
 
 ## R
 
@@ -114,7 +115,14 @@ step = bind(logistic)
 
 Each call to `bind` checks and compiles the supplied function and returns
 a separate callable. It accepts `coefficients` and `rows` as above. It
-never reads the caller's original data again. The simpler one-shot form
+never reads the caller's original data again. For a dense matrix, each host
+holds the validated copy in a private handle. Editing the original or
+replacing a closure variable cannot give a raw matrix the handle's
+validation status. A serialized and restored R closure loses the live
+marker and checks its matrix at execution. Prepare Python callables in
+the process that will use them.
+
+The simpler one-shot form
 takes a new snapshot every time. Both forms take ownership before checking
 function syntax, so even an unsupported function can incur a copy.
 
@@ -149,7 +157,12 @@ a fallback that silently runs an unsupported function.
 ## Execution and numerical behavior
 
 The two translators produce the same operations. The block planner and
-prepared functions share the C builder for typed row instructions. The
+prepared functions share the C builder for typed row instructions. It
+shares repeated calculations with identical operands in the same order
+and with the same type and shape. For example, writing `exp(eta)` in the
+loss, score and weights produces one exponential instruction. It never
+reorders a product or a sum. Both R producers now pass the core's
+zero-based instruction triples and output indices through unchanged. The
 [C compiler](../../c/src/recipe.c) validates row and scalar dependencies
 and traces each of at most seven output subsets backwards. It stores
 compact instruction arrays with active input slots. The limits are 128
@@ -163,8 +176,9 @@ update with ordinary same-design weighted products. A value-only call has no der
 needs no Gram buffer. Hessian-only requests still use a scratch gradient
 in the second-order tile interface. A dead projection can use a zero
 coefficient placeholder. Dense tiles skip the multiplication in this
-case. Workers check the range of each dense tile at execution. Some
-layout checks are also repeated.
+case. Workers check the range of each borrowed dense tile at execution.
+The live dense snapshot has already passed the same range check. Changing
+coefficients and active row inputs still go through the executor's checks.
 
 The estimator author chooses the loss, signs and statistical domain.
 For example, explicitly mask a zero-weight predictor before an exponential
