@@ -946,11 +946,14 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
 	if (in[j]) cols[k++] = j + 1;
     }
     if (shifted && !apart(p, T, in)) shifted = 0;
-    if (!shifted && loss <= XTX_QR_AGAIN) return rank;
+    /* In memory, once X'X needs correction, an unavailable shift must
+       lead to the row passes. Otherwise the accuracy of the factor would
+       depend on whether we can represent the change of basis. Remote
+       scans retain their separate cost policy. */
+    if (remote && !shifted && loss <= XTX_QR_AGAIN) return rank;
 
-    /* The passes over the rows run where the loss could exceed about 1e-8, or
-       when X'X could not tell the rank: they then give the factor of all
-       columns, and lm()'s rule is applied to it. */
+    /* The passes recover the factor of the hard columns. When X'X
+       could not tell the rank, apply lm()'s rule to the result. */
     size_t k1 = k;
     double *S = (double *) xtx_alloc(k1 * k + 1, sizeof(double)), *A = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
     double *B = (double *) xtx_alloc(k1 * k + 1, sizeof(double));

@@ -383,3 +383,26 @@ expect_null(xtx_p_center(design_matrix(~ x + x:z, da)))
 Da <- design_matrix(~ f + f:x + f:z + f:x:z, da)
 a <- xtx_p_center(Da)
 expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)
+
+# Replacing year by year - 2018 changes cell intercepts only. Check slope
+# variances even when the terms cannot express the centering transform.
+local({
+    set.seed(1)
+    d <- data.frame(
+        year = sample(2017:2020, 120, TRUE),
+        dose = ordered(rep(c("lo", "mid", "hi"), 40), levels = c("lo", "mid", "hi")),
+        g = factor(sample(1:2, 120, TRUE))
+    )
+    d$f <- factor(as.character(d$dose))
+    for (fo in list(~ dose / year, ~ f * g + f:g:year, ~ 0 + f + year)) {
+        D <- design_matrix(fo, d)
+        q <- qr(D)
+        X <- model.matrix(fo, transform(d, year = year - 2018))
+        slopes <- colSums(X != as.matrix(D)) > 0
+        expect_identical(q$rank, ncol(X))
+        expect_identical(q$pivot, seq_len(ncol(X)))
+        v <- diag(chol2inv(qr.R(q)))
+        v0 <- diag(chol2inv(qr.R(qr(X))))
+        expect_true(max(abs(v[slopes] / v0[slopes] - 1)) < 1e-12, info = deparse(fo))
+    }
+})

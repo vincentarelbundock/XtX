@@ -807,3 +807,25 @@ def test_center_changed_factor_basis(monkeypatch):
     x = ("n", 1, np.array([1., 2., 3.]))
     design = _core.Design(3, 5, [(0, 1, []), (1, 1, [f]), (2, 3, [x, g])])
     assert _core.center_terms(design, [1], [2.]) is None
+
+
+@pytest.mark.parametrize("formula", [
+    "0 + C(f) + year",
+    "C(f, contr.sum) + C(f, contr.sum):year",
+    "C(f, contr.helmert) + C(f, contr.helmert):year",
+    "C(f) * C(g) + C(f):C(g):year",
+])
+def test_uncentered_slope_variances(formula):
+    # Replacing year by year - 2018 changes only the cell intercepts.
+    # Use the well-conditioned design to check the original slope variances.
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({"f": list("abc") * 40, "g": list("uv") * 60, "year": rng.integers(2017, 2021, 120)})
+    D = design_matrix(formula, d)
+    X = np.asarray(design_matrix(formula, d.assign(year=d.year - 2018)))
+    slopes = np.any(X != np.asarray(D), axis=0)
+    q = XtX.qr(D)
+    assert q.rank == D.p
+    np.testing.assert_array_equal(q.pivot, np.arange(D.p))
+    expected = np.sum(np.linalg.inv(np.linalg.qr(X, mode="r")) ** 2, axis=1)
+    actual = np.sum(np.linalg.inv(q.R()) ** 2, axis=1)
+    np.testing.assert_allclose(actual[slopes], expected[slopes], rtol=1e-12, atol=0)
