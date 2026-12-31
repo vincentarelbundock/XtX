@@ -8,7 +8,15 @@ import pytest
 from scipy import sparse
 
 import XtX
-from XtX._sparse import divide
+
+
+def _normalize(n, totals):
+    """Caller-side scaling of sparse results without forming reciprocals."""
+    if np.any(~np.isfinite(totals) | (totals == 0)):
+        raise ValueError("Group weight totals must be finite and nonzero.")
+    cells = n.tocoo(copy=True)
+    cells.data = cells.data / totals[cells.row]
+    return cells.tocsr()
 
 
 def _run(x, g, h, w, outputs="SB"):
@@ -17,11 +25,11 @@ def _run(x, g, h, w, outputs="SB"):
     d = g.T @ w
     b = g.T @ (w * x)
     if "S" in outputs:
-        out.update(S=n.T @ divide(n, d[:, None]))
+        out.update(S=n.T @ _normalize(n, d))
     if "B" in outputs:
         out.update(B=n.T @ (b / d[:, None]))
     if "N" in outputs:
-        out.update(N=n, scaled=divide(n, d[:, None]))
+        out.update(N=n, scaled=_normalize(n, d))
     return out
 
 
@@ -145,7 +153,7 @@ def test_local_sparse_division_uses_only_stored_cells():
 
     def scale(w):
         n = g.T @ (w * h)
-        return divide(n, (g.T @ w)[:, None])
+        return _normalize(n, g.T @ w)
 
     a = scale(np.array([1e-310, 1., 1.]))
     assert sparse.issparse(a) and a.nnz == 3

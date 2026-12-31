@@ -9,7 +9,7 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
-
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -17,6 +17,12 @@ import numpy as np
 from ._numpy import as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
+
+
+@dataclass(eq=False)
+class WeightedGroups:
+    group: object
+    weights: object
 
 
 class _Coded:
@@ -304,7 +310,6 @@ class Groups:
 
     def __rmul__(self, weights):
         """Weight each row of this indicator for a sparse crosstab."""
-        from ._sparse import WeightedGroups
 
         w = as_row_scale(weights, self.n, "The weights")
         if w.shape != (self.n,):
@@ -346,7 +351,6 @@ class GroupsT:
     def __matmul__(self, other: Any) -> Any:
         from ._design import Design, _group_sums
         from ._options import n_threads
-        from ._sparse import WeightedGroups
 
         g, other = self.groups, unwrap(other)
         weights = None

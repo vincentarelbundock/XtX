@@ -124,7 +124,7 @@ class RemoteGroups:
     def __rmul__(self, weights):
         """Weight each row of this indicator for a sparse crosstab."""
         from ._remote_columns import RemoteColumn
-        from ._sparse import WeightedGroups
+        from ._groups import WeightedGroups
 
         if not isinstance(weights, RemoteColumn):
             raise TypeError("A remote grouping requires a remote weight column.")
@@ -223,7 +223,7 @@ class RemoteGroupsT:
         from ._remote import RemoteDesign, _responses
         from ._remote_scaled import RemoteScaled
         from ._remote_columns import RemoteColumn
-        from ._sparse import WeightedGroups
+        from ._groups import WeightedGroups
 
         g, other = self.groups, unwrap(other)
         D = g.design

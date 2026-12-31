@@ -58,8 +58,8 @@ not old operation IDs.
   optimization and automatic blocked local centering are no longer tested
   as execution guarantees.
 - Sparse crosstab tests retain direct division of stored cells, including
-  tiny divisors and rejection of invalid group totals, through the private
-  sparse helper. Ordinary SciPy division alone does not provide that
+  tiny divisors and rejection of invalid group totals, in caller code in
+  `test_sparse_products.py`. Ordinary SciPy division alone does not provide that
   guarantee. Applications that need this behavior need an explicit route.
 - Prepared reductions use row vectors and plain designs. Matrix-valued
   responses, scaled views and arbitrary host control flow use ordinary
