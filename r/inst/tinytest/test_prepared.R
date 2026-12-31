@@ -669,3 +669,25 @@ local({
         for (key in keys) expect_identical(got[[key]], unname(ref[[key]]))
     }
 })
+
+local({
+    products <- function(X, Z, u, w) {
+        list(g = crossprod(X, u), H = crossprod(X, X * w), mixed = crossprod(X, Z * w))
+    }
+    X <- design_matrix(~ 0 + f, data.frame(f = gl(2, 3)))
+    bind <- XtX:::xtx_compile_rows(products, designs = c("X", "Z"), coefficients = NULL, rows = c("u", "w"))
+    step <- bind(list(X = X, Z = matrix(1, 6, 1)))
+    u <- c(1e20, 1, -1e20, 1, 1, 1)
+    score <- step(u = u, w = rep(1, 6), outputs = "g")$g
+    both <- step(u = u, w = rep(1, 6), outputs = c("mixed", "g"))
+    expect_identical(both$mixed, matrix(3, 2, 1))
+    expect_identical(both$g, score)
+    if (isTRUE(.Machine$longdouble.max.exp > 1024)) {
+        top <- .Machine$double.xmax
+        for (keys in list(c("g", "H"), c("H", "g", "mixed"))) {
+            out <- step(u = u, w = c(top, top, -top, 1, 1, 1), outputs = keys)
+            expect_identical(out$g, score)
+            expect_identical(out$H, diag(c(top, 3)))
+        }
+    }
+})

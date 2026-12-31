@@ -887,3 +887,26 @@ def test_packed_rectangular_outputs_and_offsets():
         got = step(w=w, outputs=keys)
         for key in keys:
             np.testing.assert_array_equal(got[key], expected[key])
+
+
+def test_factor_score_survives_mixed_layout_and_overflow_retry():
+    def products(X, Z, u, w):
+        return dict(g=X.T @ u, H=X.T @ (w[:, None] * X), mixed=X.T @ (w[:, None] * Z))
+
+    data = pd.DataFrame({"f": pd.Categorical(list("aaabbb"))})
+    X = design_matrix("~ 0 + f", data)
+    step = compile_rows(products, designs=("X", "Z"), rows=("u", "w"), coefficients=None).bind(
+        {"X": X, "Z": np.ones((6, 1))})
+    u = np.array([1e20, 1., -1e20, 1., 1., 1.])
+    kw = dict(u=u, w=np.ones(6))
+    score = step(**kw, outputs="g")["g"]
+    both = step(**kw, outputs=("mixed", "g"))
+    np.testing.assert_array_equal(both["mixed"], [[3.], [3.]])
+    np.testing.assert_array_equal(both["g"], score)
+    if np.finfo(np.longdouble).maxexp > 1024:
+        top = np.finfo(float).max
+        kw["w"] = np.array([top, top, -top, 1., 1., 1.])
+        for names in (("g", "H"), ("H", "g", "mixed")):
+            out = step(**kw, outputs=names)
+            np.testing.assert_array_equal(out["g"], score)
+            np.testing.assert_array_equal(out["H"], np.diag([top, 3.]))
