@@ -49,7 +49,7 @@ SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
     if (nrows(W) != n) error("non-conformable arguments");
     if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
     SEXP out = PROTECT(allocMatrix(REALSXP, G, k));
-    xtx_group_sum(INTEGER_RO(codes_), n, G, k, REAL_RO(W), 0, asInteger(nthreads_), REAL(out));
+    xtx_group_sum(INTEGER_RO(codes_), n, G, k, REAL_RO(W), 0, 0, asInteger(nthreads_), REAL(out));
     UNPROTECT(1);
     return out;
 }

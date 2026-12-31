@@ -53,3 +53,16 @@ local({
         expect_equal(unname(crossprod(D, weights = w)), unname(crossprod(X, WX)), tolerance = 1e-10)
     }
 })
+
+# Whole-column partitioning leaves the original one-worker partial sums intact.
+for (width in c(1L, 7L)) {
+    raw <- matrix(rnorm(65539L * width), 65539L)
+    raw[c(1L, 2049L, 2050L), 1L] <- c(1e16, -1e16, 1)
+    key <- as.integer(seq_len(nrow(raw)) %% 4L == 0L)
+    X <- design_matrix(raw)
+    group <- design_groups(X, key)
+    original <- .Call(ns$C_xtx_fe_gsum, group$codes, group$G, raw, 1L)
+    old <- options(xtx.threads = 4L)
+    got <- tryCatch(design_statistic(X, "sum", by = group), finally = options(old))
+    expect_identical(unname(got), original)
+}

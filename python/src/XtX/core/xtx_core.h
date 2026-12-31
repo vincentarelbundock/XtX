@@ -864,8 +864,9 @@ int xtx_codes_in_range(const int *codes, xtx_len n, int G, int na_ok);
 void xtx_codes_check(const int *codes, xtx_len n, int G);
 
 /* Sums of the columns of W (n x k, column-major unless row_major) within groups: out is
-   G x k, column-major, filled here. */
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int nthreads, double *out);
+   G x k, column-major, filled here. With ordered set, accumulate each
+   column in input order without row partitions or partial sums. */
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int ordered, int nthreads, double *out);
 
 /* Reductions of columns within groups that need more than sums.  Rows arrive
    in blocks of any size, so that a host never forms the whole matrix, and the

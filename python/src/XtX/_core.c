@@ -1586,16 +1586,16 @@ static PyObject *grp_new_array(int nd, npy_intp *dims, int type, int fortran)
 }
 #define grp_ARR_DATA(o) PyArray_DATA((PyArrayObject *) (o))
 
-typedef struct { const int *codes; npy_intp n; int G, k, nt, row_major; const double *W; double *out; } grp_gsum_job;
-static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->row_major, a->nt, a->out); }
+typedef struct { const int *codes; npy_intp n; int G, k, nt, row_major, ordered; const double *W; double *out; } grp_gsum_job;
+static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->row_major, a->ordered, a->nt, a->out); }
 
-/* group_sum(codes, G, W, nthreads): G x k sums of the columns of W (a
+/* group_sum(codes, G, W, nthreads, ordered=False): G x k sums of the columns of W (a
    vector gives a vector of length G). */
 static PyObject *py_group_sum(PyObject *self, PyObject *args)
 {
     PyObject *c_o, *W_o, *out = NULL;
-    int G, nt = 1;
-    if (!PyArg_ParseTuple(args, "OiO|i", &c_o, &G, &W_o, &nt)) return NULL;
+    int G, nt = 1, ordered = 0;
+    if (!PyArg_ParseTuple(args, "OiO|ip", &c_o, &G, &W_o, &nt, &ordered)) return NULL;
     int row_major = PyArray_Check(W_o) && PyArray_IS_C_CONTIGUOUS((PyArrayObject *) W_o);
     PyArrayObject *c = as_array(c_o, NPY_INT32, 0, 1), *W = as_array(W_o, NPY_FLOAT64, !row_major, 2);
     if (!c || !W) goto fail;
@@ -1608,7 +1608,7 @@ static PyObject *py_group_sum(PyObject *self, PyObject *args)
 	npy_intp dims[2] = {G, k};
 	out = grp_new_array(vec ? 1 : 2, dims, NPY_FLOAT64, 1);
 	if (!out) goto fail;
-	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt, row_major,
+	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt, row_major, ordered,
 			(const double *) PyArray_DATA(W), (double *) grp_ARR_DATA(out)};
 	if (run_core(grp_do_gsum, &job) < 0) goto fail;
     }

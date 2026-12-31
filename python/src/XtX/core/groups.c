@@ -91,7 +91,7 @@ static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
     }
 }
 
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int row_major, int nt, double *o)
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int row_major, int ordered, int nt, double *o)
 {
     xtx_codes_check(codes, n, G);
     xtx_len len = (xtx_len) G * k;
@@ -99,7 +99,7 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     if (!n || !k) return;
     /* Prefer disjoint columns: workers write straight to the output
        and use no private copies. Split rows for a single column. */
-    int T = xtx_reduce_threads(nt, k == 1 ? n : k, (double) n * k, k == 1 ? G : 0);
+    int T = xtx_reduce_threads(nt, k == 1 && !ordered ? n : k, (double) n * k, k == 1 ? G : 0);
     int rows = k == 1 ? T : 1, cols = k == 1 ? 1 : T;
     double **acc = rows > 1 ? xtx_chunk_acc(o, rows, len) : &o;
     group_job *jobs = (group_job *) xtx_alloc(T, sizeof(group_job));
@@ -111,7 +111,7 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
         xtx_len nr = xtx_chunk_start(n, rows, r + 1, 1) - xtx_chunk_start(n, rows, r, 1);
         jobs[t] = (group_job) { codes, w + col * (row_major ? 1 : n), acc[r] + col * G,
                                 n, G, width, row_major ? k : 0, cols, {0} };
-        xtx_sums_init(&jobs[t].sums, nr, width, 1, &jobs[t].out, &size);
+        if (!ordered) xtx_sums_init(&jobs[t].sums, nr, width, 1, &jobs[t].out, &size);
     }
     xtx_reduce_batches(n, rows, 1, 1, xtx_block_count(k, cols), group_batch, jobs);
     xtx_combine(acc, rows, len);

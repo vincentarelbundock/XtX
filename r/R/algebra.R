@@ -414,8 +414,8 @@ xtx_group_sums_codes <- function(x, codes, G) {
     unname(out)
 }
 
-## Sums by group for dense-backed designs. One thread accumulates a plain
-## matrix in row order, including when large values cancel. For scaled and
+## Assign whole columns to workers, preserving each column's row order
+## and partial sums. A single column must stay on one worker. For scaled and
 ## combined designs, a sparse indicator carries each term's row scales so
 ## the product reads the dense matrix without making a scaled copy.
 xtx_group_sums_dense <- function(x, codes, G) {
@@ -423,7 +423,8 @@ xtx_group_sums_dense <- function(x, codes, G) {
         return(NULL)
     }
     if (identical(x$path, "dense") && is.double(x$dense) && !is.object(x$dense)) {
-        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), x$dense, 1L))
+        nt <- if (ncol(x$dense) > 1L) design_threads() else 1L
+        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), x$dense, nt))
     }
     terms <- xtx_terms(x)
     if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) {

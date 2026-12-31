@@ -1147,6 +1147,11 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
     if x._scale is not None and x._can_fold_scale(wv):
         wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
         x = x._unscaled()
+    # Keep the row order of np.add.at, including across partial-sum boundaries.
+    if wv is None and x._scale is None and x._dense is not None:
+        data = x._dense
+        if data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
+            return _core.group_sum(codes, G, data, n_threads(), True)
     if wv is not None and x._scale is None and G:
         # Same grouped transpose product as a prepared score.
         from ._plan import primitive

@@ -41,7 +41,7 @@ API void prepare(const int *a, const int *b, int rows, int ga, int gb)
 API void compute(int cross, int n, int cells, const int *codes, const double *w, double *out)
 {
     if (cross) xtx_crosstab_fill(plan, 0, w, pp, jj, out);
-    else xtx_group_sum(codes, n, cells, 1, w, 0, 1, out);
+    else xtx_group_sum(codes, n, cells, 1, w, 0, 0, 1, out);
     restore(watermark);
 }
 

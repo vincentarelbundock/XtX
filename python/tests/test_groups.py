@@ -372,3 +372,27 @@ def test_terms_without_a_level_or_a_column_are_refused():
     assert ok([(0, 1, [("n", 0, x)])], 1) == 1
     empty = [(0, 1, [("n", 0, x)]), (1, 0, [("f", 1, code, np.zeros((1, 0), order="F"))])]
     assert ok(empty, 1) == 0
+
+
+@pytest.mark.parametrize("p", [1, 7])
+def test_dense_group_order_at_partial_boundaries(p):
+    n = 65539
+    x = np.zeros((n, p), order="F")
+    x[[0, 2048, 2049]] = np.array([1e16, -1e16, 1.0])[:, None]
+    x[3::4, -1] = np.nan
+    design = XtX.from_array(x)
+    codes = np.zeros(n, dtype=np.int32)
+    codes[3::4] = 1
+    groups = XtX.design_groups(design, codes)
+    expected = np.zeros((2, p))
+    np.add.at(expected, codes, x)
+    assert expected[0, 0] == 1
+    old = XtX.options(threads=1)
+    try:
+        for t in (1, 4):
+            XtX.options(threads=t)
+            np.testing.assert_array_equal(groups.T @ design, expected)
+            means = XtX.design_statistic(design, "mean", by=groups).values
+            np.testing.assert_array_equal(means, expected / np.bincount(codes)[:, None])
+    finally:
+        XtX.options(**old)
