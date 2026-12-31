@@ -924,3 +924,25 @@ def test_nonfinite_checks_require_a_live_propagating_consumer():
     for keys in ("bounded", "g", ("bounded", "g")):
         with pytest.raises(ValueError):
             step(y=y, outputs=keys)
+
+
+def test_factor_product_precision_is_independent_of_output_selection():
+    def products(X, b, u, w):
+        z = X @ b
+        return dict(g=X.T @ (z + u), H=X.T @ ((z + w)[:, None] * X))
+
+    # The first product is exactly 1 - 2**-54. Rounding it to double
+    # before adding -1 loses the result, even with a compensated sum.
+    d = pd.DataFrame({"f": pd.Categorical(list("aaabbb")), "x": [1 - 2.**-27] + [1.] * 5})
+    step = prepare(products, design_matrix("~ 0 + f + x", d), rows=("u", "w"))
+    u = np.array([1 + 2.**-27, -1., 0., 0., 0., 0.])
+    b = np.zeros(3)
+    score = step(b=b, u=u, w=u, outputs="g")["g"]
+    if np.finfo(np.longdouble).nmant > 52:
+        assert score[2] == -(2.**-54)
+    for w in (u, np.ones(6)):
+        both = step(b=b, u=u, w=w)
+        np.testing.assert_array_equal(both["g"], score)
+        np.testing.assert_array_equal(both["H"], step(b=b, u=u, w=w, outputs="H")["H"])
+    signed = step(b=b, u=u, w=u)
+    assert signed["H"][0, 2] == score[2]

@@ -705,3 +705,26 @@ local({
         expect_error(step(y = y, outputs = keys), "domain|non-finite|range")
     }
 })
+
+local({
+    products <- function(X, b, u, w) {
+        z <- as.vector(X %*% b)
+        list(g = crossprod(X, z + u), H = crossprod(X, X * (z + w)))
+    }
+    ## Even a compensated sum loses the residual if the first product
+    ## rounds to one before subtracting one.
+    d <- data.frame(f = gl(2, 3), x = c(1 - 2^-27, rep(1, 5)))
+    X <- design_matrix(~ 0 + f + x, d)
+    step <- XtX:::xtx_prepare_rows(products, X, rows = c("u", "w"))
+    u <- c(1 + 2^-27, -1, 0, 0, 0, 0)
+    b <- numeric(3)
+    score <- step(b = b, u = u, w = u, outputs = "g")$g
+    if (isTRUE(.Machine$longdouble.digits > 53)) expect_identical(score[3], -2^-54)
+    for (w in list(u, rep(1, 6))) {
+        both <- step(b = b, u = u, w = w)
+        expect_identical(both$g, score)
+        expect_identical(both$H, step(b = b, u = u, w = w, outputs = "H")$H)
+    }
+    signed <- step(b = b, u = u, w = u)
+    expect_identical(signed$H[1, 3], score[3])
+})
