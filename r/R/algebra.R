@@ -511,49 +511,7 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 ## rounding, with NA and NaN in the same places. A row's last bits can
 ## depend on its place in a block, and on the threads of the BLAS. For a
 ## remote design, a lazy column.
-quadratic_diagonal <- function(x, V = NULL, factor = NULL, pivot = NULL) {
-    if (!is.null(factor)) {
-        if (!is.null(V)) stop("Supply only one of V and factor.")
-        if (!is.null(xtx_graph_context$current)) {
-            return(xtx_defer("quadratic_diagonal", list(x, factor = factor, pivot = pivot)))
-        }
-        if (xtx_is_remote(x)) stop("factor requires an in-memory design.")
-        reuse <- getOption("xtx.dedup", "auto")
-        groups <- if (isFALSE(reuse)) FALSE
-        cache <- NULL
-        if (inherits(x, "xtx_matrix") || xtx_is_sub(x)) {
-            if (xtx_is_sub(x) || xtx_is_comb(x)) {
-                x <- as.matrix(x)
-            } else if (identical(x$path, "dense")) {
-                x <- x$dense
-            } else if (!kernel_ok(x)) {
-                x <- as.matrix(x)
-            } else if (!isFALSE(reuse)) {
-                cache <- x$cache
-                groups <- if (isTRUE(reuse)) xtx_dedup_groups(as_jac(x)) else cache$groups
-            }
-        }
-        if (!inherits(x, "xtx_matrix")) {
-            checkmate::assert_matrix(x, mode = "numeric")
-            storage.mode(x) <- "double"
-        }
-        p <- ncol(x)
-        checkmate::assert_matrix(factor, mode = "numeric", nrows = p, ncols = p)
-        storage.mode(factor) <- "double"
-        rank <- attr(factor, "rank", exact = TRUE)
-        if (!is.null(rank) && rank < p) stop("factor is rank deficient.")
-        if (is.null(pivot)) pivot <- attr(factor, "pivot", exact = TRUE)
-        if (!is.null(pivot)) {
-            checkmate::assert_integerish(pivot, lower = 1, upper = p, len = p, any.missing = FALSE, tol = 0)
-            pivot <- as.integer(pivot) - 1L
-        }
-        ans <- .Call(C_xtx_factor_diagonal, x, factor, pivot, design_threads(), groups)
-        if (!is.list(ans)) return(ans)
-        ## Save a newly proven partition for other operations on this design.
-        if (!is.null(cache)) cache$groups <- list(map = ans[[2L]], first = ans[[3L]])
-        return(ans[[1L]])
-    }
-    if (!is.null(pivot)) stop("pivot requires factor.")
+quadratic_diagonal <- function(x, V) {
     if (!is.null(xtx_graph_context$current)) return(xtx_defer("quadratic_diagonal", list(x, V)))
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)

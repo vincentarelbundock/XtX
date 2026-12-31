@@ -247,6 +247,9 @@ static inline void xtx_contraction_work(double *work, double cost)
     }
 }
 
+/* Blocks per worker between host interrupt checks. */
+xtx_len xtx_batch_blocks(xtx_len blocks, int unit, double work);
+
 /* A reduction keeps the same contiguous chunk and accumulator for each
    worker t. Partition into blocks of partition rows and visit a worker's
    chunk in multiples of unit rows (unit divides partition). first and last
@@ -765,13 +768,6 @@ typedef struct { xtx_len count; const int *map, *first; } xtx_partition;
 xtx_partition xtx_factor_groups(const sctx *S);
 void xtx_expand_rows(xtx_partition g, xtx_len n, double *out);
 
-/* Squared row norms after right division by an upper triangular factor.
-   Supply structured rows with an optional partition, or X with element
-   strides rs, cs and an empty partition. Optional zero-based pivot.
-   Returns a validation error or NULL on success. */
-const char *xtx_factor_quad(const xtx_rows *rows, const double *X, xtx_len rs, xtx_len cs,
-                            xtx_len n, int p, const double *R, const int *pivot,
-                            xtx_partition g, int threads, double *out);
 /* Dot each row of the block with the matching design row. */
 void xtx_rows_dot_block(const xtx_rows *D, xtx_len first, int n, const double *left, int *cols, double *vals, double *out);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */

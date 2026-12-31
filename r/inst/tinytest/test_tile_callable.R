@@ -10,6 +10,7 @@ dir.create(dir)
 writeLines(c(
     "#include <math.h>", "#include \"xtx_tiles.h\"",
     "static double logit(const void *ctx, R_xlen_t first, int m, const double *eta, const double *q, double *g, double *h) {",
+    "    if (!ctx) Rf_error(\"client stopped\");",
     "    const double *y = (const double *) ctx + first; double s = 0;",
     "    for (int i = 0; i < m; i++) {",
     "        double p = 1 / (1 + exp(-eta[i]));",
@@ -19,7 +20,7 @@ writeLines(c(
     "    }",
     "    return s;", "}",
     "SEXP client(SEXP x, SEXP b, SEXP off, SEXP y, SEXP by, SEXP G, SEXP threads, SEXP extra) {",
-    "    return xtx_tile_evaluator()(x, b, off, 2, 1, asInteger(threads), logit, REAL(y),",
+    "    return xtx_tile_evaluator()(x, b, off, 2, 1, asInteger(threads), logit, isNull(y) ? NULL : REAL(y),",
     "                                asInteger(extra) & 1, asInteger(extra) & 2, by, asInteger(G), R_NilValue, 0);", "}"
 ), file.path(dir, "client.c"))
 inc <- system.file("include", package = "XtX")
@@ -62,4 +63,13 @@ for (fo in list(~ x + z, ~ f, ~ x * f, ~ x + f + g)) {
         }
     }
 }
+# A single-worker callback may return to R by error. It must not
+# leave the process with a different BLAS or OpenMP thread setting.
+thread_state <- function() {
+    list(.Call(XtX:::C_xtx_threads, NA_real_, 4L), .Call(XtX:::C_xtx_blas_state)[1L])
+}
+before <- thread_state()
+expect_error(.Call(dll$client, matrix(1, 100L, 4L), numeric(4L), NULL, NULL, NULL, 0L, 1L, 0L),
+             "client stopped")
+expect_identical(thread_state(), before)
 dyn.unload(dll[["path"]])

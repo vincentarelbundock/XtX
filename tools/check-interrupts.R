@@ -48,6 +48,14 @@ probe <- function(label, expr) {
 
 D <- design_matrix(~ x * f, data.frame(x = runif(1e6), f = gl(160, 6250)))
 probe("matrix fill", as.matrix(D))
+# A nonsymmetric matrix keeps the streaming product path.
+V <- diag(ncol(D)) + 0.01
+V[1L, 2L] <- 0
+probe("streamed diagonal", design_fuse({
+    M <- D %*% V
+    diag(M %*% t(D))
+}))
+rm(V)
 rm(D)
 
 # One block of rows.

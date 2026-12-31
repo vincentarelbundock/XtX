@@ -33,7 +33,7 @@ struct xtx_tiles {
     int general;          /* structured, with terms that none of the layouts above has */
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
     xtx_gram_sum *gram;   /* and X'diag(h)X, for a Hessian */
-    int worker;
+    int worker, serial_update;
     xtx_tile_callback fn;
     const void *context;
 };
@@ -326,6 +326,9 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     if (a->beta) panel_mv(a,m,X,0,a->beta,e);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
+    /* A one-worker callback can exit through the host. Only restrict the
+       BLAS inside the numerical update, after the callback has returned. */
+    int saved = a->serial_update ? xtx_blas_begin() : 0;
     if (g && a->beta) panel_mv(a,m,X,1,g,grad);
     if (H) {
         int positive = 1;
@@ -347,6 +350,7 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
             }
         }
     }
+    if (a->serial_update) xtx_blas_end(saved);
     return value;
 }
 
@@ -575,15 +579,6 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
     if (last) xtx_sums_end(&w->sums);
 }
 
-/* As in the parallel batch, keep BLAS serial across the small panel
-   updates and restore its settings before the next interrupt check. */
-static void serial_run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int last)
-{
-    int saved = xtx_blas_begin();
-    run(ctx,t,first,end,initial,last);
-    xtx_blas_end(saved);
-}
-
 double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
                      int threads, xtx_tile_callback fn, const void *context,
                      double *eta, double *g, double *H)
@@ -705,10 +700,11 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (a.pass) xtx_row_pass_begin(a.pass,T);
     if (a.gram) xtx_gram_sum_begin(a.gram,T);
     job J = {&a,w};
-    /* A dense Hessian issues a BLAS update for every panel. Structured
-       passes manage their own BLAS scope. */
-    xtx_batch_fn batch = T == 1 && B && !a.indexed ? serial_run : run;
-    xtx_reduce_batches(a.n,T,a.rows,a.rows,work,batch,&J);
+    /* When the Hessian fits within the panel's footprint, avoid starting
+       a BLAS team for each update. Let the BLAS parallelize larger outputs
+       even when a second private Hessian would exceed the worker budget. */
+    a.serial_update = T == 1 && B && p <= a.rows;
+    xtx_reduce_batches(a.n,T,a.rows,a.rows,work,run,&J);
     if (G) xtx_combine(G,T,ng);
     if (B) {
         xtx_combine(B,T,nh);

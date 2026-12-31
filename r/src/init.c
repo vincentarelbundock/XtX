@@ -120,7 +120,6 @@ static const R_CallMethodDef CallEntries[] = {
     /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 3},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
-    {"xtx_factor_diagonal", (DL_FUNC) &xtx_factor_diagonal, 5},
     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
     {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 2},
     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 3},

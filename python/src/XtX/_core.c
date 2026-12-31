@@ -4060,73 +4060,6 @@ done:
 }
 
 typedef struct { xtx_dense_input X, V; const double *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
-typedef struct {
-    const sctx *S;
-    const double *X, *R;
-    const int *pivot;
-    xtx_len n, rs, cs;
-    int p, threads;
-    double *out;
-    const char *err;
-} factor_call;
-
-static void do_factor_quad(void *v)
-{
-    factor_call *a = v;
-    xtx_rows *rows = a->S ? xtx_rows_new(a->S,XTX_ROWS_FORMULAIC,NAN) : NULL;
-    /* Codes may be mutable. A partition only lives for this call. */
-    xtx_partition g = {0};
-    if (a->S) g = xtx_factor_groups(a->S);
-    a->err = xtx_factor_quad(rows,a->X,a->rs,a->cs,a->n,a->p,a->R,a->pivot,g,a->threads,a->out);
-}
-
-static PyObject *py_factor_quad(PyObject *self, PyObject *args)
-{
-    PyObject *x, *pivot;
-    PyArrayObject *R;
-    factor_call a = {0};
-    (void)self;
-    if (!PyArg_ParseTuple(args,"OO!Oi",&x,&PyArray_Type,&R,&pivot,&a.threads)) return NULL;
-    if (PyArray_Check(x)) {
-        PyArrayObject *X = (PyArrayObject *)x;
-        if (PyArray_NDIM(X)!=2 || PyArray_DIM(X,1)>INT_MAX || PyArray_TYPE(X)!=NPY_DOUBLE ||
-            !PyArray_ISALIGNED(X) || !PyArray_ISNOTSWAPPED(X)) goto invalid;
-        a.n = PyArray_DIM(X,0);
-        a.p = (int)PyArray_DIM(X,1);
-        a.rs = PyArray_STRIDE(X,0)/(npy_intp)sizeof(double);
-        a.cs = PyArray_STRIDE(X,1)/(npy_intp)sizeof(double);
-        a.X = PyArray_DATA(X);
-    } else {
-        const design *D = NULL;
-        if (!a_design(x,&D)) return NULL;
-        a.S = &D->S;
-        a.n = a.S->n;
-        a.p = a.S->p;
-    }
-    if (PyArray_NDIM(R)!=2 || PyArray_DIM(R,0)!=a.p || PyArray_DIM(R,1)!=a.p ||
-        PyArray_TYPE(R)!=NPY_DOUBLE || !PyArray_ISFARRAY_RO(R) || !PyArray_ISNOTSWAPPED(R)) goto invalid;
-    a.R = PyArray_DATA(R);
-    if (pivot != Py_None) {
-        PyArrayObject *P = (PyArrayObject *)pivot;
-        if (!PyArray_Check(P) || PyArray_NDIM(P)!=1 || PyArray_SIZE(P)!=a.p ||
-            PyArray_TYPE(P)!=NPY_INT || !PyArray_ISCARRAY_RO(P) || !PyArray_ISNOTSWAPPED(P)) goto invalid;
-        a.pivot = PyArray_DATA(P);
-    }
-    npy_intp n = a.n;
-    PyObject *out = PyArray_EMPTY(1,&n,NPY_DOUBLE,0);
-    if (!out) return NULL;
-    a.out = PyArray_DATA((PyArrayObject *)out);
-    if (run_core(do_factor_quad,&a)<0 || a.err) {
-        Py_DECREF(out);
-        if (a.err) PyErr_SetString(PyExc_ValueError,a.err);
-        return NULL;
-    }
-    return out;
-invalid:
-    PyErr_SetString(PyExc_ValueError,"invalid matrix, factor or pivot dimensions or storage");
-    return NULL;
-}
-
 static void do_dense_quad(void *v)
 {
     dquad_job *a = v;
@@ -4553,7 +4486,6 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"factor_quad", py_factor_quad, METH_VARARGS, "Squared row norms after a triangular solve."},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},

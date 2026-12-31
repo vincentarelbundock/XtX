@@ -207,6 +207,23 @@ long double xtx_accumulate(long double total, const double *x, int n)
     return total;
 }
 
+/* Number of consecutive blocks per worker between interrupt checks. */
+xtx_len xtx_batch_blocks(xtx_len blocks, int unit, double work)
+{
+    xtx_len step = blocks;
+    if (xtx_check_interrupt) {
+        /* About 8 million operations per worker, at least one block.
+           Tests lower the budget along with the minimum chunk size. */
+        double budget = REDUCTION_BUDGET;
+        if (work < 1.0) work = 1.0;
+        if (blocks * work * unit > budget) {
+            step = (xtx_len) (budget / (work * unit));
+            if (step < 1) step = 1;
+        }
+    }
+    return step;
+}
+
 /* Preserve the reduction order: subdivide each original chunk, never
    repartition the rows among workers. Only poll after all workers join.
    With no host hook each worker visits its chunk in one call. */
@@ -219,17 +236,7 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
         xtx_len longest = xtx_block_count(xtx_block_count(n, partition), T) * (partition / unit);
         if (longest < blocks) blocks = longest;
     }
-    xtx_len step = blocks;
-    if (xtx_check_interrupt) {
-        /* About 8 million operations per worker, at least one block.
-           Tests lower the budget along with the minimum chunk size. */
-        double budget = REDUCTION_BUDGET;
-        if (work < 1.0) work = 1.0;
-        if (blocks * work * unit > budget) {
-            step = (xtx_len) (budget / (work * unit));
-            if (step < 1) step = 1;
-        }
-    }
+    xtx_len step = xtx_batch_blocks(blocks, unit, work);
     for (xtx_len b = 0; b < blocks; b += step) {
         if (T == 1) {
             xtx_len end = b + step >= blocks ? n : (b + step) * unit;
@@ -1270,162 +1277,6 @@ static double abs_sum(const double *v, int m)
     double s = 0.0;
     for (int a = 0; a < m; a++) s += fabs(v[a]);
     return s;
-}
-
-/* Solve Z R = X[,pivot] on private panels. The inverse permutation lets
-   sparse rows scatter their entries directly into factor order. */
-typedef struct {
-    const xtx_rows *rows;
-    const double *X, *R;
-    xtx_len rs, cs;
-    int p, block, *pos, *degree;
-    double **panel, *out;
-    const int *first;
-} factor_job;
-
-/* In z R = x a nonzero z[j] can affect every later column h with
-   R[j,h] != 0. Omit columns outside the support only when all these
-   edges stay inside it. Count the edges inside the support as we
-   substitute. Never drop a small nonzero. Keep vals for a BLAS retry. */
-static int factor_closed(const factor_job *a, int k, int *cols, double *vals,
-                         double *z, double *out)
-{
-    if (k == a->p) return 0;
-    for (int j = 0; j < k; j++)
-        if (a->degree[cols[j]] >= k) return 0;
-
-    /* row_entries is sorted before pivoting. Restore triangular order. */
-    for (int j = 1; j < k; j++) {
-        int c = cols[j], h = j;
-        double v = vals[j];
-        while (h && cols[h-1] > c) {
-            cols[h] = cols[h-1];
-            vals[h] = vals[h-1];
-            h--;
-        }
-        cols[h] = c;
-        vals[h] = v;
-    }
-    double sum = 0;
-    memcpy(z,vals,(size_t)k*sizeof(double));
-    for (int j = 0; j < k; j++) {
-        int c = cols[j], left = a->degree[c];
-        if (left >= k-j) return 0;
-        double u = z[j] / a->R[c + (xtx_len)c*a->p];
-        sum += u*u;
-        for (int h = j+1; h < k && left; h++) {
-            double r = a->R[c + (xtx_len)cols[h]*a->p];
-            if (r != 0) {
-                z[h] -= u*r;
-                left--;
-            }
-        }
-        if (left) return 0;
-    }
-    if (!isfinite(sum)) return 0;
-    *out = sum;
-    return 1;
-}
-
-static void factor_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
-{
-    factor_job *a = ctx;
-    int p = a->p;
-    double *Z = a->panel[t], *vals = Z + (xtx_len)p*a->block;
-    double *solved = a->rows ? vals + p : NULL;
-    int *cols = a->rows ? (int *)(solved + (a->degree ? p : 0)) : NULL;
-    int *pending = a->degree ? cols + p : NULL;
-    (void)first;
-    (void)last;
-    for (xtx_len i = start; i < end; ) {
-        int m = end-i < a->block ? (int)(end-i) : a->block;
-        int count = m;
-        if (a->rows) {
-            count = 0;
-            for (int h = 0; h < m; h++) {
-                int k = row_entries(a->rows,row_at(a->first,i+h),0,cols,vals);
-                for (int j = 0; j < k; j++) cols[j] = a->pos[cols[j]];
-                if (a->degree && factor_closed(a,k,cols,vals,solved,a->out+i+h)) continue;
-                /* Pack only unresolved rows. A fully closed panel never
-                   touches the dense scratch or calls BLAS. */
-                if (!count) xtx_zero(Z,(xtx_len)m*p);
-                if (pending) pending[count] = h;
-                for (int j = 0; j < k; j++) Z[(xtx_len)m*cols[j]+count] = vals[j];
-                count++;
-            }
-        } else {
-            for (int j = 0; j < p; j++) {
-                const double *x = a->X + j*a->cs + i*a->rs;
-                double *z = Z + (xtx_len)m*a->pos[j];
-                if (a->rs == 1) memcpy(z,x,m*sizeof(double));
-                else for (int h = 0; h < m; h++) z[h] = x[h*a->rs];
-            }
-        }
-        if (count) {
-            xtx_dtrsm("R","U","N","N",count,p,1,a->R,p,Z,m);
-            /* Accumulate directly in the output for an ordinary panel.
-               In a mixed panel the first column holds the pending norms. */
-            double *norm = count == m ? a->out+i : Z;
-            for (int h = 0; h < count; h++) norm[h] = Z[h]*Z[h];
-            for (int j = 1; j < p; j++) {
-                const double *z = Z + (xtx_len)j*m;
-                for (int h = 0; h < count; h++) norm[h] += z[h]*z[h];
-            }
-            if (count < m) for (int h = 0; h < count; h++) a->out[i+pending[h]] = norm[h];
-        }
-        i += m;
-    }
-}
-
-const char *xtx_factor_quad(const xtx_rows *rows, const double *X, xtx_len rs, xtx_len cs,
-                            xtx_len n, int p, const double *R, const int *pivot,
-                            xtx_partition g, int threads, double *out)
-{
-    if (!p) { xtx_zero(out,n); return NULL; }
-    /* Only factor terms can omit structural zeros from row_entries. */
-    int *degree = NULL;
-    if (rows) for (int t = 0; t < rows->design.nt; t++) {
-        if (!rows->design.t[t].nf) continue;
-        degree = xtx_alloc(p,sizeof(int));
-        memset(degree,0,p*sizeof(int));
-        break;
-    }
-    int *pos = xtx_alloc(p,sizeof(int));
-    for (int j = 0; j < p; j++) pos[j] = -1;
-    for (int j = 0; j < p; j++) {
-        int k = pivot ? pivot[j] : j;
-        if (k < 0 || k >= p || pos[k] >= 0) return "pivot must permute the columns";
-        pos[k] = j;
-        const double *col = R + (xtx_len)j*p;
-        if (col[j] == 0) return "factor is singular";
-        /* Some BLAS implementations multiply by the reciprocal. Keep
-           their behavior if a diagonal is subnormal. */
-        if (fabs(col[j]) < DBL_MIN) degree = NULL;
-        for (int h = 0; h < p; h++) {
-            if (!isfinite(col[h]) || (h > j && col[h] != 0))
-                return "factor must be finite and upper triangular";
-            if (degree && h < j && col[h] != 0) degree[h]++;
-        }
-    }
-    if (!n) return NULL;
-    if (g.count && !rows) return "row partition requires a structured design";
-    xtx_len m = g.count ? g.count : n;
-    int B = xtx_block_rows(p,XTX_BLAS_PANEL);
-    if (m < B) B = (int)m;
-    int T = xtx_worker_count(threads,xtx_block_count(m,B));
-    factor_job a = {.rows=rows, .X=X, .R=R, .rs=rs, .cs=cs, .p=p, .block=B,
-                    .pos=pos, .out=out, .first=g.first, .degree=degree};
-    /* Keep frequently written row scratch for different workers apart
-       even when p is small. Each panel is followed by vals, solved,
-       column indices and pending row indices, as needed. */
-    size_t doubles = (size_t)p*(B + (rows != NULL) + (degree != NULL));
-    size_t ints = (rows ? (size_t)p : 0) + (degree ? B : 0);
-    a.panel = xtx_alloc(T,sizeof(double *));
-    for (int t = 0; t < T; t++)
-        a.panel[t] = xtx_alloc(doubles*sizeof(double) + ints*sizeof(int),1);
-    xtx_reduce_batches(m,T,B,B,(double)p*p,factor_batch,&a);
-    xtx_expand_rows(g,n,out);
-    return NULL;
 }
 
 /* The tile dispatcher supplies worker-local scratch for one sparse

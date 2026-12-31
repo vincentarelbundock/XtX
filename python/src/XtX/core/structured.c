@@ -2646,27 +2646,39 @@ static int mult_blocks(const sctx *Sp, const double *const *ptab, int K, int nth
     const double **xs = (const double **) xtx_alloc(at_least_one(nip), sizeof(double *));
     double *cs = (double *) xtx_alloc(nip > 0 ? (size_t) nip * K : 1, sizeof(double));
     if (nip) inplace_columns(&S, inplace, ptab, K, xs, cs);
-    xtx_len b;
-    int blas = nthreads > 1 && Pd ? xtx_blas_begin() : 0;
+    /* Keep the original block boundaries. Return control to the host
+       only after joining workers and restoring the BLAS settings. */
+    double work = 0;
+    for (int t = 0; t < S.nt; t++) work += (double) S.t[t].ns * K;
+    xtx_len batches = xtx_block_count(nblocks, nthreads);
+    xtx_len step = xtx_batch_blocks(batches, width, work);
+    for (xtx_len start = 0; start < nblocks;) {
+        xtx_len b, end = step >= batches ? nblocks : start + step * nthreads;
+        if (end > nblocks) end = nblocks;
+        int blas = nthreads > 1 && Pd ? xtx_blas_begin() : 0;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static) reduction(&:ok)
 #endif
-    for (b = 0; b < nblocks; b++) {
-        int th = xtx_thread_id();
-        xtx_len i0 = b * width;
-        int nb = (int) (S.n - i0 < width ? S.n - i0 : width);
-        xtx_len ld = rows ? nb : S.n;
-        double *block = rows ? scratch + (size_t)th * width * K : o + i0;
-        if (rows) xtx_zero(block, (xtx_len)nb*K);
-        for (int k = 0; k < K && nip > 0; k++)
-            mult_inplace(xs, cs + (size_t) nip * k, nip, block + (xtx_len)k * ld, i0, i0 + nb);
-        if (nip < S.nt) mult_rows(&S, &DP[th], Bk[th], ptab, Pd, K, i0, nb, block, ld);
-        if (rows) {
-            if (!xtx_core_safe_product(block, (xtx_len)nb*K)) ok = 0;
-            else xtx_rows_dot_block(rows, i0, nb, block, cols + (size_t)th*K, vals + (size_t)th*K, o + i0);
+        for (b = start; b < end; b++) {
+            int th = xtx_thread_id();
+            xtx_len i0 = b * width;
+            int nb = (int) (S.n - i0 < width ? S.n - i0 : width);
+            xtx_len ld = rows ? nb : S.n;
+            double *block = rows ? scratch + (size_t)th * width * K : o + i0;
+            if (rows) xtx_zero(block, (xtx_len)nb*K);
+            for (int k = 0; k < K && nip > 0; k++)
+                mult_inplace(xs, cs + (size_t) nip * k, nip, block + (xtx_len)k * ld, i0, i0 + nb);
+            if (nip < S.nt) mult_rows(&S, &DP[th], Bk[th], ptab, Pd, K, i0, nb, block, ld);
+            if (rows) {
+                if (!xtx_core_safe_product(block, (xtx_len)nb*K)) ok = 0;
+                else xtx_rows_dot_block(rows, i0, nb, block, cols + (size_t)th*K, vals + (size_t)th*K, o + i0);
+            }
         }
+        if (nthreads > 1 && Pd) xtx_blas_end(blas);
+        if (!ok) return 0;
+        if (end < nblocks) xtx_check_interrupt();
+        start = end;
     }
-    if (nthreads > 1 && Pd) xtx_blas_end(blas);
     return ok;
 }
 
