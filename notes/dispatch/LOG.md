@@ -15,3 +15,5 @@ Review changes preserve D1–D8. Bare stats::plogis is a .Call with no dispatch.
 ## 1. Main defects
 
 Reproduction with focused Python tests extracted into .dispatch (pytest -k 'uncentered_slope or center_changed or remote_shift or cpu_mask_change') gave 6 failures of 33. Five remote QR failures at 1.7e9 and 2 default workers for one available CPU. The R one-level contrast probe passed all six cases so no port. The R no-intercept slope variance probe failed for ~0 + f + year. Apply current CPU count only when no explicit override is set.
+
+QR port uses only the reviewed QR hunks of ae577925, e520a60d and f54abf52, including host registration. Sampled values choose shifts, terms prove the transform. Removed internal prototype checks with their retired C entry points. Preserved the actual transform, rank and variance assertions and added weighted and unweighted large-offset predictions against LAPACK. No planner changes.

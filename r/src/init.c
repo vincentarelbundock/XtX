@@ -109,11 +109,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_gram_partition", (DL_FUNC) &xtx_gram_partition, 6},
     {"xtx_sub_collapse", (DL_FUNC) &xtx_sub_collapse, 4},
     {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 9},
-    {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
     {"xtx_center_shift", (DL_FUNC) &xtx_call_center_shift, 1},
-    {"xtx_center_check", (DL_FUNC) &xtx_call_center_check, 3},
     {"xtx_center_terms", (DL_FUNC) &xtx_call_center_terms, 2},
-    {"xtx_center_closed", (DL_FUNC) &xtx_call_center_closed, 4},
+    {"xtx_center_closed", (DL_FUNC) &xtx_call_center_closed, 3},
     {"xtx_qr_factor", (DL_FUNC) &xtx_call_qr_factor, 4},
     {"xtx_qr_solve", (DL_FUNC) &xtx_call_qr_solve, 5},
     /* xrtg */

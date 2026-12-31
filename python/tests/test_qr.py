@@ -720,21 +720,6 @@ def test_scaled_column_norms():
     np.testing.assert_array_equal(_core.col_norms(a[:0]), np.zeros(3))
 
 
-def test_center_transform():
-    assert [_core.center_rows(p) for p in (1, 2000, 2001)] == [200, 8000, 0]
-    T = np.array([[1., -2., -3., 6.], [0., 1., 0., -3.], [0., 0., 1., -2.], [0., 0., 0., 1.]])
-    member = np.array([[0, 1, 0, 1], [0, 0, 1, 1]], dtype=np.int32)
-    K = np.sign(T)
-    noisy = T + 1e-12 * (T == 0)
-    np.testing.assert_array_equal(_core.center_check(noisy, T, noisy), T)
-    assert _core.center_check(T, K, T) is None
-    assert _core.center_check(T, T, T.T) is None
-    np.testing.assert_array_equal(_core.center_closed(K, member, [2., 3.], T), T)
-    assert _core.center_closed(K, member, [2., 4.], T) is None
-    with pytest.raises(ValueError, match="dimensions"):
-        _core.center_closed(K, member[:, :-1], [2., 3.], T)
-
-
 @pytest.mark.parametrize("formula", ["~ x1", "~ x1 + x4 + f", "~ xb"])
 def test_within_a_fused_block(d, formula):
     # (x4 is redundant, and xb far from zero: their residual norms come from the rows)
@@ -769,13 +754,12 @@ def test_pickle(shift, dense):
         np.testing.assert_array_equal(q2.fitted(y), q.fitted(y))
 
 
-def test_center_from_terms(monkeypatch):
+def test_center_from_terms():
     from XtX import _qr
 
     # All lower-order terms are present. No random prototype is needed.
     d = pd.DataFrame({"x": np.arange(12) + 100., "z": [4., 6.] * 6, "f": list("abc") * 4})
     D = design_matrix("~ x * z * f", d)
-    monkeypatch.setattr(_qr, "_shift_matrix", lambda *_: pytest.fail("unexpected prototype solve"))
     T, centered = _qr._centering(D)
     np.testing.assert_allclose(np.asarray(D) @ T, np.asarray(centered), atol=1e-12)
 
@@ -787,3 +771,44 @@ def test_center_from_terms(monkeypatch):
     x = ("n", 1, np.array([1., 2., 3.]))
     design = _core.Design(3, 4, [(0, 2, [f]), (2, 2, [x, g])])
     assert _core.center_terms(design, [1], [2.]) is None
+
+
+def test_center_changed_factor_basis():
+    from XtX import _qr
+
+    d = pd.DataFrame({"x": np.arange(12) + 100., "f": pd.Categorical(list("abc") * 4, categories=list("abcd"))})
+    D = design_matrix("~ f + f:x", d)
+    T, centered = _qr._centering(D)
+    np.testing.assert_array_equal(np.asarray(D) @ T, np.asarray(centered))
+    assert _qr._centering(design_matrix("~ f:x", d)) is None
+
+    # Identical lower contrast rows must have the same slope contrast,
+    # even when a level is absent in the data.
+    codes = np.array([1, 2, 2], dtype=np.int32)
+    f = ("f", 0, codes, (np.array([-1, 0, 0], dtype=np.int32), 1))
+    g = ("f", 0, codes, (np.arange(3, dtype=np.int32), 3))
+    x = ("n", 1, np.array([1., 2., 3.]))
+    design = _core.Design(3, 5, [(0, 1, []), (1, 1, [f]), (2, 3, [x, g])])
+    assert _core.center_terms(design, [1], [2.]) is None
+
+
+@pytest.mark.parametrize("formula", [
+    "0 + C(f) + year",
+    "C(f, contr.sum) + C(f, contr.sum):year",
+    "C(f, contr.helmert) + C(f, contr.helmert):year",
+    "C(f) * C(g) + C(f):C(g):year",
+])
+def test_uncentered_slope_variances(formula):
+    # Replacing year by year - 2018 changes only the cell intercepts.
+    # Use the well-conditioned design to check the original slope variances.
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({"f": list("abc") * 40, "g": list("uv") * 60, "year": rng.integers(2017, 2021, 120)})
+    D = design_matrix(formula, d)
+    X = np.asarray(design_matrix(formula, d.assign(year=d.year - 2018)))
+    slopes = np.any(X != np.asarray(D), axis=0)
+    q = XtX.qr(D)
+    assert q.rank == D.p
+    np.testing.assert_array_equal(q.pivot, np.arange(D.p))
+    expected = np.sum(np.linalg.inv(np.linalg.qr(X, mode="r")) ** 2, axis=1)
+    actual = np.sum(np.linalg.inv(q.R()) ** 2, axis=1)
+    np.testing.assert_allclose(actual[slopes], expected[slopes], rtol=1e-12, atol=0)

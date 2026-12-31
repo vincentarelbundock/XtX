@@ -138,5 +138,40 @@ for (k in 5:7) {
     }
 }
 
+## Large shifts must preserve every term, including slopes without main effects.
+set.seed(1)
+n <- 3000
+dd <- data.frame(age = 50 + 10 * rnorm(n), z = runif(n), off = 1e8 + rnorm(n),
+                 f = sample(letters[1:4], n, TRUE), y = rnorm(n), w = runif(n, .5, 2))
+for (offset in c(1e4, 1e8, 1.7e9)) {
+    dd$ts <- offset * (1 + dd$z / 50)
+    DBI::dbWriteTable(con, "epoch", dd, overwrite = TRUE)
+    for (fm in list(~age + age:ts, ~ts + age:ts, ~f/age/ts, ~f/off/ts, ~off + off:ts,
+                    ~0 + age + age:ts, ~f * ts, ~ts + I(ts^2), ~z + f)) {
+        D <- design_matrix(fm, con, table = "epoch")
+        for (weighted in c(FALSE, TRUE)) {
+            info <- paste(deparse(fm), offset, weighted)
+            a <- if (weighted) dd$w else 1
+            X <- model.matrix(fm, dd) * a
+            v <- dd$y * a
+            ref <- qr(X)
+            q <- qr(if (weighted) with(D, w) * D else D)
+            response <- if (weighted) DBI::SQL("w * y") else "y"
+            b <- as.vector(qr.coef(q, response))
+            if (ref$rank == ncol(X)) {
+                expect_equal(as.vector(solve(q, response)), as.vector(qr.coef(ref, v)), tolerance = 1e-6, info = info)
+            }
+            i <- seq_len(ref$rank)
+            Q <- X[, ref$pivot[i], drop = FALSE] %*% backsolve(qr.R(q)[i, i], diag(ref$rank))
+            expect_equal(unname(rowSums(Q^2)), unname(rowSums(qr.Q(ref)[, i]^2)), tolerance = 1e-6, info = info)
+            expect_equal(q$pivot, ref$pivot, info = info)
+            expect_equal(q$rank, ref$rank, info = info)
+            expect_equal(b, as.vector(qr.coef(ref, v)), tolerance = 1e-6, info = info)
+            b[is.na(b)] <- 0
+            expect_equal(as.vector(v - drop(X %*% b)), as.vector(qr.resid(ref, v)), tolerance = 1e-7, info = info)
+        }
+    }
+}
+
 options(op)
 test_con_done(con)
