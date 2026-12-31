@@ -42,14 +42,17 @@ def _snapshot(X):
     owned = x._owns_storage()
     # The ordinary structured kernels already retain the private arrays
     # and validate their ranges. Reuse both without retaining the source frame.
-    if owned and x._structure is not None:
-        if not x.structured:
-            raise ValueError("Unsupported structured design layout or product range.")
+    if owned and x._structure is not None and x.structured:
         return x._core_design(), x.n, x.p
     if owned and "row_snapshot" in x._cache:
         return x._cache["row_snapshot"]
-    if x._dense is not None:
-        result = _dense_snapshot(x._dense)
+    # A single block needs no regrouping. Use the same range limits as
+    # an ordinary matrix even when the structured bounds are too narrow.
+    matrix = x._matrix_view()
+    if matrix is not None:
+        result = _dense_snapshot(matrix)
+    elif owned:
+        raise ValueError("Unsupported structured design layout or product range.")
     else:
         # Copy only what the kernel reads, preserving component sharing.
         # The C object retains these private arrays without exposing them.

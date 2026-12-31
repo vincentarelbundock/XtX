@@ -42,9 +42,14 @@ xtx_snapshot_design <- function(X) {
         ), class = "xtx_matrix")
         attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
         X$cache$struct_scan <- known
-        if (!length(vars) || !xtx_struct_ok(X)) stop("Unsupported structured design layout or product range.")
-        if (is.environment(cache) && is.null(cache$struct_scan)) cache$struct_scan <- X$cache$struct_scan
-        X$vars <- X$cache$struct_scan[[3L]]
+        if (length(vars) && xtx_struct_ok(X)) {
+            if (is.environment(cache) && is.null(cache$struct_scan)) cache$struct_scan <- X$cache$struct_scan
+            X$vars <- X$cache$struct_scan[[3L]]
+        } else {
+            ## No regrouping is required for a single numeric block.
+            X <- xtx_matrix_term(X)
+            if (is.null(X)) stop("Unsupported structured design layout or product range.")
+        }
     } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }

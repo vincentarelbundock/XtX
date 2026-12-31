@@ -399,6 +399,17 @@ class Design(_LocalMatrix):
         """Is the unscaled matrix independent of caller-supplied arrays?"""
         return not (self._shared if self._dense is not None else self._structure.borrowed)
 
+    def _matrix_view(self) -> np.ndarray | None:
+        """Borrow a complete unscaled numeric block, preserving formula metadata."""
+        if self._scale is not None:
+            return None
+        if self._dense is not None:
+            return self._dense
+        terms = self._structure.terms
+        if len(terms) == 1 and len(terms[0].components) == 1:
+            return terms[0].components[0].values
+        return None
+
     def _core_design(self) -> Any:
         """The design as the kernels read it, checked when it is made."""
         core = self._cache.get("core")

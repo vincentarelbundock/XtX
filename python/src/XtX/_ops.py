@@ -30,8 +30,9 @@ def product(D, op, B, vec):
     from ._plan import primitive, primitive_matrices
 
     if B.shape[1] != 1:
-        if op == "transpose" and D._dense is not None and D.n and D.p and B.shape[1]:
-            return primitive_matrices((D._dense, B), "cross", None, D._threads())
+        matrix = D._matrix_view()
+        if op == "transpose" and matrix is not None and D.n and D.p and B.shape[1]:
+            return primitive_matrices((matrix, B), "cross", None, D._threads())
         return None
 
     out = primitive(D, op, B[:, 0])
@@ -53,10 +54,19 @@ def contraction(X, w, Y=None):
         return X.crossprod(weights=w)
     from ._plan import primitive
 
-    # Give symmetric weighted products the same compensated indicator
-    # sums as a prepared reduction. Numeric formulas retain tiled BLAS.
     if X._dense is None:
-        if Y is None and w is not None and w.size == X.n and not X._structure.numeric_only and X.structured:
+        if Y is not None:
+            return None
+        # A single numeric block can be borrowed as a dense matrix.
+        # Leave composite numeric formulas on the packed BLAS path.
+        if X._matrix_view() is not None:
+            out = primitive(X, "gram" if w is None else "weighted", w)
+            if out is None:
+                from . import _rows
+
+                return _rows.gram(X, w)
+            return out
+        if w is not None and w.size == X.n and not X._structure.numeric_only and X.structured:
             return primitive(X, "weighted", w)
         return None
     if Y is not None and Y._dense is None:

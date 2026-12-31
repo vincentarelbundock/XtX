@@ -195,11 +195,26 @@ xtx_jac_matrix <- function(J) {
     if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
 }
 
-## The core routes structured scores, including implicit ones and multiple responses.
+## A lone numeric matrix term already contains the formula's entire
+## matrix, in column order. Keep the design for names and validation.
+xtx_matrix_term <- function(x) {
+    s <- x$setup
+    if (is.null(s) || s$intercept != 0L || s$nterms != 1L ||
+        !isTRUE(getOption("xtx.structured", TRUE))) return(NULL)
+    j <- which(s$factors != 0L)
+    if (length(j) != 1L || s$nlevs[j] != 0L) return(NULL)
+    z <- .subset2(x$vars, j)
+    if (is.double(z) && !is.object(z) && is.matrix(z) &&
+        nrow(z) == x$n && ncol(z) == length(s$xnames)) z
+}
+
+xtx_dense_layout <- function(x) identical(x$path, "dense") || !is.null(xtx_matrix_term(x))
+
 ## A dense response matrix is the right design of a rectangular product.
+## Structured projections retain their design-order accumulation.
 xtx_dense_product <- function(x, v, transpose) {
-    if (!identical(x$path, "dense") || !is.double(v) || is.object(v) ||
-        !identical(getOption("matprod"), "default")) return(NULL)
+    if (!is.double(v) || is.object(v) || !identical(getOption("matprod"), "default")) return(NULL)
+    if (!identical(x$path, "dense") && (!transpose || is.null(xtx_matrix_term(x)))) return(NULL)
     if (!is.null(dim(v)) && !is.matrix(v)) return(NULL)
     if (is.matrix(v) && ncol(v) != 1L) {
         if (!transpose || !length(v)) return(NULL)
@@ -1567,11 +1582,11 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## A single right-hand scale and explicit weights use the same primitive.
 ## With no weights, plain dense matrices also take the row executor.
 xtx_gram_matrix <- function(x, y, weights, n) {
-    dense <- identical(x$path, "dense")
-    if (!xtx_is_comb(x) && (!dense || identical(getOption("matprod"), "default"))) {
+    default <- identical(getOption("matprod"), "default")
+    if (!xtx_is_comb(x) && (!identical(x$path, "dense") || default)) {
         w <- weights %||% y$scale
         right <- if (is.null(w)) {
-            if (dense && (is.null(y) || identical(y$path, "dense"))) y %||% x
+            if (default && xtx_dense_layout(x) && (is.null(y) || xtx_dense_layout(y))) y %||% x
         } else if (!is.null(weights)) y %||% x else if (is.null(y$design2)) y$design
         if (!is.null(right) && !xtx_is_comb(right)) {
             same <- identical(x$cache, right$cache) && identical(x, right)

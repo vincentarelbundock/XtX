@@ -1648,5 +1648,26 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G)
 {
+    /* A formula consisting of one untransformed real variable already
+       contains the whole column-major matrix. Borrow it for this call.
+       Structured eligibility is not a certificate of dense ownership,
+       so retain the normal range checks on borrowed arrays. */
+    xtx_row_design views[XTX_EXPR_MAX];
+    if (!codes && d && nd > 0 && nd <= XTX_EXPR_MAX) {
+        for (int j = 0; j < nd; j++) {
+            const sctx *s = d[j].S;
+            if (!s || s->nt != 1 || s->n != d[j].n || s->p != d[j].p) continue;
+            const sterm *t = s->t;
+            if (t->nf || t->nn != 1 || t->dummy || t->off || t->count != s->p ||
+                t->nnc[0] != s->p || !t->num[0]) continue;
+            if (d != views) {
+                memcpy(views,d,nd*sizeof(*d));
+                d = views;
+            }
+            views[j].matrix = t->num[0];
+            views[j].S = NULL;
+            views[j].validated = 0;
+        }
+    }
     return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G,1);
 }
