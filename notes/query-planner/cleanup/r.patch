@@ -1,0 +1,107 @@
+--- a/r/R/graph.R
++++ b/r/R/graph.R
+@@ -366,13 +366,13 @@
+     if (!length(nodes)) return(data.frame(id = integer(), operation = character(), stage = integer(), output = logical()))
+     requested <- seq_along(nodes) %in% roots
+     if (explain) {
+-        plan <- xtx_plan_request(graph, result)
++        plan <- xtx_plan_request(graph, result, roots)
+         graph$tiled <- any(c("rows", "panel") %in% names(plan$steps))
+         return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
+                           stage = plan$stages, output = requested))
+     }
+     if (isTRUE(graph$compress)) {
+-        plan <- xtx_plan_request(graph, result)
++        plan <- xtx_plan_request(graph, result, roots)
+         live <- which(plan$stages >= 0L & plan$state < 2L)
+         return(xtx_compressed_graph(nodes, live, roots, result))
+     }
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -199,8 +199,8 @@
+ }
+ 
+ ## The plan of a request, before anything runs.
+-xtx_plan_request <- function(graph, result) {
+-    roots <- unique(xtx_graph_refs(result, graph))
++xtx_plan_request <- function(graph, result, roots = unique(xtx_graph_refs(result, graph))) {
++    force(roots) # Evaluating result can add nodes before state is sized.
+     state <- 2L * vapply(graph$nodes, function(x) x$done, NA)
+     state[roots] <- state[roots] + 1L
+     c(xtx_plan_steps(graph, state), list(state = state))
+@@ -217,10 +217,15 @@
+ ## ---------------------------------------------------------------------------
+ 
+ ## The name of a response is that of the first operand that has one.
+-xtx_response_label <- function(x) {
++## Follow a shared expression once per lookup. A later step may have
++## materialized a value, so the visited set belongs to this lookup only.
++xtx_response_label <- function(x, seen = new.env(parent = emptyenv())) {
+     if (!xtx_graph_node(x)) return(colnames(x))
+     if (!is.null(x$value)) return(colnames(x$value))
+-    for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- xtx_response_label(a))) return(l)
++    key <- as.character(x$id)
++    if (!is.null(seen[[key]])) return(NULL)
++    seen[[key]] <- TRUE
++    for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- xtx_response_label(a, seen))) return(l)
+ }
+ 
+ xtx_run_program <- function(ids, get, X, beta, off, k, roots) {
+@@ -257,17 +262,19 @@
+     for (i in seq_len(m)) {
+         op <- ops[i]
+         if (op == kind[["cross"]] || op == kind[["product"]]) {
+-            yn <- xtx_response_label(nodes[[out[i] + 1L]]$args[[2L]])
++            y <- nodes[[out[i] + 1L]]$args[[2L]]
+             dim(z[[i]]) <- c(length(z[[i]]), 1L)
+             if (plain) {
+                 axis <- if (op == kind[["cross"]]) 2L else 1L
+-                y <- nodes[[out[i] + 1L]]$args[[2L]]
+                 rhs <- if (!xtx_graph_node(y)) dimnames(y)
+                 dn <- c((dimnames(X$dense) %||% list(NULL, NULL))[axis],
+                         (rhs %||% list(NULL, NULL))[2L])
+                 if (!is.null(dn[[1L]]) || !is.null(dn[[2L]])) dimnames(z[[i]]) <- dn
+-            } else if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
+-            else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
++            } else {
++                yn <- xtx_response_label(y)
++                if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
++                else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
++            }
+         } else if (op != kind[["sum"]]) names(z[[i]]) <- cn
+     }
+     list(out, z)
+@@ -308,12 +315,9 @@
+         label <- xtx_response_label(nodes[[ids[at[i]] + 1L]])
+         if (!is.null(label)) dimnames(z[[3L+i]]) <- list(NULL, label)
+     }
+-    xtx_step_values(ids[c(1:3, at)], z)
+-}
+-
+-xtx_step_values <- function(ids, values) {
+-    keep <- ids >= 0L
+-    list(ids[keep], values[keep])
++    out <- ids[c(1:3, at)]
++    keep <- out >= 0L
++    list(out[keep], z[keep])
+ }
+ 
+ ## Pack each response once. Only requested response squares have destinations,
+--- /dev/null
++++ b/r/inst/tinytest/test_graph_label_dag.R
+@@ -0,0 +1,15 @@
++library(XtX)
++
++## Each update reuses one graph result twice. Label lookup should visit
++## the recorded nodes once instead of expanding every path to the input.
++X <- matrix(seq(0, 1, length.out = 128L), 32L)
++for (D in list(X, design_matrix(X))) {
++    for (b in list(seq_len(4L) / 4, matrix(seq_len(4L) / 4, dimnames = list(NULL, "fit")))) {
++        result <- design_fuse({
++            h <- D %*% b
++            for (i in 1:12) h <- h + h
++            list(diag(crossprod(D)), crossprod(D, h))
++        })
++        expect_equal(result, list(diag(crossprod(D)), crossprod(D, (D %*% b) * 2^12)))
++    }
++}

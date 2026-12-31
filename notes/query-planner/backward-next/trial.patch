@@ -1,0 +1,24 @@
+--- a/python/src/XtX/_graph.py
++++ b/python/src/XtX/_graph.py
+@@ -229,6 +229,10 @@
+         if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
+                 and a.fun is operator.matmul and type(a.args[0]) is Design):
+             return _matrix_operand(a.args[1])
++        if node.graph.outside.plain:
++            from ._plan import _input, _matrix, _transposed_input
++            if _matrix(_input(a)) and _matrix(_transposed_input(b)):
++                return True
+         # Transposed.__matmul__ unwraps Formulaic's model matrix proxy.
+         # Use the same identity test before lowering its default trace.
+         from ._numpy import unwrap
+--- a/python/src/XtX/_plan.py
++++ b/python/src/XtX/_plan.py
+@@ -200,6 +200,8 @@
+     if _matrix(x) and type(y) is np.ndarray and y.dtype == np.float64:
+         return [KIND["product"], int(scan), 2, values.matrix(x), values.number(y)]
+     x = _transposed_input(b)
++    if _matrix(x) and _matrix(_input(a)):
++        return [KIND["right_transpose"], 0, 2, values.number(_input(a)), values.matrix(x)]
+     if _matrix(x) and a.fun is operator.matmul and _input(a.args[0]) is x:
+         v = a.args[1]
+         if _matrix(_input(v) if isinstance(v, _Node) else v):

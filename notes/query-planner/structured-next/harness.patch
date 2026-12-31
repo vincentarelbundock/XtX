@@ -1,0 +1,56 @@
+--- a/python/src/XtX/_core.c
++++ b/python/src/XtX/_core.c
+@@ -1506,6 +1506,45 @@
+     for (int i = 0; i < a->count; i++) a->out[i] = values[gather[i]];
+ }
+ 
++extern void xtx_test_rect(const sctx *, const int *, int, const int *, int, const double *, int, double *);
++typedef struct { const sctx *S; int *a, *b, na, nb, t; double *w, *out; } rect_job;
++static void do_rect(void *v) {
++    rect_job *r = v;
++    xtx_test_rect(r->S, r->a, r->na, r->b, r->nb, r->w, r->t, r->out);
++}
++static PyObject *py_rect(PyObject *self, PyObject *args) {
++    PyObject *x, *w;
++    PyArrayObject *a, *b;
++    const design *D;
++    rect_job r = {0};
++    if (!PyArg_ParseTuple(args, "OO!O!Oi", &x, &PyArray_Type, &a, &PyArray_Type, &b, &w, &r.t) ||
++        !a_design(x, &D)) return NULL;
++    r.S = &D->S;
++    if (!PyArray_ISCARRAY_RO(a) || !PyArray_ISCARRAY_RO(b) ||
++        PyArray_TYPE(a) != NPY_INT32 || PyArray_TYPE(b) != NPY_INT32 ||
++        !PyArray_SIZE(a) || !PyArray_SIZE(b) || PyArray_SIZE(a) > INT_MAX / PyArray_SIZE(b)) goto fail;
++    r.na = PyArray_SIZE(a); r.nb = PyArray_SIZE(b);
++    r.a = PyArray_DATA(a); r.b = PyArray_DATA(b);
++    for (int i = 0; i < r.na; ++i) if (r.a[i] < 0 || r.a[i] >= r.S->p) goto fail;
++    for (int i = 0; i < r.nb; ++i) if (r.b[i] < 0 || r.b[i] >= r.S->p) goto fail;
++    if (w != Py_None) {
++        PyArrayObject *v = (PyArrayObject *)w;
++        if (!PyArray_Check(w) || !PyArray_ISCARRAY_RO(v) || PyArray_TYPE(v) != NPY_DOUBLE ||
++            PyArray_SIZE(v) != r.S->n) goto fail;
++        r.w = PyArray_DATA(v);
++    }
++    npy_intp shape[] = {r.na,r.nb};
++    PyObject *out = PyArray_EMPTY(2,shape,NPY_FLOAT64,1);
++    if (!out) return NULL;
++    r.out = PyArray_DATA((PyArrayObject *)out);
++    r.t = threads_of(r.t);
++    if (run_core(do_rect, &r) < 0) Py_CLEAR(out);
++    return out;
++fail:
++    PyErr_SetString(PyExc_ValueError, "invalid test arrays");
++    return NULL;
++}
++
+ static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
+ {
+     gram_pairs_job job = {0};
+@@ -4567,6 +4606,7 @@
+     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
+     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
+     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
++    {"rect",py_rect,METH_VARARGS,"test"},
+     {"gram_pairs", py_gram_pairs, METH_VARARGS, "Gram entries at paired column indices."},
+     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
+     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},

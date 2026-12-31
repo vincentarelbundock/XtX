@@ -1,0 +1,89 @@
+--- a/src/XtX/core/structured.c
++++ b/src/XtX/core/structured.c
+@@ -1290,0 +1291 @@
++    int *ids,*first,nseen;
+@@ -1338 +1339 @@
+-    C.from = C.to = 0;
++    C.from = C.to = 0; C.ids = NULL; C.first = NULL; C.nseen = 0;
+@@ -1602 +1603 @@
+-	    if (C->nf > 1) {
++	    if (C->ids) { F = C->ids + i0; shift = -1; } else if (C->nf > 1) {
+@@ -1840,0 +1842,55 @@
++static void observed(const sctx *S, gplan *G)
++{
++    if (!S->n || S->n > INT_MAX) return;
++    int useful=0;
++    for (int c=0;c<G->ncell;c++) if (G->cell[c].len>S->n) useful=1;
++    if (!useful) return;
++    for (int t=0;t<S->nt;t++) {
++        const sterm *A = S->t+t;
++        for(int f=0; f<A->nf; f++) {
++            if (!A->cmap[f]) return;
++            int prev=-1;
++            for(int x=0;x<A->nrc[f];x++) {
++                int j=A->cmap[f][x];
++                if(j<0) continue;
++                if(j<=prev) return;
++                prev=j;
++            }
++        }
++    }
++    xtx_len total=0;
++    for(int c=0;c<G->ncell;c++) {
++        gcell *C=G->cell+c;
++        if(C->len>S->n) {
++            C->ids=xtx_alloc(S->n,sizeof(int));
++            C->nseen=xtx_group_rows(C->nf,C->code,0,NULL,S->n,S->n,C->ids,&C->first);
++        }
++        total+=(C->to-C->from)*(C->ids ? C->nseen : C->len);
++    }
++    /* Preserve the original double summation schedule. */
++    if(ceil(fmax(1.,XTX_SUM_INTERVAL*(double)total/fmax(1.,G->scalar)/BLOCK))*BLOCK<S->n) {
++        for(int c=0;c<G->ncell;c++) G->cell[c].ids=NULL;
++        return;
++    }
++    G->len=0;
++    for(int j=0;j<G->nm;j++) {
++        gmoment *m=G->m+j;
++        gcell *C=G->cell+m->cell;
++        m->off=G->len;
++        G->len+=C->ids?C->nseen:C->len;
++    }
++}
++
++static int obs_index(const sterm *A,int i)
++{
++    int col=A->off;
++    for(int f=0;f<A->nf;f++) {
++        int lev=A->code[f][i]+A->adj[f]-1;
++        if ((unsigned)lev >= (unsigned)A->nrc[f]) xtx_error("invalid level");
++        int j=A->cmap[f][lev];
++        if(j<0) return -1;
++        col+=j*A->fstride[f];
++    }
++    return col;
++}
++
+@@ -1872 +1928,19 @@
+-		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
++		const int *ids=q->G.id[i];
++                const gcell *C=q->G.cell+q->G.m[ids[0]].cell;
++                if(C->ids) {
++                    for(int k=0;k<C->nseen;k++) {
++                        int r=obs_index(A,C->first[k]-1), c=obs_index(B,C->first[k]-1);
++                        if(r<0||c<0) continue;
++                        for(int v=0;v<B->ns;v++) for(int u=0;u<ns;u++) {
++                            double z=own[q->G.m[ids[u+ns*v]].off+k];
++                            if(z==0.) continue;
++                            xtx_len x=r+num_offset(A,u), y=c+num_offset(B,v);
++                            Gout[x+pa*y]+=z;
++                            if(s!=t) Gout[y+pa*x]+=z;
++                        }
++                    }
++                    i++;
++                    xtx_release(mark);
++                    continue;
++                }
++                M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
+@@ -1892,0 +1967 @@
++    if(!split&&!K&&!dest&&!squares) observed(&q.S,&q.G);

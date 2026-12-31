@@ -1,0 +1,47 @@
+library(XtX)
+clock<-microbenchmark::get_nanotime
+args<-commandArgs(TRUE)
+mask<-args[1L]
+physical<-as.integer(args[2L])
+sessions<-as.integer(args[3L])
+id<-args[4L]
+dir<-args[5L]
+barrier<-function(name){
+    file.create(file.path(dir,paste(name,id,sep="-")))
+    start<-clock()
+    while(length(list.files(dir,pattern=paste0("^",name,"-")))<sessions){
+        Sys.sleep(.001)
+        stopifnot(clock()-start<3e10)
+    }
+}
+set.seed(190)
+n<-262144L
+d<-data.frame(x=rnorm(n),i=sample(1:8,n,TRUE),b=sample(c(TRUE,FALSE),n,TRUE),g=factor(sample(1:16,n,TRUE)))
+D<-design_matrix(~x*g+i+b,d);y<-rnorm(n)
+X<-as.matrix(D);I<-diag(ncol(X))
+target<-solve(crossprod(X)+I,crossprod(X,y))
+fit<-function()solve(crossprod(D)+I,crossprod(D,y))
+default<-XtX:::design_threads()
+limit<-XtX:::xtx_max_threads()
+stopifnot(default==ceiling(limit/2))
+policies<-list(default=NULL,serial=1L,all=0L,physical=physical)
+for(name in names(policies)){
+    old<-options(xtx.threads=policies[[name]])
+    request<-XtX:::design_threads()
+    stopifnot(isTRUE(all.equal(fit(),target,tolerance=1e-8,check.attributes=FALSE)))
+    barrier(name)
+    cpu<-proc.time()
+    start<-clock()
+    for (k in 1:25)fit()
+    wall<-(clock()-start)/25e6
+    cpu<-sum((proc.time()-cpu)[1:2])*40
+    child<-NA_integer_
+    if(name=="all") {
+        child<-parallel::mccollect(parallel::mcparallel(XtX:::design_threads()))[[1]]
+        stopifnot(child==1L)
+    }
+    peak<-as.numeric(strsplit(grep("VmHWM",readLines("/proc/self/status"),value=TRUE),"[[:space:]]+")[[1]][2])/1024
+    cat("r",mask,limit,physical,default,limit,name,request,sessions,Sys.getenv("OPENBLAS_DEFAULT_NUM_THREADS"),wall,cpu,peak,child,sep=",")
+    cat("\n")
+    options(old)
+}

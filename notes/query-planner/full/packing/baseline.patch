@@ -1,0 +1,216 @@
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -421 +421 @@
+-static double *dense_buffer(int q, int ld)
++static double *dense_buffer(int q)
+@@ -423 +423 @@
+-    return q ? xtx_alloc((size_t) ld * q, sizeof(double)) : NULL;
++    return q ? xtx_alloc((size_t) BLOCK * q, sizeof(double)) : NULL;
+@@ -428 +428 @@
+-static dpart dense_layout(const sctx *S, const int *skip)
++static dpart dense_part(const sctx *S, const int *skip)
+@@ -438,8 +438 @@
+-    P.buf = NULL;
+-    return P;
+-}
+-
+-static dpart dense_part(const sctx *S, const int *skip)
+-{
+-    dpart P = dense_layout(S, skip);
+-    P.buf = dense_buffer(P.q, BLOCK);
++    P.buf = dense_buffer(P.q);
+@@ -926 +919 @@
+-static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M, int dense_ld,
++static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M,
+@@ -931,2 +924,2 @@
+-    /* A packed self block stores only its upper triangle. A caller
+-       supplying ordinary moments provides every entry in term order. */
++    /* Without factors the numeric columns are already in term order.
++       There are no contrasts to contract or offsets to look up. */
+@@ -934,13 +927,10 @@
+-        int upper = dense_ld && same;
+-        int ld = dense_ld ? dense_ld : ns;
+-        for (int v = 0; v < nt; v++) {
+-            int rows = upper ? v + 1 : ns;
+-            for (int u = 0; u < rows; u++) {
+-                double x = M[u + (xtx_len) ld * v];
+-                if (x == 0.0) continue;
+-                xtx_len row = A->off + u, col = B->off + v;
+-                G[row + p * col] += x;
+-                if (mirror || (upper && u != v)) G[col + p * row] += x;
+-            }
+-        }
+-        return;
++	for (int v = 0; v < nt; v++)
++	    for (int u = 0; u < ns; u++) {
++		double x = M[u + (xtx_len) ns * v];
++		if (x == 0.0) continue;
++		xtx_len row = A->off + u, col = B->off + v;
++		if (dest) { add_cell(dest, mirror, row, col, x); continue; }
++		G[row + p * col] += x;
++		if (mirror) G[col + p * row] += x;
++	    }
++	return;
+@@ -1332,2 +1321,0 @@
+-    int ld;                 /* rows in a scratch column */
+-    const double *source;   /* existing column-major dense panel, if available */
+@@ -1349 +1337 @@
+-static int column_term(const sctx *S, dpart *P, int col)
++static int column_term(const sctx *S, int col)
+@@ -1357,8 +1344,0 @@
+-    /* Assign space once, when a request first touches this term. */
+-    if (P->off[lo] == -2) {
+-        P->off[lo] = -1;
+-        if (S->t[lo].L == 1) {
+-            P->off[lo] = P->q;
+-            P->q += S->t[lo].ns;
+-        }
+-    }
+@@ -1377 +1357 @@
+-static void project_blocks(gplan *G, const sctx *S, dpart *P, const gram_projection *dest)
++static void project_blocks(gplan *G, const sctx *S, const dpart *P, const gram_projection *dest)
+@@ -1385,6 +1365 @@
+-    /* A diagonal needs every term. Otherwise compact the layout while
+-       mapping the requested coordinates, before allocating any panels. */
+-    if (!dest->diagonal) {
+-        P->q = 0;
+-        for (int t = 0; t < S->nt; t++) P->off[t] = -2;
+-    } else for (int t = 0; t < S->nt; t++) {
++    if (dest->diagonal) for (int t = 0; t < S->nt; t++) {
+@@ -1404,2 +1379 @@
+-        int s = column_term(S, P, r);
+-        int t = column_term(S, P, c);
++        int s = column_term(S, r), t = column_term(S, c);
+@@ -1483 +1457 @@
+-static gplan gram_plan(const sctx *S, dpart *P, int weighted, int split, int rhs,
++static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs,
+@@ -1487 +1460,0 @@
+-    G.ld = S->n > 0 && S->n < BLOCK ? (int) S->n : BLOCK;
+@@ -1499,5 +1471,0 @@
+-        if (P->off[t] == -2) continue;
+-        /* A single raw numeric term can supply the entire dense panel.
+-           Separate arrays cannot be joined by pointer arithmetic. */
+-        if (!split && P->off[t] == 0 && B->ns == P->q && B->nn == 1 && !B->dummy &&
+-            S->n > 0 && S->n <= INT_MAX) G.source = B->num[0];
+@@ -1530 +1497,0 @@
+-        if (P->off[t] == -2) continue;
+@@ -1646,7 +1613 @@
+-    /* Consecutive moments already have the contraction's layout. */
+-    if (ordered) {
+-        xtx_len first = G->m[G->id[q][0]].off;
+-        int e = 1;
+-        while (e < nn && G->m[G->id[q][e]].off == first + len * e) e++;
+-        if (e == nn) return own + first;
+-    }
++    if (ordered && nn == 1) return own + G->m[G->id[q][0]].off;
+@@ -1679 +1639,0 @@
+-    int ld = G->ld, lda = G->source ? (int) S->n : ld, ldb = w ? ld : lda;
+@@ -1687 +1646,0 @@
+-        const double *base = G->source ? G->source + i0 : P->buf;
+@@ -1689,7 +1648,7 @@
+-            if (!G->source) {
+-                for (int t = 0; t < S->nt; t++) {
+-                    int c = P->off[t];
+-                    if (c < 0) continue;
+-                    numeric_products(&S->t[t], S->n, i0, nb, ld, P->buf + (size_t) ld * c);
+-                }
+-            }
++	    for (int t = 0; t < S->nt; t++) {
++		int c = P->off[t];
++		if (c < 0) continue;
++		const sterm *T = &S->t[t];
++		double *N = P->buf + (size_t) BLOCK * c;
++		numeric_products(T, S->n, i0, nb, BLOCK, N);
++	    }
+@@ -1698,2 +1657,2 @@
+-		    const double *x = base + (size_t) lda * c;
+-		    double *o = WB + (size_t) ld * c;
++		    const double *x = P->buf + (size_t) BLOCK * c;
++		    double *o = WB + (size_t) BLOCK * c;
+@@ -1702,2 +1661,2 @@
+-	    const double *right = (w ? WB : base) + (size_t) ldb * G->qa;
+-	    packed_product p = { base, w || G->split ? right : NULL, ws->Gd, lda, ldb, nb, lo, hi };
++	    const double *right = (w ? WB : P->buf) + (size_t) BLOCK * G->qa;
++	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
+@@ -1723,2 +1682,2 @@
+-            ws->Gd[j] += xtx_block_dot(base + (size_t) lda * d->a + lo,
+-                                       base + (size_t) lda * d->b + lo, hi - lo);
++            ws->Gd[j] += xtx_block_dot(P->buf + (size_t) BLOCK * d->a + lo,
++                                       P->buf + (size_t) BLOCK * d->b + lo, hi - lo);
+@@ -1729 +1688 @@
+-	    const double *x = C->dense >= 0 ? base + (size_t) lda * C->dense :
++	    const double *x = C->dense >= 0 ? P->buf + (size_t) BLOCK * C->dense :
+@@ -1732 +1691 @@
+-		double *o = ws->wN + (size_t) ld * C->buf;
++		double *o = ws->wN + (size_t) BLOCK * C->buf;
+@@ -1744,2 +1703,2 @@
+-	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) ld * C->dense :
+-		C->wbuf >= 0 ? ws->wN + (size_t) ld * C->wbuf : NULL;
++	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) BLOCK * C->dense :
++		C->wbuf >= 0 ? ws->wN + (size_t) BLOCK * C->wbuf : NULL;
+@@ -1747 +1706 @@
+-		double *o = ws->wN + (size_t) ld * C->wbuf;
++		double *o = ws->wN + (size_t) BLOCK * C->wbuf;
+@@ -1954 +1913 @@
+-    q->P = dense_layout(S, NULL);
++    q->P = dense_part(S, NULL);
+@@ -1970 +1929 @@
+-static void gram_sum_workers(xtx_gram_sum *q, int T, double *direct)
++static void gram_sum_workers(xtx_gram_sum *q, int T)
+@@ -1980 +1939 @@
+-	if (!G->source) W->P.buf = dense_buffer(qd, G->ld);
++	if (t) W->P.buf = dense_buffer(qd);
+@@ -1985 +1944,5 @@
+-	    W->Fx = xtx_alloc(G->ld, sizeof(int));
++	    W->Fx = xtx_alloc(BLOCK, sizeof(int));
++	}
++	if (G->nbuf) W->wN = (double *) xtx_alloc((size_t) BLOCK * G->nbuf, sizeof(double));
++	if (q->weighted && qd > 0) {
++	    W->WB = (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double));
+@@ -1987,2 +1949,0 @@
+-	W->wN = dense_buffer(G->nbuf, G->ld);
+-	if (q->weighted) W->WB = dense_buffer(qd, G->ld);
+@@ -1994 +1955 @@
+-	ws[0].Gd = direct ? direct : xtx_alloc((size_t) q->lg, sizeof(double));
++	ws[0].Gd = (double *) xtx_alloc((size_t) q->lg, sizeof(double));
+@@ -2026,6 +1987 @@
+-        int dense_ld = 0;
+-        if (!A->nf && !B->nf) {
+-            /* Read a strided block directly. No temporary or transpose. */
+-            M = Gd + (xtx_len) ldd * (P->off[t] - qa) + P->off[s];
+-            dense_ld = ldd;
+-        } else if (P->off[s] >= 0 && P->off[t] >= 0) {
++        if (P->off[s] >= 0 && P->off[t] >= 0) {
+@@ -2047 +2003 @@
+-        gram_block(A, B, s == t, !split && t < left && s != t, M, dense_ld, nx, xpos,
++        gram_block(A, B, s == t, !split && t < left && s != t, M, nx, xpos,
+@@ -2066,8 +2022 @@
+-    /* Worker zero can own the result when the packed and final layouts
+-       coincide. A stand-alone full square has no appended destinations. */
+-    int direct = !K && !split && !dest && q.P.q == pa && pa == pb;
+-    for (int t = 0; direct && t < q.S.nt; t++) {
+-        const sterm *term = q.S.t + t;
+-        direct = !term->nf && term->off == q.P.off[t] && term->ns == term->count;
+-    }
+-    gram_sum_workers(&q, T, direct ? out : NULL);
++    gram_sum_workers(&q, T);
+@@ -2075,12 +2024 @@
+-    if (direct) {
+-        double cost = 0;
+-        for (int j = 0; j < pa; j++) {
+-            double *col = out + (xtx_len) j * pa;
+-            /* Normal assembly skips signed zeros in a cleared output. */
+-            for (int i = 0; i <= j; i++) {
+-                if (col[i] == 0.0) col[i] = 0.0;
+-                out[j + (xtx_len) i * pa] = col[i];
+-            }
+-            xtx_contraction_work(&cost, 2.0 * (j + 1));
+-        }
+-    } else gram_sum_assemble(&q, pa, pb, out, rhs, dest);
++    gram_sum_assemble(&q, pa, pb, out, rhs, dest);
+@@ -2276 +2214 @@
+-    gram_sum_workers(q, T, NULL);
++    gram_sum_workers(q, T);
+@@ -2305 +2243 @@
+-    gram_block(A, B, same, !same, M, 0, nx, xpos, G, p, &work, NULL);
++    gram_block(A, B, same, !same, M, nx, xpos, G, p, &work, NULL);

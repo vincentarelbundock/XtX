@@ -1,0 +1,95 @@
+--- a/python/src/XtX/core/structured.c
++++ b/python/src/XtX/core/structured.c
+@@ -889,10 +889,24 @@
+     int count;
+     const int *row, *col;
+     double *out, *diagonal;
++    const int *left, *right, *nexta, *nextb;
++    int na;
+ } gram_projection;
+ 
++static void rect_add(const gram_projection *d, int r, int c, double x)
++{
++    for (int j = d->right[c]; j >= 0; j = d->nextb[j])
++        for (int i = d->left[r]; i >= 0; i = d->nexta[i])
++            d->out[i + (xtx_len)d->na * j] += x;
++}
++
+ static void add_cell(const gram_projection *dest, int mirror, int r, int c, double value)
+ {
++    if (dest->left) {
++        rect_add(dest, r, c, value);
++
++        return;
++    }
+     if (r > c) {
+         if (!mirror) return;
+         int tmp = r;
+@@ -939,6 +953,7 @@
+                 double x = M[u + (xtx_len) ld * v];
+                 if (x == 0.0) continue;
+                 xtx_len row = A->off + u, col = B->off + v;
++                if (dest) { add_cell(dest, mirror || upper, row, col, x); continue; }
+                 G[row + p * col] += x;
+                 if (mirror || (upper && u != v)) G[col + p * row] += x;
+             }
+@@ -1486,7 +1501,7 @@
+     gplan G = {0};
+     G.ld = S->n > 0 && S->n < BLOCK ? (int) S->n : BLOCK;
+     G.nt = S->nt;
+-    if (dest) project_blocks(&G, S, P, dest);
++    if (dest && !dest->left) project_blocks(&G, S, P, dest);
+     G.split = split;
+     G.rhs = rhs;
+     G.left = S->nt - (rhs != 0);
+@@ -1954,7 +1969,7 @@
+     q->P = dense_layout(S, NULL);
+     q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
+     q->weighted = weighted;
+-    q->lg = dest ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
++    q->lg = dest && !dest->left ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+     q->ws = NULL;
+     q->buf = NULL;
+ }
+@@ -3228,3 +3243,41 @@
+ 	}
+     }
+ }
++
++void xtx_test_rect(const sctx *S, const int *a, int na, const int *b, int nb,
++                   const double *w, int threads, double *out)
++{
++    int *left = xtx_alloc(S->p, sizeof(int)), *right = xtx_alloc(S->p, sizeof(int));
++    int *nexta = xtx_alloc(na, sizeof(int)), *nextb = xtx_alloc(nb, sizeof(int));
++    for (int i = 0; i < S->p; ++i) left[i] = right[i] = -1;
++    for (int i = 0; i < na; ++i) { nexta[i] = left[a[i]]; left[a[i]] = i; }
++    for (int i = 0; i < nb; ++i) { nextb[i] = right[b[i]]; right[b[i]] = i; }
++
++    sctx view = *S;
++    view.t = xtx_alloc(na + nb, sizeof(sterm));
++    view.nt = 0;
++    int split = 0;
++    for (int side = 0; side < 2; side++) {
++        const int *axis = side ? right : left;
++        for (int i = 0; i < S->nt; ++i) {
++            const sterm *T = S->t + i;
++            int end = T->off + T->count;
++            for (int j = T->off; j < end; ) {
++                if (axis[j] < 0) { ++j; continue; }
++                sterm *term = view.t + view.nt++;
++                if (T->nf || T->nn != 1) {
++                    *term = *T;
++                    break;
++                }
++                int start = j;
++                while (j < end && axis[j] >= 0) ++j;
++                xtx_core_term_begin(term, start, j-start, 1, xtx_alloc(1, xtx_core_term_store(1)));
++                xtx_core_term_numeric(term, 0, T->num[0] + (xtx_len)(start-T->off)*S->n, j-start);
++                xtx_core_term_end(term);
++            }
++        }
++        if (!side) split = view.nt;
++    }
++    gram_projection dest = {na * nb, NULL, NULL, out, NULL, left, right, nexta, nextb, na};
++    run_gram(&view, w, split, 0, threads, S->p, S->p, out, NULL, &dest, NULL);
++}

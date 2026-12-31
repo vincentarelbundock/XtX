@@ -1,0 +1,115 @@
+--- a/XtX/_graph.py
++++ b/XtX/_graph.py
+@@ -4,3 +4,2 @@
+ 
+-import inspect
+ import operator
+@@ -80,3 +79,3 @@
+ def _references(x, graph, refs):
+-    """Report no nodes (0), direct references (1) or references inside a list or dict (2)."""
++    """Visit dependencies without reconstructing the argument containers."""
+     if isinstance(x, _Node):
+@@ -85,11 +84,5 @@
+         refs.add(x.number)
+-        return 1
+-    if type(x) in (tuple, list, dict):
+-        found = 0
++    elif type(x) in (tuple, list, dict):
+         for value in x.values() if type(x) is dict else x:
+-            kind = _references(value, graph, refs)
+-            if kind > found:
+-                found = kind
+-        return 2 if found and type(x) is not tuple else found
+-    return 0
++            _references(value, graph, refs)
+ 
+@@ -202,17 +195,3 @@
+ # Methods that change an array in place. Operations recorded before the call would read the changed value.
+-_MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "setflags", "sort"))
+-_WRITES = frozenset((np.copyto, np.fill_diagonal, np.place, np.put, np.put_along_axis, np.putmask))
+-
+-
+-@cache
+-def _write_args(func):
+-    """NumPy dispatch leaves positional destinations in args, unlike a ufunc."""
+-    try:
+-        parameters = inspect.signature(func).parameters.values()
+-    except (TypeError, ValueError):
+-        # Older NumPy versions do not expose signatures for these builtins.
+-        return ((2, "out"),) if func in (np.dot, np.concatenate) else ()
+-    return tuple((i, p.name) for i, p in enumerate(parameters)
+-                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+-                 and (p.name in ("out", "overwrite_input") or func is np.nan_to_num and p.name == "copy"))
++_MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
+ 
+@@ -248,6 +227,2 @@
+     if node.fun is operator.matmul:
+-        if node.graph.outside.plain:
+-            kinds = node.graph.planner.KIND
+-            if node.graph.records[node.offset] in (kinds["gram"], kinds["right_transpose"]):
+-                return True
+         a, b = node.args
+@@ -326,4 +301,2 @@
+     def shape(self):
+-        if type(self.value) is np.ndarray:
+-            return self.value.shape
+         if self.name == "crossprod" and not self.kw and len(self.args) == 1:
+@@ -425,12 +398,4 @@
+     def __array_function__(self, func, types, args, kwargs):
+-        if func in _WRITES or kwargs.get("out") is not None:
++        if kwargs.get("out") is not None:
+             raise TypeError("Use compute() before writing into an output array.")
+-        if len(args) > 1 or "overwrite_input" in kwargs or func is np.nan_to_num:
+-            for i, name in _write_args(func):
+-                if i >= len(args) and name not in kwargs:
+-                    continue
+-                v = args[i] if i < len(args) else kwargs[name]
+-                default = {"out": None, "overwrite_input": False, "copy": True}[name]
+-                if v is not default:
+-                    raise TypeError("Use compute() before mutating an array.")
+         if func in (np.diag, np.diagonal, np.trace) and _matrix_product(self):
+@@ -440,10 +405,2 @@
+             if args and args[0] is self and _main_diagonal(func, args[1:], kwargs):
+-                # Plain inputs can change rank before execution. On fallback
+-                # retain np.diag's vector behavior and reduce only the last
+-                # (diagonal) axis for a higher-rank trace.
+-                if self.graph.outside.plain:
+-                    if func is np.diag:
+-                        return self.graph.add("diag", np.diag, (self,), {})
+-                    if func is np.trace:
+-                        return np.diagonal(self).sum(axis=-1)
+                 diagonal = self.graph.add("diagonal", np.diagonal, (self,), {})
+@@ -480,3 +437,2 @@
+                     return node.args[0].args[0].T
+-                raise ValueError("An operand changed after recording the operation.")
+             return node.value
+@@ -562,9 +518,4 @@
+                 return result
+-        refs = set()
+-        if _references((args, kw) if kw else args, self, refs) == 2:
+-            # Capture the structure of e.g. a list passed to stack. Replacing
+-            # a node later would disagree with the recorded dependencies.
+-            # Plain index lists and all arrays remain execution-time inputs.
+-            args, kw = _map((args, kw), lambda x: x)
+-        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, sorted(refs))
++        refs = self.refs((args, kw) if kw else args)
++        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
+         if key is not None and key in self.shared:
+@@ -659,6 +610,2 @@
+         state = self._state(value)
+-        # Explicit evaluation can expose mutable array values. Existing
+-        # nodes stay cached, but newly recorded expressions must read the
+-        # current operands, even if the same arithmetic was seen earlier.
+-        self.shared.clear()
+         if self.compress:
+@@ -690,10 +637,2 @@
+             def read(n):
+-                # Once a transpose view escapes, its shape and strides can
+-                # change independently of the original array. Stop bypassing
+-                # it on subsequent requests for products of this input.
+-                if n.name == "transpose":
+-                    x = self.planner._transposed_input(n)
+-                    if self.planner._matrix(x):
+-                        i = self.outside.matrix(x)
+-                        self.outside.about[-1-i] = None
+                 n.value = _result(n.value, scores)

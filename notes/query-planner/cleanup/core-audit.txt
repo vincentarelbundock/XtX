@@ -1,0 +1,10 @@
+C definitions scanned 181
+At most two appearances including declarations []
+base.c 1282 lines Counter({'if': 270, 'for': 100, 'switch': 3, 'while': 3})
+trial.c 1266 lines Counter({'if': 263, 'for': 98, 'switch': 3, 'while': 3})
+4 nodes, median and range 0.9804 0.8797 1.0995
+16 nodes, median and range 0.9962 0.962 1.0228
+64 nodes, median and range 0.9873 0.9674 1.0395
+256 nodes, median and range 0.9995 0.8476 1.0627
+1024 nodes, median and range 0.9998 0.9764 1.0507
+4096 nodes, median and range 1.0042 0.9686 1.0642

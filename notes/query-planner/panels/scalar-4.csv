@@ -1,0 +1,5 @@
+operation,n,p,order,threads,trial,ms,cpu_ms,rise_MiB,max_error
+scalar,2048,513,F,1,0,86.87446,114,6.019531,0
+scalar,2048,513,F,1,1,104.9988,178.5,8.007812,0
+scalar,2048,513,F,4,0,72.97061,90,7.984375,0
+scalar,2048,513,F,4,1,93.40806,148,8.1875,0

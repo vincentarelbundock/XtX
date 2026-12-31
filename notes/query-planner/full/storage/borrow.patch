@@ -1,0 +1,43 @@
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -433 +433 @@
+-    P.buf = P.q > 0 ? (double *) xtx_alloc((size_t) ld * P.q, sizeof(double)) : NULL;
++    P.buf = P.q > 0 && ld > 0 ? (double *) xtx_alloc((size_t) ld * P.q, sizeof(double)) : NULL;
+@@ -1322,0 +1323 @@
++    const double *source;
+@@ -1550 +1551,4 @@
+-	if (!lo && qd > 0) {
++	const double *base = G->source ? G->source + i0 : P->buf;
++        int lda = G->source ? (int) S->n : ld;
++        if (!lo && qd > 0) {
++            if (!G->source)
+@@ -1560 +1564 @@
+-		    const double *x = P->buf + (size_t) ld * c;
++		    const double *x = base + (size_t) lda * c;
+@@ -1564,2 +1568,3 @@
+-	    const double *right = (w ? WB : P->buf) + (size_t) ld * G->qa;
+-	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, ld, ld, nb, lo, hi };
++	    int ldb = w ? ld : lda;
++            const double *right = (w ? WB : base) + (size_t) ldb * G->qa;
++	    packed_product p = { base, w || G->split ? right : NULL, ws->Gd, lda, ldb, nb, lo, hi };
+@@ -1584 +1589 @@
+-	    const double *x = C->dense >= 0 ? P->buf + (size_t) ld * C->dense :
++	    const double *x = C->dense >= 0 ? base + (size_t) lda * C->dense :
+@@ -1804 +1809,11 @@
+-    q->P = panel(S, NULL, gram_ld(S));
++    /* If one numeric component supplies every dense column then the
++       original matrix already has a BLAS-compatible leading dimension. */
++    const double *source = NULL;
++    if (S->n > 0 && S->n <= INT_MAX)
++        for (int t = 0; t < S->nt; t++) {
++            const sterm *a = &S->t[t];
++            if (a->L != 1) continue;
++            if (source || a->dummy || a->nn != 1) { source = NULL; break; }
++            source = a->num[0];
++        }
++    q->P = panel(S, NULL, source ? 0 : gram_ld(S));
+@@ -1805,0 +1821 @@
++    q->G.source = source;
+@@ -1830 +1846 @@
+-        if (t && qd) W->P.buf = xtx_alloc((size_t) ld * qd, sizeof(double));
++        if (t && qd && !G->source) W->P.buf = xtx_alloc((size_t) ld * qd, sizeof(double));

@@ -1,0 +1,1377 @@
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -733,6 +733,6 @@
+
+-int xtx_core_dense_quad(xtx_dense_input X, xtx_len n, int p, xtx_dense_input V, int nthreads, double *o,
++int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+ 			const double *b, double *xb)
+ {
+-    if (n < 1 || p < 1 || !xtx_core_safe_product(V.data, (xtx_len) p * p)) return 0;
++    if (n < 1 || p < 1 || !xtx_core_safe_product(V, (xtx_len) p * p)) return 0;
+     void *mark = xtx_mark();
+--- a/c/src/plan.c
++++ b/c/src/plan.c
+@@ -53,4 +53,3 @@
+     int *late, *work, *mark, *memo;
+-    int *first, outsides;        /* per operand, including negative outside IDs */
+-    int marks, last_sum;
++    int marks;
+     ints out;
+@@ -196,16 +195,2 @@
+     return !is_local(type_of(P, split(P, *y, &scale, &by)));
+-}
+-
+-/* One transient list per operand. Insert in reverse graph order so the
+-   first matching consumer still wins. Partner storage is free until the
+-   prediction pass, which uses work instead for its links. */
+-static void clear_lists(plan *P)
+-{
+-    for (int i = -P->outsides; i < P->n; i++) P->first[i] = -1;
+-}
+-
+-static void link_node(plan *P, int *next, int key, int i)
+-{
+-    next[i] = P->first[key];
+-    P->first[key] = i;
+ }
+@@ -285,3 +270,3 @@
+     xtx_len n, k;
+-    int design, coef, eta, nodes, inputs, mark, lo, hi;
++    int design, coef, eta, nodes, inputs, mark;
+     int type[XTX_EXPR_MAX], ndim[XTX_EXPR_MAX], code[3 * XTX_EXPR_MAX], from[XTX_EXPR_MAX];
+@@ -307,9 +292,2 @@
+     return v && v->rows == n && (v->ndim == 1 || (v->ndim == 2 && v->cols == 1));
+-}
+-
+-static void mark_node(program *A, int i)
+-{
+-    A->P->mark[i] = A->mark;
+-    if (i < A->lo) A->lo = i;
+-    if (i > A->hi) A->hi = i;
+ }
+@@ -365,3 +343,3 @@
+     P->memo[i] = 3 * out->step + out->ndim;
+-    mark_node(A, i);
++    P->mark[i] = A->mark;
+     return 1;
+@@ -370,9 +348,9 @@
+ /* The first sum that needs what the program computes, or -1. */
+-static int related(plan *P, int mark, int lo)
++static int related(plan *P, int mark)
+ {
+     int *reach = P->work;
+-    for (int i = lo; i <= P->last_sum; i++) {
++    for (int i = 0; i < P->n; i++) {
+         int found = P->mark[i] == mark;
+         if (pending(P, i)) for (int j = 0; j < arity(P, i) && !found; j++)
+-            found = input(P, i, j) >= lo && reach[input(P, i, j)];
++            found = input(P, i, j) >= 0 && reach[input(P, i, j)];
+         reach[i] = found;
+@@ -384,13 +362,2 @@
+
+-/* An instruction uses only external operands or private registers of
+-   this program. A negative mark admits only external operands. */
+-static int consumes_only(const plan *P, int i, int mark)
+-{
+-    for (int j = 0; j < arity(P, i); j++) {
+-        int u = input(P, i, j);
+-        if (u >= 0 && (mark < 0 || P->mark[u] != mark)) return 0;
+-    }
+-    return 1;
+-}
+-
+ /* X' diag(w) X (operation a, or -1), X' y (b) and a sum that shares their expressions. */
+@@ -399,3 +366,3 @@
+     int d, w, y, by = NONE, dg, wg = NONE;
+-    program A = {.P = P, .coef = NONE, .eta = -1, .mark = ++P->marks, .lo = P->n, .hi = -1};
++    program A = {.P = P, .coef = NONE, .eta = -1, .mark = ++P->marks};
+     if (!response(P, b, &d, &w, &y) || w != NONE || !is_design(type_of(P, d))) return 0;
+@@ -412,3 +379,3 @@
+     if (a < 0 && A.nodes == A.inputs) return 0;
+-    int sum = related(P, A.mark, A.lo);
++    int sum = related(P, A.mark), n = P->n;
+     if (sum >= 0 && (!compile(&A, input(P, sum, 0), 0, &s) || !s.ndim || s.type == XTX_VALUE_INTEGER)) return 0;
+@@ -418,7 +385,4 @@
+     int targets[XTX_EXPR_MAX], roots[XTX_EXPR_MAX], ranks[XTX_EXPR_MAX], stores = 0;
+-    if (by != NONE && pending(P, by)) mark_node(&A, by);
+-    int last = a > b ? a : b;
+-    if (last < sum) last = sum;
+-    if (last < A.hi) last = A.hi;
+-    for (int i = A.lo; i <= A.hi; i++) if (P->mark[i] == A.mark) {
++    if (by != NONE && pending(P, by)) P->mark[by] = A.mark;
++    for (int i = 0; i < n; i++) if (P->mark[i] == A.mark) {
+         int uses = P->use[i];
+@@ -434,3 +398,3 @@
+         }
+-        for (int k = i + 1; k <= last && uses; k++)
++        for (int k = i + 1; k < n && uses; k++)
+             if ((P->mark[k] == A.mark || k == a || k == b || k == sum) && P->copy[k] < 0)
+@@ -463,12 +427,3 @@
+     P->over[b] = 1;
+-    /* All readers of a marked register belong to this program. Recount
+-       only when it also consumes graph inputs outside the program. */
+-    int closed = consumes_only(P, b, A.mark) && (a < 0 || consumes_only(P, a, A.mark)) &&
+-                 (sum < 0 || consumes_only(P, sum, A.mark));
+-    for (int i = A.lo; i <= A.hi; i++) if (P->mark[i] == A.mark) {
+-        if (!consumes_only(P, i, A.mark)) closed = 0;
+-        P->over[i] = 1;
+-        P->use[i] = 0;
+-    }
+-    if (!closed) count_uses(P);
++    count_uses(P);
+     return 1;
+@@ -494,4 +449,4 @@
+     int count = 0, design_reads = 0;
+-    for (int i = P->first[d]; i >= 0; i = P->partner[i]) {
+-        if (!pending(P, i)) continue;
++    for (int i = 0; i < P->n; i++) {
++        if (!pending(P, i) || P->copy[i] >= 0 || has(P, i, XTX_OP_DECLINED)) continue;
+         int op = kind(P, i), n = arity(P, i), x, w, by, y = NONE;
+@@ -523,35 +478,29 @@
+     if (!share || design_reads + (A.eta >= 0) < 2) return;
+-    /* With only external operands there are no temporary rows to
+-       preserve, related sums to collect, or internal edges to recount. */
+-    int external = A.eta < 0;
+-    for (int k = 0; external && k < count; k++) external = consumes_only(P, ids[k], -1);
+-    if (!external) {
+-        /* Include related sums, without pulling independent arithmetic into
+-           a design pass. A requested temporary must have a store below. */
+-        for (int i = 0; i < P->n; i++) {
+-            int hit = P->mark[i] == A.mark;
+-            if (pending(P, i)) for (int j = 0; j < arity(P, i) && !hit; j++) {
+-                int input_id = input(P, i, j);
+-                hit = input_id >= 0 && P->work[input_id];
+-            }
+-            P->work[i] = hit;
+-            if (!hit || !product_to_plan(P, i) || kind(P, i) != XTX_OP_SUM || arity(P, i) != 1) continue;
+-            term r;
+-            if (count == XTX_EXPR_MAX || !compile(&A, input(P, i, 0), 0, &r) || r.type != XTX_VALUE_DOUBLE) return;
+-            ids[count] = i;
+-            ops[count] = XTX_OP_SUM;
+-            roots[count] = r.step;
+-            dims[count++] = 0;
+-        }
+-        if (count < 2) return;
+-        /* Keep the single-response row program when all it adds is a sum. */
+-        if (design_reads == 1 && count == 2 && ops[0] == XTX_OP_CROSS && ops[1] == XTX_OP_SUM) return;
+-        for (int i = 0; i < P->n; i++) P->work[i] = P->mark[i] == A.mark;
+-        for (int k = 0; k < count; k++) P->work[ids[k]] = 2;
+-        for (int i = 0; i < P->n; i++) if (pending(P, i)) {
+-            if (P->work[i] == 1 && has(P, i, XTX_OP_REQUESTED)) return;
+-            if (!P->work[i]) for (int j = 0; j < arity(P, i); j++) {
+-                int u = input(P, i, j);
+-                if (u >= 0 && P->work[u] == 1) return;
+-            }
++    /* Include related sums, without pulling independent arithmetic into
++       a design pass. A requested temporary must have a store below. */
++    for (int i = 0; i < P->n; i++) {
++        int hit = P->mark[i] == A.mark;
++        if (pending(P, i)) for (int j = 0; j < arity(P, i) && !hit; j++) {
++            int input_id = input(P, i, j);
++            hit = input_id >= 0 && P->work[input_id];
++        }
++        P->work[i] = hit;
++        if (!hit || !product_to_plan(P, i) || kind(P, i) != XTX_OP_SUM || arity(P, i) != 1) continue;
++        term r;
++        if (count == XTX_EXPR_MAX || !compile(&A, input(P, i, 0), 0, &r) || r.type != XTX_VALUE_DOUBLE) return;
++        ids[count] = i;
++        ops[count] = XTX_OP_SUM;
++        roots[count] = r.step;
++        dims[count++] = 0;
++    }
++    if (count < 2) return;
++    /* Keep the single-response row program when all it adds is a sum. */
++    if (design_reads == 1 && count == 2 && ops[0] == XTX_OP_CROSS && ops[1] == XTX_OP_SUM) return;
++    for (int i = 0; i < P->n; i++) P->work[i] = P->mark[i] == A.mark;
++    for (int k = 0; k < count; k++) P->work[ids[k]] = 2;
++    for (int i = 0; i < P->n; i++) if (pending(P, i)) {
++        if (P->work[i] == 1 && has(P, i, XTX_OP_REQUESTED)) return;
++        if (!P->work[i]) for (int j = 0; j < arity(P, i); j++) {
++            int u = input(P, i, j);
++            if (u >= 0 && P->work[u] == 1) return;
+         }
+@@ -567,14 +516,3 @@
+     end(P, at);
+-    if (!external) count_uses(P);
+-}
+-
+-/* Response candidates by design. A committed step can remove nodes
+-   but cannot change what any remaining product reads. */
+-static void index_responses(plan *P)
+-{
+-    clear_lists(P);
+-    for (int i = P->n - 1; i >= 0; i--) {
+-        int d, w, y;
+-        if (product_to_plan(P, i) && response(P, i, &d, &w, &y)) link_node(P, P->partner, d, i);
+-    }
++    count_uses(P);
+ }
+@@ -583,3 +521,2 @@
+ {
+-    int indexed = 0;
+     /* A Gram matrix with a right hand side first, then a right hand side, with a sum or alone. */
+@@ -589,8 +526,7 @@
+             w == NONE || !is_design(type_of(P, d))) continue;
+-        if (!indexed) { index_responses(P); indexed = 1; }
+-        for (int b = P->first[d]; b >= 0; b = P->partner[b])
+-            if (product_to_plan(P, b) && b != a && row_program(P, a, b)) break;
+-    }
+-    /* Every panel sees only the consumers of its design. */
+-    indexed = 0;
++        for (int b = 0; b < P->n; b++) if (product_to_plan(P, b) && b != a && row_program(P, a, b)) break;
++    }
++    /* Try a design once even if its consumers are incompatible. This
++       workspace is available until plan_predictions initializes it. */
++    int *tried = P->partner, attempts = 0;
+     for (int i = 0; i < P->n; i++) {
+@@ -602,18 +538,7 @@
+         if (type_of(P, d) != XTX_VALUE_NUMERIC && type_of(P, d) != XTX_VALUE_DENSE) continue;
+-        if (!indexed) {
+-            clear_lists(P);
+-            for (int j = P->n - 1; j >= 0; j--) {
+-                if (!pending(P, j) || P->copy[j] >= 0 || has(P, j, XTX_OP_DECLINED) || !arity(P, j)) continue;
+-                int key, weight, by;
+-                if (P->stage[j] == 0) key = same(P, input(P, j, 0));
+-                else if (P->stage[j] != 1) continue;
+-                else if (kind(P, j) == XTX_OP_COLSUM) key = input(P, j, 0);
+-                else if (!gram(P, j, &key, &weight, &by) && !response(P, j, &key, &weight, &by)) continue;
+-                link_node(P, P->partner, key, j);
+-            }
+-            indexed = 1;
+-        }
+-        if (P->first[d] < 0) continue;
++        int j = 0;
++        while (j < attempts && tried[j] != d) j++;
++        if (j < attempts) continue;
++        tried[attempts++] = d;
+         plan_panel(P, d);
+-        P->first[d] = -1;
+     }
+@@ -668,3 +593,3 @@
+ {
+-    int wait = 0, n = P->n, indexed = 0;
++    int wait = 0, n = P->n;
+     for (int weighted = 1; weighted >= 0; weighted--) for (int a = 0; a < n; a++) {
+@@ -678,4 +603,3 @@
+         xtx_len width = 0;
+-        if (!indexed) { index_responses(P); indexed = 1; }
+-        for (int b = P->first[d]; b >= 0; b = P->partner[b]) {
++        for (int b = 0; b < n; b++) {
+             int d2, have, y;
+@@ -743,5 +667,3 @@
+         if (!later) end(P, at);
+-        int external = !deferred && consumes_only(P, a, -1);
+-        for (int j = 0; external && j < k; j++) external = consumes_only(P, found[j], -1);
+-        if (!external) count_uses(P);
++        count_uses(P);
+     }
+@@ -753,11 +675,4 @@
+ /* The same Gram matrix twice, or its diagonal: it is computed once. */
+-static int signature(const plan *P, int d, int w)
+-{
+-    /* Only a bucket hint. Equality checks below include both operands. */
+-    return ((unsigned) d + (unsigned) w) % (unsigned) P->n;
+-}
+-
+ static void plan_copies(plan *P)
+ {
+-    int indexed = 0;
+     for (int i = 0; i < P->n; i++) {
+@@ -776,11 +691,4 @@
+         int check = w != NONE && !(is_column(v, known(P, d)->rows) && (is_number(v->type) || v->type == XTX_VALUE_LOGICAL));
+-        if (!indexed) {
+-            for (int j = 0; j < P->n; j++) P->first[j] = -1;
+-            for (int j = P->n - 1; j >= 0; j--)
+-                if ((pending(P, j) || has(P, j, XTX_OP_FRESH)) && gram(P, j, &d2, &w2, &by))
+-                    link_node(P, P->partner, signature(P, d2, w2), j);
+-            indexed = 1;
+-        }
+         int best = -1;
+-        for (int j = P->first[signature(P, d, w)]; j >= 0; j = P->partner[j]) {
++        for (int j = 0; j < P->n; j++) {
+             /* An earlier equivalent diagonal can supply another vector.
+@@ -851,3 +759,2 @@
+     for (int i = 0; i < P->n; i++) P->partner[i] = -1;
+-    int indexed = 0;
+     for (int q = 0; q < P->n; q++) {
+@@ -857,19 +764,11 @@
+         if (!is_local(type_of(P, split(P, x, &w, &by)))) continue;
+-        if (!indexed) {
+-            clear_lists(P);
+-            for (int i = P->n - 1; i >= 0; i--) {
+-                if (!pending(P, i) || kind(P, i) != XTX_OP_PRODUCT || arity(P, i) != 2 || has(P, i, XTX_OP_DECLINED)) continue;
+-                const xtx_value *b = known(P, same(P, input(P, i, 1)));
+-                if (b && (!is_number(b->type) || !b->ndim || (b->ndim == 2 && b->cols != 1))) continue;
+-                link_node(P, P->work, same(P, input(P, i, 0)), i);
+-            }
+-            indexed = 1;
+-        }
+-        int *link = &P->first[x];
+-        while (*link >= 0 && P->stage[*link] != P->stage[q]) link = &P->work[*link];
+-        int i = *link;
+-        if (i < 0) continue;
+-        *link = P->work[i];
+-        P->partner[i] = q;
+-        P->partner[q] = i;
++        for (int i = 0; i < P->n; i++) {
++            if (!pending(P, i) || kind(P, i) != XTX_OP_PRODUCT || arity(P, i) != 2 || P->partner[i] >= 0 ||
++                P->stage[i] != P->stage[q] || has(P, i, XTX_OP_DECLINED) || same(P, input(P, i, 0)) != x) continue;
++            const xtx_value *b = known(P, same(P, input(P, i, 1)));
++            if (b && (!is_number(b->type) || !b->ndim || (b->ndim == 2 && b->cols != 1))) continue;
++            P->partner[i] = q;
++            P->partner[q] = i;
++            break;
++        }
+     }
+@@ -894,3 +793,2 @@
+ {
+-    if (consumes_only(P, second, -1)) return 1;
+     int *need = P->work;
+@@ -924,13 +822,6 @@
+
+-/* Algebra and reductions alternate. At most n of each. Their lists
+-   reuse the expression compiler's scratch and the temporary holds. */
+-static int *stage_head(const plan *P, int s)
+-{
+-    return (s & 1 ? P->memo : P->mark) + s / 2;
+-}
+-
+ static void plan_algebra(plan *P, int s)
+ {
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i]) {
+-        if (P->over[i] || P->late[i]) continue;
++    for (int i = 0; i < P->n; i++) {
++        if (!pending(P, i) || P->stage[i] != s || P->late[i]) continue;
+         if (kind(P, i) == XTX_OP_SOLVE && plan_solves(P, i, s)) continue;
+@@ -948,13 +839,12 @@
+ {
+-    int at = begin(P, XTX_STEP_SCORES), x, y, w;
++    int n = P->n, at = begin(P, XTX_STEP_SCORES), x, y, w;
+     /* The caller gets these rows anyway: their Gram matrix needs no query. */
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i])
+-        if (!P->over[i] && P->copy[i] < 0 && crossed(P, i, &x, &y, &w) && x == y && w == NONE &&
++    for (int i = 0; i < n; i++)
++        if (pending(P, i) && P->stage[i] == s && P->copy[i] < 0 && crossed(P, i, &x, &y, &w) && x == y && w == NONE &&
+             x >= 0 && has(P, x, XTX_OP_REQUESTED)) { put(&P->out, i); put(&P->out, x); }
+     end(P, at);
+-    int indexed = 0;
+     /* Group projected readers of the same unweighted design. Original selectors live
+        in the hosts, which restore the indexing and naming conventions. */
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i]) {
+-        if (P->over[i] || P->copy[i] >= 0 || kind(P, i) != XTX_OP_SELECTION ||
++    for (int i = 0; i < n; i++) {
++        if (!pending(P, i) || P->stage[i] != s || P->copy[i] >= 0 || kind(P, i) != XTX_OP_SELECTION ||
+             P->graph[P->at[i]] == XTX_OP_SELECTION) continue;
+@@ -963,10 +853,3 @@
+         put(&P->out, design);
+-        if (!indexed) {
+-            clear_lists(P);
+-            for (int j = P->n - 1; j >= 0; j--)
+-                if ((kind(P, j) == XTX_OP_SELECTION || kind(P, j) == XTX_OP_GRAM_DIAGONAL) && arity(P, j))
+-                    link_node(P, P->work, input(P, j, 0), j);
+-            indexed = 1;
+-        }
+-        for (int j = P->first[design]; j >= 0; j = P->work[j]) {
++        for (int j = 0; j < n; j++) {
+             if (!pending(P, j) || P->stage[j] != s || P->copy[j] >= 0) continue;
+@@ -990,4 +873,4 @@
+        direct kernel. The host's original diag call needs the absent Gram. */
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i]) {
+-        if (P->over[i] || P->copy[i] >= 0 || P->late[i] ||
++    for (int i = 0; i < n; i++) {
++        if (!pending(P, i) || P->stage[i] != s || P->copy[i] >= 0 || P->late[i] ||
+             kind(P, i) != XTX_OP_GRAM_DIAGONAL || P->graph[P->at[i]] == XTX_OP_GRAM_DIAGONAL) continue;
+@@ -1001,11 +884,11 @@
+     at = begin(P, XTX_STEP_TOGETHER);
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i])
+-        if (!P->over[i] && P->copy[i] < 0 && !P->late[i] && kind(P, i) != XTX_OP_ROW_COUNT) put(&P->out, i);
++    for (int i = 0; i < n; i++)
++        if (pending(P, i) && P->stage[i] == s && P->copy[i] < 0 && !P->late[i] && kind(P, i) != XTX_OP_ROW_COUNT) put(&P->out, i);
+     end(P, at);
+     /* The sums above can have supplied the number of rows. */
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i])
+-        if (!P->over[i] && !P->late[i] && kind(P, i) == XTX_OP_ROW_COUNT) step(P, XTX_STEP_CALL, i, NONE);
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i])
+-        if (!P->over[i] && P->copy[i] >= 0) step(P, XTX_STEP_COPY, i, P->copy[i]);
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i]) if (!P->over[i] && !P->late[i]) finish(P, i);
++    for (int i = 0; i < n; i++)
++        if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) == XTX_OP_ROW_COUNT) step(P, XTX_STEP_CALL, i, NONE);
++    for (int i = 0; i < n; i++)
++        if (pending(P, i) && P->stage[i] == s && P->copy[i] >= 0) step(P, XTX_STEP_COPY, i, P->copy[i]);
++    for (int i = 0; i < n; i++) if (pending(P, i) && P->stage[i] == s && !P->late[i]) finish(P, i);
+ }
+@@ -1016,4 +899,4 @@
+     int d, w, y;
+-    for (int i = *stage_head(P, s); i >= 0; i = P->hold[i])
+-        if (!P->over[i] && P->copy[i] < 0 && response(P, i, &d, &w, &y) && is_design(type_of(P, d))) return 1;
++    for (int i = 0; i < P->n; i++)
++        if (pending(P, i) && P->stage[i] == s && P->copy[i] < 0 && response(P, i, &d, &w, &y) && is_design(type_of(P, d))) return 1;
+     return 0;
+@@ -1044,9 +927,3 @@
+     }
+-    for (int i = 0; i < P->n && i <= P->max / 2; i++) P->mark[i] = P->memo[i] = -1;
+-    for (int i = P->n - 1; i >= 0; i--) if (pending(P, i)) {
+-        int *head = stage_head(P, P->stage[i]);
+-        P->hold[i] = *head;
+-        *head = i;
+-    }
+-    for (int s = 0; s <= P->max && P->n; s += 2) {
++    for (int s = 0; s <= P->max; s += 2) {
+         if (s && !plain && asks_again(P, s + 1)) { again = 1; break; }
+@@ -1220,6 +1097,5 @@
+ {
+-    enum { PARTS = 12 };
++    enum { PARTS = 11 };
+     if (n < 0 || m < 0 || outsides < 0 || n > INT_MAX / 2 / PARTS) return NULL;
+-    if ((size_t) outsides >= SIZE_MAX / sizeof(int) - (size_t) n * PARTS) return NULL;
+-    int *mem = malloc(((size_t) n * PARTS + outsides + 1) * sizeof(int)), *out = NULL, pos = 0;
++    int *mem = malloc(((size_t) n * PARTS + 1) * sizeof(int)), *out = NULL, pos = 0;
+     if (!mem) return NULL;
+@@ -1229,4 +1105,3 @@
+               .mark = mem + 7 * (size_t) n, .memo = mem + 8 * (size_t) n, .hold = mem + 9 * (size_t) n,
+-              .op = mem + 10 * (size_t) n, .first = mem + 11 * (size_t) n + outsides, .outsides = outsides};
+-    P.last_sum = -1;
++              .op = mem + 10 * (size_t) n};
+     for (int i = 0; i < n; i++) {
+@@ -1237,3 +1112,2 @@
+         P.op[i] = graph[pos];
+-        if (P.op[i] == XTX_OP_SUM) P.last_sum = i;
+         for (int j = 0; j < graph[pos + 2]; j++)
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -11,5 +11,3 @@
+     xtx_len scratch;
+-    xtx_dense_input matrix;
+-    int borrow; /* X is read directly, without a private writable panel */
+-    int v_row_major;
++    const double *matrix;
+     xtx_tile_buffer buffer;
+@@ -122,6 +120,5 @@
+
+-void xtx_tiles_quadratic(xtx_tiles *a, xtx_dense_input V, double *out)
+-{
+-    a->V = V.data;
+-    a->v_row_major = V.row_major;
++void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
++{
++    a->V = V;
+     a->quadratic = out;
+@@ -132,5 +129,5 @@
+
+-xtx_tiles *xtx_tiles_new(const sctx *S, xtx_dense_input matrix, xtx_len n, int p, int order, int structured)
+-{
+-    if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix.data)) return NULL;
++xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured)
++{
++    if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix)) return NULL;
+     plan init = {0};
+@@ -220,23 +217,2 @@
+
+-/* A C-order m by p row interval is a column-major p by m matrix.
+-   A Fortran interval retains the parent leading dimension. */
+-static int can_borrow(xtx_dense_input X, xtx_len n)
+-{
+-    return X.data && (X.row_major || n <= INT_MAX);
+-}
+-
+-static int row_major(const plan *a) { return a->borrow && a->matrix.row_major; }
+-static int leading_dim(const plan *a, int m)
+-{
+-    return !a->borrow ? m : a->matrix.row_major ? a->p : (int)a->n;
+-}
+-
+-static void panel_mv(const plan *a, int m, const double *X, int transpose,
+-                     const double *v, double *out)
+-{
+-    int c = row_major(a);
+-    xtx_dgemv(c != transpose ? "T" : "N",c ? a->p : m,c ? m : a->p,1,
+-              X,leading_dim(a,m),v,1,transpose ? 1 : 0,out,1);
+-}
+-
+ /* Scratch follows the ordinary tile. Dense X is still unweighted.
+@@ -247,12 +223,10 @@
+     int p = a->p;
+-    double *q = e + (1+a->order+extra_h(a)+(X && !a->borrow ? (xtx_len)p : 0))*m;
++    double *q = e + (1+a->order+extra_h(a)+(X ? (xtx_len)p : 0))*m;
+     double *tmp = q + m;
+     if (X) {
+-        int c = row_major(a), ld = leading_dim(a,m);
+-        xtx_dgemm(c ? "T" : "N",a->v_row_major ? "T" : "N",m,p,p,1,X,ld,a->V,p,0,tmp,m);
++        xtx_dgemm("N","N",m,p,p,1,X,m,a->V,p,0,tmp,m);
+         xtx_zero(q,m);
+         for (int j = 0; j < p; j++) {
+-            const double *y = tmp + (xtx_len)j*m;
+-            const double *x = X + (c ? j : (xtx_len)j*ld);
+-            for (int i = 0; i < m; i++) q[i] += x[(xtx_len)i*(c ? ld : 1)]*y[i];
++            xtx_len k = (xtx_len)j*m;
++            for (int i = 0; i < m; i++) q[i] += X[k+i]*tmp[k+i];
+         }
+@@ -303,16 +277,11 @@
+
+-static const double *numeric_block(const plan *a, xtx_len first, int m, double *X)
+-{
+-    if (a->borrow) return a->matrix.data + first*(a->matrix.row_major ? a->p : 1);
++static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
++{
+     if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
+-    else if (a->matrix.row_major) {
+-        for (int i = 0; i < m; i++)
+-            for (int j = 0; j < a->p; j++)
+-                X[(xtx_len)j*m+i] = a->matrix.data[(first+i)*a->p+j];
+-    } else for (int j = 0; j < a->p; j++)
+-        memcpy(X+(xtx_len)j*m, a->matrix.data+(xtx_len)j*a->n+first,m*sizeof(double));
+-    return X;
+-}
+-
+-/* A Hessian scales columns in place, so it keeps a private panel. */
++    else for (int j = 0; j < a->p; j++)
++        memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
++}
++
++/* The only BLAS operands are private packed panels and the read-only
++   coefficient vector. No n by p copy is required. */
+ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
+@@ -323,8 +292,8 @@
+     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
+-    double *packed = e + (1+a->order+extra_h(a))*m;
+-    const double *X = numeric_block(a,first,m,packed);
+-    if (a->beta) panel_mv(a,m,X,0,a->beta,e);
++    double *X = e + (1+a->order+extra_h(a))*m;
++    pack_numeric(a,first,m,X);
++    if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
+     double value = evaluate(a,first,m,e,g,h,X);
+     if (!isfinite(value)) return value;
+-    if (g && a->beta) panel_mv(a,m,X,1,g,grad);
++    if (g && a->beta) xtx_dgemv("T",m,p,1,X,m,g,1,1,grad,1);
+     if (H) {
+@@ -335,3 +304,3 @@
+             for (int j = 0; j < p; j++) {
+-                double *col = packed + (xtx_len)j*m;
++                double *col = X + (xtx_len)j*m;
+                 for (int i = 0; i < m; i++) col[i] *= h[i];
+@@ -648,4 +617,2 @@
+     xtx_len size = a.indexed || a.pass ? (1+order)*(xtx_len)a.rows : a.scratch;
+-    a.borrow = !H && by_row && can_borrow(a.matrix,a.n);
+-    if (a.borrow) size -= p*a.rows;
+     int row_scratch = a.sparse || (a.indexed && H);
+@@ -729,3 +696,3 @@
+ {
+-    xtx_tiles *a = xtx_tiles_new(S,(xtx_dense_input){0},S->n,S->p,product != NULL,0);
++    xtx_tiles *a = xtx_tiles_new(S,NULL,S->n,S->p,product != NULL,0);
+     if (!a) return 0;
+@@ -743,3 +710,3 @@
+ {
+-    plan *a = xtx_tiles_new(S,(xtx_dense_input){matrix,0},n,p,1,0);
++    plan *a = xtx_tiles_new(S,matrix,n,p,1,0);
+     if (!a || a->group || a->indexed) return 0;
+@@ -753,3 +720,3 @@
+         int m = n-i < rows ? (int)(n-i) : rows;
+-        numeric_block(a,i,m,X);
++        pack_numeric(a,i,m,X);
+         xtx_dgemm("N","N",m,nrhs,p,1,X,m,beta,p,0,Y,m);
+@@ -949,20 +916,2 @@
+
+-/* Preserve the four independent chains and tail of xtx_block_dot. */
+-static inline double column_sum(const double *x, xtx_len stride, int m, const double *v, int linear)
+-{
+-    if (!v && stride == 1) return xtx_block_dot(linear ? NULL : x,x,m);
+-    double z[4] = {0};
+-    int r = 0;
+-    for (; r+4 <= m; r += 4)
+-        for (int u = 0; u < 4; u++) {
+-            double a = x[(r+u)*stride];
+-            z[u] += v ? (a*v[r+u])*a : linear ? a : a*a;
+-        }
+-    for (; r < m; r++) {
+-        double a = x[r*stride];
+-        z[0] += v ? (a*v[r])*a : linear ? a : a*a;
+-    }
+-    return (z[0]+z[1]) + (z[2]+z[3]);
+-}
+-
+ static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+@@ -973,3 +922,3 @@
+     int p = a->p, B = a->rows;
+-    double *packed = job->buf[t], *eta = packed + (a->borrow ? 0 : (xtx_len)p*B);
++    double *X = job->buf[t], *eta = X + (xtx_len) p*B;
+     double *scratch = eta + (prog->uses_eta ? B : 0);
+@@ -986,4 +935,4 @@
+         m = (int)xtx_sums_room(job->sums+t,m);
+-        const double *X = numeric_block(a,i,m,packed);
+-        if (prog->uses_eta) panel_mv(a,m,X,0,a->beta,eta);
++        pack_numeric(a,i,m,X);
++        if (prog->uses_eta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,eta,1);
+         if (prog->nodes && !isfinite(eval_expr(prog,i,m,eta,NULL,NULL,save))) {
+@@ -1003,11 +952,14 @@
+                 double *o = c->acc[t];
+-                if (c->kind == XTX_OP_CROSS) panel_mv(a,m,X,1,v,o);
+-                else {
+-                    int ld = leading_dim(a,m), linear = c->kind == XTX_OP_COLSUM;
+-                    /* Keep unit stride visible to the vectorizer for both
+-                       packed designs and borrowed column-major inputs. */
+-                    if (row_major(a)) {
+-                        for (int h = 0; h < p; h++) o[h] += column_sum(X+h,ld,m,v,linear);
+-                    } else {
+-                        for (int h = 0; h < p; h++) o[h] += column_sum(X+(xtx_len)h*ld,1,m,v,linear);
++                if (c->kind == XTX_OP_CROSS) xtx_dgemv("T",m,p,1,X,m,v,1,1,o,1);
++                else for (int h = 0; h < p; h++) {
++                    const double *x = X + (xtx_len)h*m;
++                    if (!v) o[h] += xtx_block_dot(c->kind == XTX_OP_COLSUM ? NULL : x,x,m);
++                    else {
++                        /* Independent chains as in xtx_block_dot. */
++                        double z[4] = {0};
++                        int r = 0;
++                        for (; r+4 <= m; r += 4)
++                            for (int u = 0; u < 4; u++) z[u] += (x[r+u]*v[r+u])*x[r+u];
++                        for (; r < m; r++) z[0] += (x[r]*v[r])*x[r];
++                        o[h] += (z[0]+z[1]) + (z[2]+z[3]);
+                     }
+@@ -1051,3 +1003,3 @@
+
+-int xtx_panel_run(const sctx *S, xtx_dense_input matrix, xtx_len n, int p,
++int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+                   const double *beta, const xtx_expr_program *prog, int count,
+@@ -1060,3 +1012,3 @@
+         for (int i = 0; i < S->nt; i++) if (S->t[i].nf) return 0;
+-    } else if (!matrix.data) return 0;
++    } else if (!matrix) return 0;
+     int slot[XTX_EXPR_MAX], slots = 0, reductions = 0;
+@@ -1077,3 +1029,3 @@
+     }
+-    if (!S && !xtx_core_safe_product(matrix.data,n*p)) return 0;
++    if (!S && !xtx_core_safe_product(matrix,n*p)) return 0;
+     xtx_len width = (xtx_len)p + slots + prog->uses_eta;
+@@ -1084,5 +1036,2 @@
+     int T = xtx_reduce_threads(threads,n,n*work,acc);
+-    /* Keep the same reduction partitions when borrowing a dense input. */
+-    int borrow = can_borrow(matrix,n);
+-    if (borrow) width -= p;
+     /* Include packed rows and worst-case secondary totals. */
+@@ -1091,3 +1040,3 @@
+     if (T*bytes > XTX_RED_MAX_BYTES) T = (int)(XTX_RED_MAX_BYTES/bytes);
+-    panel_job job = {.layout={.design=S,.matrix=matrix,.borrow=borrow,.n=n,.p=p,.rows=B,.beta=beta},
++    panel_job job = {.layout={.design=S,.matrix=matrix,.n=n,.p=p,.rows=B,.beta=beta},
+                      .prog=prog,.count=count,.slot=slot,.ops=ops};
+@@ -1097,3 +1046,3 @@
+         job.bad[t] = 0;
+-        job.buf[t] = xtx_alloc(at_least_one(width*B),sizeof(double));
++        job.buf[t] = xtx_alloc(width*B,sizeof(double));
+     }
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -493,6 +493,3 @@
+
+-/* Contiguous read-only storage in either host layout. */
+-typedef struct { const double *data; int row_major; } xtx_dense_input;
+-
+-/* A tile plan borrows a term context or a contiguous matrix. Callback
++/* A tile plan borrows a term context or a column-major matrix. Callback
+    input starts at row first. Write each requested derivative (non-NULL
+@@ -505,6 +502,6 @@
+                                     const double *, double *, double *);
+-void xtx_tiles_quadratic(xtx_tiles *, xtx_dense_input V, double *out);
++void xtx_tiles_quadratic(xtx_tiles *, const double *V, double *out);
+ /* structured: the design passes xtx_core_struct_ok(), so that its products can be
+    regrouped. NULL for a layout that the tiles do not have. */
+-xtx_tiles *xtx_tiles_new(const sctx *S, xtx_dense_input matrix, xtx_len n, int p, int order, int structured);
++xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured);
+ /* A structured design that only the pass over blocks of rows takes: the value, the
+@@ -581,3 +578,3 @@
+ int xtx_panel_inputs(xtx_expr_program *prog, int count, const int *kind, const int *root);
+-int xtx_panel_run(const sctx *S, xtx_dense_input matrix, xtx_len n, int p,
++int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+                   const double *beta, const xtx_expr_program *prog, int count,
+@@ -663,3 +660,3 @@
+    not finite (the host then computes the products as written). */
+-int xtx_core_dense_quad(xtx_dense_input X, xtx_len n, int p, xtx_dense_input V, int nthreads, double *o,
++int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+                         const double *b, double *xb);
+--- a/python/src/XtX/_core.c
++++ b/python/src/XtX/_core.c
+@@ -3662,4 +3662,3 @@
+
+-/* Re-read array headers on each plan. Shape and dtype can change after
+-   recording, and no data scan or coercion is needed for scheduling. */
++/* values: a list of None or (type, ndim, rows, cols, design, scale) */
+ static int plan_values(PyObject *list, xtx_value *v)
+@@ -3670,13 +3669,2 @@
+ 	if (t == Py_None) continue;
+-	if (PyArray_CheckExact(t)) {
+-	    PyArrayObject *a = (PyArrayObject *)t;
+-	    int n = PyArray_NDIM(a), k = PyArray_TYPE(a);
+-	    if (n > 2) continue;
+-	    v[i].type = k == NPY_DOUBLE && PyArray_ISNOTSWAPPED(a) ? XTX_VALUE_DOUBLE :
+-		PyTypeNum_ISINTEGER(k) ? XTX_VALUE_INTEGER : k == NPY_BOOL ? XTX_VALUE_LOGICAL : XTX_VALUE_OTHER;
+-	    v[i].ndim = n;
+-	    v[i].rows = n ? PyArray_DIM(a, 0) : 1;
+-	    v[i].cols = n == 2 ? PyArray_DIM(a, 1) : 1;
+-	    continue;
+-	}
+ 	if (!PyTuple_Check(t) || !PyArg_ParseTuple(t, "iinnii", &v[i].type, &v[i].ndim, &v[i].rows, &v[i].cols, &v[i].design, &v[i].scale))
+@@ -3911,9 +3899,2 @@
+
+-/* fold_array pins an aligned contiguous double array in either order.
+-   A singleton dimension can use either convention. */
+-static xtx_dense_input dense_input(PyArrayObject *x)
+-{
+-    return (xtx_dense_input){PyArray_DATA(x), !PyArray_IS_F_CONTIGUOUS(x)};
+-}
+-
+ /* A compiled row expression borrows only buffers pinned by the caller.
+@@ -3922,4 +3903,3 @@
+     const sctx *S;
+-    xtx_dense_input matrix;
+-    const double *b;
++    const double *matrix, *b;
+     xtx_len n;
+@@ -3942,3 +3922,3 @@
+     }
+-    if ((a->matrix.data && !xtx_core_safe_product(a->matrix.data, a->n * a->p)) ||
++    if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
+         (a->b && !xtx_core_safe_product(a->b, a->p))) return;
+@@ -3961,3 +3941,3 @@
+ {
+-    int p, g, h, sum, threads;
++    int p, g, h, sum, threads, width;
+     PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
+@@ -3995,6 +3975,3 @@
+     if (!D) {
+-        PyArrayObject *a = fold_array(x);
+-        if (!a || hold(&refs,a) < 0) goto done;
+-        if (PyArray_NDIM(a) != 2 || PyArray_DIM(a,0) != n || PyArray_DIM(a,1) != p) goto done;
+-        job.matrix = dense_input(a);
++        if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
+     } else job.S = &D->S;
+@@ -4061,3 +4038,3 @@
+
+-typedef struct { xtx_dense_input X, V; const double *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
++typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
+ typedef struct {
+@@ -4145,4 +4122,4 @@
+     if (!PyArg_ParseTuple(args, "OOi|O", &X_o, &V_o, &nthreads, &b_o)) return NULL;
+-    X = fold_array(X_o);
+-    V = X ? fold_array(V_o) : NULL;
++    X = as_array(X_o, NPY_FLOAT64, 1, 1);
++    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
+     if (!V) goto done;
+@@ -4156,3 +4133,3 @@
+     if (!(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)) || (b && !(xb = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)))) goto done;
+-    dquad_job job = {dense_input(X), dense_input(V), b, n, (int) PyArray_DIM(X, 1),
++    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), b, n, (int) PyArray_DIM(X, 1),
+ 		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) q),
+--- a/python/src/XtX/_explain.py
++++ b/python/src/XtX/_explain.py
+@@ -57,3 +57,3 @@
+     node = scope.nodes[number]
+-    if not scope.records[node.offset + 1] or scope.refs((node.args, node.kw)) or not node.args:
++    if not scope.records[number][1] or scope.refs((node.args, node.kw)) or not node.args:
+         return False
+--- a/python/src/XtX/_fuse.py
++++ b/python/src/XtX/_fuse.py
+@@ -97,15 +97,2 @@
+     Use a separate block per iteration and do not nest contexts.
+-
+-    For an ordinary C- or Fortran-contiguous float64 matrix A, a response
+-    vector y and a square float64 matrix V, request just the diagonals::
+-
+-        with XtX.design_fuse() as out:
+-            X = out.input(A)
+-            G = X.T @ X
+-            out.output(norms=np.diag(G), score=X.T @ y,
+-                       variances=np.diag(X @ V @ X.T))
+-
+-    Eligible products avoid both square intermediates. Returning G as well
+-    uses NumPy multiplication on the original matrix. Unsupported layouts
+-    or unsafe numerical inputs can require the full intermediates.
+
+--- a/python/src/XtX/_graph.py
++++ b/python/src/XtX/_graph.py
+@@ -78,13 +78,2 @@
+
+-def _references(x, graph, refs):
+-    """Visit dependencies without reconstructing the argument containers."""
+-    if isinstance(x, _Node):
+-        if x.graph is not graph:
+-            raise ValueError("An operand belongs to another design_fuse() scope.")
+-        refs.add(x.number)
+-    elif type(x) in (tuple, list, dict):
+-        for value in x.values() if type(x) is dict else x:
+-            _references(value, graph, refs)
+-
+-
+ def collect(value, read=lambda node: node.value):
+@@ -99,6 +88,3 @@
+             if owner in owners:
+-                result = x.copy(order="K")
+-                if not x.flags.writeable:
+-                    result.flags.writeable = False
+-                return result
++                return x.copy(order="K")
+             owners.add(owner)
+@@ -260,3 +246,2 @@
+         self.graph, self.number = graph, len(graph.nodes)
+-        self.offset = len(graph.records)
+         self.name, self.fun, self.args, self.kw = name, fun, args, kw
+@@ -412,9 +397,2 @@
+         def read(node):
+-            if node.value is _missing and self.fun is operator.matmul:
+-                # A plain matrix edge bypasses its identity and transpose
+-                # nodes. Recreate only these views for an eager product.
+-                if node.name == "input":
+-                    return node.args[0]
+-                if node.name == "transpose" and node.args[0].name == "input":
+-                    return node.args[0].args[0].T
+             return node.value
+@@ -446,3 +424,3 @@
+         self.nodes = []
+-        self.records = []  # Flat operation records, also used on a retry.
++        self.records = []  # the numbers of each operation, for the planner
+         self.outside = _plan.Values()
+@@ -464,3 +442,3 @@
+                 _active.reset(self.token)
+-            if kind is None and self.outputs:
++            if kind is None:
+                 self.update(self.compute(self.outputs))
+@@ -474,3 +452,2 @@
+             self.nodes.clear()
+-            self.records.clear()
+
+@@ -488,3 +465,9 @@
+         refs = set()
+-        _references(values, self, refs)
++
++        def visit(node):
++            if node.graph is not self:
++                raise ValueError("An operand belongs to another design_fuse() scope.")
++            refs.add(node.number)
++
++        _map(values, visit)
+         return sorted(refs)
+@@ -500,3 +483,3 @@
+                 return result
+-        refs = self.refs((args, kw) if kw else args)
++        refs = self.refs((args, kw))
+         numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
+@@ -506,3 +489,3 @@
+         self.nodes.append(node)
+-        self.records.extend(numbers)
++        self.records.append(numbers)
+         if key is not None:
+@@ -553,7 +536,3 @@
+
+-    def _descriptions(self):
+-        about = self.outside.describe
+-        return [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
+-
+-    def _plan(self, state, values=None):
++    def _plan(self, state):
+         """The stages and the steps of the block. `state` has the flags of each operation (XTX_OP_REQUESTED, ...)."""
+@@ -561,7 +540,5 @@
+             return (), []
+-        if self.outside.plain:
+-            self.outside.check_plain()
+-        if values is None:
+-            values = self._descriptions()
+-        stages, steps = _core.plan(self.records, state, self.outside.about, values)
++        about = self.outside.describe
++        values = [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
++        stages, steps = _core.plan([i for row in self.records for i in row], state, self.outside.about, values)
+         names = self.planner.STEP_NAMES
+@@ -610,9 +587,4 @@
+             kept = [s | s >> 1 & 1 for s in state]
+-            values = self._descriptions()
+-            while self._run(kept, values, scores):
+-                # Only a retry needs fresh done flags and newly computed descriptors.
+-                for i, n in enumerate(self.nodes):
+-                    if n.value is not _missing and not kept[i] & 2:
+-                        kept[i] |= 6
+-                        values[i] = self.outside.describe(n.value, outside=False)
++            while self._run(kept, state, scores):
++                pass
+
+@@ -628,3 +600,3 @@
+
+-    def _run(self, state, values, scores):
++    def _run(self, state, before, scores):
+         """Follow one plan. True when the rest needs another one, with the values computed since."""
+@@ -639,4 +611,7 @@
+
++        for i, n in enumerate(nodes):
++            done = n.value is not _missing
++            state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
+         ready = set()
+-        for step, ids in self._plan(state, values)[1]:
++        for step, ids in self._plan(state)[1]:
+             if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction", "stream"):
+@@ -648,7 +623,2 @@
+                     i, x, w = ids
+-                    if outside.plain and x in outside.plain.values() and not planner._bounded(get(x)):
+-                        # A discarded off-diagonal could signal an exception.
+-                        # Keep NumPy's original multiplication on retry.
+-                        outside.about[-1-x] = None
+-                        return True
+                     ans = {i: planner.gram_diagonal(get(x), weights=None if w == planner.NONE else get(w))}
+@@ -704,4 +674,3 @@
+                     nodes[i].value = _missing
+-                    values[i] = None
+-                    state[i] = state[i] & ~6 | 16
++                    state[i] |= 16
+             elif step == "collect":
+--- a/python/src/XtX/_plan.py
++++ b/python/src/XtX/_plan.py
+@@ -101,21 +101,2 @@
+         self.values, self.about, self._numbers = [], [], {}
+-        self.plain = {}
+-
+-    def matrix(self, x):
+-        """Give a plain input a second role as a dense reader, keeping its ordinary value."""
+-        if id(x) not in self.plain:
+-            # No conversion, labels or persistent value cache. A matrix used as a
+-            # response or a solve operand still has its original ndarray number.
+-            self.plain[id(x)] = self.number(Design(dense=x, names=[]))
+-        return self.plain[id(x)]
+-
+-    def check_plain(self):
+-        # A changed layout or warning mode can invalidate an earlier lowering.
+-        # Decline the reader for the rest of this block. Full products require
+-        # no range scans and always use the original NumPy operands.
+-        under = np.geterr()["under"] != "ignore"
+-        for i in self.plain.values():
+-            d = self.values[-1-i]
+-            if under or not _matrix(d._dense) or d.shape != d._dense.shape:
+-                self.about[-1-i] = None
+
+@@ -140,5 +121,11 @@
+     def describe(self, x, outside=True):
+-        """The current array header (read by the C planner), a fixed description, or None."""
++        """Type, number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled
++        design, or None for a value that the planner cannot use."""
+         if type(x) is np.ndarray:
+-            return x
++            if x.ndim > 2:
++                return None
++            k = x.dtype.kind
++            t = "double" if x.dtype == np.float64 else "integer" if k in "iu" else "logical" if k == "b" else "other"
++            shape = (*x.shape, 1, 1)
++            return TYPE[t], x.ndim, shape[0], shape[1], 0, 0
+         if type(x) in (float, np.float64):
+@@ -162,40 +149,2 @@
+
+-def _matrix(x):
+-    return (type(x) is np.ndarray and x.ndim == 2 and x.dtype == np.float64 and all(x.shape)
+-            and x.flags.aligned and (x.flags.c_contiguous or x.flags.f_contiguous))
+-
+-
+-def _input(node):
+-    if type(node) is _Node and node.fun is _same and node.name == "input":
+-        return node.args[0]
+-
+-
+-def _transposed_input(node):
+-    if (isinstance(node, _Node) and node.fun in (_transpose, np.transpose)
+-            and len(node.args) == 1 and not node.kw):
+-        return _input(node.args[0])
+-
+-
+-def _array_product(values, a, b, scan):
+-    """Transparent input and transpose edges can be read directly during execution."""
+-    if not isinstance(a, _Node) or a.graph.compress:
+-        return None
+-    y = _input(b) if isinstance(b, _Node) else b
+-    x = _transposed_input(a)
+-    if _matrix(x):
+-        if y is x:
+-            return [KIND["gram"], 1, 1, values.matrix(x)]
+-        if type(y) is np.ndarray and y.dtype == np.float64:
+-            return [KIND["cross"], 1, 2, values.matrix(x), values.number(y)]
+-    x = _input(a)
+-    if _matrix(x) and type(y) is np.ndarray and y.dtype == np.float64:
+-        return [KIND["product"], int(scan), 2, values.matrix(x), values.number(y)]
+-    x = _transposed_input(b)
+-    if _matrix(x) and a.fun is operator.matmul and _input(a.args[0]) is x:
+-        v = a.args[1]
+-        if _matrix(_input(v) if isinstance(v, _Node) else v):
+-            return [KIND["right_transpose"], 0, 2, a.number, values.matrix(x)]
+-    return None
+-
+-
+ def record(values, name, fun, args, kw, scan, refs):
+@@ -204,6 +153,2 @@
+     result by group. Arrays from outside are not compared: they can change."""
+-    if fun is operator.matmul:
+-        row = _array_product(values, *args, scan)
+-        if row is not None:
+-            return row, None
+     kind = _KINDS.get(fun)
+@@ -217,14 +162,10 @@
+     inputs = [values.number(x) for x in operands]
+-    for i in refs:
+-        if i not in inputs:
+-            inputs.append(i)
++    inputs += [i for i in refs if i not in inputs]
+     row = [kind, int(scan), len(inputs), *inputs]
+-    if not refs or kind in (KIND["selection"], KIND["solve"]):
++    if kind == KIND["selection"]:
++        return row, None  # selectors remain in the host node
++    outside = [values.about[-1 - i] for i in inputs if i < 0]
++    if kind == KIND["solve"] or len(outside) == len(inputs) or (kind != KIND["lookup"] and
++                                       not all(v and v[0] in _NUMBERS and not v[1] for v in outside)):
+         return row, None
+-    if kind != KIND["lookup"]:
+-        for i in inputs:
+-            if i < 0:
+-                v = values.about[-1 - i]
+-                if type(v) is not tuple or v[0] not in _NUMBERS or v[1]:
+-                    return row, None
+     # (functions of one kind can differ: x.sum() is np.sum(x) for an array, but not for a design)
+@@ -435,4 +376,6 @@
+         return None
++    # Ordinary constructors use aligned Fortran storage. Avoid copying an
++    # entire manually constructed dense design into the native binding.
+     x = D._dense
+-    if x is not None and not _matrix(x):
++    if x is not None and not (x.flags.f_contiguous and x.flags.aligned and x.dtype == np.float64):
+         return None
+@@ -442,8 +385,6 @@
+         return None
++    V = np.asfortranarray(V, dtype=np.float64)
+     if x is not None:
+-        if not _matrix(V):
+-            V = np.asfortranarray(V, dtype=np.float64)
+         result = _core.dense_quad(x, V, D._threads())
+     else:
+-        V = np.asfortranarray(V, dtype=np.float64)
+         result = _core.contract_mult(D._core_design(), V, D._threads(), True)
+--- a/python/src/XtX/_tiled.py
++++ b/python/src/XtX/_tiled.py
+@@ -29,5 +29,5 @@
+     if d._dense is not None:
++        if not d._dense.flags.f_contiguous:
++            return None
+         x = d._dense
+-        if not (x.flags.aligned and x.flags.forc and x.dtype == np.float64):
+-            return None
+     elif d.structured:
+--- a/r/src/remote.c
++++ b/r/src/remote.c
+@@ -325,4 +325,4 @@
+ {
+-    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || LENGTH(outside) % 6 ||
+-	(!isNull(value) && (!isReal(value) || XLENGTH(value) != 6 * XLENGTH(state)))) error("Invalid graph");
++    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || !isReal(value) || LENGTH(outside) % 6 ||
++	XLENGTH(value) != 6 * XLENGTH(state)) error("Invalid graph");
+     int n = LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
+@@ -330,4 +330,3 @@
+     read_values(outside, k, v);
+-    if (isNull(value)) memset(v + k, 0, (size_t) n * sizeof(*v));
+-    else read_values(value, n, v + k);
++    read_values(value, n, v + k);
+     SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
+@@ -341,13 +340,9 @@
+     SET_VECTOR_ELT(out, 1, steps = allocVector(VECSXP, count));
+-    SEXP labels = PROTECT(allocVector(STRSXP, count));
+     for (int i = 1, j = 0; i < size; i += copy[i] + 1, j++) {
+-	int len = copy[i] - 1;
+-	SET_STRING_ELT(labels, j, mkChar(xtx_plan_name(2, copy[i + 1])));
+-	SEXP one = allocVector(INTSXP, len);
++	SEXP one = allocVector(INTSXP, copy[i]);
+ 	SET_VECTOR_ELT(steps, j, one);
+-	memcpy(INTEGER(one), copy + i + 2, (size_t) len * sizeof(int));
+-    }
+-    setAttrib(steps, R_NamesSymbol, labels);
+-    UNPROTECT(2);
+-    return out;
+-}
++	memcpy(INTEGER(one), copy + i + 1, (size_t) copy[i] * sizeof(int));
++    }
++    UNPROTECT(1);
++    return out;
++}
+--- a/r/src/structured.c
++++ b/r/src/structured.c
+@@ -509,4 +509,3 @@
+     SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
+-    int ok = xtx_core_dense_quad((xtx_dense_input){REAL_RO(X), 0}, nrows(X), ncols(X),
+-                                 (xtx_dense_input){REAL_RO(V), 0}, asInteger(threads), REAL(out), NULL, NULL);
++    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out), NULL, NULL);
+     UNPROTECT(1);
+--- a/r/src/tiles.c
++++ b/r/src/tiles.c
+@@ -111,3 +111,3 @@
+         error("Invalid tile arguments");
+-    xtx_tiles *tiles = xtx_tiles_new(design,(xtx_dense_input){a.matrix,0},a.n,a.p,order,structured);
++    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
+     if (!tiles || (xtx_tiles_general(tiles) &&
+@@ -164,3 +164,3 @@
+         double *q = keep_q ? REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n))) : NULL;
+-        xtx_tiles_quadratic(tiles,(xtx_dense_input){REAL_RO(V),0},q);
++        xtx_tiles_quadratic(tiles,REAL_RO(V),q);
+     }
+@@ -250,3 +250,3 @@
+         }
+-        int ok = xtx_panel_run(matrix ? NULL : &S,(xtx_dense_input){matrix,0},n,p,isNull(beta) ? NULL : REAL_RO(beta),
++        int ok = xtx_panel_run(matrix ? NULL : &S,matrix,n,p,isNull(beta) ? NULL : REAL_RO(beta),
+                                &program,outputs,r,r+outputs,dest,asInteger(threads));
+@@ -306,4 +306,3 @@
+     double *q = REAL(SET_VECTOR_ELT(out, 1, allocVector(REALSXP, nrows(X))));
+-    int ok = xtx_core_dense_quad((xtx_dense_input){REAL_RO(X), 0}, nrows(X), ncols(X),
+-                                 (xtx_dense_input){REAL_RO(V), 0}, asInteger(threads), q, REAL_RO(b), xb);
++    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), q, REAL_RO(b), xb);
+     UNPROTECT(1);
+--- a/r/R/diagonals.R
++++ b/r/R/diagonals.R
+@@ -37,9 +37,3 @@
+     }
+-    ## A single ordinary Gram diagonal is also a panel with one output.
+-    ## Read the array directly, without materializing a design or x * x.
+-    out <- if (inherits(x, "xtx_matrix") && isTRUE(x$plain) && is.null(weights)) {
+-        roots <- matrix(c(the$plan$kind[["gram_diagonal"]], -1L), 1L)
+-        z <- xtx_graph_tile_eval(x$dense, NULL, matrix(integer(), 0L, 3L), list(), roots)
+-        if (is.null(z)) colSums(x$dense * x$dense) else z[[1L]]
+-    } else if (is.matrix(x)) {
++    out <- if (is.matrix(x)) {
+         if (!is.double(x)) {
+--- a/r/R/fuse.R
++++ b/r/R/fuse.R
+@@ -7,4 +7,3 @@
+ #' operations required for the returned values run. Assignments are local
+-#' to the block. The block also recognizes products of ordinary double
+-#' matrices. Other operations on plain R values run as usual.
++#' to the block. Operations on plain R values run as usual.
+ #'
+@@ -159,9 +158,2 @@
+ #' @section Diagonals in memory:
+-#' For an ordinary double matrix `X`, a vector `y` and a square double
+-#' matrix `V`, the block can compute
+-#' `design_fuse({list(diag(crossprod(X)), crossprod(X, y), diag(X %*% V %*% t(X)))})`
+-#' without storing either square product. Asking for the full Gram uses
+-#' the original matrix with `base::crossprod()`. Use the default
+-#' `matprod` option and positional arguments for these optimizations.
+-#'
+ #' Use `design_fuse({diag(crossprod(D, weights = w))})` for weighted column
+--- a/r/R/fuse_block.R
++++ b/r/R/fuse_block.R
+@@ -279,20 +279,2 @@
+     known <- function(e, kind, nm, given = NULL) {
+-        ## Matrix primitives also receive ordinary arrays, which cannot
+-        ## record through S3 dispatch. Keep extended calls (weights, dots,
+-        ## missing or reordered arguments) on the original method path.
+-        if (kind == "itself" && nm %in% c("crossprod", "%*%") && length(e) %in% 2:3 &&
+-            is.null(names(e)) && !any(vapply(as.list(e)[-1L], identical, NA, quote(...))) &&
+-            length(xtx_block_parts(e)) == length(e)) {
+-            if (nm == "crossprod") return(as.call(c(list(xtx_block_cross), as.list(each(e, rest(e))))))
+-            if (length(e) == 3L) {
+-                y <- e[[3L]]
+-                if (is.call(y) && length(y) == 2L && is.null(names(y)) && !identical(y[[2L]], quote(...)) &&
+-                    !identical(y[[2L]], quote(expr = )) &&
+-                    (identical(y[[1L]], quote(base::t)) || (identical(y[[1L]], quote(t)) &&
+-                        !"t" %in% local && isTRUE(kinds["t"] == "first")))) {
+-                    return(as.call(list(xtx_block_product, e[[1L]], go(e[[2L]]), go(y[[2L]]), y[[1L]])))
+-                }
+-                return(as.call(c(list(xtx_block_product), as.list(each(e, rest(e))))))
+-            }
+-        }
+         if (kind == "itself" || kind == "helper") return(each(e, rest(e)))
+--- a/r/R/graph.R
++++ b/r/R/graph.R
+@@ -23,3 +23,2 @@
+         graph$nodes <- graph$outside <- graph$shared <- NULL
+-        graph$ids <- graph$constants <- graph$plain <- NULL
+     })
+@@ -155,8 +154,3 @@
+ xtx_graph_axes <- function(x) {
+-    if (xtx_graph_node(x)) {
+-        ## Most results are consumed directly. Only infer axes if a reader
+-        ## needs them, and remember even an unknown shape.
+-        if (!exists("axes", x, inherits = FALSE)) x$axes <- xtx_graph_shape(x$op, x$args)
+-        return(x$axes)
+-    }
++    if (xtx_graph_node(x)) return(x$axes)
+     if (inherits(x, c("xtx_deferred_groups", "xtx_pending_remote"))) return(NULL)
+@@ -197,3 +191,3 @@
+ dim.xtx_graph_node <- function(x) {
+-    n <- xtx_graph_axes(x)$n
++    n <- x$axes$n
+     if (is.null(n) || anyNA(n)) dim(design_compute(x)) else n
+@@ -202,14 +196,6 @@
+ #' @export
+-dimnames.xtx_graph_node <- function(x) {
+-    dn <- xtx_graph_axes(x)$dn
+-    if (is.null(dn)) return(dimnames(design_compute(x)))
+-    ## Base products omit dimnames when neither axis has labels.
+-    if (is.null(dn[[1L]]) && is.null(dn[[2L]]) &&
+-        (identical(x$fun, xtx_plain_gram) || identical(x$fun, xtx_plain_left) ||
+-         identical(x$fun, xtx_plain_right))) return(NULL)
+-    dn
+-}
+-
+-#' @export
+-is.matrix.xtx_graph_node <- function(x) !is.null(xtx_graph_axes(x)) || is.matrix(design_compute(x))
++dimnames.xtx_graph_node <- function(x) x$axes$dn %||% dimnames(design_compute(x))
++
++#' @export
++is.matrix.xtx_graph_node <- function(x) !is.null(x$axes) || is.matrix(design_compute(x))
+
+@@ -283,2 +269,3 @@
+     class(node) <- "xtx_graph_node"
++    node$axes <- xtx_graph_shape(op, args)
+     graph$nodes[[id]] <- node
+@@ -536,3 +523,3 @@
+ length.xtx_graph_node <- function(x) {
+-    if (!is.null(xtx_graph_axes(x))) prod(dim(x)) else length(design_compute(x))
++    if (!is.null(x$axes)) prod(dim(x)) else length(design_compute(x))
+ }
+--- a/r/R/graph_dense.R
++++ /dev/null
+@@ -1,52 +0,0 @@
+-## Ordinary matrices have a design role only on the relevant edges of
+-## the graph. Keep the original array for all host products, including
+-## a requested full Gram. In particular, no range scan is needed here.
+-xtx_plain_matrix <- function(x) {
+-    !is.object(x) && is.double(x) && is.matrix(x) && nrow(x) > 0L && ncol(x) > 0L &&
+-        identical(getOption("matprod"), "default")
+-}
+-
+-xtx_plain_design <- function(graph, x) {
+-    if (is.null(graph$plain)) graph$plain <- utils::hashtab("address")
+-    d <- utils::gethash(graph$plain, x)
+-    if (is.null(d)) {
+-        d <- xtx_dense_design(x)
+-        d$plain <- TRUE
+-        utils::sethash(graph$plain, x, d)
+-    }
+-    d
+-}
+-
+-xtx_plain_gram <- function(x, y = NULL) base::crossprod(x$dense, y)
+-xtx_plain_left <- function(x, y) x$dense %*% y
+-xtx_plain_right <- function(x, y) x %*% t(y$design$dense)
+-
+-xtx_block_cross <- function(f, x, y = NULL) {
+-    graph <- xtx_graph_context$current
+-    if (!is.null(graph) && !graph$compress && identical(f, base::crossprod) && xtx_plain_matrix(x) &&
+-        (is.null(y) || (!is.object(y) && is.double(y) && (is.null(dim(y)) || is.matrix(y)) &&
+-                         NROW(y) == nrow(x) && NCOL(y) > 0L))) {
+-        args <- list(xtx_plain_design(graph, x))
+-        if (!is.null(y)) args[[2L]] <- y
+-        return(xtx_graph_add(graph, "crossprod", xtx_plain_gram, args, TRUE))
+-    }
+-    if (nargs() == 2L) f(x) else f(x, y)
+-}
+-
+-## When the second operand is t(z), delay the transpose long enough to
+-## see whether the product has a common design on the left and right.
+-xtx_block_product <- function(f, x, y, transpose = NULL) {
+-    graph <- xtx_graph_context$current
+-    if (!is.null(graph) && !graph$compress && identical(f, base::`%*%`)) {
+-        if (xtx_plain_matrix(x) && is.null(transpose) && xtx_plain_matrix(y) &&
+-            ncol(x) == nrow(y) && ncol(x) == ncol(y)) {
+-            return(xtx_graph_add(graph, "%*%", xtx_plain_left, list(xtx_plain_design(graph, x), y)))
+-        }
+-        if (xtx_graph_node(x) && identical(x$fun, xtx_plain_left) && identical(x$graph, graph) &&
+-            identical(transpose, base::t) &&
+-            xtx_plain_matrix(y) && identical(utils::gethash(graph$plain, y), x$args[[1L]])) {
+-            return(xtx_graph_add(graph, "%*%", xtx_plain_right, list(x, t(x$args[[1L]]))))
+-        }
+-    }
+-    if (is.null(transpose)) f(x, y) else f(x, transpose(y))
+-}
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -15,3 +15,3 @@
+ ## for one that only R knows.
+-xtx_plan_kind <- function(op, args, graph) {
++xtx_plan_kind <- function(op, args) {
+     n <- length(args)
+@@ -38,3 +38,3 @@
+             w <- args$weights
+-            if (n == 3L && xtx_plan_number(graph, args$x) != xtx_plan_number(graph, args$y)) return(NULL)
++            if (n == 3L && !identical(args$x, args$y)) return(NULL)
+             if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
+@@ -65,20 +65,8 @@
+
+-## The graph owns the keys and values until block exit. Key by reference
+-## so recognizing a repeated matrix never requires reading its contents.
++## A value from outside of the block is numbered -1, -2, ... The same value
++## has the same number.
+ xtx_plan_number <- function(graph, x) {
+     if (xtx_graph_node(x)) return(x$id - 1L)
+-    ## Repeated literals need not have the same address. Intern bare
+-    ## scalar constants by value, preserving type and the sign of zero.
+-    key <- x
+-    if ((is.double(x) || is.integer(x) || is.logical(x)) && !is.object(x) &&
+-        length(x) == 1L && is.null(attributes(x))) {
+-        if (is.null(graph$constants)) graph$constants <- utils::hashtab("identical")
+-        ids <- graph$constants
+-        if (identical(x, -0, num.eq = FALSE)) key <- "-0"
+-    } else {
+-        if (is.null(graph$ids)) graph$ids <- utils::hashtab("address")
+-        ids <- graph$ids
+-    }
+-    id <- utils::gethash(ids, key)
+-    if (!is.null(id)) return(id)
++    ## (0 and -0 are two values: 1 / x differs)
++    for (i in seq_along(graph$outside)) if (identical(graph$outside[[i]], x, num.eq = FALSE)) return(-i)
+     about <- xtx_plan_value(x, graph) # (numbers the parts of a scaled design)
+@@ -87,3 +75,2 @@
+     graph$about[[i]] <- about
+-    utils::sethash(ids, key, -i)
+     -i
+@@ -119,3 +106,3 @@
+     deps <- if (is.null(deps)) integer() else deps - 1L
+-    kind <- xtx_plan_kind(op, args, graph)
++    kind <- xtx_plan_kind(op, args)
+     if (is.null(kind)) return(c(0L, scan, length(deps), deps))
+@@ -146,18 +133,8 @@
+     nodes <- graph$nodes
+-    ## Records are append-only. Reuse the flat request across retries and
+-    ## invalidate it when capture continues after an intermediate result.
+-    flat <- graph$flat
+-    if (is.null(flat) || flat$n != length(nodes)) {
+-        flat <- list(n = length(nodes), records = unlist(graph$records, use.names = FALSE),
+-                     outside = as.double(unlist(graph$about, use.names = FALSE)))
+-        graph$flat <- flat
+-    }
+-    done <- which(bitwAnd(state, 2L) > 0L)
+-    value <- NULL
+-    if (length(done)) {
+-        value <- matrix(0, 6L, length(nodes))
+-        for (i in done) value[, i] <- xtx_plan_value(nodes[[i]]$value)
+-    }
+-    plan <- .Call(C_xtx_graph_plan, flat$records, as.integer(state), flat$outside, value)
++    value <- matrix(0, 6L, length(nodes))
++    for (i in which(bitwAnd(state, 2L) > 0L)) value[, i] <- xtx_plan_value(nodes[[i]]$value)
++    plan <- .Call(C_xtx_graph_plan, unlist(graph$records), as.integer(state), as.double(unlist(graph$about)), value)
+     names(plan) <- c("stages", "steps")
++    names(plan$steps) <- names(the$plan$step)[match(vapply(plan$steps, `[[`, 1L, 1L), the$plan$step)]
++    plan$steps <- lapply(plan$steps, `[`, -1L)
+     for (node in nodes[plan$steps[["constant"]] + 1L]) node$fun <- xtx_constant_varying
+@@ -218,9 +195,3 @@
+             dim(z[[i]]) <- c(length(z[[i]]), 1L)
+-            if (inherits(X, "xtx_matrix") && isTRUE(X$plain)) {
+-                axis <- if (op == kind[["cross"]]) 2L else 1L
+-                y <- nodes[[out[i] + 1L]]$args[[2L]]
+-                dn <- c((dimnames(X) %||% list(NULL, NULL))[axis],
+-                        (dimnames(y) %||% list(NULL, NULL))[2L])
+-                if (!is.null(dn[[1L]]) || !is.null(dn[[2L]])) dimnames(z[[i]]) <- dn
+-            } else if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
++            if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
+             else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
+@@ -352,3 +323,2 @@
+         if (is.null(z)) return(NULL)
+-        if (isTRUE(D$plain)) names(z) <- rownames(D$dense)
+         return(list(ids[1L], list(z)))
+@@ -370,3 +340,2 @@
+     }
+-    if (isTRUE(D$plain)) names(out) <- rownames(D$dense)
+     list(ids[1L], list(out))
+@@ -451,9 +420,2 @@
+     finish <- function(d = NULL) {
+-        if (isTRUE(x$plain)) {
+-            labels <- names(dimnames(x$dense))[c(2L, 2L)]
+-            for (i in seq_along(answers)) if (is.matrix(answers[[i]])) {
+-                if (is.null(dn)) dimnames(answers[[i]]) <- NULL
+-                else if (!is.null(labels)) names(dimnames(answers[[i]])) <- labels
+-            }
+-        }
+         if (!diagonal) return(list(readers, answers))

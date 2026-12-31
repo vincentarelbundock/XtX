@@ -1,0 +1,269 @@
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -889,10 +889,25 @@
+     int count;
+     const int *row, *col;
+     double *out, *diagonal;
++    const int *left, *right, *nexta, *nextb;
++    int na;
+ } gram_projection;
+ 
++static void rect_add(const gram_projection *d, int r, int c, double x)
++{
++    for (int j = d->right[c]; j >= 0; j = d->nextb[j])
++        for (int i = d->left[r]; i >= 0; i = d->nexta[i])
++            d->out[i + (xtx_len)d->na * j] += x;
++}
++
+ static void add_cell(const gram_projection *dest, int mirror, int r, int c, double value)
+ {
++    if (dest->left) {
++        rect_add(dest, r, c, value);
++        if (mirror && r != c) rect_add(dest, c, r, value);
++
++        return;
++    }
+     if (r > c) {
+         if (!mirror) return;
+         int tmp = r;
+@@ -939,6 +954,7 @@
+                 double x = M[u + (xtx_len) ld * v];
+                 if (x == 0.0) continue;
+                 xtx_len row = A->off + u, col = B->off + v;
++                if (dest) { add_cell(dest, mirror || upper, row, col, x); continue; }
+                 G[row + p * col] += x;
+                 if (mirror || (upper && u != v)) G[col + p * row] += x;
+             }
+@@ -1330,6 +1346,7 @@
+     int nm, ncell, ncol, nbuf;
+     int nt, nblocks, ndots;
+     int ld;                 /* rows in a scratch column */
++    const double *second;
+     const double *source;   /* existing column-major dense panel, if available */
+     gram_block_id *blocks;  /* NULL for implicit squares and rectangles */
+     gram_dot *dots;         /* projected entries in the dense part */
+@@ -1486,12 +1503,17 @@
+     gplan G = {0};
+     G.ld = S->n > 0 && S->n < BLOCK ? (int) S->n : BLOCK;
+     G.nt = S->nt;
+-    if (dest) project_blocks(&G, S, P, dest);
++    if (dest && !dest->left) project_blocks(&G, S, P, dest);
+     G.split = split;
+     G.rhs = rhs;
+     G.left = S->nt - (rhs != 0);
+     G.qa = 0;
+     for (int t = 0; t < split; t++) if (P->off[t] >= 0) G.qa += S->t[t].ns;
++    if (split == 1 && S->nt == 2 && S->n > 0 && S->n <= INT_MAX &&
++        !S->t[0].nf && !S->t[1].nf && S->t[0].nn == 1 && S->t[1].nn == 1 && dest && dest->left) {
++        G.source = S->t[0].num[0];
++        G.second = S->t[1].num[0];
++    }
+     int nt = S->nt;
+     xtx_len count = 0, klen = 0, ncols = 0, clen = 0, pairs = 0, flen = 0;
+     for (int t = 0; t < nt; t++) {
+@@ -1694,12 +1716,13 @@
+                 }
+             }
+ 	    if (w)
+-		for (int c = 0; c < qd; c++) {
+-		    const double *x = base + (size_t) lda * c;
++                for (int c = G->second ? G->qa : 0; c < qd; c++) {
++                    const double *x = G->second ? G->second + i0 + (size_t) lda * (c-G->qa) :
++                        base + (size_t) lda * c;
+ 		    double *o = WB + (size_t) ld * c;
+ 		    for (int r = 0; r < nb; r++) o[r] = wb[r] * x[r];
+ 		}
+-	    const double *right = (w ? WB : base) + (size_t) ldb * G->qa;
++	    const double *right = G->second && !w ? G->second + i0 : (w ? WB : base) + (size_t) ldb * G->qa;
+ 	    packed_product p = { base, w || G->split ? right : NULL, ws->Gd, lda, ldb, nb, lo, hi };
+ 	    int m = G->split ? G->qa : qd - G->rhs;
+             if (packed) *packed = p;
+@@ -1954,7 +1977,7 @@
+     q->P = dense_layout(S, NULL);
+     q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
+     q->weighted = weighted;
+-    q->lg = dest ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
++    q->lg = dest && !dest->left ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+     q->ws = NULL;
+     q->buf = NULL;
+ }
+@@ -2009,7 +2032,7 @@
+     int split = q->G.split, qa = split ? q->G.qa : 0, ldd = split ? qa : qd - q->G.rhs;
+     int left = q->G.left;
+     if (rhs) xtx_clear_output(rhs, pa * q->G.rhs);
+-    xtx_clear_output(Gout, dest ? dest->count : pa * pb);
++    if (!dest || !dest->left) xtx_clear_output(Gout, dest ? dest->count : pa * pb);
+     double cwork = 0;
+     xtx_len i = 0;
+     if (dest && dest->diagonal) xtx_clear_output(dest->diagonal, pa);
+@@ -2927,7 +2950,18 @@
+ 		const double *Nu = Ns + (size_t) u * BLOCK;
+ 		for (int v = 0; v < nst; v++) {
+ 		    const double *Nv = Nt + (size_t) v * BLOCK;
+-		    const double *m = M + Ls * Lt * (u + (size_t) nss * v);
++		    if (pr[j].V) {
++                        const double *V = pr[j].V;
++                        for (int r = 0; r < nb; ++r) {
++                            int x = pr[j].cols_a[u + (size_t)nss*Fs[r]];
++                            int y = pr[j].cols_b[v + (size_t)nst*Ft[r]];
++                            double m = x < 0 || y < 0 ? 0.0 :
++                                (V[x + (xtx_len)S.p*y] + V[y + (xtx_len)S.p*x]) / 2;
++                            ob[r] += 2.0 * Nu[r] * Nv[r] * m;
++                        }
++                        continue;
++                    }
++                    const double *m = M + Ls * Lt * (u + (size_t) nss * v);
+ 		    if (Lt == 1) {
+ 			for (int r = 0; r < nb; r++)
+ 			    ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r]];
+@@ -3228,3 +3262,70 @@
+ 	}
+     }
+ }
++
++static void rect_piece(const sctx *S, int na, int nb, const double *w, int threads,
++                       double *out, int *left, int *right, int *nexta, int *nextb, int same)
++{
++    void *mark = xtx_mark();
++    sctx view = *S;
++    view.t = xtx_alloc(na + nb, sizeof(sterm));
++    view.nt = 0;
++    int split = 0;
++    for (int side = 0; side < 2-same; side++) {
++        const int *axis = side ? right : left;
++        for (int i = 0; i < S->nt; ++i) {
++            const sterm *T = S->t + i;
++            int end = T->off + T->count;
++            for (int j = T->off; j < end; ) {
++                if (axis[j] < 0) { ++j; continue; }
++                sterm *term = view.t + view.nt++;
++                if (T->nf || T->nn != 1) {
++                    *term = *T;
++                    break;
++                }
++                int start = j;
++                while (j < end && axis[j] >= 0) ++j;
++                xtx_core_term_begin(term, start, j-start, 1, xtx_alloc(1, xtx_core_term_store(1)));
++                xtx_core_term_numeric(term, 0, T->num[0] + (xtx_len)(start-T->off)*S->n, j-start);
++                xtx_core_term_end(term);
++            }
++        }
++        if (!side && !same) split = view.nt;
++    }
++    if (view.nt && (same || (split && split != view.nt))) {
++    gram_projection dest = {na * nb, NULL, NULL, out, NULL, left, right, nexta, nextb, na};
++    run_gram(&view, w, split, 0, threads, S->p, S->p, out, NULL, &dest, NULL);
++    }
++    xtx_release(mark);
++}
++
++void xtx_test_rect(const sctx *S, const int *a, int na, const int *b, int nb,
++                   const double *w, int threads, double *out)
++{
++    int *left = xtx_alloc(S->p, sizeof(int)), *right = xtx_alloc(S->p, sizeof(int));
++    int *nexta = xtx_alloc(na, sizeof(int)), *nextb = xtx_alloc(nb, sizeof(int));
++    for (int i = 0; i < S->p; ++i) left[i] = right[i] = -1;
++    for (int i = 0; i < na; ++i) { nexta[i] = left[a[i]]; left[a[i]] = i; }
++    for (int i = 0; i < nb; ++i) { nextb[i] = right[b[i]]; right[b[i]] = i; }
++
++
++    xtx_clear_output(out, (xtx_len)na*nb);
++    int same = 1, factors = 0;
++    for (int i = 0; i < S->nt; ++i) factors |= S->t[i].nf;
++    for (int i = 0; i < S->p; ++i) same &= (left[i] >= 0) == (right[i] >= 0);
++    if (same || factors) {
++        rect_piece(S, na, nb, w, threads, out, left, right, nexta, nextb, same);
++        return;
++    }
++    int *ab = xtx_alloc(S->p,sizeof(int)), *ba = xtx_alloc(S->p,sizeof(int));
++    int *onlya = xtx_alloc(S->p,sizeof(int)), *onlyb = xtx_alloc(S->p,sizeof(int));
++    for (int i = 0; i < S->p; ++i) {
++        ab[i] = right[i] >= 0 ? left[i] : -1;
++        ba[i] = left[i] >= 0 ? right[i] : -1;
++        onlya[i] = right[i] >= 0 ? -1 : left[i];
++        onlyb[i] = left[i] >= 0 ? -1 : right[i];
++    }
++    rect_piece(S, na, nb, w, threads, out, ab, ba, nexta, nextb, 1);
++    rect_piece(S, na, nb, w, threads, out, onlya, right, nexta, nextb, 0);
++    rect_piece(S, na, nb, w, threads, out, ab, onlyb, nexta, nextb, 0);
++}
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -9,6 +9,7 @@
+ #include <string.h>
+ #include <limits.h>
+ #include <math.h>
++#include <stdlib.h>
+ 
+ /* The scratch of one step of a product is released when the step ends. */
+ 
+@@ -402,8 +403,14 @@
+ 	    const sterm *Ts = &S->t[s], *Tt = &S->t[t];
+ 	    int Ls = Ts->L, Lt = Tt->L, kcs = Ts->kc, kct = Tt->kc;
+ 	    pairs[j] = (xtx_qpair){s, t, Lt, NULL, NULL};
+-	    if (mapped) {
+-		pairs[j].table = mapped_pair(Ts, Tt, cols[s], cols[t], V, p, &pairs[j]);
++	    if (mapped && getenv("TEST_OBSERVED")) {
++                pairs[j].V = V;
++                pairs[j].cols_a = cols[s];
++                pairs[j].cols_b = cols[t];
++                continue;
++            }
++            if (mapped) {
++                pairs[j].table = mapped_pair(Ts, Tt, cols[s], cols[t], V, p, &pairs[j]);
+ 		continue;
+ 	    }
+ 	    double *M = xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -474,6 +474,8 @@
+     int s, t, extra;
+     const int *right;
+     const double *table; /* [L_s, extra, ns_s, ns_t] */
++    const double *V;
++    const int *cols_a, *cols_b;
+ } xtx_qpair;
+ 
+ /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
+--- a/r/src/kernels.c
++++ b/r/src/kernels.c
+@@ -308,6 +308,19 @@
+ 
+ /* Return the requested pairs in matching order. A factor moment pass
+    can also return the diagonal. Other kernels leave it to the host. */
++extern void xtx_test_rect(const sctx *, const int *, int, const int *, int, const double *, int, double *);
++SEXP xtx_test_rectangle(SEXP x, SEXP ia, SEXP ib, SEXP w, SEXP threads)
++{
++    rjac A;
++    PROTECT(build_jac(&A, x));
++    int na = LENGTH(ia), nb = LENGTH(ib);
++    if (!na || !nb || na > INT_MAX / nb || (!isNull(w) && XLENGTH(w) != A.S[0].n)) error("bad test");
++    SEXP out = PROTECT(allocMatrix(REALSXP,na,nb));
++    xtx_test_rect(&A.S[0], selected_cols(ia,A.J.p), na, selected_cols(ib,A.J.p), nb,
++                  isNull(w) ? NULL : REAL_RO(w), asInteger(threads), REAL(out));
++    UNPROTECT(2);
++    return out;
++}
+ SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads, SEXP diagonal)
+ {
+     int count = LENGTH(ia), nt = asInteger(threads);
+--- a/r/src/init.c
++++ b/r/src/init.c
+@@ -108,6 +108,7 @@
+     {"xtx_large_groups", (DL_FUNC) &xtx_large_groups, 2},
+     {"xtx_gram_partition", (DL_FUNC) &xtx_gram_partition, 6},
+     {"xtx_sub_collapse", (DL_FUNC) &xtx_sub_collapse, 4},
++    {"xtx_test_rectangle", (DL_FUNC) &xtx_test_rectangle, 5},
+     {"xtx_gram_pairs", (DL_FUNC) &xtx_gram_pairs, 6},
+     {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 9},
+     {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
+--- a/r/src/xtx.h
++++ b/r/src/xtx.h
+@@ -68,6 +68,7 @@
+ SEXP xtx_large_groups(SEXP, SEXP);
+ SEXP xtx_gram_partition(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_sub_collapse(SEXP, SEXP, SEXP, SEXP);
++SEXP xtx_test_rectangle(SEXP, SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_gram_pairs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_jac_gram_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+ SEXP xtx_call_center_rows(SEXP);

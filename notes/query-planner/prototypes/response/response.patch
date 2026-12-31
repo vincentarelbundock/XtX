@@ -1,0 +1,227 @@
+--- a/python/src/XtX/_core.c
++++ b/python/src/XtX/_core.c
+@@ -443 +443 @@
+-typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; } gram_job;
++typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; xtx_square *sq; int count; } gram_job;
+@@ -448 +448 @@
+-	a->ok = xtx_core_struct_pair(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs);
++	a->ok = xtx_core_struct_multi(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs, a->sq, a->count);
+@@ -891 +891,3 @@
+-    int nthreads, K, pair = 0;
++    int nthreads, K, pair = 0, count = 0;
++    PyObject *spec = NULL, *squares = NULL;
++    xtx_square *sq = NULL;
+@@ -895 +897 @@
+-    if (!PyArg_ParseTuple(args, "O&OOi|p", a_design, &D, &w_o, &Y_o, &nthreads, &pair)) return NULL;
++    if (!PyArg_ParseTuple(args, "O&OOi|pO!", a_design, &D, &w_o, &Y_o, &nthreads, &pair, &PyTuple_Type, &spec)) return NULL;
+@@ -907,0 +910,32 @@
++    if (spec) {
++        Py_ssize_t n = PyTuple_GET_SIZE(spec);
++        if (!pair || n < 1 || n > K) {
++            PyErr_SetString(PyExc_ValueError, "invalid response partition");
++            goto fail;
++        }
++        sq = PyMem_Calloc(n, sizeof(xtx_square));
++        if (!sq) { PyErr_NoMemory(); goto fail; }
++        squares = PyTuple_New(n);
++        if (!squares) goto fail;
++        int first = 0;
++        for (Py_ssize_t i = 0; i < n; i++) {
++            long q = PyLong_AsLong(PyTuple_GET_ITEM(spec, i));
++            if (PyErr_Occurred()) goto fail;
++            if (!q || q > K - first || q < first - K) {
++                PyErr_SetString(PyExc_ValueError, "invalid response width");
++                goto fail;
++            }
++            if (q > 0) {
++                npy_intp dims[2] = {q, q};
++                PyObject *a = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
++                if (!a) goto fail;
++                PyTuple_SET_ITEM(squares, i, a);
++                sq[count++] = (xtx_square){first, (int) q, PyArray_DATA((PyArrayObject *) a)};
++            } else PyTuple_SET_ITEM(squares, i, Py_NewRef(Py_None));
++            first += q > 0 ? q : -q;
++        }
++        if (first != K) {
++            PyErr_SetString(PyExc_ValueError, "incomplete response partition");
++            goto fail;
++        }
++    }
+@@ -922 +956 @@
+-	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1};
++	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1, sq, count};
+@@ -925,0 +960 @@
++            Py_CLEAR(squares);
+@@ -930,0 +966,2 @@
++    PyMem_Free(sq);
++    if (squares) return Py_BuildValue("NNN", out, rhs, squares);
+@@ -932,0 +970,2 @@
++    PyMem_Free(sq);
++    Py_XDECREF(squares);
+--- a/python/src/XtX/_plan.py
++++ b/python/src/XtX/_plan.py
+@@ -265 +265 @@
+-def gram(ids, get):
++def gram(ids, get, direct=False):
+@@ -287,0 +288,20 @@
++    if direct:
++        wanted = {y for _, y, own in parts if own}
++        widths = tuple((1 if v.ndim == 1 else v.shape[1]) * (1 if y in wanted else -1)
++                       for y, v in ys.items())
++        result = _core.gram(d._core_design(), w, Y, d._threads(), True, widths)
++        if result is None:
++            return None
++        G, rhs, squares = result
++        square = dict(zip(ys, squares))
++        out = {gram: G}
++        used = set()
++        for i, y, own in parts:
++            if own:
++                z = square[y]
++                out[i] = z[0, 0] if ys[y].ndim == 1 else z.copy(order="F") if y in used else z
++                used.add(y)
++            else:
++                z = rhs[:, at[y]]
++                out[i] = z.copy(order="F") if len(parts) > 1 else z
++        return out
+--- a/python/src/XtX/core/structured.c
++++ b/python/src/XtX/core/structured.c
+@@ -1279,0 +1280,2 @@
++    const xtx_square *sq;
++    int count;
+@@ -1326 +1328 @@
+-    gplan G;
++    gplan G = {0};
+@@ -1522,0 +1525,13 @@
++            /* Reuse the already packed columns and signed weights. These
++               private worker accumulators follow the dense rectangle. */
++            if (G->count) {
++                double *at = ws->Gd + (xtx_len) m * qd;
++                for (int i = 0; i < G->count; i++) {
++                    int q = G->sq[i].width;
++                    size_t off = (size_t) (m + G->sq[i].first) * BLOCK;
++                    packed_product y = {P->buf + off, w ? WB + off : NULL, at,
++                                        BLOCK, BLOCK, nb, lo, hi};
++                    product_tile(&y, q, 0, 0, q, q);
++                    at += (xtx_len) q * q;
++                }
++            }
+@@ -1888,0 +1904,6 @@
++    return xtx_core_struct_multi(S0, w, Y, K, nthreads, G, rhs, NULL, 0);
++}
++
++int xtx_core_struct_multi(const sctx *S0, const double *w, const double *Y, int K,
++                          int nthreads, double *G, double *rhs, const xtx_square *sq, int count)
++{
+@@ -1904 +1925,11 @@
+-    double bytes = extra * K * sizeof(double);
++    int end = 0;
++    xtx_len area = 0;
++    for (int i = 0; i < count; i++) {
++        int q = sq[i].width;
++        if (q < 1 || sq[i].first < end || sq[i].first > K - q || !sq[i].out) return 0;
++        end = sq[i].first + q;
++        area += (xtx_len) q * q;
++    }
++    /* Keep this prototype within one interrupt tile for extra work. */
++    if (xtx_check_interrupt && area > (xtx_len) PRODUCT_TILE * PRODUCT_TILE) return 0;
++    double bytes = (extra * K + area) * sizeof(double);
+@@ -1909 +1940,23 @@
+-    run_gram(&S, w, 0, K, nthreads, S.p, S.p, G, rhs, NULL);
++    if (!count) {
++        run_gram(&S, w, 0, K, nthreads, S.p, S.p, G, rhs, NULL);
++        return 1;
++    }
++    xtx_gram_sum q;
++    gram_sum_init(&q, &S, w != NULL, 0, K);
++    q.G.sq = sq;
++    q.G.count = count;
++    xtx_len pos = q.lg;
++    q.lg += area;
++    double acc, work = xtx_gram_sum_work(&q, &acc);
++    int T = nthreads > 1 ? xtx_reduce_threads(nthreads, xtx_block_count(S.n, BLOCK), (double) S.n * work, acc) : 1;
++    gram_sum_workers(&q, T);
++    moment_reduce(&q.S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
++    gram_sum_assemble(&q, S.p, S.p, G, rhs, NULL);
++    for (int i = 0; i < count; i++) {
++        int n = sq[i].width;
++        const double *buf = q.ws[0].Gd + pos;
++        for (int j = 0; j < n; j++)
++            for (int k = 0; k <= j; k++)
++                sq[i].out[k + (xtx_len) j * n] = sq[i].out[j + (xtx_len) k * n] = buf[k + (xtx_len) j * n];
++        pos += (xtx_len) n * n;
++    }
+--- a/python/src/XtX/core/xtx_core.h
++++ b/python/src/XtX/core/xtx_core.h
+@@ -438,0 +439,3 @@
++typedef struct { int first, width; double *out; } xtx_square;
++int xtx_core_struct_multi(const sctx *S, const double *w, const double *Y, int K,
++                          int nthreads, double *G, double *rhs, const xtx_square *sq, int count);
+--- a/r/src/structured.c
++++ b/r/src/structured.c
+@@ -249 +249 @@
+-	if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
++	if (!isNewList(dn) || (XLENGTH(dn) != 2 && XLENGTH(dn) != 3)) error("internal error: expected two sets of dimnames");
+@@ -252,4 +252,21 @@
+-	if (!xtx_core_struct_pair(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs))) {
+-	    UNPROTECT(3);
+-	    return R_NilValue;
+-	}
++        SEXP spec = XLENGTH(dn) == 3 ? VECTOR_ELT(dn, 2) : R_NilValue;
++        int m = length(spec), count = 0, first = 0;
++        if (m && (TYPEOF(spec) != INTSXP || m > K)) error("invalid partition");
++        xtx_square *sq = (xtx_square *) R_alloc(m, sizeof(xtx_square));
++        SEXP squares = PROTECT(allocVector(VECSXP, m));
++        for (int i = 0; i < m; i++) {
++            int q = INTEGER(spec)[i];
++            if (!q || q > K - first || q < first - K) error("invalid response width");
++            if (q > 0) {
++                SEXP z = PROTECT(allocMatrix(REALSXP, q, q));
++                SET_VECTOR_ELT(squares, i, z);
++                sq[count++] = (xtx_square){first, q, REAL(z)};
++                UNPROTECT(1);
++            }
++            first += q > 0 ? q : -q;
++        }
++        if (m && first != K) error("incomplete response partition");
++        if (!xtx_core_struct_multi(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs), sq, count)) {
++            UNPROTECT(4);
++            return R_NilValue;
++        }
+@@ -258 +275,2 @@
+-	SEXP out = PROTECT(allocVector(VECSXP, 2));
++	SEXP out = PROTECT(allocVector(VECSXP, m ? 3 : 2));
++        if (m) SET_VECTOR_ELT(out, 2, squares);
+@@ -261 +279 @@
+-	UNPROTECT(4);
++	UNPROTECT(5);
+--- a/r/R/algebra.R
++++ b/r/R/algebra.R
+@@ -1615 +1615 @@
+-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
++xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, spec = NULL) {
+@@ -1627,0 +1628 @@
++        if (!is.null(spec)) dn[[3L]] <- spec
+@@ -1629 +1630 @@
+-        if (!is.null(out)) names(out) <- c("xtx", "xty")
++        if (!is.null(out)) names(out) <- c("xtx", "xty", if (!is.null(spec)) "squares")
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -235 +235 @@
+-xtx_step_gram <- function(ids, get) {
++xtx_step_gram <- function(ids, get, direct = FALSE) {
+@@ -243 +243,5 @@
+-    z <- xtx_gram_xty(X, Y, w, response_gram = any(parts[3L, ] != 0L))
++    spec <- if (direct) {
++        want <- of %in% parts[2L, parts[3L, ] != 0L]
++        vapply(ys, NCOL, 1L) * ifelse(want, 1L, -1L)
++    }
++    z <- xtx_gram_xty(X, Y, w, response_gram = !direct && any(parts[3L, ] != 0L), spec = spec)
+@@ -247,0 +252,7 @@
++        if (direct && own) {
++            i <- match(parts[2L,k], of)
++            yn <- colnames(ys[[i]])
++            out <- z$squares[[i]]
++            if (!is.null(yn)) dimnames(out) <- list(yn, yn)
++            return(out)
++        }

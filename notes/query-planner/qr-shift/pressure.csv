@@ -1,0 +1,5 @@
+mode,headroom_MiB,status
+old,16,MemoryError
+new,16,MemoryError
+old,96,MemoryError
+new,96,shift

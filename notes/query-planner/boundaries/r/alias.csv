@@ -1,0 +1,11 @@
+rows,cols,mode,us,visible_bytes,input_sized_allocations
+128,32,eager,8.7,8240,0
+128,32,alias,125.8,8800,0
+128,32,cached_edit,159.6,17040,0
+128,32,eager_input_edit,22.4,49296,1
+128,32,input_edit,512.6,50352,1
+32768,32,eager,2194.2,8240,0
+32768,32,alias,2722.7,8800,0
+32768,32,cached_edit,2931.8,17040,0
+32768,32,eager_input_edit,5584.4,8405136,1
+32768,32,input_edit,7258.8,8406192,1

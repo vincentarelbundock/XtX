@@ -1,0 +1,11 @@
+design,n,p,request,threads,base_plan,new_plan,base_peak,base_rise,new_peak,new_rise
+wide,129,512,invalid,1,selection+diagonal+collect,selection+diagonal+collect,150.828125,3.9140625,150.1015625,3.48046875
+wide,129,512,invalid,4,selection+diagonal+collect,selection+diagonal+collect,150.6953125,3.64453125,150.38671875,3.62890625
+wide,129,512,invalid,1,selection+diagonal+collect,selection+diagonal+collect,150.75390625,3.703125,150.40234375,3.64453125
+wide,129,512,invalid,4,selection+diagonal+collect,selection+diagonal+collect,151.06640625,4.015625,150.6953125,3.93359375
+wide,129,512,invalid,1,selection+diagonal+collect,selection+diagonal+collect,150.98046875,3.9296875,150.32421875,3.5625
+wide,129,512,invalid,4,selection+diagonal+collect,selection+diagonal+collect,150.546875,3.49609375,150.5,3.73828125
+wide,129,512,invalid,1,selection+diagonal+collect,selection+diagonal+collect,151.06640625,4.015625,150.33984375,3.578125
+wide,129,512,invalid,4,selection+diagonal+collect,selection+diagonal+collect,150.64453125,3.59375,150.2265625,3.46484375
+wide,129,512,invalid,1,selection+diagonal+collect,selection+diagonal+collect,150.84375,3.79296875,150.5,3.73828125
+wide,129,512,invalid,4,selection+diagonal+collect,selection+diagonal+collect,151.06640625,4.015625,150.5390625,3.77734375

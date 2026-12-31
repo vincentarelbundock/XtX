@@ -1,0 +1,72 @@
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -80 +80 @@
+-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
++static double *mult_term(const sterm *T, const double *B, int K, int p)
+@@ -120 +120 @@
+-void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
++const double **xtx_mult_tables(const sctx *S, const double *B, int K)
+@@ -122,11 +122,3 @@
+-    void *mark = xtx_mark();
+-    /* A single prediction must add terms in design order, just as
+-       derivatives and the row fallback do, including under cancellation. */
+-    if (K == 1 && xtx_tiles_product(S,B,NULL,nthreads,o,NULL)) {
+-        xtx_release(mark);
+-        return;
+-    }
+-    const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
+-    for (int t = 0; t < S->nt; t++) P[t] = xtx_core_mult_term(&S->t[t], B, K, S->p);
+-    xtx_core_struct_mult(S, P, K, nthreads, o);
+-    xtx_release(mark);
++    const double **P = xtx_alloc(at_least_one(S->nt), sizeof(double *));
++    for (int t = 0; t < S->nt; t++) P[t] = mult_term(&S->t[t], B, K, S->p);
++    return P;
+@@ -375,5 +367 @@
+-    const double **coef = NULL;
+-    if (beta) {
+-        coef = xtx_alloc(nta,sizeof(double *));
+-        for (int t = 0; t < nt; t++) coef[t] = xtx_core_mult_term(&S->t[t],beta,1,p);
+-    }
++    const double **coef = beta ? xtx_mult_tables(S, beta, 1) : NULL;
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -2403 +2403 @@
+-void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o)
++void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
+@@ -2405 +2405,9 @@
+-    mult_blocks(S, P, K, nthreads, o, NULL);
++    void *mark = xtx_mark();
++    /* A single prediction must add terms in design order, just as
++       derivatives and the row fallback do, including under cancellation. */
++    if (K == 1 && xtx_tiles_product(S,B,NULL,nthreads,o,NULL)) {
++        xtx_release(mark);
++        return;
++    }
++    mult_blocks(S, xtx_mult_tables(S, B, K), K, nthreads, o, NULL);
++    xtx_release(mark);
+@@ -2413,2 +2421 @@
+-    const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
+-    for (int t = 0; t < S->nt; t++) P[t] = xtx_core_mult_term(&S->t[t], V, S->p, S->p);
++    const double **P = xtx_mult_tables(S, V, S->p);
+@@ -2421 +2428 @@
+-   kernels of xtx_core_struct_mult() and xtx_core_struct_xty(). */
++   kernels of mult_blocks() and xtx_core_struct_xty(). */
+@@ -2441 +2448 @@
+-    q->P = (const double **) xtx_alloc(nta, sizeof(double *));
++    q->P = xtx_mult_tables(S, b, 1);
+@@ -2446 +2452,0 @@
+-	q->P[t] = xtx_core_mult_term(T, b, 1, S->p);
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -470,3 +469,0 @@
+-/* o = X B (n x K) from per-term tables P[t] = C_t B_t, [L_t, ns_t, K]. */
+-void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
+-
+@@ -478 +475 @@
+-   (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
++   (the tables P of xtx_core_mult() for one column), also xb = X b. */
+@@ -1145,2 +1142,2 @@
+-/* The rows of B (p x K) of term T by level: its table for xtx_core_struct_mult(). */
+-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p);
++/* The per-term tables P[t] = C_t B_t, [L_t, ns_t, K], for o = X B. */
++const double **xtx_mult_tables(const sctx *S, const double *B, int K);

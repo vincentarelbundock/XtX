@@ -1,0 +1,23 @@
+--- a/r/inst/tinytest/test_graph_plain.R
++++ b/r/inst/tinytest/test_graph_plain.R
+@@ -5,6 +5,20 @@
+     plan <- XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, x)
+     names(plan$steps)
+ }
++## Explicit self products use a different BLAS path from crossprod(x).
++x <- matrix(rnorm(63L * 19L), 19L)
++y <- x + 0
++z <- design_fuse({
++    g <- crossprod(x, x)
++    r <- list(diag(g), g[, 3L])
++    list(r, plain_steps(r))
++})
++expect_equal(z[[1L]], list(diag(crossprod(x, x)), crossprod(x, x)[, 3L]))
++expect_true("selection" %in% z[[2L]])
++expect_identical(design_fuse({list(crossprod(x), crossprod(x, x))}),
++                 list(crossprod(x), crossprod(x, x)))
++expect_true(!"diagonal" %in% design_fuse({plain_steps(diag(crossprod(x, y)))}))
++
+ for (p in c(1L, 5L)) {
+     x <- matrix(rnorm(37L * p), 37L, p)
+     y <- rnorm(nrow(x))

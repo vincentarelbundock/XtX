@@ -1,0 +1,288 @@
+--- a/src/XtX/core/structured.c
++++ b/src/XtX/core/structured.c
+@@ -841 +841 @@
+-typedef struct { int count; const int *row, *col; } gram_projection;
++typedef struct { int count; const int *row, *col; int diagonal; } gram_projection;
+@@ -850,0 +851,2 @@
++    if (dest->diagonal && r == c) out[r] += value;
++    out += dest->diagonal;
+@@ -1268,0 +1271,5 @@
++/* Full, split and response rectangles have implicit term bounds. A sparse
++   request has one entry per touched term pair, including diagonal-only terms.
++   Both describe the same traversal for sizing, moment IDs and assembly. */
++typedef struct { int s,t,diag; } task;
++typedef struct { int a,b,dst; } dense_dot;
+@@ -1269,0 +1277,77 @@
++    int nt,left,split,project,n,nd;
++    task *jobs;
++    dense_dot *dots;
++} regions;
++
++static int owner(const sctx *S, int col)
++{
++    int lo=0, hi=S->nt;
++    while(lo<hi) {
++        int m=lo+(hi-lo)/2;
++        if(S->t[m].off+S->t[m].count<=col) lo=m+1;
++        else hi=m;
++    }
++    return lo;
++}
++
++static regions lower(const sctx *S, const dpart *P, int split, int rhs, const gram_projection *dest)
++{
++    regions R = {.nt=S->nt, .left=S->nt-(rhs!=0), .split=split};
++    if (!dest) return R;
++    R.project=1;
++    xtx_len bound=(xtx_len)S->nt+dest->count;
++    keyset seen=keyset_new(bound,2*bound);
++    R.jobs=xtx_alloc(bound+1,sizeof(task));
++    R.dots=xtx_alloc((xtx_len)P->q+dest->count+1,sizeof(dense_dot));
++    /* Self diagonals require just (u,u) numeric moments. An off-diagonal
++       request on the same term upgrades its contraction to a full block. */
++    if(dest->diagonal) for(int t=0;t<S->nt;t++) {
++        if (P->off[t]>=0) {
++            for(int u=0;u<S->t[t].ns;u++) {
++                int a=P->off[t]+u;
++                R.dots[R.nd++]=(dense_dot){a,a,S->t[t].off+u};
++            }
++        } else {
++            uintptr_t key[2]={t,t};
++            int k=keyset_id(&seen,key,2);
++            R.jobs[k]=(task){t,t,1};
++        }
++    }
++    for (int i=0;i<dest->count;i++) {
++        int r=dest->row[i], c=dest->col[i], a=owner(S,r), b=owner(S,c);
++        if (P->off[a]>=0 && P->off[b]>=0) {
++            R.dots[R.nd++]=(dense_dot){P->off[a]+r-S->t[a].off,P->off[b]+c-S->t[b].off,
++                                         dest->diagonal+i};
++        } else {
++            uintptr_t key[2]={a,b};
++            R.jobs[keyset_id(&seen,key,2)]=(task){a,b,0};
++        }
++    }
++    R.n=seen.n;
++    return R;
++}
++
++typedef struct { int s,t,i; } cursor;
++static int next_block(const regions *R,cursor *C,task *B)
++{
++    if (R->project) {
++        if(C->i==R->n) return 0;
++        *B=R->jobs[C->i++];
++        return 1;
++    }
++    if(C->t<R->split) C->t=R->split;
++    while(C->t<R->nt) {
++        int stop=R->split?R->split:R->left;
++        if(C->s<=C->t && C->s<stop) {
++            *B=(task){C->s++,C->t,0};
++            return 1;
++        }
++        C->t++;
++        C->s=0;
++    }
++    return 0;
++}
++
++
++typedef struct {
++    regions tasks;
+@@ -1282,3 +1365,0 @@
+-/* Is the pair of terms s <= t asked for? */
+-static inline int in_plan(int split, int s, int t) { return !split || (s < split && t >= split); }
+-
+@@ -1324 +1405 @@
+-static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs)
++static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs, const gram_projection *dest)
+@@ -1326,0 +1408 @@
++    G.tasks=lower(S,P,split,rhs,dest);
+@@ -1338,9 +1420,12 @@
+-	for (int s = 0; s <= t && s < G.left; s++) {
+-	    const sterm *A = &S->t[s];
+-	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
+-	    xtx_len c = (xtx_len) A->ns * B->ns;
+-	    count += c;
+-	    klen += c * (4 + A->nn + B->nn);
+-	    pairs++;
+-	    flen += A->nf + B->nf;
+-	}
++    }
++    cursor walk={0};
++    task block;
++    while(next_block(&G.tasks,&walk,&block)) {
++        int s=block.s,t=block.t;
++        const sterm *A=S->t+s,*B=S->t+t;
++        if(P->off[s]>=0 && P->off[t]>=0) continue;
++        xtx_len c=(xtx_len) A->ns * (block.diag?1:B->ns);
++        count+=c;
++        klen+=c*(4+A->nn+B->nn);
++        pairs++;
++        flen+=A->nf+B->nf;
+@@ -1376,4 +1461,5 @@
+-    for (int t = 0; t < nt; t++)
+-	for (int s = 0; s <= t && s < G.left; s++) {
+-	    const sterm *A = &S->t[s], *B = &S->t[t];
+-	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
++    walk=(cursor){0};
++    while(next_block(&G.tasks,&walk,&block)) {
++            int s=block.s,t=block.t;
++            const sterm *A = &S->t[s], *B = &S->t[t];
++            if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+@@ -1386 +1472 @@
+-	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
++	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * (block.diag ? 1 : B->ns), sizeof(int));
+@@ -1388,2 +1474 @@
+-		for (int u = 0; u < ns; u++) {
+-		    if (s == t && u > v) continue;
++		for (int u = block.diag ? v : 0; u < (s == t ? v+1 : ns); u++) {
+@@ -1413 +1498,2 @@
+-		    ids[u + ns * v] = id;
++		    if(block.diag) {ids[v]=id; continue;}
++                    ids[u + ns * v] = id;
+@@ -1453 +1539 @@
+-				  xtx_len q, int nx, const int *xpos)
++				  xtx_len q, int nx, const int *xpos, int diag)
+@@ -1469 +1555 @@
+-    int nn = A->ns * B->ns;
++    int nn = diag ? A->ns : A->ns * B->ns;
+@@ -1521,2 +1607,7 @@
+-	    if (packed) *packed = p;
+-	    else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
++	    if (G->tasks.project) {
++                for(int j=0;j<G->tasks.nd;j++) {
++                    dense_dot d=G->tasks.dots[j];
++                    ws->Gd[j]+=xtx_block_dot(P->buf+(size_t)BLOCK*d.a,right+(size_t)BLOCK*d.b,nb);
++                }
++            } else if (packed) *packed = p;
++            else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
+@@ -1681,0 +1773 @@
++    if(pairs && pairs->tasks.project) m=n=0;
+@@ -1748 +1840 @@
+-static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs)
++static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs, const gram_projection *dest)
+@@ -1754 +1846 @@
+-    q->G = gram_plan(S, &q->P, weighted, split, rhs);
++    q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
+@@ -1756 +1848 @@
+-    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
++    q->lg = dest ? q->G.tasks.nd : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+@@ -1810 +1902 @@
+-    xtx_clear_output(Gout, dest ? dest->count : pa * pb);
++    xtx_clear_output(Gout, dest ? dest->count+dest->diagonal : pa * pb);
+@@ -1813,3 +1905,5 @@
+-    for (int t = 0; t < S->nt; t++)
+-	for (int s = 0; s <= t && s < left; s++) {
+-	    if (!in_plan(split, s, t)) continue;
++    cursor walk={0};
++    task block;
++    for(int k=0;k<q->G.tasks.nd;k++) Gout[q->G.tasks.dots[k].dst]=Gd[k];
++    while(next_block(&q->G.tasks,&walk,&block)) {
++            int s=block.s,t=block.t;
+@@ -1830 +1924,6 @@
+-		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
++		M = pair_moments(&q->G, own, A, B, i++, nx, xpos, block.diag);
++                if(block.diag) {
++                    xtx_diag_term(A,M,S->p,Gout);
++                    xtx_release(mark);
++                    continue;
++                }
+@@ -1842 +1941 @@
+-    gram_sum_init(&q, S, w != NULL, split, K);
++    gram_sum_init(&q, S, w != NULL, split, K, dest);
+@@ -1866,0 +1966,13 @@
++int xtx_project_regions(const sctx *S, const int *ia, const int *ib, int count,
++                        int diagonal, int threads, double *out)
++{
++    if(count<0 || count>INT_MAX-S->p || S->nt>INT_MAX-count) return 0;
++    for(int i=0;i<count;i++) {
++        if(ia[i]<0 || ib[i]<ia[i] || ib[i]>=S->p) return 0;
++        if(i && (ia[i]<ia[i-1] || (ia[i]==ia[i-1] && ib[i]<=ib[i-1]))) return 0;
++    }
++    gram_projection dest={count,ia,ib,diagonal?S->p:0};
++    run_gram(S,NULL,0,0,threads,S->p,S->p,out,NULL,&dest);
++    return 1;
++}
++
+@@ -1875,9 +1987 @@
+-    /* The hosts already sort and de-duplicate symmetric requests for
+-       gathering. Other input orders can use the general row kernel. */
+-    gram_projection dest = {count, ia, ib};
+-    for (int i = 0; i < count; i++) {
+-        if (ia[i] < 0 || ib[i] < ia[i] || ib[i] >= S->p) return 0;
+-        if (i && (ia[i] < ia[i-1] || (ia[i] == ia[i-1] && ib[i] <= ib[i-1]))) return 0;
+-    }
+-    run_gram(S, NULL, 0, 0, nthreads, S->p, S->p, out, NULL, &dest);
+-    return 1;
++    return xtx_project_regions(S,ia,ib,count,0,nthreads,out);
+@@ -2001 +2105 @@
+-    gram_sum_init(q, S, 1, 0, 0);
++    gram_sum_init(q, S, 1, 0, 0, NULL);
+--- a/src/XtX/core/contract.c
++++ b/src/XtX/core/contract.c
+@@ -634,0 +635,16 @@
++void xtx_diag_term(const sterm *term, const double *moments, int p, double *out)
++{
++	sterm Q = *term;
++	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
++	for (int f = 0; f < Q.nf; f++) {
++	    cm[f] = Q.cm[f];
++	    if (!cm[f]) continue;
++	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
++	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
++	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
++	    cm[f] = sq;
++	}
++	Q.cm = cm;
++	xtx_core_xty_term(&Q, moments, 1, p, out);
++}
++
+@@ -662,14 +678,2 @@
+-    for (int t = 0; t < S->nt; t++) {
+-	sterm Q = S->t[t];
+-	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
+-	for (int f = 0; f < Q.nf; f++) {
+-	    cm[f] = Q.cm[f];
+-	    if (!cm[f]) continue;
+-	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
+-	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
+-	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
+-	    cm[f] = sq;
+-	}
+-	Q.cm = cm;
+-	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
+-    }
++    for (int t = 0; t < S->nt; t++)
++        xtx_diag_term(S->t+t, buf + at[t], S->p, out);
+--- a/src/XtX/core/xtx_core.h
++++ b/src/XtX/core/xtx_core.h
+@@ -664,0 +665 @@
++void xtx_diag_term(const sterm *term, const double *moments, int p, double *out);
+@@ -796,0 +798 @@
++int xtx_project_regions(const sctx *, const int *, const int *, int, int, int, double *);
+--- a/src/XtX/_core.c
++++ b/src/XtX/_core.c
+@@ -1426 +1426 @@
+-    int count, threads, p, moments;
++    int count, threads, p, moments, diagonal;
+@@ -1439,2 +1439,4 @@
+-    if (a->moments && xtx_core_struct_pairs(a->S, a->pairs, a->pairs + a->count,
+-                                             a->count, a->threads, a->out)) return;
++    if (a->moments && (a->diagonal?
++        xtx_project_regions(a->S,a->pairs,a->pairs+a->count,a->count,1,a->threads,a->out):
++        xtx_core_struct_pairs(a->S,a->pairs,a->pairs+a->count,a->count,a->threads,a->out))) return;
++    if(a->diagonal) xtx_error("invalid diagonal request");
+@@ -1451 +1453 @@
+-    if (!PyArg_ParseTuple(args, "OOi|p", &x, &indices, &job.threads, &job.moments)) return NULL;
++    if (!PyArg_ParseTuple(args, "OOi|pp", &x, &indices, &job.threads, &job.moments, &job.diagonal)) return NULL;
+@@ -1485,2 +1487,6 @@
+-    out = PyArray_EMPTY(1, &count, NPY_FLOAT64, 0);
+-    if (out && count) {
++    npy_intp size=count+(job.diagonal?job.p:0);
++    if(job.diagonal && (job.X || !job.moments)) {
++        PyErr_SetString(PyExc_TypeError,"requires structured design"); goto done;
++    }
++    out = PyArray_EMPTY(1, &size, NPY_FLOAT64, 0);
++    if (out && size) {

@@ -1,0 +1,630 @@
+--- a/c/src/plan.c
++++ b/c/src/plan.c
+@@ -852,11 +852,4 @@
+-        int design = input(P, i, 0), diagonal = -1;
+-        put(&P->out, design);
+-        for (int j = 0; j < n; j++) {
+-            if (!pending(P, j) || P->stage[j] != s || P->copy[j] >= 0) continue;
+-            /* Only factor designs share cell moments. Leave numeric dots,
+-               weighted diagonals and declined panels on their own paths. */
+-            if (kind(P, j) == XTX_OP_GRAM_DIAGONAL && !P->late[j] && !has(P, j, XTX_OP_DECLINED) &&
+-                arity(P, j) == 1 && input(P, j, 0) == design && type_of(P, design) == XTX_VALUE_DESIGN)
+-                diagonal = j;
+-            if (kind(P, j) != XTX_OP_SELECTION || P->graph[P->at[j]] == XTX_OP_SELECTION ||
+-                input(P, j, 0) != design) continue;
++        put(&P->out, input(P, i, 0));
++        for (int j = i; j < n; j++) {
++            if (!pending(P, j) || P->stage[j] != s || P->copy[j] >= 0 || kind(P, j) != XTX_OP_SELECTION ||
++                P->graph[P->at[j]] == XTX_OP_SELECTION || input(P, j, 0) != input(P, i, 0)) continue;
+@@ -865,4 +857,0 @@
+-        }
+-        if (diagonal >= 0) {
+-            put(&P->out, diagonal);
+-            P->over[diagonal] = 1;
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -421,5 +420,0 @@
+-static double *dense_buffer(int q)
+-{
+-    return q ? xtx_alloc((size_t) BLOCK * q, sizeof(double)) : NULL;
+-}
+-
+@@ -438 +433 @@
+-    P.buf = dense_buffer(P.q);
++    P.buf = P.q > 0 ? (double *) xtx_alloc((size_t) BLOCK * P.q, sizeof(double)) : NULL;
+@@ -881,7 +876,3 @@
+-typedef struct {
+-    int count;
+-    const int *row, *col;
+-    double *out, *diagonal;
+-} gram_projection;
+-
+-static void add_cell(const gram_projection *dest, int mirror, int r, int c, double value)
++typedef struct { int count; const int *row, *col; } gram_projection;
++
++static void add_cell(const gram_projection *dest, double *out, int mirror, int r, int c, double value)
+@@ -895,4 +885,0 @@
+-    if (r == c && dest->diagonal) {
+-        dest->diagonal[r] += value;
+-        return;
+-    }
+@@ -905 +892 @@
+-    if (lo < dest->count && dest->row[lo] == r && dest->col[lo] == c) dest->out[lo] += value;
++    if (lo < dest->count && dest->row[lo] == r && dest->col[lo] == c) out[lo] += value;
+@@ -932 +919 @@
+-		if (dest) { add_cell(dest, mirror, row, col, x); continue; }
++		if (dest) { add_cell(dest, G, mirror, row, col, x); continue; }
+@@ -1033 +1020 @@
+-		    if (dest) { add_cell(dest, mirror, row, col, v); continue; }
++		    if (dest) { add_cell(dest, G, mirror, row, col, v); continue; }
+@@ -1195 +1182 @@
+-                        add_cell(dest, mirror, ri + ro[r], ci + co[r], x[r] * c);
++                        add_cell(dest, G, mirror, ri + ro[r], ci + co[r], x[r] * c);
+@@ -1316,2 +1302,0 @@
+-typedef struct { int s, t, diagonal; } gram_block_id;
+-typedef struct { int a, b; double *out; } gram_dot;
+@@ -1321,3 +1305,0 @@
+-    int nt, nblocks, ndots;
+-    gram_block_id *blocks;  /* NULL for implicit squares and rectangles */
+-    gram_dot *dots;         /* projected entries in the dense part */
+@@ -1336,81 +1318,2 @@
+-/* A design's term intervals are contiguous and in model-matrix order. */
+-static int column_term(const sctx *S, int col)
+-{
+-    int lo = 0, hi = S->nt;
+-    while (lo < hi) {
+-        int m = lo + (hi - lo) / 2;
+-        if (S->t[m].off + S->t[m].count <= col) lo = m + 1;
+-        else hi = m;
+-    }
+-    return lo;
+-}
+-
+-/* Compile only the touched term pairs. The upper triangle and the number
+-   of requests both bound the workspace. Dense dots bypass factor tables. */
+-static xtx_len projection_bound(int width, int count, int diagonal)
+-{
+-    xtx_len n = (xtx_len) count + (diagonal ? width : 0);
+-    double triangle = 0.5 * width * (width + 1.0);
+-    return triangle < n ? (xtx_len) triangle : n;
+-}
+-
+-static void project_blocks(gplan *G, const sctx *S, const dpart *P, const gram_projection *dest)
+-{
+-    xtx_len blocks = projection_bound(S->nt, dest->count, dest->diagonal != NULL);
+-    xtx_len dots = projection_bound(P->q, dest->count, dest->diagonal != NULL);
+-    G->blocks = xtx_alloc(at_least_one(blocks), sizeof(gram_block_id));
+-    G->dots = xtx_alloc(at_least_one(dots), sizeof(gram_dot));
+-    void *mark = xtx_mark();
+-    keyset seen = keyset_new(blocks, 2 * blocks);
+-    if (dest->diagonal) for (int t = 0; t < S->nt; t++) {
+-        if (P->off[t] >= 0) {
+-            for (int u = 0; u < S->t[t].ns; u++) {
+-                int a = P->off[t] + u;
+-                G->dots[G->ndots++] = (gram_dot){a, a, dest->diagonal + S->t[t].off + u};
+-            }
+-        } else {
+-            uintptr_t key[2] = {t, t};
+-            G->blocks[keyset_id(&seen, key, 2)] = (gram_block_id){t, t, 1};
+-        }
+-    }
+-    for (int i = 0; i < dest->count; i++) {
+-        int r = dest->row[i], c = dest->col[i];
+-        if (r == c && dest->diagonal) continue; /* gather after contraction */
+-        int s = column_term(S, r), t = column_term(S, c);
+-        if (P->off[s] >= 0 && P->off[t] >= 0) {
+-            int a = P->off[s] + (r - S->t[s].off), b = P->off[t] + (c - S->t[t].off);
+-            G->dots[G->ndots++] = (gram_dot){a, b, dest->out + i};
+-        } else {
+-            /* A requested off-diagonal within one term upgrades its
+-               diagonal contraction to a single ordinary block. */
+-            uintptr_t key[2] = {s, t};
+-            G->blocks[keyset_id(&seen, key, 2)] = (gram_block_id){s, t, 0};
+-        }
+-    }
+-    G->nblocks = seen.n;
+-    xtx_release(mark);
+-}
+-
+-/* Sizing, moment interning and assembly must visit identical term pairs
+-   in the same order. A complete square or rectangle needs no list. */
+-typedef struct { int s, t, i; } gram_cursor;
+-
+-static inline int next_block(const gplan *G, gram_cursor *pos, gram_block_id *block)
+-{
+-    if (G->blocks) {
+-        if (pos->i == G->nblocks) return 0;
+-        *block = G->blocks[pos->i++];
+-        return 1;
+-    }
+-    if (pos->t < G->split) pos->t = G->split;
+-    int stop = G->split ? G->split : G->left;
+-    while (pos->t < G->nt) {
+-        if (pos->s <= pos->t && pos->s < stop) {
+-            *block = (gram_block_id){pos->s++, pos->t, 0};
+-            return 1;
+-        }
+-        pos->t++;
+-        pos->s = 0;
+-    }
+-    return 0;
+-}
++/* Is the pair of terms s <= t asked for? */
++static inline int in_plan(int split, int s, int t) { return !split || (s < split && t >= split); }
+@@ -1457,6 +1360,4 @@
+-static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs,
+-                       const gram_projection *dest)
+-{
+-    gplan G = {0};
+-    G.nt = S->nt;
+-    if (dest) project_blocks(&G, S, P, dest);
++static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs)
++{
++    gplan G;
++    G.squares = NULL;
+@@ -1474,15 +1375,10 @@
+-    }
+-    gram_cursor walk = {0};
+-    gram_block_id block;
+-    while (next_block(&G, &walk, &block)) {
+-        int s = block.s, t = block.t;
+-        const sterm *A = S->t + s, *B = S->t + t;
+-        if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+-        xtx_len c = (xtx_len) A->ns * (block.diagonal ? 1 : B->ns);
+-        count += c;
+-        klen += c * (4 + A->nn + B->nn);
+-        pairs++;
+-        flen += A->nf + B->nf;
+-    }
+-    /* Dense blocks and projected numeric dots need no moment tables. */
+-    if (!pairs) return G;
++	for (int s = 0; s <= t && s < G.left; s++) {
++	    const sterm *A = &S->t[s];
++	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
++	    xtx_len c = (xtx_len) A->ns * B->ns;
++	    count += c;
++	    klen += c * (4 + A->nn + B->nn);
++	    pairs++;
++	    flen += A->nf + B->nf;
++	}
++    }
+@@ -1491 +1387 @@
+-    G.cell = xtx_alloc(pairs, sizeof(gcell));
++    G.cell = (gcell *) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(gcell));
+@@ -1515 +1411 @@
+-    G.id = xtx_alloc(pairs, sizeof(int *));
++    G.id = (int **) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(int *));
+@@ -1517,42 +1413,41 @@
+-    walk = (gram_cursor){0};
+-    while (next_block(&G, &walk, &block)) {
+-        int s = block.s, t = block.t;
+-        const sterm *A = &S->t[s], *B = &S->t[t];
+-        if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+-        gcell C = union_cell(A, B);
+-        uintptr_t fk[2 * SMAXC];
+-        for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
+-        int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
+-        if (cell == seen) G.cell[cell] = C;
+-        int ns = A->ns;
+-        int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * (block.diagonal ? 1 : B->ns), sizeof(int));
+-        for (int v = 0; v < B->ns; v++)
+-            for (int u = block.diagonal ? v : 0; u < (s == t ? v + 1 : ns); u++) {
+-                key[0] = (uintptr_t) cell;
+-                int ka = product_key(A, S->n, u, key + 1), kb = product_key(B, S->n, v, key + 1 + ka), k = 1 + ka + kb;
+-                if (ka && kb) {
+-                    if (!weighted && k == 3) sort_pair(key + 1);
+-                    else {
+-                        /* the two sides apart, in the order they are multiplied */
+-                        uintptr_t e[2] = { (uintptr_t) cid[s][u], (uintptr_t) cid[t][v] };
+-                        if (!weighted) sort_pair(e);
+-                        key[1] = 0; key[2] = e[0]; key[3] = e[1];
+-                        k = 4;
+-                    }
+-                }
+-                int had = km.n, id = keyset_id(&km, key, k);
+-                if (id == had) {
+-                    gmoment *m = &G.m[id];
+-                    int a = cid[s][u], b = cid[t][v];
+-                    if (!G.col[a].np) { int z = a; a = b; b = z; }
+-                    m->cell = cell;
+-                    m->a = G.col[a].np ? a : -1;
+-                    m->b = G.col[b].np ? b : -1;
+-                    m->off = G.len;
+-                    G.len += C.len;
+-                }
+-                if (block.diagonal) { ids[v] = id; continue; }
+-                ids[u + ns * v] = id;
+-                if (s == t) ids[v + ns * u] = id;
+-            }
+-    }
++    for (int t = 0; t < nt; t++)
++	for (int s = 0; s <= t && s < G.left; s++) {
++	    const sterm *A = &S->t[s], *B = &S->t[t];
++	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
++	    gcell C = union_cell(A, B);
++	    uintptr_t fk[2 * SMAXC];
++	    for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
++	    int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
++	    if (cell == seen) G.cell[cell] = C;
++	    int ns = A->ns;
++	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
++	    for (int v = 0; v < B->ns; v++)
++		for (int u = 0; u < ns; u++) {
++		    if (s == t && u > v) continue;
++		    key[0] = (uintptr_t) cell;
++		    int ka = product_key(A, S->n, u, key + 1), kb = product_key(B, S->n, v, key + 1 + ka), k = 1 + ka + kb;
++		    if (ka && kb) {
++			if (!weighted && k == 3) sort_pair(key + 1);
++			else {
++			    /* the two sides apart, in the order they are multiplied */
++			    uintptr_t e[2] = { (uintptr_t) cid[s][u], (uintptr_t) cid[t][v] };
++			    if (!weighted) sort_pair(e);
++			    key[1] = 0; key[2] = e[0]; key[3] = e[1];
++			    k = 4;
++			}
++		    }
++		    int had = km.n, id = keyset_id(&km, key, k);
++		    if (id == had) {
++			gmoment *m = &G.m[id];
++			int a = cid[s][u], b = cid[t][v];
++			if (!G.col[a].np) { int z = a; a = b; b = z; }
++			m->cell = cell;
++			m->a = G.col[a].np ? a : -1;
++			m->b = G.col[b].np ? b : -1;
++			m->off = G.len;
++			G.len += C.len;
++		    }
++		    ids[u + ns * v] = id;
++		    if (s == t) ids[v + ns * u] = id;
++		}
++	}
+@@ -1592,2 +1487 @@
+-   [A's factors, B's other factors, ns, nt] or [A's factors, ns] for
+-   diagonal-only tasks: in place for a single moment
++   [A's factors, B's other factors, ns, nt]: in place for a single moment
+@@ -1596 +1490 @@
+-				  xtx_len q, int nx, const int *xpos, int diagonal)
++				  xtx_len q, int nx, const int *xpos)
+@@ -1612 +1506 @@
+-    int nn = diagonal ? A->ns : A->ns * B->ns;
++    int nn = A->ns * B->ns;
+@@ -1664,2 +1558,2 @@
+-            if (packed) *packed = p;
+-            else if (!G->blocks) {
++	    if (packed) *packed = p;
++	    else {
+@@ -1678,7 +1571,0 @@
+-        /* Sparse destinations need only the requested numeric dots. Respect
+-           the same interrupt boundaries as the factor moments below. */
+-        for (int j = 0; j < G->ndots; j++) {
+-            const gram_dot *d = G->dots + j;
+-            ws->Gd[j] += xtx_block_dot(P->buf + (size_t) BLOCK * d->a + lo,
+-                                       P->buf + (size_t) BLOCK * d->b + lo, hi - lo);
+-        }
+@@ -1843,4 +1729,0 @@
+-    if (pairs && pairs->blocks) {
+-        m = n = 0; /* projected dots are accumulated by sgram_rows */
+-        scalar += pairs->ndots;
+-    }
+@@ -1907,2 +1790 @@
+-static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs,
+-                          const gram_projection *dest)
++static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs)
+@@ -1914 +1796 @@
+-    q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
++    q->G = gram_plan(S, &q->P, weighted, split, rhs);
+@@ -1916 +1798 @@
+-    q->lg = dest ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
++    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+@@ -1938,2 +1820 @@
+-	W->P = q->P; /* Shared layout, private packed values. */
+-	if (t) W->P.buf = dense_buffer(qd);
++	W->P = t ? dense_part(&q->S, NULL) : q->P;
+@@ -1941,5 +1822,3 @@
+-	if (G->nm) {
+-	    W->x = xtx_alloc(2 * ncol, sizeof(double *));
+-	    W->wx = W->x + ncol;
+-	    W->Fx = xtx_alloc(BLOCK, sizeof(int));
+-	}
++	W->x = (const double **) xtx_alloc(2 * ncol, sizeof(double *));
++	W->wx = W->x + ncol;
++	W->Fx = (int *) xtx_alloc(BLOCK, sizeof(int));
+@@ -1976,31 +1855,23 @@
+-    if (dest && dest->diagonal) xtx_clear_output(dest->diagonal, pa);
+-    for (int k = 0; k < q->G.ndots; k++) *q->G.dots[k].out = Gd[k];
+-    gram_cursor walk = {0};
+-    gram_block_id block;
+-    while (next_block(&q->G, &walk, &block)) {
+-        int s = block.s, t = block.t;
+-        void *mark = xtx_mark();
+-        const sterm *A = &S->t[s], *B = &S->t[t];
+-        int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
+-        if (s < t) xtx_core_extra_factors(A, B, &nx, xpos, xstr);
+-        const double *M;
+-        if (P->off[s] >= 0 && P->off[t] >= 0) {
+-            double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
+-            M = buf;
+-            for (int u = 0; u < ns; u++)
+-                for (int v = 0; v < B->ns; v++) {
+-                    int j = P->off[s] + u, k = P->off[t] + v - qa;
+-                    buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
+-                }
+-        } else {
+-            M = pair_moments(&q->G, own, A, B, i++, nx, xpos, block.diagonal);
+-            if (block.diagonal) {
+-                xtx_gram_diag_term(A, M, S->p, dest->diagonal);
+-                xtx_release(mark);
+-                continue;
+-            }
+-        }
+-        gram_block(A, B, s == t, !split && t < left && s != t, M, nx, xpos,
+-                   t < left ? Gout : rhs, (int) pa, &cwork, dest);
+-        xtx_release(mark);
+-    }
++    for (int t = 0; t < S->nt; t++)
++	for (int s = 0; s <= t && s < left; s++) {
++	    if (!in_plan(split, s, t)) continue;
++	    void *mark = xtx_mark();
++	    const sterm *A = &S->t[s], *B = &S->t[t];
++	    int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
++	    if (s < t) xtx_core_extra_factors(A, B, &nx, xpos, xstr);
++	    const double *M;
++	    if (P->off[s] >= 0 && P->off[t] >= 0) {
++		double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
++		M = buf;
++		for (int u = 0; u < ns; u++)
++		    for (int v = 0; v < B->ns; v++) {
++			int j = P->off[s] + u, k = P->off[t] + v - qa;
++			buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
++		    }
++	    } else {
++		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
++	    }
++	    gram_block(A, B, s == t, !split && t < left && s != t, M, nx, xpos,
++                       t < left ? Gout : rhs, (int) pa, &cwork, dest);
++	    xtx_release(mark);
++	}
+@@ -2014 +1885 @@
+-    gram_sum_init(&q, S, w != NULL, split, K, dest);
++    gram_sum_init(&q, S, w != NULL, split, K);
+@@ -2055,15 +1926,8 @@
+-int xtx_core_struct_projection(const sctx *S, const int *ia, const int *ib, int count,
+-                               int nthreads, double *out, double *diagonal)
+-{
+-    if (count <= 0 || count > INT_MAX - S->p || count > INT_MAX - S->nt ||
+-        (size_t) count + S->nt > SIZE_MAX / (2 * sizeof(uintptr_t))) return 0;
+-    /* column_term requires contiguous intervals. Pure numeric columns
+-       already have a direct dot product, without packing. */
+-    int factors = 0, end = 0;
+-    for (int t = 0; t < S->nt; t++) {
+-        const sterm *term = S->t + t;
+-        if (term->off != end || term->count < 1 || term->count > S->p - end) return 0;
+-        end += term->count;
+-        factors |= term->nf != 0;
+-    }
+-    if (!factors || end != S->p) return 0;
++int xtx_core_struct_pairs(const sctx *S, const int *ia, const int *ib, int count,
++                          int nthreads, double *out)
++{
++    if (count <= 0) return count == 0;
++    /* Pure numeric columns have a direct dot product. */
++    int factors = 0;
++    for (int t = 0; t < S->nt; t++) factors |= S->t[t].nf != 0;
++    if (!factors) return 0;
+@@ -2072 +1936 @@
+-    gram_projection dest = {count, ia, ib, out, diagonal};
++    gram_projection dest = {count, ia, ib};
+@@ -2078,2 +1941,0 @@
+-    if (diagonal)
+-        for (int i = 0; i < count; i++) if (ia[i] == ib[i]) out[i] = diagonal[ia[i]];
+@@ -2208 +2070 @@
+-    gram_sum_init(q, S, 1, 0, 0, NULL);
++    gram_sum_init(q, S, 1, 0, 0);
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -682,20 +681,0 @@
+-/* A self block that supplies only the diagonal contracts one moment per
+-   numeric product with squared contrasts. Index maps are already binary. */
+-void xtx_gram_diag_term(const sterm *term, const double *moments, int p, double *out)
+-{
+-    void *mark = xtx_mark();
+-    sterm Q = *term;
+-    const double **cm = xtx_alloc(at_least_one(Q.nf), sizeof(double *));
+-    for (int f = 0; f < Q.nf; f++) {
+-        cm[f] = Q.cm[f];
+-        if (!cm[f]) continue;
+-        xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
+-        double *sq = xtx_alloc(at_least_one(m), sizeof(double));
+-        for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
+-        cm[f] = sq;
+-    }
+-    Q.cm = cm;
+-    xtx_core_xty_term(&Q, moments, 1, p, out);
+-    xtx_release(mark);
+-}
+-
+@@ -729,2 +709,14 @@
+-    for (int t = 0; t < S->nt; t++)
+-        xtx_gram_diag_term(&S->t[t], buf + at[t], S->p, out);
++    for (int t = 0; t < S->nt; t++) {
++	sterm Q = S->t[t];
++	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
++	for (int f = 0; f < Q.nf; f++) {
++	    cm[f] = Q.cm[f];
++	    if (!cm[f]) continue;
++	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
++	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
++	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
++	    cm[f] = sq;
++	}
++	Q.cm = cm;
++	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
++    }
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -670 +669,0 @@
+-void xtx_gram_diag_term(const sterm *term, const double *moments, int p, double *out);
+@@ -803,5 +802,4 @@
+-/* Unweighted Gram of a validated structured design. Write sorted unique
+-   upper-triangle pairs to out[count] and optionally the diagonal to a
+-   separate buffer of p doubles. Zero means use the ordinary kernels. */
+-int xtx_core_struct_projection(const sctx *S, const int *ia, const int *ib, int count,
+-                               int nthreads, double *out, double *diagonal);
++/* Structured projection requires a design eligible for the structured
++   Gram kernel. Returns zero when the row kernel should handle it. */
++int xtx_core_struct_pairs(const sctx *S, const int *ia, const int *ib, int count,
++                          int nthreads, double *out);
+@@ -1338 +1336 @@
+-    XTX_STEP_SELECTION,         /* design, selections, optional trailing diagonal of the same unweighted Gram */
++    XTX_STEP_SELECTION,         /* design, then readers of the same unweighted Gram */
+--- a/python/src/XtX/_core.c
++++ b/python/src/XtX/_core.c
+@@ -1485 +1485 @@
+-    double *out, *diagonal;
++    double *out;
+@@ -1497,4 +1497 @@
+-    } else if (!a->moments ||
+-               !xtx_core_struct_projection(a->S, left, right, k, a->threads, values, a->diagonal)) {
+-        /* Numeric dots and sparse rows only populate the selected pairs. */
+-        a->diagonal = NULL;
++    } else if (!a->moments || !xtx_core_struct_pairs(a->S, left, right, k, a->threads, values)) {
+@@ -1512,3 +1509,2 @@
+-    int diagonal = 0;
+-    PyObject *x, *indices, *out = NULL, *diag = NULL;
+-    if (!PyArg_ParseTuple(args, "OOi|pp", &x, &indices, &job.threads, &job.moments, &diagonal)) return NULL;
++    PyObject *x, *indices, *out = NULL;
++    if (!PyArg_ParseTuple(args, "OOi|p", &x, &indices, &job.threads, &job.moments)) return NULL;
+@@ -1550,6 +1545,0 @@
+-        if (diagonal && job.S && job.moments) {
+-            npy_intp p = job.p;
+-            diag = PyArray_EMPTY(1, &p, NPY_FLOAT64, 0);
+-            if (!diag) { Py_CLEAR(out); goto done; }
+-            job.diagonal = PyArray_DATA((PyArrayObject *)diag);
+-        }
+@@ -1563,2 +1552,0 @@
+-    if (!job.diagonal || !out) Py_CLEAR(diag);
+-    if (out && diagonal) return Py_BuildValue("NN", out, diag ? diag : Py_NewRef(Py_None));
+--- a/python/src/XtX/_graph.py
++++ b/python/src/XtX/_graph.py
+@@ -207,5 +207 @@
+-        # Transposed.__matmul__ unwraps Formulaic's model matrix proxy.
+-        # Use the same identity test before lowering its default trace.
+-        from ._numpy import unwrap
+-
+-        return type(a) is Transposed and type(a.design) is Design and a.design is unwrap(b)
++        return type(a) is Transposed and type(b) is Design and a.design is b
+@@ -633,2 +629 @@
+-                        # The full Gram needed for indexing can supply the diagonal too.
+-                        own = [i for i in ids[1:] if nodes[i].fun is operator.getitem]
++                        own = ids[1:]
+--- a/python/src/XtX/_plan.py
++++ b/python/src/XtX/_plan.py
+@@ -437 +437 @@
+-    """Share columns, distinct cell pairs and any diagonal supplied by their moments."""
++    """Share symmetric columns and evaluate only the remaining distinct cell pairs."""
+@@ -446,2 +446 @@
+-    diagonal = ids[-1] if nodes[ids[-1]].fun in (np.diag, np.diagonal, gram_diagonal.__wrapped__) else None
+-    for i in (ids[1:] if diagonal is None else ids[1:-1]):
++    for i in ids[1:]:
+@@ -517,6 +515,0 @@
+-            elif diagonal is not None and x.structured:
+-                selected, diag = _core.gram_pairs(_core_design(x), coords, n_threads(), True, True)
+-                if diag is not None:
+-                    if not _core.all_finite(diag):
+-                        return None  # A selected entry can also read this diagonal.
+-                    answers[diagonal] = diag
+@@ -533,4 +525,0 @@
+-    # Dense and sparse pair paths, empty requests and fully cached axes
+-    # leave the original single-design diagonal computation available.
+-    if diagonal is not None and diagonal not in answers:
+-        answers[diagonal] = gram_diagonal(x)
+--- a/r/src/kernels.c
++++ b/r/src/kernels.c
+@@ -309,3 +309,2 @@
+-/* Return the requested pairs in matching order. A factor moment pass
+-   can also return the diagonal. Other kernels leave it to the host. */
+-SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads, SEXP diagonal)
++/* Only the requested pairs, in matching order, with one-based selectors. */
++SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads)
+@@ -325,3 +323,0 @@
+-    int use = !dense && asLogical(structured) == TRUE && k > 0;
+-    SEXP diag = PROTECT(use && asLogical(diagonal) == TRUE ? allocVector(REALSXP, p) : R_NilValue);
+-    double *d = isNull(diag) ? NULL : REAL(diag);
+@@ -331 +327,2 @@
+-    } else if (!use || !xtx_core_struct_projection(&A.S[0], a, b, k, nt, values, d)) {
++    } else if (asLogical(structured) != TRUE ||
++               !xtx_core_struct_pairs(&A.S[0], a, b, k, nt, values)) {
+@@ -333 +329,0 @@
+-        d = NULL;
+@@ -337,8 +333 @@
+-    if (d && xtx_core_all_finite(d, p)) {
+-        SEXP both = PROTECT(allocVector(VECSXP, 2));
+-        SET_VECTOR_ELT(both, 0, out);
+-        SET_VECTOR_ELT(both, 1, diag);
+-        UNPROTECT(4);
+-        return both;
+-    }
+-    UNPROTECT(3);
++    UNPROTECT(2);
+--- a/r/src/init.c
++++ b/r/src/init.c
+@@ -111 +111 @@
+-    {"xtx_gram_pairs", (DL_FUNC) &xtx_gram_pairs, 6},
++    {"xtx_gram_pairs", (DL_FUNC) &xtx_gram_pairs, 5},
+--- a/r/src/xtx.h
++++ b/r/src/xtx.h
+@@ -71 +71 @@
+-SEXP xtx_gram_pairs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
++SEXP xtx_gram_pairs(SEXP, SEXP, SEXP, SEXP, SEXP);
+--- a/r/R/graph.R
++++ b/r/R/graph.R
+@@ -446,8 +446 @@
+-                own <- switch(step,
+-                    ## Invalid indices need ordinary subsetting. A trailing
+-                    ## diagonal reader can still use its own kernel.
+-                    selection = which(vapply(nodes[at[-1L]], function(node) node$op == "[", NA)) + 1L,
+-                    panel = 4L + seq_len(ids[4L]),
+-                    rows = c(1:3, 12L + seq_len(ids[12L])),
+-                    predict = 1:2, 1L
+-                )
++                own <- switch(step, selection = seq_along(ids)[-1L], panel = 4L + seq_len(ids[4L]), rows = c(1:3, 12L + seq_len(ids[12L])), predict = 1:2, 1L)
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -401 +401 @@
+-xtx_selection_pairs <- function(x, i, j, diagonal = FALSE) {
++xtx_selection_pairs <- function(x, i, j) {
+@@ -407 +407 @@
+-    .Call(C_xtx_gram_pairs, x, i, j, structured, design_threads(), diagonal)
++    .Call(C_xtx_gram_pairs, x, i, j, structured, design_threads())
+@@ -415,10 +414,0 @@
+-    ## A trailing diagonal reader can share the moment pass for scattered
+-    ## entries. Whole axes and rectangles keep their specialized routes.
+-    last <- length(readers)
+-    diagonal <- nodes[[readers[last] + 1L]]$op %in% c("diag", "gram_diagonal")
+-    if (diagonal) readers <- readers[-last]
+-    finish <- function(d = NULL) {
+-        if (!diagonal) return(list(readers, answers))
+-        if (is.null(d)) d <- gram_diagonal(x) else names(d) <- dn
+-        list(ids[-1L], c(answers, list(d)))
+-    }
+@@ -480 +470 @@
+-    if (!length(pending)) return(finish())
++    if (!length(pending)) return(list(readers, answers))
+@@ -490 +480 @@
+-            return(finish())
++            return(list(readers, answers))
+@@ -511 +500,0 @@
+-    d <- NULL
+@@ -514,6 +503 @@
+-        z <- xtx_selection_pairs(x, i[need], j[need], diagonal)
+-        if (is.list(z)) {
+-            d <- z[[2L]]
+-            z <- z[[1L]]
+-        }
+-        out[need] <- z
++        out[need] <- xtx_selection_pairs(x, i[need], j[need])
+@@ -535,2 +519,2 @@
+-    finish(d)
+-}
++    list(readers, answers)
++}

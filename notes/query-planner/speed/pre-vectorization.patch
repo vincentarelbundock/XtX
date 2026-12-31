@@ -1,0 +1,27 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -949,5 +949,5 @@
+
+ /* Preserve the four independent chains and tail of xtx_block_dot. */
+-static inline double column_sum(const double *x, xtx_len stride, int m, const double *v, int linear)
++static double column_sum(const double *x, xtx_len stride, int m, const double *v, int linear)
+ {
+     if (!v && stride == 1) return xtx_block_dot(linear ? NULL : x,x,m);
+@@ -1003,13 +1003,8 @@
+                 double *o = c->acc[t];
+                 if (c->kind == XTX_OP_CROSS) panel_mv(a,m,X,1,v,o);
+-                else {
+-                    int ld = leading_dim(a,m), linear = c->kind == XTX_OP_COLSUM;
+-                    /* Keep unit stride visible to the vectorizer for both
+-                       packed designs and borrowed column-major inputs. */
+-                    if (row_major(a)) {
+-                        for (int h = 0; h < p; h++) o[h] += column_sum(X+h,ld,m,v,linear);
+-                    } else {
+-                        for (int h = 0; h < p; h++) o[h] += column_sum(X+(xtx_len)h*ld,1,m,v,linear);
+-                    }
++                else for (int h = 0; h < p; h++) {
++                    int ld = leading_dim(a,m);
++                    const double *x = X + (row_major(a) ? h : (xtx_len)h*ld);
++                    o[h] += column_sum(x,row_major(a) ? ld : 1,m,v,c->kind == XTX_OP_COLSUM);
+                 }
+             }

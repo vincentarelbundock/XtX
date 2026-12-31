@@ -1,0 +1,26 @@
+--- a/src/XtX/core/structured.c
++++ b/src/XtX/core/structured.c
+@@ -1217 +1217 @@
+-    const double **x, **wx;  /* the columns of a block, and times the weights */
++    const double **x, **wx, **src;  /* the columns of a block, and times the weights */
+@@ -1645 +1645,9 @@
+-		numeric_products(T, S->n, i0, nb, BLOCK, N);
++		if (ws->src) {
++                    int take = T->nn == 1 && !T->dummy;
++                    for (int u = 0; u < T->ns; u++) {
++                        ws->src[c+u] = take ? T->num[0] + i0 + (xtx_len) u * S->n :
++                                              N + (size_t) u * BLOCK;
++                    }
++                    if (take) continue;
++                }
++                numeric_products(T, S->n, i0, nb, BLOCK, N);
+@@ -1659 +1667,2 @@
+-                    ws->Gd[j] += xtx_block_dot(P->buf + (size_t) BLOCK * d->a,
++                    if (ws->src) ws->Gd[j] += xtx_block_dot(ws->src[d->a], ws->src[d->b], nb);
++                    else ws->Gd[j] += xtx_block_dot(P->buf + (size_t) BLOCK * d->a,
+@@ -1679 +1688 @@
+-	    const double *x = C->dense >= 0 ? P->buf + (size_t) BLOCK * C->dense :
++	    const double *x = C->dense >= 0 ? (ws->src ? ws->src[C->dense] : P->buf + (size_t) BLOCK * C->dense) :
+@@ -1929,0 +1939,2 @@
++        if (G->blocks && !q->weighted && qd > 0)
++            W->src = xtx_alloc((size_t) qd, sizeof(*W->src));

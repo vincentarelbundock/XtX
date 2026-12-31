@@ -1,0 +1,12 @@
+--- a/python/src/XtX/_plan.py
++++ b/python/src/XtX/_plan.py
+@@ -396,8 +396,7 @@
+         if x._structure is None:
+             dense = x._scale is None and x._dense.flags.f_contiguous
+             return _core.dense_quad(x._dense, V, x._threads(), b) if dense else None
+-        if (x._scale is None and x.structured and _core.safe_product(V)
+-                and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
++        if x._scale is None and x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V)):
+             ans = _core.contract_predict(x._core_design(), b, V, float(_ops.QUAD_CAP), n_threads())
+             if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
+                 return ans

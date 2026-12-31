@@ -1,0 +1,22 @@
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -45,6 +45,19 @@
+         crossprod = {
+             if (is.null(nms)) names(args) <- c("x", "y", "")[seq_len(n)]
+             if (!all(names(args) %in% c("x", "y", "weights"))) return(NULL)
++            ## Project a plain two-argument self product. Keep its reader
++            ## distinct from crossprod(x), whose BLAS rounding can differ.
++            if (n == 2L && is.null(args$weights) && !is.null(graph$plain) &&
++                inherits(args$x, "xtx_matrix") && isTRUE(args$x$plain) && xtx_plain_matrix(args$y) &&
++                identical(utils::gethash(graph$plain, args$y), args$x)) {
++                cache <- args$x$cache
++                if (is.null(cache$self)) {
++                    d <- xtx_dense_design(args$y)
++                    d$plain <- TRUE
++                    cache$self <- d
++                }
++                return(list("gram", list(cache$self)))
++            }
+             w <- args$weights
+             if (n == 3L && xtx_plan_number(graph, args$x) != xtx_plan_number(graph, args$y)) return(NULL)
+             if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))

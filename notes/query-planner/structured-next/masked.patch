@@ -1,0 +1,106 @@
+--- a/python/src/XtX/core/structured.c
++++ b/python/src/XtX/core/structured.c
+@@ -889,10 +889,24 @@
+     int count;
+     const int *row, *col;
+     double *out, *diagonal;
++    const int *mask, *left, *right, *nexta, *nextb;
++    int na;
+ } gram_projection;
+ 
++static void rect_add(const gram_projection *d, int r, int c, double x)
++{
++    for (int j = d->right[c]; j >= 0; j = d->nextb[j])
++        for (int i = d->left[r]; i >= 0; i = d->nexta[i])
++            d->out[i + (xtx_len)d->na * j] += x;
++}
++
+ static void add_cell(const gram_projection *dest, int mirror, int r, int c, double value)
+ {
++    if (dest->mask) {
++        rect_add(dest, r, c, value);
++        if (mirror && r != c) rect_add(dest, c, r, value);
++        return;
++    }
+     if (r > c) {
+         if (!mirror) return;
+         int tmp = r;
+@@ -939,6 +953,7 @@
+                 double x = M[u + (xtx_len) ld * v];
+                 if (x == 0.0) continue;
+                 xtx_len row = A->off + u, col = B->off + v;
++                if (dest) { add_cell(dest, mirror || upper, row, col, x); continue; }
+                 G[row + p * col] += x;
+                 if (mirror || (upper && u != v)) G[col + p * row] += x;
+             }
+@@ -1329,6 +1344,7 @@
+ typedef struct {
+     int nm, ncell, ncol, nbuf;
+     int nt, nblocks, ndots;
++    const int *mask;
+     int ld;                 /* rows in a scratch column */
+     const double *source;   /* existing column-major dense panel, if available */
+     gram_block_id *blocks;  /* NULL for implicit squares and rectangles */
+@@ -1433,6 +1449,10 @@
+     while (pos->t < G->nt) {
+         if (pos->s <= pos->t && pos->s < stop) {
+             *block = (gram_block_id){pos->s++, pos->t, 0};
++            if (G->mask) {
++                int a = G->mask[block->s], b = G->mask[block->t];
++                if (!((a & 1 && b & 2) || (a & 2 && b & 1))) continue;
++            }
+             return 1;
+         }
+         pos->t++;
+@@ -1486,7 +1506,17 @@
+     gplan G = {0};
+     G.ld = S->n > 0 && S->n < BLOCK ? (int) S->n : BLOCK;
+     G.nt = S->nt;
+-    if (dest) project_blocks(&G, S, P, dest);
++    if (dest && dest->mask) {
++        G.mask = dest->mask;
++        P->q = 0;
++        for (int t = 0; t < S->nt; t++) {
++            if (!G.mask[t]) P->off[t] = -2;
++            else if (P->off[t] >= 0) {
++                P->off[t] = P->q;
++                P->q += S->t[t].ns;
++            }
++        }
++    } else if (dest) project_blocks(&G, S, P, dest);
+     G.split = split;
+     G.rhs = rhs;
+     G.left = S->nt - (rhs != 0);
+@@ -1954,7 +1984,7 @@
+     q->P = dense_layout(S, NULL);
+     q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
+     q->weighted = weighted;
+-    q->lg = dest ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
++    q->lg = dest && !dest->mask ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+     q->ws = NULL;
+     q->buf = NULL;
+ }
+@@ -3228,3 +3258,23 @@
+ 	}
+     }
+ }
++
++void xtx_test_rect(const sctx *S, const int *a, int na, const int *b, int nb,
++                   const double *w, int threads, double *out)
++{
++    int *left = xtx_alloc(S->p, sizeof(int)), *right = xtx_alloc(S->p, sizeof(int));
++    int *nexta = xtx_alloc(na, sizeof(int)), *nextb = xtx_alloc(nb, sizeof(int));
++    int *mask = xtx_alloc(S->nt, sizeof(int));
++    for (int i = 0; i < S->p; ++i) left[i] = right[i] = -1;
++    for (int i = 0; i < na; ++i) { nexta[i] = left[a[i]]; left[a[i]] = i; }
++    for (int i = 0; i < nb; ++i) { nextb[i] = right[b[i]]; right[b[i]] = i; }
++    for (int i = 0; i < S->nt; ++i) {
++        mask[i] = 0;
++        for (int j = 0; j < S->t[i].count; ++j) {
++            int k = S->t[i].off + j;
++            mask[i] |= (left[k] >= 0) + 2 * (right[k] >= 0);
++        }
++    }
++    gram_projection dest = {na * nb, NULL, NULL, out, NULL, mask, left, right, nexta, nextb, na};
++    run_gram(S, w, 0, 0, threads, S->p, S->p, out, NULL, &dest, NULL);
++}

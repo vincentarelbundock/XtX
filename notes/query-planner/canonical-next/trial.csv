@@ -1,0 +1,8 @@
+form,median_ms,max_allocation,plan
+"diag(crossprod(X))",0.000,8240,"diagonal+collect"
+"diag(crossprod(X, X))",0.000,8240,"diagonal+collect"
+"diag(crossprod(X, Y))",3.000,8388656,"together+call+drop+collect"
+"diag(crossprod(x = X))",5.000,8388656,""
+"diag(t(X) %*% X)",3.000,8388656,""
+"crossprod(X, X)[, 5]",0.000,8240,"selection+collect"
+"list(g = crossprod(X, X), d = diag(crossprod(X, X)))",3.000,8388656,"together+copy+collect"

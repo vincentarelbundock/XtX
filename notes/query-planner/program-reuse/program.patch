@@ -1,0 +1,116 @@
+--- a/src/XtX/_core.c
++++ b/src/XtX/_core.c
+@@ -58,0 +59 @@
++    size_t bytes;
+@@ -62,0 +64,39 @@
++/* Isolated scratch lifetime investigation. Each compiled expression owns
++   spare blocks, without owning the arrays used for an individual call. */
++typedef struct {
++    xtx_expr_program prog;
++    int ops[3*XTX_EXPR_MAX], inputs, busy, keep;
++    xtx_len lengths[XTX_EXPR_MAX];
++    arena_block *spare;
++    size_t bytes, allocs, reused, compiles;
++} execution;
++
++static XTX_TLS execution *current;
++
++static void destroy_execution(PyObject *capsule) {
++    execution *e = PyCapsule_GetPointer(capsule,"execution");
++    while (e->spare) {
++        arena_block *b = e->spare;
++        e->spare = b->prev;
++        free(b);
++    }
++    free(e);
++}
++
++static PyObject *new_execution(PyObject *self, PyObject *arg) {
++    execution *e = calloc(1,sizeof(execution));
++    if (!e) return PyErr_NoMemory();
++    e->keep = arg == Py_True;
++    PyObject *obj = PyCapsule_New(e, "execution", destroy_execution);
++    if (!obj) free(e);
++    return obj;
++}
++
++static PyObject *execution_stats(PyObject *self, PyObject *arg) {
++    execution *e = PyCapsule_GetPointer(arg,"execution");
++    if (!e) return NULL;
++    if (e->busy) return PyErr_Format(PyExc_RuntimeError,"busy");
++    return Py_BuildValue("nnnn", (Py_ssize_t)e->compiles,(Py_ssize_t)e->bytes,
++                          (Py_ssize_t)e->allocs,(Py_ssize_t)e->reused);
++}
++
+@@ -75 +115,4 @@
+-	free(b);
++        if (current && current->keep) {
++            b->prev = current->spare;
++            current->spare = b;
++        } else free(b);
+@@ -83 +126,19 @@
+-    arena_block *b = (arena_block *) malloc(sizeof(arena_block) + (bytes ? bytes : 1));
++    if (bytes > SIZE_MAX - sizeof(arena_block)) xtx_error("cannot allocate scratch");
++    arena_block *b = NULL;
++    if (current && current->spare) {
++        b = current->spare;
++        current->spare = b->prev;
++        if (b->bytes < bytes) {
++            current->bytes -= b->bytes;
++            free(b);
++            b = NULL;
++        } else current->reused++;
++    }
++    if (!b) {
++        b = malloc(sizeof(arena_block) + (bytes ? bytes : 1));
++        if (b) b->bytes = bytes;
++        if (current) {
++            current->allocs++;
++            if (current->keep) current->bytes += bytes;
++        }
++    }
+@@ -3972,2 +4033,9 @@
+-    (void) self;
+-    if (!PyArg_ParseTuple(args, "OOO!O!iiii|O!", &x, &b, &PyArray_Type, &ops,
++    execution *e = NULL;
++    PyObject *cap;
++    if (PyTuple_GET_SIZE(args) == 9 && PyCapsule_CheckExact(PyTuple_GET_ITEM(args,8))) {
++        if (!PyArg_ParseTuple(args, "OOO!O!iiiiO", &x, &b, &PyArray_Type, &ops,
++                              &PyTuple_Type, &inputs, &g, &h, &sum, &threads, &cap)) return NULL;
++        e = PyCapsule_GetPointer(cap,"execution");
++        if (!e) return NULL;
++        if (e->busy || current) return PyErr_Format(PyExc_RuntimeError,"execution already active");
++    } else if (!PyArg_ParseTuple(args, "OOO!O!iiii|O!", &x, &b, &PyArray_Type, &ops,
+@@ -3992,2 +4060,21 @@
+-    if ((!panel || PyArray_NDIM(panel) == 1 || PyArray_DIM(ops, 0)) && !xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
+-                       (int) count, values, NULL, lengths, g, h, sum)) goto done;
++    int nodes = (int) PyArray_DIM(ops,0);
++    const int *words = PyArray_DATA(ops);
++    if (e && e->compiles) {
++        if (nodes != e->prog.nodes || n != e->prog.n || g != e->prog.g || h != e->prog.h ||
++            sum != e->prog.sum || count != e->inputs || memcmp(e->ops,words,3*nodes*sizeof(int)) ||
++            memcmp(e->lengths,lengths,count*sizeof(xtx_len))) goto done;
++        job.program = e->prog;
++        for (int i=0; i<nodes; i++) if (words[3*i] == XTX_EXPR_INPUT)
++            job.program.steps[i].input = values[words[3*i+1]];
++    } else if (!panel || PyArray_NDIM(panel) == 1 || nodes) {
++        if (!xtx_expr_init(&job.program, n, nodes, words, (int)count, values, NULL, lengths, g,h,sum))
++            goto done;
++        if (e) {
++            e->prog = job.program;
++            e->inputs = (int)count;
++            memcpy(e->ops, words, 3*nodes*sizeof(int));
++            memcpy(e->lengths,lengths,count*sizeof(xtx_len));
++            for (int i=0; i<nodes; i++) e->prog.steps[i].input = NULL;
++            e->compiles++;
++        }
++    }
+@@ -4051 +4138,4 @@
+-    if (run_core(do_expr, &job) == 0 && job.ok)
++    if (e) { current = e; e->busy = 1; }
++    int status = run_core(do_expr, &job);
++    if (e) { current = NULL; e->busy = 0; }
++    if (status == 0 && job.ok)
+@@ -4571,0 +4662,2 @@
++    {"execution", new_execution, METH_O, "Trial"},
++    {"execution_stats", execution_stats, METH_O, "Trial"},

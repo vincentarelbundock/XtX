@@ -1,0 +1,138 @@
+--- a/c/src/contract.c
++++ b/c/src/contract.c
+@@ -225,0 +226,63 @@
++/* Build a joint level table only for valid (x,y) pairs. Distinct levels of
++   shared variables can never occur in the same row. Keep the admission test
++   unchanged so an explicit contrast and its map see the same workspace cap. */
++static double *mapped_pair(const sterm *A, const sterm *B, const int *ca, const int *cb,
++                           const double *V, int p, xtx_qpair *pair)
++{
++    int nx, pos[SMAXC], stride[SMAXC];
++    int Lx = xtx_core_extra_factors(A, B, &nx, pos, stride);
++    /* Only trust sharing when both terms read exactly the same codes. */
++    for (int f = 0; f < A->nf; f++)
++        for (int g = 0; g < B->nf; g++)
++            if (A->fvar[f] == B->fvar[g] &&
++                (A->code[f] != B->code[g] || A->nrc[f] != B->nrc[g] || A->adj[f] != B->adj[g]))
++                Lx = B->L;
++    pair->extra = Lx;
++    double *M = xtx_alloc((size_t) A->L * Lx * A->ns * B->ns, sizeof(double));
++    if (Lx == B->L) {
++        double *m = M;
++        for (int v = 0; v < B->ns; v++)
++            for (int u = 0; u < A->ns; u++)
++                for (int y = 0; y < B->L; y++)
++                    for (int x = 0; x < A->L; x++)
++                        *m++ = symmetric_entry(V, p, ca[u + (xtx_len) A->ns * x],
++                                               cb[v + (xtx_len) B->ns * y]);
++        return M;
++    }
++    if (Lx > 1) {
++        int *right = xtx_alloc(B->L, sizeof(int));
++        for (int y = 0; y < B->L; y++) {
++            int z = 0;
++            for (int k = 0; k < nx; k++) {
++                int g = pos[k];
++                z += y / B->lstride[g] % B->nrc[g] * stride[k];
++            }
++            right[y] = z;
++        }
++        pair->right = right;
++    }
++    /* A contributes the shared digits of y. The extra coordinates fill
++       the remaining digits. Keep numeric and term accumulation order. */
++    for (int x = 0; x < A->L; x++) {
++        int shared = 0;
++        for (int g = 0; g < B->nf; g++)
++            for (int f = 0; f < A->nf; f++)
++                if (B->fvar[g] == A->fvar[f]) {
++                    shared += x / A->lstride[f] % A->nrc[f] * B->lstride[g];
++                    break;
++                }
++        for (int z = 0; z < Lx; z++) {
++            int y = shared;
++            for (int k = 0; k < nx; k++) {
++                int g = pos[k];
++                y += z / stride[k] % B->nrc[g] * B->lstride[g];
++            }
++            for (int v = 0; v < B->ns; v++)
++                for (int u = 0; u < A->ns; u++)
++                    M[x + (size_t) A->L * (z + (size_t) Lx * (u + (size_t) A->ns * v))] =
++                        symmetric_entry(V, p, ca[u + (xtx_len) A->ns * x], cb[v + (xtx_len) B->ns * y]);
++        }
++    }
++    return M;
++}
++
+@@ -242 +305 @@
+-    /* The pair list uses two int-indexed slots per pair. */
++    /* Form the number of term pairs without overflowing int. */
+@@ -339 +402 @@
+-    int *pairs = (int *) xtx_alloc(at_least_one(2 * (xtx_len) np), sizeof(int));
++    xtx_qpair *pairs = xtx_alloc(at_least_one(np), sizeof(xtx_qpair));
+@@ -347,14 +410,8 @@
+-	    pairs[2 * j] = s;
+-	    pairs[2 * j + 1] = t;
+-	    double *M = (double *) xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
+-	    ptab[j] = M;
+-	    if (mapped) {
+-		for (int v = 0; v < Tt->ns; v++)
+-		    for (int u = 0; u < Ts->ns; u++)
+-			for (int y = 0; y < Lt; y++)
+-			    for (int x = 0; x < Ls; x++)
+-				*M++ = symmetric_entry(V, p, cols[s][u + (xtx_len) Ts->ns * x],
+-						       cols[t][v + (xtx_len) Tt->ns * y]);
+-		continue;
+-	    }
+-	    void *scratch = xtx_mark();
++	    pairs[j] = (xtx_qpair){s, t, Lt, NULL};
++            if (mapped) {
++                ptab[j] = mapped_pair(Ts, Tt, cols[s], cols[t], V, p, &pairs[j]);
++                continue;
++            }
++            double *M = xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
++            ptab[j] = M;
++            void *scratch = xtx_mark();
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -2529 +2529 @@
+-     Mpair[[j]] [L_s, L_t, ns_s, ns_t] for the pair pairs[, j] = (s, t),
++     Mpair[[j]] [L_s, extra, ns_s, ns_t] for the pair pairs[j] = (s, t),
+@@ -2536 +2536 @@
+-			  const double *const *stab_in, int np, const int *pr,
++			  const double *const *stab_in, int np, const xtx_qpair *pr,
+@@ -2647 +2647 @@
+-	    int s = pr[2 * j], t = pr[2 * j + 1];
++	    int s = pr[j].s, t = pr[j].t;
+@@ -2651 +2651 @@
+-	    size_t Ls = (size_t) Ts->L, Lt = (size_t) Tt->L;
++	    size_t Ls = (size_t) Ts->L, Lt = (size_t) pr[j].extra;
+@@ -2659,2 +2659,11 @@
+-		    for (int r = 0; r < nb; r++)
+-			ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]];
++		    if (Lt == 1) {
++                        for (int r = 0; r < nb; r++)
++                            ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r]];
++                    } else if (pr[j].right) {
++                        const int *right = pr[j].right;
++                        for (int r = 0; r < nb; r++)
++                            ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * right[Ft[r]]];
++                    } else {
++                        for (int r = 0; r < nb; r++)
++                            ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]];
++                    }
+--- a/c/include/xtx_core.h
++++ b/c/include/xtx_core.h
+@@ -472,0 +473,4 @@
++/* A pair's level dimensions are [S.t[s].L, extra]. For mapped shared
++   factors the right index contains only levels absent from the left. */
++typedef struct { int s, t, extra; const int *right; } xtx_qpair;
++
+@@ -476,2 +480,2 @@
+-   [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
+-   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
++   [L_t, ns_t, ns_t], and for each pair j = (pairs[j].s, pairs[j].t) of
++   terms with factors, s < t, Mpair[j] [L_s, extra, ns_s, ns_t]. With coef
+@@ -480 +484 @@
+-			  const double *const *Mself, int np, const int *pairs,
++			  const double *const *Mself, int np, const xtx_qpair *pairs,

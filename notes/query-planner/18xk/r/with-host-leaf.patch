@@ -1,0 +1,116 @@
+--- a/r/R/graph_dense.R
++++ b/r/R/graph_dense.R
+@@ -24,11 +24,11 @@
+ xtx_block_cross <- function(f, x, y = NULL) {
+     graph <- xtx_graph_context$current
+     if (!is.null(graph) && !graph$compress && identical(f, base::crossprod) && xtx_plain_matrix(x) &&
+-        (is.null(y) || (!is.object(y) && is.double(y) && (is.null(dim(y)) || is.matrix(y)) &&
++        (is.null(y) || xtx_graph_node(y) || (!is.object(y) && is.double(y) && (is.null(dim(y)) || is.matrix(y)) &&
+                          NROW(y) == nrow(x) && NCOL(y) > 0L))) {
+         args <- list(xtx_plain_design(graph, x))
+         if (!is.null(y)) args[[2L]] <- y
+-        return(xtx_graph_add(graph, "crossprod", xtx_plain_gram, args, TRUE, host_leaf = TRUE))
++        return(xtx_graph_add(graph, "crossprod", xtx_plain_gram, args, TRUE, host_leaf = !xtx_graph_node(y)))
+     }
+     if (nargs() == 2L) f(x) else f(x, y)
+ }
+@@ -38,12 +38,13 @@
+ xtx_block_product <- function(f, x, y, transpose = NULL) {
+     graph <- xtx_graph_context$current
+     if (!is.null(graph) && !graph$compress && identical(f, base::`%*%`)) {
+-        if (xtx_plain_matrix(x) && is.null(transpose) && xtx_plain_matrix(y) &&
+-            ncol(x) == nrow(y) && ncol(x) == ncol(y)) {
++        if (xtx_plain_matrix(x) && is.null(transpose) && (
++            (!is.object(y) && is.double(y) && is.null(dim(y)) && length(y) == ncol(x)) ||
++            (xtx_plain_matrix(y) && ncol(x) == nrow(y) && ncol(x) == ncol(y)))) {
+             return(xtx_graph_add(graph, "%*%", xtx_plain_left, list(xtx_plain_design(graph, x), y), host_leaf = TRUE))
+         }
+         if (xtx_graph_node(x) && identical(x$fun, xtx_plain_left) && identical(x$graph, graph) &&
+-            identical(transpose, base::t) &&
++            identical(transpose, base::t) && is.matrix(x$args[[2L]]) &&
+             xtx_plain_matrix(y) && identical(utils::gethash(graph$plain, y), x$args[[1L]])) {
+             return(xtx_graph_add(graph, "%*%", xtx_plain_right, list(x, t(x$args[[1L]]))))
+         }
+--- a/r/R/graph_plan.R
++++ b/r/R/graph_plan.R
+@@ -17,6 +17,16 @@
+     n <- length(args)
+     nms <- names(args)
+     if (is.null(nms)) {
++        if (op == "drop" && n == 1L) return(list("vector", args))
++        ## Attach the dense role to the planner edge only. Base multiplication
++        ## still sees the original matrix on refusal or when this result escapes.
++        if (op == "*" && n == 2L && !is.null(graph$plain)) {
++            j <- if (xtx_graph_node(args[[1L]])) 2L else 1L
++            if (xtx_plain_matrix(args[[j]])) {
++                d <- utils::gethash(graph$plain, args[[j]])
++                if (!is.null(d)) return(list("row_scale", list(d, args[[3L-j]])))
++            }
++        }
+         k <- if (n == 1L) xtx_plan_unary[op] else if (n == 2L) xtx_plan_binary[op] else NA
+         if (!is.na(k)) return(list(k, args))
+     }
+@@ -207,7 +217,16 @@
+     out <- ids[at]
+     ops <- ids[at + m]
+     roots <- ids[at + 2L * m]
+-    z <- xtx_run_program(ids, get, X, ids[2L], 4L + 4L * m, k, cbind(ops, roots))
++    plain <- inherits(X, "xtx_matrix") && isTRUE(X$plain)
++    off <- 4L + 4L * m
++    ## A deferred response has no materialized dimnames. Decline a
++    ## labelled input if its column label might flow through arithmetic.
++    if (plain && any(vapply(nodes[out + 1L], function(node)
++        length(node$args) > 1L && xtx_graph_node(node$args[[2L]]), NA))) {
++        for (id in ids[off + seq_len(k)]) if (!is.null(dimnames(get(id)))) return(NULL)
++        if (!is.na(ids[2L]) && !is.null(dimnames(get(ids[2L])))) return(NULL)
++    }
++    z <- xtx_run_program(ids, get, X, ids[2L], off, k, cbind(ops, roots))
+     if (is.null(z)) return(NULL)
+     cn <- colnames(X)
+     kind <- the$plan$kind
+@@ -216,11 +235,12 @@
+         if (op == kind[["cross"]] || op == kind[["product"]]) {
+             yn <- xtx_response_label(nodes[[out[i] + 1L]]$args[[2L]])
+             dim(z[[i]]) <- c(length(z[[i]]), 1L)
+-            if (inherits(X, "xtx_matrix") && isTRUE(X$plain)) {
++            if (plain) {
+                 axis <- if (op == kind[["cross"]]) 2L else 1L
+                 y <- nodes[[out[i] + 1L]]$args[[2L]]
+-                dn <- c((dimnames(X) %||% list(NULL, NULL))[axis],
+-                        (dimnames(y) %||% list(NULL, NULL))[2L])
++                rhs <- if (!xtx_graph_node(y)) dimnames(y)
++                dn <- c((dimnames(X$dense) %||% list(NULL, NULL))[axis],
++                        (rhs %||% list(NULL, NULL))[2L])
+                 if (!is.null(dn[[1L]]) || !is.null(dn[[2L]])) dimnames(z[[i]]) <- dn
+             } else if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
+             else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
+@@ -238,14 +258,26 @@
+     off <- 12L + 3L * m
+     ## A stored row result must preserve its host attributes. Defer custom
+     ## attributes and labels from the response to ordinary arithmetic.
+-    if (m) for (id in ids[off + seq_len(ids[11L])]) {
++    plain <- isTRUE(X$plain)
++    ## A named response or live row with labels may inherit dimensions
++    ## from either arithmetic operand. Preserve the host's precedence.
++    if (plain && m && !is.null(rownames(X))) return(NULL)
++    if (plain && !is.na(ids[5L]) && !is.null(dimnames(get(ids[5L])))) return(NULL)
++    if (m || plain) for (id in ids[off + seq_len(ids[11L])]) {
+         if (length(setdiff(names(attributes(get(id))), "dim"))) return(NULL)
+     }
+     z <- xtx_run_program(ids, get, X, ids[5L], off, ids[11L], ids[c(7L, 6L, 8L, at + m)] + 1L)
+     if (is.null(z)) return(NULL)
+     cn <- colnames(X)
+-    dimnames(z$rhs) <- list(cn, xtx_response_label(nodes[[ids[2L] + 1L]]$args[[2L]]))
+-    if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
++    if (plain) {
++        if (!is.null(cn)) {
++            dimnames(z$rhs) <- c(dimnames(X$dense)[2L], list(NULL))
++            if (!is.null(z$gram)) dimnames(z$gram) <- dimnames(X$dense)[c(2L, 2L)]
++        }
++    } else {
++        dimnames(z$rhs) <- list(cn, xtx_response_label(nodes[[ids[2L] + 1L]]$args[[2L]]))
++        if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
++    }
+     if (ids[10L]) z$value <- as.integer(z$value)
+     for (i in seq_len(m)) if (ids[at[i] + 2L*m] == 2L) {
+         dim(z[[3L+i]]) <- c(nrow(X), 1L)

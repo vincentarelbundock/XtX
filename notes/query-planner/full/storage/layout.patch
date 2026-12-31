@@ -1,0 +1,109 @@
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -423 +423 @@
+-static dpart dense_part(const sctx *S, const int *skip)
++static dpart panel(const sctx *S, const int *skip, int ld)
+@@ -433 +433 @@
+-    P.buf = P.q > 0 ? (double *) xtx_alloc((size_t) BLOCK * P.q, sizeof(double)) : NULL;
++    P.buf = P.q > 0 ? (double *) xtx_alloc((size_t) ld * P.q, sizeof(double)) : NULL;
+@@ -436,0 +437,7 @@
++static dpart dense_part(const sctx *S, const int *skip) { return panel(S, skip, BLOCK); }
++
++static int gram_ld(const sctx *S)
++{
++    return S->n && S->n < BLOCK ? (int) S->n : BLOCK;
++}
++
+@@ -1362,2 +1369 @@
+-    gplan G;
+-    G.squares = NULL;
++    gplan G = {0};
+@@ -1369 +1375,4 @@
+-    int nt = S->nt;
++    /* Packed numeric products need no distinct factor moments. */
++    int nt = S->nt, t0 = 0;
++    while (t0 < nt && P->off[t0] >= 0) t0++;
++    if (t0 == nt) return G;
+@@ -1534 +1543 @@
+-    int qd = P->q, *Fx = ws->Fx;
++    int ld = gram_ld(S), qd = P->q, *Fx = ws->Fx;
+@@ -1546,2 +1555,2 @@
+-		double *N = P->buf + (size_t) BLOCK * c;
+-		numeric_products(T, S->n, i0, nb, BLOCK, N);
++		double *N = P->buf + (size_t) ld * c;
++		numeric_products(T, S->n, i0, nb, ld, N);
+@@ -1551,2 +1560,2 @@
+-		    const double *x = P->buf + (size_t) BLOCK * c;
+-		    double *o = WB + (size_t) BLOCK * c;
++		    const double *x = P->buf + (size_t) ld * c;
++		    double *o = WB + (size_t) ld * c;
+@@ -1555,2 +1564,2 @@
+-	    const double *right = (w ? WB : P->buf) + (size_t) BLOCK * G->qa;
+-	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
++	    const double *right = (w ? WB : P->buf) + (size_t) ld * G->qa;
++	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, ld, ld, nb, lo, hi };
+@@ -1575 +1584 @@
+-	    const double *x = C->dense >= 0 ? P->buf + (size_t) BLOCK * C->dense :
++	    const double *x = C->dense >= 0 ? P->buf + (size_t) ld * C->dense :
+@@ -1578 +1587 @@
+-		double *o = ws->wN + (size_t) BLOCK * C->buf;
++		double *o = ws->wN + (size_t) ld * C->buf;
+@@ -1590,2 +1599,2 @@
+-	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) BLOCK * C->dense :
+-		C->wbuf >= 0 ? ws->wN + (size_t) BLOCK * C->wbuf : NULL;
++	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) ld * C->dense :
++		C->wbuf >= 0 ? ws->wN + (size_t) ld * C->wbuf : NULL;
+@@ -1593 +1602 @@
+-		double *o = ws->wN + (size_t) BLOCK * C->wbuf;
++		double *o = ws->wN + (size_t) ld * C->wbuf;
+@@ -1795 +1804 @@
+-    q->P = dense_part(S, NULL);
++    q->P = panel(S, NULL, gram_ld(S));
+@@ -1811 +1820 @@
+-static void gram_sum_workers(xtx_gram_sum *q, int T)
++static void gram_sum_workers(xtx_gram_sum *q, int T, double *direct)
+@@ -1814 +1823 @@
+-    int qd = q->P.q;
++    int qd = q->P.q, ld = gram_ld(&q->S);
+@@ -1820 +1829,2 @@
+-	W->P = t ? dense_part(&q->S, NULL) : q->P;
++	W->P = q->P;
++        if (t && qd) W->P.buf = xtx_alloc((size_t) ld * qd, sizeof(double));
+@@ -1824,2 +1834,2 @@
+-	W->Fx = (int *) xtx_alloc(BLOCK, sizeof(int));
+-	if (G->nbuf) W->wN = (double *) xtx_alloc((size_t) BLOCK * G->nbuf, sizeof(double));
++	W->Fx = (int *) xtx_alloc(ld, sizeof(int));
++	if (G->nbuf) W->wN = (double *) xtx_alloc((size_t) ld * G->nbuf, sizeof(double));
+@@ -1827 +1837 @@
+-	    W->WB = (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double));
++	    W->WB = (double *) xtx_alloc((size_t) ld * qd, sizeof(double));
+@@ -1834 +1844 @@
+-	ws[0].Gd = (double *) xtx_alloc((size_t) q->lg, sizeof(double));
++	ws[0].Gd = direct ? direct : (double *) xtx_alloc((size_t) q->lg, sizeof(double));
+@@ -1893 +1903,7 @@
+-    gram_sum_workers(&q, T);
++    /* An exact output layout lets worker zero accumulate in place. */
++    int direct = !K && !split && !dest && q.P.q == pa && pa == pb;
++    for (int t = 0; direct && t < q.S.nt; t++) {
++        const sterm *term = &q.S.t[t];
++        direct = !term->nf && term->off == q.P.off[t] && term->ns == term->count;
++    }
++    gram_sum_workers(&q, T, direct ? out : NULL);
+@@ -1895 +1911,13 @@
+-    gram_sum_assemble(&q, pa, pb, out, rhs, dest);
++    if (direct) {
++        double cost = 0;
++        for (int j = 0; j < pa; j++) {
++            for (int i = 0; i < j; i++) {
++                double x = out[i + (xtx_len) j * pa];
++                if (x == 0) out[i + (xtx_len) j * pa] = x = 0.;
++                out[j + (xtx_len) i * pa] = x;
++            }
++            xtx_len jj = (xtx_len) j * (pa + (xtx_len) 1);
++            if (out[jj] == 0) out[jj] = 0.;
++            xtx_contraction_work(&cost, 2. * (j + 1));
++        }
++    } else gram_sum_assemble(&q, pa, pb, out, rhs, dest);
+@@ -2076 +2104 @@
+-    gram_sum_workers(q, T);
++    gram_sum_workers(q, T, NULL);
