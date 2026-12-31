@@ -21,7 +21,7 @@ def _is_number(x: Any) -> bool:
 
 
 def _max_threads() -> int:
-    """The available threads: the processors or OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
+    """The available threads: the processors reported by OpenMP or the configured team size, capped by OMP_THREAD_LIMIT; one in a forked process."""
     return _core.max_threads()
 
 
@@ -82,14 +82,15 @@ def options(**kwargs: Any) -> dict[str, Any]:
         between 0 and 1 of them (rounded up). The default is half of the
         available threads, rounded up, or fewer in a container with a smaller
         CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. The available
-        threads are the processors, or ``OMP_NUM_THREADS`` when it is
+        threads are the processors OpenMP reports, or ``OMP_NUM_THREADS`` when it is
         set, capped by the environment variable
         ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
         the one that imported XtX, one. A larger count is capped.
         ``XtX.options()["threads"]`` is the number in use. Results are the
         same for a given number of threads, whatever the machine.
 
-        This is not the number of threads of SciPy's BLAS. While several
+        Sibling hardware threads can share a core. In a restricted job, set the
+        BLAS thread limit separately before starting Python. While several
         threads of XtX split the rows, the BLAS of SciPy's wheels
         (OpenBLAS, or Apple's Accelerate since macOS 15) is kept to one
         thread, then given back its threads. With one thread of XtX, it
