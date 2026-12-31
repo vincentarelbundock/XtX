@@ -2,8 +2,9 @@
 
 **Unverified private draft.** Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
-to local designs or DuckDB and choose outputs at each call. The examples
-below illustrate the intended contract.
+to local designs or DuckDB. At binding, choose whether to reduce over
+all rows or separately by group. At each call, choose which answers to
+return. The examples below illustrate the intended contract.
 
 R braced blocks now accept straight-line algebra. Put helper calls and
 control flow outside the block. The named form of `design_fuse()` and
@@ -25,7 +26,7 @@ logistic <- function(X, b, y) {
 }
 
 bind <- XtX:::xtx_compile_rows(logistic, fixed = "y")
-d <- data.frame(x = mtcars$wt, y = as.double(mtcars$am))
+d <- data.frame(x = mtcars$wt, y = as.double(mtcars$am), cluster_id = mtcars$cyl)
 M <- model.matrix(~ x, d)
 X <- design_matrix(~ x, d)
 b <- c(0.1, -0.2)
@@ -35,11 +36,20 @@ local_step <- bind(X, fixed = list(y = y))
 both <- local_step(b = b)
 only_score <- local_step(b = b, outputs = "gradient")
 
+group_step <- bind(X, fixed = list(y = y), by = d$cluster_id)
+grouped <- group_step(b = b)
+scores <- grouped$gradient
+from_scores <- crossprod(scores)
+local_meat <- group_step(b = b, meat = TRUE)$gradient
+
 con <- DBI::dbConnect(duckdb::duckdb())
 DBI::dbWriteTable(con, "cars", d)
 D <- design_matrix(~ x, con, table = "cars")
 remote_step <- bind(D, fixed = list(y = "y"))
 remote_score <- remote_step(b = b, outputs = "gradient")
+
+group_db <- bind(D, fixed = list(y = "y"), by = "cluster_id")
+remote_meat <- group_db(b = b, outputs = "gradient", meat = TRUE)$gradient
 DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 
@@ -72,17 +82,57 @@ local_step = plan.bind(X, fixed={"y": y})
 both = local_step(b=b)
 only_score = local_step(b=b, outputs="gradient")
 
+cluster_id = np.arange(len(y)) % 4
+group_step = plan.bind(X, fixed={"y": y}, by=cluster_id)
+grouped = group_step(b=b)
+scores = grouped["gradient"]
+from_scores = scores.T @ scores
+local_meat = group_step(b=b, meat=True)["gradient"]
+
 import duckdb
 import pandas as pd
 from formulaic import model_matrix
 
-d = pd.DataFrame({"x": M[:, 1], "y": y})
+d = pd.DataFrame({"x": M[:, 1], "y": y, "cluster_id": cluster_id})
 with duckdb.connect() as con:
     con.execute("CREATE TABLE observations AS SELECT * FROM d")
     D = model_matrix("~ x", con.table("observations"), materializer=XtX.FormulaicMaterializer)
     remote_step = plan.bind(D, fixed={"y": "y"})
     remote_score = remote_step(b=b, outputs="gradient")
+
+    group_db = plan.bind(D, fixed={"y": "y"}, by="cluster_id")
+    remote_meat = group_db(b=b, outputs="gradient", meat=True)["gradient"]
 ```
+
+## Grouped reductions and clustered scores
+
+Use `by` at binding to change the unit of aggregation without changing
+the estimator. In memory, pass one nonmissing key per observation. For
+DuckDB, pass the name of a source column. Ordinary grouped calls return
+the sorted group labels in `keys`. The first axis of each output follows
+that order. For G groups and designs with p and q columns, the shapes are
+
+| Reduction | All rows | Grouped |
+|---|---|---|
+| Sum | Scalar | G |
+| Score | p | G × p |
+| Weighted product | p × q | G × p × q |
+
+In the logistic examples each row of `scores` is a cluster's contribution
+to the gradient of the negative log likelihood. If S stacks those rows,
+the middle matrix of the cluster sandwich is SᵀS. The examples show two
+ways to obtain it. Compute `from_scores` when the individual scores are
+also useful. Request `meat` directly when only the p × p matrix is needed.
+DuckDB then computes both reductions and sends back the final matrix
+without transferring the keys or per-cluster scores.
+
+The `meat` option requires grouping. It selects every score by default,
+or just the scores named in `outputs`. It returns one matrix per selected
+score under the original output label. With several score vectors this
+leaves out cross-products between different scores. To form a joint
+matrix, request the grouped scores together, concatenate them by column
+and take their cross-product. Apply any small-sample correction and the
+outer sandwich factors separately.
 
 ## Products without a predictor
 
@@ -225,10 +275,12 @@ with duckdb.connect() as con:
   source and included rows. Supply numeric column names or simple column
   references such as `design_column(D, "y")` or `D.column("y")`. Keep
   the connection open and the source unchanged while using the binding.
+- Reserve `outputs` and `meat` for call options and `keys` for the labels
+  of grouped results.
 - At each call, supply all coefficient vectors and varying inputs by name.
   A coefficient vector has one entry per column of its design. Use plain
   vectors, since a column matrix changes broadcasting in NumPy.
-- By default the step returns every output in declaration order. Select
+- With `meat` off, the step returns every output in declaration order by default. Select
   any nonempty subset by name. A sum is a scalar. A score has one entry
   per column of its design. A weighted product has one row per column of
   the left design and one column per column of the right design. Only a
@@ -270,13 +322,20 @@ a fallback that silently runs an unsupported function.
 The host readers emit numbered operations for the [C planner](../../c/src/plan.c).
 Each projection names a design and a coefficient vector. Each reduction
 identifies its row expression and the designs needed to form its result.
-The selected results determine which expressions are active.
+The compiled plan contains input slots and instructions. Binding supplies
+the data and, when requested, group membership. The caller selects output
+records in the desired order. Their dependencies determine which row
+expressions are active. The same plan can therefore serve a full iteration,
+a likelihood-only trial and a separate grouped score calculation.
 
 Local prepared functions and captured row programs use one general
 executor for the collection of reductions. Ordinary calls retain the
 callback kernels. For a DuckDB binding, `xtx_rows_sql` renders a query
 over the common source with the projections and selected reductions.
-The two backends consume the same compiled instructions.
+The two backends consume the same compiled instructions. For grouped
+calls the local executor takes integer group codes. The SQL renderer
+groups by a quoted source column and can aggregate the resulting scores
+again for `meat`.
 
 ## Earlier experiments
 

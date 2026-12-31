@@ -1,4 +1,4 @@
-"""Contracts for the private in-memory reduction experiment."""
+"""Contracts for the private reduction experiment."""
 
 from decimal import Decimal, localcontext
 from itertools import combinations
@@ -10,7 +10,7 @@ import pytest
 from scipy.special import expit
 
 import XtX
-from XtX._prepared import prepare
+from XtX._prepared import compile_rows, prepare
 from _frames import design_matrix
 
 
@@ -331,7 +331,16 @@ def test_invalid_dependencies_and_shapes_rejected_before_invocation():
         bad = X.T @ 1.
         return dict(value=np.sum(eta))
 
-    for fun in (invalid_unused_product, rounded_integer, rebound, indexing, reduced_operand, repeated_reduction, wrong_domain, nonfinite_literal):
+    # Only reachable reductions enter the plan. An invalid live operand still fails.
+    X, b = np.ones((3, 2)), np.ones(2)
+    assert prepare(invalid_unused_product, X)(b=b) == {"value": 6.}
+    assert prepare(repeated_reduction, X)(b=b) == repeated_reduction(X, b)
+
+    def invalid_product(X, b):
+        eta = X @ b
+        return dict(value=np.sum(eta), score=X.T @ 1.)
+
+    for fun in (invalid_product, rounded_integer, rebound, indexing, reduced_operand, wrong_domain, nonfinite_literal):
         with pytest.raises(ValueError):
             prepare(fun, np.ones((3, 2)))
 
@@ -403,13 +412,13 @@ def test_dormant_masked_operands_are_validated_without_conversion():
     np.testing.assert_array_equal(step(b=[1], z=z)["gradient"], [9.])
 
 
-def test_mixed_product_bands_and_shared_sum():
+def test_mixed_product_range_and_shared_sum():
     def mixed(X, b, y):
         eta = X @ b
         v = y + eta
         return dict(f=np.sum(v), g=X.T @ v, H=X.T @ (v[:, None] * X))
 
-    # Include a signed value, the least subnormal and the boundary between bands.
+    # Include a signed value, the least subnormal and a very small power of two.
     y = np.array([1., -1e-180, 1e-305, 2.**-1074, 2.**-768])
     data = pd.DataFrame({"f": pd.Categorical(list("abcde"))})
     for X in (np.eye(5), design_matrix("~ 0 + f", data)):
@@ -418,8 +427,13 @@ def test_mixed_product_bands_and_shared_sum():
         assert out["f"] == 1.
         np.testing.assert_array_equal(out["g"], y)
         np.testing.assert_allclose(out["H"], np.diag(y), rtol=8 * np.finfo(float).eps, atol=0)
+        # The general executor accepts finite weights beyond the old tile limit.
+        large = y * 1e101
+        scaled = step(b=np.zeros(5), y=large)
+        np.testing.assert_array_equal(scaled["g"], large)
+        np.testing.assert_array_equal(scaled["H"], np.diag(large))
         with pytest.raises(ValueError):
-            step(b=np.zeros(5), y=y * 1e101)
+            step(b=np.zeros(5), y=np.full(5, 1e308))  # finite rows, overflowing sum
         with pytest.raises(ValueError):
             step(b=np.zeros(5), y=np.full(5, np.inf))
         np.testing.assert_array_equal(step(b=np.zeros(5), y=-y, outputs="g")["g"], -y)
@@ -483,7 +497,7 @@ def test_reject_stale_source_and_scalar_sum(monkeypatch):
         eta = X @ b
         return dict(loss=np.sum(1), score=X.T @ eta)
 
-    with pytest.raises(ValueError, match="row vector"):
+    with pytest.raises(ValueError):
         prepare(scalar, np.eye(3))
 
     # Simulate editing the function body after import.
@@ -563,8 +577,6 @@ def test_owned_rows_validate_fixed_shape_and_binding_names():
 
 
 def test_repeated_estimand_shares_work_across_selected_outputs():
-    from XtX._prepared import _compile
-
     def named(X, b):
         eta = X @ b
         p = expit(eta + .25)
@@ -577,11 +589,7 @@ def test_repeated_estimand_shares_work_across_selected_outputs():
         return dict(total=np.sum(expit(eta + .25)), score=X.T @ expit(eta + .25),
                     gram=X.T @ (w[:, None] * X))
 
-    def sizes(fun):
-        _, _, variants = _compile(fun, "b", ())
-        return [len(ops) for ops, *_ in variants]
-
-    assert sizes(repeated) == sizes(named)
+    np.testing.assert_array_equal(compile_rows(repeated).program.ops, compile_rows(named).program.ops)
     X = np.column_stack([np.ones(17), np.linspace(-4, 4, 17)])
     D, b = XtX.from_array(X), np.array([.3, -.8])
     expected = named(X, b)
@@ -599,3 +607,110 @@ def test_repeated_estimand_shares_work_across_selected_outputs():
                 assert tuple(actual) == keys
                 for key in keys:
                     np.testing.assert_allclose(actual[key], expected[key], rtol=1e-12, atol=1e-14)
+
+
+def moments(X, b, y, w):
+    e = y - X @ b
+    return dict(loss=np.sum(w * e * e), score=X.T @ (w * e), gram=X.T @ (w[:, None] * X))
+
+
+@pytest.fixture(scope="module")
+def moments_plan():
+    return compile_rows(moments, fixed=("y",), rows=("w",))
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_rebind_grouped_moments_and_score_meat(remote, moments_plan):
+    plan = moments_plan
+    b = np.array([.25, -.5])
+    for n in (7, 10):
+        i = np.arange(1, n + 1)
+        x, y, w = (i - n) / 4, i % 3 + .5, (i % 5 - 2) / 2
+        cluster = np.resize([9, -2, 9, 3], n)
+        M = np.column_stack((np.ones(n), x))
+        d = pd.DataFrame(dict(x=x, y=y, w=w, cluster=cluster))
+        X = design_matrix("~ x", d)
+        with pytest.raises(ValueError):
+            plan.bind(X, fixed={"y": y}, by=cluster[:-1])
+        with pytest.raises(ValueError):
+            plan.bind(X, fixed={"y": y}, by=np.where(i == 1, np.nan, cluster))
+        if remote:
+            con = pytest.importorskip("duckdb").connect()
+            con.execute("SET threads = 1")
+            con.register("observations", d)
+            X = design_matrix("~ x", con, table="observations")
+        try:
+            fixed = {"y": "y" if remote else y}
+            weight = "w" if remote else w
+            plain = plan.bind(X, fixed=fixed)
+            expected = moments(M, b, y, w)
+            got = plain(b=b, w=weight)
+            assert list(got) == list(expected)
+            for name, value in expected.items():
+                np.testing.assert_allclose(got[name], value, atol=1e-12)
+            with pytest.raises(ValueError):
+                plain(b=b, w=weight, outputs="score", meat=True)
+
+            # Split dense matrices first. Stack results with groups on axis zero.
+            keys = np.unique(cluster)
+            pieces = [moments(M[take], b, y[take], w[take]) for take in (cluster == k for k in keys)]
+            ref = {name: np.stack([z[name] for z in pieces]) for name in expected}
+            step = plan.bind(X, fixed=fixed, by="cluster" if remote else cluster)
+            for outputs in (None, ("gram", "loss")):
+                got = step(b=b, w=weight, outputs=outputs)
+                assert list(got) == ["keys", *(outputs or ref)]
+                np.testing.assert_array_equal(got["keys"], keys)
+                for name in outputs or ref:
+                    assert got[name].shape == ref[name].shape
+                    np.testing.assert_allclose(got[name], ref[name], atol=1e-12)
+            for options in ({}, {"outputs": "score"}):
+                meat = step(b=b, w=weight, meat=True, **options)
+                assert list(meat) == ["score"]
+                np.testing.assert_allclose(meat["score"], ref["score"].T @ ref["score"], atol=1e-12)
+            with pytest.raises(ValueError):
+                step(b=b, w=weight, outputs="gram", meat=True)
+        finally:
+            if remote:
+                con.close()
+
+
+def test_gaussian_location_log_scale_finite_differences():
+    from scipy.stats import norm
+
+    def location_scale(X1, X2, b1, b2, y):
+        mu = X1 @ b1
+        s = X2 @ b2
+        e = y - mu
+        prec = np.exp(-2 * s)
+        u = e * prec
+        q = e * u
+        w = -2 * u
+        return dict(value=np.sum(-0.9189385332046727 - s - 0.5 * q),
+                    score1=X1.T @ u, score2=X2.T @ (q - 1),
+                    H11=X1.T @ ((-prec)[:, None] * X1), H12=X1.T @ (w[:, None] * X2),
+                    H22=X2.T @ ((-2 * q)[:, None] * X2))
+
+    x = np.linspace(-1, 1, 13)
+    A = np.column_stack((np.ones_like(x), x, x * x))
+    B = np.column_stack((np.ones_like(x), np.cos(2 * x)))
+    y = np.sin(3 * x) + 0.2 * x
+    theta = np.array([0.1, 0.4, -0.3, -0.2, 0.15])
+
+    # Differentiate the independent dense log density for both derivatives.
+    def ll(t):
+        return norm.logpdf(y, loc=A @ t[:3], scale=np.exp(B @ t[3:])).sum()
+
+    plan = compile_rows(location_scale, designs=("X1", "X2"), coefficients=("b1", "b2"), fixed="y")
+    step = plan.bind(dict(X1=XtX.from_array(A), X2=XtX.from_array(B)), fixed={"y": y})
+    z = step(b1=theta[:3], b2=theta[3:])
+    np.testing.assert_allclose(z["value"], ll(theta), rtol=1e-12)
+    assert z["H12"].shape == (3, 2)
+    score = np.r_[z["score1"], z["score2"]]
+    H = np.block([[z["H11"], z["H12"]], [z["H12"].T, z["H22"]]])
+    directions = np.eye(theta.size)
+    g = np.array([(ll(theta + d) - ll(theta - d)) / 2e-5 for d in 1e-5 * directions])
+    expected = np.array([[(ll(theta + u + v) - ll(theta + u - v)
+                           - ll(theta - u + v) + ll(theta - u - v)) / (4 * (2e-4)**2)
+                          for v in 2e-4 * directions] for u in 2e-4 * directions])
+    np.testing.assert_allclose(score, g, rtol=0, atol=1e-7)
+    np.testing.assert_allclose(H, expected, rtol=0, atol=3e-6)

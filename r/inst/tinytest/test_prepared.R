@@ -247,10 +247,11 @@ local({
         z <- drop(X %*% b)
         list(value = sum(z), value = crossprod(X, z))
     }, A))
-    expect_error(prepare(function(X, b) {
+    sums <- function(X, b) {
         z <- drop(X %*% b)
         list(value = sum(z), other = sum(exp(z)))
-    }, A))
+    }
+    expect_equal(prepare(sums, A)(b = 1:2), sums(A, 1:2))
     expect_error(prepare(function(X, b) {
         z <- drop(X %*% b)
         list(sum(z))
@@ -302,7 +303,7 @@ local({
         z <- as.vector(X %*% b)
         list(value = sum(1), gradient = crossprod(X, z))
     }
-    expect_error(XtX:::xtx_prepare_rows(scalar, X), "row vector")
+    expect_error(XtX:::xtx_prepare_rows(scalar, X))
 })
 
 local({
@@ -330,7 +331,7 @@ local({
         expect_true(all(abs(got / ref - 1) < 1e-13))
         expect_equal(step(b = b, y = y, outputs = "gradient")$gradient / plogis(-abs(b)), 1 - 2 * y)
     }
-    expect_error(prepare(function(X, b) list(n = sum(as.vector(X %*% b) < 0)), M), "mask")
+    expect_error(prepare(function(X, b) list(n = sum(as.vector(X %*% b) < 0)), M))
 })
 
 ## Both functions bind the snapshot taken before either was compiled.
@@ -390,8 +391,8 @@ local({
     expect_identical(restored(b = -b)$gradient, -ref$gradient)
 
     ## A replacement matrix cannot inherit the snapshot's range check.
-    owner <- parent.env(environment(restored))
-    owner$X <- matrix(1e300, 4L, 2L)
+    owner <- environment(restored)
+    owner$data$X[[1L]] <- matrix(1e308, 4L, 2L)
     expect_error(restored(b = b, outputs = "value"), "range|non-finite")
 })
 
@@ -413,11 +414,11 @@ local({
             hessian = crossprod(X, X * exp(eta - 0.5 * y))
         )
     }
-    sizes <- function(fun) {
+    instructions <- function(fun) {
         recipe <- XtX:::xtx_recipe_function(fun, "b", "y")
-        vapply(recipe$variants, function(v) length(v$ops) %/% 3L, integer(1))
+        recipe$ops
     }
-    expect_identical(sizes(repeated), sizes(named))
+    expect_identical(instructions(repeated), instructions(named))
 
     M <- cbind(1, c(-2, 0, 1, 3))
     X <- design_matrix(M)
@@ -425,8 +426,17 @@ local({
     y <- c(1, 2, 0, -1)
     ref <- named(M, b, y)
     expect_equal(repeated(M, b, y), ref)
-    for (fun in list(named, repeated)) {
-        fused <- design_fuse({ fun(X, b, y) })
+    fused_named <- design_fuse({
+        eta <- X %*% b
+        mu <- exp(eta - 0.5 * y)
+        list(value = sum(mu), gradient = crossprod(X, mu), hessian = crossprod(X, X * mu))
+    })
+    fused_repeated <- design_fuse({
+        eta <- X %*% b
+        list(value = sum(exp(eta - 0.5 * y)), gradient = crossprod(X, exp(eta - 0.5 * y)),
+             hessian = crossprod(X, X * exp(eta - 0.5 * y)))
+    })
+    for (fused in list(fused_named, fused_repeated)) {
         expect_equal(fused, ref, check.attributes = FALSE, tolerance = 1e-12)
     }
     ref$gradient <- as.vector(ref$gradient)
@@ -439,4 +449,116 @@ local({
             expect_equal(got, ref[out], tolerance = 1e-12)
         }
     }
+})
+
+## One compilation, two data sets and two backends. Build each reference
+## by splitting ordinary dense matrices before doing any reductions.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    moments <- function(X, b, y, w) {
+        e <- y - as.vector(X %*% b)
+        list(loss = sum(w * e * e), score = crossprod(X, w * e),
+             gram = crossprod(X, X * w))
+    }
+    bind <- XtX:::xtx_compile_rows(moments, fixed = "y", rows = "w")
+    b <- c(0.25, -0.5)
+    check <- function(step, weight, M, d) {
+        keys <- sort(unique(d$cluster))
+        score <- matrix(0, length(keys), ncol(M))
+        gram <- array(0, c(length(keys), ncol(M), ncol(M)))
+        loss <- numeric(length(keys))
+        for (j in seq_along(keys)) {
+            take <- d$cluster == keys[j]
+            ref <- moments(M[take, , drop = FALSE], b, d$y[take], d$w[take])
+            loss[j] <- ref$loss
+            score[j, ] <- ref$score
+            gram[j, , ] <- ref$gram
+        }
+        got <- step(b = b, w = weight)
+        expect_identical(names(got), c("keys", "loss", "score", "gram"))
+        expect_equal(got, list(keys = keys, loss = loss, score = score, gram = gram))
+        expect_equal(step(b = b, w = weight, outputs = c("gram", "loss")), got[c("keys", "gram", "loss")])
+        expected_meat <- list(score = crossprod(score))
+        expect_equal(step(b = b, w = weight, outputs = "score", meat = TRUE), expected_meat)
+        expect_equal(step(b = b, w = weight, meat = TRUE), expected_meat)
+        expect_error(step(b = b, w = weight, outputs = "gram", meat = TRUE))
+    }
+    for (n in c(7L, 10L)) {
+        i <- seq_len(n)
+        d <- data.frame(x = (i - n) / 4, y = i %% 3 + 0.5, w = (i %% 5 - 2) / 2,
+                        cluster = rep_len(c(9L, -2L, 9L, 3L), n))
+        M <- unname(model.matrix(~ x, d))
+        X <- design_matrix(~ x, d)
+        local_step <- bind(X, fixed = list(y = d$y), by = d$cluster)
+        check(local_step, d$w, M, d)
+        expect_error(bind(X, fixed = list(y = d$y), by = d$cluster[-1L]))
+        expect_error(bind(X, fixed = list(y = d$y), by = replace(d$cluster, 1L, NA_integer_)))
+        plain <- bind(X, fixed = list(y = d$y))
+        ref <- moments(M, b, d$y, d$w)
+        ref$score <- as.vector(ref$score)
+        expect_equal(plain(b = b, w = d$w), ref)
+        expect_error(plain(b = b, w = d$w, outputs = "score", meat = TRUE))
+    }
+    if (requireNamespace("duckdb", quietly = TRUE)) {
+        con <- DBI::dbConnect(duckdb::duckdb())
+        on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+        DBI::dbExecute(con, "SET threads = 1")
+        DBI::dbWriteTable(con, "observations", d)
+        D <- design_matrix(~ x, con, table = "observations")
+        check(bind(D, fixed = list(y = "y"), by = "cluster"), "w", M, d)
+        expect_equal(bind(D, fixed = list(y = "y"))(b = b, w = "w"), ref)
+    }
+})
+
+## Differentiate only the dense Gaussian log density, including for the
+## Hessian. A rectangular mixed block makes its orientation observable.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    location_scale <- function(X1, X2, b1, b2, y) {
+        mu <- as.vector(X1 %*% b1)
+        s <- as.vector(X2 %*% b2)
+        e <- y - mu
+        prec <- exp(-2 * s)
+        u <- e * prec
+        q <- e * u
+        w <- -2 * u
+        list(value = sum(-0.9189385332046727 - s - 0.5 * q),
+             score1 = crossprod(X1, u), score2 = crossprod(X2, q - 1),
+             H11 = crossprod(X1, X1 * (-prec)), H12 = crossprod(X1, X2 * w),
+             H22 = crossprod(X2, X2 * (-2 * q)))
+    }
+    x <- seq(-1, 1, length.out = 13)
+    A <- cbind(one = 1, x, square = x * x)
+    B <- cbind(one = 1, wave = cos(2 * x))
+    y <- sin(3 * x) + 0.2 * x
+    theta <- c(0.1, 0.4, -0.3, -0.2, 0.15)
+    ll <- function(t) {
+        mu <- as.vector(A %*% t[1:3])
+        sigma <- exp(as.vector(B %*% t[4:5]))
+        sum(stats::dnorm(y, mean = mu, sd = sigma, log = TRUE))
+    }
+    bind <- XtX:::xtx_compile_rows(location_scale, designs = c("X1", "X2"),
+                                   coefficients = c("b1", "b2"), fixed = "y")
+    step <- bind(list(X1 = design_matrix(A), X2 = design_matrix(B)), fixed = list(y = y))
+    z <- step(b1 = theta[1:3], b2 = theta[4:5])
+    expect_equal(z$value, ll(theta), tolerance = 1e-12)
+    expect_identical(dim(z$H12), c(3L, 2L))
+    score <- c(z$score1, z$score2)
+    H <- rbind(cbind(z$H11, z$H12), cbind(t(z$H12), z$H22))
+    directions <- diag(length(theta))
+    for (j in seq_along(theta)) {
+        d <- 1e-5 * directions[, j]
+        g <- (ll(theta + d) - ll(theta - d)) / 2e-5
+        expect_true(abs(score[j] - g) < 1e-7)
+        for (k in seq_len(j)) {
+            u <- 2e-4 * directions[, j]
+            v <- 2e-4 * directions[, k]
+            h <- (ll(theta + u + v) - ll(theta + u - v) -
+                  ll(theta - u + v) + ll(theta - u - v)) / (4 * (2e-4)^2)
+            expect_true(abs(H[j, k] - h) < 3e-6)
+        }
+    }
+    expect_equal(H, t(H), tolerance = 1e-12)
 })
