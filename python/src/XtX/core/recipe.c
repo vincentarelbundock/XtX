@@ -239,7 +239,7 @@ static int statement(parser *s)
 
 
 /* Each instruction refers only to earlier results. Trace backwards from
-   the requested outputs, then compact in order, retaining the input slots. */
+   the requested outputs, then compact in order, packing only active inputs. */
 static void variant(const parser *s, int mask)
 {
     xtx_recipe *r = s->out;
@@ -260,6 +260,11 @@ static void variant(const parser *s, int mask)
         dest[0] = op[0];
         dest[1] = op[0] < XTX_EXPR_ADD ? op[1] : map[op[1]];
         dest[2] = op[2] < 0 ? -1 : map[op[2]];
+        if (op[0] == XTX_EXPR_ETA) v->uses_eta = 1;
+        if (op[0] == XTX_EXPR_INPUT) {
+            v->slots[v->inputs] = op[1];
+            dest[1] = v->inputs++;
+        }
         map[i] = v->nodes++;
     }
     v->sum = v->g = v->h = -1;

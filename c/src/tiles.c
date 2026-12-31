@@ -796,15 +796,31 @@ static double stable_expit(double x)
     return x >= 0.0 ? 1.0 / (1.0 + tail) : tail / (1.0 + tail);
 }
 
+
+/* A product multiplier can lie below XTX_PRODUCT_LO even for a modest
+   predictor. Separate the linear reductions by magnitude, as for QR
+   responses. Each nonzero number is scaled into the safe interval by
+   an exact power of two. Keep original row values for other consumers. */
+static const int shifts[] = {0, 512, 896};
+
+static int band_copy(double *dst, const double *src, int n, int band)
+{
+    for (int i = 0; i < n; i++) {
+        double x = src[i], a = fabs(x);
+        if (!isfinite(a)) return 0;
+        int group = a >= XTX_PRODUCT_LO ? 0 : a >= 0x1p-768 ? 1 : 2;
+        dst[i] = band == group ? scalbn(x, shifts[band]) : 0;
+    }
+    return xtx_core_safe_product(dst,n);
+}
+
 /* Bound stack scratch for the longest legal program on every worker.
    The caller discards all partial reductions on a nonfinite return. */
-double xtx_tile_expr(const void *context, xtx_len first, int n,
-                     const double *eta, const double *q, double *g, double *h)
+static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
+                            const double *eta, double *g, double *h, int band)
 {
-    const xtx_expr_program *p = context;
     if (!p || !p->nodes || first < 0 || n < 0 || first > p->n - n ||
         (n && p->uses_eta && !eta)) return NAN;
-    (void)q;
     const double *v[XTX_EXPR_MAX];
     enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
     double tmp[XTX_EXPR_MAX][EXPR_ROWS];
@@ -862,17 +878,19 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
             }
             /* Reject invalid intermediates even if a later operation
                masks the error, e.g. sqrt(-1) raised to the power zero. */
-            if (j == p->g || j == p->h) {
+            if (band < 0 && (j == p->g || j == p->h)) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
             } else if (s->check && !xtx_core_all_finite(v[j], m)) return NAN;
         }
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
-            else memcpy(g+off, v[p->g], m*sizeof(double));
+            else if (band < 0) memcpy(g+off, v[p->g], m*sizeof(double));
+            else if (!band_copy(g+off,v[p->g],m,band)) return NAN;
         }
         if (h) {
             if (p->h < 0) memset(h+off, 0, m*sizeof(double));
-            else memcpy(h+off, v[p->h], m*sizeof(double));
+            else if (band < 0) memcpy(h+off, v[p->h], m*sizeof(double));
+            else if (!band_copy(h+off,v[p->h],m,band)) return NAN;
         }
         if (p->sum >= 0) {
             const double *z = v[p->sum];
@@ -881,4 +899,48 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
         off += m;
     }
     return (double)total;
+}
+
+double xtx_tile_expr(const void *context, xtx_len first, int n,
+                     const double *eta, const double *q, double *g, double *h)
+{
+    (void)q;
+    return evaluate_expr(context,first,n,eta,g,h,-1);
+}
+
+typedef struct {
+    const xtx_expr_program *program;
+    int band;
+} recipe_part;
+
+static double tile_part(const void *context, xtx_len first, int n,
+                        const double *eta, const double *q, double *g, double *h)
+{
+    const recipe_part *part = context;
+    (void)q;
+    return evaluate_expr(part->program,first,n,eta,g,h,part->band);
+}
+
+/* Private recipes have no host evaluator to fall back to. Retry a
+   failed step in bounded bands. Domain and overflow errors still fail.
+   Never retry an ordinary block, or allocate a Gram for lower orders. */
+double xtx_recipe_run(const xtx_tiles *tiles, const double *beta, int threads,
+                      const xtx_expr_program *program, double *g, double *H)
+{
+    double value = xtx_tiles_run(tiles,beta,NULL,threads,xtx_tile_expr,program,NULL,g,H);
+    if (isfinite(value) || !g) return value;
+    recipe_part part = {program, 0};
+    value = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,g,H);
+    if (!isfinite(value)) return NAN;
+    xtx_len p = tiles->p, nh = H ? p*p : 0;
+    double *dg = xtx_alloc(p,sizeof(double));
+    double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
+    for (part.band = 1; part.band <= 2; part.band++) {
+        double v = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,dg,dH);
+        if (!isfinite(v)) return NAN;
+        int shift = -shifts[part.band];
+        for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],shift);
+        for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],shift);
+    }
+    return value;
 }

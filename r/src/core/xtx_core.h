@@ -547,11 +547,13 @@ typedef struct {
     xtx_expr_step steps[XTX_EXPR_MAX];
 } xtx_expr_program;
 /* Private, in-memory reduction prototype. Each output occupies a bit in
-   declaration order. An input operand indexes the supplied columns (fixed
+   declaration order. Each variant maps its compact input operands through
+   slots to the supplied columns (fixed
    then dynamic), followed by scalar constants. All indices are zero based. */
 #define XTX_RECIPE_NAME 64
 typedef struct {
     int nodes, ops[3 * XTX_EXPR_MAX];
+    int inputs, slots[XTX_EXPR_MAX], uses_eta;
     int g, h, sum;  /* -1 for absent */
 } xtx_recipe_variant;
 typedef struct {
@@ -574,6 +576,9 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
                   int inputs, const double *const *values, const int *const *integers,
                   const xtx_len *lengths, int g, int h, int sum);
 double xtx_tile_expr(const void *, xtx_len, int, const double *, const double *, double *, double *);
+
+double xtx_recipe_run(const xtx_tiles *, const double *, int, const xtx_expr_program *,
+                      double *, double *);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
