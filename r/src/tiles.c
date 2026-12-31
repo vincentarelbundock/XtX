@@ -75,72 +75,73 @@ SEXP xtx_dense_snapshot(SEXP x)
     return owner;
 }
 
-static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
-                      int threads, xtx_tile_fn fn, const void *context,
-                      int diagonal, int curvature, SEXP by, int groups,
-                      SEXP rhs, SEXP weights, SEXP V, int keep_q,
-                      const xtx_bound_rows *program)
+/* Resolve storage on the R thread. Keep the converted variables of
+   each term context protected until all reductions have finished. */
+enum tile_mode { TILE_PRODUCTS, TILE_CALLBACK, TILE_ROWS };
+static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, int *np)
 {
-    int objective = program || !isNull(beta), structured = 0;
-    struct { int n, p; const double *matrix; } a = {0};
-    const sctx *design = NULL;
-    sctx s;
-    int np = 0;
-    panel_cache cache = {R_NilValue,&np};
-    int verified_dense = 0;
-    if (program && TYPEOF(x) == EXTPTRSXP) {
+    *d = (xtx_row_design){.order = XTX_ROWS_SEQUENTIAL};
+    if (mode == TILE_ROWS && TYPEOF(x) == EXTPTRSXP) {
         /* Serialization drops the address. A restored payload is usable,
-           but must pass the same tile checks as any borrowed matrix. */
+           but must pass the same checks as any borrowed matrix. */
         void *addr = R_ExternalPtrAddr(x);
         SEXP payload = R_ExternalPtrProtected(x);
         if (R_ExternalPtrTag(x) != install("xtx_dense_snapshot") ||
             (addr && addr != &dense_marker) || !isReal(payload) || !dense_shape(payload))
             error("Invalid dense snapshot. Prepare the function again.");
-        verified_dense = addr == &dense_marker;
+        d->validated = addr == &dense_marker;
         x = payload;
     }
     if (isNewList(x) && inherits(x,"xtx_matrix")) {
-        cache.env = xtx_field(x,"cache");
         SEXP dense = xtx_field(x,"dense");
         if (isReal(dense) && isMatrix(dense)) x = dense;
     }
     if (isMatrix(x) && isReal(x)) {
-        a.n = nrows(x);
-        a.p = ncols(x);
-        a.matrix = REAL_RO(x);
+        d->n = nrows(x);
+        d->p = ncols(x);
+        d->matrix = REAL_RO(x);
     } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design"))) {
         SEXP setup = xtx_field(x,"setup");
-        if (isNull(setup) || !length(xtx_field(x,"vars"))) return R_NilValue;
-        structured = (fn || program) && namespace_int("xtx_struct_ok",x) == 1;
-        if (program && !structured) return R_NilValue;
+        if (isNull(setup) || !length(xtx_field(x,"vars"))) return 0;
+        d->validated = mode != TILE_PRODUCTS && namespace_int("xtx_struct_ok",x) == 1;
+        if (mode == TILE_ROWS && !d->validated) return 0;
         /* Skip general interactions before constructing the term context.
            They may exceed the component limit of the structured kernels. */
         SEXP factors = VECTOR_ELT(setup,XTX_SETUP_FACTORS);
-        if (!structured && isMatrix(factors)) {
+        if (!d->validated && isMatrix(factors)) {
             const int *codes = INTEGER_RO(factors);
             int nv = nrows(factors);
             for (int j = 0; j < ncols(factors); j++) {
                 int components = 0;
                 for (int i = 0; i < nv; i++)
-                    if (codes[(R_xlen_t)j*nv+i] && ++components > 2) return R_NilValue;
+                    if (codes[(R_xlen_t)j*nv+i] && ++components > 2) return 0;
             }
         }
-        PROTECT(build_sctx(&s,x)); np++;
-        a.n = s.n; a.p = s.p;
-        design = &s;
-    } else return R_NilValue;
-    if (!a.n || !a.p) { UNPROTECT(np); return R_NilValue; }
-    /* Reject inconsistent input shapes before allocating a possible
-       p by p result, including a missing active projection. */
-    if (program && (program->n != a.n || (isNull(beta) ? program->code.uses_eta :
-                   XLENGTH(beta) != a.p))) {
+        PROTECT(build_sctx(s,x)); (*np)++;
+        d->n = s->n; d->p = s->p;
+        d->S = s;
+    } else return 0;
+    return d->n > 0 && d->p > 0;
+}
+
+static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
+                      int threads, xtx_tile_fn fn, const void *context,
+                      int diagonal, int curvature, SEXP by, int groups,
+                      SEXP rhs, SEXP weights, SEXP V, int keep_q)
+{
+    int objective = !isNull(beta), np = 0;
+    panel_cache cache = {R_NilValue,&np};
+    if (isNewList(x) && inherits(x,"xtx_matrix")) cache.env = xtx_field(x,"cache");
+    xtx_row_design a;
+    sctx s;
+    if (!tile_design(x,fn ? TILE_CALLBACK : TILE_PRODUCTS,&a,&s,&np)) {
         UNPROTECT(np);
         return R_NilValue;
     }
     if (order < 0 || order > 2 || (!isNull(beta) && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
         (!isNull(offset) && (!isReal(offset) || XLENGTH(offset)!=a.n)))
         error("Invalid tile arguments");
-    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured || verified_dense);
+    xtx_tiles *tiles = xtx_tiles_new(a.S,a.matrix,a.n,a.p,order,a.validated);
     if (!tiles || (xtx_tiles_general(tiles) &&
                    (diagonal || !isNull(by) || !isNull(rhs) || !isNull(V)))) {
         UNPROTECT(np);
@@ -149,19 +150,6 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
 
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
     const double *b = isNull(beta) ? NULL : REAL_RO(beta);
-    if (program) {
-        /* Rows have fixed result slots, independent of the callback API. */
-        const char *names[] = {"gram","cross","sum",""};
-        SEXP out = PROTECT(Rf_mkNamed(VECSXP,names)); np++;
-        double *H = order == 2 ? REAL(SET_VECTOR_ELT(out,0,allocMatrix(REALSXP,a.p,a.p))) : NULL;
-        double *g = order ? REAL(SET_VECTOR_ELT(out,1,allocVector(REALSXP,a.p))) : NULL;
-        double value = xtx_expr_run(tiles,b,threads,program,g,H);
-        if (program->code.g < 0) SET_VECTOR_ELT(out,1,R_NilValue);
-        if (program->code.sum >= 0) SET_VECTOR_ELT(out,2,ScalarReal(value));
-        UNPROTECT(np);
-        return R_FINITE(value) ? out : R_NilValue;
-    }
-
     if ((keep_q || !isNull(V)) &&
         (!isReal(V) || !isMatrix(V) || nrows(V)!=a.p || ncols(V)!=a.p))
         error("Invalid quadratic form");
@@ -225,13 +213,13 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!fn) error("Missing tile callback");
     if (!threads) threads = namespace_int("design_threads",NULL);
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,NULL);
+                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,NULL);
+                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0);
 }
 
 /* Copy numeric payloads into ordinary storage. An ALTREP duplicate can
@@ -274,38 +262,58 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* Both producers supply flat triples and roots (Gram, cross, sum).
-   An absent root is -1. The core checks all instruction references. */
-SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
-                     SEXP rows, SEXP threads)
+/* The host supplies instruction triples and six integers per result:
+   output node, left and right designs, root, rank and logical flag.
+   A missing design is -1. Keep the requested order and allocate only
+   the requested reductions. */
+SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads)
 {
-    if (!isInteger(ops) || isArray(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX ||
-        XLENGTH(ops)%3 || TYPEOF(inputs)!=VECSXP || XLENGTH(inputs)>XTX_EXPR_MAX ||
-        !isInteger(roots) || isArray(roots) || XLENGTH(roots)!=3 ||
-        (!isNull(beta) && !isReal(beta))) return R_NilValue;
-    int n = asInteger(rows), nodes = length(ops)/3, count = length(inputs);
-    const int *r = INTEGER_RO(roots);
-    if (n<1 || (r[0]<0 && r[1]<0 && r[2]<0)) return R_NilValue;
-    xtx_bound_rows program;
-    for (int i = 0; i < count; i++) {
-        SEXP v = VECTOR_ELT(inputs,i);
-        if (isObject(v)) return R_NilValue;
-        xtx_row_input *column = &program.columns[i];
-        *column = (xtx_row_input){0};
-        if (isReal(v)) column->real = REAL_RO(v);
-        else if (TYPEOF(v) == INTSXP) column->integer = INTEGER_RO(v);
-        else if (TYPEOF(v) == LGLSXP) column->integer = LOGICAL_RO(v);
-        else return R_NilValue;
-        column->length = XLENGTH(v);
+    if (TYPEOF(designs)!=VECSXP || !XLENGTH(designs) || XLENGTH(designs)>XTX_EXPR_MAX ||
+        TYPEOF(columns)!=VECSXP || XLENGTH(columns)>XTX_EXPR_MAX ||
+        !isInteger(ops) || isArray(ops) || !XLENGTH(ops) ||
+        XLENGTH(ops)>3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
+        !isInteger(results) || isArray(results) || !XLENGTH(results) ||
+        XLENGTH(results)>6*XTX_EXPR_MAX || XLENGTH(results)%6) return R_NilValue;
+    int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/6;
+    int np = 0;
+    xtx_row_design d[XTX_EXPR_MAX];
+    sctx contexts[XTX_EXPR_MAX];
+    xtx_row_input inputs[XTX_EXPR_MAX] = {0};
+    double *buffers[XTX_EXPR_MAX];
+    for (int i = 0; i < nd; i++) {
+        SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
+        if (!tile_design(x,TILE_ROWS,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
     }
-    if (!xtx_bind_rows(&program,n,nodes,INTEGER_RO(ops),count,r[0],r[1],r[2]))
-        return R_NilValue;
-    /* Order zero needs no gradient or Gram storage. At order two the
-       engine also uses a scratch gradient, zero when the RHS is absent. */
-    int order = program.code.h >= 0 ? 2 : program.code.g >= 0;
-    return tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
-                     NULL,NULL,0,0,R_NilValue,0,R_NilValue,R_NilValue,R_NilValue,0,
-                     &program);
+    for (int i = 0; i < nc; i++) {
+        SEXP v = PROTECT(VECTOR_ELT(columns,i)); np++;
+        if (isObject(v)) goto decline;
+        if (isReal(v)) inputs[i].real = REAL_RO(v);
+        else if (TYPEOF(v) == INTSXP) inputs[i].integer = INTEGER_RO(v);
+        else if (TYPEOF(v) == LGLSXP) inputs[i].integer = LOGICAL_RO(v);
+        else goto decline;
+        inputs[i].length = XLENGTH(v);
+    }
+    const int *r = INTEGER_RO(results);
+    for (int i = 0; i < nr; i++) {
+        int left = r[6*i+1], right = r[6*i+2], root = r[6*i+3];
+        if (left < -1 || left >= nd || right < -1 || right >= nd ||
+            (left < 0 && right >= 0) || root < 0 || root >= nodes) goto decline;
+        if (right >= 0 && d[left].p > R_XLEN_T_MAX / d[right].p) goto decline;
+    }
+    SEXP out = PROTECT(allocVector(VECSXP,nr)); np++;
+    for (int i = 0; i < nr; i++) {
+        int left = r[6*i+1], right = r[6*i+2];
+        SEXP value = right >= 0 ? allocMatrix(REALSXP,d[left].p,d[right].p)
+                                : allocVector(REALSXP,left < 0 ? 1 : d[left].p);
+        buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
+    }
+    if (!xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads)))
+        goto decline;
+    UNPROTECT(np);
+    return out;
+decline:
+    UNPROTECT(np);
+    return R_NilValue;
 }
 
 SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)

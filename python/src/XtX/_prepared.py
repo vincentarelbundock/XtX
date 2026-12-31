@@ -1,4 +1,4 @@
-"""Private experiment with one local design and one stage of row reductions."""
+"""Private experiment with local designs and one stage of row reductions."""
 
 import ast
 import inspect
@@ -29,9 +29,9 @@ def _names(value, what):
 def _column(value, length, name):
     if isinstance(value, (np.ndarray, tuple, list)):
         a = np.asanyarray(value)
-        if a.dtype.kind in "biuf" and a.shape == (length,):
+        if a.dtype.kind in "biuf" and a.ndim == 1 and (length is None or a.size == length):
             return a
-    raise ValueError(f"Input {name!r} must be a numeric vector of length {length}.")
+    raise ValueError(f"Input {name!r} must be a numeric vector" + ("" if length is None else f" of length {length}"))
 
 
 def _freeze(a):
@@ -103,7 +103,7 @@ def _source(fun, inputs):
     names = tuple(arg.arg for arg in a.posonlyargs + a.args + a.kwonlyargs)
     if (len(names) != len(inputs) or set(names) != set(inputs)
             or names != code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]):
-        _fail(f, "the arguments must be X and each declared input exactly once: " + ", ".join(inputs))
+        _fail(f, "supply each declared argument exactly once: " + ", ".join(inputs))
     return tree, f
 
 
@@ -134,23 +134,19 @@ def _verify_source(tree, fun):
     raise ValueError("Function source does not match its loaded code.")
 
 
-def _name(node, name):
-    return isinstance(node, ast.Name) and node.id == name
-
-
 class _Function(GraphBuilder):
     """Translate the closed set of expressions. Never call the supplied function."""
 
-    def __init__(self, fun, beta, columns):
+    def __init__(self, fun, designs, coefficients, columns):
         super().__init__()
         self.fun = fun
-        self.beta = beta
-        self.inputs = ("X", *columns) if beta is None else ("X", beta, *columns)
-        self.locals = {"X": self.placeholder(design=True)}
-        self.coefficient = self.placeholder()
+        self.inputs = designs + coefficients + columns
+        self.designs = {name: self.placeholder(design=True) for name in designs}
+        self.coefficients = {name: self.placeholder() for name in coefficients}
+        self.locals = dict(self.designs)
         self.locals.update((name, self.placeholder()) for name in columns)
         self.reductions = {}
-        self.projected = False
+        self.projected = set()
 
     def binding(self, name):
         code = self.fun.__code__
@@ -191,9 +187,11 @@ class _Function(GraphBuilder):
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Lt):
             return self.emit("less", self.row(node.left), self.row(node.comparators[0]))
         if isinstance(node, ast.BinOp):
-            if isinstance(node.op, ast.MatMult) and _name(node.left, "X") and _name(node.right, self.beta):
-                self.projected = True
-                return self.emit("product", self.locals["X"], self.coefficient)
+            if (isinstance(node.op, ast.MatMult) and isinstance(node.left, ast.Name)
+                    and node.left.id in self.designs and isinstance(node.right, ast.Name)
+                    and node.right.id in self.coefficients):
+                self.projected.add(node.right.id)
+                return self.emit("product", self.designs[node.left.id], self.coefficients[node.right.id])
             if type(node.op) in _BINARY:
                 return self.emit(_BINARY[type(node.op)], self.row(node.left), self.row(node.right))
         if isinstance(node, ast.Call):
@@ -214,8 +212,9 @@ class _Function(GraphBuilder):
                 _fail(node, "np.sum expects one row expression")
             return "sum", self.row(node.args[0])
         if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.MatMult)
-                and isinstance(node.left, ast.Attribute) and node.left.attr == "T" and _name(node.left.value, "X")):
-            return "cross", self.row(node.right)
+                and isinstance(node.left, ast.Attribute) and node.left.attr == "T"
+                and isinstance(node.left.value, ast.Name) and node.left.value.id in self.designs):
+            return "cross", self.designs[node.left.value.id], self.row(node.right)
         return None
 
     def outputs(self, node):
@@ -261,13 +260,11 @@ class _Function(GraphBuilder):
         if not isinstance(last, ast.Return) or last.value is None:
             _fail(last, "expected a final return of named reductions")
         results = self.outputs(last.value)
-        if self.beta is not None and not self.projected:
-            _fail(f, f"expected a projection X @ {self.beta}")
+        for name in self.coefficients:
+            if name not in self.projected:
+                _fail(f, f"expected a projection using {name}")
         _verify_source(tree, self.fun)
-        outputs = {}
-        for name, op, root in results:
-            args = (root,) if op == "sum" else (self.locals["X"], root)
-            outputs[name] = self.emit(op, *args, share=None)
+        outputs = {name: self.emit(op, *args, share=None) for name, op, *args in results}
         _, steps = self.plan()
         if len(steps) != 1 or steps[0][0] != "rows":
             raise ValueError("Expected one row reduction step.")
@@ -276,9 +273,10 @@ class _Function(GraphBuilder):
         return slots, self.literals(), program
 
 
-def _compile(fun, beta, columns):
+def _compile(fun, coefficients, columns, designs=("X",)):
+    coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
     try:
-        return _Function(fun, beta, columns).compile()
+        return _Function(fun, designs, coefficients, columns).compile()
     except RecursionError as err:
         raise ValueError("Expression nesting is too deep.") from err
 
@@ -287,14 +285,16 @@ def prepare(fun, X, fixed=None, coefficients="b", rows=()):
     """Compile a Python function and snapshot X and fixed row vectors.
 
     The source of an undecorated def must be available and match the loaded
-    code. Declare X and all inputs as arguments without defaults or variadics.
+    code. Declare all inputs as arguments without defaults or variadics.
     Use fresh local assignments, then return a dictionary of named reductions
     with np.sum(v), X.T @ u or X.T @ (w[:, None] * X). Only the supported
     arithmetic and known functions are accepted. Captures and control flow
     are rejected. The function itself is never invoked.
 
-    Pass coefficients=None for reductions without X @ b and omit the
-    coefficient argument from the function and each invocation.
+    X can be a matrix or a mapping from argument names to designs on the
+    same rows. Each projection determines the required coefficient length.
+    One design may have several coefficient vectors. Use coefficients=None
+    for reductions without a projection and omit the coefficient arguments.
     Bind every changing input by name at each invocation. A string or sequence
     of output names selects a subset. The default is all in declaration order.
     """
@@ -307,22 +307,24 @@ def _own_rows(X, fixed=None):
     if not isinstance(fixed, Mapping):
         raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
     fixed_names = _names(tuple(fixed), "Fixed inputs")
-    matrix, n, p = _snapshot(X)
+    sources = X if isinstance(X, Mapping) else {"X": X}
+    designs = _names(tuple(sources), "Designs")
+    if not designs:
+        raise ValueError("Supply at least one design.")
+    matrices, counts, _ = zip(*(_snapshot(sources[k]) for k in designs))
+    if len(set(counts)) != 1:
+        raise ValueError("All designs must have the same number of rows.")
+    n = counts[0]
     frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
 
     def bind(fun, coefficients="b", rows=()):
-        if coefficients is None:
-            coefficients, beta = (), None
-        else:
-            coefficients = _names(coefficients, "Coefficients")
-            if len(coefficients) != 1:
-                raise ValueError("Declare one coefficient name.")
-            beta = coefficients[0]
+        coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
         rows = _names(rows, "Rows")
         dynamic = coefficients + rows
         if "outputs" in dynamic:
             raise ValueError("The name 'outputs' is reserved for output selection.")
-        slots, literals, program = _compile(fun, beta, fixed_names + rows)
+        slots, literals, program = _compile(fun, coefficients, fixed_names + rows, designs)
+        selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         labels = tuple(slots)
 
         def step(*, outputs=None, **values):
@@ -331,13 +333,13 @@ def _own_rows(X, fixed=None):
             names = labels if outputs is None else _names(outputs, "Outputs")
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            b = None if beta is None else _column(values[beta], p, beta)
-            outside = (matrix, b) + frozen + tuple(_column(values[k], n, k) for k in rows) + literals
-            result = program.execute(matrix, lambda i: outside[-1 - i], n_threads(), tuple(map(slots.get, names)))
+            betas = tuple(_column(values[k], None, k) for k in coefficients)
+            outside = matrices + betas + frozen + tuple(_column(values[k], n, k) for k in rows) + literals
+            result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), [slots[k] for k in names])
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
-            return {k: result[slots[k]] for k in names}
+            return dict(zip(names, result))
 
         return step
 

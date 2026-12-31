@@ -177,49 +177,53 @@ xtx_constant_varying <- function(x, stat, by, weights) {
 ## the value of a number.
 ## ---------------------------------------------------------------------------
 
-## Both a block and a prepared function receive the same rows step.
+## A rows step names its input designs and columns, then the reductions
+## in output order. Each six-integer record is one column of results.
 xtx_row_code <- function(ids) {
-    k <- ids[11L]
-    list(outputs = ids[1:3], roots = ids[6:8],
-         slots = ids[11L + seq_len(k)], ops = ids[-seq_len(11L + k)])
+    nd <- ids[1L]
+    nc <- ids[2L]
+    nr <- ids[3L]
+    start <- 3L + nd + nc
+    list(designs = ids[3L + seq_len(nd)], columns = ids[3L + nd + seq_len(nc)],
+         results = matrix(ids[start + seq_len(6L * nr)], 6L),
+         ops = ids[-seq_len(start + 6L * nr)])
 }
 
-## Roots and results are in Gram, cross-product, sum order.
-xtx_run_rows <- function(X, b, code, inputs, n = nrow(X), selected = NULL) {
-    roots <- code$roots
-    if (!is.null(selected)) roots[-selected] <- -1L
-    .Call(C_xtx_graph_tiles, X, b, code$ops, inputs, roots, n, design_threads())
+xtx_run_rows <- function(code, designs, columns, selected = NULL) {
+    results <- code$results
+    if (!is.null(selected)) results <- results[, selected, drop = FALSE]
+    .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(results), design_threads())
 }
 
-## X'diag(h)X, X'g and a sum of expressions of the rows, in one pass.
-xtx_step_rows <- function(ids, get, nodes) {
+xtx_step_rows <- function(code, get, nodes) {
     if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(NULL)
-    X <- get(ids[4L])
-    if (xtx_is_remote(X) || xtx_is_sub(X) ||
-        !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
-    b <- if (!is.na(ids[5L])) as.double(get(ids[5L]))
-    code <- xtx_row_code(ids)
-    z <- xtx_run_rows(X, b, code, lapply(code$slots, get))
+    designs <- lapply(code$designs, get)
+    for (X in designs) {
+        if (xtx_is_remote(X) || xtx_is_sub(X) ||
+            !(inherits(X, "xtx_matrix") || is.matrix(X) && is.double(X))) return(NULL)
+    }
+    z <- xtx_run_rows(code, designs, lapply(code$columns, get))
     if (is.null(z)) return(NULL)
-    cn <- colnames(X)
     ## The name of a response is that of the first operand that has one.
     label <- function(x) {
         if (!xtx_graph_node(x)) return(colnames(x))
         if (!is.null(x$value)) return(colnames(x$value))
         for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- label(a))) return(l)
     }
-    if (!is.null(z$cross)) {
-        yn <- label(nodes[[ids[2L] + 1L]]$args[[2L]])
-        z$cross <- matrix(z$cross, ncol = 1L, dimnames = list(cn, yn))
+    for (i in seq_along(z)) {
+        result <- code$results[, i]
+        left <- result[2L] + 1L
+        right <- result[3L] + 1L
+        if (!left) {
+            if (result[6L]) z[[i]] <- as.integer(z[[i]])
+        } else if (!right) {
+            yn <- label(nodes[[result[1L] + 1L]]$args[[2L]])
+            z[[i]] <- matrix(z[[i]], ncol = 1L, dimnames = list(colnames(designs[[left]]), yn))
+        } else {
+            dimnames(z[[i]]) <- list(colnames(designs[[left]]), colnames(designs[[right]]))
+        }
     }
-    if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
-    if (ids[10L]) z$sum <- as.integer(z$sum)
-    xtx_step_values(code$outputs, z)
-}
-
-xtx_step_values <- function(ids, values) {
-    keep <- ids >= 0L
-    list(ids[keep], values[keep])
+    list(code$results[1L, ], z)
 }
 
 ## Share X'WX and X'WY. Only form the augmented Gram when Y'WY is requested.

@@ -190,59 +190,59 @@ def _row_operand(x):
 
 
 class RowProgram(NamedTuple):
-    outputs: tuple[int, int, int]
-    design: int
-    beta: int
-    roots: tuple[int, int, int]
-    ndim: int
-    logical: bool
+    designs: tuple[int, ...]
     inputs: tuple[int, ...]
+    results: np.ndarray
     ops: np.ndarray
 
-    def execute(self, matrix, get, threads, selected=(0, 1, 2)):
-        roots = (root if i in selected else -1 for i, root in enumerate(self.roots))
-        b = None if self.beta == NONE else get(self.beta)
+    @property
+    def outputs(self):
+        return tuple(map(int, self.results[:, 0]))
+
+    def execute(self, matrices, get, threads, selected=None):
         inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        return _core.tile_expr(matrix, None if b is None else _row_operand(b), self.ops,
-                               inputs, *roots, threads)
+        results = self.results if selected is None else self.results[selected, :]
+        return _core.tile_expr(matrices, inputs, self.ops, results, threads)
 
 
 def decode_rows(ids):
-    """Decode a planner step. Outputs and roots follow tile_expr's result order."""
-    gram, cross, total, x, b, h, g, value, ndim, logical, k, *rest = ids
-    ops = np.asarray(rest[k:], dtype=np.intc).reshape(-1, 3)
-    return RowProgram((gram, cross, total), x, b, (h, g, value), ndim, bool(logical), tuple(rest[:k]), ops)
+    """Design and input references, one record per reduction, then row instructions."""
+    nd, nc, nr, *rest = ids
+    end = nd + nc
+    records = np.asarray(rest[end:], dtype=np.intc)
+    return RowProgram(tuple(rest[:nd]), tuple(rest[nd:end]), records[:6 * nr].reshape(nr, 6),
+                      records[6 * nr:].reshape(-1, 3))
 
 
 def rows(program, get):
-    """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
+    """Run all row reductions in a block and restore NumPy ranks and scalar types."""
     from ._explain import tiled as note
 
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
-    gram, cross, total = program.outputs
-    d = unwrap(get(program.design))
-    if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
-        return None
-    if d._dense is not None and d._dense.flags.f_contiguous:
-        matrix = d._dense
-    elif d.structured:
-        matrix = d._core_design()
-    else:
-        return None
-    ans = program.execute(matrix, get, d._threads())
+    matrices = []
+    for ref in program.designs:
+        d = unwrap(get(ref))
+        if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
+            return None
+        if d._dense is not None and d._dense.flags.f_contiguous:
+            matrices.append(d._dense)
+        elif d.structured:
+            matrices.append(d._core_design())
+        else:
+            return None
+    ans = program.execute(tuple(matrices), get, n_threads())
     if ans is None:
         return None
     note()
-    A, B, s = ans
     out = {}
-    if cross >= 0:
-        out[cross] = B if program.ndim == 1 else B[:, None]
-    if gram >= 0:
-        out[gram] = A
-    if total >= 0:
-        out[total] = np.int64(s) if program.logical else np.float64(s)
+    for (node, left, right, _, ndim, logical), value in zip(program.results, ans):
+        if left < 0:
+            value = np.int64(value) if logical else np.float64(value)
+        elif right < 0 and ndim == 2:
+            value = value[:, None]
+        out[int(node)] = value
     return out
 
 

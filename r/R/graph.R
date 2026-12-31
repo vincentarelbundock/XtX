@@ -379,16 +379,17 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                 )
                 next
             }
+            if (step == "rows") code <- xtx_row_code(ids)
             several <- switch(step,
-                rows = xtx_step_rows(ids, get, nodes),
+                rows = xtx_step_rows(code, get, nodes),
                 gram = xtx_step_gram(ids, get),
                 predict = xtx_step_predict(ids, nodes),
                 copy = xtx_step_copy(ids, get, nodes)
             )
             if (is.null(several)) {
                 ## The rest of the plan needs these: run them apart.
-                own <- switch(step, rows = 1:3, predict = 1:2, 1L)
-                declined[at[own[ids[own] >= 0L]]] <- TRUE
+                own <- switch(step, rows = code$results[1L, ], predict = ids[1:2], ids[1L])
+                declined[own[own >= 0L] + 1L] <- TRUE
                 ask <- TRUE
                 break
             }

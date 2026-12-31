@@ -3774,88 +3774,107 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
     return cap;
 }
 
-/* A compiled row expression borrows only buffers pinned by the caller.
-   No Python operation occurs on the worker threads. */
+/* Pin numeric buffers for the call. Copy the instructions and result
+   shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    const sctx *S;
-    const double *matrix, *b;
-    xtx_len n;
-    int p, order, threads, ok;
-    xtx_bound_rows program;
-    int validated_dense;
-    double *gram, *rhs, value;
-} expr_job;
+    int nd, nc, nodes, nr, threads, ok;
+    xtx_row_design designs[XTX_EXPR_MAX];
+    xtx_row_input columns[XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
+    double *out[XTX_EXPR_MAX];
+} rows_job;
 
-static void do_expr(void *v)
+static void do_rows(void *v)
 {
-    expr_job *a = v;
-    xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order,
-                                    a->S != NULL || a->validated_dense);
-    if (!tiles) return;
-    a->value = xtx_expr_run(tiles, a->b, a->threads, &a->program, a->rhs, a->gram);
-    a->ok = isfinite(a->value);
+    rows_job *a = v;
+    a->ok = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
+                            a->nr, a->results, a->out, a->threads);
+}
+
+static int row_records(PyArrayObject *a, int width, int *dest)
+{
+    if (PyArray_TYPE(a) != NPY_INT || !PyArray_ISCARRAY_RO(a) || PyArray_NDIM(a) != 2 ||
+        PyArray_DIM(a, 1) != width || PyArray_DIM(a, 0) < 1 || PyArray_DIM(a, 0) > XTX_EXPR_MAX) return 0;
+    int n = (int) PyArray_DIM(a, 0);
+    memcpy(dest, PyArray_DATA(a), (size_t)n * width * sizeof(int));
+    return n;
 }
 
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
-    int p, g, h, sum, threads, width;
-    PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
-    PyArrayObject *ops;
-    const design *D = NULL;
+    PyObject *designs, *columns, *out = NULL, *results = NULL;
+    PyArrayObject *ops, *records;
+    int threads;
     held refs = {0};
-    expr_job job = {0};
-    (void) self;
-    if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &h, &g, &sum, &threads)) return NULL;
-    /* args pins the capsule, which owns the validated array. */
-    if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
-        x = PyCapsule_GetPointer(x, dense_snapshot_name);
-        if (!x) return NULL;
-        job.validated_dense = 1;
+    rows_job job = {0};
+    double sums[XTX_EXPR_MAX];
+    (void)self;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &records, &threads)) return NULL;
+    if (!PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
+        PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX) Py_RETURN_NONE;
+    job.nd = (int) PyTuple_GET_SIZE(designs);
+    job.nc = (int) PyTuple_GET_SIZE(columns);
+    job.nodes = row_records(ops, 3, job.ops);
+    job.nr = row_records(records, 6, job.results);
+    if (!job.nodes || !job.nr) Py_RETURN_NONE;
+    job.threads = threads_of(threads);
+    for (int i = 0; i < job.nd; i++) {
+        PyObject *x = PyTuple_GET_ITEM(designs, i);
+        xtx_row_design *d = job.designs + i;
+        d->order = XTX_ROWS_FORMULAIC;
+        if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
+            x = PyCapsule_GetPointer(x, dense_snapshot_name);
+            if (!x) goto done;
+            d->validated = 1;
+        }
+        if (PyArray_Check(x)) {
+            PyArrayObject *a = as_array(x, NPY_FLOAT64, 1, 2);
+            if (!a || hold(&refs, a) < 0) goto done;
+            if (PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) > INT_MAX) goto done;
+            d->n = PyArray_DIM(a, 0);
+            d->p = (int) PyArray_DIM(a, 1);
+            d->matrix = PyArray_DATA(a);
+        } else {
+            const design *D;
+            if (!a_design(x, &D)) goto done;
+            d->S = &D->S;
+            d->n = D->S.n;
+            d->p = D->S.p;
+            d->validated = 1;
+        }
+        if (d->n <= 0 || d->p <= 0 || d->n != job.designs[0].n) goto done;
     }
-    if (PyArray_Check(x) ? PyArray_NDIM((PyArrayObject *) x) != 2 || PyArray_DIM((PyArrayObject *) x, 1) > INT_MAX : !a_design(x, &D)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "expected a design or a matrix");
-        return NULL;
-    }
-    Py_ssize_t n = D ? (Py_ssize_t) D->S.n : PyArray_DIM((PyArrayObject *) x, 0);
-    p = D ? D->S.p : (int) PyArray_DIM((PyArrayObject *) x, 1);
-    Py_ssize_t count = PyTuple_GET_SIZE(inputs);
-    if (n <= 0 || p <= 0 || count > XTX_EXPR_MAX || PyArray_TYPE(ops) != NPY_INT || !PyArray_ISCARRAY_RO(ops) ||
-        PyArray_NDIM(ops) != 2 || PyArray_DIM(ops, 1) != 3 || PyArray_DIM(ops, 0) > XTX_EXPR_MAX)
-        Py_RETURN_NONE;
-    for (int i = 0; i < count; i++) {
-        PyArrayObject *a = as_array(PyTuple_GET_ITEM(inputs, i), NPY_FLOAT64, 0, 1);
+    for (int i = 0; i < job.nc; i++) {
+        PyArrayObject *a = as_array(PyTuple_GET_ITEM(columns, i), NPY_FLOAT64, 0, 1);
         if (!a || hold(&refs, a) < 0) goto done;
         if (PyArray_NDIM(a) > 1) goto done;
-        job.program.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
+        job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
-    if (!xtx_bind_rows(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, h, g, sum) ||
-        (job.program.code.uses_eta && b == Py_None)) goto done;
-    if (D) job.S = &D->S;
-    else if (job.validated_dense) job.matrix = (const double *) PyArray_DATA((PyArrayObject *) x);
-    else if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
-    if (doubles(&refs, b, p, NULL, "beta", &job.b) < 0) goto done;
-    job.n = n;
-    job.p = p;
-    job.order = h >= 0 ? 2 : g >= 0;
-    job.threads = threads_of(threads);
-    npy_intp dims[] = {p, p};
-    if (job.order) {
-        rhs = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
-        if (!rhs) goto done;
-        job.rhs = (double *) PyArray_DATA((PyArrayObject *) rhs);
+    results = PyTuple_New(job.nr);
+    if (!results) goto done;
+    for (int i = 0; i < job.nr; i++) {
+        const int *r = job.results + 6*i;
+        int left = r[1], right = r[2];
+        if (left < -1 || left >= job.nd || right < -1 || right >= job.nd ||
+            r[3] < 0 || r[3] >= job.nodes || (left < 0 && right >= 0)) goto done;
+        if (left < 0) {
+            job.out[i] = sums + i;
+        } else {
+            npy_intp dims[] = {job.designs[left].p, right < 0 ? 1 : job.designs[right].p};
+            PyObject *a = PyArray_EMPTY(right < 0 ? 1 : 2, dims, NPY_FLOAT64, 1);
+            if (!a) goto done;
+            PyTuple_SET_ITEM(results, i, a);
+            job.out[i] = PyArray_DATA((PyArrayObject *)a);
+        }
     }
-    if (h >= 0) {
-        gram = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-        if (!gram) goto done;
-        job.gram = (double *) PyArray_DATA((PyArrayObject *) gram);
-    }
-    if (run_core(do_expr, &job) == 0 && job.ok)
-        out = Py_BuildValue("OOd", gram ? gram : Py_None, g >= 0 ? rhs : Py_None, job.value);
+    if (run_core(do_rows, &job) < 0 || !job.ok) goto done;
+    for (int i = 0; i < job.nr; i++)
+        if (job.results[6*i+1] < 0 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
+    out = results;
+    results = NULL;
 done:
-    Py_XDECREF(gram);
-    Py_XDECREF(rhs);
+    Py_XDECREF(results);
     release(&refs);
     if (!out && !PyErr_Occurred()) Py_RETURN_NONE;
     return out;

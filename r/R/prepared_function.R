@@ -1,8 +1,8 @@
 ## Inspect syntax only. Neither call the supplied function nor look up its
 ## values. Input and assignment names are the entire row vocabulary.
-xtx_recipe_function <- function(fun, coefficient, columns) {
+xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
     valid <- function(x) all(grepl("^[A-Za-z_][A-Za-z_0-9]{0,62}$", x, useBytes = TRUE))
-    inputs <- c("X", coefficient, columns)
+    inputs <- c(designs, coefficient, columns)
     if (!valid(inputs) || anyDuplicated(inputs)) stop("Declare distinct ASCII input names of 1 to 63 bytes.")
     if (typeof(fun) != "closure" || is.object(fun)) stop("Expected an ordinary R function.")
     args <- formals(fun)
@@ -17,10 +17,10 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
     allowed <- c(names(unary), names(binary), "(", "{", "<-", "=", "drop", "as.vector",
                  "%*%", "return", "list", "sum", "crossprod")
     graph <- xtx_new_graph()
-    X <- xtx_plan_input(graph, c(the$plan$type[["design"]], 2, 0, 0, 0, 0))
-    vector_input <- function(...) xtx_plan_input(graph, xtx_plan_value(numeric()))
-    b <- vector_input()
-    bindings <- c(list(X = X), setNames(lapply(columns, vector_input), columns))
+    X <- lapply(designs, function(name) xtx_plan_input(graph, c(the$plan$type[["design"]], 2, 0, 0, 0, 0)))
+    vector_input <- function(name) xtx_plan_input(graph, xtx_plan_value(numeric()))
+    b <- lapply(coefficient, vector_input)
+    bindings <- c(setNames(X, designs), setNames(lapply(columns, vector_input), columns))
     placeholders <- seq_along(graph$outside)
     checked <- character()
     head_of <- function(x) {
@@ -44,7 +44,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         name
     }
 
-    projected <- FALSE
+    projected <- logical(length(coefficient))
     emit <- function(kind, ...) xtx_plan_emit(graph, kind, c(...))
     row <- function(x) {
         if (is.object(x)) stop("Objects are not row expressions.")
@@ -63,10 +63,14 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
             if (op %in% names(unary)) return(emit(unary[[op]], row(x[[2L]])))
             if (op %in% c("as.vector", "drop")) {
                 m <- x[[2L]]
-                if (!is.null(coefficient) && head_of(m) == "%*%" && length(m) == 3L &&
-                    identical(m[[2L]], quote(X)) && identical(m[[3L]], as.name(coefficient))) {
-                    projected <<- TRUE
-                    return(emit("product", X, b))
+                if (head_of(m) == "%*%" && length(m) == 3L && is.symbol(m[[2L]]) && is.symbol(m[[3L]])) {
+                    j <- match(as.character(m[[2L]]), designs)
+                    k <- match(as.character(m[[3L]]), coefficient)
+                    if (is.na(j) || is.na(k)) {
+                        stop("Expected a design and its declared coefficient vector.")
+                    }
+                    projected[k] <<- TRUE
+                    return(emit("product", X[[j]], b[[k]]))
                 }
             }
         }
@@ -91,15 +95,13 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         op <- head_of(z)
         outputs[i] <- if (op == "sum" && length(z) == 2L) {
             emit("sum", row(z[[2L]]))
-        } else if (op == "crossprod" && length(z) == 3L && identical(z[[2L]], quote(X))) {
-            emit("cross", X, row(z[[3L]]))
+        } else if (op == "crossprod" && length(z) == 3L && is.symbol(z[[2L]]) && as.character(z[[2L]]) %in% designs) {
+            emit("cross", row(z[[2L]]), row(z[[3L]]))
         } else stop("Expected sum(v), crossprod(X, u) or crossprod(X, X * w) for ", labels[i], ".")
     }
-    if (!is.null(coefficient) && !projected) stop("Expected a projection of the design onto its coefficient vector.")
-    if (anyDuplicated(outputs)) stop("Expected distinct reductions.")
+    if (!all(projected)) stop("Expected a projection for each declared coefficient vector.")
     code <- xtx_row_code(xtx_plan_steps(graph)$steps$rows)
-    code$slots <- -code$slots + b
-    code$outputs <- setNames(match(outputs, code$outputs), labels)
+    code$outputs <- setNames(match(outputs, code$results[1L, ]), labels)
     code$constants <- graph$outside[-placeholders]
     code
 }
