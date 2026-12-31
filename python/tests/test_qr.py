@@ -736,15 +736,14 @@ def test_center_transform():
 
 
 @pytest.mark.parametrize("formula", ["~ x1", "~ x1 + x4 + f", "~ xb"])
-def test_within_a_fused_block(d, formula):
+def test_alongside_other_products(d, formula):
     # (x4 is redundant, and xb far from zero: their residual norms come from the rows)
     D = design_matrix(formula, d, ensure_full_rank=False)
     y = d.y.to_numpy()
     b = np.ones(D.p)
     q = XtX.qr(np.sqrt(d.w.to_numpy()) * D)
-    with XtX.design_fuse() as out:
-        p = XtX.qr(np.sqrt(d.w.to_numpy()) * D)
-        out.output(coef=p.coef(y), resid=p.resid(y - D @ b), xtx=D.crossprod())
+    p = XtX.qr(np.sqrt(d.w.to_numpy()) * D)
+    out = dict(coef=p.coef(y), resid=p.resid(y - D @ b), xtx=D.crossprod())
     np.testing.assert_array_equal(out["coef"], q.coef(y))
     np.testing.assert_array_equal(out["resid"], q.resid(y - D @ b))
 

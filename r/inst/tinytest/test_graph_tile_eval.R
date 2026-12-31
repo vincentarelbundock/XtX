@@ -1,6 +1,5 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
-source("inspect_graph.R")
 ## Output records: node, left design, right design, instruction, rank, logical.
 gram <- function(i) c(0L, 0L, 0L, i, 2L, 0L)
 score <- function(i) c(1L, 0L, -1L, i, 1L, 0L)
@@ -63,7 +62,7 @@ expect_null(pair(D, replace(wi, n, NA_integer_), yi))
 expect_null(pair(D, wi, factor(wi)))
 
 local({
-    old <- options(xtx.threads = 1L, xtx.graph_tiles = TRUE)
+    old <- options(xtx.threads = 1L)
     on.exit(options(old))
     M <- matrix(1, 2L, 1L)
     tiny <- 2^-1050
@@ -82,25 +81,21 @@ local({
     }
 
     ## A numeric formula used to switch projection order when the Gram
-    ## matrix was requested. Confirm both blocks actually ran the tile.
+    ## matrix was requested. Vary only the requested outputs.
     d <- data.frame(x1 = rep(1, 30), x2 = 1, x3 = 1, x4 = 1)
     X <- design_matrix(~ x1 + x2 + x3 + x4, d)
     b <- c(1, 1e16, -1e16, 0, 0)
     w <- rep(1, nrow(X))
-    both <- function(gram) inspect_graph({
-        u <- exp(X %*% b)
-        rhs <- crossprod(X, u)
-        value <- sum(u)
-        ans <- if (gram) list(rhs = rhs, value = value, G = crossprod(X, X * w)) else list(rhs = rhs, value = value)
-        plan <- design_explain(ans, analyze = TRUE)
-        stopifnot("tiled row expressions" %in% plan$optimizations)
-        ans
-    })
-    expect_identical(both(FALSE), both(TRUE)[c("rhs", "value")])
+    step <- design_prepare(function(X, b, w) {
+        u <- exp(as.vector(X %*% b))
+        list(rhs = crossprod(X, u), value = sum(u), G = crossprod(X, X * w))
+    }, X, fixed = list(w = w))
+    keys <- c("rhs", "value")
+    expect_identical(step(b = b, outputs = keys), step(b = b)[keys])
 
-    ## Invalid arithmetic still falls back to ordinary R, with its warning.
+    ## Ordinary R warns for invalid arithmetic.
     b <- c(-1, 0, 0, 0, 0)
-    expect_warning(bad <- design_fuse({ crossprod(X, sqrt(X %*% b)) }), "NaNs produced")
+    expect_warning(bad <- crossprod(X, sqrt(X %*% b)), "NaNs produced")
     expect_true(all(is.nan(bad)))
 })
 
@@ -129,37 +124,26 @@ local({
     }
 })
 
-## Record only the requested reductions. Check both the roots of the
-## planned pass and whether that pass ran without a host fallback.
+## Inspect the selected reductions and check each result against dense algebra.
 local({
-    old <- options(xtx.threads = 1L, xtx.graph_tiles = TRUE)
+    old <- options(xtx.threads = 1L)
     on.exit(options(old))
-    tile_roots <- function(ans) {
-        steps <- XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, ans)$steps
-        lapply(unname(steps[names(steps) == "rows"]), function(s) {
-            axes <- XtX:::xtx_row_code(s)$results[2:3, , drop = FALSE]
-            c("total", "score", "gram")[1L + colSums(axes >= 0L)]
-        })
-    }
+    bind <- design_compile(function(X, b) {
+        w <- exp(drop(X %*% b))
+        list(gram = crossprod(X, X * w), score = crossprod(X, w), total = sum(w))
+    })
+    kinds <- c(gram = "crossprod", score = "transpose", total = "sum")
     d <- data.frame(x = seq(-1, 2, length.out = 37L), f = factor(rep_len(letters[1:3], 37L)))
     for (X in list(design_matrix(cbind(1, d$x)), design_matrix(~ x + f, d))) {
         M <- as.matrix(X)
         b <- seq(-0.2, 0.3, length.out = ncol(M))
         y <- as.vector(exp(M %*% b))
-        ref <- list(gram = crossprod(M, M * y), score = crossprod(M, y), total = sum(y))
+        ref <- list(gram = crossprod(M, M * y), score = as.vector(crossprod(M, y)), total = sum(y))
+        step <- bind(X)
         for (mask in 1:7) {
             keys <- names(ref)[as.logical(intToBits(mask)[1:3])]
-            got <- inspect_graph({
-                w <- exp(X %*% b)
-                ans <- list()
-                if ("gram" %in% keys) ans$gram <- crossprod(X, X * w)
-                if ("score" %in% keys) ans$score <- crossprod(X, w)
-                if ("total" %in% keys) ans$total <- sum(w)
-                roots <- tile_roots(ans)
-                plan <- design_explain(ans, analyze = TRUE)
-                stopifnot(length(roots) == 1L, identical(sort(roots[[1L]]), sort(keys)), "tiled row expressions" %in% plan$optimizations)
-                ans
-            })
+            expect_identical(design_explain(step, keys)$reductions, kinds[keys])
+            got <- step(b = b, outputs = keys)
             expect_identical(names(got), keys)
             for (key in keys) {
                 expect_identical(dim(got[[key]]), dim(ref[[key]]))

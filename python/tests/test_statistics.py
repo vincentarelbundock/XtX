@@ -111,9 +111,9 @@ def test_missing_key_is_an_error(engine, missing, name):
         with pytest.raises(ValueError, match="grouping variable `k` has missing values"):
             np.asarray((g @ stat(D, name, by=g)).sum(axis=0))
         g = XtX.design_groups(D, "k", lazy=True)
-        with pytest.raises(ValueError, match="grouping variable `k` has missing values"), XtX.design_fuse() as out:
+        with pytest.raises(ValueError, match="grouping variable `k` has missing values"):
             s = stat(D, name, by=g).values
-            out.output(gram=s.T @ s)
+            _ = s.T @ s
     finally:
         con.close()
 
@@ -128,16 +128,15 @@ def test_repeated_column_means(engine):
         con.execute("CREATE TABLE d(x DOUBLE, z DOUBLE, g INTEGER, h INTEGER)")
         con.executemany("INSERT INTO d VALUES (?, ?, ?, ?)", np.column_stack([x, *keys]).tolist())
         d = design_matrix("~ 0 + x + z", con, table="d")
-        groups = [XtX.design_groups(d, name) for name in ("g", "h")]
+        groups = [XtX.design_groups(d, name, lazy=True) for name in ("g", "h")]
         if engine == "sqlite":
             for g in groups:
                 assert g.G > 0
         start = len(d._log)
-        with XtX.design_fuse() as out:
-            z = d
-            for g in groups * 2:
-                z = z - g @ stat(z, "mean", by=g)
-            out.output(gram=z.T @ z)
+        z = d
+        for g in groups * 2:
+            z = z - g @ stat(z, "mean", by=g)
+        out = dict(gram=z.T @ z)
         assert len(d._log) == start + 1
         for k in keys * 2:
             for level in np.unique(k):

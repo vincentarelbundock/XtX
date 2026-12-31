@@ -507,12 +507,12 @@ operations <- function(case, obj, X, A) {
                 diag_xvxt = list(rowSums((X %*% Vn) * X), rowSums((A %*% abs(Vn)) * A), 4 * tol)
             )
             check <- function(outputs) {
-                got <- design_fuse({
+                got <- local({
                     list(xb = obj %*% b, diag_xtx = gram_diagonal(obj),
                          diag_xtwx = gram_diagonal(obj, sw), diag_xvxt = quadratic_diagonal(obj, Vn))[outputs]
                 })
                 do.call(all_true, lapply(outputs, function(k) {
-                    close_to(got[[k]], ref[[k]][[1L]], ref[[k]][[2L]], ref[[k]][[3L]], paste("fused", k))
+                    close_to(got[[k]], ref[[k]][[1L]], ref[[k]][[2L]], ref[[k]][[3L]], paste("products", k))
                 }))
             }
             do.call(all_true, lapply(c(names(ref), list(c("xb", "diag_xvxt"), names(ref))), check))

@@ -11,6 +11,15 @@ import XtX
 N, F, G = 40_000, 12, 9  # (rows, and the levels of two factors; qr() reads a sample of 2,000 rows)
 B = np.linspace(-1, 1, F + G)
 
+
+def moments(X, b, y):
+    return dict(gram=X.T @ X, score=X.T @ (y - X @ b))
+
+
+def sandwich(score):
+    return dict(meat=score.T @ score)
+
+
 OPERATIONS = {
     "columns": lambda D: D.columns,
     "n": lambda D: D.n,
@@ -31,7 +40,8 @@ OPERATIONS = {
     "a sum of squares": lambda D: ((D.column("y") - D @ B) ** 2).sum(),
     "qr": lambda D: XtX.qr(D).coef("y"),
     "rows not asked for": lambda D: (D @ B, XtX.qr(D).fitted("y"), XtX.quadratic_diagonal(D, np.eye(F + G))),
-    "design_fuse": lambda D: XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ (D.column("y") - D @ B)),
+    "prepared": lambda D: XtX.design_prepare(moments, D, fixed={"y": "y"})(b=B),
+    "clustered": lambda D: XtX.design_prepare(moments, D, fixed={"y": "y"}, by="key", then=sandwich)(b=B),
 }
 
 

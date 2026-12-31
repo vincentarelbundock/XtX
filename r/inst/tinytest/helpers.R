@@ -346,14 +346,14 @@ record_queries <- function(expr) {
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
 # X'WX, X'Wy and y'Wy, computed together as a fit does: from vectors in
-# memory, or from remote columns, names of columns or SQL in one scan.
+# memory, or from remote columns, names of columns or SQL in SQL.
 moments <- function(D, y, w = NULL) {
     if (is.character(y)) y <- design_column(D, y)
     if (is.character(w)) w <- design_column(D, w)
     if (is.null(w)) {
-        design_fuse(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
+        list(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
     } else {
-        design_fuse(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
+        list(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
     }
 }
 
@@ -382,62 +382,4 @@ rm(.xtx_nm)
 # Columns of the data of a remote design, of any type, side by side.
 key_columns <- function(D, vars) {
     XtX:::xtx_column(D, XtX:::xtx_sql_fn("column", vars), type = unname(D$src$types[vars]))
-}
-
-## The blocks of golden/plans.txt: a list with the code in both languages and
-## the expected steps.
-plan_blocks <- function(path) {
-    x <- readLines(path)
-    at <- which(startsWith(x, "## "))
-    out <- Map(function(i, j) {
-        part <- x[seq(i + 1L, j)]
-        part <- part[nzchar(part)]
-        list(R = sub("^R: ", "", part[1L]), Python = sub("^Python: ", "", part[2L]), steps = part[-(1:2)])
-    }, at, c(at[-1L] - 1L, length(x)))
-    names(out) <- sub("^## ", "", x[at])
-    out
-}
-
-## The plan of a block as text: a step on each line, with the kinds of its
-## operations, and the program of a pass over the rows.
-plan_text <- function(code) {
-    n <- 40
-    d <- data.frame(x = seq_len(n) / 10, f = factor(rep(c("a", "b"), n / 2)))
-    w <- 1 + seq_len(n) / n
-    z <- cos(seq_len(n))
-    at <- list(D = design_matrix(~ x + f, d), E = design_matrix(cbind(one = 1, x = d$x, z = z)), w = w, z = z, y = sin(seq_len(n)),
-               i = seq_len(n), b = c(0.1, 0.2, 0.3), a = c(1, 2, 3), V = diag(3) + 0.1)
-    at$S <- w * at$D
-    at$Y <- cbind(at$y, z)
-    lines <- strsplit(code, "; ", fixed = TRUE)[[1L]]
-    kept <- grepl("^[A-Za-z]+ = ", lines)
-    lines[!kept] <- paste0("out", seq_len(sum(!kept)), " = ", lines[!kept])
-    ask <- sprintf("list(%s)", paste0("out", seq_len(sum(!kept)), collapse = ", "))
-    block <- parse(text = paste("{", paste(c(lines, ask), collapse = "\n"), "}"))[[1L]]
-    scope <- XtX:::xtx_block_scope(block, list2env(at, parent = environment(plan_text)))
-    context <- XtX:::xtx_graph_context
-    previous <- context$current
-    context$current <- graph <- XtX:::xtx_new_graph()
-    on.exit(context$current <- previous)
-    result <- eval(block, scope)
-    steps <- XtX:::xtx_plan_request(graph, result)$steps
-    kinds <- XtX:::the$plan$kind
-    kind <- names(kinds)[match(vapply(graph$records, `[[`, 1, 1L), kinds)]
-    records <- function(m) {
-        parts <- apply(m, 2L, paste, collapse = ",")
-        paste0("[[", paste(parts, collapse = "],["), "]]")
-    }
-    vapply(seq_along(steps), function(k) {
-        s <- steps[[k]]
-        step <- names(steps)[k]
-        if (step == "rows") {
-            code <- XtX:::xtx_row_code(s)
-            results <- code$results
-            results[1L, ] <- kind[results[1L, ] + 1L]
-            return(sprintf("rows designs=%d columns=%d results=%s ops=%s",
-                           length(code$designs), length(code$columns),
-                           records(results), records(matrix(code$ops, 3L))))
-        }
-        paste(c(step, kind[s + 1L]), collapse = " ")
-    }, "")
 }

@@ -103,8 +103,7 @@ def test_quadratic_forms_leave_out_terms_without_changing_them():
             want = np.einsum("ij,jk,ik->i", X[:, keep], V, X[:, keep])
             np.testing.assert_allclose(quadratic_diagonal(J[:, keep], V), want, rtol=1e-9, atol=1e-9)
         V, b = _V(D.p), np.arange(1.0, D.p + 1)
-        with XtX.design_fuse() as out:
-            out.output(fit=J @ b, var=quadratic_diagonal(J, V))
+        out = dict(fit=J @ b, var=quadratic_diagonal(J, V))
         np.testing.assert_allclose(out["fit"], X @ b, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-9, atol=1e-9)
 
@@ -116,8 +115,7 @@ def test_quadratic_forms_of_designs_with_other_terms():
     J, V = D1 - D0, _V(2)
     X = np.column_stack([x - z, z - x])
     np.testing.assert_allclose(quadratic_diagonal(J[:, [1]], V[1:, 1:]), V[1, 1] * X[:, 1] ** 2)
-    with XtX.design_fuse() as out:
-        out.output(fit=J @ np.ones(2), var=quadratic_diagonal(J, V))
+    out = dict(fit=J @ np.ones(2), var=quadratic_diagonal(J, V))
     np.testing.assert_allclose(out["fit"], X.sum(1), atol=1e-12)
     np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X))
 

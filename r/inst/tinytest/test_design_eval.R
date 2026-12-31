@@ -15,7 +15,7 @@ for (A in list(D, as.matrix(D), design_matrix(~ 0 + x + z, d),
     X <- as.matrix(A)
     b <- rnorm(ncol(X))
     e <- drop(X %*% b) + off
-    a <- design_fuse({
+    a <- local({
         pred <- A %*% b + off
         r <- pred - y
         list(value = sum(w * r^2) / 2, gradient = crossprod(A, w * r),
@@ -34,7 +34,7 @@ for (f in list(~ x*g, ~ g*x)) {
     D <- design_matrix(f, d)
     b <- c(1e16, -1e16, 1, 0)
     ref <- if (colnames(D)[2L] == "x") c(0, 1) else c(1e16, 1)
-    a <- design_fuse({
+    a <- local({
         pred <- D %*% b
         list(eta = pred, gradient = crossprod(D, pred))
     })
@@ -62,7 +62,7 @@ local({
         b <- rnorm(ncol(X))
         V <- diag(ncol(X))
         eta <- drop(X %*% b) + off
-        z <- design_fuse({
+        z <- local({
             r <- D %*% b + off - y
             q <- quadratic_diagonal(D, V)
             list(value = sum(q), diag_xvxt = q, gradient = crossprod(D, r),
@@ -85,16 +85,15 @@ local({
     D <- design_matrix(~ x*g + h, d)
     Y <- cbind(y = c(1e16, 1, -1e16, -3, 2), z = 1:5)
     w <- c(-1, 2, 0, 1, 3)
-    z <- design_fuse({
-        list(xty = crossprod(D, Y), xtwx = crossprod(D, w * D), first = crossprod(D, Y[, 1L]),
+    z <- list(xty = crossprod(D, Y), xtwx = crossprod(D, w * D), first = crossprod(D, Y[, 1L]),
              scores = design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
-    })
     expect_identical(z$xty, crossprod(D, Y))
     ## The first three identical design rows contribute exactly one copy.
     M <- as.matrix(D)
     exact <- M[1L, ] - 3 * M[4L, ] + 2 * M[5L, ]
     expect_equal(z$first[, 1L], exact)
     expect_identical(crossprod(D, Y[, 1L])[, 1L], z$xty[, 1L])
-    expect_equal(z$xtwx, crossprod(D, w * D))
-    expect_equal(z$scores, design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
+    expect_equal(z$xtwx, crossprod(M, w * M))
+    expect_equal(z$scores[1L, ], M[1L, ])
+    expect_equal(colSums(z$scores), exact)
 })

@@ -19,7 +19,7 @@ D <- design_matrix(~ x + z, con, table = "v")
 expect_null(log$sql)
 expect_false(D$src$rowid)
 y <- with(D, y)
-expect_equal(design_fuse({crossprod(cbind(D, y))}), crossprod(cbind(X, y = d$y[!is.na(d$x)])))
+expect_equal(crossprod(cbind(D, y)), crossprod(cbind(X, y = d$y[!is.na(d$x)])))
 expect_equal(nrow(y), nrow(X))
 expect_equal(nrow(D), nrow(X))
 expect_equal(length(log$sql), 1L)
@@ -50,10 +50,11 @@ expect_true(all(crossprod(D) == 0))
 
 log$sql <- NULL
 D <- design_matrix(~ x + z, con, table = "numeric_rows")
-result <- design_fuse({
+result <- local({
+    G <- crossprod(D)
     n <- nrow(D)
     p <- ncol(D)
-    list(d = dim(D), df = n - p, second = crossprod(D) / n)
+    list(d = dim(D), df = n - p, second = G / n)
 })
 expect_equal(result$d, dim(X))
 expect_equal(result$df, nrow(X) - ncol(X))
@@ -62,9 +63,13 @@ expect_equal(length(log$sql), 1L)
 
 log$sql <- NULL
 D <- design_matrix(~ x + z, con, table = "numeric_rows")
-expect_equal(design_fuse({ncol(D)}), ncol(X))
+## Width is available from the schema. Base ncol() uses dim(), which
+## requests both dimensions and reuses the row count once it is known.
+expect_equal(length(colnames(D)), ncol(X))
 expect_null(log$sql)
-expect_equal(design_fuse({nrow(D)}), nrow(X))
+expect_equal(nrow(D), nrow(X))
+expect_equal(length(log$sql), 1L)
+expect_equal(ncol(D), ncol(X))
 expect_equal(length(log$sql), 1L)
 ## Only one query to learn a character factor, using the same filter
 ## as the product. A level found only on excluded rows is absent.
@@ -114,7 +119,7 @@ D <- design_matrix(~ x, con, table = "aug")
 log <- new.env()
 old <- options(xtx.sql_log = log)
 y <- with(D, y)
-out <- design_fuse({list(S = crossprod(cbind(D, y)), n = nrow(D))})
+out <- list(S = crossprod(cbind(D, y)), n = nrow(D))
 expect_equal(out$n, 3)
 expect_equal(unname(out$S), crossprod(cbind(1, 1:3, c(2, 4, NA))))
 expect_equal(length(log$sql), 1L)

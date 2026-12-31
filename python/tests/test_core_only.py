@@ -60,10 +60,8 @@ except ImportError as e:
     assert "pip install formulaic" in str(e), e
 else:
     raise AssertionError("to_formulaic() needs formulaic")
-with XtX.design_fuse() as out:
-    d1 = D @ np.zeros(4) - w
-    out.output(scores=XtX.design_statistic(D, "sum", by=labels, weights=d1))
-scores = out["scores"]
+d1 = D @ np.zeros(4) - w
+scores = XtX.design_statistic(D, "sum", by=labels, weights=d1)
 same(scores.values.sum(0), D.T @ (-w))
 assert XtX.design_groups(D, labels).G == 3 and D.crossprod(by=labels).shape == (3, 4, 4)
 XtX.qr(D), XtX.gram_operator(D), D.to_sparse(), sla.lsqr(D, w), pickle.loads(pickle.dumps(D))

@@ -104,30 +104,8 @@ for (db in names(cons)) {
         expect_equal(q$pivot, q1$pivot, info = info)
         expect_equal(as.vector(qr.coef(q, "y")), as.vector(qr.coef(q1, k1$y)), info = info)
     }
-    ## Named operations execute in the same order on every dialect.
     y <- design_column(R, "y")
-    w <- design_column(R, "w")
     gr <- design_groups(R, "g", lazy = FALSE)
-    ops <- expression(
-        xtx = crossprod(R),
-        xty = crossprod(R, y),
-        xtwx = crossprod(R, w * R),
-        ss = sum(y^2),
-        r = range(y),
-        cs = colSums(R),
-        g1 = design_statistic(R, "sum", by = gr),
-        g2 = design_statistic(R, "mean", by = gr, weights = w),
-        g3 = design_statistic(cbind(y, w), "sum", by = gr)
-    )
-    log <- new.env()
-    op <- options(xtx.sql_log = log)
-    fused <- do.call(design_fuse, as.list(ops))
-    sent <- log$sql
-    log$sql <- NULL
-    direct <- lapply(ops, function(e) eval(e))
-    options(op)
-    expect_equal(fused, direct, info = paste(db, "fused"))
-    expect_identical(sent, log$sql, info = paste(db, "statement order"))
     ## the within transformation, by hand
     within <- function(D, col, g) {
         Z <- cbind(D[, "x"], y = col("y"))
@@ -145,7 +123,7 @@ for (db in names(cons)) {
     both <- design_statistic(y, "sum", by = list(gr, hr))
     expect_equal(both, list(design_statistic(y, "sum", by = gr),
                             design_statistic(y, "sum", by = hr)), info = paste(db, "two groupings"))
-    expect_equal(design_fuse({twice(R, gr, hr)}), twice(R, gr, hr), info = db)
+    expect_equal(twice(R, design_groups(R, "g", lazy = TRUE), design_groups(R, "i", lazy = TRUE)), twice(R, gr, hr), info = db)
     for (key in c("g", "i", "f")) {
         lazy <- design_groups(R, key, lazy = TRUE)
         expect_equal(within(R, function(v) design_column(R, v), lazy),

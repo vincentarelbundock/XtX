@@ -98,7 +98,7 @@ for (nm in c("d", "bad")) {
         ## (not `m$w * M^2`: the square of 1e200 is infinite, and w * x * x is not)
         same(gram_diagonal(D, weights = "w"), colSums(m$w * M * M))
         same(crossprod(D, "y"), crossprod(M, m$y))
-        r <- design_fuse(w = crossprod(D, weights = "w"), s = crossprod("s" * D), t = colSums(D))
+        r <- list(w = crossprod(D, weights = "w"), s = crossprod("s" * D), t = colSums(D))
         same(r$w, crossprod(M, m$w * M))
         same(r$s, crossprod(m$s * M))
         same(r$t, colSums(M))

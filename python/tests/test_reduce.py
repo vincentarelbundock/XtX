@@ -111,13 +111,11 @@ def test_loss_over_batches(source, data):
         from scipy.special import expit
 
         y, w = np.asarray(y), np.asarray(w)
-        with XtX.design_fuse() as out:
-            eta = X @ b
-            mu = expit(eta)
-            out.output(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
-                       gradient=X.T @ (w * (mu - y)),
-                       hessian=X.crossprod(weights=w * mu * (1 - mu)))
-        return dict(out)
+        eta = X @ b
+        mu = expit(eta)
+        return dict(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
+                    gradient=X.T @ (w * (mu - y)),
+                    hessian=X.crossprod(weights=w * mu * (1 - mu)))
 
     same(XtX.design_reduce(source, step, y, w), step(D, data["y"], data["w"]))
 

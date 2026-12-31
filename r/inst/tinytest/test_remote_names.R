@@ -59,7 +59,7 @@ for (A in list(D, 2 * D, D[, 2:3], (2 * D)[, 2:3])) {
                 xtwx = crossprod(X, d$w * X), xtwy = crossprod(X, d$w * M), ytwy = crossprod(M, d$w * M),
                 diag_xtx = colSums(X^2), diag_xtwx = colSums(d$w * X^2),
                 xb = X %*% b, eta = X %*% b + d$x, diag_xvxt = rowSums(X^2))
-    z <- design_fuse({
+    z <- local({
         pred <- A %*% b
         list(xtx = crossprod(A), xty = crossprod(A, Y), yty = crossprod(Y),
              xtwx = crossprod(A, w * A), xtwy = crossprod(A, w * Y), ytwy = crossprod(Y, w * Y),
@@ -74,4 +74,4 @@ for (A in list(D, 2 * D, D[, 2:3], (2 * D)[, 2:3])) {
 expect_error(crossprod(D, "nope"), "no column")
 expect_error(gram_diagonal(D, c("w", "y")))
 miss <- design_column(D, DBI::SQL("CASE WHEN x > 0 THEN NULL ELSE y END"))
-expect_true(is.na(design_fuse({sum(miss^2)})))
+expect_true(is.na(sum(miss^2)))

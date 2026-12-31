@@ -25,5 +25,5 @@ def strings(node):
 def test_no_new_sql():
     files = sorted(Path(XtX.__file__).parent.glob("*.py"))
     found = [f"{f.name}: {s}" for f in files for s in strings(ast.parse(f.read_text(encoding="utf-8"))) if SQL.search(s)]
-    assert len(found) == 23, "\n".join(
+    assert len(found) == 21, "\n".join(
         ["More SQL in Python: write it in c/src/sqltext.c. Less: lower the number in this test.", *found])

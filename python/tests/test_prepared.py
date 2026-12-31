@@ -595,11 +595,10 @@ def test_repeated_estimand_shares_work_across_selected_outputs():
     expected = named(X, b)
     for fun in (named, repeated):
         dense = fun(X, b)
-        with XtX.design_fuse() as fused:
-            fused.output(**fun(D, b))
+        ordinary = fun(D, b)
         for key, value in expected.items():
             np.testing.assert_allclose(dense[key], value)
-            np.testing.assert_allclose(fused[key], value, rtol=1e-12, atol=1e-14)
+            np.testing.assert_allclose(ordinary[key], value, rtol=1e-12, atol=1e-14)
         step = design_prepare(fun, D)
         for count in (1, 2, 3):
             for keys in combinations(reversed(expected), count):

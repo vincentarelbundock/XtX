@@ -258,13 +258,12 @@ def test_arguments(data):
         XtX.gram_operator(np.array([[1.0, np.nan]]))
 
 
-def test_within_a_fused_block(data):
+def test_alongside_other_products(data):
     D = design_matrix("~ x + a", data)[:, [0, 1, 2]]
     v = np.arange(3.0)
     want = XtX.gram_operator(D, ridge=1.0)
-    with XtX.design_fuse() as out:
-        A = XtX.gram_operator(D, ridge=1.0)
-        out.output(a=A.mult(v), b=A.precondition(v))
+    A = XtX.gram_operator(D, ridge=1.0)
+    out = dict(a=A.mult(v), b=A.precondition(v))
     np.testing.assert_array_equal(out["a"], want.mult(v))
     np.testing.assert_array_equal(out["b"], want.precondition(v))
 

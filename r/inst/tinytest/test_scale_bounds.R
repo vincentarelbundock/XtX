@@ -9,7 +9,7 @@ for (i in c(Inf, -Inf, 2^31, -2^31)) {
     expect_error(D[i, ], "integer range")
 }
 z <- seq_len(nrow(d))
-mo <- design_fuse({list(xtx = crossprod(D), xty = crossprod(D, z))})
+mo <- list(xtx = crossprod(D), xty = crossprod(D, z))
 expect_equal(as.numeric(mo$xtx), sum(d$expected^2))
 expect_equal(as.numeric(mo$xty), sum(d$expected * z))
 

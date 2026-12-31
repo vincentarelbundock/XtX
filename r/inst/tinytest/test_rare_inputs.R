@@ -43,15 +43,20 @@ n <- 65L
 dq <- data.frame(x = rnorm(n), w = runif(n))
 D <- design_matrix(~x, dq)
 b <- c(0.1, 0.2)
+step <- design_prepare(function(X, b, w, y) {
+    e <- y - drop(X %*% b)
+    list(g = crossprod(X, w * (0.3 - (e < 0))), n = sum(1.0 * (e < 0)))
+}, D, fixed = list(w = dq$w), rows = "y")
 for (i in c(1L, 2L, 64L, 65L)) {
     y <- replace(rnorm(n), i, NA)
-    out <- design_fuse({
+    expect_error(step(b = b, y = y), "non-finite")
+    out <- local({
         e <- y - D %*% b
         list(plain = crossprod(D, 0.3 - (e < 0)), weighted = crossprod(D, dq$w * (0.3 - (e < 0))))
     })
     expect_true(all(is.na(out$plain)), info = paste("plain, missing in row", i))
     expect_true(all(is.na(out$weighted)), info = paste("weighted, missing in row", i))
-    one <- design_fuse({
+    one <- local({
         e <- y - D %*% b
         list(g = crossprod(D, dq$w * (0.3 - (e < 0))), n = sum(e < 0))
     })

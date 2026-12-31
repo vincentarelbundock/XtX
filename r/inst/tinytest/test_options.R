@@ -16,13 +16,11 @@ public <- c(
 )
 developer <- c(
     "xtx.fe_center",
-    "xtx.graph_tiles",
     "xtx.qr_center",
     "xtx.remote_assemble_cap",
     "xtx.remote_center",
     "xtx.remote_debug",
-    "xtx.sql_log",
-    "xtx.sql_rows"
+    "xtx.sql_log"
 )
 ## (one more developer switch, xtx.implicit_contrasts, is read in C,
 ## r/src/modelmatrix.c, so the R code below does not show it;

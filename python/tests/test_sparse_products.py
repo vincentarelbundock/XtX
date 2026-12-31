@@ -8,19 +8,20 @@ import pytest
 from scipy import sparse
 
 import XtX
+from XtX._sparse import divide
 
 
 def _run(x, g, h, w, outputs="SB"):
-    with XtX.design_fuse() as out:
-        n = g.T @ (w * h)
-        d = g.T @ w
-        b = g.T @ (w * x)
-        if "S" in outputs:
-            out.output(S=n.T @ (n / d[:, None]))
-        if "B" in outputs:
-            out.output(B=n.T @ (b / d[:, None]))
-        if "N" in outputs:
-            out.output(N=n, scaled=n / d[:, None])
+    out = {}
+    n = g.T @ (w * h)
+    d = g.T @ w
+    b = g.T @ (w * x)
+    if "S" in outputs:
+        out.update(S=n.T @ divide(n, d[:, None]))
+    if "B" in outputs:
+        out.update(B=n.T @ (b / d[:, None]))
+    if "N" in outputs:
+        out.update(N=n, scaled=divide(n, d[:, None]))
     return out
 
 
@@ -143,10 +144,8 @@ def test_local_sparse_division_uses_only_stored_cells():
     h = XtX.design_groups(d, np.arange(3))
 
     def scale(w):
-        with XtX.design_fuse() as out:
-            n = g.T @ (w * h)
-            out.output(a=n / (g.T @ w)[:, None])
-        return out["a"]
+        n = g.T @ (w * h)
+        return divide(n, (g.T @ w)[:, None])
 
     a = scale(np.array([1e-310, 1., 1.]))
     assert sparse.issparse(a) and a.nnz == 3

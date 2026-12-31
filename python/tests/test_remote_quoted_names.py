@@ -21,8 +21,7 @@ def test_squares_do_not_depend_on_the_name():
             D = design_matrix("~ x", con, table="d")
             v = D.column(name)
             D._log.clear()
-            with XtX.design_fuse() as out:
-                out.output(xy=D.T @ v, squares=(v**2).sum(), yy=v @ v, total=v.sum())
+            out = dict(xy=D.T @ v, squares=(v**2).sum(), yy=v @ v, total=v.sum())
             np.testing.assert_allclose(out["xy"], [y.sum(), x @ y])
             np.testing.assert_allclose([out["squares"], out["yy"], out["total"]], [y @ y, y @ y, y.sum()])
             sums.append(D._log[-1].upper().count("SUM("))

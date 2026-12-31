@@ -5,7 +5,8 @@ import pytest
 from scipy.special import expit
 
 import XtX
-from XtX._plan import KIND, RowProgram, rows
+from XtX._numpy import unwrap
+from XtX._plan import KIND, RowProgram, _borrow
 
 
 def run(d, columns, ops, *results):
@@ -15,7 +16,11 @@ def run(d, columns, ops, *results):
     program = RowProgram((-1,), tuple(-2 - i for i in range(len(columns))),
                          np.array(results, dtype=np.intc), code)
     outside = (d, *columns)
-    return rows(program, lambda i: outside[-1 - i])
+    matrices = _borrow((unwrap(d),))
+    if matrices is None:
+        return None
+    values = program.execute(matrices, lambda i: outside[-1 - i], XtX.options()["threads"])
+    return None if values is None else dict(zip(program.outputs, values))
 
 
 INPUT = ("input", 0, -1)
@@ -105,52 +110,44 @@ def test_nonfinite_intermediates_cannot_be_masked():
     assert run(d, [1e200, 1.], ops, (1, 0, -1, 5, 1, 0), total) is None
 
 
-def test_graph_and_prepared_keep_projection_order_across_roots():
+def exponential(X, b):
+    w = np.exp(X @ b)
+    return dict(score=X.T @ w, total=np.sum(w), gram=X.T @ (w[:, None] * X))
+
+
+def test_projection_order_across_roots():
     pytest.importorskip("formulaic")
     from _frames import design_matrix
-    from XtX import design_prepare
-
-    def moments(X, b):
-        w = np.exp(X @ b)
-        return dict(score=X.T @ w, total=np.sum(w), gram=X.T @ (w[:, None] * X))
 
     pd = pytest.importorskip("pandas")
     data = pd.DataFrame(np.ones((30, 4)), columns=["x1", "x2", "x3", "x4"])
     D = design_matrix("~ x1 + x2 + x3 + x4", data)
     b = np.array([1., 1e16, -1e16, 0., 0.])
-    expected = design_prepare(moments, D)(b=b)
-    for full in (False, True):
-        with XtX.design_fuse() as out:
-            w = np.exp(D @ b)
-            out.output(score=D.T @ w, total=w.sum())
-            if full:
-                out.output(gram=D.crossprod(weights=w))
-            assert "tiled row expressions" in out.explain(out.outputs, analyze=True)["optimizations"]
+    step = XtX.design_prepare(exponential, D)
+    expected = step(b=b)
+    for keys in (("score", "total"), ("gram", "score"), ("gram", "total", "score")):
+        out = step(b=b, outputs=keys)
         for key, result in out.items():
             np.testing.assert_allclose(result, expected[key], rtol=1e-14, atol=0)
 
 
-def test_graph_preserves_subnormal_products_without_host_fallback():
+def test_subnormal_products():
     D = XtX.from_array(np.eye(2))
     b = np.array([0., -740.])
-    with np.errstate(under="ignore"), XtX.design_fuse() as out:
-        w = np.exp(D @ b)
-        out.output(score=D.T @ w, gram=D.crossprod(weights=w))
-        assert "tiled row expressions" in out.explain(out.outputs, analyze=True)["optimizations"]
+    with np.errstate(under="ignore"):
+        out = XtX.design_prepare(exponential, D)(b=b, outputs=("score", "gram"))
         expected = np.exp(b)
     assert expected[1] > 0
     np.testing.assert_array_equal(out["score"], expected)
     np.testing.assert_array_equal(out["gram"], np.diag(expected))
 
 
-def test_graph_preserves_host_errors_on_decline():
+def test_numpy_errors():
     D = XtX.from_array(np.ones((1, 1)))
     with np.errstate(divide="raise"), pytest.raises(FloatingPointError):
-        with XtX.design_fuse() as out:
-            out.output(score=D.T @ np.log(expit(D @ np.array([-740.]))))
+        D.T @ np.log(expit(D @ np.array([-740.])))
     with np.errstate(invalid="raise"), pytest.raises(FloatingPointError):
-        with XtX.design_fuse() as out:
-            out.output(score=D.T @ np.sqrt(D @ np.array([-1.])))
+        D.T @ np.sqrt(D @ np.array([-1.]))
 
 
 def test_tiny_signed_products_preserve_cancellation():
@@ -184,7 +181,7 @@ def test_product_ranges_across_workers(threads):
 
 @pytest.mark.parametrize("kind", ["dense", "factor"])
 @pytest.mark.parametrize("mask", range(1, 8))
-def test_graph_tiles_exactly_the_requested_reductions(kind, mask):
+def test_tiles_exactly_the_requested_reductions(kind, mask):
     x = np.linspace(-1., 2., 37)
     if kind == "dense":
         D = XtX.from_array(np.column_stack([np.ones(len(x)), x]))
@@ -200,19 +197,9 @@ def test_graph_tiles_exactly_the_requested_reductions(kind, mask):
     y = np.exp(X @ b)
     ref = dict(gram=X.T @ (y[:, None] * X), score=X.T @ y, total=np.sum(y))
     keys = [name for i, name in enumerate(ref) if mask & (1 << i)]
-    with np.errstate(under="ignore"), XtX.design_fuse() as out:
-        w = np.exp(D @ b)
-        if "gram" in keys:
-            out.output(gram=D.T @ (w[:, None] * D))
-        if "score" in keys:
-            out.output(score=D.T @ w)
-        if "total" in keys:
-            out.output(total=np.sum(w))
-        steps = out._plan(out._state(out.outputs))[1]
-        programs = [program for step, program in steps if step == "rows"]
-        assert len(programs) == 1
-        assert programs[0].outputs == tuple(out.outputs[key].number for key in keys)
-        assert "tiled row expressions" in out.explain(out.outputs, analyze=True)["optimizations"]
+    step = XtX.design_prepare(exponential, D)
+    out = step(b=b, outputs=keys)
+    assert XtX.design_explain(step, outputs=keys)["outputs"] == tuple(keys)
     assert list(out) == keys
     for key in keys:
         assert np.shape(out[key]) == np.shape(ref[key])

@@ -38,8 +38,7 @@ def test_remote_diagnostics():
         d = model_matrix("~ x", con.table("d"), materializer=XtX.FormulaicMaterializer)
         g, h, j = [XtX.design_groups(d, k) for k in ("g", "h", "j")]
         start = len(d._log)
-        with XtX.design_fuse() as out:
-            out.output(full=stat(g, "balanced", by=h), G=g.G, H=h.G)
+        out = dict(full=stat(g, "balanced", by=h), G=g.G, H=h.G)
         assert out["full"] and out["G"] == 4 and out["H"] == 3
         assert stat(g, "components", by=h) == 1
         assert stat(h, "occupied", by=g) == 12
@@ -92,8 +91,7 @@ def test_remote_metadata(backend):
         d = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
         g, h = [XtX.design_groups(d, k) for k in ("g", "h")]
         start = len(d._log)
-        with XtX.design_fuse() as out:
-            out.output(n=stat(g, "singletons"), low=stat(g, "min_size"), high=stat(g, "max_size"))
+        out = dict(n=stat(g, "singletons"), low=stat(g, "min_size"), high=stat(g, "max_size"))
         assert (out["n"], out["low"], out["high"]) == (2, 1, 3)
         assert len(d._log) == start + 1
         check_metadata(g, h)

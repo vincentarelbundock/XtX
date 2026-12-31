@@ -86,13 +86,12 @@ def test_center_check_is_relative_to_rounding():
     assert _core.center_check(np.asfortranarray(X + 1e-6), np.asfortranarray(X), np.asfortranarray(T)) is None
 
 
-def logit(D, y, b):
-    """Value, gradient and Hessian in one pass over tiles of rows."""
-    with XtX.design_fuse() as out:
-        eta = D @ out.input(b)
-        p = 1 / (1 + np.exp(-eta))
-        out.output(value=(np.log1p(np.exp(eta)) - y * eta).sum(), gradient=D.T @ (p - y), hessian=D.crossprod(weights=p * (1 - p)))
-    return out
+def logit(X, y, b):
+    eta = X @ b
+    p = 1 / (1 + np.exp(-eta))
+    w = p * (1 - p)
+    return dict(value=np.sum(np.log1p(np.exp(eta)) - y * eta), gradient=X.T @ (p - y),
+                hessian=X.T @ (w[:, None] * X))
 
 
 # contrasts of one entry per level that is not 1; x:g next to f and x:f with another coding
@@ -111,7 +110,7 @@ def test_objective_of_related_factors(formula):
     D = design_matrix(formula, d)
     X, b, y = np.asarray(D), rng.normal(size=D.p) / 5, rng.integers(0, 2, n).astype(float)
     p = 1 / (1 + np.exp(-(X @ b)))
-    out = logit(D, y, b)
+    out = XtX.design_prepare(logit, D, fixed={"y": y})(b=b)
     same(D @ b, X @ b)
     same(D.T @ (D @ b), X.T @ (X @ b))
     same(out["gradient"], X.T @ (p - y), 1e-9)

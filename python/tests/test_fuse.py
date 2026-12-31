@@ -1,4 +1,4 @@
-"""Named design_fuse callbacks run in declaration order with their declared dependencies."""
+"""Remote reductions preserve column identity, isolation and error semantics."""
 
 from __future__ import annotations
 
@@ -51,10 +51,8 @@ def ops(request, data):
         return pd.DataFrame(s.values, index=s.index if hasattr(s, "index") else None).to_numpy()
 
     def products():
-        with XtX.design_fuse() as z:
-            wy = w * y
-            z.output(xtx=D.crossprod(), yty=y @ y, xtwy=D.T @ wy, ytwy=y @ wy)
-        return z
+        wy = w * y
+        return dict(xtx=D.crossprod(), yty=y @ y, xtwy=D.T @ wy, ytwy=y @ wy)
 
     out = {
         "xtx": lambda: D.crossprod(),
@@ -95,7 +93,7 @@ def same(a, b):
 
 def run(D, ops, names):
     n = len(D._log)
-    out = XtX.design_fuse(**{k: ops[k] for k in names})
+    out = {k: ops[k]() for k in names}
     return out, D._log[n:]
 
 
@@ -125,57 +123,34 @@ def test_queries(ops):
         assert normalize(run(D, f, names)[1]) == normalize(expected)
 
 
-def test_memory(data):
-    D = model_matrix("~ x + f", data, materializer=M)
-    z = XtX.design_fuse(b=lambda: D.crossprod(), a=lambda: 1)
-    assert list(z) == ["b", "a"] and z["a"] == 1
-    np.testing.assert_array_equal(z["b"], D.crossprod())
-    assert XtX.design_fuse() == {}
-    with pytest.raises(TypeError, match="`a` must be a function"):
-        XtX.design_fuse(a=D.crossprod())
-    with pytest.raises(ZeroDivisionError):
-        XtX.design_fuse(a=lambda: 1, b=lambda: 1 / 0, c=lambda: [][1])
-
-
-def test_dependencies():
-    assert XtX.design_fuse(a=lambda: 2, b=lambda a: a + 1, c=lambda b, a: a * b) == {"a": 2, "b": 3, "c": 6}
-    assert XtX.design_fuse(a=lambda: 2, b=lambda a=5: a, c=lambda *args, **kw: len(args) + len(kw)) == {
-        "a": 2, "b": 5, "c": 0}
-    assert XtX.design_fuse(a=lambda: 2, b=dict) == {"a": 2, "b": {}}
-    for bad in ({"a": lambda b: b, "b": lambda: 1}, {"a": lambda a: a}):
-        with pytest.raises(TypeError, match="not the name of a function before it"):
-            XtX.design_fuse(**bad)
-    ran = []
-    with pytest.raises(ZeroDivisionError):
-        XtX.design_fuse(a=lambda: 1 / 0, b=lambda a: ran.append(a), c=lambda b: ran.append(b))
-    assert not ran
-
-
 def test_variables_in_another_order(data):
     """Each design retains its own column order."""
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT * FROM data")
     A, B = (model_matrix(f, con, materializer=M, materializer_params={"table": "d"}) for f in ("~ x + z", "~ z + x"))
-    out = XtX.design_fuse(a=lambda: A.crossprod(), b=lambda: B.crossprod())
+    out = dict(a=A.crossprod(), b=B.crossprod())
     np.testing.assert_allclose(out["a"], out["b"][np.ix_([0, 2, 1], [0, 2, 1])])
     np.testing.assert_allclose(out["a"], A.crossprod())
 
 
 def test_regression(ops, data):
-    """Six reductions and two host calculations, with no repeated reads."""
-    D, y, _ = ops
+    """One statement for normal equations and one for regression diagnostics."""
+    def moments(X, y):
+        return dict(xtx=X.T @ X, xty=X.T @ y, total=np.sum(y))
+
+    def diagnostics(X, b, y):
+        e = y - X @ b
+        return dict(rss=np.sum(e * e), meat=X.T @ ((e * e)[:, None] * X), yy=np.sum(y * y))
+
+    D, _, _ = ops
+    count = D.n
     n = len(D._log)
-    z = XtX.design_fuse(
-        xtx=lambda: D.crossprod(),
-        xty=lambda: D.T @ y,
-        b=lambda xtx, xty: np.linalg.solve(xtx, xty),
-        m=lambda: y.mean(),
-        rss=lambda b: ((y - D @ b) ** 2).sum(),
-        meat=lambda b: D.crossprod(weights=(y - D @ b) ** 2),
-        tss=lambda m: ((y - m) ** 2).sum(),
-        r2=lambda rss, tss: 1 - rss / tss,
-    )
-    assert len(D._log) == n + 6
+    first = XtX.design_prepare(moments, D, coefficients=None, fixed={"y": "y"})()
+    beta = np.linalg.solve(first["xtx"], first["xty"])
+    z = XtX.design_prepare(diagnostics, D, fixed={"y": "y"})(b=beta)
+    z["b"] = beta
+    z["r2"] = 1 - z["rss"] / (z["yy"] - first["total"]**2 / count)
+    assert len(D._log) == n + 2
     k = data.dropna(subset=["x"])
     X = np.asarray(model_matrix("~ x + C(yr) + f", k), dtype=float)
     b = np.linalg.lstsq(X, k["y"], rcond=None)[0]
@@ -184,33 +159,24 @@ def test_regression(ops, data):
     np.testing.assert_allclose(z["r2"], 1 - e @ e / ((k["y"] - k["y"].mean()) ** 2).sum())
 
 
-def test_errors_and_nesting(ops):
-    D, y, f = ops
-    bad = D.column("CAST(f AS DOUBLE)")
+def test_many_aggregates_after_error(ops):
+    D, y, _ = ops
     with pytest.raises(duckdb.Error):
-        XtX.design_fuse(a=f["xtx"], b=lambda: bad.sum(), c=f["ss"])
-
-    def caught():
-        try:
-            return bad.sum()
-        except duckdb.Error:
-            return -1.0
-
-    same(XtX.design_fuse(a=f["xtx"], b=caught, c=f["ss"]), {"a": f["xtx"](), "b": -1.0, "c": f["ss"]()})
-    n = len(D._log)
-    z = XtX.design_fuse(a=lambda: XtX.design_fuse(p=f["xtx"], q=f["ss"]), b=f["xty"])
-    assert len(D._log) == n + 3
-    same(z, {"a": {"p": f["xtx"](), "q": f["ss"]()}, "b": f["xty"]()})
-    many = XtX.design_fuse(**{f"v{i}": lambda i=i: (y * i).sum() for i in range(1, 121)})
-    np.testing.assert_allclose(list(many.values()), y.sum() * np.arange(1, 121))
+        D.column("CAST(f AS DOUBLE)").sum()
+    many = [(y * i).sum() for i in range(1, 121)]
+    np.testing.assert_allclose(many, y.sum() * np.arange(1, 121))
 
 
 def test_other_connection(ops, data):
-    D, _, f = ops
-    con = duckdb.connect()
-    con.execute("CREATE TABLE d AS SELECT * FROM data LIMIT 50")
-    E = model_matrix("~ x + C(yr) + f", con, materializer=M, materializer_params={"table": "d"})
-    same(XtX.design_fuse(a=f["xtx"], b=lambda: E.crossprod()), {"a": f["xtx"](), "b": E.crossprod()})
+    def mixed(X, Z):
+        return dict(gram=X.T @ Z)
+
+    D, _, _ = ops
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d AS SELECT * FROM data LIMIT 50")
+        E = model_matrix("~ x + C(yr) + f", con, materializer=M, materializer_params={"table": "d"})
+        with pytest.raises(ValueError, match="connection"):
+            XtX.design_prepare(mixed, dict(X=D, Z=E), coefficients=None)
 
 
 @pytest.mark.parametrize("where", ["TRUE", "s.k = 1", "s.k = 3"])
@@ -223,7 +189,7 @@ def test_null_and_nan_sums(where):
         items = ", ".join(f"{fn}(CAST(s.{c} AS DOUBLE)) AS {fn}{c}" for fn in ("SUM", "MIN", "MAX") for c in "ab")
         one = f"SELECT COUNT(*) AS n, {items} FROM d AS s WHERE {where}"
         cells = f"SELECT k, SUM(CAST(s.b AS DOUBLE)) AS total FROM d AS s WHERE {where} GROUP BY k ORDER BY k"
-        out = XtX.design_fuse(total=lambda: D._query(one), grouped=lambda: D._query(cells))
+        out = dict(total=D._query(one), grouped=D._query(cells))
         pd.testing.assert_frame_equal(out["total"], con.execute(one).df())
         pd.testing.assert_frame_equal(out["grouped"], con.execute(cells).df())
 
@@ -236,25 +202,8 @@ def test_column_sums_do_not_need_factor_levels(k, total):
         x = D.column("x")
         start = len(D._log)
         expected = {"a": total, "b": total}
-        assert XtX.design_fuse(a=x.sum, b=lambda: (x * x).sum()) == expected
-        with XtX.design_fuse() as z:
-            z.output(a=x.sum(), b=(x * x).sum())
-        assert z["a"] == z["b"] == total
-        assert D._pending_levels and len(D._log) == start + 4
-
-
-def test_failure_stops_independent_callbacks_and_next_call_succeeds(ops):
-    _, y, _ = ops
-    ran = []
-
-    def fail():
-        ran.append("failure")
-        raise ValueError("injected failure")
-
-    with pytest.raises(ValueError, match="injected failure"):
-        XtX.design_fuse(first=lambda: ran.append(y.sum()), second=fail, last=lambda: ran.append("last"))
-    assert ran == [pytest.approx(y.sum()), "failure"]
-    assert XtX.design_fuse(a=y.sum)["a"] == pytest.approx(y.sum())
+        assert dict(a=x.sum(), b=(x * x).sum()) == expected
+        assert D._pending_levels and len(D._log) == start + 2
 
 
 def test_quoted_nextval_is_not_shared():
@@ -266,7 +215,7 @@ def test_quoted_nextval_is_not_shared():
         def draw():
             return D.T @ "\"nextval\"('seq')"
 
-        out = XtX.design_fuse(a=draw, b=draw)
+        out = dict(a=draw(), b=draw())
         assert [out["a"][0], out["b"][0]] == [6, 15]
 
 
@@ -275,7 +224,7 @@ def test_bare_sum_of_one_on_empty_input():
         D = model_matrix("~ x", con.sql("SELECT 1 AS x"), materializer=M)
         sql = "SELECT SUM(1) AS n FROM (SELECT 1 AS x) AS s WHERE FALSE"
         start = len(D._log)
-        out = XtX.design_fuse(a=lambda: D._query(sql), b=lambda: D._query(sql))
+        out = dict(a=D._query(sql), b=D._query(sql))
         assert len(D._log) == start + 2
         assert all(pd.isna(df.iloc[0, 0]) for df in out.values())
 
@@ -304,10 +253,13 @@ def test_a_stopped_query_is_not_sent_again(error, monkeypatch):
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT range x, range % 3 g FROM range(9)")
     D = model_matrix("x", con, materializer=M, materializer_params={"table": "d"}).__wrapped__
-    y = D.column("g")
+    def reductions(X, y):
+        return dict(gram=X.T @ X, score=X.T @ y, total=np.sum(y))
+
+    step = XtX.design_prepare(reductions, D, coefficients=None, fixed={"y": "g"})
     monkeypatch.setattr(type(D), "_query", stop)
     with pytest.raises(type(error)):
-        XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y, c=lambda: y.sum())
+        step()
     assert len(sent) == 1
 
 
@@ -321,7 +273,8 @@ def test_first_database_error_is_preserved(begin):
     for ops in ({"a": lambda: D.crossprod(), "b": lambda: D.crossprod(weights="f::DOUBLE")},
                 {"b": lambda: D.crossprod(weights="f::DOUBLE"), "a": lambda: D.crossprod()}):
         with pytest.raises(duckdb.ConversionException, match="Could not convert string 'NA'"):
-            XtX.design_fuse(**ops)
+            for operation in ops.values():
+                operation()
         if begin:
             con.execute("ROLLBACK")
             con.execute("BEGIN")
@@ -329,19 +282,17 @@ def test_first_database_error_is_preserved(begin):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_labels_of_a_statistic(remote, data):
-    """`.index` was the number of the operation in the block."""
     data = data.dropna()
     con = duckdb.connect()
     con.register("d", data)
     D = model_matrix("~ x + z", con, materializer=M, materializer_params={"table": "d"}) if remote else model_matrix("~ x + z", data, materializer=M)
     by = "f" if remote else data["f"]
     want = XtX.design_statistic(D, "mean", by=by)
-    with XtX.design_fuse() as out:
-        G = D.crossprod()
-        s = XtX.design_statistic(D, "mean", by=by)
-        assert list(s.index) == list("abcd") and G.ndim == 2
-        table = pd.DataFrame(s.values, index=s.index, columns=s.columns)
-        out.output(index=s.index, levels=s.levels, columns=s.columns)
+    g = XtX.design_groups(D, by, lazy=True)
+    s = XtX.design_statistic(D, "mean", by=g)
+    assert list(s.index) == list("abcd")
+    table = pd.DataFrame(s.to_numpy(), index=s.index, columns=s.columns)
+    out = dict(index=s.index, levels=s.levels, columns=s.columns)
     np.testing.assert_array_equal(out["index"], want.index)
     assert [v.tolist() for v in out["levels"].values()] == [list("abcd")]
     assert out["columns"] == want.columns

@@ -38,10 +38,10 @@ routes <- function() {
         "two designs, X'y" = c(crossprod(D + D, y)[2L], 2 * by_f),
         "two designs, X'X" = c(crossprod(D + D, y * (D + D))[1L, 2L], 4 * by_f),
         "two designs, diagonal" = c(gram_diagonal(D + D, y)[2L], 4 * by_f),
-        "block" = c(design_fuse({
-            mu <- exp(D %*% c(0, 0, 0, 0))
-            list(crossprod(D, y * mu), crossprod(D, (y * mu) * D))
-        })[[2L]][1L, 2L], by_f)
+        "prepared" = c(design_prepare(function(X, b, y) {
+            mu <- exp(as.vector(X %*% b))
+            list(score = crossprod(X, y * mu), gram = crossprod(X, (y * mu) * X))
+        }, D, fixed = list(y = y))(b = numeric(4))$gram[1L, 2L], by_f)
     )
 }
 for (threads in c(1, 2)) {

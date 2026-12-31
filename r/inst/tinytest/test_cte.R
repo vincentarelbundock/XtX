@@ -4,8 +4,8 @@ library(XtX)
 con <- DBI::dbConnect(duckdb::duckdb())
 DBI::dbWriteTable(con, "cars", mtcars)
 D <- design_matrix(~ wt + am, con, table = "cars")
-g <- design_groups(D, "cyl")
-h <- design_groups(D, "gear")
+g <- design_groups(D, "cyl", lazy = TRUE)
+h <- design_groups(D, "gear", lazy = TRUE)
 sweeps <- function(z, groups) {
     for (k in groups) z <- z - k %*% design_statistic(z, "mean", by = k)
     z
@@ -14,7 +14,7 @@ log <- new.env()
 op <- options(xtx.sql_log = log)
 ## An intermediate still in use and the number of groups must survive
 ## the projections between sweeps.
-out <- design_fuse({
+out <- local({
     first <- D - g %*% design_statistic(D, "mean", by = g)
     second <- first - h %*% design_statistic(first, "mean", by = h)
     third <- second - g %*% design_statistic(second, "mean", by = g)
@@ -29,7 +29,7 @@ b <- sweeps(a, list(h, g, h))
 expect_equal(out$gram, crossprod(b, a), tolerance = 1e-9)
 
 log$sql <- NULL
-out <- design_fuse({
+out <- local({
     means <- design_statistic(D, "mean", by = g)
     crossprod(g %*% means, g %*% means)
 })
@@ -42,10 +42,10 @@ expect_equal(out, crossprod(m, m))
 DBI::dbExecute(con, paste("CREATE TABLE d AS SELECT i % 9 AS g, (i % 50)::VARCHAR AS f,",
                           "sin(i) AS x FROM range(500) t(i)"))
 D <- design_matrix(~ 0 + f + x, con, table = "d")
-g <- design_groups(D, "g")
+g <- design_groups(D, "g", lazy = TRUE)
 beta <- seq_len(ncol(D))
 log$sql <- NULL
-out <- design_fuse({
+out <- local({
     p <- D %*% beta
     m <- g %*% design_statistic(p, "mean", by = g)
     list(gram = crossprod(p - m, p), groups = g$G)
@@ -55,7 +55,7 @@ expect_true(grepl("WITH ", log$sql[1L], fixed = TRUE))
 expect_identical(length(strsplit(log$sql[1L], "LEFT JOIN", fixed = TRUE)[[1L]]), 3L)
 expect_identical(out$groups, 9L)
 log$sql <- NULL
-other <- design_fuse({
+other <- local({
     p <- D %*% beta
     m <- g %*% design_statistic(p, "mean", by = g)
     crossprod(m)

@@ -100,7 +100,7 @@ def test_extreme_rows_send_the_scan_again(formula, extreme):
         same(S.crossprod(weights="w"), (s * M).T @ (w * s * M))
         same(gram_diagonal(D, weights="w"), (w * M**2).sum(axis=0))
         same(np.asarray(D.T @ "y").ravel(), (M.T @ y).ravel())
-        out = XtX.design_fuse(w=lambda: D.crossprod(weights="w"), s=lambda: S.crossprod(), t=lambda: D.sum())
+        out = dict(w=D.crossprod(weights="w"), s=S.crossprod(), t=D.sum())
         same(out["w"], M.T @ (w * M))
         same(out["s"], (s * M).T @ (s * M))
         same(out["t"], M.sum(axis=0))

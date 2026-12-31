@@ -424,19 +424,6 @@ local({
     y <- c(1, 2, 0, -1)
     ref <- named(M, b, y)
     expect_equal(repeated(M, b, y), ref)
-    fused_named <- design_fuse({
-        eta <- X %*% b
-        mu <- exp(eta - 0.5 * y)
-        list(value = sum(mu), gradient = crossprod(X, mu), hessian = crossprod(X, X * mu))
-    })
-    fused_repeated <- design_fuse({
-        eta <- X %*% b
-        list(value = sum(exp(eta - 0.5 * y)), gradient = crossprod(X, exp(eta - 0.5 * y)),
-             hessian = crossprod(X, X * exp(eta - 0.5 * y)))
-    })
-    for (fused in list(fused_named, fused_repeated)) {
-        expect_equal(fused, ref, check.attributes = FALSE, tolerance = 1e-12)
-    }
     ref$gradient <- as.vector(ref$gradient)
     ref$hessian <- unname(ref$hessian)
     for (fun in list(named, repeated)) {

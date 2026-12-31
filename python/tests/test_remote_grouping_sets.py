@@ -31,15 +31,7 @@ def test_sparse_grouping_sets():
             np.testing.assert_allclose(actual, expected, atol=1e-10)
             assert remote._log[-1].count("UNION ALL BY NAME") == 9
 
-        # design_fuse() sends the same statements, and explain() shows them.
-        start = len(remote._log)
-        remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
-        apart = remote._log[start:]
-        with XtX.design_fuse() as out:
-            nodes = remote.crossprod(), remote.crossprod(weights="w"), remote.sum()
-            out.output(**dict(zip(("gram", "weighted", "sums"), nodes)))
-            shown = [s["sql"] for s in out.explain(nodes, details=True)["statements"]]
-        assert sorted(remote._log[start + len(apart):]) == sorted(shown) == sorted(apart)
+        out = dict(gram=remote.crossprod(), weighted=remote.crossprod(weights="w"), sums=remote.sum())
         np.testing.assert_allclose(out["gram"], local.crossprod(), atol=1e-10)
         np.testing.assert_allclose(out["weighted"], expected, atol=1e-10)
         np.testing.assert_allclose(out["sums"], local.sum(), atol=1e-10)

@@ -15,15 +15,14 @@ def test_named_moments():
         D = model_matrix("~x", con.table("d"), materializer=XtX.FormulaicMaterializer)
         y = D.column("y")
         n = len(D._log)
-        z = XtX.design_fuse(A=lambda: D.crossprod(), b=lambda: D.T @ y,
-                            ss=lambda: (y ** 2).sum(), s=lambda: y.sum(), m=lambda: y.mean())
+        z = dict(A=D.crossprod(), b=D.T @ y, ss=(y ** 2).sum(), s=y.sum(), m=y.mean())
         assert len(D._log) == n + 5
         np.testing.assert_allclose(z["A"], [[5, 15], [15, 55]])
         np.testing.assert_allclose([z["ss"], z["s"], z["m"]], [39, 1, 0.2])
         np.testing.assert_allclose(z["b"], [1, -2])
 
         e = y - D @ np.array([1., 1.])
-        z = XtX.design_fuse(A=lambda: D.crossprod(weights=e ** 2), ss=lambda: (e ** 2).sum())
+        z = dict(A=D.crossprod(weights=e ** 2), ss=(e ** 2).sum())
         np.testing.assert_allclose(z["ss"], z["A"][0, 0])
         assert "* cast(1 AS DOUBLE)" not in D._log[-1]
 
@@ -36,7 +35,7 @@ def test_repeated_augmented_columns():
         A = XtX.column_stack([x, v, x, z, y])
         B = np.array([[1., 2., 1., 4., 5.], [3., 4., 3., 2., -1.]])
         n = len(D._log)
-        S = XtX.design_fuse(S=lambda: A.T @ (w * A))["S"]
+        S = A.T @ (w * A)
         sql, = D._log[n:]
         assert sql.count(" AS p") == 16
         np.testing.assert_allclose(S, B.T @ (np.array([[0.], [-2.]]) * B))

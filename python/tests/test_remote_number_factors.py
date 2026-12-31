@@ -22,13 +22,9 @@ def test_integer_levels_are_exact(ty, base):
     D = design_matrix("~ 0 + C(k) + C(k):x", con, table="t")
     assert D.columns[:3] == [f"C(k)[{base + j}]" for j in range(3)]
     by = np.array([X[i % 2 == j].sum(0) for j in range(2)])
-    out = XtX.design_fuse(a=lambda: D.crossprod(), s=lambda: D.sum(), y=lambda: D.T @ "x",
-                          by=lambda: np.asarray(XtX.design_statistic(D, "sum", by="g")))
-    for r in (out, {"a": D.crossprod(), "s": D.sum(), "y": D.T @ "x",
-                    "by": np.asarray(XtX.design_statistic(D, "sum", by="g"))}):
-        np.testing.assert_array_equal(r["a"], X.T @ X)
-        np.testing.assert_array_equal(r["s"], X.sum(0))
-        np.testing.assert_array_equal(np.ravel(r["y"]), X.T @ x)
-        np.testing.assert_array_equal(r["by"], by)
+    np.testing.assert_array_equal(D.crossprod(), X.T @ X)
+    np.testing.assert_array_equal(D.sum(), X.sum(0))
+    np.testing.assert_array_equal(np.ravel(D.T @ "x"), X.T @ x)
+    np.testing.assert_array_equal(np.asarray(XtX.design_statistic(D, "sum", by="g")), by)
     fit = X @ np.arange(1.0, 7.0)
     np.testing.assert_allclose((D @ np.arange(1.0, 7.0)).sum(), fit.sum())

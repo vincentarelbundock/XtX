@@ -5,36 +5,35 @@ from scipy.special import expit
 
 import XtX
 
-LABEL = "tiled row expressions"
+def normal_equations(X, b, y):
+    eta = X @ b
+    p = expit(eta)
+    w = p * (1 - p)
+    z = eta + (y - p) / w
+    return dict(A=X.T @ (w[:, None] * X), B=X.T @ (w * z), loss=np.sum(np.log1p(np.exp(eta)) - eta * y))
 
 
 def step(d, y, b, *, explicit=False, keep=False):
-    with XtX.design_fuse() as out:
-        eta = d @ b
-        p = expit(eta)
-        w = p * (1 - p)
-        z = eta + (y - p) / w
-        A = d.crossprod(weights=w) if explicit else d.T @ ((w[:, None] if b.ndim == 1 else w) * d)
-        B = d.T @ (w * z)
-        loss = np.sum(np.log1p(np.exp(eta)) - eta * y)
-        targets = dict(A=A, B=B, loss=loss, coef=np.linalg.solve(A, B))
-        if keep:
-            targets["p"] = p
-        preview = out.explain(targets, details=True)
-        report = out.explain(targets, analyze=True)
-        repeat = out.explain(targets, analyze=True)
-        out.output(**targets)
-    assert LABEL not in repeat["optimizations"]
-    assert (LABEL in preview["optimizations"]) == (not keep)
-    # Keeping the intermediate probability prevents inlining in the single plan.
-    assert (LABEL in report["optimizations"]) == (not keep)
-    return out
+    if not keep:
+        out = XtX.design_prepare(normal_equations, d, fixed={"y": y.ravel()})(b=b.ravel())
+        if b.ndim == 2:
+            out["B"] = out["B"][:, None]
+        out["coef"] = np.linalg.solve(out["A"], out["B"])
+        return out
+    eta = d @ b
+    p = expit(eta)
+    w = p * (1 - p)
+    z = eta + (y - p) / w
+    A = d.crossprod(weights=w.ravel()) if explicit else d.T @ (w.reshape(-1, 1) * d)
+    B = d.T @ (w * z)
+    loss = np.sum(np.log1p(np.exp(eta)) - eta * y)
+    return dict(A=A, B=B, loss=loss, coef=np.linalg.solve(A, B), p=p)
 
 
 @pytest.mark.parametrize("matrix", [False, True])
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("structured", [False, True])
-def test_weighted_graph(matrix, explicit, structured):
+def test_weighted_fit(matrix, explicit, structured):
     rng = np.random.default_rng(82)
     x = rng.normal(size=8000)
     if structured:
@@ -69,11 +68,9 @@ def test_direct_and_unary():
     x = np.linspace(-4, 4, 200)
     d = XtX.from_array(np.column_stack([x, np.ones_like(x)]))
     w = x ** 2 - 2
-    with XtX.design_fuse() as out:
-        eta = d @ np.array([1., .5])
-        v = np.expm1(np.log1p(np.abs(eta)))
-        out.output(a=d.T @ (w * d), b=d.T @ (w * v), total=v.sum())
-        assert LABEL in out.explain(out.outputs, analyze=True)["optimizations"]
+    eta = d @ np.array([1., .5])
+    v = np.expm1(np.log1p(np.abs(eta)))
+    out = dict(a=d.T @ (w * d), b=d.T @ (w * v), total=v.sum())
     np.testing.assert_allclose(out["a"], d.crossprod(weights=w), atol=1e-10)
     np.testing.assert_allclose(out["b"], d.T @ (w * np.abs(x + .5)), atol=1e-10)
     np.testing.assert_allclose(out["total"], np.abs(x + .5).sum())
@@ -82,44 +79,35 @@ def test_direct_and_unary():
 def test_unsupported_and_error_paths():
     x = np.arange(8.)
     d = XtX.from_array(np.column_stack([x, np.ones_like(x)]))
-    with XtX.design_fuse() as out:
-        eta = d @ np.ones(2)
-        w = np.sin(eta)
-        out.output(a=d.crossprod(weights=w), b=d.T @ (w * x))
-        assert LABEL not in out.explain(out.outputs, analyze=True)["optimizations"]
+    eta = d @ np.ones(2)
+    w = np.sin(eta)
+    out = dict(a=d.crossprod(weights=w), b=d.T @ (w * x))
     np.testing.assert_allclose(out["b"], d.T @ (np.sin(x + 1) * x))
     with pytest.raises(ValueError, match="operand"):
-        with XtX.design_fuse() as out:
-            eta = d @ np.ones(3)
-            out.output(a=d.crossprod(weights=eta), b=d.T @ (eta * x))
+        eta = d @ np.ones(3)
+        out = dict(a=d.crossprod(weights=eta), b=d.T @ (eta * x))
     with np.errstate(divide="raise"), pytest.raises(FloatingPointError):
-        with XtX.design_fuse() as out:
-            eta = d @ np.zeros(2)
-            out.output(a=d.crossprod(weights=eta), b=d.T @ (1 / eta))
+        eta = d @ np.zeros(2)
+        out = dict(a=d.crossprod(weights=eta), b=d.T @ (1 / eta))
 
 
 def test_underflow_and_extreme_logits():
     x = np.array([-1000., 0., 1000.])
     d = XtX.from_array(x[:, None])
-    with XtX.design_fuse() as out:
-        eta = d @ np.ones(1)
-        w = expit(eta)
-        out.output(a=d.crossprod(weights=w), b=d.T @ (w * x), total=w.sum())
-        assert LABEL in out.explain(out.outputs, analyze=True)["optimizations"]
+    eta = d @ np.ones(1)
+    w = expit(eta)
+    out = dict(a=d.crossprod(weights=w), b=d.T @ (w * x), total=w.sum())
     np.testing.assert_equal(out["total"], 1.5)
     with np.errstate(under="raise"), pytest.raises(FloatingPointError):
-        with XtX.design_fuse() as out:
-            w = np.exp(-np.abs(d @ np.ones(1)))
-            out.output(a=d.crossprod(weights=w), b=d.T @ (w * x))
+        w = np.exp(-np.abs(d @ np.ones(1)))
+        out = dict(a=d.crossprod(weights=w), b=d.T @ (w * x))
 
 
 def test_preserve_broadcast():
     x = np.arange(8.)
     d = XtX.from_array(x[:, None])
-    with XtX.design_fuse() as out:
-        w = d @ np.ones(1)
-        out.output(a=d.crossprod(weights=w), b=d.T @ (w * x[:, None]))
-        assert LABEL not in out.explain(out.outputs, analyze=True)["optimizations"]
+    w = d @ np.ones(1)
+    out = dict(a=d.crossprod(weights=w), b=d.T @ (w * x[:, None]))
     np.testing.assert_allclose(out["b"], d.T @ (x * x[:, None]))
 
 
@@ -134,18 +122,16 @@ def test_stable_logit(hessian, matrix):
     if matrix:
         y, beta = y[:, None], beta[:, None]
     d = XtX.from_array(x)
-    with XtX.design_fuse() as out:
-        eta = d @ beta
-        t = np.exp(-abs(eta))
-        inv = 1. / (1. + t)
-        negative = eta < 0
-        base = (1. - negative) - y
-        value = np.log1p(t) + base * eta
-        slope = base - (1. - 2. * negative) * t * inv
-        out.output(gradient=d.T @ slope, value=value.sum())
-        if hessian:
-            out.output(hessian=d.crossprod(weights=t * inv * inv))
-        assert LABEL in out.explain(out.outputs, analyze=True)["optimizations"]
+    eta = d @ beta
+    t = np.exp(-abs(eta))
+    inv = 1. / (1. + t)
+    negative = eta < 0
+    base = (1. - negative) - y
+    value = np.log1p(t) + base * eta
+    slope = base - (1. - 2. * negative) * t * inv
+    out = dict(gradient=d.T @ slope, value=value.sum())
+    if hessian:
+        out.update(hessian=d.crossprod(weights=(t * inv * inv).ravel()))
     probability = expit(x @ beta)
     expected = np.logaddexp(0., (1. - 2. * y) * (x @ beta)).sum()
     np.testing.assert_allclose(out["value"], expected)
@@ -175,11 +161,13 @@ def test_gradient_without_gram(monkeypatch, loss):
         return result
 
     monkeypatch.setattr(_core, "tile_expr", check)
-    with XtX.design_fuse() as out:
-        eta = d @ beta
-        out.output(gradient=d.T @ np.sign(eta))
-        if loss:
-            out.output(value=np.abs(eta).sum())
+
+    def objective(X, b):
+        eta = X @ b
+        slope = 1. * (0. < eta) - 1. * (eta < 0.)
+        return dict(gradient=X.T @ slope, value=np.sum(np.abs(eta)))
+
+    out = XtX.design_prepare(objective, d)(b=beta, outputs=None if loss else "gradient")
     assert calls == [True]
     np.testing.assert_allclose(out["gradient"], x.T @ np.sign(x @ beta), atol=1e-12)
     if loss:
@@ -189,9 +177,7 @@ def test_gradient_without_gram(monkeypatch, loss):
 def test_boolean_semantics():
     x = np.arange(-3., 4.)[:, None]
     d = XtX.from_array(x)
-    with XtX.design_fuse() as out:
-        mask = (d @ np.ones(1)) < 0.
-        out.output(gradient=d.T @ (mask + mask), count=mask.sum())
-        assert LABEL not in out.explain(out.outputs, analyze=True)["optimizations"]
+    mask = (d @ np.ones(1)) < 0.
+    out = dict(gradient=d.T @ (mask + mask), count=mask.sum())
     assert isinstance(out["count"], np.integer)
     np.testing.assert_equal(out["gradient"], [-6.])

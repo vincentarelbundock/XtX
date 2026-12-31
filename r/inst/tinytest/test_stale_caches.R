@@ -43,14 +43,14 @@ M <- model.matrix(y ~ x + z + f, d)
 expect_equal(as.vector(qr.coef(q, "y")), unname(qr.coef(qr(M), d$y)), info = "the response of qr()")
 expect_equal(as.vector(qr.coef(q, "y2")), unname(qr.coef(qr(M), d$y2)), info = "another response")
 
-## design_fuse() keeps the lookup of one result by one grouping: another
+## Reusing a grouped mean for another
 ## grouping with as many groups is another lookup
 d$g <- sample(1:4, n, TRUE)
 d$h <- sample(1:4, n, TRUE)
 DBI::dbWriteTable(con, "groups", d)
 R <- design_matrix(y ~ x, con, table = "groups")
-got <- design_fuse({
-    g <- design_groups(R, "g")
+got <- local({
+    g <- design_groups(R, "g", lazy = TRUE)
     h <- design_groups(R, "h")
     s <- design_statistic(R, "mean", by = g)
     list(crossprod(R, g %*% s), crossprod(R, h %*% s))

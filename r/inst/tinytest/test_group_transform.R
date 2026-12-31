@@ -2,14 +2,12 @@ if (!at_home()) exit_file("at home only")
 library(XtX)
 
 standardized_gram <- function(X, g, h = g) {
-    design_fuse({
-        m <- design_statistic(X, "mean", by = g)
-        s <- design_statistic(X, "sd", by = h)
-        crossprod((X - g %*% m) / (h %*% s))
-    })
+    m <- design_statistic(X, "mean", by = g)
+    s <- design_statistic(X, "sd", by = h)
+    crossprod((X - g %*% m) / (h %*% s))
 }
 scaled_gram <- function(X, g) {
-    design_fuse({ crossprod(X / (g %*% design_statistic(X, "sd", by = g))) })
+    crossprod(X / (g %*% design_statistic(X, "sd", by = g)))
 }
 d <- data.frame(x = c(3, 6, 4, 5, 7, 12, 6, 4), z = c(10, 2, 5, 12, 5, 8, 19, 3),
                 g = rep(1:2, each = 4), h = rep(1:2, 4))
@@ -30,17 +28,10 @@ if (!requireNamespace("duckdb", quietly = TRUE)) exit_file("needs duckdb")
 con <- DBI::dbConnect(duckdb::duckdb())
 DBI::dbWriteTable(con, "d", d)
 D <- design_matrix(~ 0 + x + z, con, table = "d")
-g <- design_groups(D, "g")
-h <- design_groups(D, "h")
+g <- design_groups(D, "g", lazy = TRUE)
+h <- design_groups(D, "h", lazy = TRUE)
 log <- new.env()
 old <- options(xtx.sql_log = log)
-plan <- design_fuse({
-    m <- design_statistic(D, "mean", by = g)
-    s <- design_statistic(D, "sd", by = g)
-    design_explain(crossprod((D - g %*% m) / (g %*% s)))
-})
-expect_true(any(plan$operation == "group_standardize" & plan$stage >= 0))
-expect_null(log$sql)
 for (center in c(TRUE, FALSE)) {
     log$sql <- NULL
     result <- if (center) standardized_gram(D, g) else scaled_gram(D, g)
@@ -53,7 +44,7 @@ for (center in c(TRUE, FALSE)) {
 expect_equal(standardized_gram(D, g, h), crossprod((X - M) / T))
 ## A second transformation consumes the first set of columns in SQL.
 log$sql <- NULL
-out <- design_fuse({
+out <- local({
     m <- design_statistic(D, "mean", by = g)
     s <- design_statistic(D, "sd", by = g)
     z <- (D - g %*% m) / (g %*% s)

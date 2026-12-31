@@ -62,14 +62,13 @@ expect_equal(as.vector(qr.qty(q, d$y)), as.vector(crossprod(Q, d$y)))
 expect_equal(as.vector(qr.qy(q, b)), as.vector(Q %*% b))
 expect_equal(as.vector(Q %*% crossprod(Q, d$y)), unname(fitted(fit)))
 
-m <- design_fuse({list(xtx = crossprod(D), xty = crossprod(D, d$y), yty = crossprod(d$y))})
+m <- list(xtx = crossprod(D), xty = crossprod(D, d$y), yty = crossprod(d$y))
 expect_equal(m$xtx, crossprod(X))
 expect_equal(m$xty[, 1], crossprod(X, d$y)[, 1])
 expect_equal(as.numeric(m$yty), sum(d$y^2))
 
 ## the diagonals of X'WX and X V X'
 expect_equal(gram_diagonal(D, w), diag(crossprod(X, w * X)))
-expect_equal(design_fuse(a = crossprod(D), b = sum(d$y)), list(a = crossprod(D), b = sum(d$y)))
 expect_equal(gram_operator(D, w)$mult(b), drop(crossprod(X, w * drop(X %*% b))))
 batches <- design_matrix(~ x, function(i) d, n_chunks = 1L, prototype = d)
 expect_equal(design_reduce(batches, nrow), nrow(d))
@@ -99,7 +98,7 @@ expect_equal(
 )
 
 zero <- numeric(ncol(D))
-a <- design_fuse({
+a <- local({
     e <- D %*% zero - d$y
     list(value = sum(e^2) / 2, gradient = crossprod(D, e))
 })
@@ -116,7 +115,6 @@ bind <- design_compile(products, fixed = "y", coefficients = NULL)
 step <- design_prepare(products, D, fixed = list(y = d$y), coefficients = NULL)
 expect_equal(step()$score, as.numeric(crossprod(X, d$y)))
 expect_equal(bind(D, list(y = d$y))(), step())
+expect_identical(design_explain(step)$reductions, c(score = "transpose"))
+expect_error(design_cells(D), "DuckDB")
 options(op)
-
-expect_equal(design_fuse({A <- crossprod(D); design_compute(A)}), crossprod(D))
-expect_true(is.data.frame(design_fuse({design_explain(crossprod(D))})))

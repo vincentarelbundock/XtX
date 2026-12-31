@@ -1,5 +1,5 @@
 ## The name of a column, plain, a keyword or with quotes, changes neither
-## the results nor the work of a block that squares it.
+## the results nor the queries for its sums and squares.
 if (!at_home() || !requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("requires DuckDB at home")
 }
@@ -14,9 +14,7 @@ DBI::dbWriteTable(con, "d", d)
 D <- design_matrix(~x, con, table = "d")
 runs <- lapply(names, function(name) {
     v <- eval(call("with", quote(D), as.name(name)))
-    record_queries(design_fuse({
-        list(xy = crossprod(D, v), squares = sum(v^2), yy = crossprod(v), total = sum(v))
-    }))
+    record_queries(list(xy = crossprod(D, v), squares = sum(v^2), yy = crossprod(v), total = sum(v)))
 })
 sums <- vapply(runs, function(r) {
     lengths(regmatches(tail(r$log$sql, 1L), gregexpr("sum(", tolower(tail(r$log$sql, 1L)), fixed = TRUE)))

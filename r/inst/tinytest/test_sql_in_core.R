@@ -14,6 +14,6 @@ keywords <- "\\b(SELECT|FROM|WHERE|BY|CASE|WHEN|CAST|SUM|COUNT|MIN|MAX|COALESCE|
 calls <- "\\b(isnan|isinf|isfinite|abs|exp|ln|sqrt|floor|pow|greatest|least|lambda)\\b *\\(|[sl]\\.%s"
 found <- strings(as.list(asNamespace("XtX"), all.names = TRUE))
 found <- found[grepl(keywords, found) | grepl(calls, found)]
-expect_identical(length(found), 13L, info = paste(c(
+expect_identical(length(found), 11L, info = paste(c(
     "More SQL in R: write it in c/src/sqltext.c. Less: lower the number in this test.", found
 ), collapse = "\n"))

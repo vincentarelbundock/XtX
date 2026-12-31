@@ -194,7 +194,6 @@ def test_weighted_exponent_range(dense):
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)
     w = y = np.array([1e-180])
-    with XtX.design_fuse() as out:
-        # Apply the weights to the design first to avoid underflow in w * y.
-        out.output(xty=((D * 1e100) * w).T @ y)
+    # Apply the weights to the design first to avoid underflow in w * y.
+    out = dict(xty=((D * 1e100) * w).T @ y)
     np.testing.assert_allclose(out["xty"], [1e-220], atol=0)

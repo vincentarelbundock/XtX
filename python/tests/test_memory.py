@@ -13,11 +13,9 @@ from _frames import design_matrix
 resource = pytest.importorskip("resource")  # (not on Windows)
 
 
-def fused(D, w, y, b):
-    with XtX.design_fuse() as out:
-        r = D @ b - y
-        out.output(gradient=D.T @ (w * r), hessian=D.crossprod(weights=w), value=(w * r * r).sum())
-    return out
+def reductions(X, w, y, b):
+    r = X @ b - y
+    return dict(gradient=X.T @ (w * r), hessian=X.T @ (w[:, None] * X), value=np.sum(w * r * r))
 
 
 def _calls():
@@ -33,6 +31,7 @@ def _calls():
     C = design_matrix("~ x * g", d)
     F = design_matrix("~ g", d)
     inputs = [w, s, s_inf, y, b, V] + [x for t in D._core_design().terms for c in t[2] for x in c if isinstance(x, np.ndarray)]
+    step = XtX.design_prepare(reductions, D, fixed={"w": w, "y": s})
     return inputs, {
         "gram": lambda: D.crossprod(weights=w),
         "xty": lambda: D.T @ y,
@@ -46,7 +45,7 @@ def _calls():
         "difference": lambda: (s * D - D).crossprod(),
         "keys": lambda: XtX.design_statistic(D[:, [0, 1]], "sum", by=values, weights=w),
         "operator": lambda: XtX.gram_operator(C, weights=w, rhs=s).mult(b[: C.p, 0]),
-        "graph": lambda: fused(D, w, s, b[:, 0]),
+        "prepared": lambda: step(b=b[:, 0]),
         "compress": lambda: XtX.design_reduce(F, w=w, s=s, compress=True)["sums"],
         "selection": lambda: D[:, [0, 3, 5]].crossprod(weights=w),
     }

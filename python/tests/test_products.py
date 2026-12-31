@@ -1,4 +1,4 @@
-"""Compare fused algebra and loss derivatives with dense NumPy and eager evaluation."""
+"""Compare design algebra and loss derivatives with dense NumPy and eager evaluation."""
 
 import copy
 from unittest.mock import patch
@@ -47,15 +47,12 @@ def _oracle(X, b, y, w, V, off):
 
 
 def _products(D, b, y, w, V, off, multiple):
-    with XtX.design_fuse() as out:
-        if not isinstance(w, XtX.RemoteColumn):
-            w = out.input(w)
-        wy = w[:, None] * y if multiple else w * y
-        xb = D @ b
-        out.output(xb=xb, eta=xb + off, xtx=D.crossprod(), xty=D.T @ y, yty=y.T @ y,
-                   xtwx=D.crossprod(weights=w), xtwy=D.T @ wy, ytwy=y.T @ wy,
-                   diag_xtx=XtX.gram_diagonal(D), diag_xtwx=XtX.gram_diagonal(D, weights=w),
-                   diag_xvxt=XtX.quadratic_diagonal(D, V))
+    wy = w[:, None] * y if multiple else w * y
+    xb = D @ b
+    out = dict(xb=xb, eta=xb + off, xtx=D.crossprod(), xty=D.T @ y, yty=y.T @ y,
+               xtwx=D.crossprod(weights=w), xtwy=D.T @ wy, ytwy=y.T @ wy,
+               diag_xtx=XtX.gram_diagonal(D), diag_xtwx=XtX.gram_diagonal(D, weights=w),
+               diag_xvxt=XtX.quadratic_diagonal(D, V))
     return out
 
 
@@ -74,26 +71,24 @@ def test_products_match_dense(data, columns):
             np.testing.assert_allclose(out[k], ref[k], rtol=1e-10, atol=1e-9, err_msg=f"{name}: {k}")
             assert np.shape(out[k]) == np.shape(ref[k])
         # Request only the two normal equations, with no other consumers.
-        with XtX.design_fuse() as pair:
-            weights = pair.input(w)
-            wy = weights[:, None] * y if y.ndim == 2 else weights * y
-            pair.output(xtwx=D.crossprod(weights=weights), xtwy=D.T @ wy)
+        weights = w
+        wy = weights[:, None] * y if y.ndim == 2 else weights * y
+        pair = dict(xtwx=D.crossprod(weights=weights), xtwy=D.T @ wy)
         for k, v in pair.items():
             np.testing.assert_allclose(v, ref[k], rtol=1e-10, atol=1e-9, err_msg=f"{name}: {k}")
 
 
 @pytest.mark.parametrize("weighted", [False, True])
-def test_paired_graph_execution(data, weighted):
+def test_paired_execution(data, weighted):
     D = design_matrix("~ f + x", data)
     X, y, Y = np.asarray(D), data.y.to_numpy(), data[["y", "y2"]].to_numpy()
     b, V = np.arange(D.p, dtype=float)[:, None], np.eye(D.p)
     w = data["w"].to_numpy() if weighted else np.ones(D.n)
-    with XtX.design_fuse() as out:
-        weights = out.input(w) if weighted else None
-        out.output(gram=D.crossprod(weights=weights),
-                   rhs=D.T @ (weights[:, None] * Y if weighted else Y),
-                   single=D.T @ (weights * y if weighted else y),
-                   fit=D @ b, variance=XtX.quadratic_diagonal(D, V))
+    weights = w if weighted else None
+    out = dict(gram=D.crossprod(weights=weights),
+               rhs=D.T @ (weights[:, None] * Y if weighted else Y),
+               single=D.T @ (weights * y if weighted else y),
+               fit=D @ b, variance=XtX.quadratic_diagonal(D, V))
     np.testing.assert_allclose(out["gram"], X.T @ (w[:, None] * X), atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ (w[:, None] * Y), atol=1e-12)
     np.testing.assert_allclose(out["single"], X.T @ (w * y), atol=1e-12)
@@ -111,11 +106,10 @@ def test_response_gram_requested(data, n, width, weighted):
         B = B[:, 0]
     Y = X @ B
     w = data.w.to_numpy()[:n] if weighted else np.ones(n)
-    with XtX.design_fuse() as out:
-        z = D @ B
-        a = out.input(w) if weighted else None
-        az = (a * z if width == 1 else a[:, None] * z) if weighted else z
-        out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+    z = D @ B
+    a = w if weighted else None
+    az = (a * z if width == 1 else a[:, None] * z) if weighted else z
+    out = dict(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
     WY = w * Y if width == 1 else w[:, None] * Y
     for k, ref in dict(gram=X.T @ (w[:, None] * X), rhs=X.T @ WY, own=Y.T @ WY).items():
         np.testing.assert_allclose(out[k], ref, atol=1e-10)
@@ -126,8 +120,7 @@ def test_oversized_response_without_response_square(data):
     D = design_matrix("~ f + x", data.iloc[:16])
     X = np.asarray(D)
     Y = np.ones((D.n, 20_000), order="F")
-    with XtX.design_fuse() as out:
-        out.output(gram=D.crossprod(), rhs=D.T @ Y)
+    out = dict(gram=D.crossprod(), rhs=D.T @ Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
 
@@ -136,8 +129,7 @@ def test_wide_normal_equations(data):
     D = design_matrix("~ f + x", data)
     X = np.asarray(D)
     Y = np.asfortranarray(np.random.default_rng(7).normal(size=(D.n, 64)))
-    with XtX.design_fuse() as out:
-        out.output(gram=D.crossprod(), rhs=D.T @ Y)
+    out = dict(gram=D.crossprod(), rhs=D.T @ Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
     assert out["rhs"].flags.f_contiguous
@@ -157,13 +149,12 @@ def _scalar_loss(kind, y, w, eta):
     return (w * np.where(inside, r**2 / 2, d * (np.abs(r) - d / 2)), w * np.clip(r, -d, d), w * inside)
 
 
-def _loss_graph(D, b, kind, y, w, off, by):
-    with XtX.design_fuse() as out:
-        eta = D @ b + off
-        value, d1, d2 = _scalar_loss(kind, y, w, eta)
-        out.output(value=value.sum(), gradient=D.T @ d1, hessian=D.crossprod(weights=d2),
-                   curvature=d2, diag_hessian=XtX.gram_diagonal(D, weights=d2), eta=eta,
-                   scores=XtX.design_statistic(D, "sum", by=by, weights=d1))
+def _loss_products(D, b, kind, y, w, off, by):
+    eta = D @ b + off
+    value, d1, d2 = _scalar_loss(kind, y, w, eta)
+    out = dict(value=value.sum(), gradient=D.T @ d1, hessian=D.crossprod(weights=d2),
+               curvature=d2, diag_hessian=XtX.gram_diagonal(D, weights=d2), eta=eta,
+               scores=XtX.design_statistic(D, "sum", by=by, weights=d1))
     return out
 
 
@@ -181,7 +172,7 @@ def test_loss_matches_dense(data, kind):
         ref = {"value": value.sum(), "gradient": X.T @ d1, "hessian": X.T @ (d2[:, None] * X), "curvature": d2,
                "diag_hessian": np.diag(X.T @ (d2[:, None] * X)), "eta": X @ b + off,
                "scores": np.array([X[by == g].T @ d1[by == g] for g in labels])}
-        out = _loss_graph(D, b, kind, y, w, off, by)
+        out = _loss_products(D, b, kind, y, w, off, by)
         assert list(out) == list(ref)
         for k, v in out.items():
             np.testing.assert_allclose(v, ref[k], rtol=1e-9, atol=1e-9, err_msg=f"{name}: {k}")
@@ -220,12 +211,20 @@ def test_loss_matches_separate_products(kind, nthreads):
             for weights, offset in ((np.ones(n), 0), (w, off)):
                 value, d1, d2 = _scalar_loss(kind, y, weights, D @ b + offset)
                 ref = dict(value=value.sum(), gradient=D.T @ d1, hessian=D.crossprod(weights=d2))
-                for hessian in (True, False):
-                    with XtX.design_fuse() as out:
-                        loss, g, h = _scalar_loss(kind, y, weights, D @ b + offset)
-                        out.output(value=loss.sum(), gradient=D.T @ g)
-                        if hessian:
-                            out.output(hessian=D.crossprod(weights=h))
+                X = np.asarray(D)
+                loss, g, h = _scalar_loss(kind, y, weights, X @ b + offset)
+                expected = dict(value=loss.sum(), gradient=X.T @ g, hessian=X.T @ (h[:, None] * X))
+                for k, v in expected.items():
+                    np.testing.assert_allclose(v, ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max(),
+                                               err_msg=f"{name}: {k}")
+
+                def reductions(X, loss, g, h):
+                    return dict(value=np.sum(loss), gradient=X.T @ g, hessian=X.T @ (h[:, None] * X))
+
+                bound = X if name in ("scaled", "columns", "difference") else D
+                step = XtX.design_prepare(reductions, bound, coefficients=None, rows=("loss", "g", "h"))
+                for outputs in (None, ("value", "gradient")):
+                    out = step(loss=loss, g=g, h=h, outputs=outputs)
                     for k, v in out.items():
                         np.testing.assert_allclose(v, ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max(),
                                                    err_msg=f"{name}: {k}")
@@ -241,9 +240,8 @@ def test_loss_outside_the_bounds_of_the_structured_kernels():
     y, b = rng.normal(size=300), np.array([.1, .2, .3e-60, .4, .5])
     D = design_matrix("~ x + z + f", d)
     X = np.asarray(D)
-    with XtX.design_fuse() as out:
-        residual = D @ b - y
-        out.output(value=(residual**2).sum() / 2, gradient=D.T @ residual, hessian=D.crossprod())
+    residual = D @ b - y
+    out = dict(value=(residual**2).sum() / 2, gradient=D.T @ residual, hessian=D.crossprod())
     np.testing.assert_allclose(out["gradient"], X.T @ (X @ b - y), rtol=1e-9)
     np.testing.assert_allclose(out["hessian"], X.T @ X, rtol=1e-9)
 
@@ -252,9 +250,8 @@ def test_loss_and_products_together(data):
     D = design_matrix("~ x + f", data)
     X, y = np.asarray(D), data["y"].to_numpy()
     b, V = np.arange(5.0) / 10, np.eye(5)
-    with XtX.design_fuse() as out:
-        out.output(gradient=D.T @ (D @ b - y), xty=D.T @ y, diag_xvxt=XtX.quadratic_diagonal(D, V),
-                   xb=D @ b, xtx=D.crossprod())
+    out = dict(gradient=D.T @ (D @ b - y), xty=D.T @ y, diag_xvxt=XtX.quadratic_diagonal(D, V),
+               xb=D @ b, xtx=D.crossprod())
     np.testing.assert_allclose(out["xb"], X @ b)
     np.testing.assert_allclose(out["gradient"], X.T @ (X @ b - y))
     np.testing.assert_allclose(out["xty"], X.T @ y)
@@ -266,9 +263,8 @@ def test_function_with_the_variance_of_the_predictor(data):
     D = design_matrix("~ x + f", data)
     X, V = np.asarray(D), np.diag(np.arange(1.0, 6))
     q = np.diag(X @ V @ X.T)
-    with XtX.design_fuse() as out:
-        v = XtX.quadratic_diagonal(D, V)
-        out.output(value=v.sum(), gradient=D.T @ v)
+    v = XtX.quadratic_diagonal(D, V)
+    out = dict(value=v.sum(), gradient=D.T @ v)
     np.testing.assert_allclose(out["value"], q.sum())
     np.testing.assert_allclose(out["gradient"], X.T @ q)
 
@@ -277,15 +273,13 @@ def test_rows_that_are_not_finite():
     d = pd.DataFrame({"x": [1.0, np.inf, 3.0], "z": [1.0, 2.0, 4.0]})
     D, V, b = design_matrix("~ x + z", d), np.eye(3), np.ones(3)
     with np.errstate(invalid="ignore"):
-        with XtX.design_fuse() as out:
-            out.output(xb=D @ b, diag_xvxt=XtX.quadratic_diagonal(D, V), diag_xtx=XtX.gram_diagonal(D))
+        out = dict(xb=D @ b, diag_xvxt=XtX.quadratic_diagonal(D, V), diag_xtx=XtX.gram_diagonal(D))
     np.testing.assert_allclose(out["xb"], [3, np.inf, 8])
     np.testing.assert_allclose(out["diag_xvxt"][[0, 2]], [3, 26])
     assert not np.isfinite(out["diag_xvxt"][1])
     np.testing.assert_allclose(out["diag_xtx"], [3, np.inf, 21])
     E = D[np.zeros(0, dtype=int)]
-    with XtX.design_fuse() as out:
-        out.output(xb=E @ b, diag_xvxt=XtX.quadratic_diagonal(E, V), diag_xtx=XtX.gram_diagonal(E))
+    out = dict(xb=E @ b, diag_xvxt=XtX.quadratic_diagonal(E, V), diag_xtx=XtX.gram_diagonal(E))
     assert out["xb"].shape == out["diag_xvxt"].shape == (0,)
     np.testing.assert_array_equal(out["diag_xtx"], np.zeros(3))
 
@@ -315,20 +309,20 @@ def test_remote_products(data):
 
 @pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize("with_rhs", [False, True])
-def test_graph_repeated_gram_without_aliasing(data, weighted, with_rhs):
+def test_repeated_gram_without_aliasing(data, weighted, with_rhs):
     D = design_matrix("~ f + x", data)
     X, Y = np.asarray(D), data[["y", "y2"]].to_numpy()
     w = data.w.to_numpy() if weighted else np.ones(len(data))
     expected = X.T @ (w[:, None] * X)
-    with XtX.design_fuse() as out:
-        weight = out.input(w) if weighted else None
-        out.output(diag=XtX.gram_diagonal(D, weights=weight),
-                   a=D.crossprod(weights=weight),
-                   b=D.T @ (weight * D) if weighted else D.T @ D,
-                   c=D.crossprod(weights=weight),
-                   diag2=XtX.gram_diagonal(D, weights=weight))
-        if with_rhs:
-            out.output(rhs=D.T @ (weight[:, None] * Y if weighted else Y))
+    out = {}
+    weight = w if weighted else None
+    out.update(diag=XtX.gram_diagonal(D, weights=weight),
+               a=D.crossprod(weights=weight),
+               b=D.T @ (weight * D) if weighted else D.T @ D,
+               c=D.crossprod(weights=weight),
+               diag2=XtX.gram_diagonal(D, weights=weight))
+    if with_rhs:
+        out.update(rhs=D.T @ (weight[:, None] * Y if weighted else Y))
     for key in ("a", "b", "c", "diag", "diag2"):
         np.testing.assert_allclose(out[key], expected.diagonal() if key.startswith("diag") else expected, atol=1e-12)
         out[key][:] = np.nan
@@ -336,19 +330,16 @@ def test_graph_repeated_gram_without_aliasing(data, weighted, with_rhs):
         np.testing.assert_allclose(out["rhs"], X.T @ (w[:, None] * Y), atol=1e-12)
 
 
-def test_graph_reuses_only_fresh_tiled_gram(data):
+def test_weighted_gram_ownership(data):
     D = design_matrix("~ f + x", data)
     X, w, y = np.asarray(D), data.w.to_numpy(), data.y.to_numpy()
     expected = X.T @ (w[:, None] * X)
-    with XtX.design_fuse() as out:
-        earlier = out.compute(D.crossprod(weights=w))
-        earlier[:] = np.nan
-        out.output(a=D.crossprod(weights=w), b=D.crossprod(weights=w),
-                   rhs=D.T @ (w * y), diag=XtX.gram_diagonal(D, weights=w))
-        report = out.explain(out.outputs, analyze=True)
-        assert "tiled row expressions" in report["optimizations"]
-        later = out.compute(D.crossprod(weights=w))
-        np.testing.assert_allclose(later, expected, atol=1e-12)
+    earlier = D.crossprod(weights=w)
+    earlier[:] = np.nan
+    out = dict(a=D.crossprod(weights=w), b=D.crossprod(weights=w),
+               rhs=D.T @ (w * y), diag=XtX.gram_diagonal(D, weights=w))
+    later = D.crossprod(weights=w)
+    np.testing.assert_allclose(later, expected, atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ (w * y), atol=1e-12)
     np.testing.assert_allclose(out["a"], expected, atol=1e-12)
     out["a"][:] = np.nan
@@ -364,31 +355,28 @@ def test_diagonal_reuse_observes_weights_and_range(data):
     for weights in (other, w * 1e130):
         expected = XtX.gram_diagonal(D, weights=weights)
         with patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal:
-            with XtX.design_fuse() as out:
-                out.output(a=D.crossprod(weights=w if weights is other else weights),
-                           diag=XtX.gram_diagonal(D, weights=weights))
+            out = dict(a=D.crossprod(weights=w if weights is other else weights),
+                       diag=XtX.gram_diagonal(D, weights=weights))
             if weights is other:
                 diagonal.assert_called_once()
         np.testing.assert_allclose(out["diag"], expected)
 
 
-def test_graph_keeps_different_operations_apart(data):
+def test_keeps_different_operations_apart(data):
     D = design_matrix("~ f + x", data)
     X, y, w = np.asarray(D), data.y.to_numpy(), data.w.to_numpy()
     b = np.arange(D.p) / 10
-    with XtX.design_fuse() as out:  # the sum of a scaled design is not a part of the pass for its products
-        S = np.exp(out.input(w)) * D
-        out.output(a=D.T @ S, b=D.T @ y, c=S.sum())
+    S = np.exp(w) * D
+    out = dict(a=D.T @ S, b=D.T @ y, c=S.sum())
     v = np.exp(w)[:, None]
     np.testing.assert_allclose(out["a"], X.T @ (v * X), rtol=1e-10)
     np.testing.assert_allclose(out["b"], X.T @ y, atol=1e-10)
     np.testing.assert_allclose(out["c"], (v * X).sum(axis=0), rtol=1e-10)
-    with XtX.design_fuse() as out:
-        e = D @ b[:, None]
-        s = e.sum() * 0.
-        with np.errstate(divide="ignore"):
-            out.output(one=XtX.design_sweep(e, 1.), two=XtX.design_sweep(e, 2.), times=XtX.design_sweep(e, 2., "*"),
-                       up=1. / out.compute(s * 0.), down=1. / out.compute(s * -0.))
+    e = D @ b[:, None]
+    s = e.sum() * 0.
+    with np.errstate(divide="ignore"):
+        out = dict(one=XtX.design_sweep(e, 1.), two=XtX.design_sweep(e, 2.), times=XtX.design_sweep(e, 2., "*"),
+                   up=1. / (s * 0.), down=1. / (s * -0.))
     e = X @ b[:, None]
     for name, value in dict(one=e - 1, two=e - 2, times=e * 2, up=np.inf, down=-np.inf).items():
         np.testing.assert_allclose(out[name], value, atol=1e-12, err_msg=name)
@@ -401,8 +389,8 @@ def test_number_is_not_a_vector_of_weights(data):
                     diagonal=lambda: XtX.gram_diagonal(D, weights=2))
     for order in (("scaled", "weights"), ("weights", "scaled"), ("scaled", "diagonal"), ("diagonal", "scaled")):
         with pytest.raises(ValueError, match="one value per row"):
-            with XtX.design_fuse() as out:
-                out.output(**{name: products[name]() for name in order})
+            for name in order:
+                products[name]()
 
 
 def test_integer_products_overflow_as_in_numpy(data):
@@ -410,26 +398,23 @@ def test_integer_products_overflow_as_in_numpy(data):
     w, y = np.full(D.n, 100, dtype=np.int8), np.full(D.n, 2, dtype=np.int8)
     Y = np.column_stack([y, y + np.int8(1)])
     for u in (y, Y):
-        with XtX.design_fuse() as out:
-            a, z = out.input(w), out.input(u)
-            az = a * z if u.ndim == 1 else a[:, None] * z
-            out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+        a, z = w, u
+        az = a * z if u.ndim == 1 else a[:, None] * z
+        out = dict(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
         wu = w * u if u.ndim == 1 else w[:, None] * u
         np.testing.assert_allclose(out["rhs"], D.T @ wu, atol=1e-10)
         np.testing.assert_array_equal(out["own"], u.T @ wu)
         assert np.asarray(out["own"]).dtype == (u.T @ wu).dtype
-        with XtX.design_fuse() as out:
-            z = out.input(u)
-            out.output(gram=D.crossprod(), rhs=D.T @ z, own=z.T @ z)
+        z = u
+        out = dict(gram=D.crossprod(), rhs=D.T @ z, own=z.T @ z)
         np.testing.assert_array_equal(out["own"], u.T @ u)
         assert np.asarray(out["own"]).dtype == (u.T @ u).dtype
 
 
 def test_input_and_values_are_two_operations(data):
     D = design_matrix("~ f + x", data)
-    with XtX.design_fuse() as out:
-        s = XtX.design_statistic(D, "mean", by=data["g"])
-        out.output(same=out.input(s), values=s.values)
+    s = XtX.design_statistic(D, "mean", by=data["g"])
+    out = dict(same=s, values=s.values)
     assert type(out["same"]) is not type(out["values"])
 
 
@@ -439,22 +424,17 @@ def test_edited_copy_is_another_design(data):
     E = XtX.from_array(X)
     E2 = copy.copy(E)
     E2._dense = 2 * X
-    with XtX.design_fuse() as out:
-        out.output(first=E.crossprod(), second=E2.crossprod())
+    out = dict(first=E.crossprod(), second=E2.crossprod())
     np.testing.assert_allclose(out["first"], X.T @ X, atol=1e-10)
     np.testing.assert_allclose(out["second"], 4 * (X.T @ X), atol=1e-10)
 
 
-def test_factors_of_an_integer_product_are_planned_once(data):
-    # (this went on forever: each plan dropped what the next one needed)
+def test_integer_factor_products(data):
     D = design_matrix("~ f + x", data)
+    X = np.asarray(D)
     b, k = np.full(D.p, .1), np.full(D.n, 3, dtype=np.int8)
-
-    def results(w):
-        v = w + (D @ b > 0)
-        return D.crossprod(weights=w + (D @ b > 1)), D.crossprod(), D.T @ (v * w), D.T @ v, D.crossprod(weights=w)
-
-    with XtX.design_fuse() as out:
-        out.output(**{str(i): r for i, r in enumerate(results(out.input(k)))})
-    for i, r in enumerate(results(k)):
-        np.testing.assert_allclose(out[str(i)], r, atol=1e-10)
+    v = k + (D @ b > 0)
+    w = k + (D @ b > 1)
+    np.testing.assert_allclose(D.crossprod(weights=w), X.T @ (w[:, None] * X), atol=1e-10)
+    np.testing.assert_allclose(D.T @ (v * k), X.T @ (v * k), atol=1e-10)
+    np.testing.assert_allclose(D.T @ v, X.T @ v, atol=1e-10)

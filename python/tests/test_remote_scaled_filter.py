@@ -152,8 +152,7 @@ def test_statistics_by_group_of_scaled_rows(con, na):
             _close(XtX.design_statistic(s * D, stat, weights=w), XtX.design_statistic(sv * E, stat, weights=v))
         _close(g.T @ (s * D), h.T @ (sv * E))
         _close(np.asarray(lazy.T @ (s * D)), h.T @ (sv * E))
-        with XtX.design_fuse() as z:
-            z.output(a=g.T @ (s * D), b=XtX.design_statistic(s * D, "sum", by="g").values, c=(s * D).crossprod())
+        z = dict(a=g.T @ (s * D), b=XtX.design_statistic(s * D, "sum", by="g").values, c=(s * D).crossprod())
         _close(z["a"], h.T @ (sv * E))
         _close(z["b"], h.T @ (sv * E))
 

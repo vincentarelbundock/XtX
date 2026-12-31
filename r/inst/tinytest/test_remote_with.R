@@ -80,16 +80,17 @@ b <- c(-2, .3, .1)
 eta <- drop(M %*% b)
 p <- plogis(eta)
 y <- with(D, y)
-s <- design_fuse({
-    p <- plogis(D %*% b)
+step <- design_prepare(function(X, b, y) {
+    p <- plogis(as.vector(X %*% b))
     w <- p * (1 - p)
-    list(gradient = crossprod(D, p - y), hessian = crossprod(D, w * D))
-})
+    list(gradient = crossprod(X, p - y), hessian = crossprod(X, w * X))
+}, D, fixed = list(y = y))
+s <- step(b = b)
 expect_equal(c(s$gradient), c(crossprod(M, p - d$y)))
 expect_equal(unname(s$hessian), unname(crossprod(M, p * (1 - p) * M)))
 u <- D %*% b
 expect_equal(sum(with(D, plogis(u))), sum(p))
-expect_equal(sum(design_fuse({ plogis(D %*% b, 1, 2, lower.tail = FALSE) })), sum(plogis(eta, 1, 2, lower.tail = FALSE)))
+expect_equal(sum(with(D, plogis(u, 1, 2, lower.tail = FALSE))), sum(plogis(eta, 1, 2, lower.tail = FALSE)))
 expect_error(with(D, plogis(u, log.p = TRUE)), "plogis\\(\\) of a remote column")
 
 DBI::dbDisconnect(con, shutdown = TRUE)
@@ -169,13 +170,13 @@ local({
     }
 })
 
-## A block scales some columns of a design by a vector made in it.
+## Scale some columns of a design by a vector made in it.
 local({
     d <- data.frame(x = c(1, 2, 4), z = c(3, 1, 0), y = c(1, 0, 2))
     D <- design_matrix(~ x + z, d)[, 1:2]
     y <- d$y
     r <- drop(y - as.matrix(D) %*% c(1, 2))
-    out <- design_fuse({
+    out <- local({
         e <- y - D %*% c(1, 2)
         crossprod(drop(e) * D)
     })

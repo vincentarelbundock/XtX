@@ -17,7 +17,7 @@ for (x in list(as.matrix(d[1:2]), design_matrix(~ poly(x, 3) + z, d),
     q <- rowSums((M %*% V) * M)
     eta <- drop(M %*% b) + off
     r <- eta - y + q
-    z <- design_fuse({
+    z <- local({
         quad <- quadratic_diagonal(x, V)
         pred <- x %*% b + off
         residual <- pred - y + quad

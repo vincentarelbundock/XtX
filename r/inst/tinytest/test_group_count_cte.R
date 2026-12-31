@@ -9,13 +9,11 @@ D <- design_matrix(~ 0 + x, con, table = "obs", na.action = na.omit)
 log <- new.env()
 old <- options(xtx.sql_log = log)
 fit <- function(D) {
-    g <- design_groups(D, "g")
+    g <- design_groups(D, "g", lazy = TRUE)
     y <- with(D, y)
-    design_fuse({
-        Z <- cbind(D, y)
-        W <- Z - g %*% design_statistic(Z, "mean", by = g)
-        list(S = crossprod(W), groups = g$G)
-    })
+    Z <- cbind(D, y)
+    W <- Z - g %*% design_statistic(Z, "mean", by = g)
+    list(S = crossprod(W), groups = g$G)
 }
 demean <- function(Z, g) apply(Z, 2, function(x) x - ave(x, g))
 x <- as.matrix(d[1:4, c("x", "y")])
@@ -29,11 +27,11 @@ expect_true(grepl("SELECT COUNT(*) FROM __xtx_grp", log$sql, fixed = TRUE))
 expect_false(grepl("COUNT(*) OVER ()", log$sql, fixed = TRUE))
 
 ## A subsequent grouping still reads the centered rows from its own input.
-g <- design_groups(D, "g")
-h <- design_groups(D, "h")
+g <- design_groups(D, "g", lazy = TRUE)
+h <- design_groups(D, "h", lazy = TRUE)
 y <- with(D, y)
 log$sql <- NULL
-a <- design_fuse({
+a <- local({
     Z <- cbind(D, y)
     W <- Z - g %*% design_statistic(Z, "mean", by = g)
     U <- W - h %*% design_statistic(W, "mean", by = h)
@@ -44,10 +42,10 @@ expect_identical(as.integer(a$groups), c(2L, 2L))
 expect_identical(length(log$sql), 1L)
 
 ## An opaque input expression uses the existing window count.
-g <- design_groups(D, "g")
+g <- design_groups(D, "g", lazy = TRUE)
 v <- with(D, DBI::SQL("random()"))
 log$sql <- NULL
-a <- design_fuse({
+a <- local({
     W <- v - g %*% design_statistic(v, "mean", by = g)
     list(S = crossprod(W), groups = g$G)
 })

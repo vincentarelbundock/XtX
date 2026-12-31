@@ -238,11 +238,10 @@ def test_unrepresentative_sample(con):
 
 
 @pytest.mark.parametrize("formula", ["~ x + f", "~ x + twice", "~ far"])
-def test_within_a_fused_block(con, formula):
+def test_alongside_other_products(con, formula):
     D, _ = _pair(con, formula, _data())
     b = XtX.qr(D).coef("y")
-    with XtX.design_fuse() as out:
-        out.output(b=XtX.qr(D).coef("y"), xtx=D.crossprod())
+    out = dict(b=XtX.qr(D).coef("y"), xtx=D.crossprod())
     np.testing.assert_allclose(out["b"], b, rtol=1e-10)
 
 

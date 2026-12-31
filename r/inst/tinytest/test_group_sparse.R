@@ -3,25 +3,18 @@ library(XtX)
 df <- data.frame(g = c(1, 1, 2, 2, 2, 3), h = c("z", "x", "y", "x", "y", "z"),
                  w = c(-1, 2, 3, 4, 5, 6), x = 1:6)
 products <- function(g, h, w, X, which = "both") {
+    N <- crossprod(g, w * h)
+    totals <- crossprod(g, w)
+    d <- as.numeric(as.matrix(totals))
+    if (any(!is.finite(d) | d == 0)) stop("Group totals must be finite and nonzero.")
+    scaled <- Matrix::Diagonal(x = 1 / d) %*% N
+    if (which %in% c("rhs", "both", "collect")) b <- crossprod(g, w * X)
     switch(which,
-        gram = design_fuse({
-            N <- crossprod(g, w * h)
-            crossprod(N, N / crossprod(g, w))
-        }),
-        rhs = design_fuse({
-            N <- crossprod(g, w * h)
-            crossprod(N, crossprod(g, w * X) / crossprod(g, w))
-        }),
-        scale = design_fuse({ crossprod(g, w * h) / crossprod(g, w) }),
-        collect = design_fuse({
-            design_compute(list(N = crossprod(g, w * h), d = crossprod(g, w), b = crossprod(g, w * X)))
-        }),
-        both = design_fuse({
-            N <- crossprod(g, w * h)
-            d <- crossprod(g, w)
-            b <- crossprod(g, w * X)
-            list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-        })
+        gram = Matrix::crossprod(N, scaled),
+        rhs = Matrix::crossprod(N, b / d),
+        scale = scaled,
+        collect = list(N = N, d = totals, b = b),
+        both = list(S = Matrix::crossprod(N, scaled), B = Matrix::crossprod(N, b / d))
     )
 }
 D <- design_matrix(~ x, df)

@@ -3,6 +3,10 @@ if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quie
     exit_file("duckdb is not installed")
 }
 library(XtX)
+cell_gram <- function(D) {
+    cells <- design_cells(D)
+    crossprod(cells$X, cells$n * cells$X)
+}
 source("helpers.R")
 con <- test_con()
 DBI::dbExecute(con, "CREATE TABLE d(f VARCHAR COLLATE NOCASE, x INTEGER)")
@@ -23,7 +27,7 @@ expect_equal(c(crossprod(g, "x")), c(1, 6, 3, 5))
 expect_equal(nrow(design_statistic(D, "sum", by = "f")), 4L)
 beta <- seq_len(ncol(M))
 expect_equal(sum(D %*% beta), sum(M %*% beta))
-expect_equal(design_fuse({crossprod(D)}, compress = TRUE), crossprod(M))
+expect_equal(cell_gram(D), crossprod(M))
 
 ## a scale named as a column of a lookup
 DBI::dbExecute(con, "CREATE TABLE v AS SELECT ['a', 'b'][i % 2 + 1] AS f, i::DOUBLE AS v1 FROM range(6) AS t(i)")
@@ -85,13 +89,13 @@ for (bigint in c("numeric", "integer64")) {
         expect_equal(unname(design_statistic(g, "counts")), rep(20, 3), info = info)
         e <- as.data.frame(Y - g %*% design_statistic(Y, "mean", by = g), keep = "id")
         expect_equal(e[order(e$id), 2L], y - ave(y, z), info = info)
-        ## two groupings, also in products that stay in the database
+        ## Two groupings, with the sparse table scaled by the group counts.
         N <- unname(unclass(table(i %% 5, z)))
         expect_equal(c(as.matrix(crossprod(design_groups(D, "g"), g))), c(N), info = info)
-        S <- design_fuse({
+        S <- local({
             h <- design_groups(D, "g")
             N <- crossprod(h, design_groups(D, k))
-            crossprod(N, N / design_statistic(h, "counts"))
+            Matrix::crossprod(N, Matrix::Diagonal(x = 1 / design_statistic(h, "counts")) %*% N)
         })
         expect_equal(c(as.matrix(S)), c(crossprod(N, N / 12)), info = info)
     }

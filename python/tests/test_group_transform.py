@@ -1,4 +1,4 @@
-"""Group means and sample deviations feed a single lookup for standardization."""
+"""Group means and sample deviations remain in SQL during standardization."""
 
 import sqlite3
 from contextlib import closing
@@ -18,19 +18,18 @@ def _check(d, g, x, codes, remote=False):
         sd[take] = x[take].std(axis=0, ddof=1)
     for center in (True, False):
         start = len(d._log) if remote else 0
-        with XtX.design_fuse() as out:
-            s = XtX.design_statistic(d, "sd", g)
-            if center:
-                m = XtX.design_statistic(x=d, stat="mean", by=g)
-                y = (d - g @ m) / (g @ s.values)
-            else:
-                y = d / (g @ s)
-            out.output(gram=y.T @ y, groups=g.G)
+        s = XtX.design_statistic(d, "sd", g)
+        if center:
+            m = XtX.design_statistic(x=d, stat="mean", by=g)
+            y = (d - g @ m) / (g @ s.values)
+        else:
+            y = d / (g @ s)
+        out = dict(gram=y.T @ y)
         if remote:
             assert len(d._log) == start + 1
-            assert d._log[-1].count("GROUP BY") == 1
-            assert d._log[-1].count("LEFT JOIN") == 1
-        assert out["groups"] == len(np.unique(codes))
+            assert d._log[-1].count("GROUP BY") == (2 if center else 1)
+            assert d._log[-1].count("LEFT JOIN") == (2 if center else 1)
+        assert g.G == len(np.unique(codes))
         expected = ((x - mean) if center else x) / sd
         np.testing.assert_allclose(out["gram"], expected.T @ expected, atol=1e-9)
 
@@ -54,7 +53,7 @@ def test_remote(engine):
         con.execute("INSERT INTO d VALUES (NULL, NULL, 1)")
         d = model_matrix("~0+x+y", con, materializer=XtX.FormulaicMaterializer,
                          materializer_params={"table": "d"})
-        g = XtX.design_groups(d, "g")
+        g = XtX.design_groups(d, "g", lazy=True)
         if engine == "sqlite":
             assert g.G == 6
         _check(d, g, x, codes, True)
@@ -73,10 +72,9 @@ def test_any_statistic_of_each_column(stat, columns, remote):
         con.register("d", d)
     formula = "~0+x" + "+z" * (columns - 1)
     D = model_matrix(formula, con.table("d") if remote else d, materializer=XtX.FormulaicMaterializer)
-    g = XtX.design_groups(D, "g")
-    with XtX.design_fuse() as out:
-        Z = D / (g @ XtX.design_statistic(D, stat, by=g))
-        out.output(gram=Z.T @ Z, sums=g.T @ Z)
+    g = XtX.design_groups(D, "g", lazy=True)
+    Z = D / (g @ XtX.design_statistic(D, stat, by=g))
+    out = dict(gram=Z.T @ Z, sums=g.T @ Z)
     x = d[["x", "z"][:columns]]
     z = x / x.groupby(d["g"]).transform("std" if stat == "sd" else stat)
     np.testing.assert_allclose(out["gram"], z.T @ z)
@@ -90,12 +88,11 @@ def test_unrelated_lookups_stay_separate():
     with duckdb.connect() as con:
         con.execute("CREATE TABLE d AS SELECT i % 3 AS g, i % 5 AS h, i AS x FROM range(100) t(i)")
         d = model_matrix("~0+x", con.table("d"), materializer=XtX.FormulaicMaterializer)
-        g, h = [XtX.design_groups(d, k) for k in ("g", "h")]
-        with XtX.design_fuse() as out:
-            m = XtX.design_statistic(d, "mean", by=g)
-            s = XtX.design_statistic(d, "sd", by=h)
-            z = (d - g @ m) / (h @ s)
-            out.output(gram=z.T @ z)
+        g, h = [XtX.design_groups(d, k, lazy=True) for k in ("g", "h")]
+        m = XtX.design_statistic(d, "mean", by=g)
+        s = XtX.design_statistic(d, "sd", by=h)
+        z = (d - g @ m) / (h @ s)
+        out = dict(gram=z.T @ z)
         assert d._log[-1].count("GROUP BY") == 2
         x = np.arange(100)
         y = np.array([(i - x[x % 3 == i % 3].mean()) / x[x % 5 == i % 5].std(ddof=1) for i in x])
@@ -113,11 +110,10 @@ def test_standardize_singletons_and_constants(singleton):
         if singleton:
             con.execute("INSERT INTO d VALUES (2, 3, 2)")
         d = model_matrix("~0+x+y", con.table("d"), materializer=XtX.FormulaicMaterializer)
-        g = XtX.design_groups(d, "g")
-        with XtX.design_fuse() as out:
-            m = XtX.design_statistic(d, "mean", by=g)
-            s = XtX.design_statistic(d, "sd", by=g)
-            z = (d - g @ m) / (g @ s)
-            out.output(gram=z.T @ z)
+        g = XtX.design_groups(d, "g", lazy=True)
+        m = XtX.design_statistic(d, "mean", by=g)
+        s = XtX.design_statistic(d, "sd", by=g)
+        z = (d - g @ m) / (g @ s)
+        out = dict(gram=z.T @ z)
         expected = [[np.nan, np.nan], [np.nan, np.nan if singleton else 2]]
         np.testing.assert_allclose(out["gram"], expected)

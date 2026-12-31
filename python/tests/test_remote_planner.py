@@ -30,7 +30,7 @@ def test_wide_gram_keeps_sqlite_projections_bounded():
         # Split the wide projection before it reaches SQLite.
         sql = [q for q in d._log if q.startswith("WITH b AS")]
         assert len(sql) == 2
-        out = XtX.design_fuse(gram=lambda: d.crossprod(), total=lambda: d.sum())
+        out = dict(gram=d.crossprod(), total=d.sum())
         np.testing.assert_array_equal(out["gram"], ref)
         np.testing.assert_array_equal(out["total"], X.sum(axis=0))
 
@@ -42,7 +42,7 @@ def test_interaction_gram_respects_term_boundaries(exponent):
         con.execute(f"CREATE TABLE d AS SELECT pow(2,{exponent}) AS x, pow(2,{-exponent}) AS z, 1 AS w")
         d = design_matrix("~ 0 + x:z", con, table="d")
         np.testing.assert_array_equal(d.crossprod(), [[1.]])
-        out = XtX.design_fuse(gram=lambda: d.crossprod(), weighted=lambda: d.crossprod(weights="w"))
+        out = dict(gram=d.crossprod(), weighted=d.crossprod(weights="w"))
         for result in out.values():
             np.testing.assert_array_equal(result, [[1.]])
 
