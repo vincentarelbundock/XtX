@@ -1257,62 +1257,24 @@ char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a
 /* Can identical column expressions share a projection? -1 on allocation failure. */
 int xtx_sql_repeatable(const char *sql);
 
-/* ---- The plan of a design_fuse() block (plan.c) ----
-
-   graph: for each of the n operations its kind, whether it sums over the rows (0 or 1; the planner knows it already of
-   products, sums and means), the number of its inputs, and the inputs. An input from 0 up is an earlier operation; -1, -2, ... are the values from outside of the block, which
-   the host numbers by identity. Kinds 3 to 19 are the arithmetic of the row programs (XTX_EXPR_*). An operation with
-   arguments that its kind does not list below has them too as inputs, after those, or is XTX_OP_HOST with the
-   operations that it reads. Two operations of one kind, not XTX_OP_HOST, with the same inputs are one operation: the
-   host records only the first, when these are operations, numbers, or a grouping. */
-#define XTX_PLAN_NONE INT_MIN	/* no input, no operation; NA_integer_ in R */
+/* A closed row program. Each opcode takes one or two references.
+   Nonnegative references name earlier operations. Negative references
+   -1, -2, ... name typed inputs in declaration order. Both bindings
+   check concrete lengths when binding the symbolic program. */
 enum {
-    XTX_OP_HOST = 0,		/* only the host knows what it does */
-    XTX_OP_SAME = 32,		/* its input, unchanged */
-    XTX_OP_COLUMN,		/* a vector as a matrix with one column */
-    XTX_OP_TRANSPOSE,
-    XTX_OP_INVERSE,
-    XTX_OP_PRODUCT,		/* X B */
-    XTX_OP_CROSS,		/* X'Y; X'X when they are the same */
-    XTX_OP_GRAM,		/* X, w: X' diag(w) X; X alone: X'X */
-    XTX_OP_GRAM_DIAGONAL,	/* X, w or X alone: the diagonal of that matrix */
-    XTX_OP_QUADRATIC,		/* X, V: diag(X V X') */
-    XTX_OP_SUM, XTX_OP_MEAN,	/* of all elements */
-    XTX_OP_LOOKUP,		/* g, M: the row of M of the group of each row */
-    XTX_OP_SWEEP,		/* X: each column with one number of its own */
-    XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
-    XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT, XTX_OP_MAP
+    XTX_OP_COLUMN = 32, XTX_OP_PRODUCT, XTX_OP_CROSS,
+    XTX_OP_QUADRATIC, XTX_OP_SUM, XTX_OP_MAP
 };
-enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2 };
-/* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
-   design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
-enum {
-    XTX_VALUE_OTHER, XTX_VALUE_DOUBLE, XTX_VALUE_INTEGER, XTX_VALUE_LOGICAL,
-    XTX_VALUE_DENSE,		/* a design in memory that is one matrix, without weights, with rows and columns */
-    XTX_VALUE_DESIGN,		/* one that the structured kernels take */
-    XTX_VALUE_COMBINED,		/* another design in memory: a sum of two, or some columns */
-    XTX_VALUE_SCALED
-};
-typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_value;
-/* Compiled row passes followed by remaining host calls in dependency order. */
-enum {
-    XTX_STEP_CONSTANT = 1, XTX_STEP_COUNTS, XTX_STEP_ROWS,
-    XTX_STEP_CALL
-};
-/* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
-   their numbers: that of number k, or NULL. */
+enum { XTX_VALUE_DESIGN = 1, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR };
+#define XTX_GRAPH_MAX (4 * XTX_EXPR_MAX)
+/* Three counts, two input lists, six words per result and triples of instructions. */
+#define XTX_PROGRAM_SIZE (3 + 11 * XTX_EXPR_MAX)
 const char *xtx_plan_name(int table, int k);
-/* Compile ordinary operations once when the host loads the library. */
 const char *xtx_primitive_name(int i);
 int xtx_primitive_code(int i, int *out);
-/* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
-   a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
-   matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,
-   even for algebra, odd for sums over the rows.
-   With state NULL, infer the node count and require one row step for all
-   declared reductions. No stage or value arrays are needed. Zero extents denote symbolic sizes. */
-int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
-              const xtx_value *value, int recycle, int *stage, int *size);
+/* Return the number of words written to out[XTX_PROGRAM_SIZE], zero on failure.
+   R recycles a vector across columns. NumPy requires an explicit column. */
+int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out);
 int xtx_sql_column_limit(const char *dialect);
 int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
 
@@ -1633,7 +1595,7 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
    are those with g<i>), and vn1, ..., the missing values.  A database without grouping sets reads b once for each, and MySQL
    refuses that where the source names a temporary table, unless b is in a WITH. */
 char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x);
-/* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
+/* The cells of design_cells(), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
    products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
    values present in the columns `counted`. */
 char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const char *const *keys,

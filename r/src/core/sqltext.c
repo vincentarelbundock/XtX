@@ -929,8 +929,7 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
         for (i = 0; i <= j; i++)
             sb_printf(&b, "COALESCE(SUM((s.v%d%s) * (s.v%d%s)), 0) AS p%d, ", cols[i], root, cols[j], root, ++k);
     for (i = 0; i < p; i++) sb_printf(&b, "COUNT(s.v%d) AS n%d, ", cols[i], i + 1);
-    if (scale) sb_printf(&b, "COALESCE(SUM(s.v%d), 0) AS total, COUNT(s.v%d) AS present, "
-                         "COUNT(CASE WHEN %s THEN 1 END) AS valid, ", scale, scale, ok);
+    if (scale) sb_printf(&b, "COUNT(CASE WHEN %s THEN 1 END) AS valid, ", ok);
     sb_printf(&b, "COALESCE(SUM(s.n), 0) AS nr, COUNT(*) AS n FROM (%s) AS s WHERE 1 = 1", source);
     return sb_take(&b);
 }

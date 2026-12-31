@@ -294,18 +294,10 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
     return out;
 }
 
-static void read_values(SEXP x, int k, xtx_value *v)
-{
-    const double *d = REAL_RO(x);
-    for (int i = 0; i < k; i++, d += 6)
-	v[i] = (xtx_value) {(int) d[0], (int) d[1], (xtx_len) d[2], (xtx_len) d[3], (int) d[4], (int) d[5]};
-}
-
-/* Operation kinds, value types, steps and the row programs of ordinary products. */
 SEXP xtx_graph_names(void)
 {
-    SEXP out = PROTECT(allocVector(VECSXP, 4));
-    for (int t = 0; t < 3; t++) {
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    for (int t = 0; t < 2; t++) {
 	int k, n = 0;
 	for (k = 0; k < 256; k++) n += xtx_plan_name(t, k) != NULL;
 	SEXP x = allocVector(INTSXP, n), nm;
@@ -316,50 +308,32 @@ SEXP xtx_graph_names(void)
 	    SET_STRING_ELT(nm, n++, mkChar(xtx_plan_name(t, k)));
 	}
     }
-    int count = 0, code[XTX_EXPR_MAX];
+    int count = 0, code[XTX_PROGRAM_SIZE];
     while (xtx_primitive_name(count)) count++;
     SEXP programs = PROTECT(allocVector(VECSXP, count));
     SEXP names = PROTECT(allocVector(STRSXP, count));
     for (int i = 0; i < count; i++) {
         const char *name = xtx_primitive_name(i);
         int n = xtx_primitive_code(i, code);
-        if (n <= 0 || n > XTX_EXPR_MAX) error("Invalid row program for %s", name);
+        if (n <= 0 || n > XTX_PROGRAM_SIZE) error("Invalid row program for %s", name);
         SET_STRING_ELT(names, i, mkChar(name));
         SEXP packet = SET_VECTOR_ELT(programs, i, allocVector(INTSXP, n));
         memcpy(INTEGER(packet), code, (size_t)n * sizeof(int));
     }
     setAttrib(programs, R_NamesSymbol, names);
-    SET_VECTOR_ELT(out, 3, programs);
+    SET_VECTOR_ELT(out, 2, programs);
     UNPROTECT(3);
     return out;
 }
 
-/* Both blocks and closed functions (NULL state) supply six fields per
-   value: type, rank, rows, columns, design, weights. */
-SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
+SEXP xtx_graph_plan(SEXP graph, SEXP types)
 {
-    if (!isInteger(graph) || !(isNull(state) || isInteger(state)) || !isReal(outside) ||
-        !isReal(value) || LENGTH(outside) % 6) error("Invalid graph");
-    int n = isNull(state) ? 0 : LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
-    if (XLENGTH(value) != 6 * (R_xlen_t)n) error("Invalid graph");
-    xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
-    read_values(outside, k, v);
-    read_values(value, n, v + k);
-    SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
-    SET_VECTOR_ELT(out, 0, stage);
-    int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), isNull(state) ? NULL : INTEGER_RO(state),
-                         k, v, v + k, 1, INTEGER(stage), &size);
-    if (!plan) error("Invalid graph");
-    int *copy = (int *) R_alloc(size, sizeof(int)); /* (an error in allocVector() frees nothing) */
-    memcpy(copy, plan, (size_t) size * sizeof(int));
-    free(plan);
-    for (int i = 1; i < size; i += copy[i] + 1) count++;
-    SET_VECTOR_ELT(out, 1, steps = allocVector(VECSXP, count));
-    for (int i = 1, j = 0; i < size; i += copy[i] + 1, j++) {
-	SEXP one = allocVector(INTSXP, copy[i]);
-	SET_VECTOR_ELT(steps, j, one);
-	memcpy(INTEGER(one), copy + i + 1, (size_t) copy[i] * sizeof(int));
-    }
+    int code[XTX_PROGRAM_SIZE];
+    if (!isInteger(graph) || !isInteger(types)) error("Invalid graph");
+    int size = xtx_plan(LENGTH(graph),INTEGER_RO(graph),LENGTH(types),INTEGER_RO(types),1,code);
+    if (!size) error("Invalid graph");
+    SEXP out = PROTECT(allocVector(INTSXP, size));
+    memcpy(INTEGER(out),code,(size_t)size*sizeof(int));
     UNPROTECT(1);
     return out;
 }

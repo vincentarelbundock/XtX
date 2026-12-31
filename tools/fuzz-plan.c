@@ -1,223 +1,259 @@
-/* Random graphs for xtx_plan(). Build with make fuzz-plan.
-   Simulate the host's single schedule including local evaluation when
-   a row pass declines. Check dependencies, column types, live roots and
-   requested outputs. Damage one graph in four after checking the plan.
-   Usage: fuzz-plan [graphs [seed]] */
+/* Closed row compiler checks. make fuzz-plan runs this under ASan and
+   UBSan. Usage: xtx-fuzz-plan [number of random graphs [seed]]. */
+#include "xtx_core.h"
+#include <assert.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "xtx_core.h"
 
-enum { MOST = 14, OUTSIDE = 9, NONE = XTX_PLAN_NONE };
-enum { D = -1, DENSE = -2, X_VECTOR = -3, BETA = -5, NUMBER = -6, WHOLE = -7, MATRIX = -8 };
+#define LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
-static const xtx_value outside[OUTSIDE] = {
-    {XTX_VALUE_DESIGN, 2, 100, 3, 0, 0}, {XTX_VALUE_DENSE, 2, 100, 3, 0, 0}, {XTX_VALUE_DOUBLE, 1, 100, 1, 0, 0},
-    {XTX_VALUE_SCALED, 2, 100, 3, D, X_VECTOR}, {XTX_VALUE_DOUBLE, 1, 3, 1, 0, 0}, {XTX_VALUE_DOUBLE, 0, 1, 1, 0, 0},
-    {XTX_VALUE_INTEGER, 1, 100, 1, 0, 0}, {XTX_VALUE_DOUBLE, 2, 100, 2, 0, 0}, {XTX_VALUE_LOGICAL, 1, 100, 1, 0, 0}};
+static const int outside[] = {
+    XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR,
+    XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR
+};
 
-static unsigned long long seed = 1, start;
-static long graph_number, steps_seen[XTX_STEP_CALL+1], declined;
-static int n, m, graph[MOST * 8], at[MOST], state[MOST], stage[MOST];
-static xtx_value value[MOST];
+typedef struct {
+    int nd, nc, nr, nodes;
+    const int *designs, *columns, *results, *ops;
+} rows;
 
-static int draw(int k)
+/* Verify the executor packet, including the live set when all roots are requested. */
+static rows decode(const int *p, int size, int count, const int *types)
 {
-    seed ^= seed << 13;
-    seed ^= seed >> 7;
-    seed ^= seed << 17;
-    return (int) (seed % (unsigned) k);
-}
-
-#define PICK(...) ((const int[]) {__VA_ARGS__})[draw((int) (sizeof((const int[]) {__VA_ARGS__}) / sizeof(int)))]
-
-static int kind(int i) { return graph[at[i]]; }
-static int arity(int i) { return graph[at[i] + 2]; }
-static int input(int i, int j) { return graph[at[i] + 3 + j]; }
-
-static void fail(const char *what, int i, const int *plan, int size)
-{
-    printf("%s: %d (graph %ld of seed %llu)\n", what, i, graph_number, start);
-    for (int k = 0; k < n; k++) {
-        const char *name = xtx_plan_name(0, kind(k));
-        printf("%3d %s, state %d, stage %d:", k, name ? name : "?", state[k], stage[k]);
-        for (int j = 0; j < arity(k); j++) printf(" %d", input(k, j));
-        puts("");
-    }
-    for (int k = 1; plan && k < size; k += plan[k] + 1) {
-        printf("  %s", xtx_plan_name(2, plan[k + 1]));
-        for (int j = 2; j <= plan[k]; j++) printf(" %d", plan[k + j]);
-        puts("");
-    }
-    exit(1);
-}
-
-static void operation(int i, int k, int inputs, int a, int b)
-{
-    int *g = graph + (at[i] = m);
-    g[0] = k;
-    g[1] = 0;
-    g[2] = inputs;
-    g[3] = a;
-    g[4] = b;
-    m += 3 + inputs;
-}
-
-/* Anything: any kind, with any inputs. */
-static void draw_any(int i)
-{
-    int k = draw(XTX_OP_ROW_COUNT + 1), inputs = draw(8) ? 1 + draw(2) : draw(4);
-    at[i] = m;
-    graph[m++] = k;
-    graph[m++] = draw(5) == 0;
-    graph[m++] = inputs;
-    for (int j = 0; j < inputs; j++) graph[m++] = i && draw(3) ? draw(i) : -1 - draw(OUTSIDE);
-    state[i] = draw(3) == 0;
-}
-
-/* Vectors and products of designs. `few`: of one design and few vectors, most of which are requested. */
-static void draw_product(int i, int few, int *vectors, int *nv, int *scaled, int *ns)
-{
-    int d = few ? few > 1 ? DENSE : D : -1 - draw(2), swap = draw(2), many = few && *nv >= 0 && draw(2);
-    int v = draw(3) && *nv ? vectors[draw(*nv)] : many ? PICK(X_VECTOR, WHOLE, WHOLE) : PICK(X_VECTOR, WHOLE, -9);
-    int u = draw(2) && *nv ? vectors[draw(*nv)] : PICK(X_VECTOR, NUMBER, WHOLE), vector = 0;
-    switch (i ? few ? PICK(1, 1, 1, 2, 3, 4, 4, 4, 6, 7, 8, 9, 10) : draw(11) : 0) {
-        case 0: operation(i, XTX_OP_PRODUCT, 2, d, BETA); vector = 1; break;
-        case 1: operation(i, few ? PICK(XTX_EXPR_MUL, XTX_EXPR_ADD) : XTX_EXPR_ADD + draw(5), 2, v, u); vector = 1; break;
-        case 2: operation(i, PICK(XTX_OP_COLUMN, XTX_EXPR_NEG, XTX_EXPR_EXP, XTX_EXPR_LOG, XTX_EXPR_LOG1P,
-                                  XTX_EXPR_EXPM1, XTX_EXPR_SQRT, XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_EXPIT),
-                          1, v, 0); vector = 1; break;
-        case 3: operation(i, PICK(XTX_OP_GRAM, XTX_OP_GRAM_DIAGONAL), 1 + !!draw(4), d, v); break;
-        case 4: operation(i, XTX_OP_CROSS, 2, d, v); break;
-        case 5: operation(i, XTX_OP_QUADRATIC, 2, d, draw(3) ? MATRIX : v); break;
-        case 6: operation(i, XTX_EXPR_MUL, 2, swap ? d : v, swap ? v : d); scaled[(*ns)++] = i; break;
-        case 7:
-            if (!*ns) operation(i, XTX_OP_GRAM, 1, d, 0);
-            else operation(i, XTX_OP_CROSS, 2, swap ? d : scaled[draw(*ns)], swap ? scaled[draw(*ns)] : draw(2) ? d : v);
-            break;
-        case 8: operation(i, PICK(XTX_OP_SUM, XTX_OP_MEAN), 1, *ns ? scaled[draw(*ns)] : v, 0); break;
-        case 9: operation(i, PICK(XTX_OP_GRAM, XTX_OP_GRAM_DIAGONAL), 2, d, NUMBER); break;
-        case 10: operation(i, XTX_OP_SUM, 1, v, 0); break;
-    }
-    if (vector) vectors[(*nv)++] = i;
-    state[i] = few ? kind(i) >= XTX_OP_CROSS && draw(5) : draw(3) == 0;
-}
-
-static int has(int i, int what) { return (state[i] & what) != 0; }
-
-static const xtx_value *known(int i) { return i < 0 ? outside - 1 - i : has(i, XTX_OP_DONE) ? value + i : NULL; }
-
-/* A declined pass needs the original operations, including inputs
-   that the planner would otherwise have kept inside a row program. */
-static void fallback(int i)
-{
-    if (i < 0 || has(i, XTX_OP_DONE)) return;
-    for (int j = 0; j < arity(i); j++) fallback(input(i,j));
-    state[i] |= XTX_OP_DONE;
-}
-
-static void follow_rows(const int *a, int len, const int *p, int size)
-{
-    if (len < 3) fail("missing row header",len,p,size);
-    int nd = a[0], nc = a[1], nr = a[2];
-    if (nd < 1 || nd > XTX_EXPR_MAX || nc < 0 || nc > XTX_EXPR_MAX || nr < 1 || nr > n)
-        fail("invalid row header",len,p,size);
-    int count = len-3-nd-nc-6*nr;
-    if (count <= 0 || count % 3) fail("invalid instruction length",count,p,size);
-    const int *designs = a+3, *columns = designs+nd, *results = columns+nc, *ops = results+6*nr;
-    for (int j = 0; j < nd+nc; j++) {
-        int ref = a[3+j];
-        if (ref < -OUTSIDE || ref >= n || !known(ref)) fail("row operand unavailable",ref,p,size);
-        int t = known(ref)->type;
-        if ((j < nd) != (t == XTX_VALUE_DENSE || t == XTX_VALUE_DESIGN))
-            fail("row operand in wrong table",ref,p,size);
+    assert(size >= 3 && size <= XTX_PROGRAM_SIZE);
+    rows r = {.nd=p[0], .nc=p[1], .nr=p[2]};
+    assert(r.nd > 0 && r.nd <= XTX_EXPR_MAX && r.nc >= 0 && r.nc <= XTX_EXPR_MAX);
+    assert(r.nr > 0 && r.nr <= XTX_EXPR_MAX);
+    int words = size-3-r.nd-r.nc-6*r.nr;
+    assert(words > 0 && words % 3 == 0);
+    r.nodes = words/3;
+    r.designs = p+3;
+    r.columns = r.designs+r.nd;
+    r.results = r.columns+r.nc;
+    r.ops = r.results+6*r.nr;
+    for (int i = 0; i < r.nd+r.nc; i++) {
+        int ref = p[3+i];
+        assert(ref < 0 && ref >= -count);
+        assert((types[-1-ref] == XTX_VALUE_DESIGN) == (i < r.nd));
+        for (int j = 0; j < i; j++) assert(p[3+j] != ref);
     }
     xtx_row_selection use;
-    if (!xtx_row_dependencies(&use,nd,nc,count/3,ops,nr,results))
-        fail("invalid result or instruction reference",nr,p,size);
-    int type[XTX_EXPR_MAX];
-    for (int i = 0; i < count/3; i++) {
-        int op = ops[3*i], x = ops[3*i+1], y = ops[3*i+2];
-        if (!use.live[i]) fail("instruction unused",i,p,size);
-        if (op == XTX_EXPR_INPUT) type[i] = known(columns[x])->type;
-        else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD || op == XTX_EXPR_ONE) type[i] = XTX_VALUE_DOUBLE;
-        else {
-            if (type[x] != XTX_VALUE_DOUBLE && (y < 0 || type[y] != XTX_VALUE_DOUBLE))
-                fail("integer arithmetic compiled as double",i,p,size);
-            type[i] = op == XTX_EXPR_LT ? XTX_VALUE_LOGICAL : XTX_VALUE_DOUBLE;
-        }
+    assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,r.nr,r.results));
+    for (int i = 0; i < r.nodes; i++) assert(use.live[i]);
+    for (int i = 0; i < r.nr; i++) {
+        const int *result = r.results+6*i;
+        assert(result[0] >= 0 && (!i || result[0] > result[-6]));
+        assert(result[4] >= 0 && result[4] <= 2 && !result[5]);
     }
-    int refuse = !draw(4);
-    declined += refuse;
-    for (int j = 0; j < nr; j++) {
-        int i = results[6*j];
-        if (i < 0 || i >= n || has(i,XTX_OP_DONE)) fail("invalid or repeated result",i,p,size);
-        if (refuse) fallback(i);
-        else state[i] |= XTX_OP_DONE;
+    return r;
+}
+
+static rows prepare(int size, const int *graph, int recycle, int *out)
+{
+    int length = xtx_plan(size,graph,LEN(outside),outside,recycle,out);
+    return length ? decode(out,length,LEN(outside),outside) : (rows){0};
+}
+
+static int check(int size, const int *graph, int recycle)
+{
+    int out[XTX_PROGRAM_SIZE];
+    return prepare(size,graph,recycle,out).nr;
+}
+
+static void selection_checks(void)
+{
+    const int graph[] = {
+        XTX_OP_PRODUCT,-1,-2, XTX_EXPR_EXP,0, XTX_EXPR_SUB,-3,1,
+        XTX_OP_COLUMN,1, XTX_EXPR_MUL,3,-1,
+        XTX_OP_SUM,1, XTX_OP_CROSS,-1,2, XTX_OP_CROSS,-1,4
+    };
+    int out[XTX_PROGRAM_SIZE];
+    rows r = prepare(LEN(graph),graph,0,out);
+    assert(r.nr == 3 && r.nd == 1 && r.nc == 2 && r.nodes == 4);
+    const int results[] = {5,-1,-1,1,1,0, 6,0,-1,3,1,0, 7,0,0,1,2,0};
+    const int ops[] = {XTX_EXPR_ETA,0,0, XTX_EXPR_EXP,0,-1, XTX_EXPR_INPUT,1,-1, XTX_EXPR_SUB,2,1};
+    assert(!memcmp(r.results,results,sizeof results) && !memcmp(r.ops,ops,sizeof ops));
+    for (int mask = 1; mask < 8; mask++) {
+        int selected[18], count = 0;
+        for (int j = 0; j < 3; j++) if (mask & (1 << j))
+            memcpy(selected+6*count++,r.results+6*j,6*sizeof(int));
+        xtx_row_selection use;
+        assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,count,selected));
+        assert(use.design[0] && use.live[0] && use.live[1]);
+        assert(use.live[2] == !!(mask & 2) && use.live[3] == !!(mask & 2));
     }
 }
 
-static void follow(const int *p, int size)
+static void primitives(void)
 {
-    if (!p || size < 1 || p[0]) fail("no plan",0,NULL,0);
-    for (int k = 1; k < size; k += p[k]+1) {
-        if (p[k] < 1 || p[k] >= size-k) fail("invalid step length",k,NULL,0);
-        int step = p[k+1], len = p[k]-1;
-        const int *a = p+k+2;
-        if (step < XTX_STEP_CONSTANT || step > XTX_STEP_CALL)
-            fail("unknown step",step,NULL,0);
-        steps_seen[step]++;
-        if (step == XTX_STEP_ROWS) {
-            follow_rows(a,len,p,size);
-            continue;
-        }
-        for (int j = 0; j < len; j++)
-            if (a[j] < 0 || a[j] >= n) fail("invalid node",a[j],p,size);
-        if (step == XTX_STEP_CONSTANT || step == XTX_STEP_COUNTS) continue;
-        for (int j = 0; j < len; j++) {
-            int i = a[j];
-            if (has(i,XTX_OP_DONE)) fail("computed twice",i,p,size);
-            for (int t = 0; t < arity(i); t++)
-                if (!known(input(i,t))) fail("input missing",input(i,t),p,size);
-            state[i] |= XTX_OP_DONE;
+    const int types[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_DESIGN};
+    const struct { const char *name; int left, right, op; } expected[] = {
+        {"gram",0,0,XTX_EXPR_ONE}, {"cross",0,1,XTX_EXPR_ONE},
+        {"project",XTX_ROW_OUTPUT,-1,XTX_EXPR_ETA}, {"quadratic",XTX_ROW_OUTPUT,-1,XTX_EXPR_QUAD},
+        {"transpose",0,-1,XTX_EXPR_INPUT}, {"weighted",0,0,XTX_EXPR_INPUT}, {"mixed",0,1,XTX_EXPR_INPUT}
+    };
+    int out[XTX_PROGRAM_SIZE];
+    for (int i = 0; i < LEN(expected); i++) {
+        assert(xtx_primitive_name(i) && !strcmp(expected[i].name,xtx_primitive_name(i)));
+        rows r = decode(out,xtx_primitive_code(i,out),LEN(types),types);
+        assert(r.nr == 1 && r.nodes == 1 && r.ops[0] == expected[i].op);
+        assert(r.results[1] == expected[i].left && r.results[2] == expected[i].right);
+        assert(r.designs[0] == -1 && (r.nd == 1 || r.designs[1] == -3));
+        assert(r.nc == (r.ops[0] != XTX_EXPR_ONE) && (!r.nc || r.columns[0] == -2));
+    }
+    assert(!xtx_primitive_code(-1,out) && !xtx_primitive_code(LEN(expected),out));
+    assert(!xtx_primitive_code(0,NULL));
+}
+
+static void repeated_checks(void)
+{
+    /* Hosts intern equal constants. Different slots (e.g. +0 and -0)
+       and reversed operands must remain distinct. */
+    const int graph[] = {
+        XTX_OP_PRODUCT,-1,-2, XTX_OP_PRODUCT,-1,-2,
+        XTX_EXPR_ADD,0,-4, XTX_EXPR_ADD,1,-4,
+        XTX_EXPR_ADD,0,-7, XTX_EXPR_ADD,-4,0,
+        XTX_OP_SUM,2, XTX_OP_SUM,3, XTX_OP_SUM,4, XTX_OP_SUM,5
+    };
+    int out[XTX_PROGRAM_SIZE];
+    rows r = prepare(LEN(graph),graph,0,out);
+    assert(r.nr == 4 && r.nodes == 6 && r.nc == 3);
+    assert(r.results[3] == r.results[9] && r.results[3] != r.results[15]);
+    assert(r.results[3] != r.results[21]);
+}
+
+static void rectangular_checks(void)
+{
+    const int graph[] = {
+        XTX_OP_PRODUCT,-1,-2, XTX_OP_PRODUCT,-5,-6,
+        XTX_EXPR_SUB,0,1, XTX_OP_COLUMN,2, XTX_EXPR_MUL,3,-5,
+        XTX_OP_CROSS,-1,4, XTX_OP_CROSS,-5,1, XTX_OP_CROSS,-1,0
+    };
+    int out[XTX_PROGRAM_SIZE];
+    rows r = prepare(LEN(graph),graph,0,out);
+    assert(r.nd == 2 && r.nr == 3 && r.nc == 2);
+    assert(r.designs[r.results[1]] == -1 && r.designs[r.results[2]] == -5);
+    for (int i = 1; i < 3; i++) {
+        xtx_row_selection use;
+        assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,1,r.results+6*i));
+        assert(use.design[r.results[6*i+1]] && use.design[0]+use.design[1] == 1);
+    }
+    const int broadcast[] = {XTX_OP_COLUMN,-3, XTX_EXPR_ADD,0,-3, XTX_OP_SUM,1};
+    assert(!check(LEN(broadcast),broadcast,0));
+    assert(check(LEN(broadcast),broadcast,1) == 1);
+}
+
+/* Each negation adds an instruction, as does the original input. */
+static void boundary_checks(void)
+{
+    int graph[4*(XTX_EXPR_MAX+1)], size = 0;
+    for (int i = 0; i < XTX_EXPR_MAX; i++) {
+        const int neg[] = {XTX_EXPR_NEG,i ? i-1 : -3};
+        memcpy(graph+size,neg,sizeof neg);
+        size += LEN(neg);
+        if (i >= XTX_EXPR_MAX-2) {
+            const int sum[] = {XTX_OP_SUM,i};
+            memcpy(graph+size,sum,sizeof sum);
+            assert(check(size+LEN(sum),graph,0) == (i == XTX_EXPR_MAX-2));
         }
     }
-    for (int i = 0; i < n; i++)
-        if (has(i,XTX_OP_REQUESTED) && !has(i,XTX_OP_DONE)) fail("requested, not computed",i,p,size);
+}
+
+static void invalid_inputs(void)
+{
+    int out[XTX_PROGRAM_SIZE];
+    const int sum[] = {XTX_OP_SUM,-3}, scalar[] = {XTX_OP_SUM,-4};
+    const int weight[] = {XTX_EXPR_MUL,-3,-5, XTX_OP_CROSS,-1,0};
+    const int forward[] = {XTX_OP_SUM,0}, missing[] = {XTX_OP_SUM,INT_MIN};
+    const int bad[] = {XTX_VALUE_DESIGN,INT_MAX,XTX_VALUE_VECTOR};
+    const int wrong[] = {XTX_VALUE_VECTOR,XTX_VALUE_DESIGN,XTX_VALUE_VECTOR};
+    const int unused[] = {XTX_EXPR_NEG,-3};
+    rows r = prepare(LEN(sum),sum,0,out);
+    assert(r.nr == 1 && r.nd == 1 && r.designs[0] == -1 && r.columns[0] == -3);
+    assert(!check(LEN(scalar),scalar,0) && !check(LEN(unused),unused,0));
+    assert(!check(LEN(weight),weight,0) && check(LEN(weight),weight,1) == 1);
+    assert(!check(LEN(forward),forward,0) && !check(LEN(missing),missing,0));
+    assert(!check(1,sum,0) && !check(INT_MAX,sum,0) && !check(INT_MIN,sum,0));
+    assert(!xtx_plan(2,NULL,3,outside,0,out) && !xtx_plan(2,sum,3,NULL,0,out));
+    assert(!xtx_plan(2,sum,3,outside,0,NULL) && !xtx_plan(2,sum,0,outside,0,out));
+    assert(!xtx_plan(2,sum,INT_MAX,outside,0,out));
+    assert(!xtx_plan(2,sum,3,bad,0,out) && !xtx_plan(2,sum,3,wrong,0,out));
+    int graph[2*(XTX_GRAPH_MAX+1)];
+    for (int i = 0; i <= XTX_GRAPH_MAX; i++) {
+        graph[2*i] = i < XTX_EXPR_MAX ? XTX_OP_SUM : XTX_EXPR_NEG;
+        graph[2*i+1] = -3;
+    }
+    assert(check(2*XTX_GRAPH_MAX,graph,0) == XTX_EXPR_MAX);
+    assert(!check(LEN(graph),graph,0));
+    graph[2*XTX_EXPR_MAX] = XTX_OP_SUM;
+    assert(!check(2*(XTX_EXPR_MAX+1),graph,0));
+}
+
+static unsigned seed;
+static unsigned draw(unsigned n)
+{
+    seed = seed * 1664525u + 1013904223u;
+    return (seed >> 8) % n;
+}
+
+/* Start from a valid graph so even a single changed word exercises
+   validation deep inside the compiler. Keep the prefix unmodified often. */
+static int mutate(void)
+{
+    int graph[128] = {XTX_OP_PRODUCT,-1,-2, XTX_OP_PRODUCT,-5,-6};
+    int size = 6, n = 2, recycle = draw(2);
+    int end = 2 + draw(25);
+    for (; n < end; n++) {
+        int op = XTX_EXPR_ADD + draw(XTX_EXPR_MAXIMUM-XTX_EXPR_ADD+1);
+        if (op == XTX_EXPR_LT) op = XTX_EXPR_MUL;
+        graph[size++] = op;
+        graph[size++] = n-1;
+        if (xtx_row_arity(op) == 2)
+            graph[size++] = draw(2) ? (int)draw(n) : -3-(int)draw(2);
+    }
+    graph[size++] = XTX_OP_SUM;
+    graph[size++] = n-1;
+    graph[size++] = XTX_OP_CROSS;
+    graph[size++] = -5;
+    graph[size++] = draw(n);
+    graph[size++] = XTX_OP_COLUMN;
+    graph[size++] = n-1;
+    graph[size++] = XTX_EXPR_MUL;
+    graph[size++] = n+2;
+    graph[size++] = draw(2) ? -1 : -5;
+    graph[size++] = XTX_OP_CROSS;
+    graph[size++] = -1;
+    graph[size++] = n+3;
+    assert(check(size,graph,recycle) == 3);
+
+    const int changes[] = {INT_MIN,INT_MAX,-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,
+                           XTX_OP_SUM,XTX_OP_CROSS,XTX_OP_MAP,XTX_OP_PRODUCT,XTX_OP_COLUMN,
+                           XTX_EXPR_LT,XTX_EXPR_ADD,XTX_EXPR_NEG,XTX_EXPR_MAXIMUM};
+    int edits = 1 + draw(5);
+    for (int i = 0; i < edits; i++) {
+        int j = draw(size);
+        graph[j] = draw(2) ? changes[draw(LEN(changes))] : (int)draw(n+6);
+    }
+    if (!draw(4)) size = draw(size);
+    return check(size,graph,recycle) != 0;
 }
 
 int main(int argc, char **argv)
 {
-    long graphs = argc > 1 ? atol(argv[1]) : 3000000;
-    if (argc > 2) seed = strtoull(argv[2], NULL, 10);
-    if (!seed) seed = 1;
-    start = seed;
-    for (graph_number = 0; graph_number < graphs; graph_number++) {
-        int any = draw(2), few = draw(3) ? 0 : 1 + draw(2), recycle = draw(2), size = 0;
-        int vectors[MOST], scaled[MOST], nv = 0, ns = 0;
-        memset(value,0,sizeof value);
-        n = 1 + draw(MOST);
-        m = 0;
-        for (int i = 0; i < n; i++) {
-            if (any) draw_any(i);
-            else draw_product(i,few,vectors,&nv,scaled,&ns);
-            if (!few && !draw(12)) {
-                state[i] |= XTX_OP_REQUESTED | XTX_OP_DONE;
-                value[i] = outside[-1-PICK(D,X_VECTOR,NUMBER,WHOLE,MATRIX)];
-            }
-        }
-        int *p = xtx_plan(n,m,graph,state,OUTSIDE,outside,value,recycle,stage,&size);
-        follow(p,size);
-        free(p);
-        if (!draw(4)) {
-            graph[draw(m)] = draw(2) ? draw(60)-10 : (int)seed;
-            free(xtx_plan(n,m,graph,state,OUTSIDE,outside,value,recycle,stage,&size));
-        }
-    }
-    printf("%ld graphs, %ld declined row passes\n",graphs,declined);
-    for (int k = XTX_STEP_CONSTANT; k <= XTX_STEP_CALL; k++)
-        printf("%s %ld  ",xtx_plan_name(2,k),steps_seen[k]);
-    puts("");
+    long graphs = argc > 1 ? strtol(argv[1],NULL,10) : 20000;
+    seed = argc > 2 ? (unsigned)strtoul(argv[2],NULL,10) : 43;
+    fprintf(stderr,"Closed row compiler: %ld graphs, seed %u\n",graphs,seed);
+    primitives();
+    selection_checks();
+    repeated_checks();
+    rectangular_checks();
+    boundary_checks();
+    invalid_inputs();
+    long accepted = 0;
+    for (long i = 0; i < graphs; i++) accepted += mutate();
+    printf("%ld valid graphs and %ld accepted mutations, %ld rejected mutations.\n",
+           graphs,accepted,graphs-accepted);
     return 0;
 }

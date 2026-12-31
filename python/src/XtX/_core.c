@@ -3302,11 +3302,10 @@ static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a
 
 static PyObject *plan_ints(const int *x, int n);
 
-/* Operation kinds, value types, steps and the row programs of ordinary products. */
 static PyObject *py_plan_names(PyObject *self, PyObject *args)
 {
-    PyObject *out = PyTuple_New(4);
-    for (int t = 0; out && t < 3; t++) {
+    PyObject *out = PyTuple_New(3);
+    for (int t = 0; out && t < 2; t++) {
 	PyObject *d = PyDict_New();
 	if (!d) { Py_CLEAR(out); break; }
 	PyTuple_SET_ITEM(out, t, d);
@@ -3322,13 +3321,13 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
     if (!out) return NULL;
     PyObject *programs = PyDict_New();
     if (!programs) { Py_DECREF(out); return NULL; }
-    PyTuple_SET_ITEM(out, 3, programs);
-    int code[XTX_EXPR_MAX];
+    PyTuple_SET_ITEM(out, 2, programs);
+    int code[XTX_PROGRAM_SIZE];
     for (int i = 0; ; i++) {
         const char *name = xtx_primitive_name(i);
         if (!name) break;
         int n = xtx_primitive_code(i, code);
-        if (n <= 0 || n > XTX_EXPR_MAX) {
+        if (n <= 0 || n > XTX_PROGRAM_SIZE) {
             Py_DECREF(out);
             return PyErr_Format(PyExc_RuntimeError, "Invalid row program for %s", name);
         }
@@ -3343,19 +3342,6 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
     return out;
 }
 
-/* values: a list of None or (type, ndim, rows, cols, design, scale) */
-static int plan_values(PyObject *list, xtx_value *v)
-{
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(list); i++) {
-	PyObject *t = PyList_GET_ITEM(list, i);
-	v[i] = (xtx_value) {0};
-	if (t == Py_None) continue;
-	if (!PyTuple_Check(t) || !PyArg_ParseTuple(t, "iinnii", &v[i].type, &v[i].ndim, &v[i].rows, &v[i].cols, &v[i].design, &v[i].scale))
-	    return -1;
-    }
-    return 0;
-}
-
 static PyObject *plan_ints(const int *x, int n)
 {
     PyObject *out = PyTuple_New(n);
@@ -3367,42 +3353,31 @@ static PyObject *plan_ints(const int *x, int n)
     return out;
 }
 
-/* plan(graph, state, outside, values) -> (stages, steps). Closed functions use None for state. */
+static int plan_input(PyObject *seq, int *dest, int limit)
+{
+    Py_ssize_t n = PyList_GET_SIZE(seq);
+    if (n > limit) return 0;
+    for (int i = 0; i < n; i++) {
+        PyObject *value = PyList_GET_ITEM(seq,i);
+        if (!PyLong_Check(value)) return 0;
+        long x = PyLong_AsLong(value);
+        if (x < INT_MIN || x > INT_MAX || (x == -1 && PyErr_Occurred())) return 0;
+        dest[i] = (int)x;
+    }
+    return (int)n;
+}
+
 static PyObject *py_plan(PyObject *self, PyObject *args)
 {
-    PyObject *graph, *state, *outside, *values, *steps = NULL, *out = NULL;
-    if (!PyArg_ParseTuple(args, "O!OO!O!", &PyList_Type, &graph, &state, &PyList_Type, &outside, &PyList_Type, &values))
-        return NULL;
-    if (state != Py_None && !PyList_Check(state)) return PyErr_Format(PyExc_TypeError, "Invalid graph state");
-    Py_ssize_t m = PyList_GET_SIZE(graph), n = state == Py_None ? 0 : PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
-    if (m > INT_MAX / 4 || n > INT_MAX / 4 || k > INT_MAX / 4 || PyList_GET_SIZE(values) != n)
-        return PyErr_Format(PyExc_ValueError, "Invalid graph");
-    int *mem = malloc((size_t) (m + 2 * n + 1) * sizeof(int)), *plan = NULL, size = 0;
-    xtx_value *v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
-    if (!mem || !v) { PyErr_NoMemory(); goto done; }
-    for (Py_ssize_t i = 0; i < m + n; i++) {
-	long x = PyLong_AsLong(i < m ? PyList_GET_ITEM(graph, i) : PyList_GET_ITEM(state, i - m));
-	if (x == -1 && PyErr_Occurred()) goto done;
-	mem[i] = x > INT_MAX || x < INT_MIN ? INT_MAX : (int) x; /* (refused below) */
-    }
-    if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
-    plan = xtx_plan((int) n, (int) m, mem, state == Py_None ? NULL : mem + m,
-                    (int) k, v, v + k, 0, mem + m + n, &size);
-    if (!plan) { PyErr_SetString(PyExc_ValueError, "Invalid graph"); goto done; }
-    if (!(steps = PyList_New(0))) goto done;
-    for (int i = 1; i < size; i += plan[i] + 1) {
-	PyObject *one = plan_ints(plan + i + 1, plan[i]);
-	int bad = !one || PyList_Append(steps, one) < 0;
-	Py_XDECREF(one);
-	if (bad) goto done;
-    }
-    out = Py_BuildValue("(NO)", plan_ints(mem + m + n, (int) n), steps);
-done:
-    Py_XDECREF(steps);
-    free(plan);
-    free(mem);
-    free(v);
-    return out;
+    PyObject *graph, *types;
+    if (!PyArg_ParseTuple(args,"O!O!",&PyList_Type,&graph,&PyList_Type,&types)) return NULL;
+    int ops[3*XTX_GRAPH_MAX], inputs[2*XTX_EXPR_MAX], out[XTX_PROGRAM_SIZE];
+    int m = plan_input(graph,ops,3*XTX_GRAPH_MAX);
+    int k = plan_input(types,inputs,2*XTX_EXPR_MAX);
+    int size = xtx_plan(m,ops,k,inputs,0,out);
+    if (PyErr_Occurred()) return NULL;
+    if (!size) return PyErr_Format(PyExc_ValueError,"Invalid graph");
+    return plan_ints(out,size);
 }
 
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
@@ -4252,7 +4227,7 @@ static PyMethodDef methods[] = {
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
     {"plan_names", py_plan_names, METH_NOARGS, "Operation kinds, value types, steps and ordinary row programs."},
-    {"plan", py_plan, METH_VARARGS, "The stages and the steps of a design_fuse() block."},
+    {"plan", py_plan, METH_VARARGS, "Compile a closed sequence of row operations and reductions."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},
@@ -4295,7 +4270,6 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
     if (!max_cells || PyType_Ready(&DesignType) < 0 || PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
         PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
-        PyModule_AddIntConstant(m, "PLAN_NONE", XTX_PLAN_NONE) < 0 ||
         PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {
         Py_CLEAR(m);

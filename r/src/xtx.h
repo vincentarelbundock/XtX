@@ -124,7 +124,7 @@ SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_graph_names(void);
-SEXP xtx_graph_plan(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_graph_plan(SEXP, SEXP);
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
