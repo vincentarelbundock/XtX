@@ -840,7 +840,46 @@ static void column_panel(row_panel *x, const plan *q, int block)
     }
 }
 
-static void column_product(const row_panel *x, const row_panel *y, int width,
+static inline int cell_width(const row_column *a)
+{
+    return a->index ? a->term->count : 1;
+}
+
+/* One rectangle per pair of terms, one vector for the self-product of
+   a mapped term. A binary diagonal with an intercept needs no cells. */
+static inline xtx_len pair_size(const row_column *a, const row_column *b, int intercept)
+{
+    if (a == b && a->index) return !a->value && intercept >= 0 ? 0 : cell_width(a);
+    return (xtx_len)cell_width(a)*cell_width(b);
+}
+
+/* Size and scatter in the same order. The worker buffers never contain
+   the structural zeros of a factor diagonal or the reflected triangle. */
+static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
+                            const long double *src, double *out)
+{
+    xtx_len pos = 0;
+    for (int j = 0; j < y->active; j++) {
+        const row_column *b = y->columns+j;
+        for (int k = 0; k < (x == y ? j+1 : x->active); k++) {
+            const row_column *a = x->columns+k;
+            xtx_len size = pair_size(a,b,x->intercept);
+            if (out && size) {
+                double *z = out+a->col+(xtx_len)width*b->col;
+                if (a == b) {
+                    for (xtx_len i = 0; i < size; i++) z[i+i*width] = (double)src[pos+i];
+                } else {
+                    int rows = cell_width(a);
+                    for (xtx_len i = 0; i < size; i++) z[i%rows+i/rows*width] = (double)src[pos+i];
+                }
+            }
+            pos += size;
+        }
+    }
+    return pos;
+}
+
+static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, long double *dst, xtx_len first, int m)
 {
     for (int j = 0; j < y->active; j++) {
@@ -849,34 +888,28 @@ static void column_product(const row_panel *x, const row_panel *y, int width,
         for (int k = 0; k < (x == y ? j+1 : x->active); k++) {
             const row_column *a = x->columns+k;
             const double *u = a->value ? a->value+first : NULL;
-            /* A binary column squared is that same column. Copy its
-               intercept product after accumulation, with identical rounding. */
-            if (a == b && b->index && !v && x->intercept >= 0) continue;
+            xtx_len size = pair_size(a,b,x->intercept);
+            if (!size) continue;
             if (!a->index && !b->index) {
-                long double *z = dst+a->col+(xtx_len)width*b->col;
-                long double sum = *z;
+                long double sum = *dst;
                 for (int i = 0; i < m; i++)
                     sum += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
-                *z = sum;
-            } else if (!a->index && !v) {
-                long double *z = dst+a->col;
-                if (u) {
-                    for (int i = 0; i < m; i++) if (b->index[i] >= 0)
-                        z[(xtx_len)width*b->index[i]] += (long double)w[i]*u[i];
-                } else {
-                    for (int i = 0; i < m; i++) if (b->index[i] >= 0)
-                        z[(xtx_len)width*b->index[i]] += w[i];
+                *dst = sum;
+            } else if (a == b || !a->index || !b->index) {
+                const int *idx = a->index ? a->index : b->index;
+                if (!u && !v) {
+                    for (int i = 0; i < m; i++) if (idx[i] >= 0) dst[idx[i]] += w[i];
+                } else for (int i = 0; i < m; i++) if (idx[i] >= 0)
+                    dst[idx[i]] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
+            } else {
+                xtx_len rows = cell_width(a);
+                for (int i = 0; i < m; i++) {
+                    int l = a->index[i], r = b->index[i];
+                    if (l >= 0 && r >= 0)
+                        dst[l+rows*r] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                 }
-            } else if (!b->index && !u && !v) {
-                long double *z = dst+(xtx_len)width*b->col;
-                for (int i = 0; i < m; i++) if (a->index[i] >= 0)
-                    z[a->index[i]] += w[i];
-            } else for (int i = 0; i < m; i++) {
-                int l = a->index ? a->index[i] : a->col;
-                int r = b->index ? b->index[i] : b->col;
-                if (l >= 0 && r >= 0)
-                    dst[l+(xtx_len)width*r] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
             }
+            dst += size;
         }
     }
 }
@@ -900,9 +933,9 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 for (int t = 0; t < x->active; t++) {
                     const row_column *c = x->columns+t;
                     for (int i = 0; i < m; i++) {
-                        int k = c->index ? c->index[i] : c->col;
+                        int k = c->index ? c->index[i] : 0;
                         if (k >= 0) z[i] += (c->value ? c->value[first+i] : 1) *
-                            (coef->real ? coef->real[k] : coef->integer[k]);
+                            (coef->real ? coef->real[c->col+k] : coef->integer[c->col+k]);
                     }
                 }
             } else if (op == XTX_EXPR_ETA && d->matrix) {
@@ -1002,7 +1035,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                     for (int i = 0; i < m; i++) {
                         int k = group_index(c->term,at+i);
                         if (k < 0 || k > c->term->count) return 0;
-                        c->index[i] = k ? c->col+k-1 : -1;
+                        c->index[i] = k-1;
                     }
                 }
                 continue;
@@ -1043,7 +1076,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             const row_panel *y = b < 0 ? &unit : panels+b;
             xtx_len width = a < 0 ? 1 : p->design[a].p;
             if (x->columns && y->columns && !p->codes) {
-                column_product(x,y,(int)width,v[r[3]],acc+p->offset[k],at,m);
+                column_product(x,y,v[r[3]],acc+p->offset[k],at,m);
                 continue;
             }
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
@@ -1158,12 +1191,29 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         p.offset[k+1] = p.offset[k] + rows*cols*G;
     }
     for (int j = 0; j < nd; j++) if (p.use.design[j]) width += d[j].p;
-    xtx_len len = p.offset[nr];
+
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
     if (block > EXPR_ROWS) block = EXPR_ROWS;
+    plan *mapped = column_layout(&p);
+    row_panel *layout_panels = NULL;
+    if (mapped) {
+        layout_panels = xtx_alloc(nd,sizeof(row_panel));
+        memset(layout_panels,0,(size_t)nd*sizeof(row_panel));
+        for (int j = 0; j < nd; j++) if (p.gather[j]) column_panel(layout_panels+j,mapped+j,block);
+        xtx_len end = 0;
+        for (int k = 0; k < nr; k++) {
+            int a = results[6*k+1], b = results[6*k+2];
+            xtx_len size = p.offset[k+1]-p.offset[k];
+            if (b >= 0 && !p.weights[k])
+                size = column_cells(layout_panels+a,layout_panels+b,d[a].p,NULL,NULL);
+            p.offset[k] = end;
+            end += size;
+        }
+        p.offset[nr] = end;
+    }
+    xtx_len len = p.offset[nr];
     int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G+width),
                                2.0*(len+width*block));
-    plan *mapped = column_layout(&p);
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     memset(panels,0,(size_t)T*nd*sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));
@@ -1173,7 +1223,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         for (int j = 0; j < nd; j++) if (p.gather[j]) {
             row_panel *x = panels+(size_t)t*nd+j;
             if (mapped) {
-                column_panel(x,mapped+j,block);
+                if (t) column_panel(x,mapped+j,block);
+                else *x = layout_panels[j];
                 continue;
             }
             x->terms = !d[j].S ? NULL : t ? panels[j].terms : xtx_rows_new(d[j].S,d[j].order,NAN);
@@ -1206,7 +1257,11 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             continue;
         }
         xtx_len size = p.offset[k+1]-p.offset[k];
-        for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
+        if (mapped && b >= 0) {
+            size = (xtx_len)d[a].p*d[b].p;
+            xtx_zero(out[k],size);
+            column_cells(panels+a,panels+b,d[a].p,part[0]+p.offset[k],out[k]);
+        } else for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
             if (panels[a].columns && panels[a].intercept >= 0) {
