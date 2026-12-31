@@ -262,7 +262,12 @@ xtx_step_panel <- function(ids, get, nodes) {
     for (i in seq_len(m)) {
         op <- ops[i]
         if (op == kind[["cross"]] || op == kind[["product"]]) {
-            y <- nodes[[out[i] + 1L]]$args[[2L]]
+            ## A requested drop(X %*% b) shares the prediction register.
+            ## Restore its labels as a matrix before applying base drop.
+            vector <- op == kind[["product"]] && ids[at[i] + 3L * m] == 1L
+            node <- nodes[[out[i] + 1L]]
+            if (vector) node <- node$args[[1L]]
+            y <- node$args[[2L]]
             dim(z[[i]]) <- c(length(z[[i]]), 1L)
             if (plain) {
                 axis <- if (op == kind[["cross"]]) 2L else 1L
@@ -275,6 +280,7 @@ xtx_step_panel <- function(ids, get, nodes) {
                 if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
                 else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
             }
+            if (vector) z[[i]] <- drop(z[[i]])
         } else if (op != kind[["sum"]]) names(z[[i]]) <- cn
     }
     list(out, z)

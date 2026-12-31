@@ -256,9 +256,10 @@ static void finish(plan *P, int i)
 }
 
 /* Count the readers of each operation, among those that must still run. */
-static void count_uses(plan *P)
+static void count_uses(plan *P, int held)
 {
-    memcpy(P->use, P->hold, (size_t) P->n * sizeof(int));
+    if (held) memcpy(P->use, P->hold, (size_t) P->n * sizeof(int));
+    else memset(P->use, 0, (size_t) P->n * sizeof(int));
     for (int i = P->n - 1; i >= 0; i--) {
         if (!pending(P, i)) continue;
         if (!P->use[i] && !has(P, i, XTX_OP_REQUESTED)) { P->over[i] = 1; continue; }
@@ -284,7 +285,7 @@ typedef struct { int step, type, ndim; } term;
 typedef struct {
     plan *P;
     xtx_len n, k;
-    int design, coef, eta, nodes, inputs, mark, lo, hi;
+    int design, coef, eta, nodes, inputs, mark, lo, hi, members;
     int type[XTX_EXPR_MAX], ndim[XTX_EXPR_MAX], code[3 * XTX_EXPR_MAX], from[XTX_EXPR_MAX];
 } program;
 
@@ -310,6 +311,9 @@ static int is_column(const xtx_value *v, xtx_len n)
 
 static void mark_node(program *A, int i)
 {
+    /* Until plan_pairs, the hold buffer is free for the list of
+       compiled operations, including views sharing a register. */
+    A->P->hold[A->members++] = i;
     A->P->mark[i] = A->mark;
     if (i < A->lo) A->lo = i;
     if (i > A->hi) A->hi = i;
@@ -404,6 +408,34 @@ static int consumes_only(const plan *P, int i, int mark)
     return 1;
 }
 
+/* Count edges leaving the proposed program, visiting its instructions
+   and results only. An escaping temporary needs the host. A panel may
+   also publish a prediction for readers outside the program. */
+static int private_inputs(const program *A, const int *outputs, int count, int panel)
+{
+    plan *P = A->P;
+    int *left = P->work;
+    for (int j = 0; j < A->members; j++) {
+        int i = P->hold[j];
+        left[i] = P->use[i];
+    }
+    for (int j = 0; j < A->members + count; j++) {
+        int i = j < A->members ? P->hold[j] : outputs[j - A->members];
+        if (i < 0 || (j >= A->members && P->mark[i] == A->mark)) continue;
+        for (int k = 0; k < arity(P, i); k++) {
+            int u = input(P, i, k);
+            if (u >= 0 && P->mark[u] == A->mark) left[u]--;
+        }
+    }
+    if (panel) {
+        for (int j = 0; j < A->members; j++)
+            if (has(P, P->hold[j], XTX_OP_REQUESTED)) left[P->hold[j]] = 1;
+        for (int j = 0; j < count; j++) left[outputs[j]] = 0;
+    }
+    for (int j = 0; j < A->members; j++) if (left[P->hold[j]]) return 0;
+    return 1;
+}
+
 /* Ordinary array multiplication needs a rank proof. Only the row
    compiler below can establish it for an unevaluated weight expression. */
 static int row_gram(const plan *P, int i, int *d, int *w, int *by)
@@ -448,11 +480,9 @@ static int row_program(plan *P, int a, int b)
        for escaping aliases, external readers and unweighted products. */
     int targets[XTX_EXPR_MAX], roots[XTX_EXPR_MAX], ranks[XTX_EXPR_MAX], stores = 0;
     if (by != NONE && pending(P, by)) mark_node(&A, by);
-    int last = a > b ? a : b;
-    if (last < sum) last = sum;
-    if (last < A.hi) last = A.hi;
+    int outputs[] = {a, b, sum};
+    if (!private_inputs(&A, outputs, 3, 0)) return 0;
     for (int i = A.lo; i <= A.hi; i++) if (P->mark[i] == A.mark) {
-        int uses = P->use[i];
         if (has(P, i, XTX_OP_REQUESTED)) {
             if (a < 0 || i == by || has(P, i, XTX_OP_DECLINED) ||
                 kind(P, i) == XTX_OP_SAME || kind(P, i) == XTX_OP_COLUMN || stores == XTX_EXPR_MAX) return 0;
@@ -463,10 +493,6 @@ static int row_program(plan *P, int a, int b)
             roots[stores] = root;
             ranks[stores++] = P->memo[i] % 3;
         }
-        for (int k = i + 1; k <= last && uses; k++)
-            if ((P->mark[k] == A.mark || k == a || k == b || k == sum) && P->copy[k] < 0)
-                for (int j = 0; j < arity(P, k); j++) uses -= input(P, k, j) == i;
-        if (uses) return 0;
     }
     int at = begin(P, XTX_STEP_ROWS);
     int head[] = {a, b, sum, d, A.coef, g.step, h.step, s.step, g.ndim, s.type == XTX_VALUE_LOGICAL, A.inputs};
@@ -490,7 +516,7 @@ static int row_program(plan *P, int a, int b)
         P->over[i] = 1;
         P->use[i] = 0;
     }
-    if (!closed) count_uses(P);
+    if (!closed) count_uses(P, 0);
     return 1;
 }
 
@@ -501,7 +527,7 @@ static void plan_panel(plan *P, int d)
 {
     const xtx_value *X = known(P, d);
     program A = {.P = P, .n = X->rows, .k = X->cols, .design = d,
-                 .coef = NONE, .eta = -1, .mark = ++P->marks};
+                 .coef = NONE, .eta = -1, .mark = ++P->marks, .lo = P->n, .hi = -1};
     int ids[XTX_EXPR_MAX], ops[XTX_EXPR_MAX], roots[XTX_EXPR_MAX], dims[XTX_EXPR_MAX];
     /* Independent dense matrix-vector products already read the original
        columns directly. A panel needs preparation or row work to share. */
@@ -541,26 +567,30 @@ static void plan_panel(plan *P, int d)
     if (!external) {
         /* Include related sums, without pulling independent arithmetic into
            a design pass. A requested temporary must have a store below. */
-        for (int i = related(&A, 0); i >= 0; i = related(&A, i + 1)) {
+        for (int i = related(&A, A.lo); i >= 0; i = related(&A, i + 1)) {
             term r;
-            if (count == XTX_EXPR_MAX || !compile(&A, input(P, i, 0), 0, &r) || r.type != XTX_VALUE_DOUBLE) return;
+            if (count == XTX_EXPR_MAX || !compile(&A, input(P, i, 0), 0, &r) || !r.ndim || r.type != XTX_VALUE_DOUBLE) return;
             ids[count] = i;
             ops[count] = XTX_OP_SUM;
             roots[count] = r.step;
             dims[count++] = 0;
         }
+        for (int j = 0; j < A.members; j++) {
+            int i = P->hold[j];
+            if (!has(P, i, XTX_OP_REQUESTED) || kind(P, i) == XTX_OP_PRODUCT) continue;
+            /* drop(X %*% b) reads the same prediction register in R. */
+            if (!P->recycle || kind(P, i) != XTX_OP_VECTOR || has(P, i, XTX_OP_DECLINED) ||
+                count == XTX_EXPR_MAX || P->memo[i] / 3 != A.eta ||
+                input(P, i, 0) < 0 || kind(P, input(P, i, 0)) != XTX_OP_PRODUCT) return;
+            ids[count] = i;
+            ops[count] = XTX_OP_PRODUCT;
+            roots[count] = A.eta;
+            dims[count++] = 1;
+        }
         if (count < 2) return;
         /* Keep the single-response row program when all it adds is a sum. */
         if (design_reads == 1 && count == 2 && ops[0] == XTX_OP_CROSS && ops[1] == XTX_OP_SUM) return;
-        for (int i = 0; i < P->n; i++) P->work[i] = P->mark[i] == A.mark;
-        for (int k = 0; k < count; k++) P->work[ids[k]] = 2;
-        for (int i = 0; i < P->n; i++) if (pending(P, i)) {
-            if (P->work[i] == 1 && has(P, i, XTX_OP_REQUESTED)) return;
-            if (!P->work[i]) for (int j = 0; j < arity(P, i); j++) {
-                int u = input(P, i, j);
-                if (u >= 0 && P->work[u] == 1) return;
-            }
-        }
+        if (!private_inputs(&A, ids, count, 1)) return;
     }
     int at = begin(P, XTX_STEP_PANEL);
     put(&P->out, d); put(&P->out, A.coef); put(&P->out, A.inputs); put(&P->out, count);
@@ -571,7 +601,16 @@ static void plan_panel(plan *P, int d)
     for (int i = 0; i < A.inputs; i++) put(&P->out, A.from[i]);
     for (int i = 0; i < 3*A.nodes; i++) put(&P->out, A.code[i]);
     end(P, at);
-    if (!external) count_uses(P);
+    if (!external) {
+        int closed = 1;
+        for (int j = 0; j < count; j++) if (!consumes_only(P, ids[j], A.mark)) closed = 0;
+        for (int j = 0; j < A.members; j++) {
+            int i = P->hold[j];
+            if (!consumes_only(P, i, A.mark)) closed = 0;
+            P->over[i] = 1;
+        }
+        if (!closed) count_uses(P, 0);
+    }
 }
 
 /* Response candidates by design. A committed step can remove nodes
@@ -749,7 +788,7 @@ static int plan_pairs(plan *P)
         if (!later) end(P, at);
         int external = !deferred && consumes_only(P, a, -1);
         for (int j = 0; external && j < k; j++) external = consumes_only(P, found[j], -1);
-        if (!external) count_uses(P);
+        if (!external) count_uses(P, 1);
     }
     return wait;
 }
@@ -1036,12 +1075,13 @@ static void plan_steps(plan *P, int plain)
 {
     if (plain) for (int i = 0; i < P->n; i++) P->copy[i] = P->partner[i] = -1;
     else plan_copies(P);
-    count_uses(P);
+    count_uses(P, 0);
     plan_constants(P);
     plan_counts(P);
     int again = 0;
     if (!plain) {
         plan_row_programs(P);
+        memset(P->hold, 0, (size_t) P->n * sizeof(int));
         again = plan_pairs(P);
         sweep(P);
         /* Partners share a stage, so running earlier stages cannot change a later pairing. */
@@ -1247,7 +1287,7 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
     if (pos != m) goto done;
     for (int plain = schedule(&P); ; plain = 1) {
         for (int i = 0; i < n; i++) {
-            P.mark[i] = P.hold[i] = 0;
+            P.mark[i] = 0;
             P.over[i] = state[i] & XTX_OP_DONE ? 1 : 0;
         }
         P.out.n = 0;
