@@ -138,3 +138,41 @@ bash "$s/sanitize.sh" final
 ```
 
 The runner writes under `.arch/study`. The [summary script](summarize.py) reads the published TSVs in `results`. To regenerate tables and plots for an independent run, pass that run's data directory as its sole argument. Plotting requires Matplotlib.
+
+## Keep the factor product range check
+
+The weighted fit gives one row in five zero weight. Profiling put the
+compensated product and its range check among the hottest instructions.
+Neither five-million-row fit triggered retries. We rebuilt the tile object
+from `d01018a9` changing only the condition in `add_dot`. Variant `lim`
+replaces `fabs(p) > hi || (fabs(p) < lo && a && b)` with
+`(fabs(p) > hi) | ((fabs(p) < lo) & (fabs(a) > 0) & (fabs(b) > 0))`.
+Both retain the same fallback and compensation order. Precomputing
+the product pairs or splitting indicator accumulators gave no additional
+benefit in the one-worker screen.
+
+Pooled warm medians in milliseconds on four pinned CPUs with four XtX
+workers and one BLAS thread requested. Run [weighted fits](results/factor-fits.tsv)
+as in [fit.md](fit.md) with `--method prepared --blas 1`, original, candidate,
+candidate, original. Each process ran one cold fit then five at 200k or
+three at 5M. [Ordinary steps](results/factor-steps.tsv) ran in the opposite
+order with `../bench.R` and `../bench.py`, `METHODS=prepared OUTPUTS=full`,
+case `f5` or `fg5`, 5000000 rows and 21 warm calls per process.
+
+| Workload | Rows | Factors | Original | All comparisons |
+|---|---:|---:|---:|---:|
+| Python fit including construction | 200k | 1 | 20.87 | 18.60 |
+| Python fit including construction | 200k | 2 | 26.17 | 24.98 |
+| Python fit including construction | 5M | 1 | 397.74 | 389.38 |
+| Python fit including construction | 5M | 2 | 564.23 | 535.11 |
+| Python step | 5M | 1 | 14.21 | 14.42 |
+| Python step | 5M | 2 | 21.27 | 21.79 |
+| R step | 5M | 1 | 15.07 | 15.25 |
+| R step | 5M | 2 | 25.20 | 25.36 |
+
+All fit traces passed the checks against main with identical reported
+errors between variants. The largest fit saved 29 ms, but both Python
+control processes spent an extra half millisecond per ordinary two-factor
+step. Smaller changes are hard to distinguish with two processes per arm.
+Keep the original kernel. Adding a selector for the fraction of zeros
+would complicate the common path for a modest gain.
