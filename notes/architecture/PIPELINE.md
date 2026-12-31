@@ -1,5 +1,77 @@
 # Shared row execution
 
+## Factor execution through e5c603e5
+
+The row executor now reads mapped terms by column. A numeric term has a
+fixed coefficient index. A factor selects at most one index per row.
+Each panel resolves these indices once and shares them across projections
+and reductions. Pairwise products still use long double sums. A binary
+column squared is the same column, so its diagonal can reuse the intercept
+product. Designs with general contrasts, grouped programs and quadratic
+forms retain the general iterator. Both paths share the same instructions.
+
+### Fit and binding costs
+
+Using the same four-thread comparison as below, 17 measured R fits per
+build with setup, backtracking and convergence gave the following medians
+in milliseconds. The draft was ff48e1e8 and the subsequent storage change
+was Python only. No CPU affinity was set for these fits.
+
+| Rows | Main | Draft | Largest coefficient difference |
+|---|---:|---:|---:|
+| 200,000 | 43.5 | 42.4 | 8.4e-17 |
+| 5 million | 459.9 | 683.5 | 3.9e-16 |
+
+The 5M fit previously took 1,098 ms. Median setup was 32 ms in this run.
+Removing setup alone cannot close the gap. See [individual runs](mapped-fits.tsv).
+
+In a separate 5M one-factor experiment with the function already compiled,
+the first bind took 116 ms in R and 3.35 ms in Python. The median of 101
+subsequent bindings with the response passed dynamically was 0.030 ms
+in R and 0.0034 ms in Python. Binding a fixed response instead cost 10.2
+and 2.91 ms respectively over seven repetitions. The initial R snapshot
+still copies variables and validates them. A borrowed Python array still
+requires a copy. Reuse the binding across iterations.
+
+### Warm steps on the same four physical cores
+
+Median milliseconds for one logistic gradient and Hessian on main
+4f94fb5e and draft e5c603e5. Each build ran in its own process pinned
+to CPUs 0, 2, 4 and 6 with four XtX and BLAS threads. The benchmark
+scripts used 101 repetitions at 100 rows and 21 elsewhere. The earlier
+unpinned timings below are historical. [Raw measurements](mapped-steps.tsv)
+include numerical errors and peak process RSS.
+
+| Case | R main | R draft | Python main | Python draft |
+|---|---:|---:|---:|---:|
+| 100 rows | 0.437 | 0.026 | 0.049 | 0.009 |
+| 200k one factor | 0.879 | 1.074 | 0.392 | 0.919 |
+| 200k two factors | 1.027 | 1.879 | 0.521 | 1.584 |
+| 5M one factor | 11.89 | 24.27 | 8.92 | 21.65 |
+| 5M two factors | 15.14 | 40.13 | 11.65 | 37.20 |
+
+Only three of ten comparisons meet 1.25 times main. Peak RSS with two
+factors and 5M rows was 366 MiB in both Python processes, versus 407
+and 501 MiB in R. The production directories are 1,317 lines smaller
+than main excluding synced copies. Keep this experiment in draft.
+The next performance question is how to reduce the cost of indexed
+long double updates while preserving cancellation and range behavior.
+
+### Downstream migration
+
+The default Python run passed 3,327 tests with 349 skips. The installed
+R suite passed 27,962 checks. The updated prepared file passed 736 checks
+separately, including nine new checks against dense matrices.
+
+Two original XtX.fit functions failed with the new R block grammar.
+No downstream files were changed.
+
+| XtX.fit location | Action |
+|---|---|
+| R/objective.R 95–112 | Move control flow and the rows callback outside the block, or bind each ordinary objective once and select outputs at evaluation. The separate-process traces below cover logistic and Poisson. |
+| R/gaussian_reduce.R 20–25 | Compute WD and wz outside the block. Use crossprod(D, WD), crossprod(D, wz) and sum(z * wz). Verified against dense moments with and without weights. |
+| R/reduce.R 139 and R/optim_smooth.R 115 | The existing weights argument still works on this branch. Both matrix checks can be removed by using crossprod(D, D * h) and crossprod(P$X, P$X * h). |
+
 ## Verification at adf8872c against main 4f94fb5e
 
 **Keep the PR in draft.** Factor throughput regressed sharply. The maintained

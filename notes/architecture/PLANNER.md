@@ -158,7 +158,9 @@ They leave named evaluation unchanged.
 
 ## Ownership
 
-A first bind creates a validated private snapshot in the design cache.
+For owned structured designs Python binds the same native design and
+validation result as ordinary algebra. For R designs and owned dense
+Python designs, a first bind creates a validated private snapshot in the design cache.
 A subsequent bind of the same owned data can reuse it. R checks the
 fields that determine the design, since a modified copy may still share
 a cache. Python tracks whether numerical blocks may alias user storage.

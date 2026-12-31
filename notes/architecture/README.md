@@ -1,8 +1,7 @@
 # Prepare ordinary estimator functions
 
-**Private draft.** The [earlier checks and timings](PIPELINE.md) predate
-the `then` interface, storage changes and retirement of SQL text merging.
-This revision has not been built or tested.
+**Private draft.** Both packages build. See the [latest checks and
+timings](PIPELINE.md) for factor regressions and downstream migration.
 
 Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
