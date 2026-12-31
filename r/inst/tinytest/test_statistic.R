@@ -29,7 +29,10 @@ w <- d$w
 
 ## designs of numeric variables only, summed by group a few columns at a
 ## time (every number of columns left over), the counts by column too:
-## each sum over its rows in row order, as rowsum() adds them
+## the unweighted route adds in row order, as rowsum() does. Weighted
+## scores accumulate the products with compensation. Compare against
+## column sums of separately rounded products, allowing their rounding
+## error even when a column total is close to zero.
 old_threads <- options(xtx.threads = 1)
 for (p in 1:9) {
     dn <- as.data.frame(matrix(rnorm(n * p), n, p))
@@ -40,7 +43,13 @@ for (p in 1:9) {
         Xk <- if (icpt) Xn else Xn[, -1L, drop = FALSE]
         info <- paste(p, "variables, intercept:", icpt)
         expect_identical(unname(design_statistic(Dk, "sum", by = d$a)), unname(rowsum(Xk, d$a)), info = info)
-        expect_identical(unname(design_statistic(w * Dk, "sum", by = d$a)), unname(rowsum(w * Xk, d$a)), info = info)
+        weighted <- unname(design_statistic(w * Dk, "sum", by = d$a))
+        expect_identical(dim(weighted), c(5L, ncol(Xk)), info = info)
+        for (j in 1:5) {
+            terms <- (w * Xk)[d$a == j, , drop = FALSE]
+            error <- abs(weighted[j, ] - colSums(terms))
+            expect_true(all(error <= 4 * .Machine$double.eps * colSums(abs(terms))), info = info)
+        }
         expect_identical(
             unname(design_statistic(Dk, "mean", by = d$a)),
             unname(rowsum(Xk, d$a) / as.double(table(d$a))),

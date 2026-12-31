@@ -14,7 +14,7 @@ not old operation IDs.
 
 | Examples | Coverage after migration |
 | --- | --- |
-| 1–4, Gram matrices and responses | `test_plans.py` fixes the compiled unit Gram, response, slots and result ranks. `test_products.py` checks one column, several columns, and a response too wide to square. |
+| 1–4, Gram matrices and responses | `test_plans.py` fixes the compiled unit Gram, response, slots and result axes. `test_products.py` checks one column, several columns, and a response too wide to square. |
 | 5–9, weighted forms and diagonals | `test_products.py` checks numerical equivalence, independent returned arrays, and weights of different magnitudes. `test_plans.py` checks signed rectangular product orientation at the instruction level. `test_accuracy.py` checks cancellation under output selection and grouping. |
 | 10–14, logistic updates and requested outputs | `test_tile_plan.py` compares prepared normal equations and their solve with ordinary algebra on dense and structured data. `test_tiled.py` checks all seven nonempty output masks. A 4096-column gradient test intercepts the executor and checks that it never requests a Gram. Returning row predictions is ordinary algebra. |
 | 15–19, other losses, counts, integers, comparisons and unsupported calls | `test_products.py`, `test_tile_plan.py`, `test_random_blocks.py` and `test_prepared.py` cover ordinary NumPy dtypes, broadcasting, errors, and the compiler's narrower grammar. The compiler does not automatically fall back to Python for an arbitrary function. |

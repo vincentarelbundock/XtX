@@ -3,8 +3,8 @@
 The old shared plan fixture contained 33 examples. It compared schedules and
 instruction numbers from the two block recorders. There is no residual host
 schedule to compare after removing capture. The R suite no longer reads
-`r/inst/golden/plans.txt`. Remove it and its generator `plans.R` together once
-the Python suite no longer uses them. The numerical golden tests are independent.
+`r/inst/golden/plans.txt`. Both languages have moved off that file, so its generator and the
+fixture have been removed. The numerical golden tests are independent.
 
 | Former plan examples | Current checks in r/inst/tinytest |
 | --- | --- |

@@ -40,7 +40,7 @@ SQL sums can differ from row-wise calculations by rounding.
 }
 \examples{
 if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
+    con <- suppressMessages(DBI::dbConnect(duckdb::duckdb(config = list(threads = "1"))))
     DBI::dbWriteTable(con, "cars", mtcars)
     D <- design_matrix(~ cyl, con, table = "cars")
     a <- design_cells(D, y = with(D, mpg), yy = with(D, mpg * mpg), by = "gear")
