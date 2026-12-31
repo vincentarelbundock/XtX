@@ -1098,11 +1098,11 @@ xtx_gram_sides <- function(x, y) {
 ## that pays (xtx_sel_pays()), else the columns of the full product, as
 ## crossprod(X, w * Y) computes it.
 xtx_gram_block <- function(x, y, w = NULL) {
+    if (!xtx_is_sub(x) && !xtx_is_sub(y)) return(xtx_gram(x, y, w))
     s <- xtx_gram_sides(x, y)
     px <- s$cx %||% seq_len(ncol(s$X))
     py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
-    block <- !is.null(s$cx) || !is.null(s$cy)
-    if (block && xtx_sel_pays(s$X, s$Y, length(px), length(py), w)) {
+    if (xtx_sel_pays(s$X, s$Y, length(px), length(py), w)) {
         out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
         dimnames(out) <- list(colnames(x), colnames(y %||% x))
         return(out)
@@ -1508,6 +1508,19 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
     nm <- list(colnames(x), colnames(y %||% x))
+    ## A single right-hand scale needs no folding. Let the dense kernel
+    ## check its range and leave all other cases to the ordered paths.
+    if (identical(x$path, "dense") && identical(getOption("matprod"), "default")) {
+        w <- weights %||% y$scale
+        right <- if (!is.null(weights)) y %||% x else if (is.null(y$design2)) y$design
+        if (!is.null(w) && !is.null(right$dense)) {
+            out <- .Call(C_xtx_dense_weighted, x$dense, right$dense, xtx_row_vector(w, n), design_threads())
+            if (!is.null(out)) {
+                dimnames(out) <- nm
+                return(out)
+            }
+        }
+    }
     xw <- xtx_gram_weights(x, y, weights)
     x <- xw$x
     y <- xw$y

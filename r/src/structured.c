@@ -466,6 +466,17 @@ SEXP xtx_contract_gsum(SEXP x, SEXP M_)
     return out;
 }
 
+/* Require the same matrix storage, even if two designs share a cache. */
+SEXP xtx_dense_weighted_call(SEXP X, SEXP Y, SEXP w, SEXP threads)
+{
+    if (X != Y || !isReal(X) || !isMatrix(X) || isObject(X) ||
+        !isReal(w) || XLENGTH(w) != nrows(X)) return R_NilValue;
+    SEXP out = PROTECT(allocMatrix(REALSXP, ncols(X), ncols(X)));
+    int ok = xtx_dense_weighted(REAL_RO(X), nrows(X), ncols(X), REAL_RO(w), asInteger(threads), REAL(out));
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
+}
+
 /* diag(X V X') of a double matrix, or NULL when the core declines. */
 SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
 {

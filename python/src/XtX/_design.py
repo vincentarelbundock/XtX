@@ -65,16 +65,6 @@ def _reduction_axis(axis, weights):
     return int(axis) % 2
 
 
-def _dense_gram(X, w):
-    """Use range-aware row products for exceptional magnitudes."""
-    if w is None:
-        return X.T @ X
-    if _core.safe_product(w) and _core.in_range(X):
-        return X.T @ (X * w[:, None])
-    return _rows.dense_weighted_gram(X, w, n_threads())
-
-
-
 def _row_positions(i: Any, n: int) -> np.ndarray:
     """The positions (intp, valid) of the rows selected by `i`, as ``D[i]`` reads it."""
     if isinstance(i, list) or hasattr(i, "to_numpy"):
@@ -491,9 +481,11 @@ class Design(MatrixProtocol):
             return _ops.gram(self, w)
         if self._structure is not None:
             return _rows.gram(self, w)
+        if w is not None and self._scale is None and self._dense.flags.f_contiguous:
+            return _rows.dense_weighted_gram(self._dense, w, n_threads())
         G = np.zeros((self.p, self.p))
         for i0, i1, X in _ops.dense_chunks(self):
-            G += _dense_gram(X, None if w is None else w[i0:i1])
+            G += X.T @ X if w is None else _rows.dense_weighted_gram(X, w[i0:i1], n_threads())
         return G
 
     @record

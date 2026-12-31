@@ -55,8 +55,11 @@ def finite(D):
 
 
 def dense_weighted_gram(X, w, threads):
-    """Treat a dense block as one numeric term to share the row product."""
+    """Use range-aware row products for exceptional magnitudes."""
     n, p = X.shape
     if not n or not p:
         return np.zeros((p, p))
+    out = _core.dense_weighted(X, w, threads)
+    if out is not None:
+        return out
     return _core.rows(_GRAM, dense_core(X), w, None, 1, threads)

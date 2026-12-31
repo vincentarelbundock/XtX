@@ -868,9 +868,14 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
 
 
 def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
-    """X' diag(w) Y of two (scaled) designs from the core's sums by cell; None for a combination of designs, a value
-    or a scale out of the bounds of the structured kernels, or when the core prefers the row entries."""
-    if not (isinstance(x, Design) and isinstance(y, Design) and x.structured and y.structured
+    """X' diag(w) Y of two designs, or None to use row entries."""
+    if not (isinstance(x, Design) and isinstance(y, Design)):
+        return None
+    # A row-scaled copy shares both the matrix and the parent's cache.
+    if (x._dense is not None and x._dense is y._dense and x._cache is y._cache
+            and x._scale is None and y._scale is not None and w is None):
+        return x.crossprod(weights=y._scale)
+    if not (x.structured and y.structured
             and _core.can_fold(x._scale, y._scale, None, w)):
         return None
     if x._scale is not None or y._scale is not None:
