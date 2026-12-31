@@ -96,12 +96,22 @@ for (x in list(other(scale = w[-1L]), other(scale = 1L), other(scale2 = w[-1L]),
 }
 for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.Call(ns$C_xtx_row_groups, x))
 
-# columns outside the design, and the sums of another design
+# columns outside the design
 expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, NULL, 1L, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_jac_predict, D, p + 1L, NULL, matrix(1), NULL, 1L), "out of range")
-expect_error(.Call(ns$C_xtx_contract_gsum, small, kernels$fe_gsum(D)[[1L]]), "another design")
 expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")
+
+# Every grouping must match the design, including the last of several.
+grouped <- function(groups, G, weights = w) .Call(ns$C_xtx_fe_struct_gsum, D, weights, groups, G, 1L)
+expect_equal(kernels$fe_gsum(D)[[1L]], unname(rowsum(w * as.matrix(D), codes)))
+expect_error(grouped(list(codes), 2L, w[-1L]), "one weight per row")
+expect_error(grouped(list(codes, codes), 2L), "one G per code vector")
+expect_error(grouped(list(codes, codes[-1L]), c(2L, 2L)), "one code per row")
+expect_error(grouped(list(as.double(codes)), 2L), "codes must be integer")
+for (invalid in c(0L, 3L, NA_integer_)) {
+    expect_error(grouped(list(codes, replace(codes, n, invalid)), c(2L, 2L)), "codes outside")
+}
 
 # one column reads only its term: a wrong `assign` is an error there too, and no address outside the design
 for (j in seq_len(p)) {

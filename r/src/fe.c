@@ -7,9 +7,8 @@
  *  xtx_fe_crosstabs():  weighted crosstabs of a code vector with others, as
  *                      the compressed rows of G_a x G_b sparse matrices
  *                      with sorted, unique column indices;
- *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments
- *                      and of the weights, for every grouping at once, in
- *                      one pass;
+ *  xtx_fe_struct_gsum(): grouped sums of the design columns for every
+ *                      grouping in one pass over the rows;
  *  xtx_c_key_groups(), xtx_c_key_match(): the groups of the rows from the
  *                      values of a key (the core's keys.c).
  *
@@ -121,34 +120,31 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
     return out;
 }
 
-/* Structured grouped sums (the kernel is xtx_core_struct_gsum(),
-   core/gsum.c): one Q x G matrix per code vector. */
+/* Structured grouped sums: one G x p matrix per code vector. */
 SEXP xtx_fe_struct_gsum(SEXP x, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
     R_xlen_t n = S.n;
+    if (TYPEOF(codes_) != VECSXP) error("internal error: expected a list of code vectors");
     int nk = LENGTH(codes_);
-    if (LENGTH(G_) != nk) error("internal error: one G per code vector");
-    const int *G = INTEGER(G_);
+    if (TYPEOF(G_) != INTSXP || XLENGTH(G_) != nk) error("internal error: one G per code vector");
+    const int *G = INTEGER_RO(G_);
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    int Q = xtx_core_gsum_rows(&S);
     const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
     for (int k = 0; k < nk; k++) {
 	SEXP ck = VECTOR_ELT(codes_, k);
 	if (XLENGTH(ck) != n) error("internal error: one code per row");
 	xtx_check_codes(ck, G[k]);
-	codes[k] = INTEGER(ck);
+	codes[k] = INTEGER_RO(ck);
     }
     SEXP out = PROTECT(allocVector(VECSXP, nk));
     double **mats = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
     for (int k = 0; k < nk; k++) {
-	SEXP m = SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, Q, G[k]));
-	mats[k] = REAL(m);
-	xtx_clear_output(mats[k], (xtx_len) Q * G[k]);
+	mats[k] = REAL(SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, G[k], S.p)));
     }
-    xtx_core_struct_gsum(&S, nk, codes, G, w, asInteger(nthreads_), mats);
+    xtx_core_group_sums(&S, nk, codes, G, w, asInteger(nthreads_), mats);
     UNPROTECT(2);
     return out;
 }

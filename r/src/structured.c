@@ -452,20 +452,6 @@ SEXP xtx_contract_quad_sparse(SEXP x)
     return ScalarLogical(r);
 }
 
-/* The G x p sums of the columns within groups from the Q x G cells M of
-   xtx_fe_struct_gsum(). */
-SEXP xtx_contract_gsum(SEXP x, SEXP M_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    if (!isReal(M_) || !isMatrix(M_) || nrows(M_) != xtx_core_gsum_rows(&S)) error("internal error: the cells of another design");
-    int G = ncols(M_);
-    SEXP out = PROTECT(allocMatrix(REALSXP, G, S.p));
-    xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
-    UNPROTECT(2);
-    return out;
-}
-
 /* Try the ordinary dense product. Return to R for missing or infinite
    inputs, even in columns with zero multipliers that BLAS can skip. */
 SEXP xtx_dense_vector_call(SEXP X, SEXP v, SEXP transpose, SEXP threads)

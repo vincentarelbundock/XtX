@@ -34,8 +34,8 @@ for (D in list(design_matrix(~f * a * poly(x, 2) + b, d, contrasts.arg = ca),
             for (j in seq_along(G)) {
                 Z <- matrix(0, G[j], ncol(X))
                 Z[sort(unique(codes[[j]])), ] <- rowsum(X, codes[[j]])
-                Y <- .Call(XtX:::C_xtx_contract_gsum, D, M[[j]])
-                expect_true(max(abs(Y - Z)) < 1e-11)
+                expect_identical(dim(M[[j]]), dim(Z))
+                expect_true(max(abs(M[[j]] - Z)) < 1e-11)
             }
         }
     }

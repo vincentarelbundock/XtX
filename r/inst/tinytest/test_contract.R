@@ -52,8 +52,7 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         expect_null(XtX:::xtx_struct_quad(st, V, cap = -1))
         ## grouped sums, unweighted and weighted
         for (ww in list(NULL, w)) {
-            M <- .Call(XtX:::C_xtx_fe_struct_gsum, st, ww, list(g), 7L, 1L)[[1L]]
-            S <- .Call(XtX:::C_xtx_contract_gsum, st, M)
+            S <- .Call(XtX:::C_xtx_fe_struct_gsum, st, ww, list(g), 7L, 1L)[[1L]]
             Xw <- if (is.null(ww)) X else ww * X
             expect_true(close_rel(S, unname(rowsum(Xw, g))))
         }

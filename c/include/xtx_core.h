@@ -651,17 +651,15 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    a missing integer. */
 void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
-/* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
-   code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
-   sums by group: row 0 the sums of w, then each term's moments [L, ns]
-   (terms with no component skipped).  xtx_core_gsum_rows(): Q. */
-int xtx_core_gsum_rows(const sctx *S);
+/* Weighted column sums for nk groupings. Each codes[k] has n entries
+   in 1..G[k]. Write G[k] by p column-major results to out[k]. The
+   intermediate tables are private scratch. Check their budget first. */
+void xtx_core_group_sums(const sctx *S, int nk, const int *const *codes, const int *G,
+                         const double *w, int nthreads, double **out);
 /* Can all Q x G[k] tables together fit the scratch budget or the size
    of the largest grouped result including a column of weights?
    Worker accumulators are budgeted separately by xtx_reduce_threads. */
 int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
-void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
-			  const double *w, int nthreads, double **mats);
 
 /* ------------------------------------------------------------------------
    Contraction: finished products from the moments (contract.c) (3fya).
@@ -700,7 +698,7 @@ int xtx_core_quad_sparse_rows(const sctx *S);
 void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out);
 
 /* o = the G x p sums of the design's columns within groups, from the
-   Q x G cells of xtx_core_struct_gsum() (M, leading dimension ldm >= Q;
+   Q x G cells in xtx_core_group_sums() (M, leading dimension ldm >= Q;
    the rows after those of the terms, the sums of Y, are ignored). */
 void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
 /* end 3fya */

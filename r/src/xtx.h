@@ -91,7 +91,6 @@ SEXP xtx_contract_xty(SEXP, SEXP, SEXP);
 SEXP xtx_contract_mult(SEXP, SEXP, SEXP);
 SEXP xtx_contract_predict(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_contract_quad_sparse(SEXP);
-SEXP xtx_contract_gsum(SEXP, SEXP);
 SEXP xtx_min_nonzero(SEXP);
 SEXP xtx_all_finite(SEXP);
 SEXP xtx_col_norms(SEXP);

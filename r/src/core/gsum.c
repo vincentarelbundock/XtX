@@ -23,7 +23,8 @@
 
    On several threads: fixed row chunks (whole blocks of BLOCK rows), each
    with its own sums, added in chunk order (xtx_reduce_threads()); one
-   thread is the single-threaded pass.  Returns the nk matrices.
+   thread is the single-threaded pass. Contract the tables into the nk
+   final grouped matrices before returning to the caller.
    ------------------------------------------------------------------------ */
 
 static int simple_numeric(const sterm *T)
@@ -134,18 +135,13 @@ static int gsum_offsets(const sctx *S, int *toff, double *work)
     for (int t = 0; t < S->nt; t++) {
 	const sterm *Tt = &S->t[t];
 	if (Tt->nf == 0 && Tt->nn == 0) { if (toff) toff[t] = -1; continue; }
-	if (Tt->L < 0) xtx_error("internal error: term too large for the structured kernel");
+	if (Tt->L < 0 || Tt->ns < 0 || (Tt->L && Tt->ns > (INT_MAX-Q)/Tt->L))
+            xtx_error("internal error: term too large for the structured kernel");
 	if (toff) toff[t] = Q;
 	Q += Tt->L * Tt->ns;
 	*work += Tt->ns + Tt->nf + Tt->nn;
     }
     return Q;
-}
-
-int xtx_core_gsum_rows(const sctx *S)
-{
-    double work;
-    return gsum_offsets(S, NULL, &work);
 }
 
 int xtx_core_gsum_fits(const sctx *S, int nk, const int *G)
@@ -159,20 +155,28 @@ int xtx_core_gsum_fits(const sctx *S, int nk, const int *G)
         groups += G[k];
         if (G[k] > largest) largest = G[k];
     }
-    double cells = groups * xtx_core_gsum_rows(S);
+    double work;
+    double cells = groups * gsum_offsets(S,NULL,&work);
     return cells <= largest * (S->p + 1.0) || cells * sizeof(double) <= XTX_RED_MAX_BYTES;
 }
 
-void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const int *G,
-			  const double *w, int nthreads, double **mats)
+void xtx_core_group_sums(const sctx *Sp, int nk, const int *const *codes, const int *G,
+                         const double *w, int nthreads, double **out)
 {
+    if (!nk) return;
     const sctx S = *Sp;
     xtx_len n = S.n;
-    /* term offsets: the intercept (no component) is covered by row 0 */
     size_t nta = at_least_one(S.nt);
     int *toff = xtx_alloc(nta, sizeof(int));
     double work;
     int Q = gsum_offsets(&S, toff, &work);
+    double **mats = xtx_alloc(nk, sizeof(double *));
+    for (int k = 0; k < nk; k++) {
+        if (G[k] < 0 || G[k] > PTRDIFF_MAX / Q) xtx_error("invalid group count");
+        mats[k] = xtx_alloc(at_least_one((xtx_len) Q * G[k]), sizeof(double));
+    }
+    /* Release the extra workers' tables before expanding the contrasts. */
+    void *mark = xtx_mark();
     const double **x = xtx_alloc(nta, sizeof(*x));
     int *offset = xtx_alloc(nta, sizeof(int)), nx = 0;
     int *rterm = xtx_alloc(nta, sizeof(int)), nrt = 0;
@@ -195,7 +199,7 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     for (int k = 0; k < nk; k++) len += (double) Q * G[k];
     work *= nk;
     int T = xtx_reduce_threads(nthreads, xtx_block_count(n, BLOCK), n * work, len);
-    /* The first worker accumulates directly in the zeroed outputs.
+    /* The first worker accumulates directly in the shared tables.
        Index the same buffers by worker for the pass and by group for the merge. */
     double ***acc = (double ***) xtx_alloc(T, sizeof(double **));
     double ***bufs = (double ***) xtx_alloc(at_least_one(nk), sizeof(double **));
@@ -222,10 +226,13 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     xtx_len *size = xtx_alloc(at_least_one(nk), sizeof(xtx_len));
     for (int k = 0; k < nk; k++) size[k] = (xtx_len) Q * G[k];
     for (int t = 0; t < T; t++) {
-	if (t) for (int k = 0; k < nk; k++) xtx_clear_output(acc[t][k], size[k]);
+	for (int k = 0; k < nk; k++) xtx_clear_output(acc[t][k], size[k]);
 	xtx_sums_init(&sums[t], xtx_chunk_start(n, T, t + 1, BLOCK) - xtx_chunk_start(n, T, t, BLOCK), work, nk, acc[t], size);
     }
     gsum_job job = { &C, acc, ones, F, N, sums };
     xtx_reduce_batches(n, T, BLOCK, 1, work, gsum_batch, &job);
     for (int k = 0; k < nk; k++) xtx_combine(bufs[k], T, size[k]);
+    xtx_release(mark);
+    for (int k = 0; k < nk; k++)
+        if (G[k]) xtx_core_gsum_contract(&S, mats[k], Q, G[k], out[k]);
 }

@@ -148,7 +148,7 @@ Y <- matrix(runif(50L * 30000L), 50L)
 probe("response maps", crossprod(X, Y))
 rm(X, d, Y)
 
-# Many groupings in a single row block. Time the row pass in isolation.
+# Many groupings in a single row block, including contraction of the grouped sums.
 a <- matrix(runif(2048L * 1024L), 2048L)
 X <- design_matrix(~ 0 + a)
 codes <- replicate(200L, sample.int(2L, 2048L, TRUE), simplify = FALSE)

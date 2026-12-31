@@ -42,7 +42,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
     calls = {
         "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram": (D, w, None, 1), "gram_diag": (D, w, 1),
         "cross": (D, D, w, 1), "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
-        "contract_predict": (D, b, V, 1e6, 1), "contract_quad_sparse": (D,), "contract_gsum": (D, np.ones((6, 1))),
+        "contract_predict": (D, b, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, None, w, None, 1, 1), "quad_sel": ((D, None, None, None, [1]), V[:1, :1], None, 1),
         "needed_terms": (joint, 1.0), "rows_predict": (joint, b, V, 1), "gram_many": (joint, w, b, 1),
         "gop_plan": (D, 5, 2), "gop_build": (D, plan, 1, w, b, None, b),
@@ -62,6 +62,23 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
                     continue
                 with pytest.raises((TypeError, ValueError)):
                     kernel(*args[:k], other, *args[k + 1:])
+
+
+def test_group_sums_return_columns_and_validate_group_bounds():
+    D = _core.Design(N, 5, TERMS)
+    w = np.array([1., -2., 3., 4.])
+    got = _core.gsum(D, CODES, 4, w, 1)
+    want = np.zeros((4, 5))
+    np.add.at(want, CODES - 1, w[:, None] * _core.fill(D, 1))
+    assert got.flags.f_contiguous
+    np.testing.assert_array_equal(got, want)
+    for codes, G in ((CODES, 0), (CODES, 2), (CODES - 1, 3), (CODES[:-1], 3)):
+        with pytest.raises(ValueError):
+            _core.gsum(D, codes, G, None, 1)
+    empty = _core.Design(0, 1, [(0, 1, [])])
+    assert _core.gsum(empty, CODES[:0], 0, None, 1).shape == (0, 1)
+    with pytest.raises(ValueError):
+        _core.gsum(empty, CODES[:0], -1, None, 1)
 
 
 def test_a_design_keeps_what_it_checked():

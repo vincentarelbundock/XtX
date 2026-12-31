@@ -77,11 +77,13 @@ def test_sums_by_group_decline(data):
     codes = np.arange(1, N + 1, dtype=np.int32)
     X = np.asarray(D)
     for G in (1000, 1_000_000):
-        cells = _core.gsum(D._core_design(), codes, G, None, 1)
-        assert (cells is None) == (G == 1_000_000)
+        sums = _core.gsum(D._core_design(), codes, G, None, 1)
+        assert (sums is None) == (G == 1_000_000)
         from XtX._design import _group_sums
 
         S = _group_sums(D, codes, G, None)
+        if sums is not None:
+            np.testing.assert_array_equal(sums, S)
         np.testing.assert_array_equal(S[:N], X)
         assert not S[N:].any()
 

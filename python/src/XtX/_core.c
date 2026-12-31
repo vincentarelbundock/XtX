@@ -450,17 +450,19 @@ static void do_gram(void *v)
 	xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G);
 }
 
-typedef struct { const sctx *S; int G, Q; } rows_job;
-static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_fits(a->S, 1, &a->G) ? xtx_core_gsum_rows(a->S) : -1; }
-
 typedef struct {
     const sctx *S; const int *codes; int G; const double *w;
-    int T; double *mat;
+    int T, fits; double *out;
 } gsum_job;
+static void do_gsum_fits(void *v)
+{
+    gsum_job *a = v;
+    a->fits = xtx_core_gsum_fits(a->S, 1, &a->G);
+}
 static void do_gsum(void *v)
 {
     gsum_job *a = v;
-    xtx_core_struct_gsum(a->S, 1, &a->codes, &a->G, a->w, a->T, &a->mat);
+    xtx_core_group_sums(a->S, 1, &a->codes, &a->G, a->w, a->T, &a->out);
 }
 
 /* ------------------------------------------------------------------------
@@ -1008,9 +1010,12 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
     PyArrayObject *w = NULL, *codes = NULL;
     const design *D;
     if (!PyArg_ParseTuple(args, "O&OiOi", a_design, &D, &codes_o, &G, &w_o, &nthreads)) return NULL;
+    if (G < 0) return PyErr_Format(PyExc_ValueError, "G must be non-negative");
     Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    codes = as_array(codes_o, NPY_INT32, 0, 1);
+    /* Workers index the tables with these codes while the GIL is released.
+       Keep the checked indices independent of writable Groups.codes. */
+    codes = (PyArrayObject *) PyArray_FromAny(codes_o, PyArray_DescrFromType(NPY_INT32), 0, 2,
+        NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_ENSUREARRAY, NULL);
     if (!codes) goto done;
     if (PyArray_SIZE(codes) != n) { PyErr_SetString(PyExc_ValueError, "one code per row"); goto done; }
     const int *c = (const int *) PyArray_DATA(codes);
@@ -1021,14 +1026,13 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
 	if (!w) goto done;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
     }
-    rows_job rj = {&D->S, G, 0};
-    if (run_core(do_rows, &rj) < 0) goto done;
-    if (rj.Q < 0) { out = Py_NewRef(Py_None); goto done; }
-    npy_intp dims[2] = {rj.Q, G};
-    out = PyArray_ZEROS(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto done;
-    gsum_job job = {&D->S, c, G, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
-		    (double *) PyArray_DATA((PyArrayObject *) out)};
+    gsum_job job = {&D->S, c, G, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads), 0, NULL};
+    if (run_core(do_gsum_fits, &job) < 0) goto done;
+    if (!job.fits) { out = Py_NewRef(Py_None); goto done; }
+    npy_intp dims[2] = {G, D->S.p};
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out || !G || !D->S.p) goto done;
+    job.out = (double *) PyArray_DATA((PyArrayObject *) out);
     if (run_core(do_gsum, &job) < 0) Py_CLEAR(out);
 done:
     Py_XDECREF(codes);
@@ -1590,8 +1594,6 @@ typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job
 static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a->T, a->o); }
 typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
-typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
-static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
 
 /* contract_xty(design, Y, threads): X'Y (p x K); Y None: the column sums. */
 static PyObject *py_contract_xty(PyObject *self, PyObject *args)
@@ -1658,38 +1660,6 @@ static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
     const design *D;
     if (!PyArg_ParseTuple(args, "O&", a_design, &D)) return NULL;
     return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S));
-}
-
-/* contract_gsum(design, M): the G x p sums of the design's columns
-   within groups from the Q x G matrix M of gsum(). */
-static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
-{
-    PyObject *M_o, *out = NULL;
-    PyArrayObject *M = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&O", a_design, &D, &M_o)) return NULL;
-    int p = D->S.p;
-    M = (PyArrayObject *) PyArray_FromAny(M_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
-					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-    if (!M) goto fail;
-    if (PyArray_DIM(M, 0) != xtx_core_gsum_rows(&D->S) || PyArray_DIM(M, 1) > INT_MAX) {
-	PyErr_SetString(PyExc_ValueError, "the sums by cell of another design");
-	goto fail;
-    }
-    npy_intp dims[2] = {PyArray_DIM(M, 1), p};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cgsum_job job = {&D->S, (const double *) PyArray_DATA(M), (int) PyArray_DIM(M, 0), (int) PyArray_DIM(M, 1),
-			 (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cgsum, &job) < 0) goto fail;
-    }
-    Py_XDECREF(M);
-    return out;
-fail:
-    Py_XDECREF(M);
-    Py_XDECREF(out);
-    return NULL;
 }
 
 /* ------------------------------------------------------------------------
@@ -4435,7 +4405,6 @@ static PyMethodDef methods[] = {
     {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
-    {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_weighted", py_dense_weighted, METH_VARARGS, "Dense weighted Gram, or None when the core declines."},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},

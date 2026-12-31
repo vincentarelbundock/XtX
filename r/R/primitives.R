@@ -1446,8 +1446,7 @@ xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
     if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads())
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D, m)))
+        return(.Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads()))
     }
     one <- w %||% rep(1, nrow(D))
     J <- as_jac(D)

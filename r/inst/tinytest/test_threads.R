@@ -289,8 +289,7 @@ local({
         for (nt in c(1L, 4L)) {
             M <- .Call(XtX:::C_xtx_fe_struct_gsum, D, weight, codes, c(40L, 12L), nt)
             for (k in seq_along(codes)) {
-                got <- .Call(XtX:::C_xtx_contract_gsum, D, M[[k]])
-                expect_equal(unname(got), unname(rowsum(X, codes[[k]])), tolerance = 1e-12)
+                expect_equal(unname(M[[k]]), unname(rowsum(X, codes[[k]])), tolerance = 1e-12)
             }
         }
     }
