@@ -466,6 +466,20 @@ SEXP xtx_contract_gsum(SEXP x, SEXP M_)
     return out;
 }
 
+/* Try the ordinary dense product. Return to R for missing or infinite
+   inputs, even in columns with zero multipliers that BLAS can skip. */
+SEXP xtx_dense_vector_call(SEXP X, SEXP v, SEXP transpose, SEXP threads)
+{
+    int tr = asLogical(transpose) == TRUE;
+    if (!isReal(X) || !isMatrix(X) || isObject(X) || !isReal(v) ||
+        XLENGTH(v) != (tr ? nrows(X) : ncols(X))) return R_NilValue;
+    SEXP out = PROTECT(allocMatrix(REALSXP, tr ? ncols(X) : nrows(X), 1));
+    int ok = xtx_dense_vector(REAL_RO(X), nrows(X), ncols(X), REAL_RO(v),
+                              tr, asInteger(threads), REAL(out));
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
+}
+
 /* Require the same matrix storage, even if two designs share a cache. */
 SEXP xtx_dense_weighted_call(SEXP X, SEXP Y, SEXP w, SEXP threads)
 {

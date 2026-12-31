@@ -735,6 +735,27 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     return value;
 }
 
+/* Check a borrowed dense operand in parallel. Keep a single BLAS call
+   with the host's original shape so validation cannot regroup dot products.
+   A result check alone misses invalid entries skipped by a zero multiplier. */
+int xtx_dense_vector(const double *X, int n, int p, const double *v, int transpose, int threads, double *out)
+{
+    if (!X || !out || !v || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p ||
+        !xtx_core_all_finite(v,transpose ? n : p)) return 0;
+    xtx_len size = (xtx_len)n*p;
+    int t, T = xtx_reduce_threads(threads,size,size,0), ok = 1;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
+#endif
+    for (t = 0; t < T; t++) {
+        xtx_len start = xtx_chunk_start(size,T,t,1);
+        ok &= xtx_core_all_finite(X+start,xtx_chunk_start(size,T,t+1,1)-start);
+    }
+    if (!ok) return 0;
+    xtx_dgemv(transpose ? "T" : "N",n,p,1,X,n,v,1,0,out,1);
+    return xtx_core_all_finite(out,transpose ? p : n);
+}
+
 int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
 {
     if (!X || !w || !out || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p || p > PTRDIFF_MAX/p) return 0;

@@ -197,6 +197,15 @@ xtx_jac_matrix <- function(J) {
     if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
 }
 
+## Plain dense designs already have a BLAS operand. Bypass combination
+## construction and preserve R's own exceptional-value and matprod rules.
+xtx_dense_vector <- function(x, v, transpose) {
+    if (!identical(x$path, "dense") || !is.double(v) || is.object(v) ||
+        (!is.null(dim(v)) && (!is.matrix(v) || ncol(v) != 1L)) ||
+        !identical(getOption("matprod"), "default")) return(NULL)
+    .Call(C_xtx_dense_vector, x$dense, v, transpose, design_threads())
+}
+
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
@@ -207,6 +216,11 @@ xtx_mult <- function(x, beta) {
         checkmate::assert_numeric(beta, len = p, any.missing = FALSE)
     }
     checkmate::assert_true(all(is.finite(beta)))
+    out <- xtx_dense_vector(x, beta, FALSE)
+    if (!is.null(out)) {
+        if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+        return(out)
+    }
     B <- beta
     if (!is.matrix(B)) {
         B <- matrix(B, ncol = 1L)
@@ -265,6 +279,11 @@ xtx_crossprod <- function(x, w) {
         checkmate::assert_matrix(w, mode = "numeric", nrows = n, .var.name = "y")
     } else {
         checkmate::assert_numeric(w, len = n, .var.name = "y")
+    }
+    out <- xtx_dense_vector(x, w, TRUE)
+    if (!is.null(out)) {
+        dimnames(out) <- list(colnames(x), colnames(w))
+        return(out)
     }
     J <- as_jac(x)
     W <- w

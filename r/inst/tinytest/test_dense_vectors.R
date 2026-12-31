@@ -42,6 +42,25 @@ local({
     u[1] <- NA_real_
     expect_identical(crossprod(D, u), crossprod(M, u))
 
+    ## Even a zero multiplier must not hide a missing design entry.
+    missing <- unname(M)
+    missing[1, 2] <- NA_real_
+    expect_identical(design_matrix(missing) %*% c(1, 0), missing %*% c(1, 0))
+    expect_equal(unname(crossprod(design_matrix(missing), c(0, 1, 1))),
+                 unname(crossprod(missing, c(0, 1, 1))))
+
+    ## Validation can split the storage. Keep every BLAS dot product whole
+    ## in either orientation, including when a cancellation leaves one bit.
+    set.seed(16)
+    A <- matrix(0, 133L, 8193L)
+    for (j in seq_len(ncol(A))) A[sample(nrow(A), 3L), j] <- c(2^54, -2^54, 1)
+    ones <- rep(1, nrow(A))
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        expect_identical(as.vector(crossprod(design_matrix(A), ones)), as.vector(crossprod(A, ones)))
+        expect_identical(design_matrix(t(A)) %*% ones, unname(t(A) %*% ones))
+    }
+
     ## Respect an explicitly chosen accumulation order under cancellation.
     old_product <- options(matprod = "internal")
     on.exit(options(old_product), add = TRUE)

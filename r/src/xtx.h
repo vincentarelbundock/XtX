@@ -80,6 +80,7 @@ SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP);
 SEXP xtx_struct_info(SEXP);
 SEXP xtx_gsum_fits(SEXP, SEXP);
+SEXP xtx_dense_vector_call(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_dense_weighted_call(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_dense_quad(SEXP, SEXP, SEXP);
 SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP);
