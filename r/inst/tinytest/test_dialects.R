@@ -104,7 +104,7 @@ for (db in names(cons)) {
         expect_equal(q$pivot, q1$pivot, info = info)
         expect_equal(as.vector(qr.coef(q, "y")), as.vector(qr.coef(q1, k1$y)), info = info)
     }
-    ## several operations as one statement
+    ## Named operations execute in the same order on every dialect.
     y <- design_column(R, "y")
     w <- design_column(R, "w")
     gr <- design_groups(R, "g", lazy = FALSE)
@@ -122,9 +122,12 @@ for (db in names(cons)) {
     log <- new.env()
     op <- options(xtx.sql_log = log)
     fused <- do.call(design_fuse, as.list(ops))
+    sent <- log$sql
+    log$sql <- NULL
+    direct <- lapply(ops, function(e) eval(e))
     options(op)
-    expect_equal(fused, lapply(ops, function(e) eval(e)), info = paste(db, "fused"))
-    expect_true(length(log$sql) <= 4L, info = paste(db, "fused"))
+    expect_equal(fused, direct, info = paste(db, "fused"))
+    expect_identical(sent, log$sql, info = paste(db, "statement order"))
     ## the within transformation, by hand
     within <- function(D, col, g) {
         Z <- cbind(D[, "x"], y = col("y"))

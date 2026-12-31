@@ -1,9 +1,6 @@
-"""design_fuse() (_fuse.py, core/fuse.c): the results of the operations called one by one, with fewer queries."""
+"""Named design_fuse callbacks run in declaration order with their declared dependencies."""
 
 from __future__ import annotations
-
-import re
-import sqlite3
 
 import numpy as np
 import pandas as pd
@@ -12,7 +9,6 @@ from _frames import duckdb
 from formulaic import model_matrix
 
 import XtX
-from XtX import _core, _fuse
 
 
 M = XtX.FormulaicMaterializer
@@ -109,18 +105,18 @@ def test_results(ops):
     for _ in range(20):
         pick = list(r.permutation(list(f))[:r.integers(2, 9)])
         same(run(D, f, pick)[0], {k: alone[k] for k in pick})
-    assert _fuse._state.todo is None
 
 
 def test_queries(ops):
     D, _, f = ops
-    for names in (["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"], ["p"], ["p", "xtx"],
-                  ["ss", "zz", "m"]):
-        q = run(D, f, names)[1]
-        assert len(q) == 1, names
-        sums = re.split(r" AS __xtx_a\d+(?:, )?", q[0].split(") SELECT ")[-1].split(" FROM b")[0])
-        assert len(sums) == len(set(sums))
-    assert len(run(D, f, ["s1", "xtx", "xty"])[1]) == 2
+    for names in (["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"],
+                  ["ss", "zz", "m"], ["xtx", "ss", "xty"]):
+        start = len(D._log)
+        for name in names:
+            f[name]()
+        expected = D._log[start:]
+        assert len(expected) >= len(names)
+        assert run(D, f, names)[1] == expected
 
 
 def test_memory(data):
@@ -146,25 +142,21 @@ def test_dependencies():
     ran = []
     with pytest.raises(ZeroDivisionError):
         XtX.design_fuse(a=lambda: 1 / 0, b=lambda a: ran.append(a), c=lambda b: ran.append(b))
-    assert not ran and _fuse._state.todo is None and not _fuse._state.waiting
+    assert not ran
 
 
 def test_variables_in_another_order(data):
-    """The same rows, so one statement."""
+    """Each design retains its own column order."""
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT * FROM data")
     A, B = (model_matrix(f, con, materializer=M, materializer_params={"table": "d"}) for f in ("~ x + z", "~ z + x"))
-    con.execute("CALL enable_logging('QueryLog')")
     out = XtX.design_fuse(a=lambda: A.crossprod(), b=lambda: B.crossprod())
-    n = con.execute("SELECT COUNT(DISTINCT message) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '__xtx_')"
-                    " AND NOT contains(message, 'duckdb_logs')").fetchone()[0]
-    assert n == 1
     np.testing.assert_allclose(out["a"], out["b"][np.ix_([0, 2, 1], [0, 2, 1])])
     np.testing.assert_allclose(out["a"], A.crossprod())
 
 
 def test_regression(ops, data):
-    """A query for each round of results."""
+    """Six reductions and two host calculations, with no repeated reads."""
     D, y, _ = ops
     n = len(D._log)
     z = XtX.design_fuse(
@@ -177,7 +169,7 @@ def test_regression(ops, data):
         tss=lambda m: ((y - m) ** 2).sum(),
         r2=lambda rss, tss: 1 - rss / tss,
     )
-    assert len(D._log) == n + 2
+    assert len(D._log) == n + 6
     k = data.dropna(subset=["x"])
     X = np.asarray(model_matrix("~ x + C(yr) + f", k), dtype=float)
     b = np.linalg.lstsq(X, k["y"], rcond=None)[0]
@@ -191,7 +183,6 @@ def test_errors_and_nesting(ops):
     bad = D.column("CAST(f AS DOUBLE)")
     with pytest.raises(duckdb.Error):
         XtX.design_fuse(a=f["xtx"], b=lambda: bad.sum(), c=f["ss"])
-    assert _fuse._state.todo is None and not _fuse._state.pending
 
     def caught():
         try:
@@ -202,7 +193,7 @@ def test_errors_and_nesting(ops):
     same(XtX.design_fuse(a=f["xtx"], b=caught, c=f["ss"]), {"a": f["xtx"](), "b": -1.0, "c": f["ss"]()})
     n = len(D._log)
     z = XtX.design_fuse(a=lambda: XtX.design_fuse(p=f["xtx"], q=f["ss"]), b=f["xty"])
-    assert len(D._log) == n + 1
+    assert len(D._log) == n + 3
     same(z, {"a": {"p": f["xtx"](), "q": f["ss"]()}, "b": f["xty"]()})
     many = XtX.design_fuse(**{f"v{i}": lambda i=i: (y * i).sum() for i in range(1, 121)})
     np.testing.assert_allclose(list(many.values()), y.sum() * np.arange(1, 121))
@@ -216,21 +207,19 @@ def test_other_connection(ops, data):
     same(XtX.design_fuse(a=f["xtx"], b=lambda: E.crossprod()), {"a": f["xtx"](), "b": E.crossprod()})
 
 
-def test_null_and_nan_sums():
-    """A sum over cells: NULL only if there are no values, NaN if there is one."""
-    src = ("FROM (SELECT * FROM (VALUES (1, NULL, '1'), (1, NULL, '2'), (2, NULL, 'NaN'), (2, NULL, '4')) t(k, a, b)) "
-           "AS s")
-    cells = f"SELECT s.k AS __xtx_c1, SUM(CAST(s.b AS DOUBLE)) AS s {src} WHERE TRUE GROUP BY ALL"
-    for where in ("TRUE", "s.k = 1", "s.k = 3"):
+@pytest.mark.parametrize("where", ["TRUE", "s.k = 1", "s.k = 3"])
+def test_null_and_nan_sums(where):
+    """Read empty, all-NULL and NaN aggregates alongside grouped results."""
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1, NULL, '1'), (1, NULL, '2'), "
+                    "(2, NULL, 'NaN'), (2, NULL, '4')) t(k, a, b)")
+        D = model_matrix("~ k", con, materializer=M, materializer_params={"table": "d"})
         items = ", ".join(f"{fn}(CAST(s.{c} AS DOUBLE)) AS {fn}{c}" for fn in ("SUM", "MIN", "MAX") for c in "ab")
-        one = f"SELECT COUNT(*) AS n, {items} {src} WHERE {where}"
-        two = cells.replace("TRUE", where)
-        sql, parts = _core.sql_fuse([one, two], [[2], [2]])
-        assert len([q for q in sql if q]) == 1
-        k, folds, columns, sets = parts[0]
-        assert folds and not sets
-        res = duckdb.sql(sql[k]).df()
-        pd.testing.assert_frame_equal(_fuse._part(res, folds, columns, sets), duckdb.sql(one).df(), check_dtype=False)
+        one = f"SELECT COUNT(*) AS n, {items} FROM d AS s WHERE {where}"
+        cells = f"SELECT k, SUM(CAST(s.b AS DOUBLE)) AS total FROM d AS s WHERE {where} GROUP BY k ORDER BY k"
+        out = XtX.design_fuse(total=lambda: D._query(one), grouped=lambda: D._query(cells))
+        pd.testing.assert_frame_equal(out["total"], con.execute(one).df())
+        pd.testing.assert_frame_equal(out["grouped"], con.execute(cells).df())
 
 
 @pytest.mark.parametrize("k,total", [("NULL", 0), ("'a'", 1)])
@@ -245,25 +234,21 @@ def test_column_sums_do_not_need_factor_levels(k, total):
         with XtX.design_fuse() as z:
             z.output(a=x.sum(), b=(x * x).sum())
         assert z["a"] == z["b"] == total
-        assert D._pending_levels and len(D._log) == start + 2
+        assert D._pending_levels and len(D._log) == start + 4
 
 
-@pytest.mark.parametrize("target,method", [(_core, "sql_fuse"), (_fuse, "_part")])
-def test_fusion_failure_resumes_all_callers(ops, monkeypatch, target, method):
+def test_failure_stops_independent_callbacks_and_next_call_succeeds(ops):
     _, y, _ = ops
+    ran = []
 
-    def fail(*args):
+    def fail():
+        ran.append("failure")
         raise ValueError("injected failure")
 
-    def run():
-        return XtX.design_fuse(a=y.sum, b=lambda: (y * y).sum())
-
-    with monkeypatch.context() as patch:
-        patch.setattr(target, method, fail)
-        with pytest.raises(ValueError, match="injected failure"):
-            run()
-    assert _fuse._state.todo is None and not _fuse._state.pending
-    assert run()["a"] == pytest.approx(y.sum())
+    with pytest.raises(ValueError, match="injected failure"):
+        XtX.design_fuse(first=lambda: ran.append(y.sum()), second=fail, last=lambda: ran.append("last"))
+    assert ran == [pytest.approx(y.sum()), "failure"]
+    assert XtX.design_fuse(a=y.sum)["a"] == pytest.approx(y.sum())
 
 
 def test_quoted_nextval_is_not_shared():
@@ -285,7 +270,7 @@ def test_bare_sum_of_one_on_empty_input():
         sql = "SELECT SUM(1) AS n FROM (SELECT 1 AS x) AS s WHERE FALSE"
         start = len(D._log)
         out = XtX.design_fuse(a=lambda: D._query(sql), b=lambda: D._query(sql))
-        assert len(D._log) == start + 1
+        assert len(D._log) == start + 2
         assert all(pd.isna(df.iloc[0, 0]) for df in out.values())
 
 
@@ -314,14 +299,14 @@ def test_a_stopped_query_is_not_sent_again(error, monkeypatch):
     con.execute("CREATE TABLE d AS SELECT range x, range % 3 g FROM range(9)")
     D = model_matrix("x", con, materializer=M, materializer_params={"table": "d"}).__wrapped__
     y = D.column("g")
-    monkeypatch.setattr(type(D), "_query_now", stop)
+    monkeypatch.setattr(type(D), "_query", stop)
     with pytest.raises(type(error)):
         XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y, c=lambda: y.sum())
     assert len(sent) == 1
 
 
 @pytest.mark.parametrize("begin", [False, True])
-def test_the_error_of_a_shared_statement(begin):
+def test_first_database_error_is_preserved(begin):
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT i AS x, CASE WHEN i = 7 THEN 'NA' ELSE '2' END AS f FROM range(9) AS r(i)")
     D = model_matrix("~ x", con, materializer=M, materializer_params={"table": "d"})
@@ -355,20 +340,3 @@ def test_labels_of_a_statistic(remote, data):
     assert [v.tolist() for v in out["levels"].values()] == [list("abcd")]
     assert out["columns"] == want.columns
     pd.testing.assert_frame_equal(table, pd.DataFrame(want.values, index=want.index, columns=want.columns))
-
-
-def test_a_name_in_an_error_does_not_stop_a_query():
-    """The error of a column `timeout` is not a timeout: the message and the statement in it are not read."""
-    exc = pytest.importorskip("sqlalchemy.exc")
-
-    from XtX._fuse import _stopped
-
-    con = duckdb.connect()
-    con.execute("CREATE TABLE d AS SELECT 'cancelled connection' AS timeout")
-    with pytest.raises(duckdb.ConversionException, match="cancelled connection") as e:
-        con.execute('SELECT CAST("timeout" AS DOUBLE) FROM d').fetchall()
-    assert not _stopped(e.value)
-    wrap = exc.OperationalError
-    assert not _stopped(wrap("SELECT connection_id FROM timeout", None, sqlite3.OperationalError("no such column")))
-    assert _stopped(wrap("SELECT 1", None, sqlite3.OperationalError("interrupted")))
-    assert _stopped(duckdb.InterruptException("INTERRUPT Error: Interrupted!"))

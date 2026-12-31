@@ -47,9 +47,9 @@ for (type in c("INTEGER", "BIGINT", "HUGEINT", "DOUBLE", "FLOAT", "DECIMAL(12, 2
     D <- design_matrix(~ factor(k) + g, con, table = "t")
     M <- model.matrix(~ factor(k) + g, m)
     same(design_fuse({ crossprod(D) }, compress = TRUE), crossprod(M))
-    ## one statement for two products
+    ## Each product runs once.
     log <- queries(design_fuse(a = crossprod(D), b = crossprod(D, "y")))
-    expect_equal(length(log), 1L)
+    expect_equal(length(log), 2L)
     ## a specification from memory, and new levels
     S <- design_matrix(~ factor(k) * x, m)
     same(crossprod(design_matrix(S, con, table = "t", na.action = na.omit)), crossprod(model.matrix(~ factor(k) * x, m)))

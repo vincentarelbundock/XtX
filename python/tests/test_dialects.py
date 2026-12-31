@@ -544,13 +544,13 @@ def test_an_engine_lends_a_connection_for_each_statement(engine):
     assert engine.pool.checkedout() == 0, error
 
 
-def test_two_designs_of_an_engine_share_a_statement(engine):
+def test_two_designs_of_an_engine_run_in_order(engine):
     statements = []
     X, Z = _fit(engine).rhs, _fit(engine).rhs
     expected = X.crossprod(), Z.sum()
     pytest.importorskip("sqlalchemy").event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
     out = XtX.design_fuse(a=lambda: X.crossprod(), b=lambda: Z.sum())
-    assert len(statements) == 1
+    assert len(statements) == 2
     np.testing.assert_allclose(out["a"], expected[0], rtol=1e-13)
     np.testing.assert_allclose(out["b"], expected[1], rtol=1e-13)
 
@@ -832,7 +832,7 @@ def test_sql_server_is_not_supported(con):
 
 
 def test_fuse(con):
-    """Several operations as one statement."""
+    """Named callbacks use the same database operations as separate calls."""
     D = _pair(con, "y ~ x + f + C(i)")[0].rhs
     y, w = D.column("y"), D.column("w")
     g = XtX.design_groups(D, "g")
@@ -846,12 +846,11 @@ def test_fuse(con):
         "g": lambda: XtX.design_statistic(D, "sum", by=g).values,
         "gw": lambda: XtX.design_statistic(D, "sum", by=g, weights=w).values,
     }
-    n = len(D._log)
     z = XtX.design_fuse(**ops)
-    assert len(D._log) - n <= 3
-    assert len([q for q in D._log[n:] if "__xtx_a" in q]) >= 1
-    for k, f in ops.items():
-        np.testing.assert_allclose(np.asarray(z[k], dtype=float), np.asarray(f(), dtype=float), rtol=1e-9, atol=1e-9)
+    assert list(z) == list(ops)
+    expected = {k: f() for k, f in ops.items()}
+    for k, value in expected.items():
+        np.testing.assert_allclose(np.asarray(z[k], dtype=float), np.asarray(value, dtype=float), rtol=1e-9, atol=1e-9)
 
 
 def test_comments_do_not_hide_sql_or_change_parentheses():
@@ -859,7 +858,6 @@ def test_comments_do_not_hide_sql_or_change_parentheses():
         for comment in ("-- ) /(\n", "/* ) / ( ( */"):
             sql = f"SELECT 1 {comment} + greatest(2) + 1 / 2"
             assert con.execute(_core.sql_translate("sqlite", sql, [], "")).fetchone() == (3.5,)
-            assert not _core.sql_fusible(f"SELECT 1 AS x {comment} FROM t", True)
             assert _core.sql_volatile(f'SELECT "nextval" {comment} (\'seq\')', [])
 
 

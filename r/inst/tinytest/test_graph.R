@@ -67,7 +67,8 @@ out <- design_fuse({
     stopifnot(!length(log$sql))
     result
 })
-expect_identical(length(log$sql), 2L)
+## Gram, score, sandwich meat and residual sum of squares.
+expect_identical(length(log$sql), 4L)
 expect_equal(out, ref)
 log$sql <- NULL
 expect_equal(design_fuse({within_gram(R, gr)}), within_gram(X, g))

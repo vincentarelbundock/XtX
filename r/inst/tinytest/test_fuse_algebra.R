@@ -12,16 +12,17 @@ op <- options(xtx.sql_log = log)
 z <- design_fuse({
     list(A = crossprod(D), b = crossprod(D, y), ss = sum(y^2), s = sum(y), m = mean(y), n = nrow(D))
 })
-expect_equal(length(log$sql), 1L)
-## Six entries of the augmented Gram matrix and two missing-value checks.
-expect_true(length(gregexpr(" AS __xtx_a", log$sql, fixed = TRUE)[[1L]]) <= 8L)
+## The Gram also supplies the number of observations.
+expect_equal(length(log$sql), 5L)
+expect_equal(z$A, crossprod(model.matrix(~x, data.frame(x = 1:5))))
 expect_equal(c(z$ss, z$s, z$m, z$n), c(39, 1, 0.2, 5))
 expect_equal(as.numeric(z$b), c(1, -2))
 log$sql <- NULL
 e <- y - D %*% c(1, 1)
 z <- design_fuse({ list(A = crossprod(D, weights = e^2), ss = sum(e^2)) })
 expect_equal(z$ss, as.numeric(z$A[1, 1]))
-expect_true(!grepl("* cast(1 AS DOUBLE)", log$sql, fixed = TRUE))
+expect_equal(length(log$sql), 2L)
+expect_equal(z$ss, sum((c(2, 3, -5, 0, 1) - (1 + 1:5))^2))
 options(op)
 v <- with(D, ifelse(x == 1, NaN, y))
 z <- design_fuse({ list(s = sum(v), ss = sum(v^2), t = sum(v, na.rm = TRUE), m = mean(v, na.rm = TRUE)) })

@@ -25,7 +25,8 @@ def _reads(d):
     return [q for q in d._log if "xtx_relation" in q or '"memory"."main".' in q]
 
 
-def test_gram_supplies_count(relation):
+def test_gram_supplies_count(relation, monkeypatch):
+    monkeypatch.delenv("XTX_SQL_ROWS", raising=False)
     d = _make(relation, "y ~ x").rhs
     assert not any("COUNT(" in q or "DESCRIBE" in q for q in d._log)
     start = len(d._log)
@@ -35,7 +36,7 @@ def test_gram_supplies_count(relation):
     np.testing.assert_array_equal(out["gram"], [[2, 3], [3, 5]])
     np.testing.assert_array_equal(out["rhs"], [6, 10])
     assert out["n"] == len(d) == d.n == 2
-    assert len(d._log) == start + 1
+    assert len(d._log) == start + 2  # Gram and RHS, without a separate count
 
 
 def test_count_fallback_and_filter(relation):

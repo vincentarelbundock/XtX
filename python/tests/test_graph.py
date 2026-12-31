@@ -82,7 +82,9 @@ def test_cleanup_and_validation():
         _core.plan([0, 0, 0], [1], [(_plan.TYPE["scaled"], 2, 5, 1, -2, -1)], [None])
 
 
-def test_remote_helpers():
+def test_remote_helpers(monkeypatch):
+    # Exercise the ordered fallback even when experimental row SQL is enabled.
+    monkeypatch.delenv("XTX_SQL_ROWS", raising=False)
     duckdb = pytest.importorskip("duckdb")
     from formulaic import model_matrix
 
@@ -97,7 +99,8 @@ def test_remote_helpers():
             unused = d.sum()
             assert len(d._log) == start
             out.output(fit=(b, v, rss))
-        assert len(d._log) == start + 2
+        # Gram, RHS, residual-weighted Gram and RSS. The unused sum is skipped.
+        assert len(d._log) == start + 4
         for a, b in zip(out["fit"], ref):
             np.testing.assert_allclose(a, b, atol=1e-10)
         g = XtX.design_groups(d, "g")

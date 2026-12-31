@@ -31,17 +31,17 @@ def test_explain_translated_and_cached():
             assert details["operations"] == out.explain(beta)
             assert details["pending"] == [beta.number]
             assert details["operations"][unused.number][-1] < 0
-            assert "query fusion" in details["optimizations"]
-            statement, = details["statements"]
-            assert statement["source_references"] == 1 and statement["ctes"] >= 1
-            assert statement["host_rows"] is None and statement["host_bytes"] is None
+            assert len(details["statements"]) == 2
+            for statement in details["statements"]:
+                assert statement["source_references"] == 1 and statement["ctes"] >= 1
+                assert statement["host_rows"] is None and statement["host_bytes"] is None
             measured = out.explain(beta, analyze=True)
-            record, = measured["statements"]
-            assert [record["sql"]] == executed == [statement["sql"]]
-            assert record["host_rows"] == 1 and record["host_bytes"] > 0
+            assert [r["sql"] for r in measured["statements"]] == executed == [
+                s["sql"] for s in details["statements"]]
+            assert all(r["host_rows"] == 1 and r["host_bytes"] > 0 for r in measured["statements"])
             assert not measured["pending"]
             assert not out.explain(beta, analyze=True)["statements"]
-        assert len(executed) == 1
+        assert len(executed) == 2
         np.testing.assert_allclose(out["beta"], [0, 2], atol=1e-12)
 
 
