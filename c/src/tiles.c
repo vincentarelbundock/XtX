@@ -822,6 +822,7 @@ typedef struct {
     const xtx_row_input *columns;
     const int *ops, *results;
     const int *codes;
+    int groups;
     double **out;
     xtx_row_selection use;
     xtx_len offset[XTX_EXPR_MAX+1];
@@ -955,6 +956,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
             for (int i = 0; i < m; i++) {
                 int g = p->codes ? p->codes[at+i] : 0;
+                if (g < 0 || g >= p->groups) return 0;
                 long double *dst = acc + p->offset[k] + stride*g;
                 xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
                 long double w = v[r[3]][i];
@@ -976,11 +978,10 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G)
 {
-    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.codes=codes,.out=out};
+    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.codes=codes,.groups=G,.out=out};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     xtx_len n = d[0].n, width = 0;
     if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
-    if (codes) for (xtx_len i = 0; i < n; i++) if (codes[i] < 0 || codes[i] >= G) return 0;
     for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
@@ -1019,12 +1020,12 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         const xtx_row_input *w = columns+ops[1];
         int a = results[1], b = results[2];
         if (w->real && w->length == n && a >= 0 && a == b && d[a].matrix)
-            return xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[0]);
+            if (xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[0])) return 1;
     }
     xtx_len len = p.offset[nr];
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
     if (block > EXPR_ROWS) block = EXPR_ROWS;
-    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len),
+    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G),
                                2.0*(len+width*block));
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));

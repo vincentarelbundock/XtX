@@ -1212,7 +1212,9 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     int depth[XTX_EXPR_MAX] = {0}, last = 0;
     sbuf q = {0};
     sb_puts(&q,"WITH xtx_stage0 AS (SELECT 1 AS anchor");
-    if (key) sb_printf(&q,", CASE WHEN (%s) IS NULL THEN error('Missing grouping key') ELSE (%s) END AS group_key",key,key);
+    if (key) sb_printf(&q,", CASE WHEN (%s) IS NULL OR (typeof(%s) IN ('DOUBLE','FLOAT')"
+                         " AND isnan(try_cast((%s) AS DOUBLE))) THEN error('Missing grouping key')"
+                         " ELSE (%s) END AS group_key",key,key,key,key);
     for (int j = 0; j < nd; j++) if (use.design[j])
         for (int k = 0; k < widths[j]; k++)
             sb_printf(&q,", CAST((%s) AS DOUBLE) AS x%d_%d",design_columns[dx[j]+k],j,k);
