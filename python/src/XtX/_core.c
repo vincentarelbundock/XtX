@@ -3769,6 +3769,62 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
     return 0;
 }
 
+/* Bind only the columns read by this output subset. Renumber the inputs
+   once at preparation so even a strided, unused vector needs no copy. */
+static PyObject *recipe_variant(const xtx_recipe_variant *v)
+{
+    npy_intp dims[] = {v->nodes, 3};
+    PyObject *ops = PyArray_EMPTY(2, dims, NPY_INT, 0);
+    if (!ops) return NULL;
+    int *code = (int *) PyArray_DATA((PyArrayObject *) ops);
+    memcpy(code, v->ops, (size_t) v->nodes * 3 * sizeof(int));
+    PyArray_CLEARFLAGS((PyArrayObject *) ops, NPY_ARRAY_WRITEABLE);
+    PyObject *inputs = PyTuple_New(v->inputs);
+    if (!inputs) { Py_DECREF(ops); return NULL; }
+    for (int i = 0; i < v->inputs; i++) {
+        if (put(inputs, i, PyLong_FromLong(v->slots[i])) < 0) {
+            Py_DECREF(inputs);
+            Py_DECREF(ops);
+            return NULL;
+        }
+    }
+    return Py_BuildValue("NNiiii", ops, inputs, v->uses_eta, v->g, v->h, v->sum);
+}
+
+static PyObject *py_recipe_compile(PyObject *self, PyObject *args)
+{
+    const char *spec, *beta, *names[XTX_EXPR_MAX];
+    PyObject *inputs;
+    if (!PyArg_ParseTuple(args, "ssO!", &spec, &beta, &PyTuple_Type, &inputs)) return NULL;
+    Py_ssize_t count = PyTuple_GET_SIZE(inputs);
+    if (count > XTX_EXPR_MAX) return PyErr_Format(PyExc_ValueError, "too many row inputs");
+    for (Py_ssize_t i = 0; i < count; i++) {
+        names[i] = str_of(PyTuple_GET_ITEM(inputs, i));
+        if (!names[i]) return NULL;
+    }
+    xtx_recipe recipe;
+    char error[256];
+    if (!xtx_recipe_compile(&recipe, spec, beta, (int) count, names, error))
+        return PyErr_Format(PyExc_ValueError, "%s", error);
+
+    int masks = (1 << recipe.outputs) - 1;
+    PyObject *out = NULL, *outputs = PyTuple_New(recipe.outputs);
+    PyObject *constants = PyTuple_New(recipe.constants), *variants = PyTuple_New(masks);
+    if (!outputs || !constants || !variants) goto done;
+    for (int i = 0; i < recipe.outputs; i++)
+        if (put(outputs, i, Py_BuildValue("si", recipe.names[i], recipe.kinds[i])) < 0) goto done;
+    for (int i = 0; i < recipe.constants; i++)
+        if (put(constants, i, PyFloat_FromDouble(recipe.values[i])) < 0) goto done;
+    for (int i = 1; i <= masks; i++)
+        if (put(variants, i - 1, recipe_variant(&recipe.variants[i])) < 0) goto done;
+    out = Py_BuildValue("OOO", outputs, constants, variants);
+done:
+    Py_XDECREF(outputs);
+    Py_XDECREF(constants);
+    Py_XDECREF(variants);
+    return out;
+}
+
 /* A compiled row expression borrows only buffers pinned by the caller.
    No Python operation occurs on the worker threads. */
 typedef struct {
@@ -3777,6 +3833,7 @@ typedef struct {
     xtx_len n;
     int p, order, threads, ok;
     xtx_expr_program program;
+    int prepared;
     double *gram, *rhs, value;
 } expr_job;
 
@@ -3794,7 +3851,9 @@ static void do_expr(void *v)
         xtx_zero(zero, a->p);
         beta = zero;
     }
-    a->value = xtx_tiles_run(tiles, beta, NULL, a->threads, xtx_tile_expr, &a->program,
+    a->value = a->prepared
+        ? xtx_recipe_run(tiles, beta, a->threads, &a->program, a->rhs, a->gram)
+        : xtx_tiles_run(tiles, beta, NULL, a->threads, xtx_tile_expr, &a->program,
                              NULL, a->rhs, a->gram);
     a->ok = isfinite(a->value) && (!a->rhs || xtx_core_all_finite(a->rhs, a->p)) &&
         (!a->gram || xtx_core_all_finite(a->gram, (xtx_len) a->p * a->p));
@@ -3811,8 +3870,8 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     held refs = {0};
     expr_job job = {0};
     (void) self;
-    if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
+    if (!PyArg_ParseTuple(args, "OOO!O!iiii|p", &x, &b, &PyArray_Type, &ops,
+                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads, &job.prepared)) return NULL;
     if (PyArray_Check(x) ? PyArray_NDIM((PyArrayObject *) x) != 2 || PyArray_DIM((PyArrayObject *) x, 1) > INT_MAX : !a_design(x, &D)) {
         if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "expected a design or a matrix");
         return NULL;
@@ -4303,6 +4362,7 @@ static PyMethodDef methods[] = {
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
+    {"recipe_compile", py_recipe_compile, METH_VARARGS, "Compile a private reduction specification."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
