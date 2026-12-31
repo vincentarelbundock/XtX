@@ -1,0 +1,78 @@
+# Reproducing the operation explorer
+
+Run from the repository root on Linux. The runner expects the study's archived
+`.arch/study/final` build, the repository Python virtual environment with NumPy,
+SciPy, pandas and Formulaic, and R with Matrix and microbenchmark. To recreate
+a missing archive, use `bash notes/architecture/study/build.sh <revision> final`
+with the revision in the published metadata. The build script requires a fresh
+destination. The runner checks the archived source manifest before measuring.
+
+```sh
+ulimit -c 0
+python/.venv/bin/python website/benchmarks/profile/run.py --smoke
+python/.venv/bin/python website/benchmarks/profile/run.py --full
+```
+
+Smoke runs all three layouts at 2,048 rows and 16 columns. Its results stay
+in `.arch/profile/smoke`. Full crosses 2,048, 20,000 and 100,000 rows with 16
+and 128 columns. It writes `website/explorer/results.csv` and `results.js`
+only after validating all 4,416 cases. The first 4,176 cover 18 designs,
+29 operations, four methods and two timing modes. The remaining 240 extend
+the five primary operations in the [study](../../../notes/architecture/study/)
+to one million rows on all three layouts and both widths. They use the
+same seed and group count as the other explorer points. Allow several GB
+for scratch space and dense matrix conversions.
+
+Run alone. The driver locks against another profile run and shares the study
+launcher's stdout and stderr files. Panels run serially on CPUs 0,2,4,6 with
+four XtX threads and one BLAS thread. The launcher waits or retries when it
+detects competing jobs. Follow `.arch/profile/full/progress.log` and inspect
+`.arch/study/stderr` on failure. Before restarting after an interruption,
+wait for any detached panel to exit. Repeat the command to reuse validated
+method checkpoints. The cache key covers runner and panel code, fixture and
+launcher code, archived sources and native binaries, and machine metadata.
+For a fresh measurement or after changing dependencies, move the corresponding
+profile cache directory aside before running.
+
+## What runs
+
+The shared study generator starts each case with seed 4601. Mixed uses a
+normal column, a binary column and a balanced factor with p − 2 levels.
+Interaction crosses the normal column with a factor of p / 2 levels. Both
+include an intercept and use treatment coding. Continuous uses p normal
+columns without an intercept. All methods read identical column-major input
+files, including weights uniform on [0.1, 1.1], eight normal responses and
+64 balanced groups. Seed 4602 supplies the prediction coefficients, positive
+definite quadratic matrix, binary outcomes and Poisson counts.
+
+**Ready** builds the design and any grouping or prepared call once outside the
+timer. **Build** repeats that setup on every call from data already in memory.
+R uses model.matrix or design_matrix. Python uses Formulaic with its ordinary
+or XtX materializer. Even group counts include design construction in build
+mode. Subsetting and Gram operator construction are timed in both modes.
+One operator serves eight successive vectors in the repeated action.
+The diagonal compares the weighted operator diagonal with weighted column
+sums of squares. Dense conversion can reuse an existing matrix. Centering
+subtracts column means. Sparse conversion requests compressed sparse columns.
+
+QR solves for the first four responses. The logistic step returns the score
+and information at the first prediction vector with no penalty. Full logistic
+and Poisson fits start at zero, penalize every coefficient including any
+intercept with unit ridge, and require the maximum absolute Newton update to
+fall below 1e-8 within 40 iterations. See the operation descriptions in
+`run.py` and the implementations in `panel.R` and `panel.py`.
+
+## Reading the numbers
+
+One warmup per operation and mode sets a batch size targeting 3 ms, capped
+at 512 calls. Each CSV row records three per-call millisecond readings
+(`ms1` through `ms3`) and their call counts (`batch1` through `batch3`).
+The median, minimum and maximum of those readings are `ms`, `low` and `high`.
+They describe this run on this machine. They are not confidence intervals.
+
+Each warmup output is flattened in column-major order, with multiple results
+concatenated in declaration order. Sparse outputs are expanded after timing.
+The driver checks lengths and compares every element against ready base R
+in chunks of 65,536 doubles. The CSV field `error` is the maximum of
+`abs(result - reference) / (1 + abs(reference))`. A nonfinite value, an
+error at or above 2e-8, a missing reading or a failed fit stops publication.
