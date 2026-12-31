@@ -27,10 +27,13 @@ b <- rnorm(p) / 30
 y <- as.double(rbinom(n, 1, 0.5))
 methods <- strsplit(Sys.getenv("METHODS"), " +")[[1]]
 outputs <- strsplit(Sys.getenv("OUTPUTS"), " +")[[1]]
-spec <- "eta = project(X, b)
-p = expit(eta)
-output gradient = transpose(X, y - p)
-output hessian = contract(X, p * (1 - p), X)"
+logistic <- function(X, b, y) {
+    eta <- as.vector(X %*% b)
+    mu <- plogis(eta)
+    u <- y - mu
+    w <- mu * (1 - mu)
+    list(gradient = crossprod(X, u), hessian = crossprod(X, X * w))
+}
 if ("native" %in% methods) {
     dll <- dyn.load(".arch/native.so")
     native <- dll$arch_logistic
@@ -38,16 +41,13 @@ if ("native" %in% methods) {
 prep <- NA_real_
 if ("prepared" %in% methods) {
     start <- Sys.time()
-    step <- XtX:::xtx_prepare_rows(spec, X, fixed = list(y = y), coefficients = "b")
+    step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y), coefficients = "b")
     prep <- elapsed(start)
 }
 
 calls <- list(
     dispatch.gradient = function() list(gradient = crossprod(X, y - plogis(X %*% b))),
-    dispatch.full = function() {
-        mu <- plogis(X %*% b)
-        list(gradient = crossprod(X, y - mu), hessian = crossprod(X, X * (mu * (1 - mu))))
-    },
+    dispatch.full = function() logistic(X, b, y),
     block.gradient = function() design_fuse({
         mu <- plogis(X %*% b)
         list(gradient = crossprod(X, y - mu))

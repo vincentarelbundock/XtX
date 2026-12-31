@@ -8,11 +8,12 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
+from scipy.special import expit
 from formulaic import model_matrix
 
 import XtX
 from XtX import _core
-from XtX._prepared import _snapshot
+from XtX._prepared import _compile, _snapshot
 
 XtX.options(threads=1)
 rng = np.random.default_rng(33)
@@ -21,11 +22,16 @@ data = pd.DataFrame(dict(x=rng.normal(size=n), f=pd.Categorical(rng.permutation(
 X, _, p = _snapshot(model_matrix("~ x + f", data, materializer=XtX.FormulaicMaterializer))
 b = rng.normal(size=p) / 30
 y = rng.integers(2, size=n).astype(float)
-spec = """eta = project(X, b)
-p = expit(eta)
-output gradient = transpose(X, y - p)
-output hessian = contract(X, p * (1 - p), X)"""
-_, literals, variants = _core.recipe_compile(spec, "b", ("y",))
+
+
+def logistic(X, b, y):
+    mu = expit(X @ b)
+    u = y - mu
+    w = mu * (1 - mu)
+    return dict(gradient=X.T @ u, hessian=X.T @ (w[:, None] * X))
+
+
+_, literals, variants = _compile(logistic, "b", ("y",))
 ops, slots, _, g, h, total = variants[-1]
 inputs = tuple(((y,) + literals)[i] for i in slots)
 # XTX_EXPR_PLOGIS and XTX_EXPR_EXPIT in c/include/xtx_core.h.

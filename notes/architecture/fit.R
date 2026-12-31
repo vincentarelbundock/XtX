@@ -13,26 +13,34 @@ cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), 
 ## Use the same objective implementation as XtX.fit on one side. On the
 ## other, define its row mathematics explicitly. A zero-weight row must
 ## not overflow exp() even when its offset is large.
-spec <- list(
-    logistic = "eta = (project(X, b) + offset) * active
-p = expit(eta)
-q = expit(-eta)
-loss = a * (y * softplus(-eta) + (1 - y) * softplus(eta))
-u = a * ((1 - y) * p - y * q)
-w = a * p * q
-output value = sum(loss)
-output gradient = transpose(X, u)
-output hessian = contract(X, w, X)",
-    poisson = "eta = (project(X, b) + offset) * active
-mu = exp(eta)
-output value = sum(a * (mu - y * eta))
-output gradient = transpose(X, a * (mu - y))
-output hessian = contract(X, a * mu, X)"
-)
+logistic_products <- function(X, b, y, active, a, offset) {
+    linear <- as.vector(X %*% b)
+    eta <- (linear + offset) * active
+    p <- plogis(eta)
+    q <- plogis(-eta)
+    tail <- log1p(exp(-abs(eta)))
+    loss <- a * (y * (tail + pmax(-eta, 0)) + (1 - y) * (tail + pmax(eta, 0)))
+    u <- a * ((1 - y) * p - y * q)
+    w <- a * p * q
+    list(value = sum(loss), gradient = crossprod(X, u), hessian = crossprod(X, X * w))
+}
+
+poisson_products <- function(X, b, y, active, a, offset) {
+    linear <- as.vector(X %*% b)
+    eta <- (linear + offset) * active
+    mu <- exp(eta)
+    loss <- a * (mu - y * eta)
+    u <- a * (mu - y)
+    w <- a * mu
+    list(value = sum(loss), gradient = crossprod(X, u), hessian = crossprod(X, X * w))
+}
+
+objectives <- list(logistic = logistic_products, poisson = poisson_products)
 methods_for <- function(family, X, y, a, offset) {
     kind <- fit$xo_objective(family, y, NULL, NULL)$kind
     rows <- fit$xo_rows(kind, y, a, NULL)
-    step <- XtX:::xtx_prepare_rows(spec[[family]], X, fixed = list(y = y, active = as.double(a != 0)),
+    step <- XtX:::xtx_prepare_rows(objectives[[family]], X,
+                                   fixed = list(y = y, active = as.double(a != 0)),
                                    rows = c("a", "offset"))
     force(offset)
     force(a)

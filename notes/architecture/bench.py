@@ -37,24 +37,27 @@ b = rng.normal(size=p) / 30
 y = rng.integers(2, size=n).astype(float)
 methods = os.environ["METHODS"].split()
 outputs = os.environ["OUTPUTS"].split()
-spec = """eta = project(X, b)
-p = expit(eta)
-output gradient = transpose(X, y - p)
-output hessian = contract(X, p * (1 - p), X)"""
+
+
+def logistic(X, b, y):
+    mu = expit(X @ b)
+    u = y - mu
+    w = mu * (1 - mu)
+    return dict(gradient=X.T @ u, hessian=X.T @ (w[:, None] * X))
+
+
 if "prepared" in methods:
     from XtX._prepared import prepare
 
     start = perf_counter()
-    step = prepare(spec, X, fixed={"y": y}, coefficients="b")
+    step = prepare(logistic, X, fixed={"y": y}, coefficients="b")
     prep = 1000 * (perf_counter() - start)
 
 
 def dispatch(full):
-    mu = expit(X @ b)
-    result = dict(gradient=X.T @ (y - mu))
     if full:
-        result["hessian"] = X.T @ ((mu * (1 - mu))[:, None] * X)
-    return result
+        return logistic(X, b, y)
+    return dict(gradient=X.T @ (y - expit(X @ b)))
 
 
 def block(full):
@@ -75,9 +78,9 @@ def prepared(full):
 # Compile and bind once, leaving only tile_expr and its result allocation timed.
 if "native" in methods:
     from XtX import _core
-    from XtX._prepared import _snapshot
+    from XtX._prepared import _compile, _snapshot
 
-    roots, literals, variants = _core.recipe_compile(spec, "b", ("y",))
+    roots, literals, variants = _compile(logistic, "b", ("y",))
     assert tuple(name for name, _ in roots) == ("gradient", "hessian")
     matrix, _, _ = _snapshot(X)
     inputs = (y,) + literals
