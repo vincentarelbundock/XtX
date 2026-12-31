@@ -67,7 +67,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
 def test_row_program_requires_a_valid_design_and_matching_input():
     D = _core.Design(N, 5, TERMS)
     ops = np.array([[2, 0, -1]], dtype=np.intc)
-    records = np.array([[0, 0, -1, 0, 1, 0]], dtype=np.intc)
+    records = np.array([[0, 0, -1, 0]], dtype=np.intc)
 
     def run(x, n=N):
         return _core.tile_expr((x,), (np.ones(n),), ops, records, 1)

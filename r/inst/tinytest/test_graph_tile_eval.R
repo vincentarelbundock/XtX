@@ -1,15 +1,15 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
-## Output records: node, left design, right design, instruction, rank, logical.
-gram <- function(i) c(0L, 0L, 0L, i, 2L, 0L)
-score <- function(i) c(1L, 0L, -1L, i, 1L, 0L)
-total <- function(i) c(2L, -1L, -1L, i, 0L, 0L)
+## Output records: node, left design, right design, instruction.
+gram <- function(i) c(0L, 0L, 0L, i)
+score <- function(i) c(1L, 0L, -1L, i)
+total <- function(i) c(2L, -1L, -1L, i)
 run <- function(x, ops, inputs, results, threads = 1L) {
     .Call(XtX:::C_xtx_graph_tiles, list(x), inputs, ops, results, threads, NULL, 1L, FALSE)
 }
 
 ## eta, mu, y, 1, 1 - mu, mu * (1 - mu), y - mu
-ops <- c(1L,0L,2L, 15L,0L,-1L, 2L,0L,-1L, 2L,1L,-1L,
+ops <- c(1L,0L,2L, XtX:::the$plan$kind[["stable_expit"]],0L,-1L, 2L,0L,-1L, 2L,1L,-1L,
          4L,3L,1L, 5L,1L,4L, 4L,2L,1L)
 outputs <- c(gram(5L), score(6L), total(1L))
 y <- mtcars$am
@@ -72,11 +72,11 @@ local({
                      list(2 * tiny, 2 * tiny, matrix(2 * tiny)))
     expect_identical(selected(gram(0L)), list(matrix(2 * tiny)))
 
-    ## Compare with the host on both sides of exp(-eta) overflow. A
+    ## Check representable tails on both sides of exp(-eta) overflow. A
     ## tolerance on the unscaled values would silently accept zero.
     for (eta in c(-709, -710, -720)) {
-        z <- run(M, c(1L, 0L, 0L, 15L, 0L, -1L), list(eta), c(total(1L), score(1L), gram(1L)))
-        ref <- 2 * stats::plogis(eta)
+        z <- run(M, c(1L, 0L, 0L, XtX:::the$plan$kind[["stable_expit"]], 0L, -1L), list(eta), c(total(1L), score(1L), gram(1L)))
+        ref <- 2 * exp(eta)
         expect_identical(z, list(ref, ref, matrix(ref)))
     }
 

@@ -8,9 +8,9 @@ const char *xtx_plan_name(int table, int k)
     static const char *const kinds[] = {
         [XTX_EXPR_ONE] = "unit", [XTX_EXPR_ETA] = "projection", [XTX_EXPR_INPUT] = "input", [XTX_EXPR_QUAD] = "quadratic_form",
         [XTX_EXPR_ADD] = "add", [XTX_EXPR_SUB] = "subtract", [XTX_EXPR_MUL] = "multiply",
-        [XTX_EXPR_DIV] = "divide", [XTX_EXPR_POW] = "power", [XTX_EXPR_NEG] = "negative", [XTX_EXPR_EXP] = "exp",
+        [XTX_EXPR_DIV] = "divide", [XTX_EXPR_NEG] = "negative", [XTX_EXPR_EXP] = "exp",
         [XTX_EXPR_LOG] = "log", [XTX_EXPR_LOG1P] = "log1p", [XTX_EXPR_EXPM1] = "expm1", [XTX_EXPR_SQRT] = "sqrt",
-        [XTX_EXPR_ABS] = "absolute", [XTX_EXPR_PLOGIS] = "expit", [XTX_EXPR_SIGN] = "sign", [XTX_EXPR_LT] = "less",
+        [XTX_EXPR_ABS] = "absolute", [XTX_EXPR_LT] = "less",
         [XTX_EXPR_EXPIT] = "stable_expit", [XTX_EXPR_MAXIMUM] = "maximum",
         [XTX_OP_COLUMN] = "column", [XTX_OP_PRODUCT] = "product", [XTX_OP_CROSS] = "cross",
         [XTX_OP_QUADRATIC] = "quadratic", [XTX_OP_SUM] = "sum", [XTX_OP_MAP] = "map"
@@ -30,7 +30,7 @@ typedef struct {
     const int *expr[XTX_GRAPH_MAX];
     term memo[XTX_GRAPH_MAX];
     int designs[XTX_EXPR_MAX], columns[XTX_EXPR_MAX];
-    int results[XTX_EXPR_MAX][6], ops[XTX_EXPR_MAX][3];
+    int results[XTX_EXPR_MAX][XTX_RESULT_WORDS], ops[XTX_EXPR_MAX][3];
 } program;
 
 static int arity(int op)
@@ -144,7 +144,7 @@ static int reduction(program *p, int i)
         if (left >= 0 && right < 0 && t.rank != 1) return 0;
         if (right >= 0 && !p->recycle && t.rank != 2) return 0;
     }
-    int result[] = {i,left,right,t.slot,t.rank,t.logical};
+    int result[] = {i,left,right,t.slot};
     memcpy(p->results[p->nr++],result,sizeof result);
     return 1;
 }
@@ -177,7 +177,7 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
     memcpy(out+3+p.nd,p.columns,p.nc*sizeof(int));
     pos = 3+p.nd+p.nc;
     memcpy(out+pos,p.results,p.nr*sizeof p.results[0]);
-    pos += 6*p.nr;
+    pos += XTX_RESULT_WORDS*p.nr;
     memcpy(out+pos,p.ops,p.nodes*sizeof p.ops[0]);
     return pos+3*p.nodes;
 }

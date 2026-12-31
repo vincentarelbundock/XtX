@@ -1189,7 +1189,7 @@ static int row_operation(sbuf *sql, int op, int left, int right)
                  "WHEN exp($1) - 1 = -1 THEN -1.0 ELSE (exp($1)-1)*$1/ln(exp($1)) END",args);
         break;
     default: {
-        const char *name = op == XTX_EXPR_PLOGIS ? "plogis" : xtx_plan_name(0,op);
+        const char *name = xtx_plan_name(0,op);
         if (op == XTX_EXPR_ABS) name = "abs";
         if (!name) return 0;
         for (size_t i = 0; i < sizeof functions / sizeof *functions; i++)
@@ -1214,7 +1214,7 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     if (npairs < 0 || npairs > XTX_EXPR_MAX || (npairs && (!key || !pairs))) return NULL;
     for (int j = 0; j < 2*npairs; j++) if (pairs[j] < 0 || pairs[j] >= nr) return NULL;
     for (int j = 0; j < nr; j++) {
-        if (results[6*j+1] == XTX_ROW_OUTPUT || (npairs && results[6*j+2] >= 0)) return NULL;
+        if (results[XTX_RESULT_WORDS*j+1] == XTX_ROW_OUTPUT || (npairs && results[XTX_RESULT_WORDS*j+2] >= 0)) return NULL;
     }
     size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
     for (int j = 0; j < nd; j++) {
@@ -1277,8 +1277,8 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
         size_t pos = 0;
         if (stage) sb_puts(&q," SELECT ");
         for (int j = 0; j < (stage ? npairs : nr); j++) {
-            int a = stage ? pairs[2*j] : results[6*j+1];
-            int b = stage ? pairs[2*j+1] : results[6*j+2];
+            int a = stage ? pairs[2*j] : results[XTX_RESULT_WORDS*j+1];
+            int b = stage ? pairs[2*j+1] : results[XTX_RESULT_WORDS*j+2];
             int rows = stage ? width[a] : a < 0 ? 1 : widths[a];
             int cols = stage ? width[b] : b < 0 ? 1 : widths[b];
             if (!stage) { base[j] = pos; width[j] = rows; }
@@ -1291,7 +1291,7 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
                 char term[128];
                 if (stage) snprintf(term,sizeof term,"r%zu * r%zu",base[a]+l,base[b]+r);
                 else {
-                    int n = snprintf(term,sizeof term,"v%d",results[6*j+3]);
+                    int n = snprintf(term,sizeof term,"v%d",results[XTX_RESULT_WORDS*j+3]);
                     if (a >= 0) n += snprintf(term+n,sizeof term-n," * x%d_%d",a,l);
                     if (b >= 0) snprintf(term+n,sizeof term-n," * x%d_%d",b,r);
                 }

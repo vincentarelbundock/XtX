@@ -522,9 +522,9 @@ double xtx_tile_weighted(const void *, xtx_len, int, const double *, const doubl
 #define XTX_EXPR_MAX 128
 enum {
     XTX_EXPR_ETA = 1, XTX_EXPR_INPUT, XTX_EXPR_ADD, XTX_EXPR_SUB,
-    XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
+    XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
-    XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
+    XTX_EXPR_ABS, XTX_EXPR_LT,
     XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD, XTX_EXPR_ONE
 };
 typedef struct {
@@ -540,6 +540,7 @@ typedef struct {
 } xtx_row_input;
 
 enum { XTX_ROW_OUTPUT = -2 }; /* emit each row instead of summing */
+#define XTX_RESULT_WORDS 4
 /* Validate the axes before either binding indexes its design array.
    A grouped result has one flattened product per group. */
 static inline int xtx_row_axes(const int *r, int nd, int nodes)
@@ -563,7 +564,7 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
     return 1;
 }
 
-/* A result is (node,left,right,root,rank,logical). Accumulate the root
+/* A result is (node,left,right,root). Accumulate the root
    over rows, optionally multiplying by the left and right design rows.
    Grouped results contain G consecutive column-major blocks.
    Results follow request order. All arrays remain owned by the caller. */
@@ -575,7 +576,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
-    return op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
+    return op <= XTX_EXPR_DIV || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
 }
 /* Both backends validate and slice the same instruction stream. */
 typedef struct {
@@ -589,8 +590,8 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
         nodes < 1 || nodes > XTX_EXPR_MAX || nr < 1 || nr > XTX_EXPR_MAX || !ops || !results) return 0;
     *use = (xtx_row_selection){0};
     for (int j = 0; j < nr; j++) {
-        int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
-        if (!xtx_row_axes(results+6*j,nd,nodes)) return 0;
+        int a = results[XTX_RESULT_WORDS*j+1], b = results[XTX_RESULT_WORDS*j+2], root = results[XTX_RESULT_WORDS*j+3];
+        if (!xtx_row_axes(results+XTX_RESULT_WORDS*j,nd,nodes)) return 0;
         if (a >= 0) use->design[a] = 1;
         if (b >= 0) use->design[b] = 1;
         use->live[root] = 1;
@@ -1267,8 +1268,8 @@ enum {
 };
 enum { XTX_VALUE_DESIGN = 1, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR };
 #define XTX_GRAPH_MAX (4 * XTX_EXPR_MAX)
-/* Three counts, two input lists, six words per result and triples of instructions. */
-#define XTX_PROGRAM_SIZE (3 + 11 * XTX_EXPR_MAX)
+/* Three counts, two input lists, four words per result and triples of instructions. */
+#define XTX_PROGRAM_SIZE (3 + (5 + XTX_RESULT_WORDS) * XTX_EXPR_MAX)
 const char *xtx_plan_name(int table, int k);
 const char *xtx_primitive_name(int i);
 int xtx_primitive_code(int i, int *out);

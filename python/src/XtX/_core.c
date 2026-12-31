@@ -3597,7 +3597,7 @@ typedef struct {
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
-    int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
     double *out[XTX_EXPR_MAX];
 } rows_job;
 
@@ -3646,7 +3646,7 @@ typedef struct {
     const char *source, **designs, **inputs, *key;
     int npairs, *pairs;
     int nd, nc, nodes, nr, widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
-    int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
     char *sql;
 } row_sql_job;
 
@@ -3667,7 +3667,7 @@ static PyObject *py_rows_sql(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "sO!O!O!O!|zO", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &results, &job.key, &pairs)) return NULL;
     job.nodes = row_records(ops, 3, job.ops);
-    job.nr = row_records(results, 6, job.results);
+    job.nr = row_records(results, XTX_RESULT_WORDS, job.results);
     if (!job.nodes || !job.nr || !PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
         PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid row SQL program");
@@ -3716,7 +3716,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     job.nd = (int) PyTuple_GET_SIZE(designs);
     job.nc = (int) PyTuple_GET_SIZE(columns);
     job.nodes = row_records(ops, 3, job.ops);
-    job.nr = row_records(records, 6, job.results);
+    job.nr = row_records(records, XTX_RESULT_WORDS, job.results);
     if (!job.nodes || !job.nr) Py_RETURN_NONE;
     job.threads = threads_of(threads);
     for (int i = 0; i < job.nd; i++) {
@@ -3760,7 +3760,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     results = PyTuple_New(job.nr);
     if (!results) goto done;
     for (int i = 0; i < job.nr; i++) {
-        const int *r = job.results + 6*i;
+        const int *r = job.results + XTX_RESULT_WORDS*i;
         xtx_row_shape shape;
         if (!xtx_result_shape(&shape,r,job.nd,job.designs,job.nodes,codes ? job.G : 0)) goto done;
         if (!shape.rank) {
@@ -3775,7 +3775,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     }
     if (run_core(do_rows, &job) < 0 || !job.ok) goto done;
     for (int i = 0; i < job.nr; i++)
-        if (!codes && job.results[6*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
+        if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;
     results = NULL;
 done:

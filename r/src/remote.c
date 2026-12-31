@@ -374,8 +374,8 @@ SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP resul
         TYPEOF(designs) != VECSXP || !XLENGTH(designs) || XLENGTH(designs) > XTX_EXPR_MAX ||
         TYPEOF(inputs) != VECSXP || XLENGTH(inputs) > XTX_EXPR_MAX ||
         !isInteger(ops) || isArray(ops) || !XLENGTH(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
-        !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > 6*XTX_EXPR_MAX ||
-        XLENGTH(results)%6 ||
+        !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > XTX_RESULT_WORDS*XTX_EXPR_MAX ||
+        XLENGTH(results)%XTX_RESULT_WORDS ||
         (!isNull(key) && (TYPEOF(key) != STRSXP || XLENGTH(key) != 1 || STRING_ELT(key,0) == NA_STRING)) ||
         (!isNull(pairs) && (!isInteger(pairs) || isArray(pairs) ||
                             XLENGTH(pairs)%2 || XLENGTH(pairs)/2 > INT_MAX)))
@@ -386,7 +386,7 @@ SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP resul
     const char **values = row_sql_parts(inputs,lengths);
     char *sql = xtx_rows_sql(translateCharUTF8(STRING_ELT(source,0)), LENGTH(designs), widths, cols,
                              LENGTH(inputs), lengths, values, LENGTH(ops)/3, INTEGER_RO(ops),
-                             LENGTH(results)/6, INTEGER_RO(results), group,
+                             LENGTH(results)/XTX_RESULT_WORDS, INTEGER_RO(results), group,
                              isNull(pairs) ? 0 : (int)(XLENGTH(pairs)/2),
                              isNull(pairs) ? NULL : INTEGER_RO(pairs));
     return sql ? R_ExecWithCleanup(row_sql_string,sql,free,sql) : R_NilValue;

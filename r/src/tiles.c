@@ -237,8 +237,8 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* The host supplies instruction triples and six integers per result:
-   output node, left and right designs, root, rank and logical flag.
+/* The host supplies instruction triples and four integers per result:
+   output node, left and right designs and root.
    A missing design is -1. XTX_ROW_OUTPUT on the left keeps each row.
    Keep the requested order and allocate only the requested outputs. */
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
@@ -249,8 +249,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         !isInteger(ops) || isArray(ops) || !XLENGTH(ops) ||
         XLENGTH(ops)>3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
         !isInteger(results) || isArray(results) || !XLENGTH(results) ||
-        XLENGTH(results)>6*XTX_EXPR_MAX || XLENGTH(results)%6) return R_NilValue;
-    int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/6;
+        XLENGTH(results)>XTX_RESULT_WORDS*XTX_EXPR_MAX || XLENGTH(results)%XTX_RESULT_WORDS) return R_NilValue;
+    int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/XTX_RESULT_WORDS;
     int np = 0;
     xtx_row_design d[XTX_EXPR_MAX];
     sctx contexts[XTX_EXPR_MAX];
@@ -280,7 +280,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     SEXP out = PROTECT(allocVector(VECSXP,nr)); np++;
     for (int i = 0; i < nr; i++) {
         xtx_row_shape shape;
-        if (!xtx_result_shape(&shape,r+6*i,nd,d,nodes,by ? G : 0) ||
+        if (!xtx_result_shape(&shape,r+XTX_RESULT_WORDS*i,nd,d,nodes,by ? G : 0) ||
             shape.width > R_XLEN_T_MAX / G || shape.cols > INT_MAX) goto decline;
         SEXP value = shape.rank == 2 ? allocMatrix(REALSXP,(int)shape.rows,(int)shape.cols)
                                      : allocVector(REALSXP,shape.rows);

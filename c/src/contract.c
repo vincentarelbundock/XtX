@@ -68,7 +68,7 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
     }
     xtx_row_design d = {.S=S, .n=S->n, .p=S->p, .order=order, .validated=1};
     xtx_row_input inputs[XTX_EXPR_MAX];
-    int ops[3*XTX_EXPR_MAX], results[6*XTX_EXPR_MAX];
+    int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
     double *dest[XTX_EXPR_MAX];
     for (int first = 0; first < K; ) {
         int nr = K-first < XTX_EXPR_MAX ? K-first : XTX_EXPR_MAX;
@@ -76,9 +76,9 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
             int k = first+j;
             if (Y) inputs[j] = (xtx_row_input){Y+S->n*k,NULL,S->n};
             int op[] = {Y ? XTX_EXPR_INPUT : XTX_EXPR_ONE, Y ? j : -1, -1};
-            int score[] = {j,0,-1,j,1,0};
+            int score[] = {j,0,-1,j};
             memcpy(ops+3*j,op,sizeof(op));
-            memcpy(results+6*j,score,sizeof(score));
+            memcpy(results+XTX_RESULT_WORDS*j,score,sizeof(score));
             dest[j] = out+(xtx_len)S->p*k;
         }
         void *mark = xtx_mark();

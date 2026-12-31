@@ -1,13 +1,13 @@
 ## A rows step names its input designs and columns, then the reductions
-## in output order. Each six-integer record is one column of results.
+## in output order. Each four-integer record is one column of results.
 xtx_row_code <- function(ids) {
     nd <- ids[1L]
     nc <- ids[2L]
     nr <- ids[3L]
     start <- 3L + nd + nc
     list(designs = ids[3L + seq_len(nd)], columns = ids[3L + nd + seq_len(nc)],
-         results = matrix(ids[start + seq_len(6L * nr)], 6L),
-         ops = ids[-seq_len(start + 6L * nr)])
+         results = matrix(ids[start + seq_len(4L * nr)], 4L),
+         ops = ids[-seq_len(start + 4L * nr)])
 }
 
 xtx_primitive <- function(X, op, value, Y = NULL) {

@@ -26,13 +26,13 @@ static rows decode(const int *p, int size, int count, const int *types)
     rows r = {.nd=p[0], .nc=p[1], .nr=p[2]};
     assert(r.nd > 0 && r.nd <= XTX_EXPR_MAX && r.nc >= 0 && r.nc <= XTX_EXPR_MAX);
     assert(r.nr > 0 && r.nr <= XTX_EXPR_MAX);
-    int words = size-3-r.nd-r.nc-6*r.nr;
+    int words = size-3-r.nd-r.nc-XTX_RESULT_WORDS*r.nr;
     assert(words > 0 && words % 3 == 0);
     r.nodes = words/3;
     r.designs = p+3;
     r.columns = r.designs+r.nd;
     r.results = r.columns+r.nc;
-    r.ops = r.results+6*r.nr;
+    r.ops = r.results+XTX_RESULT_WORDS*r.nr;
     for (int i = 0; i < r.nd+r.nc; i++) {
         int ref = p[3+i];
         assert(ref < 0 && ref >= -count);
@@ -43,9 +43,8 @@ static rows decode(const int *p, int size, int count, const int *types)
     assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,r.nr,r.results));
     for (int i = 0; i < r.nodes; i++) assert(use.live[i]);
     for (int i = 0; i < r.nr; i++) {
-        const int *result = r.results+6*i;
-        assert(result[0] >= 0 && (!i || result[0] > result[-6]));
-        assert(result[4] >= 0 && result[4] <= 2 && !result[5]);
+        const int *result = r.results+XTX_RESULT_WORDS*i;
+        assert(result[0] >= 0 && (!i || result[0] > result[-XTX_RESULT_WORDS]));
     }
     return r;
 }
@@ -72,13 +71,13 @@ static void selection_checks(void)
     int out[XTX_PROGRAM_SIZE];
     rows r = prepare(LEN(graph),graph,0,out);
     assert(r.nr == 3 && r.nd == 1 && r.nc == 2 && r.nodes == 4);
-    const int results[] = {5,-1,-1,1,1,0, 6,0,-1,3,1,0, 7,0,0,1,2,0};
+    const int results[] = {5,-1,-1,1, 6,0,-1,3, 7,0,0,1};
     const int ops[] = {XTX_EXPR_ETA,0,0, XTX_EXPR_EXP,0,-1, XTX_EXPR_INPUT,1,-1, XTX_EXPR_SUB,2,1};
     assert(!memcmp(r.results,results,sizeof results) && !memcmp(r.ops,ops,sizeof ops));
     for (int mask = 1; mask < 8; mask++) {
-        int selected[18], count = 0;
+        int selected[3*XTX_RESULT_WORDS], count = 0;
         for (int j = 0; j < 3; j++) if (mask & (1 << j))
-            memcpy(selected+6*count++,r.results+6*j,6*sizeof(int));
+            memcpy(selected+XTX_RESULT_WORDS*count++,r.results+XTX_RESULT_WORDS*j,XTX_RESULT_WORDS*sizeof(int));
         xtx_row_selection use;
         assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,count,selected));
         assert(use.design[0] && use.live[0] && use.live[1]);
@@ -120,8 +119,8 @@ static void repeated_checks(void)
     int out[XTX_PROGRAM_SIZE];
     rows r = prepare(LEN(graph),graph,0,out);
     assert(r.nr == 4 && r.nodes == 6 && r.nc == 3);
-    assert(r.results[3] == r.results[9] && r.results[3] != r.results[15]);
-    assert(r.results[3] != r.results[21]);
+    assert(r.results[3] == r.results[7] && r.results[3] != r.results[11]);
+    assert(r.results[3] != r.results[15]);
 }
 
 static void rectangular_checks(void)
@@ -137,8 +136,8 @@ static void rectangular_checks(void)
     assert(r.designs[r.results[1]] == -1 && r.designs[r.results[2]] == -5);
     for (int i = 1; i < 3; i++) {
         xtx_row_selection use;
-        assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,1,r.results+6*i));
-        assert(use.design[r.results[6*i+1]] && use.design[0]+use.design[1] == 1);
+        assert(xtx_row_dependencies(&use,r.nd,r.nc,r.nodes,r.ops,1,r.results+XTX_RESULT_WORDS*i));
+        assert(use.design[r.results[XTX_RESULT_WORDS*i+1]] && use.design[0]+use.design[1] == 1);
     }
     const int broadcast[] = {XTX_OP_COLUMN,-3, XTX_EXPR_ADD,0,-3, XTX_OP_SUM,1};
     assert(!check(LEN(broadcast),broadcast,0));

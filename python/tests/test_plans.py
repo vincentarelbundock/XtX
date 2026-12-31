@@ -14,7 +14,7 @@ def test_normal_equations():
     p = XtX.design_compile(products, coefficients=None, rows="y").program
     assert p.designs == (-1,) and p.inputs == (-2,)
     np.testing.assert_array_equal(p.ops, [[KIND["unit"], -1, -1], [KIND["input"], 0, -1]])
-    np.testing.assert_array_equal(p.results, [[0, 0, 0, 0, 1, 0], [1, 0, -1, 1, 1, 0]])
+    np.testing.assert_array_equal(p.results, [[0, 0, 0, 0], [1, 0, -1, 1]])
 
 
 def test_three_roots_share_projection():
@@ -26,7 +26,7 @@ def test_three_roots_share_projection():
     assert p.designs == (-1,) and p.inputs == (-2, -3)
     np.testing.assert_array_equal(p.ops, [[KIND["projection"], 0, 0], [KIND["exp"], 0, -1],
                                           [KIND["input"], 1, -1], [KIND["subtract"], 1, 2]])
-    np.testing.assert_array_equal(p.results[:, 1:], [[-1, -1, 1, 1, 0], [0, -1, 3, 1, 0], [0, 0, 1, 2, 0]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[-1, -1, 1], [0, -1, 3], [0, 0, 1]])
 
 
 def test_rectangular_columns_keep_orientation():
@@ -36,7 +36,7 @@ def test_rectangular_columns_keep_orientation():
     p = XtX.design_compile(mixed, designs=("X", "Z"), coefficients=None, rows="w").program
     assert p.designs == (-1, -2) and p.inputs == (-3,)
     np.testing.assert_array_equal(p.ops, [[KIND["input"], 0, -1]])
-    np.testing.assert_array_equal(p.results[:, 1:], [[0, 1, 0, 2, 0], [1, 0, 0, 2, 0]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[0, 1, 0], [1, 0, 0]])
 
 
 def test_repeated_projection_with_another_coefficient():
@@ -50,7 +50,7 @@ def test_repeated_projection_with_another_coefficient():
     assert p.designs == (-1,) and p.inputs == (-2, -3)
     np.testing.assert_array_equal(p.ops, [[KIND["projection"], 0, 0], [KIND["projection"], 0, 1],
                                           [KIND["subtract"], 0, 1]])
-    np.testing.assert_array_equal(p.results[:, 1:], [[0, -1, 2, 1, 0]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[0, -1, 2]])
 
 
 def test_malformed_programs():

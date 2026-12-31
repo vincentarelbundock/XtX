@@ -141,8 +141,8 @@ def decode_rows(ids):
     nd, nc, nr, *rest = ids
     end = nd + nc
     records = np.asarray(rest[end:], dtype=np.intc)
-    return RowProgram(tuple(rest[:nd]), tuple(rest[nd:end]), records[:6 * nr].reshape(nr, 6),
-                      records[6 * nr:].reshape(-1, 3))
+    return RowProgram(tuple(rest[:nd]), tuple(rest[nd:end]), records[:4 * nr].reshape(nr, 4),
+                      records[4 * nr:].reshape(-1, 3))
 
 
 _PRIMITIVES = {name: decode_rows(packet) for name, packet in _PACKETS.items()}

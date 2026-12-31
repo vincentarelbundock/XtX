@@ -1051,12 +1051,6 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             EXPR_OP(SUB, x[i] - y[i]);
             EXPR_OP(MUL, x[i] * y[i]);
             EXPR_OP(DIV, x[i] / y[i]);
-            case XTX_EXPR_POW:
-                if (p->ops[3*b] == XTX_EXPR_INPUT &&
-                    p->columns[p->ops[3*b+1]].length == 1 && y[0] == 2.0)
-                    for (int i = 0; i < m; i++) z[i] = x[i] * x[i];
-                else for (int i = 0; i < m; i++) z[i] = pow(x[i], y[i]);
-                break;
             EXPR_OP(NEG, -x[i]);
             EXPR_OP(EXP, exp(x[i]));
             EXPR_OP(LOG, log(x[i]));
@@ -1064,11 +1058,6 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             EXPR_OP(EXPM1, expm1(x[i]));
             EXPR_OP(SQRT, sqrt(x[i]));
             EXPR_OP(ABS, fabs(x[i]));
-            /* A captured reciprocal can round to zero before log()
-               or division. Its host warning must remain observable.
-               EXPIT instead preserves representable negative tails. */
-            EXPR_OP(PLOGIS, 1.0 / (1.0 + exp(-x[i])));
-            EXPR_OP(SIGN, (x[i] > 0) - (x[i] < 0));
             EXPR_OP(LT, x[i] < y[i]);
             EXPR_OP(EXPIT, stable_expit(x[i]));
             EXPR_OP(MAXIMUM, fmax(x[i], y[i]));
@@ -1138,7 +1127,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
             if (replay && !retry[k]) continue;
-            const int *r = p->results + 6*k;
+            const int *r = p->results + XTX_RESULT_WORDS*k;
             int a = r[1], b = r[2];
             if (p->route[k] == COPY_ROWS) {
                 double *target = p->weights[k] ? p->weights[k] : p->out[k];
@@ -1219,14 +1208,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         /* A live add, subtract or multiply propagates every NaN or
            infinity, including zero times infinity. Its result check also
            checks both operands. Other consumers can hide a bad input
-           (e.g. pow(NaN,0)), so leave their input checks in place.
+           (e.g. fmax(NaN,0)), so leave their input checks in place.
            Operations preserving finiteness need only input checks. */
         switch (op) {
         case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL:
             p.covered[a] = p.covered[b] = 1;
             continue;
-        case XTX_EXPR_NEG: case XTX_EXPR_ABS: case XTX_EXPR_SIGN: case XTX_EXPR_LT:
-        case XTX_EXPR_PLOGIS: case XTX_EXPR_EXPIT: case XTX_EXPR_MAXIMUM: case XTX_EXPR_ONE:
+        case XTX_EXPR_NEG: case XTX_EXPR_ABS: case XTX_EXPR_LT:
+        case XTX_EXPR_EXPIT: case XTX_EXPR_MAXIMUM: case XTX_EXPR_ONE:
             p.covered[j] = 1;
             continue;
         }
@@ -1283,7 +1272,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
        Mixed contractions also need general rows of any mapped operand. */
     double budget = XTX_RED_MAX_BYTES;
     for (int k = 0; k < nr; k++) {
-        int a = results[6*k+1], b = results[6*k+2], root = results[6*k+3];
+        int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2], root = results[XTX_RESULT_WORDS*k+3];
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         if (!out[k] || (codes && a == XTX_ROW_OUTPUT)) return 0;
         if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols/G) return 0;
@@ -1359,12 +1348,12 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     if (!ok) return 0;
     for (int k = 0; k < nr; k++) {
-        int a = results[6*k+1], b = results[6*k+2];
+        int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2];
         if (p.weights[k]) {
             if (!dense_reduction(d+a,p.weights[k],threads,out[k])) {
                 /* Retry just this contraction with the extended accumulator. */
                 xtx_row_input w = {p.weights[k],NULL,n};
-                int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0,2,0};
+                int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0};
                 if (reduce_rows(1,d+a,1,&w,1,input,1,product,out+k,threads,NULL,1,0) != XTX_ROW_OK) return 0;
             }
             continue;

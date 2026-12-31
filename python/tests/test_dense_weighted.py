@@ -115,7 +115,7 @@ def test_last_panel_checks_invalid_inputs_and_result_overflow():
     M = np.ones((65539, 3), order="F")
     M[:, -1] = 0.
     ops = np.array([[2, 0, -1]], dtype=np.intc)
-    results = np.array([[0, 0, 0, 0, 2, 0]], dtype=np.intc)
+    results = np.array([[0, 0, 0, 0]], dtype=np.intc)
     threads = XtX.options()["threads"]
 
     def run(last):

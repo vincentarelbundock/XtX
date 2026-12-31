@@ -10,7 +10,7 @@ from XtX._plan import KIND, RowProgram, _borrow
 
 
 def run(d, columns, ops, *results):
-    """Run named instructions and explicit (node, left, right, root, rank, logical) records."""
+    """Run named instructions and explicit (node, left, right, root) records."""
     code = np.array([(KIND[op] if isinstance(op, str) else op, a, b) for op, a, b in ops],
                     dtype=np.intc).reshape(-1, 3)
     program = RowProgram((-1,), tuple(-2 - i for i in range(len(columns))),
@@ -24,9 +24,9 @@ def run(d, columns, ops, *results):
 
 
 INPUT = ("input", 0, -1)
-GRAM = (0, 0, 0, 0, 1, 0)
-SCORE = (1, 0, -1, 0, 1, 0)
-TOTAL = (2, -1, -1, 0, 1, 0)
+GRAM = (0, 0, 0, 0)
+SCORE = (1, 0, -1, 0)
+TOTAL = (2, -1, -1, 0)
 
 
 @pytest.fixture(autouse=True)
@@ -55,9 +55,9 @@ def test_expression(kind):
     beta = rng.normal(size=d.p) / 5
     y = rng.normal(size=n)
     # eta -> expit -> residual, curvature and residual sum of squares.
-    ops = [("projection", 0, 0), ("expit", 0, -1), ("input", 1, -1), ("input", 2, -1),
+    ops = [("projection", 0, 0), ("stable_expit", 0, -1), ("input", 1, -1), ("input", 2, -1),
            ("subtract", 2, 1), ("subtract", 3, 1), ("multiply", 1, 5), ("multiply", 4, 4)]
-    values = run(d, [beta, y, 1.], ops, (0, 0, 0, 6, 1, 0), (1, 0, -1, 4, 1, 0), (2, -1, -1, 7, 1, 0))
+    values = run(d, [beta, y, 1.], ops, (0, 0, 0, 6), (1, 0, -1, 4), (2, -1, -1, 7))
     gram, rhs, total = values[0], values[1], values[2]
     p = expit(x @ beta)
     np.testing.assert_allclose(gram, x.T @ ((p * (1 - p))[:, None] * x), atol=1e-9)
@@ -76,7 +76,7 @@ def test_reject_invalid_programs_and_fallback():
     for ops in [[], [INPUT] * 129, [("input", 1, -1)], [("add", 0, 0)],
                 [("projection", -1, -1)], [(100, -1, -1)]]:
         assert run(d, [1.], ops, GRAM) is None
-    for bad in [(0, 0, 0, 1, 1, 0), (0, 0, 1, 0, 1, 0), (0, -1, 0, 0, 1, 0)]:
+    for bad in [(0, 0, 0, 1), (0, 0, 1, 0), (0, -1, 0, 0)]:
         assert run(d, [1.], [INPUT], bad) is None
     assert run(d, [np.ones(2)], [INPUT], SCORE) is None
     assert run(d, [np.ones(2)], [("projection", 0, 0)], TOTAL) is None
@@ -92,22 +92,22 @@ def test_reject_invalid_programs_and_fallback():
         np.testing.assert_array_equal(run(d, [x], [INPUT], SCORE)[1], np.full(3, x))
         X = XtX.from_array(np.full((2, 2), x))
         np.testing.assert_array_equal(run(X, [1.], [INPUT], SCORE)[1], np.full(2, 2*x))
-    # A later power of zero must not hide the invalid square root.
-    ops = [INPUT, ("sqrt", 0, -1), ("input", 1, -1), ("power", 1, 2)]
-    assert run(d, [-1., 0.], ops, (0, -1, -1, 3, 1, 0)) is None
+    # Taking a maximum with zero must not hide the invalid square root.
+    ops = [INPUT, ("sqrt", 0, -1), ("input", 1, -1), ("maximum", 1, 2)]
+    assert run(d, [-1., 0.], ops, (0, -1, -1, 3)) is None
 
 
 def test_nonfinite_intermediates_cannot_be_masked():
     d = XtX.from_array(np.ones((7, 1)))
     # Overflow in a shared expression must trigger fallback even when the
-    # requested result would be a finite comparison, reciprocal or sign.
+    # requested result would be a finite comparison, reciprocal or sigmoid.
     chain = [INPUT, ("multiply", 0, 0), ("absolute", 1, -1), ("input", 1, -1)]
-    total = (2, -1, -1, 4, 1, 0)
-    for op in [("less", 2, 3), ("divide", 3, 2), ("sign", 2, -1), ("expit", 2, -1)]:
+    total = (2, -1, -1, 4)
+    for op in [("less", 2, 3), ("divide", 3, 2), ("stable_expit", 2, -1)]:
         assert run(d, [1e200, 1.], chain + [op], total) is None
     # Also guard the branch that propagates the invalid value to a product.
     ops = chain + [("less", 2, 3), ("add", 2, 3)]
-    assert run(d, [1e200, 1.], ops, (1, 0, -1, 5, 1, 0), total) is None
+    assert run(d, [1e200, 1.], ops, (1, 0, -1, 5), total) is None
 
 
 def exponential(X, b):
@@ -157,7 +157,7 @@ def test_tiny_signed_products_preserve_cancellation():
     u = np.array([2.**-332, -2.**-333, 2.**-600])
     d = XtX.from_array(x)
     ops = [INPUT, ("input", 1, -1)]
-    gram, total = (0, 0, 0, 1, 1, 0), (2, -1, -1, 1, 1, 0)
+    gram, total = (0, 0, 0, 1), (2, -1, -1, 1)
     for records in ((SCORE, gram), (SCORE,), (gram,)):
         result = run(d, [u, w], ops, *records, total)
         if SCORE in records:
