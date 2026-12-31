@@ -389,7 +389,9 @@ class Design(MatrixProtocol):
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
-        if self._scale is not None and self._can_fold_scale(b, sums=True):
+        if self._dense is not None and self._scale is None:
+            out = self._dense @ b
+        elif self._scale is not None and self._can_fold_scale(b, sums=True):
             out = self._scale[:, None] * (self._unscaled() @ b)
         elif self._scale is None and self._verdict() and np.all(np.isfinite(b)):
             out = _ops.mult(self, np.asfortranarray(b))
@@ -746,7 +748,9 @@ class Transposed(TransposedMatrix):
         if D._scale is not None and D._can_fold_scale(y, sums=True):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)
             return out[:, 0] if vec else out
-        if D._scale is None and D._verdict() and _core.all_finite(y):
+        if D._dense is not None and D._scale is None:
+            out = D._dense.T @ y
+        elif D._scale is None and D._verdict() and _core.all_finite(y):
             out = _ops.xty(D, y)
         elif D._structure is not None:
             out = _rows.crossprod(D, y)
@@ -840,8 +844,9 @@ def from_array(X: Any, *, names: Any = None) -> Any:
     Parameters
     ----------
     X
-        A 2-d numeric array, or a data frame of numeric columns. A float64 array is not copied: leave it unchanged
-        while the design is in use. Or a design of any kind: a :class:`Design`, also scaled (``s * D``), a difference
+        A 2-d numeric array, or a data frame of numeric columns. A column-major float64 array can share
+        storage with the design. Leave it unchanged while the design is in use.
+        Or a design of any kind: a :class:`Design`, also scaled (``s * D``), a difference
         ``D1 - D0``, columns ``D[:, j]``, or a :class:`RemoteDesign`.
     names
         The names of the columns. By default those of a data frame, or ``x0``, ``x1``, ...
@@ -873,9 +878,11 @@ def from_array(X: Any, *, names: Any = None) -> Any:
         if len(names) != A.shape[1]:
             raise ValueError(f"`names` must have one name per column: {A.shape[1]}, not {len(names)}.")
     D = Design(dense=np.asfortranarray(A), names=names)
-    # no copy was made: the caller's array, or a view of its data
+    # A view isolates shape and stride metadata while sharing the values.
     D._shared = D._dense is A and not isinstance(X, (list, tuple)) and (
         not isinstance(X, np.ndarray) or np.may_share_memory(A, X))
+    if D._shared:
+        D._dense = D._dense.view()
     return D
 
 

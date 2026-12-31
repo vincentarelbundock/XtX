@@ -43,3 +43,12 @@ def test_dense_vectors_preserve_extreme_products_and_zero_times_inf():
         with np.errstate(invalid="ignore"):
             u = np.array([np.inf, 1., 1.])
             np.testing.assert_array_equal(op @ u, ref @ u)
+
+
+def test_dense_products_use_design_shape_while_sharing_values():
+    a = np.ones((6, 1))
+    D = XtX.from_array(a)
+    a.resize((2, 3, 1))
+    a[0, 0, 0] = 2.
+    np.testing.assert_array_equal(D @ [1.], [2., 1., 1., 1., 1., 1.])
+    np.testing.assert_array_equal(D.T @ np.ones(6), [7.])
