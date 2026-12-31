@@ -13,7 +13,7 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
 
     unary <- c(exp = "exp", log = "log", log1p = "log1p", expm1 = "expm1",
                sqrt = "sqrt", abs = "abs", plogis = "expit")
-    binary <- c("+" = "add", "-" = "sub", "*" = "mul", "/" = "div", pmax = "maximum")
+    binary <- c("+" = "add", "-" = "sub", "*" = "mul", "/" = "div", "<" = "lt", pmax = "maximum")
     allowed <- c(names(unary), names(binary), "(", "{", "<-", "=", "drop", "as.vector",
                  "%*%", "return", "list", "sum", "crossprod")
     bindings <- list()

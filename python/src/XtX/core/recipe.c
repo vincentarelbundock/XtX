@@ -43,7 +43,11 @@ int xtx_row_apply(xtx_row_builder *builder, int mode, int op,
         (n == 2 && (b.step < 0 || b.step >= builder->code.nodes))) return 0;
     /* Prepared inputs are doubles. Blocks must leave scalar-only
        arithmetic, integer overflow and NumPy outer broadcasts to the host. */
-    if (mode != XTX_ROWS_PREPARED) {
+    if (mode == XTX_ROWS_PREPARED) {
+        /* A comparison supplies a numeric mask. Logical-only arithmetic
+           has different semantics in NumPy and R. */
+        if (a.type == XTX_VALUE_LOGICAL && (n == 1 || b.type == XTX_VALUE_LOGICAL)) return 0;
+    } else {
         if (n == 1 && (!a.ndim || a.type != XTX_VALUE_DOUBLE)) return 0;
         if (n == 2 && ((!a.ndim && !b.ndim) ||
             (mode == XTX_ROWS_NUMPY && a.ndim && b.ndim && a.ndim != b.ndim) ||
@@ -62,7 +66,7 @@ static int opcode(const char *name)
         {"div",XTX_EXPR_DIV}, {"neg",XTX_EXPR_NEG}, {"exp",XTX_EXPR_EXP},
         {"log",XTX_EXPR_LOG}, {"log1p",XTX_EXPR_LOG1P}, {"expm1",XTX_EXPR_EXPM1},
         {"sqrt",XTX_EXPR_SQRT}, {"abs",XTX_EXPR_ABS}, {"expit",XTX_EXPR_EXPIT},
-        {"maximum",XTX_EXPR_MAXIMUM}
+        {"maximum",XTX_EXPR_MAXIMUM}, {"lt",XTX_EXPR_LT}
     };
     for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
         if (!strcmp(name,ops[i].name)) return ops[i].code;
@@ -161,6 +165,10 @@ int xtx_recipe_compile(xtx_recipe *out, const xtx_recipe_source *src, char *erro
                 !strcmp(kind,"contract") ? 2 : -1;
         if (k < 0) return 0;
         xtx_row_term root = terms[(int)src->roots[i]];
+        if (root.type == XTX_VALUE_LOGICAL) {
+            strcpy(error,"Use a comparison as a numeric mask before reduction");
+            return 0;
+        }
         roots[i] = root.step;
         if (k != 2 && !root.ndim) {
             strcpy(error,"A sum or transpose product must reduce a row vector");

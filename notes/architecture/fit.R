@@ -25,6 +25,21 @@ logistic_products <- function(X, b, y, active, a, offset) {
     list(value = sum(loss), gradient = crossprod(X, u), hessian = crossprod(X, X * w))
 }
 
+## Same arithmetic as the downstream objective. Share exp(-abs(eta))
+## between the loss and both derivatives. Mask y once during setup.
+logistic_shared <- function(X, b, y, active, a, offset) {
+    eta <- (as.vector(X %*% b) + offset) * active
+    neg <- eta < 0
+    base <- (1 - neg) - y
+    t <- exp(-abs(eta))
+    inv <- 1 / (1 + t)
+    tail <- t * inv
+    v <- a * (log1p(t) + base * eta)
+    u <- a * (base - (1 - 2 * neg) * tail)
+    w <- a * (tail * inv)
+    list(value = sum(v), gradient = crossprod(X, u), hessian = crossprod(X, X * w))
+}
+
 poisson_products <- function(X, b, y, active, a, offset) {
     linear <- as.vector(X %*% b)
     eta <- (linear + offset) * active
@@ -95,7 +110,7 @@ newton <- function(products, b, scale) {
 ## Optional complete fits. Use the downstream products with the same
 ## Newton solver in both arms. The design and input data are available
 ## before each fit, all setup specific to either arm is timed.
-time_fits <- function(n) {
+time_fits <- function(n, matched = FALSE) {
     set.seed(2027)
     d <- data.frame(x = rnorm(n), f = factor(sample(rep_len(1:100, n))))
     X <- design_matrix(~ x + f, d)
@@ -112,8 +127,10 @@ time_fits <- function(n) {
             rows <- fit$xo_rows(2L, y, a, NULL)
             products <- function(b, second) fit$xo_products(X, b, rows, offset, second)
         } else {
-            step <- XtX:::xtx_prepare_rows(logistic_products, X,
-                fixed = list(y = y, active = as.double(a != 0)), rows = c("a", "offset"))
+            active <- a != 0
+            fun <- if (matched) logistic_shared else logistic_products
+            fixed <- if (matched) list(y = y * active, active = active) else list(y = y, active = as.double(active))
+            step <- XtX:::xtx_prepare_rows(fun, X, fixed = fixed, rows = c("a", "offset"))
             products <- function(b, second) {
                 out <- if (!second) c("value", "gradient")
                 step(b = b, a = a, offset = offset, outputs = out)
@@ -145,7 +162,7 @@ time_fits <- function(n) {
 
 if (length(args) >= 3L && args[2] == "--time") {
     options(xtx.threads = 4L)
-    time_fits(as.integer(args[3]))
+    time_fits(as.integer(args[3]), matched = length(args) >= 4L && args[4] == "matched")
     quit(save = "no")
 }
 

@@ -434,3 +434,41 @@ def test_reject_stale_source_and_scalar_sum(monkeypatch):
     monkeypatch.setattr(inspect, "getsource", lambda fun: source)
     with pytest.raises(ValueError, match="source does not match"):
         prepare(logit, np.eye(3), fixed={"y": np.ones(3)}, rows=("offset", "a"))
+
+
+def test_one_exponential_logistic_mask():
+    def shared(X, b, y):
+        eta = X @ b
+        neg = eta < 0
+        base = (1 - neg) - y
+        t = np.exp(-np.abs(eta))
+        inv = 1 / (1 + t)
+        tail = t * inv
+        u = base - (1 - 2 * neg) * tail
+        w = tail * inv
+        return dict(value=np.sum(np.log1p(t) + base * eta), gradient=X.T @ u,
+                    hessian=X.T @ (w[:, None] * X))
+
+    M = np.ones((1, 1))
+    step = prepare(shared, M, rows=("y",))
+    for eta in (-40., 0., 40.):
+        b = np.array([eta])
+        y = np.array([float(eta > 0)])
+        got = step(b=b, y=y)
+        for k, expected in shared(M, b, y).items():
+            np.testing.assert_allclose(got[k], expected, rtol=1e-13, atol=0)
+        g = step(b=b, y=y, outputs="gradient")["gradient"]
+        np.testing.assert_allclose(g, (1 - 2 * y) * expit(-abs(b)), rtol=1e-13, atol=0)
+
+
+def test_reject_non_numeric_masks():
+    def logical(X, b):
+        neg = X @ b < 0
+        return dict(value=np.sum(neg + neg))
+
+    def chained(X, b):
+        return dict(value=np.sum(1.0 * (0 < X @ b < 1)))
+
+    for fun in (logical, chained):
+        with pytest.raises(ValueError):
+            prepare(fun, np.ones((1, 1)))

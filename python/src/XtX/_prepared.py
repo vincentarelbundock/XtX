@@ -200,6 +200,8 @@ class _Function:
             return self.emit("constant", value)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return self.emit("neg", self.row(node.operand))
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Lt):
+            return self.emit("lt", self.row(node.left), self.row(node.comparators[0]))
         if isinstance(node, ast.BinOp):
             if isinstance(node.op, ast.MatMult) and _name(node.left, "X") and _name(node.right, self.beta):
                 if self.project is None:

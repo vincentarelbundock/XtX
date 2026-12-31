@@ -276,3 +276,31 @@ local({
     }
     expect_error(XtX:::xtx_prepare_rows(scalar, X), "row vector")
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    prepare <- XtX:::xtx_prepare_rows
+    shared <- function(X, b, y) {
+        eta <- as.vector(X %*% b)
+        neg <- eta < 0
+        base <- (1 - neg) - y
+        t <- exp(-abs(eta))
+        inv <- 1 / (1 + t)
+        tail <- t * inv
+        u <- base - (1 - 2 * neg) * tail
+        w <- tail * inv
+        list(value = sum(log1p(t) + base * eta), gradient = crossprod(X, u),
+             hessian = crossprod(X, X * w))
+    }
+    M <- matrix(1, 1L, 1L)
+    step <- prepare(shared, M, rows = "y")
+    for (b in c(-40, 0, 40)) {
+        y <- as.double(b > 0)
+        ref <- unlist(shared(M, b, y))
+        got <- unlist(step(b = b, y = y))
+        expect_true(all(abs(got / ref - 1) < 1e-13))
+        expect_equal(step(b = b, y = y, outputs = "gradient")$gradient / plogis(-abs(b)), 1 - 2 * y)
+    }
+    expect_error(prepare(function(X, b) list(n = sum(as.vector(X %*% b) < 0)), M), "mask")
+})
