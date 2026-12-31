@@ -68,6 +68,7 @@ SEXP xtx_gram_select_plan(SEXP, SEXP, SEXP);
 SEXP xtx_large_groups(SEXP, SEXP);
 SEXP xtx_gram_partition(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_sub_collapse(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_gram_pairs(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_gram_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_center_rows(SEXP);
 SEXP xtx_call_center_shift(SEXP);
@@ -87,6 +88,7 @@ SEXP xtx_struct_pair(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP);
 /* 3fya */
 SEXP xtx_contract_xty(SEXP, SEXP, SEXP);
+SEXP xtx_stream(SEXP, SEXP, SEXP);
 SEXP xtx_contract_mult(SEXP, SEXP, SEXP);
 SEXP xtx_contract_predict(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_contract_quad_sparse(SEXP);

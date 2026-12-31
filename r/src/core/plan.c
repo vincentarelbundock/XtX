@@ -31,7 +31,8 @@ const char *xtx_plan_name(int table, int k)
         [XTX_STEP_ROWS] = "rows", [XTX_STEP_GRAM] = "gram", [XTX_STEP_PREDICT] = "predict", [XTX_STEP_CALL] = "call",
         [XTX_STEP_SCORES] = "scores", [XTX_STEP_TOGETHER] = "together", [XTX_STEP_COPY] = "copy",
         [XTX_STEP_DROP] = "drop", [XTX_STEP_PANEL] = "panel", [XTX_STEP_SELECTION] = "selection", [XTX_STEP_DIAGONAL] = "diagonal", [XTX_STEP_COLLECT] = "collect",
-        [XTX_STEP_SOLVE] = "solve", [XTX_STEP_CONTRACTION] = "contraction"};
+        [XTX_STEP_SOLVE] = "solve", [XTX_STEP_CONTRACTION] = "contraction",
+        [XTX_STEP_STREAM] = "stream"};
 #define NAME(t) (k >= 0 && k < (int) (sizeof t / sizeof *t) ? t[k] : NULL)
     return table == 0 ? NAME(kinds) : table == 1 ? NAME(types) : table == 2 ? NAME(steps) : NULL;
 #undef NAME
@@ -761,8 +762,9 @@ static void plan_predictions(plan *P)
 
 static void run(plan *P, int i)
 {
-    if (kind(P, i) == XTX_OP_DIAGONAL && P->graph[P->at[i]] == XTX_OP_RIGHT_TRANSPOSE) {
-        int at = begin(P, XTX_STEP_CONTRACTION);
+    int producer = P->graph[P->at[i]];
+    if (kind(P, i) == XTX_OP_DIAGONAL && producer != XTX_OP_DIAGONAL) {
+        int at = begin(P, producer == XTX_OP_PRODUCT ? XTX_STEP_STREAM : XTX_STEP_CONTRACTION);
         put(&P->out, i);
         put(&P->out, input(P, i, 0));
         put(&P->out, input(P, i, 1));
@@ -951,6 +953,34 @@ static int projectable(const plan *P, int i, int demand)
     return d < 0 && is_design(type_of(P, d));
 }
 
+/* Count readers after projection: a removed covariance no longer reads
+   the left product, but each surviving diagonal does. Only a private,
+   uncomputed product can be replaced by blocks from its two inputs. */
+static void stream_products(plan *P)
+{
+    memset(P->use, 0, (size_t) P->n * sizeof(int));
+    for (int i = 0; i < P->n; i++) if (P->stage[i] >= 0 && !has(P, i, XTX_OP_DONE)) {
+        for (int j = 0; j < arity(P, i); j++) {
+            int k = input(P, i, j);
+            if (k >= 0) P->use[k]++;
+        }
+    }
+    for (int i = 0; i < P->n; i++) {
+        if (P->stage[i] < 0 || kind(P, i) != XTX_OP_DIAGONAL ||
+            P->graph[P->at[i]] != XTX_OP_RIGHT_TRANSPOSE || has(P, i, XTX_OP_KEEP_PRODUCT)) continue;
+        int m = input(P, i, 0), d = input(P, i, 1);
+        if (m < 0 || P->use[m] != 1 || has(P, m, XTX_OP_REQUESTED | XTX_OP_DONE) ||
+            kind(P, m) != XTX_OP_PRODUCT || arity(P, m) != 2 || input(P, m, 0) != d) continue;
+        const xtx_value *v = known(P, input(P, m, 1));
+        xtx_len p = known(P, d)->cols;
+        /* A deferred operand (e.g. solve) is still evaluated as written.
+           The executor checks its type and shape once it is available. */
+        if (v && (!is_number(v->type) || v->ndim != 2 || v->rows != p || v->cols != p)) continue;
+        P->at[i] = P->at[m];
+        P->stage[m] = -1;
+    }
+}
+
 /* The stage of each operation: -1 when nothing needs it, even for algebra, odd for sums over rows, which run at the
    same time as the others of their stage. */
 static void schedule(plan *P)
@@ -972,6 +1002,7 @@ static void schedule(plan *P)
        contraction needs the original product. A declined Gram panel still
        has a direct diagonal kernel, so keep that projection. */
     if (projects) {
+        int contractions = 0;
         for (int i = 0; i < P->n; i++) {
             source[i] = -1;
             if (!demand[i] || has(P, i, XTX_OP_DONE)) continue;
@@ -990,7 +1021,9 @@ static void schedule(plan *P)
             if (kind(P, i) == XTX_OP_DIAGONAL && kind(P, g) != XTX_OP_RIGHT_TRANSPOSE)
                 P->op[i] = XTX_OP_GRAM_DIAGONAL;
             P->at[i] = P->at[g];
+            contractions |= kind(P, g) == XTX_OP_RIGHT_TRANSPOSE;
         }
+        if (contractions) stream_products(P);
     }
     P->max = 0;
     for (int i = 0; i < P->n; i++) {
@@ -1035,7 +1068,8 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
               .op = mem + 10 * (size_t) n};
     for (int i = 0; i < n; i++) {
         if (m - pos < 3 || graph[pos + 1] < 0 || graph[pos + 1] > 1 || graph[pos + 2] < 0 || graph[pos + 2] > m - pos - 3 ||
-            state[i] < 0 || state[i] > 31) goto done;
+            state[i] < 0 || state[i] > 63 ||
+            ((state[i] & XTX_OP_KEEP_PRODUCT) && graph[pos] != XTX_OP_DIAGONAL)) goto done;
         P.at[i] = pos;
         P.op[i] = graph[pos];
         for (int j = 0; j < graph[pos + 2]; j++)

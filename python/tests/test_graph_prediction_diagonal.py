@@ -66,15 +66,19 @@ def test_rectangular_diagonal(rows):
         np.testing.assert_array_equal(f.compute(a), np.diag(m @ d.T))
 
 
-def test_diagonal_after_inverse_action():
+@pytest.mark.parametrize("solve", [False, True])
+def test_diagonal_after_inverse_action(solve):
     rng = np.random.default_rng(88)
     d = XtX.from_array(rng.normal(size=(201, 5)))
     expected = np.diag(d @ np.linalg.inv(d.T @ d) @ d.T)
     with XtX.design_fuse() as f:
-        v = np.linalg.inv(d.T @ d)
+        g = d.T @ d
+        v = np.linalg.solve(g, np.eye(d.p)) if solve else np.linalg.inv(g)
         z = d @ v @ d.T
         a = np.diag(z)
-        assert f._plan(f._state(a))[0][z.number] == -1
+        stages, steps = f._plan(f._state(a))
+        assert stages[z.number] == -1
+        assert dict(steps)["stream"][-1] == v.number
         np.testing.assert_allclose(f.compute(a), expected)
 
 
@@ -104,3 +108,105 @@ def test_diagonal_propagates_through_gram_transpose():
         assert [s for s, _ in steps] == ["diagonal", "collect"]
         np.testing.assert_allclose(f.compute(a), np.diag((x.T @ x).T))
         np.testing.assert_allclose(f.compute(t), (x.T @ x).T)
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_private_product_streams_and_can_be_requested_later(structured):
+    rng = np.random.default_rng(372)
+    n = 17003
+    if structured:
+        frame = pd.DataFrame(dict(x=rng.normal(size=n), g=pd.Categorical(np.arange(n) % 4)))
+        d = design_matrix("~x*g", frame)
+    else:
+        d = XtX.from_array(rng.normal(size=(n, 8)))
+    # Asymmetric and noncontiguous. Force multiple blocks with a short tail.
+    v = rng.normal(size=(d.p, d.p*2))[:, ::2]
+    left = d @ v
+    expected = np.einsum("ij,ij->i", left, np.asarray(d))
+    with XtX.design_fuse() as f:
+        m = d @ v
+        z = m @ d.T
+        a = np.diag(z.T)
+        stages, steps = f._plan(f._state(a))
+        assert stages[m.number] == stages[z.number] == -1
+        assert [name for name, _ in steps] == ["stream", "collect"]
+        result = f.compute(a)
+        assert not result.flags.writeable
+        np.testing.assert_allclose(result, expected, atol=1e-12)
+        np.testing.assert_allclose(f.compute(m), left, atol=1e-12)
+
+
+def test_shared_left_stays_live_for_a_second_consumer():
+    rng = np.random.default_rng(173)
+    d = XtX.from_array(rng.normal(size=(37, 3)))
+    v = rng.integers(-5, 5, size=(d.p, d.p))
+    with XtX.design_fuse() as f:
+        m = d @ v
+        outputs = [np.diag(m @ d.T), m.sum()]
+        stages, steps = f._plan(f._state(outputs))
+        assert stages[m.number] >= 0
+        assert "stream" not in dict(steps)
+        diag, total = f.compute(outputs)
+    np.testing.assert_allclose(diag, np.diag((d @ v) @ d.T))
+    np.testing.assert_allclose(total, (d @ v).sum())
+
+
+def test_refused_stream_retries_contraction_before_square(monkeypatch):
+    from XtX import _plan
+
+    # The operand exceeds the product bound, but the resulting left matrix is safe.
+    d = XtX.from_array(np.zeros((43, 5)))
+    v = np.full((5, 5), 1e130)
+    seen = []
+    contract = _plan.contraction
+
+    def checked(ids, get):
+        seen.append(ids)
+        return contract(ids, get)
+
+    monkeypatch.setattr(_plan, "contraction", checked)
+    with XtX.design_fuse() as f:
+        a = np.diag((d @ v) @ d.T)
+        assert "stream" in dict(f._plan(f._state(a))[1])
+        np.testing.assert_array_equal(f.compute(a), np.zeros(d.n))
+    assert len(seen) == 1
+
+
+def test_prediction_preserves_cancelling_dot_with_or_without_left():
+    # A vectorized reduction such as vecdot may group the middle terms
+    # before the first and last entries, changing zero to twelve.
+    d = XtX.from_array(np.ones((61, 16)))
+    v = np.zeros((16, 16))
+    v[0] = 1.
+    v[0, [0, -1]] = 1e16, -1e16
+    for live in (False, True):
+        with XtX.design_fuse() as f:
+            m = d @ v
+            a = np.diag(m @ d.T)
+            result = f.compute([a, m] if live else [a])[0]
+        np.testing.assert_array_equal(result, np.zeros(d.n))
+
+
+@pytest.mark.parametrize("solve", [False, True])
+@pytest.mark.parametrize("extract", [np.trace, lambda z: z.trace(), lambda z: z.diagonal()])
+def test_matrix_methods_stream_after_deferred_solve(solve, extract):
+    d = XtX.from_array(np.random.default_rng(997).normal(size=(61, 4)))
+    v = np.linalg.inv(d.T @ d)
+    expected = extract(d @ v @ d.T)
+    with XtX.design_fuse() as f:
+        g = d.T @ d
+        coeff = np.linalg.solve(g, np.eye(d.p)) if solve else np.linalg.inv(g)
+        a = extract(d @ coeff @ d.T)
+        assert "stream" in dict(f._plan(f._state(a))[1])
+        np.testing.assert_allclose(f.compute(a), expected, atol=1e-13)
+
+
+def test_structured_stream_validates_coefficients():
+    from XtX import _core
+
+    d = design_matrix("~ x", pd.DataFrame(dict(x=np.arange(6.)))).__wrapped__
+    core = d._core_design()
+    for v in (np.array(1.), np.ones(d.p), np.ones((d.p, d.p+1))):
+        with pytest.raises(ValueError):
+            _core.contract_mult(core, v, 1, True)
+    assert _core.contract_mult(core, np.full((d.p, d.p), np.inf), 1, True) is None

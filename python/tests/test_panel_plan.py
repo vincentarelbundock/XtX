@@ -101,3 +101,21 @@ def test_missing_derived_response_does_not_discard_other_results():
         got = f.compute(z)
     for a, expected in zip(got, [X.T @ (y - X @ b), X.sum(0), (X*X).sum(0)]):
         np.testing.assert_allclose(a, expected)
+
+
+@pytest.mark.parametrize("scale", [1., 1e102])
+def test_shared_multiplier_retains_product_bounds(scale):
+    X = np.asfortranarray(np.arange(202.).reshape(101, 2)/10)
+    d = XtX.from_array(X)
+    y, b = np.arange(len(X))*scale, np.ones(2)
+    with XtX.design_fuse() as f:
+        e = y - d @ b
+        # Multiplying by zero can hide a large finite value. Both
+        # reductions still require product bounds on their shared input.
+        z = [d.T @ e, XtX.gram_diagonal(d, weights=e), d.sum(), np.sum(e*0.)]
+        assert LABEL in f.explain(z, details=True)["optimizations"]
+        assert (LABEL in f.explain(z, analyze=True)["optimizations"]) == (scale == 1.)
+        got = f.compute(z)
+    e = y - X @ b
+    for a, expected in zip(got, [X.T @ e, (X*X).T @ e, X.sum(0), 0.]):
+        np.testing.assert_allclose(a, expected)

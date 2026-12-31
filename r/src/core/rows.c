@@ -1430,6 +1430,16 @@ const char *xtx_factor_quad(const xtx_rows *rows, const double *X, xtx_len rs, x
 
 /* The tile dispatcher supplies worker-local scratch for one sparse
    row. Do not start a nested reduction or allocate inside a worker. */
+void xtx_rows_dot_block(const xtx_rows *D, xtx_len first, int n, const double *left, int *cols, double *vals, double *out)
+{
+    for (int i = 0; i < n; i++) {
+        int k = row_entries(D, first+i, 0, cols, vals);
+        double sum = 0.;
+        for (int j = 0; j < k; j++) sum += left[(xtx_len)cols[j]*n+i] * vals[j];
+        out[i] = sum;
+    }
+}
+
 void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out)
 {
@@ -2247,6 +2257,110 @@ static const double *extreme_scale(const xtx_jrows *B)
     double *w = (double *) xtx_alloc((size_t) B->n, sizeof(double));
     for (xtx_len i = 0; i < B->n; i++) w[i] = s[0];
     return w;
+}
+
+/* Index pairs by their left column. A sparse row visits only the pairs
+   starting at an active entry. The right lookup is cleared at the same
+   active positions, so a wide indicator term never requires a dense scan. */
+typedef struct {
+    const xtx_jrows *A;
+    colsel left;
+    const int *right;
+    scratch *workers;
+    double *values;
+    const double **x, **y;
+    int count;
+    xtx_len stride;
+} pair_job;
+
+static xtx_len pair_rows(const void *ctx, int t, xtx_len start, xtx_len end,
+                         double budget, double *out)
+{
+    const pair_job *job = ctx;
+    if (job->x) {
+        /* Numeric terms expose their columns directly. A NULL column
+           denotes an intercept. Bound the work between interrupt checks. */
+        xtx_len rows = end - start;
+        if (rows > INT_MAX - 4) rows = INT_MAX - 4;
+        if (rows * (double) job->count > budget) {
+            rows = (xtx_len) (budget / job->count);
+            if (!rows) rows = 1;
+        }
+        if (job->stride != 1) {
+            for (xtx_len r = start; r < start + rows; r++) {
+                xtx_len off = r * job->stride;
+                for (int j = 0; j < job->count; j++) out[j] += job->x[j][off] * job->y[j][off];
+            }
+            return start + rows;
+        }
+        for (int j = 0; j < job->count; j++) {
+            const double *a = job->x[j], *b = job->y[j];
+            out[j] += b ? xtx_block_dot(a ? a + start : NULL, b + start, (int) rows)
+                        : a ? xtx_block_dot(NULL, a + start, (int) rows) : (double) rows;
+        }
+        return start + rows;
+    }
+    scratch *s = job->workers + t;
+    double *row = job->values + (size_t) t * job->A->p;
+    const int *offset = job->left.start;
+    xtx_len i = start;
+    for (; i < end && budget > 0; i++) {
+        int m = jac_entries(job->A, i, 0, s);
+        /* Missing left zeros still multiply nonfinite right entries. */
+        if (any_nonfinite(s->vals, m)) m = jac_entries(job->A, i, 1, s);
+        for (int u = 0; u < m; u++) row[s->cols[u]] = s->vals[u];
+        for (int u = 0; u < m; u++) {
+            int col = s->cols[u];
+            for (int k = offset[col]; k < offset[col + 1]; k++) {
+                int j = job->left.pos[k];
+                out[j] += s->vals[u] * row[job->right[j]];
+            }
+            budget -= offset[col + 1] - offset[col];
+        }
+        for (int u = 0; u < m; u++) row[s->cols[u]] = 0;
+        budget -= JAC_ROW_COST + m;
+    }
+    return i;
+}
+
+void xtx_dense_gram_pairs(const double *X, xtx_len n, int p, xtx_len rs, xtx_len cs,
+                          const int *ia, const int *ib, int count, int nthreads, double *out)
+{
+    if (!count) return;
+    if (count < 0 || !ia || !ib) xtx_error("invalid column pairs");
+    pair_job job = {.count = count, .stride = rs};
+    job.x = xtx_alloc(count, sizeof(*job.x));
+    job.y = xtx_alloc(count, sizeof(*job.y));
+    for (int j = 0; j < count; j++) {
+        if (ia[j] < 0 || ia[j] >= p || ib[j] < 0 || ib[j] >= p) xtx_error("column index out of range");
+        job.x[j] = X + ia[j] * cs;
+        job.y[j] = X + ib[j] * cs;
+    }
+    int T = xtx_reduce_threads(nthreads, n, 2.0 * n * count, count);
+    xtx_clear_output(out, count);
+    jac_reduce(n, T, count, out, pair_rows, &job, 0);
+}
+
+void xtx_rows_gram_pairs(const xtx_jrows *A, const int *ia, const int *ib, int count,
+                         int nthreads, double *out)
+{
+    if (!count) return;
+    if (count < 0 || !ia || !ib) xtx_error("invalid column pairs");
+    colsel left = make_colsel(A->p, ia, count), right = make_colsel(A->p, ib, count);
+    A = needed_terms(A, NULL, A->n, &left, &right, 1.0, nthreads);
+    pair_job job = {.A = A, .left = left, .right = ib, .count = count, .stride = 1};
+    job.x = numeric_sources(A, &left, count);
+    double work = job.x ? 2.0 * count : jac_scan_work(A) + count;
+    int T = xtx_reduce_threads(nthreads, A->n, A->n * work, count);
+    if (job.x) {
+        job.y = numeric_sources(A, &right, count);
+    } else {
+        job.workers = alloc_scratch(T, A->p, A->nd);
+        job.values = xtx_alloc((size_t) T * A->p, sizeof(double));
+        xtx_zero(job.values, (xtx_len) T * A->p);
+    }
+    xtx_clear_output(out, count);
+    jac_reduce(A->n, T, count, out, pair_rows, &job, 0);
 }
 
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,

@@ -108,6 +108,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_large_groups", (DL_FUNC) &xtx_large_groups, 2},
     {"xtx_gram_partition", (DL_FUNC) &xtx_gram_partition, 6},
     {"xtx_sub_collapse", (DL_FUNC) &xtx_sub_collapse, 4},
+    {"xtx_gram_pairs", (DL_FUNC) &xtx_gram_pairs, 5},
     {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 9},
     {"xtx_center_rows", (DL_FUNC) &xtx_call_center_rows, 1},
     {"xtx_center_shift", (DL_FUNC) &xtx_call_center_shift, 1},
@@ -127,6 +128,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 3},
     /* 3fya */
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
+    {"xtx_stream", (DL_FUNC) &xtx_stream, 3},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
     {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 5},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 1},

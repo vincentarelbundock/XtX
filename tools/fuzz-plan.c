@@ -3,7 +3,7 @@
    Each graph is planned as a host does it (r/R/graph.R, python/src/XtX/_graph.py): the steps are followed without data,
    some are refused, and the graph is planned again until nothing is missing. Checked: the inputs of each step are there,
    no operation is computed twice, what was requested is computed, a program over rows reads its own instructions, integers
-   are not multiplied in double, and a block of n operations has at most 2n + 1 plans. One graph in four is then damaged,
+   are not multiplied in double, and a block of n operations has at most 3n + 1 plans. One graph in four is then damaged,
    which must not crash.
 
    The graphs are of three sorts: any operations at all; those that the planner has passes for; and few vectors, integers
@@ -18,16 +18,17 @@
 #include <string.h>
 #include "xtx_core.h"
 
-enum { MOST = 14, OUTSIDE = 9, NONE = XTX_PLAN_NONE };
+enum { MOST = 14, OUTSIDE = 10, NONE = XTX_PLAN_NONE };
 enum { D = -1, DENSE = -2, X_VECTOR = -3, BETA = -5, NUMBER = -6, WHOLE = -7, MATRIX = -8 };
 
 static const xtx_value outside[OUTSIDE] = {
     {XTX_VALUE_DESIGN, 2, 100, 3, 0, 0}, {XTX_VALUE_DENSE, 2, 100, 3, 0, 0}, {XTX_VALUE_DOUBLE, 1, 100, 1, 0, 0},
     {XTX_VALUE_SCALED, 2, 100, 3, D, X_VECTOR}, {XTX_VALUE_DOUBLE, 1, 3, 1, 0, 0}, {XTX_VALUE_DOUBLE, 0, 1, 1, 0, 0},
-    {XTX_VALUE_INTEGER, 1, 100, 1, 0, 0}, {XTX_VALUE_DOUBLE, 2, 100, 2, 0, 0}, {XTX_VALUE_LOGICAL, 1, 100, 1, 0, 0}};
+    {XTX_VALUE_INTEGER, 1, 100, 1, 0, 0}, {XTX_VALUE_DOUBLE, 2, 100, 2, 0, 0}, {XTX_VALUE_LOGICAL, 1, 100, 1, 0, 0},
+    {XTX_VALUE_DOUBLE, 2, 3, 3, 0, 0}};
 
 static unsigned long long seed = 1, start;
-static long graph_number, steps_seen[XTX_STEP_CONTRACTION+1], repeated;
+static long graph_number, steps_seen[XTX_STEP_STREAM+1], repeated;
 static int n, m, plans, graph[MOST * 8], at[MOST], state[MOST], stage[MOST];
 static xtx_value value[MOST];
 
@@ -92,7 +93,7 @@ static void draw_product(int i, int few, int *vectors, int *nv, int *scaled, int
     int v = draw(3) && *nv ? vectors[draw(*nv)] : many ? PICK(X_VECTOR, WHOLE, WHOLE) : PICK(X_VECTOR, WHOLE, -9);
     int u = draw(2) && *nv ? vectors[draw(*nv)] : PICK(X_VECTOR, NUMBER, WHOLE), vector = 0;
     switch (i ? few ? PICK(1, 1, 1, 2, 3, 4, 4, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15) : draw(16) : 0) {
-        case 0: operation(i, XTX_OP_PRODUCT, 2, d, BETA); vector = 1; break;
+        case 0: operation(i, XTX_OP_PRODUCT, 2, d, draw(4) ? BETA : -10); vector = 1; break;
         case 1: operation(i, few ? PICK(XTX_EXPR_MUL, XTX_EXPR_ADD) : XTX_EXPR_ADD + draw(5), 2, v, u); vector = 1; break;
         case 2: operation(i, XTX_EXPR_NEG + draw(9), 1, v, 0); vector = 1; break;
         case 3: operation(i, PICK(XTX_OP_GRAM, XTX_OP_GRAM_DIAGONAL), 1 + !!draw(4), d, v); break;
@@ -138,6 +139,7 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
                 for (int j = 1; j < len; j++) set[sets++] = a[j];
                 own = sets;
                 break;
+            case XTX_STEP_STREAM:
             case XTX_STEP_CONTRACTION:
                 NEED(a[1], "missing left matrix"); NEED(a[2], "missing right design");
                 set[sets++] = a[0];
@@ -218,7 +220,7 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
             case XTX_STEP_COLLECT: for (int j = 0; j < len; j++) NEED(a[j], "a result is missing"); break;
         }
         if (own && !draw(4)) {
-            for (int j = 0; j < own; j++) state[set[j]] |= XTX_OP_DECLINED;
+            for (int j = 0; j < own; j++) state[set[j]] |= step == XTX_STEP_STREAM ? XTX_OP_KEEP_PRODUCT : XTX_OP_DECLINED;
             return 1;
         }
         for (int j = 0; j < sets; j++) {
@@ -263,7 +265,7 @@ int main(int argc, char **argv)
         for (plans = 0; again;) {
             int *p = xtx_plan(n, m, graph, state, OUTSIDE, outside, value, recycle, stage, &size);
             if (!p) fail("no plan", 0, NULL, 0);
-            if (++plans > 2 * n + 1) fail("too many plans", plans, p, size);
+            if (++plans > 3 * n + 1) fail("too many plans", plans, p, size);
             again = follow(p, size, first, computed, integers);
             free(p);
         }
@@ -276,7 +278,7 @@ int main(int argc, char **argv)
         }
     }
     printf("%ld graphs, at most %d plans, %ld operations computed again\n", graphs, most, repeated);
-    for (int k = XTX_STEP_AGAIN; k <= XTX_STEP_CONTRACTION; k++) printf("%s %ld  ", xtx_plan_name(2, k), steps_seen[k]);
+    for (int k = XTX_STEP_AGAIN; k <= XTX_STEP_STREAM; k++) printf("%s %ld  ", xtx_plan_name(2, k), steps_seen[k]);
     puts("");
     return 0;
 }

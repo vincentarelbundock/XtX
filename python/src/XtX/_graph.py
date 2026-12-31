@@ -171,6 +171,22 @@ def _crossprod(x, *args, **kw):
 _MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
 
 
+def _matrix_operand(value):
+    """Prove two-dimensionality without asking a deferred value for its shape."""
+    while isinstance(value, _Node):
+        if value.value is not _missing:
+            value = value.value
+            break
+        if not value.kw and value.fun is np.linalg.inv and len(value.args) == 1:
+            value = value.args[0]
+        elif (not value.kw and value.fun is np.linalg.solve and len(value.args) == 2
+              and type(value.args[1]) is np.ndarray and value.args[1].ndim == 2):
+            value = value.args[0]
+        else:
+            return _matrix_product(value)
+    return type(value) is np.ndarray and value.ndim == 2
+
+
 def _matrix_product(node):
     """Products known to produce an ordinary two-dimensional ndarray."""
     while (node.fun is _transpose or node.fun is np.transpose) and len(node.args) == 1 and not node.kw:
@@ -187,8 +203,7 @@ def _matrix_product(node):
         a, b = node.args
         if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
                 and a.fun is operator.matmul and type(a.args[0]) is Design):
-            v = a.args[1]
-            return type(v) is np.ndarray and v.ndim == 2
+            return _matrix_operand(a.args[1])
         return type(a) is Transposed and type(b) is Design and a.design is b
     return False
 
@@ -595,7 +610,7 @@ class Scope(dict):
             state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
         ready = set()
         for step, ids in self._plan(state)[1]:
-            if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction"):
+            if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction", "stream"):
                 if step == "predict":
                     ans = planner.predict(ids, nodes)
                 elif step == "selection":
@@ -616,7 +631,8 @@ class Scope(dict):
                         own = (*own, *ids[12:12 + ids[11]])
                     for i in own:
                         if i >= 0:
-                            state[i] |= 8
+                            # A failed stream can still contract a materialized left operand.
+                            state[i] |= 32 if step == "stream" else 8
                     return True
                 for i, x in ans.items():
                     if nodes[i].fun is np.diag or nodes[i].fun is np.diagonal:

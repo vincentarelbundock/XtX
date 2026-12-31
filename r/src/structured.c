@@ -403,6 +403,18 @@ SEXP xtx_contract_xty(SEXP x, SEXP Y_, SEXP nthreads_)
     return out;
 }
 
+/* Matching rows of the private product X V and X. */
+SEXP xtx_stream(SEXP x, SEXP V, SEXP threads)
+{
+    sctx S;
+    PROTECT(build_sctx(&S, x));
+    if (!isReal(V) || !isMatrix(V) || nrows(V) != S.p || ncols(V) != S.p) error("non-conformable arguments");
+    SEXP out = PROTECT(allocVector(REALSXP, S.n));
+    int ok = xtx_core_stream(&S, REAL_RO(V), XTX_ROWS_SEQUENTIAL, asInteger(threads), REAL(out));
+    UNPROTECT(2);
+    return ok ? out : R_NilValue;
+}
+
 /* X B (n x K), B a p x K double matrix. */
 SEXP xtx_contract_mult(SEXP x, SEXP B_, SEXP nthreads_)
 {

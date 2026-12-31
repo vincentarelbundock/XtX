@@ -1416,6 +1416,84 @@ done:
 static PyObject *py_quad_sel(PyObject *self, PyObject *args) { return py_subset(args, 1); }
 static PyObject *py_collapse(PyObject *self, PyObject *args) { return py_subset(args, 0); }
 
+/* Gram entries at aligned index pairs. Validate a private snapshot before
+   releasing the GIL so a change to either selector cannot invalidate it. */
+typedef struct {
+    const sctx *S;
+    const double *X;
+    xtx_len n, rs, cs;
+    const int *pairs;
+    int count, threads, p, moments;
+    double *out;
+} gram_pairs_job;
+
+static void do_gram_pairs(void *v)
+{
+    gram_pairs_job *a = v;
+    if (a->X) {
+        xtx_dense_gram_pairs(a->X, a->n, a->p, a->rs, a->cs, a->pairs,
+            a->pairs + a->count, a->count, a->threads, a->out);
+        return;
+    }
+    /* Like gram(), the Python caller has checked structured eligibility. */
+    if (a->moments && xtx_core_struct_pairs(a->S, a->pairs, a->pairs + a->count,
+                                             a->count, a->threads, a->out)) return;
+    xtx_rows *rows = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
+    xtx_jrows J;
+    xtx_jrows_init(&J, rows, NULL, a->S->n, NULL, NULL, a->S->n);
+    xtx_rows_gram_pairs(&J, a->pairs, a->pairs + a->count, a->count, a->threads, a->out);
+}
+
+static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
+{
+    gram_pairs_job job = {0};
+    PyObject *x, *indices, *out = NULL;
+    if (!PyArg_ParseTuple(args, "OOi|p", &x, &indices, &job.threads, &job.moments)) return NULL;
+    if (PyArray_Check(x)) {
+        PyArrayObject *X = (PyArrayObject *)x;
+        if (PyArray_NDIM(X) != 2 || PyArray_DIM(X, 1) > INT_MAX || PyArray_TYPE(X) != NPY_DOUBLE ||
+            !PyArray_ISALIGNED(X) || !PyArray_ISNOTSWAPPED(X)) {
+            PyErr_SetString(PyExc_ValueError, "expected an aligned native double matrix");
+            return NULL;
+        }
+        job.X = PyArray_DATA(X);
+        job.n = PyArray_DIM(X, 0);
+        job.p = (int)PyArray_DIM(X, 1);
+        job.rs = PyArray_STRIDE(X, 0)/(npy_intp)sizeof(double);
+        job.cs = PyArray_STRIDE(X, 1)/(npy_intp)sizeof(double);
+    } else {
+        const design *D;
+        if (!a_design(x, &D)) return NULL;
+        job.S = &D->S;
+        job.p = job.S->p;
+    }
+    PyArrayObject *pairs = (PyArrayObject *)PyArray_FromAny(indices, PyArray_DescrFromType(NPY_INT32),
+        2, 2, NPY_ARRAY_CARRAY_RO | NPY_ARRAY_ENSURECOPY, NULL);
+    if (!pairs) return NULL;
+    npy_intp count = PyArray_DIM(pairs, 1);
+    if (PyArray_DIM(pairs, 0) != 2 || count > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "expected two rows of paired Gram indices");
+        goto done;
+    }
+    job.pairs = PyArray_DATA(pairs);
+    for (npy_intp i = 0; i < PyArray_SIZE(pairs); i++) {
+        if (job.pairs[i] < 0 || job.pairs[i] >= job.p) {
+            PyErr_SetString(PyExc_IndexError, "Gram index out of range");
+            goto done;
+        }
+    }
+    out = PyArray_EMPTY(1, &count, NPY_FLOAT64, 0);
+    if (out && count) {
+        job.count = (int)count;
+        job.threads = threads_of(job.threads);
+        job.out = PyArray_DATA((PyArrayObject *)out);
+        if (run_core(do_gram_pairs, &job) < 0) Py_CLEAR(out);
+    }
+done:
+    Py_DECREF(pairs);
+    return out;
+}
+
 static void do_gram_sel(void *v)
 {
     gram_sel_job *a = v;
@@ -1556,8 +1634,14 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
 
 typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job;
 static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a->T, a->o); }
-typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
+typedef struct { const sctx *S; const double *B; int K, T; double *o; int ok; } cmult_job;
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
+static void do_stream(void *v)
+{
+    cmult_job *a = v;
+    /* As for do_cmult, the caller has checked structured eligibility. */
+    a->ok = xtx_core_stream(a->S, a->B, XTX_ROWS_FORMULAIC, a->T, a->o);
+}
 typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
 static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
 
@@ -1589,27 +1673,32 @@ fail:
     return NULL;
 }
 
-/* contract_mult(design, B, threads): X B (n x K), B p x K. */
+/* X B (n x K), or its matching row dots with X for a private product. */
 static PyObject *py_contract_mult(PyObject *self, PyObject *args)
 {
-    int nthreads;
+    int nthreads, stream = 0;
     PyObject *B_o, *out = NULL;
     PyArrayObject *B = NULL;
     const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &B_o, &nthreads)) return NULL;
+    if (!PyArg_ParseTuple(args, "O&Oi|p", a_design, &D, &B_o, &nthreads, &stream)) return NULL;
     Py_ssize_t n = D->S.n;
     int p = D->S.p;
-    B = as_array(B_o, NPY_FLOAT64, 1, 1);
+    B = as_array(B_o, NPY_FLOAT64, 1, 2);
     if (!B) goto fail;
     if (PyArray_DIM(B, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row of B per column of the design"); goto fail; }
     int K = PyArray_NDIM(B) == 2 ? (int) PyArray_DIM(B, 1) : 1;
+    if (stream && (PyArray_NDIM(B) != 2 || PyArray_DIM(B, 1) != p)) {
+        PyErr_SetString(PyExc_ValueError, "streaming requires a square coefficient matrix");
+        goto fail;
+    }
     npy_intp dims[2] = {n, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    out = PyArray_EMPTY(stream ? 1 : 2, dims, NPY_FLOAT64, 1);
     if (!out) goto fail;
     {
 	cmult_job job = {&D->S, (const double *) PyArray_DATA(B), K, threads_of(nthreads),
-			 (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cmult, &job) < 0) goto fail;
+			 (double *) PyArray_DATA((PyArrayObject *) out), 0};
+	if (run_core(stream ? do_stream : do_cmult, &job) < 0) goto fail;
+        if (stream && !job.ok) Py_SETREF(out, Py_NewRef(Py_None));
     }
     Py_XDECREF(B);
     return out;
@@ -4384,6 +4473,7 @@ static PyMethodDef methods[] = {
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
+    {"gram_pairs", py_gram_pairs, METH_VARARGS, "Gram entries at paired column indices."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},

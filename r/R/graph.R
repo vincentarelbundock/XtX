@@ -362,7 +362,8 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
     kept <- done <- vapply(nodes, function(x) x$done, NA)
-    declined <- dropped <- logical(length(nodes))
+    declined <- integer(length(nodes))
+    dropped <- logical(length(nodes))
     ## A requested score matrix must cross the wire anyway. Keep that copy
     ## for its Gram, but leave the SQL expression available for lookups.
     scores <- vector("list", length(nodes))
@@ -381,13 +382,13 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     repeat {
         ask <- FALSE
         ready <- integer()
-        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined + 16L * dropped
+        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + declined + 16L * dropped
         plan <- xtx_plan_steps(graph, state)$steps
         for (s in seq_along(plan)) {
             step <- names(plan)[s]
             ids <- plan[[s]]
             at <- ids + 1L # (the places in `nodes`)
-            if (!step %in% c("rows", "panel", "gram", "predict", "copy", "selection", "contraction")) {
+            if (!step %in% c("rows", "panel", "gram", "predict", "copy", "selection", "contraction", "stream")) {
                 switch(step,
                     again = ask <- TRUE,
                     counts = context$counts <- lapply(
@@ -431,6 +432,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                 next
             }
             several <- switch(step,
+                stream = xtx_step_contraction(ids, get, stream = TRUE),
                 contraction = xtx_step_contraction(ids, get),
                 selection = xtx_step_selection(ids, get, nodes),
                 panel = xtx_step_panel(ids, get, nodes),
@@ -442,7 +444,9 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             if (is.null(several)) {
                 ## The rest of the plan needs these: run them apart.
                 own <- switch(step, selection = seq_along(ids)[-1L], panel = 4L + seq_len(ids[4L]), rows = c(1:3, 12L + seq_len(ids[12L])), predict = 1:2, 1L)
-                declined[at[own[ids[own] >= 0L]]] <- TRUE
+                target <- at[own[ids[own] >= 0L]]
+                ## A failed stream can still contract a materialized left product.
+                declined[target] <- bitwOr(declined[target], if (step == "stream") 32L else 8L)
                 ask <- TRUE
                 break
             }

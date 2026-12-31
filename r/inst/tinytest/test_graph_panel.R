@@ -58,3 +58,20 @@ got <- design_fuse({
     list(crossprod(D, i - D %*% b), colSums(D), gram_diagonal(D, weights = w))
 })
 expect_equal(got, list(crossprod(D, i - D %*% b), colSums(D), gram_diagonal(D, weights = w)))
+
+## A derived register feeding several products retains the stricter
+## product bounds, even if another consumer multiplies it by zero.
+D <- design_matrix(matrix(as.double(0:201) / 10, nrow = 101L))
+b <- c(1, 1)
+for (s in c(1, 1e102)) {
+    y <- (0:100) * s
+    got <- design_fuse({
+        e <- y - D %*% b
+        z <- list(crossprod(D, e), gram_diagonal(D, weights = e), colSums(D), sum(e * 0))
+        report <- design_explain(z, analyze = TRUE)
+        list(z, report$optimizations)
+    })
+    expect_identical("tiled row expressions" %in% got[[2L]], s == 1)
+    e <- y - D %*% b
+    expect_equal(got[[1L]], list(crossprod(D, e), gram_diagonal(D, weights = e), colSums(D), sum(e * 0)))
+}

@@ -41,11 +41,7 @@ xtx_plan_kind <- function(op, args) {
         },
         colSums = if (inherits(x, "xtx_matrix") && n == 3L && identical(args[[2L]], FALSE) &&
             (identical(args[[3L]], 1L) || identical(args[[3L]], 1))) list("colsum", args[1L]),
-        `[` = if (xtx_graph_node(x) && !isTRUE(x$graph$compress) &&
-            (n == 3L && is.null(nms) || n == 4L && identical(nms, c("", "", "", "drop")) &&
-             (identical(args[[4L]], FALSE) || identical(args[[4L]], TRUE))) &&
-            xtx_selection_index(args[[2L]]) && xtx_selection_index(args[[3L]]) &&
-            !(identical(args[[2L]], quote(expr = )) && identical(args[[3L]], quote(expr = ))))
+        `[` = if (xtx_graph_node(x) && !isTRUE(x$graph$compress) && xtx_selection_supported(args))
             list("selection", args[1L]),
         diag = if (n == 1L) list("diagonal", args),
         gram_diagonal = list("gram_diagonal", c(args[1L], if (!is.null(args[[2L]])) args[2L])),
@@ -131,7 +127,8 @@ xtx_plan_shared <- function(graph, record) {
 }
 
 ## The stages and the steps of the block. `state` has one number for each
-## operation: requested 1, done 2, fresh 4, declined 8, dropped 16.
+## operation: requested 1, done 2, fresh 4, declined 8, dropped 16,
+## keep a streamed product 32.
 xtx_plan_steps <- function(graph, state) {
     nodes <- graph$nodes
     value <- matrix(0, 6L, length(nodes))
@@ -289,28 +286,44 @@ xtx_step_solves <- function(nodes) {
     }, warning = function(w) NULL, error = function(e) NULL)
 }
 
-## diag(M %*% t(D)). Preserve the written left product, including any
-## solves. Only the final multiplication contracts matching rows. Its
-## second axis has no names because xtx_mult() removes design row names.
-xtx_step_contraction <- function(ids, get) {
-    M <- get(ids[2L])
-    D <- get(ids[3L])
-    if (!is.matrix(M) || is.object(M) || !is.numeric(M) || ncol(M) != ncol(D)) return(NULL)
+## diag(M %*% t(D)). A private M = D %*% V can be produced a block
+## at a time. Keep the written multiplication order even for asymmetric V.
+xtx_step_contraction <- function(ids, get, stream = FALSE) {
+    D <- get(if (stream) ids[2L] else ids[3L])
+    M <- get(if (stream) ids[3L] else ids[2L])
+    p <- ncol(D)
+    if (is.object(M) || !is.matrix(M) || !is.numeric(M) || ncol(M) != p ||
+        (stream && nrow(M) != p)) return(NULL)
     if (!is.double(M)) storage.mode(M) <- "double"
-    if (!xtx_safe_product(M)) return(NULL)
     dense <- identical(D$path, "dense")
-    bounded <- !dense && xtx_struct_ok(D)
-    n <- min(nrow(M), nrow(D))
+    bounded <- !dense && xtx_struct_ok(D, sums = TRUE)
+    if (stream && (!dense || (is.double(D$dense) && identical(getOption("matprod"), "default")))) {
+        ## The tile kernels form each block of D V in ordinary product
+        ## order and consume it immediately, including for mixed designs.
+        if (dense) {
+            if (!xtx_safe_product(D$dense)) return(NULL)
+            z <- .Call(C_xtx_dense_quad, D$dense, M, design_threads())
+        } else {
+            if (!bounded) return(NULL)
+            z <- .Call(C_xtx_stream, D, M, design_threads())
+        }
+        if (is.null(z)) return(NULL)
+        return(list(ids[1L], list(z)))
+    }
+    if (!xtx_safe_product(M)) return(NULL)
+    n <- if (stream) nrow(D) else min(nrow(M), nrow(D))
     out <- numeric(n)
-    ones <- rep.int(1, ncol(D))
-    step <- .Call(C_xtx_repair_rows, ncol(D))
+    ones <- rep.int(1, p)
+    step <- .Call(C_xtx_repair_rows, p)
     for (k in seq(1L, length.out = ceiling(n / step), by = step)) {
         rows <- k:min(n, k + step - 1)
         X <- if (dense) D$dense[rows, , drop = FALSE] else as.matrix(xtx_rows(D, rows, FALSE))
         if (!bounded && !xtx_safe_product(X)) return(NULL)
+        left <- if (stream) X %*% M else M[rows, , drop = FALSE]
+        if (stream && !xtx_safe_product(left)) return(NULL)
         ## Use the matrix product accumulator. The extended precision of
         ## rowSums can change the result of a cancelling dot product.
-        out[rows] <- (M[rows, , drop = FALSE] * X) %*% ones
+        out[rows] <- (left * X) %*% ones
     }
     list(ids[1L], list(out))
 }
@@ -345,36 +358,77 @@ xtx_step_copy <- function(ids, get, nodes) {
     list(ids[1L], list(G))
 }
 
-## Rectangular Gram readers. Keep indexing conventions in R. The planner
-## combines the live readers of a single producer before any work runs.
-xtx_selection_index <- function(a) {
-    if (identical(a, quote(expr = ))) return(TRUE)
-    typeof(a) %in% c("integer", "double") && is.null(attributes(a)) && length(a) &&
+## Only unambiguous indices enter the planner. Let ordinary subsetting
+## handle negative, logical, missing and out-of-range indices and classes.
+xtx_selection_index <- function(a, single = FALSE) {
+    if (identical(a, quote(expr = ))) return(!single)
+    if (is.object(a) || !length(a)) return(FALSE)
+    if (!is.null(dim(a)) && !(single && is.matrix(a) && ncol(a) == 2L)) return(FALSE)
+    if (is.character(a)) return((!single || is.matrix(a)) && !anyNA(a) && all(nzchar(a)))
+    typeof(a) %in% c("integer", "double") &&
         all(is.finite(a) & a > 0 & a <= .Machine$integer.max & a == trunc(a))
+}
+
+xtx_selection_supported <- function(args) {
+    n <- length(args)
+    nm <- names(args)
+    if (!is.null(nm)) {
+        if (!identical(nm, c(rep.int("", n - 1L), "drop")) ||
+            !(identical(args[[n]], FALSE) || identical(args[[n]], TRUE))) return(FALSE)
+        n <- n - 1L
+    }
+    if (n == 2L) return(xtx_selection_index(args[[2L]], TRUE))
+    if (n != 3L) return(FALSE)
+    xtx_selection_index(args[[2L]]) && xtx_selection_index(args[[3L]]) &&
+        !(identical(args[[2L]], quote(expr = )) && identical(args[[3L]], quote(expr = )))
+}
+
+## Collapse symmetric duplicate coordinates without flattening the indices
+## into a potentially inexact double or building a Cartesian product.
+xtx_selection_pairs <- function(x, i, j) {
+    a <- pmin.int(i, j)
+    b <- pmax.int(i, j)
+    ord <- order(a, b, method = "radix")
+    a <- a[ord]
+    b <- b[ord]
+    first <- c(TRUE, diff(a) != 0L | diff(b) != 0L)
+    structured <- xtx_struct_ok(x)
+    if (identical(x$path, "dense")) {
+        x <- x$dense
+        if (!is.double(x)) storage.mode(x) <- "double"
+    }
+    v <- .Call(C_xtx_gram_pairs, x, a[first], b[first], structured, design_threads())
+    out <- numeric(length(i))
+    out[ord] <- v[cumsum(first)]
+    out
 }
 
 xtx_step_selection <- function(ids, get, nodes) {
     x <- get(ids[1L])
     readers <- ids[-1L]
+    p <- ncol(x)
+    dn <- colnames(x)
+    index <- function(a) {
+        if (identical(a, quote(expr = ))) return(NULL)
+        if (is.character(a)) match(a, dn) else as.integer(a)
+    }
     keys <- lapply(nodes[readers + 1L], function(node) {
         args <- node$args
-        list(i = if (!identical(args[[2L]], quote(expr = ))) as.integer(args[[2L]]),
-             j = if (!identical(args[[3L]], quote(expr = ))) as.integer(args[[3L]]),
+        if (length(args) == 2L || length(args) == 3L && !is.null(names(args))) {
+            a <- args[[2L]]
+            if (is.matrix(a)) return(list(i = index(a[, 1L]), j = index(a[, 2L]), pair = TRUE))
+            a <- as.integer(a) - 1L
+            return(list(i = a %% p + 1L, j = a %/% p + 1L, pair = TRUE))
+        }
+        list(i = index(args[[2L]]), j = index(args[[3L]]),
              drop = if (length(args) == 4L) args[[4L]] else TRUE)
     })
-    p <- ncol(x)
-    if (any(vapply(keys, function(k) any(c(k$i, k$j) > p), NA))) return(NULL)
-    dn <- colnames(x)
-    ## One rectangular kernel per shared axis. Never enlarge unrelated
-    ## single cells into a Cartesian product.
-    block <- function(i, j) {
-        z <- xtx_gram_sel(x, cx = i, cy = j)
-        dimnames(z) <- list(if (is.null(i)) dn else dn[i], if (is.null(j)) dn else dn[j])
-        z
-    }
-    ## Symmetry lets row and column readers share the same axis.
-    ## Use the native response kernel when the right side fits in one
-    ## existing scratch block. Otherwise stream selected row entries.
+    if (any(vapply(keys, function(k) {
+        v <- c(k$i, k$j)
+        anyNA(v) || any(v > p)
+    }, NA))) return(NULL)
+    ## A row and the corresponding column use one response. Keep the
+    ## existing scratch budget when preparing several responses.
     axes <- unique(unlist(lapply(keys, function(k) {
         if (is.null(k$i)) k$j else if (is.null(k$j)) k$i
     })))
@@ -384,17 +438,79 @@ xtx_step_selection <- function(ids, get, nodes) {
             crossprod(x$dense, x$dense[, axes, drop = FALSE])
         } else if (fits && xtx_struct_ok(x)) {
             crossprod(x, xtx_p_columns(x, axes))
-        } else block(NULL, axes)
+        } else xtx_gram_sel(x, cy = axes)
         dimnames(C) <- list(dn, dn[axes])
     }
-    answers <- lapply(keys, function(k) {
+    ## Whole columns can supply rows and rectangles in either orientation.
+    ## A lone rectangle can keep its specialized kernel. Combine all other
+    ## requests into one vector of coordinates, including partial overlaps.
+    answers <- vector("list", length(keys))
+    pending <- logical(length(keys))
+    for (s in seq_along(keys)) {
+        k <- keys[[s]]
         i <- k$i
         j <- k$j
-        if (is.null(i)) return(C[, match(j, axes), drop = k$drop])
-        if (is.null(j)) return(t(C[, match(i, axes), drop = FALSE])[, , drop = k$drop])
-        if (all(j %in% axes)) return(C[i, match(j, axes), drop = k$drop])
-        if (all(i %in% axes)) return(t(C[j, match(i, axes), drop = FALSE])[, , drop = k$drop])
-        block(i, j)[, , drop = k$drop]
+        if (is.null(i)) {
+            answers[[s]] <- C[, match(j, axes), drop = k$drop]
+        } else if (is.null(j)) {
+            answers[[s]] <- t(C[, match(i, axes), drop = FALSE])[, , drop = k$drop]
+        } else if (!isTRUE(k$pair) && all(j %in% axes)) {
+            answers[[s]] <- C[i, match(j, axes), drop = k$drop]
+        } else if (!isTRUE(k$pair) && all(i %in% axes)) {
+            answers[[s]] <- t(C[j, match(i, axes), drop = FALSE])[, , drop = k$drop]
+        } else {
+            pending[s] <- TRUE
+        }
+    }
+    pending <- which(pending)
+    if (!length(pending)) return(list(readers, answers))
+    coords <- keys[pending]
+    if (length(coords) == 1L && !isTRUE(coords[[1L]]$pair)) {
+        k <- coords[[1L]]
+        u <- unique(k$i)
+        v <- unique(k$j)
+        if (!any(u %in% axes) && !any(v %in% axes)) {
+            z <- xtx_gram_sel(x, cx = u, cy = v)
+            dimnames(z) <- list(dn[u], dn[v])
+            answers[[pending]] <- z[match(k$i, u), match(k$j, v), drop = k$drop]
+            return(list(readers, answers))
+        }
+    }
+    ## Expand only explicit Cartesian requests. Paired and linear readers
+    ## already have one i and j per requested cell.
+    coords <- lapply(coords, function(k) {
+        if (isTRUE(k$pair)) return(k)
+        list(i = rep.int(k$i, length(k$j)), j = rep(k$j, each = length(k$i)))
     })
+    i <- unlist(lapply(coords, `[[`, "i"), use.names = FALSE)
+    j <- unlist(lapply(coords, `[[`, "j"), use.names = FALSE)
+    out <- numeric(length(i))
+    if (length(axes)) {
+        a <- match(i, axes)
+        b <- match(j, axes)
+        ia <- !is.na(a)
+        ib <- !is.na(b)
+        out[ia] <- C[cbind(j[ia], a[ia])]
+        out[ib] <- C[cbind(i[ib], b[ib])]
+        need <- which(!ia & !ib)
+    } else need <- seq_along(i)
+    if (length(need)) {
+        if (length(need) > .Machine$integer.max || !identical(x$path, "dense") && !kernel_ok(x)) return(NULL)
+        out[need] <- xtx_selection_pairs(x, i[need], j[need])
+    }
+    pos <- 0L
+    for (a in seq_along(pending)) {
+        s <- pending[a]
+        k <- keys[[s]]
+        n <- length(coords[[a]]$i)
+        z <- out[pos + seq_len(n)]
+        pos <- pos + n
+        if (!isTRUE(k$pair)) {
+            dim(z) <- c(length(k$i), length(k$j))
+            dimnames(z) <- list(dn[k$i], dn[k$j])
+            z <- z[, , drop = k$drop]
+        }
+        answers[[s]] <- z
+    }
     list(readers, answers)
 }

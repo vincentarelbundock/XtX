@@ -567,8 +567,10 @@ double xtx_block_dot(const double *x, const double *y, int nb);
    entries each. A root of -1 supplies ones. Output buffers are distinct,
    owned by the host and discarded together on a zero return. */
 xtx_len xtx_panel_length(int kind, xtx_len n, int p);
-/* Validate input finiteness and direct multiplier bounds before xtx_panel_run, before any design conversion. */
-int xtx_panel_inputs(const xtx_expr_program *prog, int count, const int *kind, const int *root);
+/* Prepare a newly initialized program for this panel before any design conversion.
+   Check borrowed inputs now and mark computed multipliers for checks in the worker.
+   Keep the same inputs and output specifications through xtx_panel_run. */
+int xtx_panel_inputs(xtx_expr_program *prog, int count, const int *kind, const int *root);
 int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
                   const double *beta, const xtx_expr_program *prog, int count,
                   const int *kind, const int *root, double **out, int threads);
@@ -633,6 +635,10 @@ void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const 
 
 /* out = X'Y (p x K); Y n x K, or NULL: the column sums of X (K = 1). */
 void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *out);
+
+/* diag((X V) X') for a bounded structured design. Retains the X V
+   multiplication order. Returns zero if a left block is unsafe. */
+int xtx_core_stream(const sctx *S, const double *V, int order, int nthreads, double *o);
 
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
@@ -746,6 +752,8 @@ void xtx_expand_rows(xtx_partition g, xtx_len n, double *out);
 const char *xtx_factor_quad(const xtx_rows *rows, const double *X, xtx_len rs, xtx_len cs,
                             xtx_len n, int p, const double *R, const int *pivot,
                             xtx_partition g, int threads, double *out);
+/* Dot each row of the block with the matching design row. */
+void xtx_rows_dot_block(const xtx_rows *D, xtx_len first, int n, const double *left, int *cols, double *vals, double *out);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
@@ -782,6 +790,16 @@ void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out,
                           const double *b, double *xb);
+/* Selected pairs of zero-based columns of one design. The result has
+   count entries, including duplicates, in the order supplied. */
+/* Structured projection requires a design eligible for the structured
+   Gram kernel. Returns zero when the row kernel should handle it. */
+int xtx_core_struct_pairs(const sctx *S, const int *ia, const int *ib, int count,
+                          int nthreads, double *out);
+void xtx_dense_gram_pairs(const double *X, xtx_len n, int p, xtx_len rs, xtx_len cs,
+                          const int *ia, const int *ib, int count, int nthreads, double *out);
+void xtx_rows_gram_pairs(const xtx_jrows *A, const int *ia, const int *ib, int count,
+                         int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never
@@ -1275,8 +1293,10 @@ enum {
 /* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
    request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this
    request, and a step dropped it. An operation that is needed again after that gets a plan without passes, which is the
-   last one, so that every other plan computes an operation for the first time or declines one: there are at most 2n + 1. */
-enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8, XTX_OP_DROPPED = 16 };
+   last one, so that every other plan computes an operation for the first time or declines one: at most 3n + 1 plans
+   including a separate refusal of streaming before a contraction. */
+enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8, XTX_OP_DROPPED = 16,
+       XTX_OP_KEEP_PRODUCT = 32 };
 /* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
    design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
 enum {
@@ -1310,7 +1330,8 @@ enum {
     XTX_STEP_DIAGONAL,          /* diagonal result, design, weights or NONE */
     XTX_STEP_COLLECT,		/* turn the values of these requested operations into what the caller gets */
     XTX_STEP_SOLVE,             /* adjacent default solves on the same producer, in call order */
-    XTX_STEP_CONTRACTION        /* main diagonal result, M, D for diag(M D') */
+    XTX_STEP_CONTRACTION,       /* main diagonal result, M, D for diag(M D') */
+    XTX_STEP_STREAM             /* main diagonal result, D, V for diag((D V) D') */
 };
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */

@@ -306,6 +306,30 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
     return out;
 }
 
+/* Only the requested pairs, in matching order, with one-based selectors. */
+SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads)
+{
+    int count = LENGTH(ia), nt = asInteger(threads);
+    if (count != LENGTH(ib)) error("one column per row index");
+    SEXP out = PROTECT(allocVector(REALSXP, count));
+    if (isMatrix(x)) {
+        if (!isReal(x)) error("expected a double matrix");
+        int n = nrows(x), p = ncols(x);
+        const int *a = selected_cols(ia, p), *b = selected_cols(ib, p);
+        xtx_dense_gram_pairs(REAL_RO(x), n, p, 1, n, a, b, count, nt, REAL(out));
+    } else {
+        rjac A;
+        PROTECT(build_jac(&A, x));
+        const int *a = selected_cols(ia, A.J.p), *b = selected_cols(ib, A.J.p);
+        if (asLogical(structured) != TRUE ||
+            !xtx_core_struct_pairs(&A.S[0], a, b, count, nt, REAL(out)))
+            xtx_rows_gram_pairs(&A.J, a, b, count, nt, REAL(out));
+        UNPROTECT(1);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 /* A[, ca]' diag(w) B[, cb], per group with grp (see xtx_rows_gram_sel()):
    ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
    is NULL too).  w, grp: NULL or one value per computed row.  Returns an

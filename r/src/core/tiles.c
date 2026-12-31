@@ -729,6 +729,8 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
 
 /* Row expression programs are immutable after validation. Instructions
    borrow their input vectors. A zero stride in a broadcasts one scalar. */
+enum { CHECK_NONE, CHECK_FINITE, CHECK_PRODUCT };
+
 int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
                   int inputs, const double *const *values, const int *const *integers,
                   const xtx_len *lengths, int g, int h, int sum)
@@ -770,19 +772,21 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
            (e.g. the denominator of a division). Always range-check the
            final product multipliers separately. */
         if (op == XTX_EXPR_ADD || op == XTX_EXPR_SUB || op == XTX_EXPR_MUL) {
-            p->steps[a].check = 0;
-            p->steps[b].check = 0;
+            p->steps[a].check = CHECK_NONE;
+            p->steps[b].check = CHECK_NONE;
         } else if (op == XTX_EXPR_NEG || op == XTX_EXPR_ABS || op == XTX_EXPR_DIV ||
                    op == XTX_EXPR_LOG || op == XTX_EXPR_LOG1P || op == XTX_EXPR_SQRT) {
-            p->steps[a].check = 0;
+            p->steps[a].check = CHECK_NONE;
         }
-        p->steps[j].check = 1;
+        p->steps[j].check = CHECK_FINITE;
         p->steps[j].op = op;
         p->steps[j].a = a;
         p->steps[j].b = b;
         p->steps[j].input = input;
         p->steps[j].integer = integer;
     }
+    if (g >= 0) p->steps[g].check = CHECK_PRODUCT;
+    if (h >= 0) p->steps[h].check = CHECK_PRODUCT;
     p->n = n;
     p->g = g;
     p->h = h;
@@ -853,7 +857,7 @@ static double eval_expr(const xtx_expr_program *p, xtx_len first, int n,
             }
             /* Reject invalid intermediates even if a later operation
                masks the error, e.g. sqrt(-1) raised to the power zero. */
-            if (j == p->g || j == p->h) {
+            if (s->check == CHECK_PRODUCT) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
             } else if (s->check && !xtx_core_all_finite(v[j], m)) return NAN;
         }
@@ -945,7 +949,6 @@ static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
             } else if (c->kind == XTX_OP_SUM) {
                 c->total[t] = xtx_accumulate(c->total[t],v,m);
             } else {
-                if (v && prog->steps[j].op != XTX_EXPR_INPUT && !xtx_core_safe_product(v,m)) { job->bad[t] = 1; return; }
                 double *o = c->acc[t];
                 if (c->kind == XTX_OP_CROSS) xtx_dgemv("T",m,p,1,X,m,v,1,1,o,1);
                 else for (int h = 0; h < p; h++) {
@@ -972,25 +975,28 @@ static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
 /* Check all external inputs before a nonfinite operand can waste a
    whole traversal. Only direct multipliers need product bounds. In particular
    the R host can decline before converting every integer column. */
-int xtx_panel_inputs(const xtx_expr_program *prog, int count, const int *kind, const int *root)
+int xtx_panel_inputs(xtx_expr_program *prog, int count, const int *kind, const int *root)
 {
     if (count < 1 || count > XTX_EXPR_MAX || prog->nodes < 0 || prog->nodes > XTX_EXPR_MAX) return 0;
-    int multiplier[XTX_EXPR_MAX] = {0};
+    /* Validate a computed register once at its producer, even when
+       multiple reductions read it. Direct inputs are checked here. */
     for (int k = 0; k < count; k++) {
         int j = root[k];
         if (j < -1 || j >= prog->nodes) return 0;
-        if (j >= 0 && (kind[k] == XTX_OP_CROSS || kind[k] == XTX_OP_GRAM_DIAGONAL)) multiplier[j] = 1;
+        if (j >= 0 && (kind[k] == XTX_OP_CROSS || kind[k] == XTX_OP_GRAM_DIAGONAL))
+            prog->steps[j].check = CHECK_PRODUCT;
     }
     for (int j = 0; j < prog->nodes; j++) {
-        const xtx_expr_step *s = prog->steps+j;
+        xtx_expr_step *s = prog->steps+j;
         if (s->op != XTX_EXPR_INPUT) continue;
         xtx_len len = s->a ? prog->n : 1;
         if (s->input) {
-            if (multiplier[j] ? !xtx_core_safe_product(s->input,len) :
-                                !xtx_core_all_finite(s->input,len)) return 0;
+            if (s->check == CHECK_PRODUCT ? !xtx_core_safe_product(s->input,len) :
+                                            !xtx_core_all_finite(s->input,len)) return 0;
         } else {
             for (xtx_len i = 0; i < len; i++) if (s->integer[i] == INT_MIN) return 0;
         }
+        s->check = CHECK_NONE;
     }
     return 1;
 }
@@ -1067,7 +1073,9 @@ int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
             for (int t = 0; t < T; t++) s += c->total[t];
             *c->out = (double)s;
         }
-        if (!xtx_core_all_finite(c->out,xtx_panel_length(c->kind,n,p))) return 0;
+        /* An unchanged register has already been checked. Only reductions
+           can introduce new nonfinite values after expression evaluation. */
+        if (c->kind != XTX_OP_PRODUCT && !xtx_core_all_finite(c->out,xtx_panel_length(c->kind,n,p))) return 0;
     }
     return 1;
 }

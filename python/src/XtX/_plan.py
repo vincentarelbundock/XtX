@@ -80,11 +80,8 @@ def _lower(name, fun, args, kw):
         return name, ()
     if fun is operator.getitem:
         key = args[1]
-        if isinstance(args[0], _Node) and not args[0].graph.compress:
-            pair = key if type(key) is tuple else (key, slice(None))
-            if (len(pair) == 2 and any(type(k) is int for k in pair) and
-                    all(type(k) is int or (type(k) is slice and k.start is k.stop is k.step is None) for k in pair)):
-                return "selection", args[:1]
+        if isinstance(args[0], _Node) and not args[0].graph.compress and _gram_key(key, record=True) is not None:
+            return "selection", args[:1]
         # (w[:, None])
         column = type(key) is tuple and len(key) == 2 and type(key[0]) is slice and key[0] == slice(None) and key[1] is None
         return ("column", args[:1]) if column else None
@@ -366,6 +363,29 @@ def copy(ids, get, nodes):
     return {i: G.copy(order="K")}
 
 
+def stream(ids, get):
+    """Consume a private D @ V block immediately, retaining its original arithmetic."""
+    i, d, v = ids
+    D, V = get(d), get(v)
+    if type(V) is not np.ndarray or V.shape != (D.p, D.p) or V.dtype.kind not in "fiu":
+        return None
+    # Ordinary constructors use aligned Fortran storage. Avoid copying an
+    # entire manually constructed dense design into the native binding.
+    x = D._dense
+    if x is not None and not (x.flags.f_contiguous and x.flags.aligned and x.dtype == np.float64):
+        return None
+    # Streaming needs the term tables for a product, never the tables
+    # for all pairs of terms required by a full structured Gram.
+    if not (_bounded(D) if x is not None else D._verdict()):
+        return None
+    V = np.asfortranarray(V, dtype=np.float64)
+    if x is not None:
+        result = _core.dense_quad(x, V, D._threads())
+    else:
+        result = _core.contract_mult(D._core_design(), V, D._threads(), True)
+    return None if result is None else {i: result}
+
+
 def contraction(ids, get):
     """The matching row dots of M @ D.T, keeping the written left operand intact."""
     i, m, d = ids
@@ -379,56 +399,120 @@ def contraction(ids, get):
     out = np.empty(n)
     for start, stop, block in _ops.dense_chunks(D):
         stop = min(stop, n)
-        np.vecdot(M[start:stop], block[:stop-start], out=out[start:stop])
+        np.einsum("ij,ij->i", M[start:stop], block[:stop-start], out=out[start:stop])
         if stop == n:
             break
     return {i: out}
 
 
+def _column_index(k, record):
+    """Position-only selectors. Defer bounds, broadcasting and mutable values until execution."""
+    if type(k) is int or isinstance(k, np.integer):
+        return True
+    if type(k) is slice:
+        return all(v is None or type(v) is int or isinstance(v, np.integer)
+                   for v in (k.start, k.stop, k.step))
+    if type(k) is np.ndarray:
+        return k.dtype.kind in "iu" or (k.ndim == 1 and k.dtype.kind == "b")
+    return type(k) in (list, tuple) and (record or all(type(v) in (int, bool) or isinstance(v, np.integer) for v in k))
+
+
+def _gram_key(key, record=False):
+    pair = key if type(key) is tuple else (key,)
+    if len(pair) == 1:
+        pair = (*pair, slice(None))
+    if len(pair) != 2 or not all(_column_index(k, record) for k in pair):
+        return None
+    # A missing axis requests an entire row or column. Let the host handle a full matrix.
+    pair = tuple(None if type(k) is slice and k.start is k.stop is k.step is None else k for k in pair)
+    return pair if any(k is not None for k in pair) else None
+
+
 def selection(ids, get, nodes):
-    """Gather scalar rows, columns and cells without building the parent Gram."""
-    from ._algebra import _gram_sel
+    """Share symmetric columns and evaluate only the remaining distinct cell pairs."""
+    from ._algebra import _core_design, _gram_sel
 
     x = get(ids[0])
-    # Keep host overflow and invalid-operation behavior, even outside the slice.
-    if not _bounded(x):
+    if not (_bounded(x) if x._structure is None else x._verdict()):
         return None
-    keys = {}
+    p = x.p
+    axes, pairs, answers = {}, {}, {}
+    positions = np.arange(p)
     for i in ids[1:]:
-        key = nodes[i].args[1]
-        a, b = key if type(key) is tuple else (key, slice(None))
-        if any(type(k) is int and not -x.p <= k < x.p for k in (a, b)):
+        key = _gram_key(nodes[i].args[1])
+        if key is None:
             return None
-        keys[i] = tuple(k % x.p if type(k) is int else None for k in (a, b))
-    # The same symmetric column satisfies either orientation. For a
-    # single axis use the design's native vector kernels without building
-    # a matrix of basis vectors or making a pass per selected column.
-    axes = list(dict.fromkeys(b if a is None else a for a, b in keys.values()
-                              if a is None or b is None))
-    columns = {}
-    if len(axes) == 1:
-        j = axes[0]
-        if x._structure is None:
-            columns[j] = x._dense.T @ x._dense[:, j]
+        a, b = key
+        try:
+            if a is None or b is None:
+                axes[i] = (b is None, positions[(b if a is None else a,)])
+            else:
+                # Zero-stride views let NumPy interpret mixed slices, masks,
+                # paired indexing and Cartesian np.ix_ without a p by p grid.
+                rows = np.broadcast_to(positions[:, None], (p, p))
+                pairs[i] = rows[key], rows.T[key]
+        except (IndexError, ValueError, OverflowError):
+            return None
+
+    if axes:
+        wanted = np.unique(np.concatenate([np.ravel(k) for _, k in axes.values()]))
+        if len(wanted) == p and p > 1:
+            return None  # Every axis is needed. Retain the specialized full Gram.
+        # A compact structured request can share one moment traversal with
+        # scattered entries. Keep larger rectangles on the row kernel so
+        # expanding their paired coordinates cannot exhaust scratch space.
+        if (x.structured and len(wanted) > 1 and
+                p <= _core.block_rows(2 * sum(k.size for _, k in axes.values()))):
+            for i, (row, k) in axes.items():
+                r = positions.reshape((p,) + (1,) * np.ndim(k))
+                pairs[i] = np.broadcast_arrays(k[..., None], positions) if row else np.broadcast_arrays(r, k)
+            axes.clear()
+    if axes:
+        if len(wanted) == 1:
+            j = wanted.item()
+            if x._structure is None:
+                col = x._dense.T @ x._dense[:, j]
+            else:
+                e = np.zeros(p)
+                e[j] = 1.
+                col = x.T @ (x @ e)
+            c = col[:, None]
+        elif len(wanted):
+            c = _gram_sel(x, None, cy=wanted)
         else:
-            e = np.zeros(x.p)
-            e[j] = 1.
-            columns[j] = x.T @ (x @ e)
-    elif axes:
-        c = _gram_sel(x, None, cy=axes)
-        columns = {b: c[:, j] for j, b in enumerate(axes)}
-    answers = {}
-    cells = {}
-    for i, (a, b) in keys.items():
-        if a is None or b is None:
-            answers[i] = columns[b if a is None else a].view()
-        elif b in columns:
-            answers[i] = columns[b][a]
-        elif a in columns:
-            answers[i] = columns[a][b]
+            c = np.empty((p, 0))
+        # Column positions in the compact result, including duplicates.
+        slot = np.full(p, -1, dtype=np.intp)
+        slot[wanted] = np.arange(len(wanted))
+        for i, (row, k) in axes.items():
+            answers[i] = c.T[slot[k]] if row else c[:, slot[k]]
+    if pairs:
+        a, b = (np.concatenate([np.ravel(z[k]) for z in pairs.values()]) for k in (0, 1))
+        values = np.empty(len(a))
+        if axes:
+            left = slot[a] >= 0
+            right = ~left & (slot[b] >= 0)
+            values[left] = c[b[left], slot[a[left]]]
+            values[right] = c[a[right], slot[b[right]]]
+            missing = ~(left | right)
+            a, b = a[missing], b[missing]
         else:
-            key = min(a, b), max(a, b)
-            if key not in cells:
-                cells[key] = _gram_sel(x, [a], cy=[b])[0, 0]
-            answers[i] = cells[key]
+            missing = slice(None)
+        if a.size:
+            # Both positions fit in a signed 32-bit index in the C kernel.
+            codes = np.minimum(a, b).astype(np.int64) * p + np.maximum(a, b)
+            unique, gather = np.unique(codes, return_inverse=True)
+            coords = np.asarray(divmod(unique, p), dtype=np.int32)
+            # When pairwise moment tables exceed the existing workspace
+            # budget, the row kernel can still gather sparse pairs directly.
+            if x._structure is None:
+                design = np.require(x._dense, dtype=np.float64, requirements="A")
+                selected = _core.gram_pairs(design, coords, n_threads())
+            else:
+                selected = _core.gram_pairs(_core_design(x), coords, n_threads(), x.structured)
+            values[missing] = selected[gather]
+        start = 0
+        for i, (a, _) in pairs.items():
+            answers[i] = values[start:start+a.size].reshape(a.shape)[()]
+            start += a.size
     return answers
