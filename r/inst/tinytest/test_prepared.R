@@ -304,3 +304,33 @@ local({
     }
     expect_error(prepare(function(X, b) list(n = sum(as.vector(X %*% b) < 0)), M), "mask")
 })
+
+## Both functions bind the snapshot taken before either was compiled.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    loss <- function(X, b, y) {
+        r <- as.vector(X %*% b) - y
+        list(value = sum(r * r))
+    }
+    score <- function(X, beta, y, w) {
+        r <- as.vector(X %*% beta) - y
+        list(gradient = crossprod(X, r * w))
+    }
+    X <- cbind(1, c(-2, 0, 1, 3))
+    fixed <- list(y = c(1, 3, 2, 4))
+    b <- c(1, 0.5)
+    w <- c(2, 0, 1, 3)
+    value <- loss(X, b, fixed$y)$value
+    gradient <- as.vector(score(X, b, fixed$y, w)$gradient)
+    compile_step <- XtX:::xtx_own_rows(X, fixed)
+    X[] <- 0
+    fixed$y[] <- 0
+    objective <- compile_step(loss)
+    derivative <- compile_step(score, coefficients = "beta", rows = "w")
+    expect_identical(objective(b = b)$value, value)
+    expect_identical(derivative(beta = b, w = w)$gradient, gradient)
+    expect_error(compile_step(loss, rows = "y"))
+    expect_error(XtX:::xtx_own_rows(X, list(fixed$y)))
+    expect_error(XtX:::xtx_own_rows(X, list(y = fixed$y[-1L])))
+})

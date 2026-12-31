@@ -9,7 +9,7 @@ logistic <- function(X, b, y) {
 clock <- function() as.numeric(Sys.time()) * 1000
 profile <- function(X, y) {
     stopifnot(XtX:::xtx_struct_ok(X))
-    timed <- XtX:::xtx_prepare_rows
+    timed <- XtX:::xtx_own_rows
     context <- new.env(parent = environment(timed))
     environment(timed) <- context
     context$xtx_recipe_function <- function(...) {
@@ -35,21 +35,22 @@ profile <- function(X, y) {
         translate <- validation <- NA_real_
         before <- gc.time()[3]
         t <- clock()
-        step <- timed(logistic, X, fixed = list(y = y))
+        bind <- timed(X, fixed = list(y = y))
+        step <- bind(logistic)
         elapsed <- clock() - t
         gc_ms <- (gc.time()[3] - before) * 1000
         stopifnot(length(copies) == 3L, is.function(step), is.finite(translate), is.finite(validation))
         ## A lower bound for rebinding already owned inputs. Include a
         ## fresh translation, shape check and cache lookup. No snapshot,
         ## closure construction or binding of call-time arguments here.
-        owned <- environment(step)
+        owned <- environment(bind)
         t <- clock()
         XtX:::xtx_recipe_function(logistic, "b", "y")
         XtX:::xtx_recipe_column(owned$fixed$y, owned$n, "y")
         ok <- XtX:::xtx_struct_ok(owned$X)
         cached <- clock() - t
         stopifnot(ok)
-        rm(step, owned)
+        rm(step, owned, bind)
         cat(paste(c(nrow(X), i, elapsed, translate, copies, validation, gc_ms, cached),
                   collapse = "\t"), "\n", sep = "")
     }

@@ -319,41 +319,50 @@ def prepare(fun, X, fixed=None, coefficients="b", rows=()):
     Bind every changing input by name at each invocation. A string or sequence
     of output names selects a subset. The default is all in declaration order.
     """
+    return _own_rows(X, fixed)(fun, coefficients, rows)
+
+
+def _own_rows(X, fixed=None):
+    """Own one snapshot and bind functions without revisiting its sources."""
     fixed = {} if fixed is None else fixed
     if not isinstance(fixed, Mapping):
         raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
     fixed_names = _names(tuple(fixed), "Fixed inputs")
-    coefficients = _names(coefficients, "Coefficients")
-    if len(coefficients) != 1:
-        raise ValueError("Declare one coefficient name.")
-    beta = coefficients[0]
-    rows = _names(rows, "Rows")
-    dynamic = coefficients + rows
-    if "outputs" in dynamic:
-        raise ValueError("The name 'outputs' is reserved for output selection.")
-    outputs, literals, variants = _compile(fun, beta, fixed_names + rows)
     matrix, n, p = _snapshot(X)
     frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
-    # tile_expr returns (Gram, transpose, sum), in reverse kind order.
-    slots = {name: 2 - kind for name, kind in outputs}
-    bits = {name: 1 << i for i, name in enumerate(slots)}
-    labels = tuple(slots)
 
-    def step(*, outputs=None, **values):
-        if len(values) != len(dynamic) or any(k not in values for k in dynamic):
-            raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
-        names = labels if outputs is None else _names(outputs, "Outputs")
-        if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
-            raise ValueError("Select distinct output names from " + ", ".join(labels))
-        mask = sum(bits[k] for k in names)
-        ops, active, uses_beta, g, h, total = variants[mask - 1]
-        b = _column(values[beta], p, beta)
-        inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
-        args = tuple(_bind(inputs[i]) for i in active)
-        result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads(), True)
-        if result is None:
-            raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
-                             "or unsupported product range.")
-        return {k: result[slots[k]] for k in names}
+    def bind(fun, coefficients="b", rows=()):
+        coefficients = _names(coefficients, "Coefficients")
+        if len(coefficients) != 1:
+            raise ValueError("Declare one coefficient name.")
+        beta = coefficients[0]
+        rows = _names(rows, "Rows")
+        dynamic = coefficients + rows
+        if "outputs" in dynamic:
+            raise ValueError("The name 'outputs' is reserved for output selection.")
+        outputs, literals, variants = _compile(fun, beta, fixed_names + rows)
+        # tile_expr returns (Gram, transpose, sum), in reverse kind order.
+        slots = {name: 2 - kind for name, kind in outputs}
+        bits = {name: 1 << i for i, name in enumerate(slots)}
+        labels = tuple(slots)
 
-    return step
+        def step(*, outputs=None, **values):
+            if len(values) != len(dynamic) or any(k not in values for k in dynamic):
+                raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
+            names = labels if outputs is None else _names(outputs, "Outputs")
+            if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
+                raise ValueError("Select distinct output names from " + ", ".join(labels))
+            mask = sum(bits[k] for k in names)
+            ops, active, uses_beta, g, h, total = variants[mask - 1]
+            b = _column(values[beta], p, beta)
+            inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
+            args = tuple(_bind(inputs[i]) for i in active)
+            result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads(), True)
+            if result is None:
+                raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
+                                 "or unsupported product range.")
+            return {k: result[slots[k]] for k in names}
+
+        return step
+
+    return bind

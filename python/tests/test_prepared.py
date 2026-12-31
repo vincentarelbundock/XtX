@@ -472,3 +472,34 @@ def test_reject_non_numeric_masks():
     for fun in (logical, chained):
         with pytest.raises(ValueError):
             prepare(fun, np.ones((1, 1)))
+
+
+def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
+    from XtX import _prepared
+
+    X = np.asfortranarray([[1., -2.], [1., 0.], [1., 1.]])
+    y = np.array([0., 1., 0.])
+    b, offset, a = np.array([.3, -.2]), np.arange(3.) / 10, np.array([1., 0., 2.])
+    expected = logit(X, b, y, offset, a), poisson(X, y, offset, b)
+    compile_step = _prepared._own_rows(X, fixed={"y": y})
+    X[:] = np.nan
+    y[:] = 10.
+    monkeypatch.setattr(_prepared, "_snapshot", lambda x: pytest.fail("repeated design snapshot"))
+    logistic = compile_step(logit, rows=["offset", "a"])
+    counts = compile_step(poisson, coefficients="beta", rows=["offset"])
+    actual = logistic(b=b, offset=offset, a=a), counts(beta=b, offset=offset)
+    for result, reference in zip(actual, expected):
+        assert list(result) == list(reference)
+        for name in reference:
+            np.testing.assert_allclose(result[name], reference[name], rtol=1e-12, atol=1e-14)
+
+
+def test_owned_rows_validate_fixed_shape_and_binding_names():
+    from XtX._prepared import _own_rows
+
+    X = np.ones((3, 2))
+    with pytest.raises(ValueError):
+        _own_rows(X, fixed={"y": np.zeros(2)})
+    compile_step = _own_rows(X, fixed={"y": np.zeros(3)})
+    with pytest.raises(ValueError):
+        compile_step(logit, rows=["offset", "a", "y"])
