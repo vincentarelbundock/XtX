@@ -124,15 +124,15 @@ counts <- design_fuse({
     list(gradient = gradient, n = sum(e < 0))
 })
 expect_identical(counts$n, sum(residual < 0))
-## A gradient alone is a pass of its own. Another sum does not join it, and
-## a prediction that the caller gets is computed once, apart.
+## A gradient and a sum on different designs each get their own pass.
+## A prediction that the caller gets is computed once, apart.
 expect_identical(design_fuse({
     e <- D %*% beta - target
     gradient <- crossprod(D, sign(e))
     other <- sum(abs(X %*% b))
     c(length(tile_plans(gradient)), length(tile_plans(list(gradient, other))),
       length(tile_plans(list(gradient, e, sum(abs(e))))))
-}), c(1L, 1L, 0L))
+}), c(1L, 2L, 0L))
 expect_equal(design_fuse({crossprod(D, sign(D %*% beta - target))}), crossprod(D, sign(residual)))
 
 ## The column name of the coefficients is that of the products made in one pass.

@@ -174,7 +174,9 @@ def rows(ids, get):
         return None
     note()
     A, B, s = ans
-    out = {cross: B if ndim == 1 else B[:, None]}
+    out = {}
+    if cross >= 0:
+        out[cross] = B if ndim == 1 else B[:, None]
     if gram >= 0:
         out[gram] = A
     if total >= 0:

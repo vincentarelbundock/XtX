@@ -130,7 +130,10 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
             case XTX_STEP_AGAIN: return 1;
             case XTX_STEP_ROWS: {
                 int nodes = (len - 11 - a[10]) / 3;
-                if (a[5] < 0 || a[5] >= nodes || a[6] >= nodes || a[7] >= nodes) fail("no such instruction", a[1], p, size);
+                int root[] = {a[6],a[5],a[7]};
+                for (int j = 0; j < 3; j++)
+                    if ((a[j] >= 0) != (root[j] >= 0) || root[j] >= nodes)
+                        fail("no such instruction", a[j], p, size);
                 NEED(a[3], "the design is missing");
                 NEED(a[4], "the coefficients are missing");
                 for (int j = 0; j < a[10]; j++) NEED(a[11 + j], "an input of the program is missing");

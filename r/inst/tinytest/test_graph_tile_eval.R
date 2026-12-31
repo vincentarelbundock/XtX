@@ -138,3 +138,40 @@ local({
         expect_identical(z$gram, diag(w[ii]))
     }
 })
+
+## Record only the requested reductions. Check both the roots of the
+## planned pass and whether that pass ran without a host fallback.
+local({
+    old <- options(xtx.threads = 1L, xtx.graph_tiles = TRUE)
+    on.exit(options(old))
+    tile_roots <- function(ans) {
+        steps <- XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, ans)$steps
+        lapply(unname(steps[names(steps) == "rows"]), function(s) c("gram", "score", "total")[s[1:3] >= 0L])
+    }
+    d <- data.frame(x = seq(-1, 2, length.out = 37L), f = factor(rep_len(letters[1:3], 37L)))
+    for (X in list(design_matrix(cbind(1, d$x)), design_matrix(~ x + f, d))) {
+        M <- as.matrix(X)
+        b <- seq(-0.2, 0.3, length.out = ncol(M))
+        y <- as.vector(exp(M %*% b))
+        ref <- list(gram = crossprod(M, M * y), score = crossprod(M, y), total = sum(y))
+        for (mask in 1:7) {
+            keys <- names(ref)[as.logical(intToBits(mask)[1:3])]
+            got <- design_fuse({
+                w <- exp(X %*% b)
+                ans <- list()
+                if ("gram" %in% keys) ans$gram <- crossprod(X, X * w)
+                if ("score" %in% keys) ans$score <- crossprod(X, w)
+                if ("total" %in% keys) ans$total <- sum(w)
+                roots <- tile_roots(ans)
+                plan <- design_explain(ans, analyze = TRUE)
+                stopifnot(identical(roots, list(keys)), "tiled row expressions" %in% plan$optimizations)
+                ans
+            })
+            expect_identical(names(got), keys)
+            for (key in keys) {
+                expect_identical(dim(got[[key]]), dim(ref[[key]]))
+                expect_equal(unname(got[[key]]), unname(ref[[key]]), tolerance = 1e-12)
+            }
+        }
+    }
+})

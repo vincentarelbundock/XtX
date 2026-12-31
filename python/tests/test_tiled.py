@@ -160,3 +160,39 @@ def test_product_ranges_across_workers(threads):
     gram, score, _ = tiled(XtX.from_array(x), None, [(2, 0, -1)], [w], g=0, h=0)
     np.testing.assert_array_equal(score, w[::25000])
     np.testing.assert_array_equal(gram, np.diag(w[::25000]))
+
+
+@pytest.mark.parametrize("kind", ["dense", "factor"])
+@pytest.mark.parametrize("mask", range(1, 8))
+def test_graph_tiles_exactly_the_requested_reductions(kind, mask):
+    x = np.linspace(-1., 2., 37)
+    if kind == "dense":
+        D = XtX.from_array(np.column_stack([np.ones(len(x)), x]))
+    else:
+        pytest.importorskip("formulaic")
+        pd = pytest.importorskip("pandas")
+        from _frames import design_matrix
+
+        D = design_matrix("~ x + f", pd.DataFrame({"x": x, "f": np.resize(["a", "b", "c"], len(x))}))
+        assert D.structured
+    X = np.asarray(D)
+    b = np.linspace(-.2, .3, D.p)
+    y = np.exp(X @ b)
+    ref = dict(gram=X.T @ (y[:, None] * X), score=X.T @ y, total=np.sum(y))
+    keys = [name for i, name in enumerate(ref) if mask & (1 << i)]
+    with np.errstate(under="ignore"), XtX.design_fuse() as out:
+        w = np.exp(D @ b)
+        if "gram" in keys:
+            out.output(gram=D.T @ (w[:, None] * D))
+        if "score" in keys:
+            out.output(score=D.T @ w)
+        if "total" in keys:
+            out.output(total=np.sum(w))
+        steps = out._plan(out._state(out.outputs))[1]
+        rows = [[name for name, i in zip(ref, ids[:3]) if i >= 0] for step, ids in steps if step == "rows"]
+        assert rows == [keys]
+        assert "tiled row expressions" in out.explain(out.outputs, analyze=True)["optimizations"]
+    assert list(out) == keys
+    for key in keys:
+        assert np.shape(out[key]) == np.shape(ref[key])
+        np.testing.assert_allclose(out[key], ref[key], rtol=1e-12, atol=1e-12)

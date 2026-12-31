@@ -209,9 +209,7 @@ again
 ## repeated expressions
 R: s = sum(D %*% b); exp(s) + 1; exp(s) + 1; exp(s) * 2
 Python: s = (D @ b).sum(); np.exp(s) + 1.; np.exp(s) + 1.; np.exp(s) * 2.
-call product
-together sum
-drop product
+rows none none sum predicts -1 -1 0 0 0 0 1 -1 -1
 call exp
 drop sum
 call add
@@ -273,9 +271,6 @@ collect sweep sweep sweep
 ## nothing in common
 R: crossprod(D); crossprod(E, y); sum(y - E %*% b)
 Python: D.crossprod(); E.T @ y; (y - E @ b).sum()
-call product
-call subtract
-drop product
-together gram cross sum
-drop subtract
+rows none none sum predicts -1 -1 2 0 0 1 2 0 -1 1 -1 -1 4 0 1
+together gram cross
 collect gram cross sum

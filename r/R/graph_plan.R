@@ -161,7 +161,7 @@ xtx_step_rows <- function(ids, get, nodes) {
         if (!is.null(x$value)) return(colnames(x$value))
         for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- label(a))) return(l)
     }
-    dimnames(z$rhs) <- list(cn, label(nodes[[ids[2L] + 1L]]$args[[2L]]))
+    if (!is.null(z$rhs)) dimnames(z$rhs) <- list(cn, label(nodes[[ids[2L] + 1L]]$args[[2L]]))
     if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
     if (ids[10L]) z$value <- as.integer(z$value)
     xtx_step_values(ids[1:3], z)
