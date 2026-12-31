@@ -4,3 +4,6 @@ b1068a9f195ddbf2bcb08770c251dd900cba64ffb2aded354ae1fe96dfb63b37  .arch/study/ma
 1c7d15d128359de471de210940439e0b4f6ddbdcf4c6af4296241329df0ab33a  .arch/study/base/sources.sha256
 8e36d31f03f7aa58285c07557e51a6f33bce6e3feb813c6dd2a48e79545c5c3d  .arch/study/base/lib/XtX/libs/XtX.so
 6b0d7f7d496cf0d59b90eca18a7e693803317616fcf3c58dd3baddfcd4b8aa6f  .arch/study/base/src/python/src/XtX/_core.cpython-315-x86_64-linux-gnu.so
+83ff1c3c1dce208a7cca9f83c4beaacb54034e9bac64d95bb542450aba8783b0  .arch/study/candidate/sources.sha256
+dbd50c58966cc729de4d473b359d576dbe5b13feb940c4062486c1393b301d94  .arch/study/candidate/lib/XtX/libs/XtX.so
+fea45b10d20580dc79ad24cb3cf9f109ee7f54290b9374d437fe39d2cca2ec44  .arch/study/candidate/src/python/src/XtX/_core.cpython-315-x86_64-linux-gnu.so

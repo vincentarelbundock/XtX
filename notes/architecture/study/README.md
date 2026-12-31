@@ -1,5 +1,7 @@
 # Local execution study
 
+See the [adoption decisions, measured gains and losses](DECISIONS.md).
+
 This updates the [core audit](../../optimization-audit/core.csv) for the reusable row program. Measure ordinary calls, a bound function and the old block on main where it still exists. Split call time into construction, binding and execution. Separate the cost of doing more arithmetic from the cost of moving the same data twice. Changes to data ownership must respect mutable inputs and output selection. Keep the accuracy rules and the default worker policy fixed.
 
 ## Baseline before implementation

@@ -1,0 +1,226 @@
+XTX_DIAG compile words=3 inputs=1 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=3 inputs=3 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=5 inputs=2 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=5 inputs=2 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=3 inputs=2 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=6 inputs=2 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=6 inputs=3 recycle=1
+XTX_DIAG compiled nodes=1 results=1 comparisons=0
+XTX_DIAG compile words=23 inputs=4 recycle=1
+XTX_DIAG compiled nodes=5 results=5 comparisons=14
+XTX_DIAG case name=dense_plain
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG design j=0 dense=1 p=16 projections=0 products=1
+XTX_DIAG blas k=0 name=syrk
+XTX_DIAG end rc=1 rows=0 chunks=0 gathers=0 entries=0 mapped=0 projections=0 attempted=0 tile_rows=0 packed=0 copies=0 allocated=256 peak=256 flushes=0 gemv=0 gemm=0 syrk=1 repairs=0
+XTX_DIAG case name=dense_weighted
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=1 p=16 projections=0 products=1
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG end rc=1 rows=0 chunks=0 gathers=0 entries=0 mapped=0 projections=0 attempted=0 tile_rows=32771 packed=4194688 copies=0 allocated=2097944 peak=2097944 flushes=0 gemv=0 gemm=10 syrk=0 repairs=0
+XTX_DIAG case name=dense_together
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=2 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=2
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=1 p=16 projections=0 products=2
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG route k=0 name=dense_score weights=0 acc_words=32
+XTX_DIAG route k=1 name=complete weights=0 acc_words=0
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=2048 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=0 entries=0 mapped=0 projections=0 attempted=32771 tile_rows=32771 packed=4194688 copies=0 allocated=2100248 peak=2097944 flushes=0 gemv=0 gemm=10 syrk=0 repairs=0
+XTX_DIAG case name=dense_projection_free
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=3 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=3
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=1 p=16 projections=0 products=3
+XTX_DIAG blas k=0 name=syrk
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG route k=0 name=complete weights=0 acc_words=0
+XTX_DIAG route k=1 name=complete weights=0 acc_words=0
+XTX_DIAG route k=2 name=copy weights=1 acc_words=0
+XTX_DIAG workspace workers=4 block=64 replicas=0 acc_bytes=0 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=0 entries=0 mapped=0 projections=0 attempted=32771 tile_rows=65542 packed=8389376 copies=262168 allocated=4458632 peak=2360688 flushes=0 gemv=0 gemm=20 syrk=1 repairs=0
+XTX_DIAG case name=dense_all
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=5 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=5
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=3 left=0 right=0 root=2
+XTX_DIAG result k=3 node=4 left=-1 right=-1 root=1
+XTX_DIAG result k=4 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=1 p=16 projections=0 products=4
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG blas k=2 name=syrk
+XTX_DIAG route k=0 name=dense_score weights=0 acc_words=32
+XTX_DIAG route k=1 name=complete weights=0 acc_words=0
+XTX_DIAG route k=2 name=complete weights=0 acc_words=0
+XTX_DIAG route k=3 name=mapped weights=0 acc_words=2
+XTX_DIAG route k=4 name=copy weights=1 acc_words=0
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=2176 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG tiles workers=4 n=32771 block=3449 panel_bytes=2096992 extra_acc_bytes=6144
+XTX_DIAG weighted n=32771 p=16 retry=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=0 entries=0 mapped=0 projections=0 attempted=98313 tile_rows=65542 packed=8389376 copies=262168 allocated=4460744 peak=2362800 flushes=0 gemv=0 gemm=20 syrk=1 repairs=0
+XTX_DIAG compile words=23 inputs=4 recycle=1
+XTX_DIAG compiled nodes=5 results=5 comparisons=14
+XTX_DIAG case name=mapped_plain
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=1
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=3968 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=0 mapped=96083 projections=0 attempted=32771 tile_rows=0 packed=131084 copies=0 allocated=5848 peak=5848 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=mapped_weighted
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=1
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=3968 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=0 mapped=96083 projections=0 attempted=32771 tile_rows=0 packed=131084 copies=0 allocated=5848 peak=5848 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=mapped_together
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=2 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=2
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=2
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=32
+XTX_DIAG route k=1 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=6016 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=0 mapped=96083 projections=0 attempted=65542 tile_rows=0 packed=131084 copies=0 allocated=7896 peak=7896 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=mapped_projection_free
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=3 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=3
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=3
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=1 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=2 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=11904 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=0 mapped=96083 projections=0 attempted=98313 tile_rows=0 packed=131084 copies=0 allocated=13784 peak=13784 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=mapped_all
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=5 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=5
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=3 left=0 right=0 root=2
+XTX_DIAG result k=3 node=4 left=-1 right=-1 root=1
+XTX_DIAG result k=4 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=4
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=32
+XTX_DIAG route k=1 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=2 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=3 name=mapped weights=0 acc_words=2
+XTX_DIAG route k=4 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=14080 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=0 mapped=96083 projections=0 attempted=163855 tile_rows=0 packed=131084 copies=0 allocated=15960 peak=15960 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=retry
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=5 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=5
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=3 left=0 right=0 root=2
+XTX_DIAG result k=3 node=4 left=-1 right=-1 root=1
+XTX_DIAG result k=4 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=0 p=16 projections=0 products=4
+XTX_DIAG route k=0 name=mapped weights=0 acc_words=32
+XTX_DIAG route k=1 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=2 name=mapped weights=0 acc_words=62
+XTX_DIAG route k=3 name=mapped weights=0 acc_words=2
+XTX_DIAG route k=4 name=mapped weights=0 acc_words=62
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=14080 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=1
+XTX_DIAG retry k=1
+XTX_DIAG retry k=3
+XTX_DIAG scan replay=1 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=65542 chunks=1026 gathers=65542 entries=0 mapped=192166 projections=0 attempted=213141 tile_rows=0 packed=262168 copies=0 allocated=15960 peak=15960 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG compile words=23 inputs=4 recycle=1
+XTX_DIAG compiled nodes=5 results=5 comparisons=14
+XTX_DIAG case name=general_plain
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG design j=0 dense=0 p=76 projections=0 products=1
+XTX_DIAG route k=0 name=general weights=0 acc_words=11552
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=739328 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=146543 mapped=0 projections=0 attempted=32771 tile_rows=0 packed=1889600 copies=0 allocated=974080 peak=974080 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=general_weighted
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=1 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=1
+XTX_DIAG result k=0 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=0 p=76 projections=0 products=1
+XTX_DIAG route k=0 name=general weights=0 acc_words=11552
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=739328 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=146543 mapped=0 projections=0 attempted=32771 tile_rows=0 packed=1889600 copies=0 allocated=974080 peak=974080 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=general_together
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=2 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=2
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG design j=0 dense=0 p=76 projections=0 products=2
+XTX_DIAG route k=0 name=general weights=0 acc_words=152
+XTX_DIAG route k=1 name=general weights=0 acc_words=11552
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=749056 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=146543 mapped=0 projections=0 attempted=65542 tile_rows=0 packed=1889600 copies=0 allocated=983808 peak=983808 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=general_projection_free
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=3 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=3
+XTX_DIAG result k=0 node=3 left=0 right=0 root=2
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=0 p=76 projections=0 products=3
+XTX_DIAG route k=0 name=general weights=0 acc_words=11552
+XTX_DIAG route k=1 name=general weights=0 acc_words=11552
+XTX_DIAG route k=2 name=general weights=0 acc_words=11552
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=2217984 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=146543 mapped=0 projections=0 attempted=98313 tile_rows=0 packed=1889600 copies=0 allocated=2452736 peak=2452736 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0
+XTX_DIAG case name=general_all
+XTX_DIAG call nd=1 nc=3 nodes=5 selected=5 requested=4 grouped=0 groups=1
+XTX_DIAG pass n=32771 use_dense=1 results=5
+XTX_DIAG result k=0 node=0 left=0 right=-1 root=0
+XTX_DIAG result k=1 node=2 left=0 right=0 root=1
+XTX_DIAG result k=2 node=3 left=0 right=0 root=2
+XTX_DIAG result k=3 node=4 left=-1 right=-1 root=1
+XTX_DIAG result k=4 node=7 left=0 right=0 root=4
+XTX_DIAG design j=0 dense=0 p=76 projections=0 products=4
+XTX_DIAG route k=0 name=general weights=0 acc_words=152
+XTX_DIAG route k=1 name=general weights=0 acc_words=11552
+XTX_DIAG route k=2 name=general weights=0 acc_words=11552
+XTX_DIAG route k=3 name=mapped weights=0 acc_words=2
+XTX_DIAG route k=4 name=general weights=0 acc_words=11552
+XTX_DIAG workspace workers=4 block=64 replicas=4 acc_bytes=2227840 expr_stack=262144
+XTX_DIAG scan replay=0 team=4 ok=1 again=0
+XTX_DIAG end rc=1 rows=32771 chunks=513 gathers=32771 entries=146543 mapped=0 projections=0 attempted=163855 tile_rows=0 packed=1889600 copies=0 allocated=2462592 peak=2462592 flushes=0 gemv=0 gemm=0 syrk=0 repairs=0

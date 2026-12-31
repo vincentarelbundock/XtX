@@ -1,0 +1,10 @@
+ 56.21% 549 _core.cpython-315-x86_64-linux-gnu.so [.] group_batch._omp_fn.0 - -
+ 5.07% 56 python3.15 [.] gc_collect_main - -
+ 3.00% 30 python3.15 [.] visit_decref - -
+ 2.84% 28 libgomp.so.1.0.0 [.] gomp_barrier_wait_end - -
+ 2.25% 22 python3.15 [.] visit_reachable - -
+ 1.80% 17 python3.15 [.] gc_collect_main.warm - -
+ 1.78% 16 libgomp.so.1.0.0 [.] gomp_team_barrier_wait_end - -
+ 1.44% 13 python3.15 [.] r_object - -
+ 1.15% 13 python3.15 [.] PyDict_SetDefaultRef - -
+ 1.03% 10 python3.15 [.] dict_traverse - -

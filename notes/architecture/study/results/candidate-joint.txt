@@ -1,0 +1,10 @@
+ 31.76% 674 _core.cpython-315-x86_64-linux-gnu.so [.] run_rows.fma - -
+ 22.53% 479 libscipy_openblas-5f890258.so [.] dgemm_kernel_SKYLAKEX - -
+ 15.80% 336 _core.cpython-315-x86_64-linux-gnu.so [.] weighted_tile - -
+ 3.94% 84 libscipy_openblas-5f890258.so [.] dgemm_incopy_SKYLAKEX - -
+ 2.65% 56 libgomp.so.1.0.0 [.] gomp_barrier_wait_end - -
+ 2.59% 56 python3.15 [.] gc_collect_main - -
+ 1.83% 40 libscipy_openblas-5f890258.so [.] dgemm_oncopy_SKYLAKEX - -
+ 1.65% 35 libgomp.so.1.0.0 [.] gomp_team_barrier_wait_end - -
+ 1.44% 31 python3.15 [.] visit_decref - -
+ 1.36% 28 python3.15 [.] visit_reachable - -

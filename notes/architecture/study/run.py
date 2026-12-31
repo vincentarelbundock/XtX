@@ -26,6 +26,10 @@ def manifest():
     for i,(n,p) in enumerate([(256,4),(16385,32),(32768,16),(8192,64),(4096,128),(2048,256),(1024,512)]):
         yield 'shape',10700+i,SHAPES[i%3],n,p,min(511,n),i%2,int(i%3==2)
 
+    # Paired trials isolate reusable dense operands on distinct inputs.
+    for i,(n,p,g) in enumerate([(65539,16,7),(65539,16,511),(98317,61,7),(98317,61,1024)]):
+        yield 'focus',81002+i,'continuous',n,p,g,0,i%2
+
 
 def cases():
     for i,(split,seed,layout,n,p,g,sign,skew) in enumerate(manifest()):
@@ -37,14 +41,20 @@ def cases():
 def arms(split):
     if split == 'scale':
         return [(t,1) for t in (1,2,3,4,8,0)] + [(1,4),(4,4),(8,8)]
-    if split == 'smoke':
+    if split in ('smoke','repeat'):
         return [(4,1)]
     return [(1,1),(4,1)]
 
 
 def execute(name, split, builds, repeats):
     rng = random.Random(7059)
-    selected = [row for row in cases() if row[1] == split]
+    if split == 'repeat':
+        # Recheck large changes on unchanged structured kernels and include
+        # the biggest dense panel. Preserve the original IDs and seeds.
+        keys = {'v1-09','v1-10','v1-11','v1-15','v1-17','v1-27','v1-30','v1-32'}
+        selected = [row for row in cases() if row[0] in keys]
+    else:
+        selected = [row for row in cases() if row[1] == split]
     assert selected
     rng.shuffle(selected)
     file = ROOT/f'{name}.tsv'
@@ -68,9 +78,14 @@ def execute(name, split, builds, repeats):
             rng.shuffle(tests)
             for (t,blas),lang in tests:
                 cmd = ['Rscript','--vanilla',HERE/'panel.R'] if lang == 'R' else [PY,HERE/'panel.py']
-                ops = PRIMARY.copy()
+                ops = (['group','joint','prepared','plain','both','gram'] if split == 'focus'
+                       else PRIMARY.copy())
                 rng.shuffle(ops)
-                order = builds if rng.random()<0.5 else builds[::-1]
+                if len(builds) == 4 and builds == builds[::-1]:
+                    a,b = builds[:2]
+                    order = builds if rng.random()<0.5 else [b,a,a,b]
+                else:
+                    order = builds if rng.random()<0.5 else builds[::-1]
                 for j,build in enumerate(order):
                     if (key,lang,t,blas,j,build) in done:
                         continue

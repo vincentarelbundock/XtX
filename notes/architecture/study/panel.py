@@ -22,8 +22,12 @@ def read(name, dtype=float):
 def verify(name, z):
     if name in ('joint', 'separate'):
         return max(verify('gram', z['gram']), verify('score', z['score']))
+    if name == 'both':
+        return max(verify('gram', z['gram']), verify('plain', z['plain']))
+    if name == 'prepared':
+        name = 'gram'
     ref = refs[name]
-    if name == 'gram':
+    if name in ('plain', 'gram'):
         assert np.array_equal(z, z.T)
         val = z[np.ix_(keep, keep)]
     elif name == 'group':
@@ -74,6 +78,14 @@ coding = (time.perf_counter_ns()-start)/1e6
 calls = dict(gram=lambda: X.T @ (w[:, None]*X), rhs=lambda: X.T @ Y,
              group=lambda: XtX.design_statistic(X,'sum',by=groups).values,
              joint=lambda: step(w=w,u=u), separate=lambda: joint(X,w,u))
+if 'plain' in ops:
+    def pair(X, w):
+        return dict(plain=X.T @ X, gram=X.T @ (w[:, None] * X))
+
+    refs['plain'] = data.T @ data
+    matrices = XtX.design_prepare(pair, X, coefficients=None, rows=('w',))
+    calls.update(plain=lambda: matrices(w=w, outputs="plain")["plain"],
+                 prepared=lambda: matrices(w=w, outputs="gram")["gram"], both=lambda: matrices(w=w))
 gc.collect()
 for name in ops.split(','):
     count = 1

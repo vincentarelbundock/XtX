@@ -29,8 +29,10 @@ joint <- function(X, w, u) list(gram = crossprod(X, X * w), score = crossprod(X,
 
 verify <- function(key, z) {
     if (key %in% c("joint", "separate")) return(max(verify("gram", z$gram), verify("score", z$score)))
-    if (key == "gram") stopifnot(identical(unname(z), t(unname(z))))
-    val <- switch(key, gram = z[keep, keep, drop = FALSE], group = z[, keep, drop = FALSE],
+    if (key == "both") return(max(verify("gram", z$gram), verify("plain", z$plain)))
+    if (key == "prepared") key <- "gram"
+    if (key %in% c("plain", "gram")) stopifnot(identical(unname(z), t(unname(z))))
+    val <- switch(key, plain = , gram = z[keep, keep, drop = FALSE], group = z[, keep, drop = FALSE],
                   rhs = z[keep, , drop = FALSE], score = as.vector(z)[keep])
     ref <- refs[[key]]
     stopifnot(identical(dim(val), dim(ref)))
@@ -58,6 +60,14 @@ coding <- (now() - start)/1e6
 calls <- list(gram = function() crossprod(X, X * w), rhs = function() crossprod(X, Y),
               group = function() design_statistic(X, "sum", by = groups),
               joint = function() step(w = w, u = u), separate = function() joint(X, w, u))
+if ("plain" %in% ops) {
+    pair <- function(X, w) list(plain = crossprod(X), gram = crossprod(X, X * w))
+    refs$plain <- base::crossprod(data)
+    matrices <- design_prepare(pair, X, coefficients = NULL, rows = "w")
+    calls$plain <- function() matrices(w = w, outputs = "plain")$plain
+    calls$prepared <- function() matrices(w = w, outputs = "gram")$gram
+    calls$both <- function() matrices(w = w)
+}
 invisible(gc())
 for (key in ops) {
     count <- 1L
