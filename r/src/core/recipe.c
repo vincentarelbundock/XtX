@@ -3,6 +3,7 @@
    the parser stores a reference to any array in the caller's design. */
 #include "xtx_core.h"
 #include <math.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,10 +130,21 @@ static int number(parser *s)
         if (!digit(*s->p)) return fail(s, "invalid exponent");
         while (digit(*s->p)) s->p++;
     }
-    char text[96], *end;
+    /* The source always uses a dot. Ask strtod for a correctly rounded
+       conversion without changing the host process's numeric locale. */
+    char text[128], *end;
     size_t len = (size_t)(s->p-start);
-    if (len >= sizeof text) return fail(s, "numeric literal too long");
-    memcpy(text,start,len);
+    if (len >= 96) return fail(s, "numeric literal too long");
+    const char *dot = memchr(start, '.', len);
+    if (dot) {
+        const char *sep = localeconv()->decimal_point;
+        size_t left = (size_t)(dot-start), width = strlen(sep);
+        if (!width || width > sizeof text - len) return fail(s, "unsupported decimal separator");
+        memcpy(text,start,left);
+        memcpy(text+left,sep,width);
+        memcpy(text+left+width,dot+1,len-left-1);
+        len += width-1;
+    } else memcpy(text,start,len);
     text[len] = 0;
     double x = strtod(text,&end);
     if (end != text+len || !isfinite(x) || (x == 0 && nonzero))
