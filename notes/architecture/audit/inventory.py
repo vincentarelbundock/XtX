@@ -50,5 +50,5 @@ if __name__ == "__main__":
     methods = re.findall(r'\{\s*"(\w+)"\s*,\s*(?:\(PyCFunction\)\s*)?\w+\s*,\s*METH_', adapters)
     classify(methods, text("python/src/XtX/*.py"), text("python/tests/*.py"))
     for pattern in ("r/inst/tinytest/*.R", "python/tests/*.py", "website/**/*.typ"):
-        files = [p for p in Path(".").glob(pattern) if "design_fuse" in p.read_text()]
+        files = [p for p in Path(".").glob(pattern) if "reference" not in p.parts and "design_fuse" in p.read_text()]
         print(pattern, "files mentioning design_fuse", len(files))

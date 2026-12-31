@@ -1,6 +1,6 @@
 # One compiler for blocks and prepared functions
 
-**Private draft.** A prepared function compiles before it has data.
+**Draft public API.** A prepared function compiles before it has data.
 Its argument names and reductions describe the calculation. Binding
 supplies the designs and fixed columns and selects local execution or
 DuckDB. A call supplies coefficient vectors, any varying row inputs and
@@ -26,8 +26,11 @@ compiled function across both backends.
    between two designs. The compiler walks the dependencies and assigns
    instruction slots. An `ETA` instruction names both the design and the
    coefficient vector for a projection.
-4. The host maps each selected output to its reduction record. Local
-   execution and SQL rendering consume the same instructions and records.
+4. The host maps each selected output to its reduction record. Identical
+   reductions on the same numbered operands in a prepared function share
+   one record. The host restores requested names, order and independently
+   writable arrays. Local execution and SQL rendering consume the same
+   instructions and records.
 
 The library also compiles a small set of ordinary operations in
 `xtx_primitive_code` at load time. The hosts bind values to the resulting
@@ -36,6 +39,13 @@ For example, a weighted product begins in `xtx_gram` in R or
 `_ops.contraction` in Python. Both choose a program by operand shape.
 The same compiler lowers the scaling and transpose product whether
 they come from that template or an estimator function.
+
+For structured transpose products the C adapter can bind response columns
+directly as a batch of score reductions. It passes their addresses to the
+executor. The implicit ones column is a unit instruction. A batch can span
+up to the instruction limit and the final batch can be shorter. Numeric
+matrix products retain their packed BLAS route. A declined row product
+retains the original moment contraction.
 
 ## Collections of reductions
 
@@ -100,10 +110,10 @@ Numeric products accumulate in long double. For pure indicator cells
 the worker can instead store a double sum and its accumulated TwoSum
 residual in the same space. This requires 53-bit double arithmetic,
 a 64-bit long double significand, enough space and no excess precision
-during evaluation. At the last panel the worker combines these parts in
-long double. If either part overflows, the worker repeats just the
+during evaluation. At the last panel the worker widens the two parts separately.
+The merge adds worker totals and their corrections before rounding. If either part overflows, the worker repeats just the
 affected reductions in long double over its chunk. Other results keep
-their original sums. See the [measurements](PIPELINE.md).
+their original sums. See the [measurements](audit/PERFORMANCE.md).
 
 A dense symmetric reduction can pass supplied weights directly to
 `xtx_dense_weighted`. Computed weights use the same kernel after the

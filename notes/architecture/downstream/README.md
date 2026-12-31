@@ -60,6 +60,7 @@ differences observed using the candidate compiler were as follows.
 | Three-batch versus resident Poisson coefficients | 0 |
 | DuckDB Gaussian against lm.fit coefficients | 1.25e-16 |
 
+The rerun against the public exports reproduced these bounds.
 All 12 resident solver fits converged. The script separately checks the
 logistic tails at ±40, a zero-weight row at 1000 and rejection of an
 overflowing Poisson start. The figures above are rounded up.

@@ -1,7 +1,8 @@
 # Prepare ordinary estimator functions
 
-See the [latest checks and
-timings](PIPELINE.md) for factor regressions and downstream migration.
+Start with the [implementation audit](audit/README.md) for the latest
+accuracy checks, benchmarks and [proposal for design_fuse](audit/FUSION.md).
+The [earlier pipeline comparison](PIPELINE.md) records the preceding draft.
 
 Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation

@@ -30,3 +30,11 @@ This checks syntax only. The generated R help page for `design_fuse()`
 already documents ordered evaluation. Reference generation, execution of
 the examples and the site build remain separate checks. No generated
 files or published measurements were changed in this documentation pass.
+
+## Final integration
+
+The later reference pass exposed inherited Python methods, rebuilt the R
+help and regenerated the published site. The site build executed 321
+chunks. Local links were checked against the copied output. The prepared
+Python function was exercised from a source file separately. Historical
+results keep their revision labels. See [the audit](README.md).

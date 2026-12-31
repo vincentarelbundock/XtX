@@ -89,3 +89,7 @@ operations remain available. No speed claim follows from the line count.
    fit it and establish alternatives for the remaining features.
    Counting every line in `_plan.py` as removable would overstate the
    savings because ordinary primitives and prepared functions use it too.
+
+## Integration follow-up
+
+Symmetric row-weighted factor products now use the compensated primitive. Numeric interaction formulas continue to use BLAS. The native adapter also sends multiple factor responses through the same reductions as a single score. See the [combined audit](README.md) for final suite results and the [retirement proposal](FUSION.md) for the longer-term API decision.

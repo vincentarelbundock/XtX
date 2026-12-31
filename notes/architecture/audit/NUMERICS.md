@@ -32,8 +32,9 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
 * With a two-level factor, a score and its equivalent mixed product with
   a dense column of ones disagreed on `1e20 + 1 - 1e20`. The general sum
   lost the unit. Merely switching from double to an extended mantissa
-  cannot recover it. The general and mapped paths now retain the residual
-  of addition through the worker merge. Unit indicators can keep two
+  cannot recover it. The general path and mapped indicator sums now retain addition
+  residuals through the worker merge. Numeric mapped products can use
+  wide sums without a per-entry addition correction. Unit indicators can keep two
   doubles together and retry a range failure in a wider accumulator.
   Products with numeric entries retain wide multiplication.
 * A second discrepancy was visible only through ordinary dispatch. The R

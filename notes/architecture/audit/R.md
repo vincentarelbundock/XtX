@@ -16,7 +16,7 @@ Compared with 831b667e, ten R source files gained 176 lines and lost 368, a net 
 
 I checked internal names against callers, tests and NAMESPACE. Low reference counts alone are unreliable. Remote min/max helpers have direct NA tests, the chunk threshold is used in tests and contributor guidance, and selected Gram paths have numeric and differential coverage. The previous separate row-summary, deferred cross-product and bound-computation helpers have no remaining callers. I left prepared entry points to the public API work.
 
-The current inventory in lines is graph 432, graph_plan 280, graph_compress 292, fuse 221, fuse_block 128, explain 91 and row_sql 92. The 1,536 total includes documentation and shared functionality. It is an upper bound on the review surface, not an estimate of removable lines.
+The reviewed inventory in lines is graph 432, graph_plan 282, graph_compress 292, fuse 221, fuse_block 128, explain 91 and row_sql 92. The 1,538 total includes documentation and shared functionality. It is an upper bound on the review surface, not an estimate of removable lines.
 
 1. Start with straight-line braced expressions. Both paths already consume row instructions and output records. Have a single lowering path for eligible operations and keep references to host values only for residual calls. Compare actual plans and preview with all 33 golden cases. Keep the host fallback for declined tiles and unsupported SQL. Require identical results, matrix rank, labels, failure boundaries and database transfers before deleting either lowering path.
 2. Replace host shape inference only once common metadata supports unknown dimensions without a database query. Check deep chains on first metadata access because lazy inference can recurse. Preserve cached `design_compute()` results and the ability to ask for a width without forcing a row count.
@@ -26,3 +26,7 @@ The current inventory in lines is graph 432, graph_plan 280, graph_compress 292,
 ## Verification scope
 
 Single-thread in-process checks loaded modified definitions over the installed library without a rebuild. Dense, structured, scaled, subset and combined summaries and products agreed with dense references, including forwarded weights and a grouped product. All 33 R plan texts matched. The attached installed export initially gave two stale failures in the new tests. With the modified function bound explicitly, all 83 dense comparisons and 11 further finite assertions passed using direct assertions. A clean installation and both full suites remain the integration checks. Regenerate the updated finiteness help and verify S3 registrations after documentation generation. No timing claims.
+
+## Integration follow-up
+
+The final C change routes single responses, implicit ones and factor response matrices through the same reduction. The earlier vector-only change broke exact agreement with column sums and with a column extracted from a matrix. The exact tests were retained. See the [combined audit](README.md) for final suite results and the [retirement proposal](FUSION.md) for the longer-term API decision.
