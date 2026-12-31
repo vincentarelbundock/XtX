@@ -489,7 +489,7 @@ void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *con
 int xtx_core_dense_columns(const sctx *S, int *cols);
 
 /* Symmetric X' diag(w) X. X and out are column major, w has n entries.
-   Return zero for exceptional operands so the host can use its ordered
+   Return zero for nonfinite operands so the host can use its own
    fallback. Do not inspect out on failure. */
 int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out);
 
@@ -503,9 +503,11 @@ typedef struct xtx_tiles xtx_tiles;
 typedef double (*xtx_tile_callback)(const void *, xtx_len, int, const double *,
                                     const double *, double *, double *);
 void xtx_tiles_quadratic(xtx_tiles *, const double *V, double *out);
-/* structured: the design passes xtx_core_struct_ok(), so that its products can be
-   regrouped. NULL for a layout that the tiles do not have. */
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured);
+/* With validated set, S has passed xtx_core_struct_ok() or, when S is
+   NULL, matrix is a private immutable copy checked by xtx_core_safe_product().
+   Never set it for a caller-owned dense matrix. Returns NULL for an
+   unsupported layout. */
+xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int validated);
 /* A structured design that only the pass over blocks of rows takes: the value, the
    derivatives and the outputs by row of a loss (not V, nor the other reductions). */
 int xtx_tiles_general(const xtx_tiles *);

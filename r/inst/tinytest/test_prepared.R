@@ -334,3 +334,35 @@ local({
     expect_error(XtX:::xtx_own_rows(X, list(fixed$y)))
     expect_error(XtX:::xtx_own_rows(X, list(y = fixed$y[-1L])))
 })
+
+## The owned matrix must outlive the caller. A restored closure has no
+## live native pointer and must validate the matrix it uses instead.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    products <- function(X, b) {
+        z <- as.vector(X %*% b)
+        list(value = sum(z), gradient = crossprod(X, z))
+    }
+    X <- matrix(as.double(1:8), 4L, 2L)
+    b <- c(2, -1)
+    ref <- products(X, b)
+    ref$gradient <- as.vector(ref$gradient)
+    bind <- XtX:::xtx_own_rows(X)
+    step <- bind(products)
+    X[] <- NaN
+    dim(X) <- c(2L, 4L)
+    rm(X)
+    invisible(gc())
+    expect_identical(step(b = b), ref)
+    restored <- unserialize(serialize(step, NULL))
+    rm(step, bind)
+    invisible(gc())
+    expect_identical(restored(b = b), ref)
+    expect_identical(restored(b = -b)$gradient, -ref$gradient)
+
+    ## A replacement matrix cannot inherit the snapshot's range check.
+    owner <- parent.env(environment(restored))
+    owner$X <- matrix(1e300, 4L, 2L)
+    expect_error(restored(b = b, outputs = "value"), "range|non-finite")
+})

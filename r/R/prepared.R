@@ -1,5 +1,5 @@
-## Private, single-design prototype. Keep only ordinary R operands and
-## instructions in the returned closure. No data pointers survive a call.
+## Private, single-design prototype. R owns the operands and instructions.
+## Dense snapshots carry a private validation marker, never a data pointer.
 xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character()) {
     bind <- xtx_own_rows(X, fixed)
     bind(fun, coefficients, rows)
@@ -26,17 +26,13 @@ xtx_own_rows <- function(X, fixed = list()) {
         ), class = "xtx_matrix")
         attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
         if (!length(X$vars) || !xtx_struct_ok(X)) stop("Unsupported structured design layout or product range.")
-    } else {
-        if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
-            stop("Expected a plain local design or numeric matrix.")
-        }
-        storage.mode(X) <- "double"
-        X <- .Call(C_xtx_snapshot, X)
-        if (!xtx_safe_product(X)) stop("Non-finite design entries or unsupported product range.")
+    } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
+        stop("Expected a plain local design or numeric matrix.")
     }
     n <- nrow(X)
     p <- ncol(X)
     if (!n || !p) stop("The design must have at least one row and one column.")
+    if (!inherits(X, "xtx_matrix")) X <- .Call(C_xtx_dense_snapshot, X)
     for (k in names(fixed)) xtx_recipe_column(fixed[[k]], n, k)
     fixed <- .Call(C_xtx_snapshot, fixed)
 

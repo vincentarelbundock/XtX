@@ -59,10 +59,10 @@ def _snapshot(X):
             raise ValueError("X must be a nonempty numeric matrix.")
         if np.ma.isMaskedArray(x) and np.any(np.ma.getmask(x)):
             raise ValueError("X has missing entries.")
-        matrix = np.array(x, dtype=np.float64, order="F", copy=True)
-        if not _core.safe_product(matrix):
-            raise ValueError("Non-finite design entries or unsupported product range.")
-        return matrix, *matrix.shape
+        # Strip subclasses after checking masks. The capsule owns the only
+        # copy, whose range the core validates once before publishing it.
+        matrix = np.asarray(x)
+        return _core.prepare_dense(matrix), *matrix.shape
     if not isinstance(x, Design) or x._scale is not None or x._structure is None:
         raise TypeError("Expected a plain local design or numeric matrix.")
     if not x.n or not x.p:

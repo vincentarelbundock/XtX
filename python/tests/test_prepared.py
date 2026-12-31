@@ -390,19 +390,41 @@ def test_mixed_product_bands_and_shared_sum():
         np.testing.assert_array_equal(step(b=np.zeros(5), y=-y, outputs="g")["g"], -y)
 
 
-def test_snapshot_owns_subclass_payload():
+def test_snapshot_owns_subclass_payload(monkeypatch):
+    import gc
+    import weakref
+    from XtX import _core
+
     class ViewCopy(np.ndarray):
-        def copy(self):
+        def copy(self, *args, **kwargs):
             return self
+
+    prepare_dense = _core.prepare_dense
+    handles = []
+
+    def checked(X):
+        capsule = prepare_dense(X)
+        handles.append(type(capsule).__name__)
+        return capsule
+
+    monkeypatch.setattr(_core, "prepare_dense", checked)
 
     def total(X, b, a):
         z = X @ b
         return dict(f=np.sum(z + a))
 
     a = np.array([1., 2.]).view(ViewCopy)
-    step = prepare(total, np.ones((2, 1)), fixed={"a": a})
+    X = np.asfortranarray([[1., 2.], [3., 4.]]).view(ViewCopy)
+    original = weakref.ref(X)
+    step = prepare(total, X, fixed={"a": a})
     a[:] = 0
-    assert step(b=[1])["f"] == 5.
+    X[:] = np.nan
+    assert handles == ["PyCapsule"]
+    X.resize((4, 1))
+    del X
+    gc.collect()
+    assert original() is None
+    assert step(b=[1., 2.])["f"] == 19.
 
 
 def test_output_selection_preserves_cancelling_predictor():

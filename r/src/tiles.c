@@ -44,6 +44,37 @@ static int namespace_int(const char *fun, SEXP x)
     return ans;
 }
 
+/* The protected field owns ordinary R storage. Only this constructor
+   gives a snapshot the private address, and no data pointer escapes. */
+static char dense_marker;
+
+static int dense_shape(SEXP x)
+{
+    return isMatrix(x) && !isObject(x) && nrows(x) > 0 && ncols(x) > 0 &&
+        XLENGTH(x) == (R_xlen_t)nrows(x) * ncols(x);
+}
+
+SEXP xtx_dense_snapshot(SEXP x)
+{
+    if ((!isReal(x) && !isInteger(x) && !isLogical(x)) || !dense_shape(x))
+        error("Expected a plain numeric matrix with at least one row and one column.");
+    SEXP copy = PROTECT(allocMatrix(REALSXP,nrows(x),ncols(x)));
+    R_xlen_t len = XLENGTH(x);
+    double *dst = REAL(copy);
+    if (isReal(x)) {
+        memcpy(dst,REAL_RO(x),(size_t)len * sizeof(double));
+    } else {
+        const int *src = isLogical(x) ? LOGICAL_RO(x) : INTEGER_RO(x);
+        for (R_xlen_t i = 0; i < len; i++)
+            dst[i] = src[i] == NA_INTEGER ? NA_REAL : (double)src[i];
+    }
+    if (!xtx_core_safe_product(dst,len))
+        error("Non-finite design entries or unsupported product range.");
+    SEXP owner = R_MakeExternalPtr(&dense_marker,install("xtx_dense_snapshot"),copy);
+    UNPROTECT(1);
+    return owner;
+}
+
 static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
@@ -56,6 +87,18 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     sctx s;
     int np = 0;
     panel_cache cache = {R_NilValue,&np};
+    int verified_dense = 0;
+    if (program && prepared && TYPEOF(x) == EXTPTRSXP) {
+        /* Serialization drops the address. A restored payload is usable,
+           but must pass the same tile checks as any borrowed matrix. */
+        void *addr = R_ExternalPtrAddr(x);
+        SEXP payload = R_ExternalPtrProtected(x);
+        if (R_ExternalPtrTag(x) != install("xtx_dense_snapshot") ||
+            (addr && addr != &dense_marker) || !isReal(payload) || !dense_shape(payload))
+            error("Invalid dense snapshot. Prepare the function again.");
+        verified_dense = addr == &dense_marker;
+        x = payload;
+    }
     if (isNewList(x) && inherits(x,"xtx_matrix")) {
         cache.env = xtx_field(x,"cache");
         SEXP dense = xtx_field(x,"dense");
@@ -97,7 +140,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (order < 0 || order > 2 || (!isNull(beta) && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
         (!isNull(offset) && (!isReal(offset) || XLENGTH(offset)!=a.n)))
         error("Invalid tile arguments");
-    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
+    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured || verified_dense);
     if (!tiles || (xtx_tiles_general(tiles) &&
                    (diagonal || !isNull(by) || !isNull(rhs) || !isNull(V)))) {
         UNPROTECT(np);

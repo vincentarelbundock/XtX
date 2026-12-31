@@ -28,6 +28,7 @@ struct xtx_tiles {
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
+    int validated_dense;  /* private snapshot passed xtx_core_safe_product() */
     int structured;       /* the products can be regrouped (xtx_core_struct_ok()) */
     int general;          /* structured, with terms that none of the layouts above has */
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
@@ -129,7 +130,7 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
     size_panel(a);
 }
 
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured)
+xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int validated)
 {
     if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix)) return NULL;
     plan init = {0};
@@ -137,9 +138,10 @@ xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, 
     init.p = p;
     init.order = order;
     init.matrix = matrix;
-    init.structured = S && structured;
+    init.structured = S && validated;
+    init.validated_dense = !S && validated;
     if (S && !layout(&init,S)) {
-        if (!structured) return NULL;
+        if (!validated) return NULL;
         init.design = S;
         init.general = 1;
     }
@@ -355,10 +357,10 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *scaled = borrow ? panel : buf + a->scratch;
     if (a->direct_info)
         return weighted_tile(m,p,X,ld,a->extra->weights+first,scaled,H,1) ? 0 : NAN;
-    /* Check the borrowed inputs where they are consumed. Both hosts
-       used to scan the whole dense matrix before starting workers. */
+    /* Check borrowed inputs where consumed. A prepared request by itself
+       guarantees nothing about storage ownership or range. */
     const xtx_expr_program *expr = a->expr;
-    if (expr && a->matrix)
+    if (expr && a->matrix && !a->validated_dense)
         for (int j = 0; j < p; j++)
             if (!xtx_core_safe_product(X+(xtx_len)j*ld,m)) return NAN;
     if (a->beta && (!expr || expr->uses_eta))

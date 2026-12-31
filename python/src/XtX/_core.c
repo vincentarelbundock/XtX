@@ -3852,6 +3852,40 @@ done:
     return out;
 }
 
+/* Only this capsule can vouch for a dense matrix. Never trust a flag
+   supplied by Python or a read-only view of caller-owned storage. */
+static const char dense_snapshot_name[] = "XtX.prepared_dense";
+
+static void dense_snapshot_free(PyObject *cap)
+{
+    PyArrayObject *matrix = PyCapsule_GetPointer(cap, dense_snapshot_name);
+    Py_XDECREF(matrix);
+}
+
+static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
+{
+    (void) self;
+    PyArrayObject *a = (PyArrayObject *) x;
+    if (!PyArray_CheckExact(x) || PyArray_NDIM(a) != 2 || !PyArray_SIZE(a) ||
+        PyArray_DIM(a, 1) > INT_MAX || !(PyArray_TYPE(a) == NPY_BOOL ||
+        PyTypeNum_ISINTEGER(PyArray_TYPE(a)) || PyTypeNum_ISFLOAT(PyArray_TYPE(a))))
+        return PyErr_Format(PyExc_ValueError, "X must be a nonempty numeric matrix.");
+    PyArrayObject *matrix = (PyArrayObject *) PyArray_FromAny(x, PyArray_DescrFromType(NPY_DOUBLE),
+        2, 2, NPY_ARRAY_IN_FARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_FORCECAST, NULL);
+    if (!matrix) return NULL;
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_safe_product((const double *) PyArray_DATA(matrix), PyArray_SIZE(matrix));
+    Py_END_ALLOW_THREADS
+    if (!ok) {
+        Py_DECREF(matrix);
+        return PyErr_Format(PyExc_ValueError, "Non-finite design entries or unsupported product range.");
+    }
+    PyObject *cap = PyCapsule_New(matrix, dense_snapshot_name, dense_snapshot_free);
+    if (!cap) Py_DECREF(matrix);
+    return cap;
+}
+
 /* A compiled row expression borrows only buffers pinned by the caller.
    No Python operation occurs on the worker threads. */
 typedef struct {
@@ -3860,14 +3894,15 @@ typedef struct {
     xtx_len n;
     int p, order, threads, ok;
     xtx_expr_program program;
-    int prepared;
+    int prepared, validated_dense;
     double *gram, *rhs, value;
 } expr_job;
 
 static void do_expr(void *v)
 {
     expr_job *a = v;
-    xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
+    xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order,
+                                    a->S != NULL || a->validated_dense);
     if (!tiles) return;
     a->value = xtx_expr_run(tiles, a->b, a->threads, &a->program, a->rhs, a->gram, a->prepared);
     a->ok = isfinite(a->value);
@@ -3886,6 +3921,12 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     (void) self;
     if (!PyArg_ParseTuple(args, "OOO!O!iiii|p", &x, &b, &PyArray_Type, &ops,
                           &PyTuple_Type, &inputs, &g, &h, &sum, &threads, &job.prepared)) return NULL;
+    /* args pins the capsule, which owns the validated array. */
+    if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
+        x = PyCapsule_GetPointer(x, dense_snapshot_name);
+        if (!x) return NULL;
+        job.validated_dense = 1;
+    }
     if (PyArray_Check(x) ? PyArray_NDIM((PyArrayObject *) x) != 2 || PyArray_DIM((PyArrayObject *) x, 1) > INT_MAX : !a_design(x, &D)) {
         if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "expected a design or a matrix");
         return NULL;
@@ -3906,9 +3947,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
                        (int) count, values, NULL, lengths, g, h, sum) ||
         (job.program.uses_eta && b == Py_None)) goto done;
-    if (!D) {
-        if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
-    } else job.S = &D->S;
+    if (D) job.S = &D->S;
+    else if (job.validated_dense) job.matrix = (const double *) PyArray_DATA((PyArrayObject *) x);
+    else if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
     if (doubles(&refs, b, p, NULL, "beta", &job.b) < 0) goto done;
     job.n = n;
     job.p = p;
@@ -4412,6 +4453,7 @@ static PyMethodDef methods[] = {
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"recipe_compile", py_recipe_compile, METH_VARARGS, "Compile validated row operations for a prepared function."},
+    {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
