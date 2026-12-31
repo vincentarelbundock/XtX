@@ -231,51 +231,16 @@ SEXP xtx_struct_info(SEXP x)
     return ScalarReal(width);
 }
 
-/* With dimnames for the two outputs, write X'WX and X'WY directly. */
-static SEXP struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
+SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP nthreads_)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
-    int K = 0;
-    const double *Y = NULL;
-    if (!isNull(Y_)) {
-	if (!isReal(Y_) || nrows(Y_) != S.n) error("internal error: one row of Y per row of the design");
-	K = ncols(Y_);
-	Y = REAL_RO(Y_);
-    }
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
-    if (!isNull(dn)) {
-	if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
-	SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
-	SEXP rhs = PROTECT(allocMatrix(REALSXP, S.p, K));
-	if (!xtx_core_struct_pair(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs))) {
-	    UNPROTECT(3);
-	    return R_NilValue;
-	}
-	setAttrib(G, R_DimNamesSymbol, VECTOR_ELT(dn, 0));
-	setAttrib(rhs, R_DimNamesSymbol, VECTOR_ELT(dn, 1));
-	SEXP out = PROTECT(allocVector(VECSXP, 2));
-	SET_VECTOR_ELT(out, 0, G);
-	SET_VECTOR_ELT(out, 1, rhs);
-	UNPROTECT(4);
-	return out;
-    }
-    if (K > INT_MAX - S.p || K > INT_MAX - S.nt) error("too many response columns");
-    SEXP G = PROTECT(allocMatrix(REALSXP, S.p + K, S.p + K));
-    xtx_core_struct_gram(&S, w, Y, K, asInteger(nthreads_), REAL(G));
+    SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
+    xtx_core_struct_gram(&S, w, asInteger(nthreads_), REAL(G));
     UNPROTECT(2);
     return G;
-}
-
-SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
-{
-    return struct_gram(x, w_, Y_, nthreads_, R_NilValue);
-}
-
-SEXP xtx_struct_pair(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
-{
-    return struct_gram(x, w_, Y_, nthreads_, dn);
 }
 
 /* A lower bound on the absolute value of every non-zero entry of the
@@ -416,28 +381,16 @@ SEXP xtx_contract_mult(SEXP x, SEXP B_, SEXP nthreads_)
     return out;
 }
 
-/* list(xb, diag_xvxt) of n values each; no xb when b is NULL. */
-SEXP prediction(R_xlen_t n, SEXP b)
-{
-    const char *names[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
-    if (!isNull(b)) SET_VECTOR_ELT(out,0,allocVector(REALSXP,n));
-    SET_VECTOR_ELT(out,1,allocVector(REALSXP,n));
-    UNPROTECT(1);
-    return out;
-}
-
-/* prediction() of X b and diag(X V X') for a finite p x p double V, or NULL
-   when the tables would hold more than cap doubles. */
-SEXP xtx_contract_predict(SEXP x, SEXP b, SEXP V, SEXP cap, SEXP threads)
+/* diag(X V X') for a finite p x p double V, or NULL when the tables
+   would hold more than cap doubles. */
+SEXP xtx_contract_quad(SEXP x, SEXP V, SEXP cap, SEXP threads)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
-    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=S.p)) || !isReal(V) || !isMatrix(V) ||
-        nrows(V)!=S.p || ncols(V)!=S.p) error("Invalid prediction arguments");
-    SEXP out = PROTECT(prediction(S.n, b));
-    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(VECTOR_ELT(out,1)),
-                              isNull(b) ? NULL : REAL_RO(b), isNull(b) ? NULL : REAL(VECTOR_ELT(out,0)));
+    if (!isReal(V) || !isMatrix(V) || nrows(V) != S.p || ncols(V) != S.p)
+        error("Invalid quadratic form arguments");
+    SEXP out = PROTECT(allocVector(REALSXP, S.n));
+    int ok = xtx_core_quad(&S, REAL_RO(V), asReal(cap), asInteger(threads), REAL(out));
     UNPROTECT(2);
     return ok ? out : R_NilValue;
 }
@@ -452,23 +405,12 @@ SEXP xtx_contract_quad_sparse(SEXP x)
     return ScalarLogical(r);
 }
 
-/* Require the same matrix storage, even if two designs share a cache. */
-SEXP xtx_dense_weighted_call(SEXP X, SEXP Y, SEXP w, SEXP threads)
-{
-    if (X != Y || !isReal(X) || !isMatrix(X) || isObject(X) ||
-        !isReal(w) || XLENGTH(w) != nrows(X)) return R_NilValue;
-    SEXP out = PROTECT(allocMatrix(REALSXP, ncols(X), ncols(X)));
-    int ok = xtx_dense_weighted(REAL_RO(X), nrows(X), ncols(X), REAL_RO(w), asInteger(threads), REAL(out));
-    UNPROTECT(1);
-    return ok ? out : R_NilValue;
-}
-
 /* diag(X V X') of a double matrix, or NULL when the core declines. */
 SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
 {
     if (!isReal(X) || !isMatrix(X) || !isReal(V) || XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) return R_NilValue;
     SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
-    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out), NULL, NULL);
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out));
     UNPROTECT(1);
     return ok ? out : R_NilValue;
 }

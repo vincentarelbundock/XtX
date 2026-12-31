@@ -440,16 +440,6 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
 typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
 static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
 
-typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; } gram_job;
-static void do_gram(void *v)
-{
-    gram_job *a = v;
-    if (a->rhs)
-	a->ok = xtx_core_struct_pair(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs);
-    else
-	xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G);
-}
-
 typedef struct {
     const sctx *S; const int *codes; int G; const double *w;
     int T, fits; double *out;
@@ -888,62 +878,11 @@ fail:
     return NULL;
 }
 
-static PyObject *py_gram(PyObject *self, PyObject *args)
-{
-    int nthreads, K, pair = 0;
-    PyObject *w_o, *Y_o, *out = NULL, *rhs = NULL;
-    PyArrayObject *w = NULL, *Y = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&OOi|p", a_design, &D, &w_o, &Y_o, &nthreads, &pair)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto fail;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
-    }
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!pair && (K > INT_MAX - p || K > INT_MAX - D->S.nt)) {
-	PyErr_SetString(PyExc_OverflowError, "too many response columns");
-	goto fail;
-    }
-    int width = pair ? p : p + K;
-    npy_intp dims[2] = {width, width};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    if (pair) {
-	dims[1] = K;
-	rhs = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-	if (!rhs) goto fail;
-    }
-    {
-	const double *wp = w ? (const double *) PyArray_DATA(w) : NULL;
-	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
-	double *G = (double *) PyArray_DATA((PyArrayObject *) out);
-	double *B = rhs ? (double *) PyArray_DATA((PyArrayObject *) rhs) : NULL;
-	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1};
-	if (run_core(do_gram, &job) < 0) goto fail;
-	if (!job.ok) {
-	    Py_CLEAR(rhs);
-	    Py_SETREF(out, Py_NewRef(Py_None));
-	}
-    }
-    Py_XDECREF(w);
-    Py_XDECREF(Y);
-    return rhs ? Py_BuildValue("NN", out, rhs) : out;
-fail:
-    Py_XDECREF(w);
-    Py_XDECREF(Y);
-    Py_XDECREF(rhs);
-    Py_XDECREF(out);
-    return NULL;
-}
+typedef struct { const sctx *S; const double *w; int T; double *out; } gram_job;
+static void do_gram(void *v) { gram_job *a = v; xtx_core_struct_gram(a->S, a->w, a->T, a->out); }
+static void do_gram_diag(void *v) { gram_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
 
-typedef struct { const sctx *S; const double *w; int T; double *out; } gdiag_job;
-static void do_gram_diag(void *v) { gdiag_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
-
-/* gram_diag(design, w, nthreads): diag(X' diag(w) X). */
-static PyObject *py_gram_diag(PyObject *self, PyObject *args)
+static PyObject *gram(PyObject *args, int diagonal)
 {
     int nthreads;
     PyObject *w_o, *out = NULL;
@@ -957,16 +896,19 @@ static PyObject *py_gram_diag(PyObject *self, PyObject *args)
 	if (!w) goto done;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
     }
-    npy_intp dim = p;
-    out = PyArray_EMPTY(1, &dim, NPY_FLOAT64, 0);
+    npy_intp dims[] = {p, p};
+    out = PyArray_EMPTY(diagonal ? 1 : 2, dims, NPY_FLOAT64, !diagonal);
     if (!out) goto done;
-    gdiag_job job = {&D->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
-		     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_gram_diag, &job) < 0) Py_CLEAR(out);
+    gram_job job = {&D->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
+                    (double *) PyArray_DATA((PyArrayObject *) out)};
+    if (run_core(diagonal ? do_gram_diag : do_gram, &job) < 0) Py_CLEAR(out);
 done:
     Py_XDECREF(w);
     return out;
 }
+
+static PyObject *py_gram(PyObject *self, PyObject *args) { (void)self; return gram(args, 0); }
+static PyObject *py_gram_diag(PyObject *self, PyObject *args) { (void)self; return gram(args, 1); }
 
 typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
 static void do_cross(void *v)
@@ -1158,17 +1100,13 @@ static xtx_len factor_groups(const sctx *S, int **ids, int **first)
     return xtx_code_groups(k, codes, levels, S->n, size, ids, first);
 }
 
-static void predict_rows(const jspec *X, const xtx_jrows *J, const double *V,
-                         int threads, double *q, const double *b, double *xb)
+static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int threads, double *q)
 {
     int *ids = NULL, *first = NULL;
     xtx_len m = X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
-    xtx_rows_predict(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q, b, xb);
+    xtx_rows_quad(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q);
     /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
-    if (m > 0) for (xtx_len i = X->n; i-- > 0;) {
-        q[i] = q[ids[i] - 1];
-        if (xb) xb[i] = xb[ids[i] - 1];
-    }
+    if (m > 0) for (xtx_len i = X->n; i-- > 0;) q[i] = q[ids[i] - 1];
 }
 
 static void do_rows_op(void *v)
@@ -1181,7 +1119,7 @@ static void do_rows_op(void *v)
     case 0: xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, n, a->A, NULL, 1, a->T, (double *) a->out); break;
-    case 3: predict_rows(a->X, &J, a->A, a->T, (double *) a->out, NULL, NULL); break;
+    case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, NULL, n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
@@ -1389,7 +1327,7 @@ static void do_subset(void *v)
     if (a->design) {
         xtx_jrows J;
         jspec_rows(a->design, &J);
-        xtx_rows_predict_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out, NULL, NULL);
+        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out);
     } else {
         double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
         xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
@@ -3906,141 +3844,67 @@ done:
     return out;
 }
 
-typedef struct { const double *X, *w; xtx_len n; int p, T, ok; double *out; } dweighted_job;
-static void do_dense_weighted(void *v)
+/* diag(X V X') from a dense matrix or from the tables of a design. */
+typedef struct {
+    const sctx *S;
+    const double *X, *V;
+    double cap, *out;
+    npy_intp n;
+    int p, T, ok;
+} quad_job;
+
+static void do_quad(void *v)
 {
-    dweighted_job *a = v;
-    a->ok = xtx_dense_weighted(a->X, a->n, a->p, a->w, a->T, a->out);
+    quad_job *a = v;
+    a->ok = a->S ? xtx_core_quad(a->S, a->V, a->cap, a->T, a->out)
+                 : xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out);
 }
 
-static PyObject *py_dense_weighted(PyObject *self, PyObject *args)
+static PyObject *quad(PyObject *args, int dense)
 {
-    PyObject *X_o, *w_o, *out = NULL;
-    int nthreads;
-    if (!PyArg_ParseTuple(args, "OOi", &X_o, &w_o, &nthreads)) return NULL;
-    PyArrayObject *X = as_array(X_o, NPY_FLOAT64, 1, 1);
-    PyArrayObject *w = X ? as_array(w_o, NPY_FLOAT64, 0, 1) : NULL;
-    if (!w) goto done;
-    if (PyArray_NDIM(X) != 2 || PyArray_DIM(X, 1) > INT_MAX || PyArray_NDIM(w) != 1 ||
-        PyArray_DIM(w, 0) != PyArray_DIM(X, 0)) {
-        PyErr_SetString(PyExc_ValueError, "expected a matrix and one weight per row");
+    PyObject *X_o, *V_o, *out = NULL;
+    PyArrayObject *X = NULL, *V = NULL;
+    quad_job job = {0};
+    int threads;
+    if (dense) {
+        if (!PyArg_ParseTuple(args, "OOi", &X_o, &V_o, &threads)) return NULL;
+        X = as_array(X_o, NPY_FLOAT64, 1, 1);
+        if (!X) return NULL;
+        if (PyArray_NDIM(X) != 2 || PyArray_DIM(X, 1) > INT_MAX) {
+            PyErr_SetString(PyExc_ValueError, "Expected a matrix");
+            goto done;
+        }
+        job.X = (const double *)PyArray_DATA(X);
+        job.n = PyArray_DIM(X, 0);
+        job.p = (int)PyArray_DIM(X, 1);
+    } else {
+        const design *D;
+        if (!PyArg_ParseTuple(args, "O&Odi", a_design, &D, &V_o, &job.cap, &threads)) return NULL;
+        job.S = &D->S;
+        job.n = D->S.n;
+        job.p = D->S.p;
+    }
+    V = as_array(V_o, NPY_FLOAT64, 1, 1);
+    if (!V) goto done;
+    if (PyArray_NDIM(V) != 2 || PyArray_DIM(V, 0) != job.p || PyArray_DIM(V, 1) != job.p) {
+        PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
         goto done;
     }
-    npy_intp dims[] = {PyArray_DIM(X, 1), PyArray_DIM(X, 1)};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    out = PyArray_EMPTY(1, &job.n, NPY_FLOAT64, 0);
     if (!out) goto done;
-    dweighted_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(w),
-                         PyArray_DIM(X, 0), (int) dims[0], threads_of(nthreads), 0,
-                         (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_dense_weighted, &job) < 0) Py_CLEAR(out);
+    job.V = (const double *)PyArray_DATA(V);
+    job.T = threads_of(threads);
+    job.out = (double *)PyArray_DATA((PyArrayObject *)out);
+    if (run_core(do_quad, &job) < 0) Py_CLEAR(out);
     else if (!job.ok) Py_SETREF(out, Py_NewRef(Py_None));
 done:
     Py_XDECREF(X);
-    Py_XDECREF(w);
-    return out;
-}
-
-typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
-static void do_dense_quad(void *v)
-{
-    dquad_job *a = v;
-    a->ok = xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out, a->b, a->xb);
-}
-
-/* dense_quad(X, V, nthreads[, b]): diag(X V X') of a matrix, or (X b, diag(X V X')),
-   or None when the core declines. */
-static PyObject *py_dense_quad(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *V_o, *b_o = Py_None, *q = NULL, *xb = NULL, *out = NULL;
-    PyArrayObject *X = NULL, *V = NULL;
-    held h = {0};
-    const double *b;
-    int nthreads;
-    if (!PyArg_ParseTuple(args, "OOi|O", &X_o, &V_o, &nthreads, &b_o)) return NULL;
-    X = as_array(X_o, NPY_FLOAT64, 1, 1);
-    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
-    if (!V) goto done;
-    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
-	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
-	PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
-	goto done;
-    }
-    if (doubles(&h, b_o, PyArray_DIM(X, 1), NULL, "b", &b) < 0) goto done;
-    npy_intp n = PyArray_DIM(X, 0);
-    if (!(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)) || (b && !(xb = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)))) goto done;
-    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), b, n, (int) PyArray_DIM(X, 1),
-		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) q),
-		     b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL};
-    if (run_core(do_dense_quad, &job) < 0) goto done;
-    out = !job.ok ? Py_NewRef(Py_None) : b ? PyTuple_Pack(2, xb, q) : Py_NewRef(q);
-done:
-    Py_XDECREF(X);
     Py_XDECREF(V);
-    Py_XDECREF(q);
-    Py_XDECREF(xb);
-    release(&h);
     return out;
 }
 
-/* contract_predict(design, b, V, cap, threads): (X b, diag(X V X')) from the tables of the terms, or None
-   when they would hold more than cap doubles; b None: no X b. */
-typedef struct { const sctx *S; const double *b, *V; double cap; int T, ok; double *xb, *q; } cpredict_job;
-static void do_cpredict(void *v)
-{
-    cpredict_job *a = v;
-    a->ok = xtx_core_predict(a->S, a->V, a->cap, a->T, a->q, a->b, a->xb);
-}
-
-/* rows_predict(spec, b, V, threads): the same from the entries of each row (spec: a jspec). */
-typedef struct { jspec *J; const double *b, *V; int k, T; double *xb, *q; } rpredict_job;
-static void do_rpredict(void *v)
-{
-    rpredict_job *a = v;
-    xtx_jrows J;
-    jspec_rows(a->J, &J);
-    if (a->J->cols)
-	xtx_rows_predict_sel(&J, (const int *) PyArray_DATA(a->J->cols), a->k, a->V, NULL, a->T, a->q, a->b, a->xb);
-    else predict_rows(a->J, &J, a->V, a->T, a->q, a->b, a->xb);
-}
-
-static PyObject *predict(PyObject *args, int rows)
-{
-    int nthreads, k = 0, ok = 0;
-    double cap = 0;
-    PyObject *spec = NULL, *b_o, *V_o, *xb = NULL, *q = NULL, *out = NULL;
-    const double *b, *V;
-    const design *D = NULL;
-    jspec J = {0};
-    held h = {0};
-    if (rows ? !PyArg_ParseTuple(args, "OOOi", &spec, &b_o, &V_o, &nthreads)
-	: !PyArg_ParseTuple(args, "O&OOdi", a_design, &D, &b_o, &V_o, &cap, &nthreads)) return NULL;
-    if (rows && jspec_build(&J, spec) < 0) goto done;
-    npy_intp n = rows ? J.n : D->S.n;
-    int p = !rows ? D->S.p : J.cols ? (int) PyArray_SIZE(J.cols) : J.p;
-    if (doubles(&h, b_o, p, NULL, "b", &b) < 0 || doubles(&h, V_o, p, &k, "V", &V) < 0) goto done;
-    if (!V || k != p) { PyErr_SetString(PyExc_ValueError, "`V` must be p x p"); goto done; }
-    if (!(xb = b ? PyArray_EMPTY(1, &n, NPY_FLOAT64, 0) : Py_NewRef(Py_None)) || !(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0))) goto done;
-    double *xbp = b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL, *qp = (double *) PyArray_DATA((PyArrayObject *) q);
-    if (rows) {
-	rpredict_job job = {&J, b, V, p, threads_of(nthreads), xbp, qp};
-	if (run_core(do_rpredict, &job) < 0) goto done;
-	ok = 1;
-    } else {
-	cpredict_job job = {&D->S, b, V, cap, threads_of(nthreads), 0, xbp, qp};
-	if (run_core(do_cpredict, &job) < 0) goto done;
-	ok = job.ok;
-    }
-    out = ok ? PyTuple_Pack(2, xb, q) : Py_NewRef(Py_None);
-done:
-    Py_XDECREF(xb);
-    Py_XDECREF(q);
-    release(&h);
-    jspec_free(&J);
-    return out;
-}
-
-static PyObject *py_contract_predict(PyObject *self, PyObject *args) { (void) self; return predict(args, 0); }
-static PyObject *py_rows_predict(PyObject *self, PyObject *args) { (void) self; return predict(args, 1); }
+static PyObject *py_dense_quad(PyObject *self, PyObject *args) { (void)self; return quad(args, 1); }
+static PyObject *py_contract_quad(PyObject *self, PyObject *args) { (void)self; return quad(args, 0); }
 
 /* gram_many(spec, w, B, threads): X' diag(w) X B (p x K), a row at a time (every column of spec). */
 typedef struct { jspec *J; const double *w, *B; int k, T; double *out; } many_job;
@@ -4354,7 +4218,7 @@ static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
-    {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
+    {"gram", py_gram, METH_VARARGS, "X' diag(w) X."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
@@ -4366,7 +4230,6 @@ static PyMethodDef methods[] = {
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"dense_weighted", py_dense_weighted, METH_VARARGS, "Dense weighted Gram, or None when the core declines."},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
@@ -4384,8 +4247,7 @@ static PyMethodDef methods[] = {
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
-    {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
-    {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
+    {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X') from tables, or None."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},
     {"gop_plan", py_gop_plan, METH_VARARGS, "gram_operator(): what depends on the design alone."},
     {"gop_build", py_gop_build, METH_VARARGS, "gram_operator(): the numbers for given weights."},

@@ -59,9 +59,9 @@ def xty(D, Y):
     return _core.contract_xty(D._core_design(), Y, D._threads())
 
 
-def gram(D, w=None, Y=None, *, pair=False):
-    """Augmented Gram, or just the pair X'WX and X'WY."""
-    return _core.gram(D._core_design(), w, Y, D._threads(), pair)
+def gram(D, w=None):
+    """X' diag(w) X, with unit weights by default."""
+    return _core.gram(D._core_design(), w, D._threads())
 
 
 def mult(D, B):
@@ -71,8 +71,7 @@ def mult(D, B):
 
 def quad(D, V):
     """diag(X V X') (n), or None when the tables would be too large."""
-    out = _core.contract_predict(D._core_design(), None, V, float(QUAD_CAP), D._threads())
-    return None if out is None else out[1]
+    return _core.contract_quad(D._core_design(), V, float(QUAD_CAP), D._threads())
 
 
 def quad_sparse_rows(D):

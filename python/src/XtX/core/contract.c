@@ -223,8 +223,7 @@ static void matprod(int m, int n, int k, const double *A, int lda, const double 
     else xtx_dgemm("N", "N", m, n, k, one, A, lda, B, ldb, zero, C, m);
 }
 
-int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
-                     const double *beta, double *xb)
+int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o)
 {
     int nt = S->nt, p = S->p;
     /* A term with one level is numeric below: its contrast has to be a single 1. */
@@ -372,12 +371,7 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
 	    }
 	    xtx_release(scratch);
 	}
-    const double **coef = NULL;
-    if (beta) {
-        coef = xtx_alloc(nta,sizeof(double *));
-        for (int t = 0; t < nt; t++) coef[t] = xtx_core_mult_term(&S->t[t],beta,1,p);
-    }
-    xtx_core_struct_predict(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o, coef, xb);
+    xtx_core_struct_quad(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o);
     xtx_release(mark);
     return 1;
 }
@@ -676,8 +670,7 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
     xtx_release(mark);
 }
 
-int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
-			const double *b, double *xb)
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o)
 {
     if (n < 1 || p < 1 || !xtx_core_safe_product(V, (xtx_len) p * p)) return 0;
     void *mark = xtx_mark();
@@ -685,7 +678,7 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
     xtx_tiles_quadratic(a, V, o);
     /* Without coefficients request only the quadratic, skipping X times a zero vector. */
     const xtx_reductions none = {0};
-    xtx_tiles_collect(a, b, NULL, nthreads, NULL, NULL, xb, NULL, NULL, b ? NULL : &none);
+    xtx_tiles_collect(a, NULL, NULL, nthreads, NULL, NULL, NULL, NULL, NULL, &none);
     xtx_release(mark);
-    return xtx_core_all_finite(o, n) && (!xb || xtx_core_all_finite(xb, n));
+    return xtx_core_all_finite(o, n);
 }

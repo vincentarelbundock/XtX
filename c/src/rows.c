@@ -1275,22 +1275,13 @@ void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *
     }
 }
 
-static double entries_predict(const int *cols, const double *vals, int n, const double *b,
-                           const double *V, int p, double *xb)
-{
-    double sum = 0;
-    for (int j = 0; j < n; j++) sum += vals[j]*b[cols[j]];
-    *xb = sum;
-    return xtx_quad_row(cols,vals,n,V,p);
-}
-
-void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
-                      int nthreads_req, double *o, const double *b, double *xb)
+void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
+                      int nthreads_req, double *o)
 {
     check_rows(rows, n, J->n);
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
     double vmax = abs_max(v, (xtx_len) p * p);
-    if (xtx_core_all_finite(v, (xtx_len) p * p) && (!b || xtx_core_all_finite(b, p)))
+    if (xtx_core_all_finite(v, (xtx_len) p * p))
 	J = needed_terms(J, rows, n, NULL, NULL, p * vmax, nthreads_req);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
@@ -1304,8 +1295,7 @@ void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const doub
 	int m = jac_entries(J, ri, 0, St);
 	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
 	    m = jac_entries(J, ri, 1, St);   /* every column */
-	o[i] = b ? entries_predict(St->cols,St->vals,m,b,v,p,xb+i)
-                 : xtx_quad_row(St->cols, St->vals, m, v, p);
+	o[i] = xtx_quad_row(St->cols, St->vals, m, v, p);
     }
 }
 
@@ -1692,8 +1682,7 @@ static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k
    on the sparse path. If any selected value is unsafe, the caller
    recomputes in row order, including any panels already written. */
 static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
-                          const double *V, const double *outer, double *out,
-                          const double *b, double *xb)
+                          const double *V, const double *outer, double *out)
 {
     if (J->n < 2) return 0;
     const double **src = outer ? NULL : numeric_sources(J, C, k);
@@ -1720,7 +1709,6 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
                 selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
         }
         if (!xtx_core_safe_product(X, (xtx_len) k * nb)) return 0;
-        if (xb) xtx_dgemv("T", k, nb, 1., X, k, b, 1, 0., xb+i, 1);
         xtx_dgemm("T", "N", k, nb, k, 1., V, k, X, k, 0., Y, k);
         for (int r = 0; r < nb; r++) {
             xtx_len base = (xtx_len) r * k;
@@ -1733,8 +1721,8 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
 }
 
 /* The selected columns of the terms that cancel are all +0: renumber the
-   selection, V and b without them. Returns the number of columns left. */
-static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k, const double **V, const double **b)
+   selection and V without them. Returns the number of columns left. */
+static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k, const double **V)
 {
     char *listed = (char *) xtx_alloc(J->p > 0 ? J->p : 1, 1);
     memset(listed, 0, J->p);
@@ -1747,32 +1735,29 @@ static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k
         at[m++] = j;
     }
     if (m == k) return k;
-    double *W = (double *) xtx_alloc(m > 0 ? (size_t) m * (m + 1) : 1, sizeof(double)), *y = W + (size_t) m * m;
+    double *W = (double *) xtx_alloc(m > 0 ? (size_t) m * m : 1, sizeof(double));
     for (int j = 0; j < m; j++) {
         for (int i = 0; i < m; i++) W[i + (xtx_len) j * m] = (*V)[at[i] + (xtx_len) at[j] * k];
-        if (b) y[j] = (*b)[at[j]];
     }
     *V = W;
-    if (b) *b = y;
     *cols = left;
     *C = make_colsel(J->p, left, m);
     return m;
 }
 
-void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out,
-                          const double *b, double *xb)
+void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
+                       const double *V, const double *outer, int nthreads, double *out)
 {
     xtx_len kk = (xtx_len) k * k;
     double vmax = abs_max(V, kk);
     colsel C = make_colsel(J->p, cols, k);
     double times = INFINITY;
-    if (J->nd == 2 && xtx_core_all_finite(V, kk) && (!b || xtx_core_all_finite(b, k)) &&
+    if (J->nd == 2 && xtx_core_all_finite(V, kk) &&
         (!outer || xtx_core_all_finite(outer, J->n)))
         times = k * vmax * (outer ? fmax(1.0, abs_max(outer, J->n)) : 1.0);
     J = needed_terms(J, NULL, J->n, &C, NULL, times, nthreads);
-    if (J->nd == 2) k = needed_columns(J, &C, &cols, k, &V, b ? &b : NULL);
-    if (!k) { xtx_zero(out, J->n); if (xb) xtx_zero(xb,J->n); return; }
+    if (J->nd == 2) k = needed_columns(J, &C, &cols, k, &V);
+    if (!k) { xtx_zero(out, J->n); return; }
     /* Keep repeated columns on the ordered row path to avoid BLAS
        regrouping a cancellation. */
     int repeats = 0;
@@ -1780,7 +1765,7 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
         int h = cols ? cols[j] : j;
         repeats = C.start[h + 1] - C.start[h] > 1;
     }
-    if (!repeats && quad_sel_dense(J, &C, k, V, outer, out, b, xb)) return;
+    if (!repeats && quad_sel_dense(J, &C, k, V, outer, out)) return;
     int T = xtx_worker_count(nthreads, J->n);
     scratch *S = alloc_scratch(T, J->p, J->nd);
     int *pos = (int *) xtx_alloc((size_t) T * k, sizeof(int));
@@ -1819,7 +1804,7 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
             for (int j = 0; j < k; j++) c[j] = j;
             a = k;
         }
-        out[i] = b ? entries_predict(c,x,a,b,V,k,xb+i) : xtx_quad_row(c, x, a, V, k);
+        out[i] = xtx_quad_row(c, x, a, V, k);
     }
 }
 

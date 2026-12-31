@@ -272,25 +272,22 @@ static int *selected_cols(SEXP cols, int p)
     return c;
 }
 
-/* list(xb = J b, diag_xvxt = diag(J V t(J))) for the columns `cols` (1-based;
-   NULL: all, of the rows `rows_`), V finite; b NULL: no xb.  When a column of
-   the row's projection J V could overflow, the whole row is computed densely,
+/* diag(J V t(J)) for selected columns or selected rows, with finite V.
+   When an entry of J V could overflow, compute the whole row densely
    so that 0 * Inf gives NaN as in the dense computation. */
-SEXP xtx_jac_predict(SEXP x, SEXP cols, SEXP b, SEXP V, SEXP rows_, SEXP nthreads_)
+SEXP xtx_jac_quad(SEXP x, SEXP cols, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, x));
     int p = isNull(cols) ? R.J.p : LENGTH(cols);
-    if ((!isNull(b) && (!isReal(b) || XLENGTH(b)!=p)) || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
-        error("Invalid prediction arguments");
+    if ((!isNull(cols) && !isNull(rows_)) || !isReal(V) || !isMatrix(V) || nrows(V) != p || ncols(V) != p)
+        error("Invalid quadratic form arguments");
     R_xlen_t n = nrows_of(rows_, R.J.n);
-    SEXP out = PROTECT(prediction(n, b));
-    double *q = REAL(VECTOR_ELT(out,1)), *xb = isNull(b) ? NULL : REAL(VECTOR_ELT(out,0));
-    const double *beta = isNull(b) ? NULL : REAL_RO(b);
+    SEXP out = PROTECT(allocVector(REALSXP, n));
     if (isNull(cols))
-        xtx_rows_predict(&R.J,rows_ptr(rows_),n,REAL_RO(V),asInteger(nthreads_),q,beta,xb);
+        xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
     else
-        xtx_rows_predict_sel(&R.J,selected_cols(cols, R.J.p),p,REAL_RO(V),NULL,asInteger(nthreads_),q,beta,xb);
+        xtx_rows_quad_sel(&R.J, selected_cols(cols, R.J.p), p, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
 }

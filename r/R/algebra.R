@@ -539,7 +539,6 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' Diagonal of a row-wise quadratic form
 #'
 #' Compute the diagonal of X V X' without constructing the square result.
-#' Use this with `x %*% b` inside [design_fuse()] to share prediction work.
 #' @param x A design or numeric matrix.
 #' @param V A finite square numeric matrix with one row per column of `x`.
 #' @return A numeric vector, or a lazy column for a remote design.
@@ -673,7 +672,7 @@ xtx_groups_from_designs <- function(J) {
 ## (U) as it leaves the caches. Measured in December 2026 on one core of
 ## an x86-64 machine (taskset, one thread, little other load), with 1e6
 ## rows and U from 50 to 1e6, against the quadratic row kernel
-## (C_xtx_jac_predict), in ns per row for the search and per unit of `cost`
+## (C_xtx_jac_quad), in ns per row for the search and per unit of `cost`
 ## for the kernel:
 ##   U                 1e3   3e3   1e4   2e4   5e4   1e5   2e5  4.3e5  1e6
 ##   ~ x1 * f, search    8    11    10    13    16    19    25    39    31
@@ -1551,9 +1550,6 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
             w <- xtx_row_vector(w, n)
             same <- identical(x$cache, right$cache) && identical(x, right)
             out <- xtx_primitive(x, if (same) "weighted" else "mixed", w, if (!same) right)
-            if (is.null(out) && identical(x$path, "dense") && !is.null(right$dense)) {
-                out <- .Call(C_xtx_dense_weighted, x$dense, right$dense, w, design_threads())
-            }
             if (!is.null(out)) {
                 dimnames(out) <- nm
                 return(out)
@@ -1613,38 +1609,6 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     out <- .Call(C_xtx_jac_gram_sel, A, B, NULL, NULL, w, first, NULL, 1L, design_threads())
     dimnames(out) <- nm
     out
-}
-
-## Share the design moments for X'WX and X'Wz. Dense products and
-## per-cell sums may round differently in the last bits. On decline keep
-## the original order since (w * X)'z and X'(w * z) may overflow differently.
-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
-    n <- nrow(x)
-    if (xtx_is_comb(x) || !xtx_struct_ok(x) || !is.double(z) ||
-        (if (is.matrix(z)) nrow(z) != n else length(z) != n) ||
-        (!is.null(w) && (!is.numeric(w) || length(w) != n)) || !xtx_can_fold(z, w)) {
-        return(NULL)
-    }
-    w <- xtx_row_vector(w, n)
-    cn <- colnames(x)
-    yn <- colnames(z)
-    if (!is.matrix(z) && !is.null(attributes(z))) z <- as.vector(z)
-    if (!response_gram) {
-        dn <- list(list(cn, cn), list(cn, yn))
-        out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn)
-        if (!is.null(out)) names(out) <- c("xtx", "xty")
-        return(out)
-    }
-    G <- xtx_struct_gram(x, w, z)
-    ix <- seq_len(ncol(x))
-    iy <- ncol(x) + seq_len(NCOL(z))
-    xx <- G[ix, ix, drop = FALSE]
-    xy <- G[ix, iy, drop = FALSE]
-    yy <- G[iy, iy, drop = FALSE]
-    dimnames(xx) <- list(cn, cn)
-    dimnames(xy) <- list(cn, yn)
-    if (!is.null(yn)) dimnames(yy) <- list(yn, yn)
-    list(xtx = xx, xty = xy, yty = yy)
 }
 
 ## A plain design with row scales that the structured kernels can handle

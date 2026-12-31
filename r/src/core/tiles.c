@@ -746,7 +746,7 @@ static int dense_vector(const double *X, int n, int p, const double *v, int tran
     return xtx_core_all_finite(out,transpose ? p : n);
 }
 
-int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
+static int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
 {
     if (!X || !w || !out || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p || p > PTRDIFF_MAX/p) return 0;
     xtx_tiles *tiles = xtx_tiles_new(NULL,X,n,p,2,0);

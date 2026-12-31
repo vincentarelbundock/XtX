@@ -194,7 +194,7 @@ xtx_sub_quad <- function(x, V) {
     }
     J <- as_jac(P)
     if (jac_kernel_ok(J)) {
-        return(.Call(C_xtx_jac_predict, J, cols, NULL, V, NULL, design_threads())$diag_xvxt)
+        return(.Call(C_xtx_jac_quad, J, cols, V, NULL, design_threads()))
     }
     q <- numeric(nrow(P))
     xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {

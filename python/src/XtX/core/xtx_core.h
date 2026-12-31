@@ -432,14 +432,8 @@ double xtx_core_min_nonzero(const sctx *S);
    given number on any host.
    ------------------------------------------------------------------------ */
 
-/* G = [X Y]' diag(w) [X Y], (p + K) x (p + K), column-major; w (n) and Y
-   (n x K) may be NULL (K = 0). */
-void xtx_core_struct_gram(const sctx *S, const double *w, const double *Y, int K,
-			  int nthreads, double *G);
-/* Separate X'WX and X'WY outputs. Returns zero before writing either
-   output if the response workspace requires separate evaluation. */
-int xtx_core_struct_pair(const sctx *S, const double *w, const double *Y, int K,
-                         int nthreads, double *G, double *rhs);
+/* G = X' diag(w) X, column-major. NULL weights mean all ones. */
+void xtx_core_struct_gram(const sctx *S, const double *w, int nthreads, double *G);
 /* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
    weights computed on the way: one block or more per call, w[0] the weight of
    row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
@@ -476,22 +470,15 @@ void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthr
    Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
    A[t] [qd, L_t, ns_t], Mself[t]
    [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
-   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
-   (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
-void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *const *A,
+   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. */
+void xtx_core_struct_quad(const sctx *S, const double *Sdd, const double *const *A,
 			  const double *const *Mself, int np, const int *pairs,
-			  const double *const *Mpair, int nthreads, double *o,
-                          const double *const *coef, double *xb);
+			  const double *const *Mpair, int nthreads, double *o);
 
 /* The columns of the dense part (terms with one level), in the order the
    quadratic kernel expects Sdd: returns qd and writes their global 0-based
    columns to cols (p ints) when not NULL. */
 int xtx_core_dense_columns(const sctx *S, int *cols);
-
-/* Symmetric X' diag(w) X. X and out are column major, w has n entries.
-   Return zero for nonfinite operands so the host can use its own
-   fallback. Do not inspect out on failure. */
-int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out);
 
 /* A tile plan borrows a term context or a column-major matrix. Callback
    input starts at row first. Write each requested derivative (non-NULL
@@ -677,21 +664,18 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
 
-/* o = diag(X V X') (n), V p x p finite, and xb = X b unless b is NULL.
+/* o = diag(X V X') (n), V p x p finite.
    Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
    (the caller then uses a row kernel). */
-int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
-                     const double *b, double *xb);
+int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
 
-/* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows,
-   and xb = X b unless b is NULL.
+/* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows.
    Returns 0 when V is out of the bounds of the structured kernels or a result is
    not finite (the host then computes the products as written). */
-int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
-                        const double *b, double *xb);
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o);
 
 /* Is the design wide with few non-zeros per row, so that a row kernel
-   beats xtx_core_predict()?  The maximum support over all levels, so that
+   beats xtx_core_quad()?  The maximum support over all levels, so that
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
@@ -777,9 +761,9 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
 double xtx_quad_row(const int *, const double *, int, const double *, int);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
-/* out = diag(J V J') (n) for a finite p x p V, and xb = J b unless b is NULL. */
-void xtx_rows_predict(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
-                      int nthreads, double *out, const double *b, double *xb);
+/* out = diag(J V J') (n) for a finite p x p V. */
+void xtx_rows_quad(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
+                      int nthreads, double *out);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
@@ -807,9 +791,8 @@ void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
                   double *tmp, double *out);
 /* The same for the k selected columns J[, cols], each row times outer[i]
    unless outer is NULL. */
-void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out,
-                          const double *b, double *xb);
+void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
+                       const double *V, const double *outer, int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never

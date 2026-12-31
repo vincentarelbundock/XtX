@@ -367,17 +367,3 @@ SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
     UNPROTECT(1);
     return result;
 }
-
-/* list(xb = X b, diag_xvxt = diag(X V X')) of a double matrix, or NULL when the core declines. */
-SEXP xtx_dense_predict(SEXP X, SEXP b, SEXP V, SEXP threads)
-{
-    if (!isReal(X) || !isMatrix(X) || !isReal(b) || XLENGTH(b) != ncols(X) || !isReal(V) ||
-        XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) error("Invalid prediction dimensions");
-    const char *labels[] = {"xb", "diag_xvxt", ""};
-    SEXP out = PROTECT(Rf_mkNamed(VECSXP, labels));
-    double *xb = REAL(SET_VECTOR_ELT(out, 0, allocVector(REALSXP, nrows(X))));
-    double *q = REAL(SET_VECTOR_ELT(out, 1, allocVector(REALSXP, nrows(X))));
-    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), q, REAL_RO(b), xb);
-    UNPROTECT(1);
-    return ok ? out : R_NilValue;
-}

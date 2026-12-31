@@ -11,7 +11,6 @@
 #include "xtx.h"
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
-SEXP xtx_dense_predict(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_gop_plan(SEXP, SEXP, SEXP);
 SEXP xtx_gop_build(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
@@ -79,7 +78,6 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 5},
-    {"xtx_dense_predict", (DL_FUNC) &xtx_dense_predict, 4},
     {"xtx_gop_plan", (DL_FUNC) &xtx_gop_plan, 3},
     {"xtx_gop_build", (DL_FUNC) &xtx_gop_build, 7},
     {"xtx_gop_apply", (DL_FUNC) &xtx_gop_apply, 4},
@@ -95,7 +93,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_cross", (DL_FUNC) &xtx_cross, 5},
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 4},
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 6},
-    {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 6},
+    {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 5},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 4},
     {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 4},
     {"xtx_symmetric", (DL_FUNC) &xtx_symmetric, 1},
@@ -125,16 +123,14 @@ static const R_CallMethodDef CallEntries[] = {
     /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 3},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
-    {"xtx_dense_weighted", (DL_FUNC) &xtx_dense_weighted_call, 4},
     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
     {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 2},
-    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 4},
-    {"xtx_struct_pair", (DL_FUNC) &xtx_struct_pair, 5},
+    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 3},
     {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 3},
     /* 3fya */
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
-    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 5},
+    {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 4},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 1},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 1},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
