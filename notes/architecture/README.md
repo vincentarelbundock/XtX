@@ -7,6 +7,8 @@ for a local XtX design. Choose the required outputs at each call.
 
 The current public API, block planner and SQL paths stay in place.
 Preparation takes a function. It accepts no text specification.
+[Consolidation and latest measurements](CONSOLIDATION.md) describes
+which code has been retired and which responsibilities remain separate.
 [Comparison with main](COMPARISON.md) covers complete fits, ordinary
 products and the effect of reusing validated data and repeated expressions.
 [First results](RESULTS.md) include one-time costs, warm
@@ -169,10 +171,13 @@ compact instruction arrays with active input slots. The limits are 128
 row instructions and 128 inputs and constants combined. No model name
 or distribution family enters the compiler.
 
-The [tile interpreter](../../c/src/tiles.c) binds fresh buffers
-for each call. Blocks and prepared functions use one C executor for
-their row programs. Dense weighted reductions share the same numerical
-update with ordinary same-design weighted products. A value-only call has no derivative buffers. A gradient
+The [tile interpreter](../../c/src/tiles.c) executes those same instruction
+triples. It copies and checks the active program before workers start
+because both hosts can supply mutable instructions. It binds each active
+column once per call. Blocks and prepared functions use the same C
+executor, projection order and product range checks. Dense weighted
+reductions share the same numerical update with ordinary same-design
+weighted products. A value-only call has no derivative buffers. A gradient
 needs no Gram buffer. Hessian-only requests still use a scratch gradient
 in the second-order tile interface. A dead projection can use a zero
 coefficient placeholder. Dense tiles skip the multiplication in this
@@ -184,8 +189,11 @@ The estimator author chooses the loss, signs and statistical domain.
 For example, explicitly mask a zero-weight predictor before an exponential
 can overflow. Active domain errors, nonfinite values and unsupported
 product ranges fail the call. Tiny derivative multipliers can trigger a
-retry in three magnitude ranges, scaled by exact powers of two. The
-scalar sum counts once. This can cost four passes.
+retry. The executor measures the largest score and weight separately,
+then scales each by an exact power of two to keep as many rows together
+as possible. A very wide range can require up to three scaled passes
+after the initial attempt and measurement. The scalar sum counts once.
+Severe cancellation across different passes can still lose precision.
 
 Evaluating both logistic tails preserves representable derivatives even
 when the probability on the other side rounds to one. The prepared

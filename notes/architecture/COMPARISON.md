@@ -1,5 +1,8 @@
 # What sharing work buys in practice
 
+This comparison covers the draft through `846d319e`. See the
+[follow-up](CONSOLIDATION.md) for the current executor and fit measurements.
+
 **Preparing an ordinary function saved time through convergence on the
 dense logistic problem in both languages.** The improvement survives
 counting the copy, compilation, solves and rejected line-search trials.
