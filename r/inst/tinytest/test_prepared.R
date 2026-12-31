@@ -691,3 +691,17 @@ local({
         }
     }
 })
+
+local({
+    masked <- function(X, y) {
+        z <- y * 2 + 1
+        list(bounded = sum(plogis(z)), g = crossprod(X, z - y), safe = sum(plogis(y)))
+    }
+    X <- design_matrix(~ f, data.frame(f = gl(2, 2)))
+    step <- XtX:::xtx_prepare_rows(masked, X, coefficients = NULL, rows = "y")
+    y <- rep(.Machine$double.xmax, 4)
+    expect_identical(step(y = y, outputs = "safe")$safe, 4)
+    for (keys in list("bounded", "g", c("bounded", "g"))) {
+        expect_error(step(y = y, outputs = keys), "domain|non-finite|range")
+    }
+})

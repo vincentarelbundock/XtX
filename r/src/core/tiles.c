@@ -783,7 +783,7 @@ typedef struct {
     int groups;
     double **out;
     xtx_row_selection use;
-    unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX];
+    unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
 } row_pass;
@@ -1059,9 +1059,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             }
 #undef EXPR_OP
         }
-        /* Reject invalid intermediates even if a later operation
-           masks the error, e.g. sqrt(-1) raised to the power zero. */
-        if (!xtx_core_all_finite(v[j],m)) return 0;
+        if (!p->covered[j] && !xtx_core_all_finite(v[j],m)) return 0;
     }
     return 1;
 }
@@ -1200,6 +1198,20 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        /* A live add, subtract or multiply propagates every NaN or
+           infinity, including zero times infinity. Its result check also
+           checks both operands. Other consumers can hide a bad input
+           (e.g. pow(NaN,0)), so leave their input checks in place.
+           Operations preserving finiteness need only input checks. */
+        switch (op) {
+        case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL:
+            p.covered[a] = p.covered[b] = 1;
+            continue;
+        case XTX_EXPR_NEG: case XTX_EXPR_ABS: case XTX_EXPR_SIGN: case XTX_EXPR_LT:
+        case XTX_EXPR_PLOGIS: case XTX_EXPR_EXPIT: case XTX_EXPR_MAXIMUM: case XTX_EXPR_ONE:
+            p.covered[j] = 1;
+            continue;
+        }
         if (op != XTX_EXPR_ETA && op != XTX_EXPR_QUAD && op != XTX_EXPR_INPUT) continue;
         const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;

@@ -910,3 +910,17 @@ def test_factor_score_survives_mixed_layout_and_overflow_retry():
             out = step(**kw, outputs=names)
             np.testing.assert_array_equal(out["g"], score)
             np.testing.assert_array_equal(out["H"], np.diag([top, 3.]))
+
+
+def test_nonfinite_checks_require_a_live_propagating_consumer():
+    def masked(X, y):
+        z = y * 2 + 1
+        return dict(bounded=np.sum(expit(z)), g=X.T @ (z - y), safe=np.sum(expit(y)))
+
+    X = design_matrix("~ f", pd.DataFrame({"f": pd.Categorical(list("aabb"))}))
+    step = prepare(masked, X, coefficients=None, rows="y")
+    y = np.full(4, np.finfo(float).max)
+    assert step(y=y, outputs="safe")["safe"] == 4.
+    for keys in ("bounded", "g", ("bounded", "g")):
+        with pytest.raises(ValueError):
+            step(y=y, outputs=keys)
