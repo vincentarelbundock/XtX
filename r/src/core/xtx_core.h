@@ -531,7 +531,7 @@ typedef struct {
     const sctx *S;
     const double *matrix;
     xtx_len n;
-    int p, order, validated;
+    int p, order, validated; /* same ownership and range contract as xtx_tiles_new */
 } xtx_row_design;
 typedef struct {
     const double *real;

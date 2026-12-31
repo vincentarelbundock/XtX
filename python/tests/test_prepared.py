@@ -995,3 +995,31 @@ def test_factor_margins_keep_compensation_across_retries(threads):
         assert z["score"][1] == z["gram"][0, 1] == 1.
     finally:
         XtX.options(**previous)
+
+
+def test_borrow_dense_weights_only_during_each_call():
+    def products(X, w):
+        return dict(plain=X.T @ X, direct=X.T @ (w[:, None] * X),
+                    shifted=X.T @ ((w + 1)[:, None] * X), score=X.T @ w)
+
+    i = np.arange(4099)
+    ref = np.column_stack([np.ones(i.size), i % 9 - 4, i % 5])
+    source = ref.copy(order="F")
+    step = design_prepare(products, source, rows="w", coefficients=None)
+    source[:] = np.nan
+    w = (i % 7 - 3.).astype(float)
+    for shift in (0., 7.):
+        w += shift
+        expected = products(ref, w)
+        for outputs in (("plain", "direct"), tuple(expected), ("score", "shifted")):
+            got = step(w=w, outputs=outputs)
+            for key in outputs:
+                np.testing.assert_array_equal(got[key], expected[key])
+
+    # A certified design says nothing about the range of the weights.
+    if np.finfo(np.longdouble).maxexp <= 1024:
+        return
+    large = design_prepare(products, np.array([[2.], [2.], [1.]]), rows="w", coefficients=None)
+    top = np.finfo(float).max
+    got = large(w=np.array([top, -top, 1.]), outputs=("plain", "direct"))
+    np.testing.assert_array_equal(got["direct"], [[1.]])

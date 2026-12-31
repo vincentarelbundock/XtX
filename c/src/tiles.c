@@ -28,6 +28,7 @@ struct xtx_tiles {
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
+    int dense_validated;  /* private matrix passed xtx_core_safe_product */
     int structured;       /* the products can be regrouped (xtx_core_struct_ok()) */
     int general;          /* structured, with terms that none of the layouts above has */
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
@@ -137,6 +138,7 @@ xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, 
     init.order = order;
     init.matrix = matrix;
     init.structured = S && validated;
+    init.dense_validated = !S && validated;
     if (S && !layout(&init,S)) {
         if (!validated) return NULL;
         init.design = S;
@@ -286,16 +288,16 @@ static int gram_strip(int p)
    the right operand once, for either sign. Scaling both by sqrt(w)
    can change exact cancellations even with small integral weights. */
 static int weighted_tile(int m, int p, const double *X, int ld, const double *h,
-                         double *scaled, double *H, int check)
+                         double *scaled, double *H, int validated)
 {
-    int regular = !check || xtx_core_safe_product(h,m);
+    int regular = xtx_core_safe_product(h,m);
     if (!regular && !xtx_core_all_finite(h,m)) return 0;
     for (int j = 0; j < p; ) {
         int width = gram_strip(p-j);
         for (int k = 0; k < width; k++) {
             const double *col = X + (xtx_len)(j+k)*ld;
             double *dst = scaled + (xtx_len)k*m;
-            if (!check || (regular && xtx_core_safe_product(col,m))) {
+            if (regular && (validated || xtx_core_safe_product(col,m))) {
                 for (int i = 0; i < m; i++) dst[i] = col[i]*h[i];
             } else {
                 /* If even one scaled entry loses range, accumulate this
@@ -345,13 +347,13 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     int ld = borrow ? (int)a->n : m;
     double *scaled = borrow ? panel : buf + a->scratch;
     if (a->weights)
-        return weighted_tile(m,p,X,ld,a->weights+first,scaled,H,1) ? 0 : NAN;
+        return weighted_tile(m,p,X,ld,a->weights+first,scaled,H,a->dense_validated) ? 0 : NAN;
     if (a->beta) xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
     if (g && a->beta)
         xtx_dgemv("T",m,p,1,X,ld,g,1,1,grad,1);
-    if (H && !weighted_tile(m,p,X,ld,h,scaled,H,1)) return NAN;
+    if (H && !weighted_tile(m,p,X,ld,h,scaled,H,a->dense_validated)) return NAN;
     return value;
 }
 
@@ -688,31 +690,24 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
 /* Check a borrowed dense operand in parallel. Keep a single BLAS call
    with the host's original shape so validation cannot regroup dot products.
    A result check alone misses invalid entries skipped by a zero multiplier. */
-static int dense_projection(const double *X, int n, int p, const double *v, int threads, double *out)
+static int dense_projection(const xtx_row_design *d, const double *v, int threads, double *out)
 {
-    if (!X || !out || !v || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p ||
-        !xtx_core_all_finite(v,p)) return 0;
-    xtx_len size = (xtx_len)n*p;
+    const double *X = d->matrix;
+    int n = (int)d->n, p = d->p;
+    xtx_len size = d->n*p;
     int t, T = xtx_reduce_threads(threads,size,size,0), ok = 1;
+    if (!d->validated) {
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
 #endif
-    for (t = 0; t < T; t++) {
-        xtx_len start = xtx_chunk_start(size,T,t,1);
-        ok &= xtx_core_all_finite(X+start,xtx_chunk_start(size,T,t+1,1)-start);
+        for (t = 0; t < T; t++) {
+            xtx_len start = xtx_chunk_start(size,T,t,1);
+            ok &= xtx_core_all_finite(X+start,xtx_chunk_start(size,T,t+1,1)-start);
+        }
+        if (!ok) return 0;
     }
-    if (!ok) return 0;
     xtx_dgemv("N",n,p,1,X,n,v,1,0,out,1);
     return xtx_core_all_finite(out,n);
-}
-
-static int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
-{
-    if (!X || !w || !out || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p || p > PTRDIFF_MAX/p) return 0;
-    xtx_tiles *tiles = xtx_tiles_new(NULL,X,n,p,2,0);
-    tiles->weights = w;
-    double value = xtx_tiles_collect(tiles,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,NULL);
-    return isfinite(value);
 }
 
 double xtx_tile_weighted(const void *ctx, xtx_len first, int m, const double *eta,
@@ -1383,11 +1378,15 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
 static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
 {
     void *mark = xtx_mark();
-    int done = xtx_dense_weighted(d->matrix,d->n,d->p,w,threads,out);
+    xtx_tiles *tiles = xtx_tiles_new(NULL,d->matrix,d->n,d->p,2,d->validated);
+    tiles->weights = w;
+    int done = isfinite(xtx_tiles_collect(tiles,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,NULL));
     if (done) check_product(d,d,w,out);
     xtx_release(mark);
     return done && xtx_core_all_finite(out,(xtx_len)d->p*d->p);
 }
+
+static int retry_dense(const xtx_row_design *d, const double *weights, double *out, int threads);
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
@@ -1440,7 +1439,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
        dense dot product whole even when validation used several workers. */
     if (!codes && nr == 1 && nodes == 1 && n <= INT_MAX && out[0]) {
         if (results[1] == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
-            return dense_projection(d[ops[1]].matrix,(int)n,d[ops[1]].p,columns[ops[2]].real,threads,out[0]);
+            return dense_projection(d+ops[1],columns[ops[2]].real,threads,out[0]);
     }
     for (int j = 0; j < nd; j++) if (p.use.design[j]) width += d[j].p;
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
@@ -1457,15 +1456,17 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     /* Retain computed dense weights only within a shared budget.
        Mixed contractions also need general rows of any mapped operand. */
     double budget = XTX_RED_MAX_BYTES;
+    int complete = 0;
     for (int k = 0; k < nr; k++) {
         int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2], root = results[XTX_RESULT_WORDS*k+3];
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         if (!out[k] || (codes && a == XTX_ROW_OUTPUT)) return 0;
         if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols/G) return 0;
+        p.route[k] = GENERAL;
         if (!codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
             d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
-            xtx_core_safe_product(d[a].matrix,n*d[a].p) &&
-            (a == b || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
+            (d[a].validated || xtx_core_safe_product(d[a].matrix,n*d[a].p)) &&
+            (a == b || d[b].validated || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
             if (a == b) {
                 xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[k],d[a].p);
                 mirror_upper(out[k],d[a].p);
@@ -1475,20 +1476,27 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
             check_product(d+a,d+b,NULL,out[k]);
             if (!xtx_core_all_finite(out[k],(xtx_len)d[a].p*d[b].p)) return 0;
-            if (nr == 1) return 1;
             p.route[k] = COMPLETE;
-            p.offset[k+1] = p.offset[k];
-            continue;
-        }
-        if (use_dense && !codes && a >= 0 && a == b && d[a].matrix) {
-            if (nr == 1 && ops[3*root] == XTX_EXPR_INPUT) {
-                const xtx_row_input *w = columns+ops[3*root+1];
-                if (w->real && w->length == n &&
-                    dense_reduction(d+a,w->real,threads,out[k])) return 1;
-            } else if ((double)n*sizeof(double) <= budget) {
+        } else if (use_dense && !codes && a >= 0 && a == b && d[a].matrix) {
+            /* A real row input is contiguous for this call. Only computed
+               weights, broadcasts and conversions need a staging buffer. */
+            const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? columns+ops[3*root+1] : NULL;
+            if (w && w->real && w->length == n) {
+                if (dense_reduction(d+a,w->real,threads,out[k])) p.route[k] = COMPLETE;
+                else if (nr > 1) {
+                    /* Preserve the other results' partition on a wide retry. */
+                    if (!retry_dense(d+a,w->real,out[k],threads)) return 0;
+                    p.route[k] = COMPLETE;
+                }
+            } else if ((!w || nr > 1) && (double)n*sizeof(double) <= budget) {
                 p.weights[k] = xtx_alloc(n,sizeof(double));
                 budget -= (double)n*sizeof(double);
             }
+        }
+        if (p.route[k] == COMPLETE) {
+            p.offset[k+1] = p.offset[k];
+            complete++;
+            continue;
         }
         xtx_len size = rows*cols*G;
         if (a == XTX_ROW_OUTPUT || p.weights[k]) {
@@ -1510,6 +1518,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         p.offset[k+1] = p.offset[k] + size;
     }
+    if (complete == nr) return XTX_ROW_OK;
     xtx_len len = p.offset[nr];
     int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len/G+width),
                                2.0*(len+width*block));
@@ -1587,12 +1596,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int k = 0; k < nr; k++) {
         int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2];
         if (p.weights[k]) {
-            if (!dense_reduction(d+a,p.weights[k],threads,out[k])) {
-                /* Retry just this contraction with the extended accumulator. */
-                xtx_row_input w = {p.weights[k],NULL,n};
-                int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0};
-                if (reduce_rows(1,d+a,1,&w,1,input,1,product,out+k,threads,NULL,1,0) != XTX_ROW_OK) return 0;
-            }
+            if (!dense_reduction(d+a,p.weights[k],threads,out[k]) &&
+                !retry_dense(d+a,p.weights[k],out[k],threads)) return 0;
             continue;
         }
         xtx_len size = (p.offset[k+1]-p.offset[k])/2;
@@ -1629,6 +1634,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             return nr == 1 && a >= 0 && a == b && !codes ? XTX_ROW_OVERFLOW : XTX_ROW_DECLINED;
     }
     return 1;
+}
+
+/* Retry just this contraction with the extended accumulator. */
+static int retry_dense(const xtx_row_design *d, const double *weights, double *out, int threads)
+{
+    xtx_row_input w = {weights,NULL,d->n};
+    int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0};
+    return reduce_rows(1,d,1,&w,1,input,1,product,&out,threads,NULL,1,0) == XTX_ROW_OK;
 }
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,

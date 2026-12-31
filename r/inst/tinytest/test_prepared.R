@@ -713,3 +713,25 @@ local({
     signed <- step(b = b, u = u, w = u)
     expect_identical(signed$H[1, 3], score[3])
 })
+
+local({
+    products <- function(X, w) {
+        list(plain = crossprod(X), direct = crossprod(X, X * w),
+             shifted = crossprod(X, X * (w + 1)), score = crossprod(X, w))
+    }
+    i <- seq_len(4099L)
+    ref <- cbind(1, i %% 9 - 4, i %% 5)
+    step <- design_prepare(products, design_matrix(ref), rows = "w", coefficients = NULL)
+    restored <- unserialize(serialize(step, NULL))
+    for (w in list(i %% 7 - 3, as.integer(i %% 7), i %% 5 + 2)) {
+        expected <- products(ref, w)
+        for (keys in list(c("plain", "direct"), names(expected), c("shifted", "score"))) {
+            got <- step(w = w, outputs = keys)
+            again <- restored(w = w, outputs = keys)
+            for (k in keys) {
+                expect_equal(as.numeric(got[[k]]), as.numeric(expected[[k]]), tolerance = 0)
+                expect_identical(again[[k]], got[[k]])
+            }
+        }
+    }
+})
