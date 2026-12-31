@@ -759,7 +759,7 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
             if (integers) integer = integers[a];
             a = lengths[a] != 1;
         } else {
-            if (op < XTX_EXPR_ADD || op > XTX_EXPR_LT || a < 0 || a >= j) return 0;
+            if (op < XTX_EXPR_ADD || op > XTX_EXPR_SOFTPLUS || a < 0 || a >= j) return 0;
             if ((op <= XTX_EXPR_POW || op == XTX_EXPR_LT) ? (b < 0 || b >= j) : b != -1) return 0;
         }
         /* A nonfinite operand necessarily makes these results nonfinite.
@@ -788,6 +788,12 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
     p->sum = sum;
     p->nodes = nodes;
     return 1;
+}
+
+static double stable_expit(double x)
+{
+    double tail = exp(-fabs(x));
+    return x >= 0.0 ? 1.0 / (1.0 + tail) : tail / (1.0 + tail);
 }
 
 /* Bound stack scratch for the longest legal program on every worker.
@@ -848,6 +854,8 @@ double xtx_tile_expr(const void *context, xtx_len first, int n,
                 EXPR_OP(PLOGIS, 1.0 / (1.0 + exp(-x[i])));
                 EXPR_OP(SIGN, (x[i] > 0) - (x[i] < 0));
                 EXPR_OP(LT, x[i] < y[i]);
+                EXPR_OP(EXPIT, stable_expit(x[i]));
+                EXPR_OP(SOFTPLUS, fmax(x[i], 0.0) + log1p(exp(-fabs(x[i]))));
                 default: return NAN;
                 }
 #undef EXPR_OP

@@ -533,7 +533,8 @@ enum {
     XTX_EXPR_ETA = 1, XTX_EXPR_INPUT, XTX_EXPR_ADD, XTX_EXPR_SUB,
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
-    XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT
+    XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
+    XTX_EXPR_EXPIT, XTX_EXPR_SOFTPLUS
 };
 typedef struct {
     int op, a, b, check;
@@ -545,6 +546,25 @@ typedef struct {
     int nodes, uses_eta, g, h, sum;
     xtx_expr_step steps[XTX_EXPR_MAX];
 } xtx_expr_program;
+/* Private, in-memory reduction prototype. Each output occupies a bit in
+   declaration order. An input operand indexes the supplied columns (fixed
+   then dynamic), followed by scalar constants. All indices are zero based. */
+#define XTX_RECIPE_NAME 64
+typedef struct {
+    int nodes, ops[3 * XTX_EXPR_MAX];
+    int g, h, sum;  /* -1 for absent */
+} xtx_recipe_variant;
+typedef struct {
+    int outputs, constants;
+    char names[3][XTX_RECIPE_NAME];
+    int kinds[3]; /* 0 for sum, 1 for transpose, 2 for contract */
+    double values[XTX_EXPR_MAX];
+    xtx_recipe_variant variants[8]; /* index by nonempty output mask */
+} xtx_recipe;
+/* Returns 1 on success, 0 with a diagnostic in error[256]. */
+int xtx_recipe_compile(xtx_recipe *out, const char *spec, const char *coefficient,
+                       int count, const char *const *inputs, char *error);
+
 /* One on success, zero for malformed instructions or invalid dimensions.
    integers is NULL, or a parallel array that holds the pointers of integer
    inputs (NULL in values), which convert in the worker's tile (INT_MIN
