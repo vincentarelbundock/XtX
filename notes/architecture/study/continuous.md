@@ -2,6 +2,23 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Explorer results at 20b90e4b
+
+Base R had the lower median in **71 of 184** pre-built continuous cases and **14 of 184** including construction. In the earlier grid those counts were 102 and 18. The two grids are separate runs on the same machine. Small margins can change sign between runs. The [paired measurements](#paired-measurements-at-20b90e4b) below help distinguish changes in the implementation from changes in timing.
+
+| Rows | Pre-built, 16 cols | Pre-built, 128 cols | Build, 16 cols | Build, 128 cols |
+|---:|---:|---:|---:|---:|
+| 2,048 | 27 | 16 | 13 | 1 |
+| 20,000 | 11 | 7 | 0 | 0 |
+| 100,000 | 4 | 6 | 0 | 0 |
+| 1,000,000 | 0 | 0 | 0 | 0 |
+
+Each cell counts operations for which base R was faster. The first three sizes each cover 29 operations. The million-row comparison covers only weighted Gram, eight responses, group sums and joint or separate Gram and score. At one million rows and 128 columns, the eight-response call in R took 47.6 ms with XtX and 53.1 ms with base R.
+
+At 100,000 rows, base R won eight predictions, group counts and both conversions at both widths. At 128 columns it also won one prediction and centering. The latter took 179 ms with XtX versus 144 ms with base R, reversing the ordering in the shorter paired run. The complete pre-built logistic fit at this size took 62.8 ms in XtX R and 176.0 ms in base R. Ridge took 16.0 and 17.1 ms respectively.
+
+NumPy had the lower median in **81 of 184** pre-built continuous cases and **32 of 184** including construction. At 100,000 × 128, Python group sums took 1.73 ms with XtX and 12.59 ms with NumPy. Least squares took 41.83 and 38.67 ms respectively. A faster score still leaves the Gram and solve to pay for.
+
 ## Paired measurements at 20b90e4b
 
 The [raw batches](results/continuous-paired.tsv) compare the package sources at `9240ac35` and `20b90e4b`, verified against both source manifests. The [explorer harness](../../../website/benchmarks/profile/README.md) generated the inputs and timed pre-built calls. A base R process supplied reference values. For each language we ran the old, new, new and old builds in separate processes in that order. Each process measured five batches per operation, or 13 at 2,048 rows. Every output agreed with base R to a maximum scaled difference below 4.13 × 10⁻¹³. We used four XtX workers and one BLAS thread on one machine.

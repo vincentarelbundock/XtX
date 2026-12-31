@@ -247,8 +247,8 @@
       ${escape(meta.blas ?? 1)} BLAS thread${Number(meta.blas ?? 1) === 1 ? "" : "s"}.
       These measurements describe one machine. Results can differ on other systems.
       ${run ? '<br><small>' + escape(run) + '</small>' : ""}</p>
-    <p>The plots use one recorded build. See the <a href="https://github.com/vincentarelbundock/XtX/blob/experiment/architecture/notes/architecture/study/continuous.md">follow-up measurements</a>
-      for the later change to the eight-response product and for variation in small R calls.</p>
+    <p>See <a href="https://github.com/vincentarelbundock/XtX/blob/experiment/architecture/notes/architecture/study/continuous.md">when base R wins on continuous designs</a>
+      for paired measurements and the effect of matrix construction.</p>
     <p><strong>Accuracy.</strong> The runner compared each warm-up result with base R on identical inputs.
       Across all entries, the largest value of <code>|result − reference| / (1 + |reference|)</code> was ${number(meta.maxError)}.
       The horizontal axis uses equally spaced row counts. The CSV includes the error and all batch timings for each point.</p>
