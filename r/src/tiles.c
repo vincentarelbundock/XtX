@@ -79,7 +79,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
                       SEXP rhs, SEXP weights, SEXP V, int keep_q,
-                      const xtx_expr_program *program)
+                      const xtx_bound_rows *program)
 {
     int objective = program || !isNull(beta), structured = 0;
     struct { int n, p; const double *matrix; } a = {0};
@@ -132,7 +132,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!a.n || !a.p) { UNPROTECT(np); return R_NilValue; }
     /* Reject inconsistent input shapes before allocating a possible
        p by p result, including a missing active projection. */
-    if (program && (program->n != a.n || (isNull(beta) ? program->uses_eta :
+    if (program && (program->n != a.n || (isNull(beta) ? program->code.uses_eta :
                    XLENGTH(beta) != a.p))) {
         UNPROTECT(np);
         return R_NilValue;
@@ -366,25 +366,23 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
     int n = asInteger(rows), nodes = length(ops)/3, count = length(inputs);
     const int *r = INTEGER_RO(roots);
     if (n<1 || (r[0]<0 && r[1]<0 && r[2]<0)) return R_NilValue;
-    const double *values[XTX_EXPR_MAX] = {0};
-    const int *integers[XTX_EXPR_MAX] = {0};
-    xtx_len lengths[XTX_EXPR_MAX];
+    xtx_bound_rows program;
     for (int i = 0; i < count; i++) {
         SEXP v = VECTOR_ELT(inputs,i);
         if (isObject(v)) return R_NilValue;
-        if (isReal(v)) values[i] = REAL_RO(v);
-        else if (TYPEOF(v) == INTSXP) integers[i] = INTEGER_RO(v);
-        else if (TYPEOF(v) == LGLSXP) integers[i] = LOGICAL_RO(v);
+        xtx_row_input *column = &program.columns[i];
+        *column = (xtx_row_input){0};
+        if (isReal(v)) column->real = REAL_RO(v);
+        else if (TYPEOF(v) == INTSXP) column->integer = INTEGER_RO(v);
+        else if (TYPEOF(v) == LGLSXP) column->integer = LOGICAL_RO(v);
         else return R_NilValue;
-        lengths[i] = XLENGTH(v);
+        column->length = XLENGTH(v);
     }
-    xtx_expr_program program;
-    if (!xtx_expr_init(&program,n,nodes,INTEGER_RO(ops),count,values,integers,lengths,
-                       r[0],r[1],r[2]))
+    if (!xtx_bind_rows(&program,n,nodes,INTEGER_RO(ops),count,r[0],r[1],r[2]))
         return R_NilValue;
     /* Order zero needs no gradient or Gram storage. At order two the
        engine also uses a scratch gradient, zero when the RHS is absent. */
-    int order = program.h >= 0 ? 2 : program.g >= 0;
+    int order = program.code.h >= 0 ? 2 : program.code.g >= 0;
     return tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
                      NULL,NULL,0,0,R_NilValue,0,R_NilValue,R_NilValue,R_NilValue,0,
                      &program);

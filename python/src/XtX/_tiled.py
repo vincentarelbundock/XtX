@@ -10,7 +10,7 @@ from ._numpy import unwrap
 def tiled(design, beta, ops, inputs, g=-1, h=-1, total=-1):
     """Return X' diag(h) X, X' g and sum(total), or None for ordinary evaluation.
 
-    Instructions are integer triples (opcode, a, b) from xtx_expr_program.
+    Instructions are integer triples (opcode, a, b) from xtx_row_program.
     Inputs are scalars or contiguous double vectors, and -1 omits a root.
     """
     d = unwrap(design)

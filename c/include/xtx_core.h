@@ -548,16 +548,6 @@ enum {
     XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
     XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM
 };
-typedef struct {
-    int op, a, b, check;
-    const double *input;
-    const int *integer;
-} xtx_expr_step;
-typedef struct {
-    xtx_len n;
-    int nodes, uses_eta, g, h, sum;
-    xtx_expr_step steps[XTX_EXPR_MAX];
-} xtx_expr_program;
 /* Both captured blocks and prepared functions emit the same program.
    Slots map each compact input operand to a host or recipe input.
    The three roots are zero based, with -1 for absent results. */
@@ -566,6 +556,20 @@ typedef struct {
     int inputs, slots[XTX_EXPR_MAX], uses_eta;
     int g, h, sum;
 } xtx_row_program;
+/* The executor uses the compiler's triples directly. Each call supplies
+   a real or integer buffer per active slot and derives the finite checks
+   from this output selection. */
+typedef struct {
+    const double *real;
+    const int *integer;
+    xtx_len length;
+} xtx_row_input;
+typedef struct {
+    xtx_row_program code;
+    xtx_len n;
+    xtx_row_input columns[XTX_EXPR_MAX];
+    unsigned char check[XTX_EXPR_MAX];
+} xtx_bound_rows;
 typedef struct { int step, type, ndim; } xtx_row_term;
 typedef struct {
     xtx_row_program code;
@@ -601,18 +605,15 @@ typedef struct {
 /* Returns 1 on success, 0 with a diagnostic in error[256]. */
 int xtx_recipe_compile(xtx_recipe *, const xtx_recipe_source *, char *error);
 
-/* One on success, zero for malformed instructions or invalid dimensions.
-   integers is NULL, or a parallel array that holds the pointers of integer
-   inputs (NULL in values), which convert in the worker's tile (INT_MIN
-   denotes missing data). The callback returns NaN on a domain error, a nonfinite value, or a
-   multiplier outside the core product bounds. Recompute on the host. */
-int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                  int inputs, const double *const *values, const int *const *integers,
-                  const xtx_len *lengths, int g, int h, int sum);
+/* Fill columns[0..inputs) before binding. INT_MIN denotes missing data.
+   Snapshot the host triples and check references before running workers.
+   Return zero on malformed instructions or invalid dimensions. */
+int xtx_bind_rows(xtx_bound_rows *, xtx_len n, int nodes, const int *ops,
+                  int inputs, int g, int h, int sum);
 /* Run a checked row program. Return NaN for invalid operands or results.
    Retry tiny derivative multipliers in bands for all programs. */
 double xtx_expr_run(const xtx_tiles *, const double *beta, int threads,
-                    const xtx_expr_program *, double *g, double *H);
+                    const xtx_bound_rows *, double *g, double *H);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,

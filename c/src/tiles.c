@@ -34,7 +34,7 @@ struct xtx_tiles {
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
     xtx_gram_sum *gram;   /* and X'diag(h)X, for a Hessian */
     int worker;
-    const xtx_expr_program *expr;
+    const xtx_bound_rows *expr;
     xtx_tile_callback fn;
     const void *context;
 };
@@ -359,15 +359,15 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
         return weighted_tile(m,p,X,ld,a->extra->weights+first,scaled,H,1) ? 0 : NAN;
     /* Check borrowed inputs where consumed. A prepared request by itself
        guarantees nothing about storage ownership or range. */
-    const xtx_expr_program *expr = a->expr;
+    const xtx_bound_rows *expr = a->expr;
     if (expr && a->matrix && !a->validated_dense)
         for (int j = 0; j < p; j++)
             if (!xtx_core_safe_product(X+(xtx_len)j*ld,m)) return NAN;
-    if (a->beta && (!expr || expr->uses_eta))
+    if (a->beta && (!expr || expr->code.uses_eta))
         xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
-    if (g && a->beta && (!expr || expr->g >= 0))
+    if (g && a->beta && (!expr || expr->code.g >= 0))
         xtx_dgemv("T",m,p,1,X,ld,g,1,1,grad,1);
     if (H && !weighted_tile(m,p,X,ld,h,scaled,H,!expr)) return NAN;
     return value;
@@ -816,35 +816,33 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
 
 /* Row expression programs are immutable after validation. Instructions
    borrow their input vectors. A zero stride in a broadcasts one scalar. */
-int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
-                  int inputs, const double *const *values, const int *const *integers,
-                  const xtx_len *lengths, int g, int h, int sum)
+int xtx_bind_rows(xtx_bound_rows *bound, xtx_len n, int nodes, const int *ops,
+                  int inputs, int g, int h, int sum)
 {
-    if (!p) return 0;
+    if (!bound) return 0;
+    xtx_row_program *p = &bound->code;
     p->nodes = 0;
     if (n < 0 || n > PTRDIFF_MAX / (xtx_len)sizeof(double) ||
         !ops || nodes < 1 || nodes > XTX_EXPR_MAX ||
-        inputs < 0 || inputs > XTX_EXPR_MAX || (inputs && (!values || !lengths)) ||
+        inputs < 0 || inputs > XTX_EXPR_MAX ||
         g < -1 || g >= nodes || h < -1 || h >= nodes || sum < -1 || sum >= nodes)
         return 0;
     for (int j = 0; j < inputs; j++) {
-        int integer = integers && integers[j];
-        if ((lengths[j] != 1 && lengths[j] != n) ||
-            (integer ? values[j] != NULL : lengths[j] && !values[j])) return 0;
+        const xtx_row_input *x = &bound->columns[j];
+        if ((x->length != 1 && x->length != n) ||
+            (x->integer ? x->real != NULL : x->length && !x->real)) return 0;
+        p->slots[j] = j;
     }
+    memcpy(p->ops,ops,3*nodes*sizeof(int));
+    p->inputs = inputs;
     p->uses_eta = 0;
     for (int j = 0; j < nodes; j++) {
-        int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        const double *input = NULL;
-        const int *integer = NULL;
+        int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
         if (op == XTX_EXPR_ETA) {
             if (a != -1 || b != -1) return 0;
             p->uses_eta = 1;
         } else if (op == XTX_EXPR_INPUT) {
             if (a < 0 || a >= inputs || b != -1) return 0;
-            input = values[a];
-            if (integers) integer = integers[a];
-            a = lengths[a] != 1;
         } else {
             int arity = xtx_row_arity(op);
             if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
@@ -856,20 +854,15 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
            (e.g. the denominator of a division). Always range-check the
            final product multipliers separately. */
         if (op == XTX_EXPR_ADD || op == XTX_EXPR_SUB || op == XTX_EXPR_MUL) {
-            p->steps[a].check = 0;
-            p->steps[b].check = 0;
+            bound->check[a] = 0;
+            bound->check[b] = 0;
         } else if (op == XTX_EXPR_NEG || op == XTX_EXPR_ABS || op == XTX_EXPR_DIV ||
                    op == XTX_EXPR_LOG || op == XTX_EXPR_LOG1P || op == XTX_EXPR_SQRT) {
-            p->steps[a].check = 0;
+            bound->check[a] = 0;
         }
-        p->steps[j].check = 1;
-        p->steps[j].op = op;
-        p->steps[j].a = a;
-        p->steps[j].b = b;
-        p->steps[j].input = input;
-        p->steps[j].integer = integer;
+        bound->check[j] = 1;
     }
-    p->n = n;
+    bound->n = n;
     p->g = g;
     p->h = h;
     p->sum = sum;
@@ -906,10 +899,11 @@ static int band_copy(double *dst, const double *src, int n, int band)
 
 /* Bound stack scratch for the longest legal program on every worker.
    The caller discards all partial reductions on a nonfinite return. */
-static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
+static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
                             const double *eta, double *g, double *h, int band)
 {
-    if (!p || !p->nodes || first < 0 || n < 0 || first > p->n - n ||
+    const xtx_row_program *p = &bound->code;
+    if (!p->nodes || first < 0 || n < 0 || first > bound->n - n ||
         (n && p->uses_eta && !eta)) return NAN;
     const double *v[XTX_EXPR_MAX];
     enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
@@ -918,35 +912,37 @@ static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
     for (int off = 0; off < n; ) {
         int m = n-off < EXPR_ROWS ? n-off : EXPR_ROWS;
         for (int j = 0; j < p->nodes; j++) {
-            const xtx_expr_step *s = p->steps + j;
+            int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
             double *z = tmp[j];
             v[j] = z;
-            if (s->op == XTX_EXPR_ETA) v[j] = eta + off;
-            else if (s->op == XTX_EXPR_INPUT) {
-                if (!s->a) {
+            if (op == XTX_EXPR_ETA) v[j] = eta + off;
+            else if (op == XTX_EXPR_INPUT) {
+                const xtx_row_input *column = &bound->columns[a];
+                if (column->length == 1) {
                     /* Broadcast scalars once, including the shorter tail. */
                     if (off) continue;
-                    if (s->integer && *s->integer == INT_MIN) return NAN;
-                    double scalar = s->integer ? *s->integer : *s->input;
+                    if (column->integer && *column->integer == INT_MIN) return NAN;
+                    double scalar = column->integer ? *column->integer : *column->real;
                     for (int i = 0; i < m; i++) z[i] = scalar;
-                } else if (s->integer) {
-                    const int *src = s->integer + first + off;
+                } else if (column->integer) {
+                    const int *src = column->integer + first + off;
                     for (int i = 0; i < m; i++) {
                         if (src[i] == INT_MIN) return NAN;
                         z[i] = (double)src[i];
                     }
                     continue;
-                } else v[j] = s->input + first + off;
+                } else v[j] = column->real + first + off;
             } else {
-                const double *x = v[s->a], *y = s->b < 0 ? NULL : v[s->b];
+                const double *x = v[a], *y = b < 0 ? NULL : v[b];
 #define EXPR_OP(code, expr) case XTX_EXPR_##code: for (int i = 0; i < m; i++) z[i] = (expr); break
-                switch (s->op) {
+                switch (op) {
                 EXPR_OP(ADD, x[i] + y[i]);
                 EXPR_OP(SUB, x[i] - y[i]);
                 EXPR_OP(MUL, x[i] * y[i]);
                 EXPR_OP(DIV, x[i] / y[i]);
                 case XTX_EXPR_POW:
-                    if (p->steps[s->b].op == XTX_EXPR_INPUT && !p->steps[s->b].a && y[0] == 2.0)
+                    if (p->ops[3*b] == XTX_EXPR_INPUT &&
+                        bound->columns[p->ops[3*b+1]].length == 1 && y[0] == 2.0)
                         for (int i = 0; i < m; i++) z[i] = x[i] * x[i];
                     else for (int i = 0; i < m; i++) z[i] = pow(x[i], y[i]);
                     break;
@@ -973,7 +969,7 @@ static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
                masks the error, e.g. sqrt(-1) raised to the power zero. */
             if (band < 0 && (j == p->g || j == p->h)) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
-            } else if (s->check && !xtx_core_all_finite(v[j], m)) return NAN;
+            } else if (bound->check[j] && !xtx_core_all_finite(v[j], m)) return NAN;
         }
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
@@ -995,7 +991,7 @@ static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
 }
 
 typedef struct {
-    const xtx_expr_program *program;
+    const xtx_bound_rows *program;
     int band;
 } recipe_part;
 
@@ -1020,10 +1016,11 @@ static double expr_pass(const xtx_tiles *tiles, const double *beta, int threads,
 /* Every row program uses the same projection and range policy. The
    host decides whether to fall back or report a failed calculation. */
 double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
-                    const xtx_expr_program *program, double *g, double *H)
+                    const xtx_bound_rows *program, double *g, double *H)
 {
-    if (!tiles || !program || !program->nodes || program->n != tiles->n ||
-        (program->uses_eta && !beta) || (program->g >= 0 && !g) || (program->h >= 0 && !H))
+    if (!tiles || !program || !program->code.nodes || program->n != tiles->n ||
+        (program->code.uses_eta && !beta) ||
+        (program->code.g >= 0 && !g) || (program->code.h >= 0 && !H))
         return NAN;
     xtx_len p = tiles->p, nh = H ? p*p : 0;
     if (beta) {

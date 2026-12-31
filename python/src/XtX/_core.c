@@ -3863,7 +3863,7 @@ typedef struct {
     const double *matrix, *b;
     xtx_len n;
     int p, order, threads, ok;
-    xtx_expr_program program;
+    xtx_bound_rows program;
     int validated_dense;
     double *gram, *rhs, value;
 } expr_job;
@@ -3883,8 +3883,6 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     int p, g, h, sum, threads, width;
     PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
     PyArrayObject *ops;
-    const double *values[XTX_EXPR_MAX];
-    xtx_len lengths[XTX_EXPR_MAX];
     const design *D = NULL;
     held refs = {0};
     expr_job job = {0};
@@ -3911,12 +3909,11 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         PyArrayObject *a = as_array(PyTuple_GET_ITEM(inputs, i), NPY_FLOAT64, 0, 1);
         if (!a || hold(&refs, a) < 0) goto done;
         if (PyArray_NDIM(a) > 1) goto done;
-        values[i] = (const double *) PyArray_DATA(a);
-        lengths[i] = PyArray_SIZE(a);
+        job.program.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
-    if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, values, NULL, lengths, g, h, sum) ||
-        (job.program.uses_eta && b == Py_None)) goto done;
+    if (!xtx_bind_rows(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
+                       (int) count, g, h, sum) ||
+        (job.program.code.uses_eta && b == Py_None)) goto done;
     if (D) job.S = &D->S;
     else if (job.validated_dense) job.matrix = (const double *) PyArray_DATA((PyArrayObject *) x);
     else if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
