@@ -87,6 +87,24 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/XtX"
 cp python/src/XtX/*.py "$tmp/XtX"
 perl -pi -e 's/^__all__ = \[$/from ._formulaic import FormulaicMaterializer\n__all__ = [\n    "FormulaicMaterializer",/' "$tmp/XtX/__init__.py"
+# typst-doc indexes class bodies without following private base classes.
+# Document inherited operations once on Design in the temporary sources.
+python3 - "$tmp/XtX/_design.py" <<'PY'
+import ast
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+lines = source.splitlines(keepends=True)
+classes = {c.name: c for c in ast.parse(source).body if isinstance(c, ast.ClassDef)}
+end = classes["Design"].end_lineno
+for method in classes["_LocalMatrix"].body:
+    if isinstance(method, ast.FunctionDef) and not method.name.startswith("_") and ast.get_docstring(method):
+        start = min([method.lineno] + [d.lineno for d in method.decorator_list])
+        lines[end:end] = ["\n", *lines[start - 1:method.end_lineno]]
+path.write_text("".join(lines))
+PY
 mark_up "$tmp"/XtX/*.py
 convert "$tmp/XtX" website/reference/python
 if grep -rlE 'XTXITEM|XTXCODE' website/reference; then

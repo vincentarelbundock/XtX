@@ -277,8 +277,8 @@ def design_compile(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
         Call ``plan.bind(X, fixed=None, by=None, then=None)`` to get an evaluator.
         See :func:`design_prepare` for binding and output selection.
 
-    Examples
-    --------
+    Notes
+    -----
     Save this example in a Python file::
 
         import numpy as np
@@ -487,8 +487,8 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         sequence of names to select final results in that order. With by
         alone, ``keys`` comes first and each result has a leading group axis.
 
-    Examples
-    --------
+    Notes
+    -----
     With the function in :func:`design_compile`::
 
         step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})

@@ -349,4 +349,4 @@ DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 ]
 
-Reference for R: #link("reference/r/design_fuse.html")[`design_fuse()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. For Python: #link("reference/python/XtX.design_fuse.html")[`design_fuse()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].
+R reference pages include #link("reference/r/design_compile.html")[`design_compile()` and `design_prepare()`], #link("reference/r/design_fuse.html")[`design_fuse()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. Python reference pages include #link("reference/python/XtX.design_compile.html")[`design_compile()`], #link("reference/python/XtX.design_prepare.html")[`design_prepare()`], #link("reference/python/XtX.design_fuse.html")[`design_fuse()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].
