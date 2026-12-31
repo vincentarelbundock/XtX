@@ -1,5 +1,8 @@
 # Prepare ordinary estimator functions
 
+The [local workload study](study/README.md) measures prepared and ordinary calls,
+worker scaling and complete Python fits against main.
+
 Read the [factor measurements](audit/MARGINS.md) for the latest fits
 and warm calls. The [broader numerical review](audit/CONTRACT.md)
 covers dense operations, DuckDB and remaining accuracy limits.
