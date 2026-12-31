@@ -82,3 +82,23 @@ def test_dense_moments_selection(threads):
         check(np.sin(i / 37), np.cos(i / 29) - 0.1)
     finally:
         XtX.options(**previous)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_opposite_products_preserve_intervening_unit(threads):
+    pd = pytest.importorskip("pandas")
+    model_matrix = pytest.importorskip("formulaic").model_matrix
+    previous = XtX.options(threads=threads)
+    try:
+        def moments(X, w):
+            return dict(score=X.T @ w, gram=X.T @ (w[:, None] * X))
+
+        d = pd.DataFrame(dict(x=[1 + 2.**-27, 1., 1 + 2.**-27, 0.],
+                              f=pd.Categorical(["a", "a", "a", "b"])))
+        X = model_matrix("~ 0 + f + x", d, materializer=XtX.FormulaicMaterializer)
+        step = XtX.design_prepare(moments, X, coefficients=None, rows="w")
+        out = step(w=np.array([1e40, 1., -1e40, 0.]))
+        np.testing.assert_array_equal(out["score"], [1., 0., 1.])
+        assert out["gram"][0, 2] == 1.
+    finally:
+        XtX.options(**previous)

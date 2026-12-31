@@ -88,3 +88,20 @@ local({
         }
     }
 })
+
+## A product residual larger than the answer must not swallow the unit
+## between two opposite products when it shares an accumulator.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    d <- data.frame(x = c(1 + 2^-27, 1, 1 + 2^-27, 0), f = factor(c("a", "a", "a", "b")))
+    X <- design_matrix(~ 0 + f + x, d)
+    products <- function(X, w) list(score = crossprod(X, w), gram = crossprod(X, X * w))
+    step <- design_prepare(products, X, coefficients = NULL, rows = "w")
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        z <- step(w = c(1e40, 1, -1e40, 0))
+        expect_identical(z$score, c(1, 0, 1))
+        expect_identical(z$gram[1, 3], 1)
+    }
+})
