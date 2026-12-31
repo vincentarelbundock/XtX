@@ -9,15 +9,22 @@ a row expression now applies to both interfaces.
 1. The R and Python syntax readers check an ordinary function without
    invoking it. They emit numbered operations using the block planner's
    vocabulary. The hosts keep the user's output names and the data.
-2. In [plan.c](../../c/src/plan.c), `read_graph` checks that operands point
+2. Both call `xtx_plan` in [plan.c](../../c/src/plan.c) with the same
+   input descriptors. A null state means all declared reductions must fit
+   in a single step. `read_graph` checks that operands point
    to earlier operations or valid inputs. Blocks discover eligible work
    while scheduling. Prepared functions declare the available reductions
    once and use placeholder dimensions until binding.
-3. Both routes enter `compile_rows`. It visits the weighted product,
+3. `recognize` identifies each reduction from its operands. For example,
+   both hosts describe a weighted product as a cross-product with a scaled
+   design. Only C needs to identify the symmetric Gram operation.
+   `compile_rows` visits the weighted product,
    transpose product and scalar sum in the same order, irrespective of
    declaration order. The dependency walk emits the instructions and
    assigns slots. `write_rows` emits the same step for both callers.
-4. R and Python each decode the step once per plan. A prepared function
+4. Each host has one entry to the executor, `xtx_run_rows` in R and
+   `RowProgram.execute` in Python. The plan, root indices and results use
+   the same order throughout (Gram, cross-product, sum). A prepared function
    keeps that step and supplies the requested result indices on each call.
    The [executor](../../c/src/tiles.c) marks the instructions needed by
    those results, including whether to project the design.
