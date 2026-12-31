@@ -11,3 +11,7 @@ Results in results/. Audits ran with hardcoded library paths removed and 1 worke
 G1 baseline via g1.R and g1.py, both builds at 1 then 4 OMP_NUM_THREADS, matching OPENBLAS_NUM_THREADS, BLIS_NUM_THREADS and MKL_NUM_THREADS. Columns are case, direct and block median milliseconds over nine alternating warm runs. Dense cases use matrix constructors. Recipe baseline via python notes/dispatch/recipes.py measures whole chunks including startup, not isolated kernels. Bootstrap plot refers to XtX but defines xtx.
 
 Review changes preserve D1–D8. Bare stats::plogis is a .Call with no dispatch. Apply section 4's explicit exception with the existing with method, and keep a negative test for bare calls. Compare rowwise remote results by key because backend order is unspecified. Require rowwise multiplication of actual entries before reducing, since pushing powers inside products can overflow. Clarify G1 summary and independent gate consequences.
+
+## 1. Main defects
+
+Reproduction with focused Python tests extracted into .dispatch (pytest -k 'uncentered_slope or center_changed or remote_shift or cpu_mask_change') gave 6 failures of 33. Five remote QR failures at 1.7e9 and 2 default workers for one available CPU. The R one-level contrast probe passed all six cases so no port. The R no-intercept slope variance probe failed for ~0 + f + year. Apply current CPU count only when no explicit override is set.
