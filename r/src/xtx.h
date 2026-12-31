@@ -29,7 +29,6 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho);
 /* A contrast of the set-up as an index map (class "xtx_cmap"), and the
    dimensions of a contrast, a matrix or a map. */
 int xtx_is_cmap(SEXP m);
-int xtx_cm_nrow(SEXP m);
 int xtx_cm_ncol(SEXP m);
 /* A plain design of R, checked by xtx_read_design() (modelmatrix.c). */
 typedef struct {

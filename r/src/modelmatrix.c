@@ -98,11 +98,6 @@ int xtx_is_cmap(SEXP m)
     return TYPEOF(m) == INTSXP && inherits(m, "xtx_cmap");
 }
 
-int xtx_cm_nrow(SEXP m)
-{
-    return xtx_is_cmap(m) ? LENGTH(m) : nrows(m);
-}
-
 int xtx_cm_ncol(SEXP m)
 {
     return xtx_is_cmap(m) ? asInteger(getAttrib(m, install("ncol"))) : ncols(m);
