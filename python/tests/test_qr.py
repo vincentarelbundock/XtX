@@ -787,3 +787,23 @@ def test_center_from_terms(monkeypatch):
     x = ("n", 1, np.array([1., 2., 3.]))
     design = _core.Design(3, 4, [(0, 2, [f]), (2, 2, [x, g])])
     assert _core.center_terms(design, [1], [2.]) is None
+
+
+def test_center_changed_factor_basis(monkeypatch):
+    from XtX import _qr
+
+    monkeypatch.setattr(_qr, "_shift_matrix", lambda *_: pytest.fail("unexpected prototype solve"))
+    d = pd.DataFrame({"x": np.arange(12) + 100., "f": pd.Categorical(list("abc") * 4, categories=list("abcd"))})
+    D = design_matrix("~ f + f:x", d)
+    T, centered = _qr._centering(D)
+    np.testing.assert_array_equal(np.asarray(D) @ T, np.asarray(centered))
+    assert _qr._centering(design_matrix("~ f:x", d)) is None
+
+    # Identical lower contrast rows must have the same slope contrast,
+    # even when a level is absent in the data.
+    codes = np.array([1, 2, 2], dtype=np.int32)
+    f = ("f", 0, codes, (np.array([-1, 0, 0], dtype=np.int32), 1))
+    g = ("f", 0, codes, (np.arange(3, dtype=np.int32), 3))
+    x = ("n", 1, np.array([1., 2., 3.]))
+    design = _core.Design(3, 5, [(0, 1, []), (1, 1, [f]), (2, 3, [x, g])])
+    assert _core.center_terms(design, [1], [2.]) is None

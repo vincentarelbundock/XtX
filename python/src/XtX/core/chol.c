@@ -65,7 +65,7 @@ double xtx_center_shift(xtx_len n, const double *x)
 
 int xtx_center_rows(xtx_len p)
 {
-    /* The prototype and shifted copy each hold up to 16 million doubles.
+    /* Remote only. The prototype and shifted copy each hold up to 16 million doubles.
        Keep the oversampling and minimum for rare levels in narrow designs. */
     if (p <= 0 || p > 2000) return 0;
     int rows = 4 * (int) p;
@@ -128,6 +128,68 @@ static int without_numeric(const sterm *a, int d, const sterm *b)
     return 1;
 }
 
+/* Index of an indicator row, including a dense encoding of that row.
+   A zero row has no indicator (-1). Other contrasts are unsupported. */
+static int indicator(const sterm *x, int level)
+{
+    if (x->cmap[0]) return x->cmap[0][level] < 0 ? -1 : x->cmap[0][level];
+    int index = -1;
+    for (int j = 0; j < x->count; j++) {
+        double v = x->cm[0][level + (size_t) j * x->nrc[0]];
+        if (v == 0.) continue;
+        if (v != 1. || index >= 0) return -2;
+        index = j;
+    }
+    return index;
+}
+
+/* The shift of a slope for a factor needs that contrast in the earlier
+   columns. An index map represents any level function constant on each
+   group of levels it maps to the same column. Put the value of the
+   omitted level on the intercept and the differences on the indicators.
+   Verify every level, including unused levels and repeated map entries. */
+static int factor_shift(const sctx *S, int t, double *K)
+{
+    const sterm *a = &S->t[t];
+    if (a->nn != 1 || a->nf != 1) return 0;
+    const sterm *b = NULL;
+    int intercept = -1;
+    for (int u = 0; u < t; u++) {
+        const sterm *x = &S->t[u];
+        if (x->nn || !x->count) continue;
+        if (!x->nf) intercept = x->off;
+        else if (x->nf == 1 && x->fvar[0] == a->fvar[0] && x->adj[0] == a->adj[0] &&
+                 x->nrc[0] == a->nrc[0]) b = x;
+    }
+    if (!b) return 0;
+    const int *src = a->cmap[0];
+    int n = a->nrc[0];
+    if (intercept >= 0) {
+        for (int i = 0; i < n; i++) if (indicator(b, i) == -1) {
+            for (int c = 0; c < a->count; c++)
+                K[intercept + (size_t) (a->off + c) * S->p] =
+                    -(src ? src[i] == c : a->cm[0][i + (size_t) c * n]);
+            break;
+        }
+    }
+    for (int check = 0; check < 2; check++) {
+        for (int i = 0; i < n; i++) {
+            int index = indicator(b, i);
+            if (index == -2) return 0;
+            for (int c = 0; c < a->count; c++) {
+                double *col = K + (size_t) (a->off + c) * S->p;
+                double base = intercept < 0 ? 0. : -col[intercept];
+                double value = src ? src[i] == c : a->cm[0][i + (size_t) c * n];
+                if (check) {
+                    double delta = index < 0 ? 0. : col[b->off + index];
+                    if (base - delta != value) return 0;
+                } else if (index >= 0) col[b->off + index] = base - value;
+            }
+        }
+    }
+    return 1;
+}
+
 /* Build the unit-shift transform for xtx_center_closed, one variable at
    a time. Replacing x by x-1 subtracts the earlier term without x, with
    all previous substitutions already applied to both terms. Thus x:z
@@ -148,11 +210,14 @@ int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *mem
                 if (a->nnc[d] != 1 || member[(size_t) a->off * nv + v]) return 0;
                 int u = 0;
                 while (u < t && !without_numeric(a, d, &S->t[u])) u++;
-                if (u == t) return 0;
                 found = 1;
+                for (int c = 0; c < a->count; c++) member[(size_t) (a->off + c) * nv + v] = 1;
+                if (u == t) {
+                    if (!factor_shift(S, t, K)) return 0;
+                    continue;
+                }
                 for (int c = 0; c < a->count; c++) {
                     size_t j = a->off + c, k = S->t[u].off + c;
-                    member[j * nv + v] = 1;
                     for (size_t i = 0; i <= k; i++) K[j * p + i] -= K[k * p + i];
                 }
             }

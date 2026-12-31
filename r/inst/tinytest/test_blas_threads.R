@@ -51,7 +51,7 @@ for (name in names(operations)) {
     expect_equal(after[1L], threads, info = name)
 }
 
-# with one thread of XtX, only quadratic_diagonal() limits the BLAS, and its
+# with one thread of XtX, quadratic_diagonal() limits the BLAS, and its
 # result is that of several threads bit for bit
 several <- operations$quadratic_diagonal()
 invisible(state())
@@ -60,4 +60,18 @@ expect_identical(operations$quadratic_diagonal(), several)
 expect_true(state()[2L] > 0L)
 operations$crossprod()
 expect_equal(state(), c(threads, 0L))
+
+# A dense weighted row program also runs many small BLAS updates.
+X <- unname(as.matrix(d))
+b <- rep(0.01, ncol(X))
+invisible(state())
+z <- design_fuse({
+    mu <- plogis(drop(X %*% b))
+    list(crossprod(X, w - mu), crossprod(X, (mu * (1 - mu)) * X))
+})
+after <- state()
+expect_true(after[2L] > 0L)
+expect_equal(after[1L], threads)
+mu <- plogis(drop(X %*% b))
+expect_equal(z[[2L]], crossprod(X, (mu * (1 - mu)) * X))
 options(old)

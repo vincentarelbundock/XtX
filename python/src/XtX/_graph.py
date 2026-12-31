@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import operator
 import threading
 from contextlib import suppress
@@ -77,14 +78,20 @@ def _map(x, visit):
 
 
 def _references(x, graph, refs):
-    """Visit dependencies without reconstructing the argument containers."""
+    """Report no nodes (0), direct references (1) or references inside a list or dict (2)."""
     if isinstance(x, _Node):
         if x.graph is not graph:
             raise ValueError("An operand belongs to another design_fuse() scope.")
         refs.add(x.number)
-    elif type(x) in (tuple, list, dict):
+        return 1
+    if type(x) in (tuple, list, dict):
+        found = 0
         for value in x.values() if type(x) is dict else x:
-            _references(value, graph, refs)
+            kind = _references(value, graph, refs)
+            if kind > found:
+                found = kind
+        return 2 if found and type(x) is not tuple else found
+    return 0
 
 
 def collect(value, read=lambda node: node.value):
@@ -169,6 +176,17 @@ def _same(x):
     return x
 
 
+def _row_view(shape):
+    """A vector or column view whose length will be checked by the row compiler."""
+    if type(shape) is int:
+        shape = (shape,)
+    if type(shape) is tuple and all(type(i) is int for i in shape):
+        if shape == (-1, 1):
+            return "column"
+        if shape == (-1,):
+            return "vector"
+
+
 def _sum(x, *args, **kw):
     return x.sum(*args, **kw)
 
@@ -182,7 +200,21 @@ def _crossprod(x, *args, **kw):
 
 
 # Methods that change an array in place. Operations recorded before the call would read the changed value.
-_MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
+_MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "setflags", "sort"))
+_WRITES = frozenset((np.copyto, np.fill_diagonal, np.place, np.put, np.put_along_axis, np.putmask))
+
+
+@cache
+def _write_args(func):
+    """NumPy dispatch leaves positional destinations in args, unlike a ufunc."""
+    try:
+        parameters = inspect.signature(func).parameters.values()
+    except (TypeError, ValueError):
+        # Older NumPy versions do not expose signatures for these builtins.
+        return ((2, "out"),) if func in (np.dot, np.concatenate) else ()
+    return tuple((i, p.name) for i, p in enumerate(parameters)
+                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+                 and (p.name in ("out", "overwrite_input") or func is np.nan_to_num and p.name == "copy"))
 
 
 def _matrix_operand(value):
@@ -214,6 +246,10 @@ def _matrix_product(node):
     if node.fun is Design.crossprod.__wrapped__:
         return len(node.args) == 1 and type(node.args[0]) is Design and node.kw.keys() <= {"weights"}
     if node.fun is operator.matmul:
+        if node.graph.outside.plain:
+            kinds = node.graph.planner.KIND
+            if node.graph.records[node.offset] in (kinds["gram"], kinds["right_transpose"]):
+                return True
         a, b = node.args
         if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
                 and a.fun is operator.matmul and type(a.args[0]) is Design):
@@ -288,6 +324,8 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     @property
     def shape(self):
+        if type(self.value) is np.ndarray:
+            return self.value.shape
         if self.name == "crossprod" and not self.kw and len(self.args) == 1:
             p = self.args[0].shape[1]
             return (p, p)
@@ -365,6 +403,13 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
             raise AttributeError(f"A design_fuse() operation has no attribute {name!r}.")
         if name in _MUTATORS:
             raise TypeError("Use compute() before mutating an array.")
+        if name == "reshape" and self.graph.outside is not None and self.graph.outside.plain:
+            def reshape(*args, **kw):
+                shape = args[0] if len(args) == 1 and type(args[0]) is tuple else args
+                if not kw and _row_view(shape):
+                    return np.reshape(self, shape)
+                return self.graph.compute(self).reshape(*args, **kw)
+            return reshape
         if name in ("diagonal", "trace") and _matrix_product(self):
             def method(*args, **kw):
                 func = np.trace if name == "trace" else np.diagonal
@@ -378,13 +423,29 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         return bool(self.graph.compute(self))
 
     def __array_function__(self, func, types, args, kwargs):
-        if kwargs.get("out") is not None:
+        if func in _WRITES or kwargs.get("out") is not None:
             raise TypeError("Use compute() before writing into an output array.")
+        if len(args) > 1 or "overwrite_input" in kwargs or func is np.nan_to_num:
+            for i, name in _write_args(func):
+                if i >= len(args) and name not in kwargs:
+                    continue
+                v = args[i] if i < len(args) else kwargs[name]
+                default = {"out": None, "overwrite_input": False, "copy": True}[name]
+                if v is not default:
+                    raise TypeError("Use compute() before mutating an array.")
         if func in (np.diag, np.diagonal, np.trace) and _matrix_product(self):
             key = "v" if func is np.diag else "a"
             if not args and kwargs.get(key) is self:
                 args, kwargs = (self,), {k: v for k, v in kwargs.items() if k != key}
             if args and args[0] is self and _main_diagonal(func, args[1:], kwargs):
+                # Plain inputs can change rank before execution. On fallback
+                # retain np.diag's vector behavior and reduce only the last
+                # (diagonal) axis for a higher-rank trace.
+                if self.graph.outside.plain:
+                    if func is np.diag:
+                        return self.graph.add("diag", np.diag, (self,), {})
+                    if func is np.trace:
+                        return np.diagonal(self).sum(axis=-1)
                 diagonal = self.graph.add("diagonal", np.diagonal, (self,), {})
                 return diagonal.sum() if func is np.trace else diagonal
         name = "permute" if func is np.transpose and (kwargs or len(args) > 1) else func.__name__
@@ -410,13 +471,14 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     def run(self):
         def read(node):
-            if node.value is _missing and self.fun is operator.matmul:
-                # A plain matrix edge bypasses its identity and transpose
-                # nodes. Recreate only these views for an eager product.
+            if node.value is _missing:
+                # Plain matrix edges can bypass input and transpose nodes.
+                # Recreate these views if a fused operation declines.
                 if node.name == "input":
                     return node.args[0]
-                if node.name == "transpose" and node.args[0].name == "input":
+                if self.fun is operator.matmul and node.name == "transpose" and node.args[0].name == "input":
                     return node.args[0].args[0].T
+                raise ValueError("An operand changed after recording the operation.")
             return node.value
 
         try:
@@ -498,8 +560,13 @@ class Scope(dict):
             result = total(self, args[0])
             if result is not None:
                 return result
-        refs = self.refs((args, kw) if kw else args)
-        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
+        refs = set()
+        if _references((args, kw) if kw else args, self, refs) == 2:
+            # Capture the structure of e.g. a list passed to stack. Replacing
+            # a node later would disagree with the recorded dependencies.
+            # Plain index lists and all arrays remain execution-time inputs.
+            args, kw = _map((args, kw), lambda x: x)
+        numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, sorted(refs))
         if key is not None and key in self.shared:
             return self.shared[key]
         node = _Node(self, name, fun, args, kw)
@@ -590,6 +657,10 @@ class Scope(dict):
         if self.closed:
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
         state = self._state(value)
+        # Explicit evaluation can expose mutable array values. Existing
+        # nodes stay cached, but newly recorded expressions must read the
+        # current operands, even if the same arithmetic was seen earlier.
+        self.shared.clear()
         if self.compress:
             from ._compressed_graph import compute
 
@@ -617,6 +688,14 @@ class Scope(dict):
                         values[i] = self.outside.describe(n.value, outside=False)
 
             def read(n):
+                # Once a transpose view escapes, its shape and strides can
+                # change independently of the original array. Stop bypassing
+                # it on subsequent requests for products of this input.
+                if n.name == "transpose":
+                    x = self.planner._transposed_input(n)
+                    if self.planner._matrix(x):
+                        i = self.outside.matrix(x)
+                        self.outside.about[-1-i] = None
                 n.value = _result(n.value, scores)
                 return n.value
 

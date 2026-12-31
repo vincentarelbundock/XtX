@@ -237,7 +237,7 @@ xtx_graph_value <- function(x) {
     x
 }
 
-xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
+xtx_graph_add <- function(graph, op, fun, args, scan = FALSE, host_leaf = FALSE) {
     if (op %in% c("sum", "crossprod") && length(args) && xtx_graph_node(args[[1L]])) {
         cell <- xtx_cell_reduction(op, args)
         if (!is.null(cell)) {
@@ -270,19 +270,23 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
             }
         }
     }
-    record <- xtx_plan_record(graph, op, args, scan)
-    if (xtx_plan_shared(graph, record)) {
-        key <- paste(c(op, record), collapse = " ")
-        old <- graph$shared[[key]]
-        if (!is.null(old)) return(old)
-    } else {
-        key <- NULL
+    key <- record <- NULL
+    ## A host leaf has no graph operands to share. Keep the node for
+    ## aliases and later consumers, but encode it only if a plan is needed.
+    if (!host_leaf || length(graph$nodes)) {
+        if (!is.null(graph$pending_scan)) xtx_plan_records(graph)
+        record <- xtx_plan_record(graph, op, args, scan)
+        if (xtx_plan_shared(graph, record)) {
+            key <- paste(c(op, record), collapse = " ")
+            old <- graph$shared[[key]]
+            if (!is.null(old)) return(old)
+        }
     }
     id <- length(graph$nodes) + 1L
     node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
     class(node) <- "xtx_graph_node"
     graph$nodes[[id]] <- node
-    graph$records[[id]] <- record
+    if (is.null(record)) graph$pending_scan <- scan else graph$records[[id]] <- record
     if (!is.null(key)) graph$shared[[key]] <- node
     node
 }
@@ -362,18 +366,28 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     if (!length(nodes)) return(data.frame(id = integer(), operation = character(), stage = integer(), output = logical()))
     requested <- seq_along(nodes) %in% roots
     if (explain) {
-        plan <- xtx_plan_request(graph, result)
+        plan <- xtx_plan_request(graph, result, roots)
         graph$tiled <- any(c("rows", "panel") %in% names(plan$steps))
         return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
                           stage = plan$stages, output = requested))
     }
     if (isTRUE(graph$compress)) {
-        plan <- xtx_plan_request(graph, result)
+        plan <- xtx_plan_request(graph, result, roots)
         live <- which(plan$stages >= 0L & plan$state < 2L)
         return(xtx_compressed_graph(nodes, live, roots, result))
     }
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
+    ## No consumer or sibling needs a schedule. Preserve the normal
+    ## operation error context and cache a result only after success.
+    if (!is.null(graph$pending_scan) && is.null(xtx_fusing$todo)) {
+        node <- nodes[[1L]]
+        if (!node$done) {
+            node$value <- xtx_graph_call(node)
+            node$done <- TRUE
+        }
+        return(xtx_graph_value(result))
+    }
     kept <- done <- vapply(nodes, function(x) x$done, NA)
     declined <- integer(length(nodes))
     dropped <- logical(length(nodes))

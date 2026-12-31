@@ -80,3 +80,64 @@ local({
 })
 expect_error(design_fuse({crossprod(a, y[-1L])}), "non-conformable")
 expect_error(design_fuse({a %*% v[-1L, ]}), "non-conformable")
+
+## A pending host operation retains its operands and can serve several
+## aliases. Forcing it early must not prevent later planning.
+g0 <- crossprod(a)
+expect_identical(design_fuse({
+    g <- crossprod(a)
+    alias <- g
+    list(first = g, again = list(alias))
+}), list(first = g0, again = list(g0)))
+expect_identical(design_fuse({
+    left <- a %*% v
+    list(left, left)
+}), list(a %*% v, a %*% v))
+expect_equal(design_fuse({
+    g <- crossprod(a)
+    first <- design_compute(g)
+    second <- design_compute(g)
+    list(first, second, diag(g), crossprod(a, y))
+}), list(g0, g0, diag(g0), crossprod(a, y)))
+expect_equal(design_fuse({
+    left <- a %*% v
+    saved <- design_compute(left)
+    list(saved, diag(left %*% t(a)))
+}), list(a %*% v, diag(a %*% v %*% t(a))))
+z <- design_fuse({
+    g <- crossprod(a)
+    before <- design_explain(g)
+    after <- design_explain(diag(g))
+    list(before, after, g)
+})
+expect_identical(z[[1L]]$operation, "crossprod")
+expect_identical(z[[2L]]$operation, c("crossprod", "diag"))
+expect_identical(z[[3L]], g0)
+expect_identical(design_fuse({crossprod(a)}, compress = TRUE), g0)
+
+## Inspect recording separately from the block rewriter. A failed
+## direct call remains retryable, and success is cached exactly once.
+graph <- new.env(parent = emptyenv())
+graph$nodes <- graph$records <- graph$outside <- graph$about <- list()
+graph$shared <- new.env(parent = emptyenv())
+graph$compress <- FALSE
+attempt <- new.env()
+attempt$n <- 0L
+retry <- function(x) {
+    attempt$n <- attempt$n + 1L
+    if (attempt$n == 1L) stop("retry")
+    crossprod(x$dense)
+}
+leaf <- XtX:::xtx_graph_add(graph, "crossprod", retry, list(XtX:::xtx_plain_design(graph, a)),
+                           scan = TRUE, host_leaf = TRUE)
+expect_identical(XtX:::xtx_graph_run(graph, NULL), NULL)
+expect_identical(attempt$n, 0L)
+expect_error(XtX:::xtx_graph_run(graph, leaf), "design_fuse.*operation 1.*crossprod.*retry")
+expect_false(leaf$done)
+expect_identical(XtX:::xtx_graph_run(graph, list(leaf, leaf)), list(g0, g0))
+expect_identical(XtX:::xtx_graph_run(graph, leaf), g0)
+expect_identical(attempt$n, 2L)
+expect_identical(length(graph$outside), 0L)
+expect_identical(length(XtX:::xtx_plan_records(graph)), 1L)
+expect_identical(length(graph$outside), 1L)
+expect_identical(XtX:::xtx_plan_request(graph, leaf)$state, 3L)

@@ -45,6 +45,9 @@
 #' packages, and functions that read the code of their call, with
 #' `substitute()` for example. `design_compute(x)` computes and keeps a
 #' result explicitly.
+#' Reassigning a variable leaves earlier references intact. Unused
+#' deferred operations may be skipped, including their warnings and errors.
+#' Compute a result explicitly before using it in a stateful call.
 #' `design_explain(x)` reports the operations needed for `x` without running
 #' them. A negative stage is unused, an odd stage contains reductions
 #' that can share work, and an even stage contains the intervening algebra.

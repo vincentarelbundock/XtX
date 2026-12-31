@@ -1300,7 +1300,9 @@ enum {
     XTX_OP_SELECTION,           /* host-validated matrix index on one result */
     XTX_OP_DIAGONAL,            /* main diagonal of a matrix result */
     XTX_OP_SOLVE,               /* default host solve with a right-hand side */
-    XTX_OP_RIGHT_TRANSPOSE      /* M times a transposed design D, operands M and D */
+    XTX_OP_RIGHT_TRANSPOSE,     /* M times a transposed design D, operands M and D */
+    XTX_OP_VECTOR,              /* a column viewed as a vector */
+    XTX_OP_ROW_SCALE            /* ordinary D, w: candidate for row scaling, subject to host rank */
 };
 /* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
    request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this

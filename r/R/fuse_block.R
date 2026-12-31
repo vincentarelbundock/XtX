@@ -275,6 +275,11 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
         if (!is.name(x) || !any(code)) return(made)
         call("if", call("inherits", x, "data.frame"), plain(e), made)
     }
+    ## A call head moved to an argument still needs R's function lookup.
+    ## A same-named vector hides a value, but does not hide a function.
+    callee <- function(head) {
+        if (is.name(head)) as.call(list(base::get, as.character(head), mode = "function")) else head
+    }
     ## A call of a function known to be of this kind.
     known <- function(e, kind, nm, given = NULL) {
         ## Matrix primitives also receive ordinary arrays, which cannot
@@ -283,6 +288,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
         if (kind == "itself" && nm %in% c("crossprod", "%*%") && length(e) %in% 2:3 &&
             is.null(names(e)) && !any(vapply(as.list(e)[-1L], identical, NA, quote(...))) &&
             length(xtx_block_parts(e)) == length(e)) {
+            e[[1L]] <- callee(e[[1L]])
             if (nm == "crossprod") return(as.call(c(list(xtx_block_cross), as.list(each(e, rest(e))))))
             if (length(e) == 3L) {
                 y <- e[[3L]]
@@ -290,7 +296,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
                     !identical(y[[2L]], quote(expr = )) &&
                     (identical(y[[1L]], quote(base::t)) || (identical(y[[1L]], quote(t)) &&
                         !"t" %in% local && isTRUE(kinds["t"] == "first")))) {
-                    return(as.call(list(xtx_block_product, e[[1L]], go(e[[2L]]), go(y[[2L]]), y[[1L]])))
+                    return(as.call(list(xtx_block_product, e[[1L]], go(e[[2L]]), go(y[[2L]]), callee(y[[1L]]))))
                 }
                 return(as.call(c(list(xtx_block_product), as.list(each(e, rest(e))))))
             }
@@ -310,7 +316,7 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
                 return(call("if", call("missing", e[[k]]), without, known(e, kind, nm, c(given, as.character(e[[k]])))))
             }
         }
-        as.call(c(list(as.call(list(xtx_block_record, e[[1L]], nm))), as.list(each(e, rest(e)))[-1L]))
+        as.call(c(list(as.call(list(xtx_block_record, callee(e[[1L]]), nm))), as.list(each(e, rest(e)))[-1L]))
     }
     go <- function(e) {
         if (!is.call(e)) return(e)
@@ -464,7 +470,7 @@ xtx_block_record <- function(f, op) function(...) {
         x <- args[[1L]]
         graph <- x$graph
         source <- if (x$op == "t" && xtx_graph_node(x$args[[1L]])) x$args[[1L]] else x
-        kind <- graph$records[[source$id]][1L]
+        kind <- xtx_plan_records(graph)[[source$id]][1L]
         if (!isTRUE(graph$compress) &&
             (kind == the$plan$kind[["right_transpose"]] ||
              kind %in% the$plan$kind[c("gram", "cross")] &&

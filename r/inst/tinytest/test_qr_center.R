@@ -64,8 +64,7 @@ for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x)) {
 }
 
 # (design.matrix#r6g7) the shifted design is X T on every row: T is found
-# on prototypes built, like the shifted design, from the frame's columns as
-# stored; such designs are now centered (no guard)
+# from the terms of the frame's stored columns, like the shifted design
 ns <- asNamespace("XtX")
 # the design keeps the frame as a data frame, also where model.matrix()
 # unclasses it before its C routine (R-devel 4.7): centering reads nrow()
@@ -146,9 +145,7 @@ expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
 expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(xtx_p_center(design_matrix(y ~ u + f, ds)))
 
-# The prototype rows of the centering are drawn at random without changing
-# the state of the random number generator, which the caller's later draws
-# use (also when there is no state yet).
+# In-memory centering needs no random prototype, even without a seed.
 dk <- data.frame(y = rnorm(200), x = rnorm(200, 50, 3), z = rnorm(200, -20, 2), f = gl(4, 50))
 Dk <- design_matrix(y ~ x * z * f, dk)
 set.seed(11)
@@ -372,9 +369,17 @@ Da <- design_matrix(~ x + x:z, da)
 expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
 
 # The full dummy columns of f:x use both the intercept and contrasts
-# of f. The prototype can recover this change of basis.
-set.seed(91)
-Da <- design_matrix(~ f + f:x, droplevels(da))
-expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
+# of f. Map all levels, even those with no observations, without sampling.
+for (ct in c("contr.treatment", "contr.SAS")) {
+    Da <- design_matrix(~ f + f:x, da, contrasts.arg = list(f = ct))
+    expect_false(is.null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L)))
+    a <- xtx_p_center(Da)
+    expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)
+}
+# A shifted interaction with no matching lower-order term stays unshifted.
+expect_null(xtx_p_center(design_matrix(~ x + x:z, da)))
+
+# A subsequent substitution uses the already expanded slopes of both x and z.
+Da <- design_matrix(~ f + f:x + f:z + f:x:z, da)
 a <- xtx_p_center(Da)
 expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)

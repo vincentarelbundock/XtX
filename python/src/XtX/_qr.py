@@ -87,7 +87,7 @@ def _shifted_variables(base: Design) -> dict:
 
 
 def _shift_matrix(base: Design, shift: dict):
-    """T with X(shifted) = X T, T unit upper triangular, for the shift of
+    """Remote prototype. T with X(shifted) = X T, T unit upper triangular, for the shift of
     numeric variables of a structured design, or None. As R does
     (xtx_center_shift()): T is found on prototype rows, whose numeric
     variables are drawn near zero (which keeps the prototype design well
@@ -159,8 +159,6 @@ def _centering(x: Design):
         if not shift:
             return None
         T = _core.center_terms(base._core_design(), list(shift), list(shift.values()))
-        if T is None:
-            T = _shift_matrix(base, shift)
         if T is None:
             return None
         xs = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))

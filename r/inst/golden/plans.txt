@@ -64,37 +64,37 @@ rows gram cross none alone 1 0 -1 1 0 2 2 0 -1 2 1 -1
 collect gram cross
 
 ## logit step
-R: e = D %*% b; m = plogis(e); v = m * (1 - m); crossprod(D, weights = v); crossprod(D, y - m); sum(log1p(exp(e)) - y * e)
+R: e = drop(D %*% b); m = plogis(e); v = m * (1 - m); crossprod(D, weights = v); crossprod(D, y - m); sum(log1p(exp(e)) - y * e)
 Python: e = D @ b; m = expit(e); v = m * (1. - m); D.crossprod(weights=v); D.T @ (y - m); (np.log1p(np.exp(e)) - y * e).sum()
 rows gram cross sum predicts 6 4 10 1 0 2 1 -1 -1 15 0 -1 2 0 -1 4 2 1 5 1 3 2 1 -1 4 5 1 9 0 -1 11 7 -1 5 5 0 4 8 9
 collect gram cross sum
 
 ## logit step, scaled design
-R: e = E %*% b; m = plogis(e); crossprod(E, (m * (1 - m)) * E); crossprod(E, y - m)
+R: e = drop(E %*% b); m = plogis(e); crossprod(E, (m * (1 - m)) * E); crossprod(E, y - m)
 Python: e = E @ b; m = expit(e); E.T @ ((m * (1. - m)) * E); E.T @ (y - m)
 rows cross cross none predicts 6 4 -1 1 0 2 1 -1 -1 15 0 -1 2 0 -1 4 2 1 5 1 3 2 1 -1 4 5 1
 collect cross cross
 
 ## the caller gets the prediction
-R: e = D %*% b; m = exp(e); e; crossprod(D, weights = m); crossprod(D, y - m)
+R: e = D %*% b; m = exp(drop(e)); e; crossprod(D, weights = m); crossprod(D, y - m)
 Python: e = D @ b; m = np.exp(e); e; D.crossprod(weights=m); D.T @ (y - m)
 rows gram cross none predicts 3 1 -1 1 0 1 1 -1 -1 9 0 -1 2 0 -1 4 2 1
 collect product gram cross
 
 ## a gradient alone
-R: crossprod(D, sign(D %*% b - y))
+R: crossprod(D, sign(drop(D %*% b) - y))
 Python: D.T @ np.sign(D @ b - y)
 rows none cross none predicts 3 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1 16 2 -1
 collect cross
 
 ## a gradient and a loss
-R: e = E %*% b - y; crossprod(E, e); sum(e^2)
+R: e = drop(E %*% b) - y; crossprod(E, e); sum(e^2)
 Python: e = E @ b - y; E.T @ e; (e**2).sum()
 rows none cross sum predicts 2 -1 4 1 0 2 1 -1 -1 2 0 -1 4 0 1 2 1 -1 7 2 3
 collect cross sum
 
 ## another loss
-R: e = D %*% b - y; crossprod(D, e); sum(exp(D %*% V))
+R: e = drop(D %*% b) - y; crossprod(D, e); sum(exp(D %*% V))
 Python: e = D @ b - y; D.T @ e; np.exp(D @ V).sum()
 rows none cross none predicts 2 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1
 call product
@@ -105,13 +105,13 @@ drop exp
 collect cross sum
 
 ## a loss that is a count
-R: e = D %*% b; crossprod(D, e); sum(e < 0)
+R: e = drop(D %*% b); crossprod(D, e); sum(e < 0)
 Python: e = D @ b; D.T @ e; (e < 0).sum()
 rows none cross sum predicts 0 -1 2 1 1 1 1 -1 -1 2 0 -1 17 0 1
 collect cross sum
 
 ## integers in a program
-R: e = D %*% b; crossprod(D, e - i)
+R: e = drop(D %*% b); crossprod(D, e - i)
 Python: e = D @ b; D.T @ (e - i)
 rows none cross none predicts 2 -1 -1 1 0 1 1 -1 -1 2 0 -1 4 0 1
 collect cross

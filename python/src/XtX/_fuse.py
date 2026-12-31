@@ -87,14 +87,22 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     Notes
     -----
     Inside the context, operations on XtX designs, groupings, remote columns and their results build a graph,
-    including calls through ordinary helper functions. Only dependencies of requested outputs run.
-    Use ``out.input(array)`` to include an ordinary array before its first operation. Other operations on
-    ordinary arrays run as usual. Keep the inputs unchanged until the block finishes. Use ``out.compute(x)``
-    to evaluate and cache a value for control flow or a function that requires concrete values. Printing,
-    converting to an array, and methods and attributes of an array such as ``x.std()`` or ``x.dtype`` also
-    evaluate a result. Only questions about its type have another answer than outside of a block:
-    ``isinstance(x, np.ndarray)`` is False. A deferred variable belongs to its block only.
-    Use a separate block per iteration and do not nest contexts.
+    including calls through ordinary helper functions. Rebinding a variable leaves previously recorded
+    operations attached to their original operands. Only dependencies of requested outputs run.
+    Unused deferred operations can be skipped, including their warnings and errors. Python control flow
+    and ordinary helper code run immediately. Keep deferred calls free of side effects. For an effect
+    that needs a result at a particular point, first evaluate it with ``out.compute(x)`` and then call
+    the helper on the concrete value. Printing, testing truth, converting to an array, and methods or
+    attributes such as ``x.std()`` or ``x.dtype`` can also force evaluation.
+
+    Use ``out.input(array)`` before the first operation on an ordinary array. Other operations on ordinary
+    arrays run as usual. The graph borrows arrays, views, weights and selectors. Pending operations
+    read them at execution, so keep them stable until the block finishes. Make a copy before recording
+    if a later write through any alias must be invisible. ``out.compute(x)`` caches the requested node,
+    which may itself be a view. Mutating its concrete value can affect later consumers of that node.
+    Use ``out.compute(x).copy()`` for independent edits to an array. A deferred variable belongs to
+    its block only and ``isinstance(x, np.ndarray)`` is False. Use separate blocks for iterations that
+    update inputs and do not nest contexts.
 
     For an ordinary C- or Fortran-contiguous float64 matrix A, a response
     vector y and a square float64 matrix V, request just the diagonals::
@@ -154,9 +162,10 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     of a loss without building a Gram matrix. Supported operations on contiguous
     float64 vectors or single columns include ``np.log1p``, ``np.expm1``,
     ``np.sign`` and comparisons such as ``1.0 - 2.0 * (eta < 0)``.
-    Asking for an intermediate such as ``mu``
-    also returns its full array and uses ordinary evaluation. Look for
-    ``tiled row expressions`` in the analyzed report to confirm execution.
+    An ordinary matrix ``X = out.input(A)`` can use ``X.T @ (w[:, None] * X)`` with a deferred
+    weight vector. The column axis matters because a bare NumPy vector scales columns. A weighted
+    pass can also return requested intermediates such as ``mu``. Look for ``tiled row expressions``
+    in the analyzed report to confirm execution.
 
     Grouped statistics can stay in SQL. Repeated demeaning can share rows through common table expressions.
     One statement can still scan the source more than once. A product can also supply a remote design's

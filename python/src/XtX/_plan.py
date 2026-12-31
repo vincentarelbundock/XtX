@@ -11,7 +11,7 @@ from . import _core, _ops
 from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra, _bounded, _jspec
 from ._design import Design, Transposed, _is_symmetric, design_statistic, quadratic_diagonal
 from ._diagonals import gram_diagonal
-from ._graph import _mean, _missing, _Node, _same, _sum, _transpose, _values
+from ._graph import _mean, _missing, _Node, _row_view, _same, _sum, _transpose, _values
 from ._numpy import unwrap
 from ._options import n_threads
 from ._remote_groups import RemoteGroups
@@ -29,7 +29,7 @@ _KINDS = {
         ("power", operator.pow, np.power.__call__), ("negative", operator.neg, np.negative.__call__),
         ("absolute", operator.abs, np.absolute.__call__), ("exp", np.exp.__call__), ("log", np.log.__call__),
         ("log1p", np.log1p.__call__), ("expm1", np.expm1.__call__), ("sqrt", np.sqrt.__call__),
-        ("sign", np.sign.__call__), ("less", np.less.__call__), ("same", _same, _values),
+        ("sign", np.sign.__call__), ("less", np.less.__call__), ("same", _same),
         ("transpose", _transpose, np.transpose),
         ("sum", _sum, np.sum), ("mean", _mean, np.mean), ("inverse", np.linalg.inv)) for f in funs}
 _NUMBERS = (TYPE["double"], TYPE["integer"])
@@ -78,6 +78,13 @@ def _lower(name, fun, args, kw):
         return None
     if name in ("group_count", "row_count"):
         return name, ()
+    if fun is _values:
+        # Only a grouped statistic exposes its numeric result via .values.
+        # An ndarray has no such attribute and must raise on the host.
+        return ("same", args) if args[0].name == "design_statistic" else None
+    if fun is np.reshape and n == 2 and not kw:
+        view = _row_view(args[1])
+        return (view, args[:1]) if view else None
     if fun is operator.getitem:
         key = args[1]
         if isinstance(args[0], _Node) and not args[0].graph.compress and _gram_key(key, record=True) is not None:
@@ -187,6 +194,8 @@ def _array_product(values, a, b, scan):
             return [KIND["gram"], 1, 1, values.matrix(x)]
         if type(y) is np.ndarray and y.dtype == np.float64:
             return [KIND["cross"], 1, 2, values.matrix(x), values.number(y)]
+        if type(b) is _Node and b.fun is not _same:
+            return [KIND["cross"], 1, 2, values.matrix(x), b.number]
     x = _input(a)
     if _matrix(x) and type(y) is np.ndarray and y.dtype == np.float64:
         return [KIND["product"], int(scan), 2, values.matrix(x), values.number(y)]
@@ -214,6 +223,16 @@ def record(values, name, fun, args, kw, scan, refs):
         if found is None:
             return [KIND["host"], int(scan), len(refs), *refs], None
         kind, operands = KIND[found[0]], found[1]
+    if kind == KIND["multiply"] and len(operands) == 2 and refs:
+        # Only a proven single column may scale the rows of an ndarray.
+        # The core checks its current rank and length before using this edge.
+        a, b = operands
+        if type(a) is _Node and type(b) is _Node and not a.graph.compress:
+            if not _matrix(_input(a)):
+                a, b = b, a
+            x = _input(a)
+            if _matrix(x):
+                return [KIND["row_scale"], 0, 2, values.matrix(x), b.number], None
     inputs = [values.number(x) for x in operands]
     for i in refs:
         if i not in inputs:
@@ -377,8 +396,7 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
         if x._structure is None:
             dense = x._scale is None and x._dense.flags.f_contiguous
             return _core.dense_quad(x._dense, V, x._threads(), b) if dense else None
-        if (x._scale is None and x.structured and _core.safe_product(V)
-                and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
+        if x._scale is None and x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V)):
             ans = _core.contract_predict(x._core_design(), b, V, float(_ops.QUAD_CAP), n_threads())
             if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
                 return ans

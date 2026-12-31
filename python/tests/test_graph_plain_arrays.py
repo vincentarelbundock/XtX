@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import XtX
+from _graph_checks import assert_float_behavior
 from XtX import _core
 
 
@@ -113,9 +114,8 @@ def test_plain_changed_metadata_and_warning_modes():
         x = out.input(a)
         diag = np.diag(x.T @ x)
         a[0, 1] = np.inf  # Only an off-diagonal entry computes 0 * inf.
-        with pytest.raises(FloatingPointError):
-            out.compute(diag)
+        assert_float_behavior(lambda: np.diag(a.T @ a), lambda: out.compute(diag))
     with XtX.design_fuse() as out, np.errstate(under="raise"):
-        x = out.input(np.full((4, 3), 1e-200))
-        with pytest.raises(FloatingPointError):
-            out.compute(np.diag(x.T @ x))
+        a = np.full((4, 3), 1e-200)
+        x = out.input(a)
+        assert_float_behavior(lambda: np.diag(a.T @ a), lambda: out.compute(np.diag(x.T @ x)))

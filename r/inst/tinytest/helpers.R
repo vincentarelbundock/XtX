@@ -415,7 +415,7 @@ plan_text <- function(code) {
     kept <- grepl("^[A-Za-z]+ = ", lines)
     lines[!kept] <- paste0("out", seq_len(sum(!kept)), " = ", lines[!kept])
     ask <- sprintf("list(plan = XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, list(%s)),
-                         records = XtX:::xtx_graph_context$current$records)",
+                         records = XtX:::xtx_plan_records(XtX:::xtx_graph_context$current))",
                    paste0("out", seq_len(sum(!kept)), collapse = ", "))
     block <- parse(text = paste("design_fuse({", paste(c(lines, ask), collapse = "\n"), "})"))
     ans <- eval(block, list2env(at, parent = environment(plan_text)))

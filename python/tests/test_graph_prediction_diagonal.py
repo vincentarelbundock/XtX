@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from _graph_checks import assert_float_behavior
 from _frames import design_matrix
 
 
@@ -114,11 +115,17 @@ def test_diagonal_declines_unusual_operands():
         np.testing.assert_array_equal(f.compute(np.diag(f.input(v) @ d.T)), np.diag(v @ d.T))
     with XtX.design_fuse() as f, pytest.raises(ValueError, match="operand has shape"):
         f.compute(np.diag(f.input(np.ones((5, 2))) @ d.T))
-    with XtX.design_fuse() as f, np.errstate(invalid="raise"), pytest.raises(FloatingPointError):
-        # Only an off-diagonal element multiplies infinity by zero.
-        m = np.ones((5, 3))
-        m[1, 0] = np.inf
-        f.compute(np.diag(f.input(m) @ d.T))
+
+    # Only an off-diagonal element multiplies infinity by zero.
+    m = np.ones((5, 3))
+    m[1, 0] = np.inf
+
+    def fused():
+        with XtX.design_fuse() as f:
+            return f.compute(np.diag(f.input(m) @ d.T))
+
+    with np.errstate(invalid="raise"):
+        assert_float_behavior(lambda: np.diag(m @ d.T), fused)
 
 
 def test_diagonal_propagates_through_gram_transpose():

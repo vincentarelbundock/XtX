@@ -253,7 +253,7 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
 ## taken as stored (I(x^2), log(x): columns, shifted on their own when far
 ## from zero), in the prototypes as in the shifted design (xtx_shifted()
 ## remotely, xtx_p_center() in memory).
-## (For remote designs, xtx_center(); in memory, xtx_center_memory().)
+## Only remote designs use this prototype.
 ## `cache`: NULL, or the environment the designs of one set-up share (see
 ## xtx_new_design()). T in closed form (xtx_center_exact()) depends on the
 ## shift only through products of shifts, so the rest is kept there, by
@@ -421,8 +421,11 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NUL
 ## the design of the shifted frame X~ = X T and T unit upper triangular, or
 ## NULL. As xtx_center() does for remote designs: only variables whose mean
 ## is large compared with their spread, and only when such a T exists
-## (from the terms themselves, or checked on prototype rows).
-xtx_center_memory <- function(mt, mf, contrasts, cache = NULL, design = NULL) {
+## (derived directly from the terms).
+xtx_center_memory <- function(design) {
+    mt <- design$training_terms
+    mf <- design$vars
+    cache <- attr(design$setup, "xtx_shared")
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)
@@ -451,27 +454,17 @@ xtx_center_memory <- function(mt, mf, contrasts, cache = NULL, design = NULL) {
     if (!is.null(hit)) {
         return(hit)
     }
-    ## When removing a shifted variable always leaves an earlier term
-    ## with the same contrasts, the expansion needs no prototype solve.
-    if (!is.null(design)) {
-        shift <- means$shift
-        terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(mf)) - 1L)
-        if (!is.null(terms)) {
-            Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift, NULL)
-            if (is.null(Tm)) return(NULL)
-            if (!is.null(cache)) {
-                cache$center_closed[[xtx_center_key(shift)]] <- list(K = terms[[1L]], member = terms[[2L]], names = names(shift))
-            }
-            return(list(shift = shift, T = Tm))
-        }
+    ## Use only transformations established for all levels by the terms.
+    ## Otherwise the QR core can correct the unshifted factor from the rows.
+    shift <- means$shift
+    terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(mf)) - 1L)
+    if (is.null(terms)) return(NULL)
+    Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift, NULL)
+    if (is.null(Tm)) return(NULL)
+    if (!is.null(cache)) {
+        cache$center_closed[[xtx_center_key(shift)]] <- list(K = terms[[1L]], member = terms[[2L]], names = names(shift))
     }
-    m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
-    attr(m0, "terms") <- mt
-    p <- tryCatch(ncol(design_matrix(mt, m0, contrasts.arg = contrasts)), error = function(e) NA)
-    if (is.na(p)) {
-        return(NULL)
-    }
-    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p, cache = cache)
+    list(shift = shift, T = Tm)
 }
 
 ## The in-memory design of a model frame of the plan's terms.

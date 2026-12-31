@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import XtX
+from _graph_checks import assert_float_behavior
 
 
 @pytest.mark.parametrize("row", [False, True])
@@ -46,9 +47,13 @@ def test_selection_fallback():
 
 def test_selection_preserves_overflow_in_unrequested_column():
     d = XtX.from_array(np.array([[1., 1e300], [2., 0.]]))
-    with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+
+    def fused():
         with XtX.design_fuse() as f:
-            f.compute((d.T @ d)[0, 0])
+            return f.compute((d.T @ d)[0, 0])
+
+    with np.errstate(over="raise"):
+        assert_float_behavior(lambda: (d.T @ d)[0, 0], fused)
 
 
 def test_separate_symmetric_readers_share_one_selection():

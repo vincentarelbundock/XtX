@@ -77,7 +77,7 @@ static void operation(int i, int k, int inputs, int a, int b)
 /* Anything: any kind, with any inputs. */
 static void draw_any(int i)
 {
-    int k = draw(XTX_OP_RIGHT_TRANSPOSE + 1), inputs = draw(8) ? 1 + draw(2) : draw(4);
+    int k = draw(XTX_OP_ROW_SCALE + 1), inputs = draw(8) ? 1 + draw(2) : draw(4);
     at[i] = m;
     graph[m++] = k;
     graph[m++] = draw(5) == 0;
@@ -245,12 +245,43 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
     return 0;
 }
 
+/* Identical dimensions do not imply identical broadcasting. A plain
+   matrix consumes a vector of weights in R, a column in NumPy. */
+static void check_weight_views(void)
+{
+    for (int recycle = 0; recycle <= 1; recycle++) for (int view = 0; view <= 1; view++) {
+        n = 6;
+        m = 0;
+        operation(0, XTX_OP_PRODUCT, 2, DENSE, BETA);
+        operation(1, recycle ? XTX_OP_VECTOR : XTX_OP_COLUMN, 1, 0, 0);
+        operation(2, XTX_EXPR_PLOGIS, 1, 0, 0);
+        operation(3, XTX_OP_ROW_SCALE, 2, DENSE, view ? 1 : 0);
+        operation(4, XTX_OP_CROSS, 2, DENSE, 3);
+        operation(5, XTX_OP_CROSS, 2, DENSE, 2);
+        memset(state, 0, sizeof state);
+        state[2] = state[4] = state[5] = XTX_OP_REQUESTED;
+        int size = 0, found = 0;
+        int *p = xtx_plan(n, m, graph, state, OUTSIDE, outside, value, recycle, stage, &size);
+        if (!p) fail("no weight plan", 0, NULL, 0);
+        for (int k = 1; k < size; k += p[k] + 1) {
+            if (p[k+1] != XTX_STEP_ROWS || p[k+2] != 4) continue;
+            const int *a = p + k + 2;
+            if (a[11] != 1 || a[12] != 2 || a[14] != 1 + recycle)
+                fail("wrong projection rank", 2, p, size);
+            found++;
+        }
+        if (found != view) fail("wrong row scaling", 3, p, size);
+        free(p);
+    }
+}
+
 int main(int argc, char **argv)
 {
     long graphs = argc > 1 ? atol(argv[1]) : 3000000;
     if (argc > 2) seed = strtoull(argv[2], NULL, 10);
     if (!seed) seed = 1;
     start = seed;
+    check_weight_views();
     int most = 0;
     for (graph_number = 0; graph_number < graphs; graph_number++) {
         int any = draw(2), few = draw(3) ? 0 : 1 + draw(2), integers = draw(2), recycle = draw(2), again = 1, size = 0;

@@ -17,6 +17,16 @@ xtx_plan_kind <- function(op, args, graph) {
     n <- length(args)
     nms <- names(args)
     if (is.null(nms)) {
+        if (op == "drop" && n == 1L) return(list("vector", args))
+        ## Attach the dense role to the planner edge only. Base multiplication
+        ## still sees the original matrix on refusal or when this result escapes.
+        if (op == "*" && n == 2L && !is.null(graph$plain)) {
+            j <- if (xtx_graph_node(args[[1L]])) 2L else 1L
+            if (xtx_plain_matrix(args[[j]])) {
+                d <- utils::gethash(graph$plain, args[[j]])
+                if (!is.null(d)) return(list("row_scale", list(d, args[[3L-j]])))
+            }
+        }
         k <- if (n == 1L) xtx_plan_unary[op] else if (n == 2L) xtx_plan_binary[op] else NA
         if (!is.na(k)) return(list(k, args))
     }
@@ -35,6 +45,19 @@ xtx_plan_kind <- function(op, args, graph) {
         crossprod = {
             if (is.null(nms)) names(args) <- c("x", "y", "")[seq_len(n)]
             if (!all(names(args) %in% c("x", "y", "weights"))) return(NULL)
+            ## Project a plain two-argument self product. Keep its reader
+            ## distinct from crossprod(x), whose BLAS rounding can differ.
+            if (n == 2L && is.null(args$weights) && !is.null(graph$plain) &&
+                inherits(args$x, "xtx_matrix") && isTRUE(args$x$plain) && xtx_plain_matrix(args$y) &&
+                identical(utils::gethash(graph$plain, args$y), args$x)) {
+                cache <- args$x$cache
+                if (is.null(cache$self)) {
+                    d <- xtx_dense_design(args$y)
+                    d$plain <- TRUE
+                    cache$self <- d
+                }
+                return(list("gram", list(cache$self)))
+            }
             w <- args$weights
             if (n == 3L && xtx_plan_number(graph, args$x) != xtx_plan_number(graph, args$y)) return(NULL)
             if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
@@ -126,6 +149,17 @@ xtx_plan_record <- function(graph, op, args, scan) {
     c(the$plan$kind[[kind[[1L]]]], scan, length(inputs), inputs)
 }
 
+## All record readers go through here. Only an independent first host
+## operation may be pending. Number its operands before any later ones.
+xtx_plan_records <- function(graph) {
+    if (!is.null(graph$pending_scan)) {
+        node <- graph$nodes[[1L]]
+        graph$records[[1L]] <- xtx_plan_record(graph, node$op, node$args, graph$pending_scan)
+        graph$pending_scan <- NULL
+    }
+    graph$records
+}
+
 ## An operation of a known kind on results and numbers, or the lookup of a
 ## result by group: a second one is the first.
 xtx_plan_shared <- function(graph, record) {
@@ -148,7 +182,7 @@ xtx_plan_steps <- function(graph, state) {
     ## invalidate it when capture continues after an intermediate result.
     flat <- graph$flat
     if (is.null(flat) || flat$n != length(nodes)) {
-        flat <- list(n = length(nodes), records = unlist(graph$records, use.names = FALSE),
+        flat <- list(n = length(nodes), records = unlist(xtx_plan_records(graph), use.names = FALSE),
                      outside = as.double(unlist(graph$about, use.names = FALSE)))
         graph$flat <- flat
     }
@@ -165,8 +199,8 @@ xtx_plan_steps <- function(graph, state) {
 }
 
 ## The plan of a request, before anything runs.
-xtx_plan_request <- function(graph, result) {
-    roots <- unique(xtx_graph_refs(result, graph))
+xtx_plan_request <- function(graph, result, roots = unique(xtx_graph_refs(result, graph))) {
+    force(roots) # Evaluating result can add nodes before state is sized.
     state <- 2L * vapply(graph$nodes, function(x) x$done, NA)
     state[roots] <- state[roots] + 1L
     c(xtx_plan_steps(graph, state), list(state = state))
@@ -183,10 +217,15 @@ xtx_constant_varying <- function(x, stat, by, weights) {
 ## ---------------------------------------------------------------------------
 
 ## The name of a response is that of the first operand that has one.
-xtx_response_label <- function(x) {
+## Follow a shared expression once per lookup. A later step may have
+## materialized a value, so the visited set belongs to this lookup only.
+xtx_response_label <- function(x, seen = new.env(parent = emptyenv())) {
     if (!xtx_graph_node(x)) return(colnames(x))
     if (!is.null(x$value)) return(colnames(x$value))
-    for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- xtx_response_label(a))) return(l)
+    key <- as.character(x$id)
+    if (!is.null(seen[[key]])) return(NULL)
+    seen[[key]] <- TRUE
+    for (a in if (x$op == "%*%") x$args[2L] else x$args) if (!is.null(l <- xtx_response_label(a, seen))) return(l)
 }
 
 xtx_run_program <- function(ids, get, X, beta, off, k, roots) {
@@ -207,23 +246,35 @@ xtx_step_panel <- function(ids, get, nodes) {
     out <- ids[at]
     ops <- ids[at + m]
     roots <- ids[at + 2L * m]
-    z <- xtx_run_program(ids, get, X, ids[2L], 4L + 4L * m, k, cbind(ops, roots))
+    plain <- inherits(X, "xtx_matrix") && isTRUE(X$plain)
+    off <- 4L + 4L * m
+    ## A deferred response has no materialized dimnames. Decline a
+    ## labelled input if its column label might flow through arithmetic.
+    if (plain && any(vapply(nodes[out + 1L], function(node)
+        length(node$args) > 1L && xtx_graph_node(node$args[[2L]]), NA))) {
+        for (id in ids[off + seq_len(k)]) if (!is.null(dimnames(get(id)))) return(NULL)
+        if (!is.na(ids[2L]) && !is.null(dimnames(get(ids[2L])))) return(NULL)
+    }
+    z <- xtx_run_program(ids, get, X, ids[2L], off, k, cbind(ops, roots))
     if (is.null(z)) return(NULL)
     cn <- colnames(X)
     kind <- the$plan$kind
     for (i in seq_len(m)) {
         op <- ops[i]
         if (op == kind[["cross"]] || op == kind[["product"]]) {
-            yn <- xtx_response_label(nodes[[out[i] + 1L]]$args[[2L]])
+            y <- nodes[[out[i] + 1L]]$args[[2L]]
             dim(z[[i]]) <- c(length(z[[i]]), 1L)
-            if (inherits(X, "xtx_matrix") && isTRUE(X$plain)) {
+            if (plain) {
                 axis <- if (op == kind[["cross"]]) 2L else 1L
-                y <- nodes[[out[i] + 1L]]$args[[2L]]
-                dn <- c((dimnames(X) %||% list(NULL, NULL))[axis],
-                        (dimnames(y) %||% list(NULL, NULL))[2L])
+                rhs <- if (!xtx_graph_node(y)) dimnames(y)
+                dn <- c((dimnames(X$dense) %||% list(NULL, NULL))[axis],
+                        (rhs %||% list(NULL, NULL))[2L])
                 if (!is.null(dn[[1L]]) || !is.null(dn[[2L]])) dimnames(z[[i]]) <- dn
-            } else if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
-            else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
+            } else {
+                yn <- xtx_response_label(y)
+                if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
+                else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
+            }
         } else if (op != kind[["sum"]]) names(z[[i]]) <- cn
     }
     list(out, z)
@@ -238,26 +289,35 @@ xtx_step_rows <- function(ids, get, nodes) {
     off <- 12L + 3L * m
     ## A stored row result must preserve its host attributes. Defer custom
     ## attributes and labels from the response to ordinary arithmetic.
-    if (m) for (id in ids[off + seq_len(ids[11L])]) {
+    plain <- isTRUE(X$plain)
+    ## A named response or live row with labels may inherit dimensions
+    ## from either arithmetic operand. Preserve the host's precedence.
+    if (plain && m && !is.null(rownames(X))) return(NULL)
+    if (plain && !is.na(ids[5L]) && !is.null(dimnames(get(ids[5L])))) return(NULL)
+    if (m || plain) for (id in ids[off + seq_len(ids[11L])]) {
         if (length(setdiff(names(attributes(get(id))), "dim"))) return(NULL)
     }
     z <- xtx_run_program(ids, get, X, ids[5L], off, ids[11L], ids[c(7L, 6L, 8L, at + m)] + 1L)
     if (is.null(z)) return(NULL)
     cn <- colnames(X)
-    dimnames(z$rhs) <- list(cn, xtx_response_label(nodes[[ids[2L] + 1L]]$args[[2L]]))
-    if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
+    if (plain) {
+        if (!is.null(cn)) {
+            dimnames(z$rhs) <- c(dimnames(X$dense)[2L], list(NULL))
+            if (!is.null(z$gram)) dimnames(z$gram) <- dimnames(X$dense)[c(2L, 2L)]
+        }
+    } else {
+        dimnames(z$rhs) <- list(cn, xtx_response_label(nodes[[ids[2L] + 1L]]$args[[2L]]))
+        if (!is.null(z$gram)) dimnames(z$gram) <- list(cn, cn)
+    }
     if (ids[10L]) z$value <- as.integer(z$value)
     for (i in seq_len(m)) if (ids[at[i] + 2L*m] == 2L) {
         dim(z[[3L+i]]) <- c(nrow(X), 1L)
         label <- xtx_response_label(nodes[[ids[at[i]] + 1L]])
         if (!is.null(label)) dimnames(z[[3L+i]]) <- list(NULL, label)
     }
-    xtx_step_values(ids[c(1:3, at)], z)
-}
-
-xtx_step_values <- function(ids, values) {
-    keep <- ids >= 0L
-    list(ids[keep], values[keep])
+    out <- ids[c(1:3, at)]
+    keep <- out >= 0L
+    list(out[keep], z[keep])
 }
 
 ## Pack each response once. Only requested response squares have destinations,
