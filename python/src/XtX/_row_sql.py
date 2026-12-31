@@ -1,9 +1,11 @@
 """Bind a row program to columns of one DuckDB source."""
 
+import os
+
 import numpy as np
 
 from . import _core
-from ._plan import grouped_result
+from ._plan import TYPE, grouped_result
 from ._remote import RemoteDesign, _sql_double
 from ._remote_columns import RemoteColumn, _render_nodes, design_columns
 from ._remote_source import _connection
@@ -32,6 +34,54 @@ def column_sql(base, x):
     return col._sql[0]
 
 
+def describe(x):
+    """Zero denotes the shared, unknown observation count. Never query levels here."""
+    if os.environ.get("XTX_SQL_ROWS") != "1":
+        return None
+    if type(x) is RemoteDesign and x._duckdb and not x._pending_levels:
+        # Prediction for an uncached ENUM would fetch a dictionary during translation.
+        if any(v.kind == "factor" and x._types[v.col].startswith("ENUM")
+               and v.col not in vars(x).get("_enum_dicts", {}) for v in x._vars):
+            return None
+        return (TYPE["design"], 2, 0, x.p, 0, 0) if x.p else None
+    if type(x) is RemoteColumn and x._design._duckdb:
+        try:
+            column_sql(x._design, x)
+        except (TypeError, ValueError):
+            return None
+        return TYPE["double"], 1 if x._vec else 2, 0, 1, 0, 0
+    return None
+
+
+def block(program, designs, get):
+    """Only decline before submitting SQL. Execution errors belong to the caller."""
+    columns = []
+    try:
+        validate(designs)
+        base = designs[0]
+        # Ordinary remote arithmetic requires identity, even for the same table.
+        if any(d is not base for d in designs):
+            return None
+        for ref in program.inputs:
+            x = get(ref)
+            if isinstance(x, RemoteColumn):
+                if x._design is not base:
+                    return None
+            else:
+                # Only coefficients and scalar literals are local to a remote program.
+                x = np.asarray(x, dtype=np.float64).reshape(-1)
+                if not x.size or not np.isfinite(x).all():
+                    return None
+            columns.append(x)
+        sql, records = _translate(program, designs, columns, range(len(program.results)), None, None)
+    except (TypeError, ValueError, NotImplementedError):
+        return None
+    out = _query(designs, sql, records, None, None)
+    if out is None:
+        raise ValueError("Non-finite value in DuckDB row reduction.")
+    return out
+
+
 def _source(designs):
     # Different predictors can induce different missing-value filters. Check
     # membership on the unfiltered source in the reduction query itself.
@@ -53,6 +103,11 @@ def group_key(base, by):
 
 
 def execute(program, designs, columns, selected, key=None, pairs=None):
+    sql, records = _translate(program, designs, columns, selected, key, pairs)
+    return _query(designs, sql, records, key, pairs)
+
+
+def _translate(program, designs, columns, selected, key, pairs):
     base = designs[0]
     inputs = []
     for x in columns:
@@ -66,6 +121,11 @@ def execute(program, designs, columns, selected, key=None, pairs=None):
     records = np.ascontiguousarray(program.results[list(selected)])
     groups = () if key is None else (key[0], pairs)
     sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), program.ops, records, *groups)
+    return sql, records
+
+
+def _query(designs, sql, records, key, pairs):
+    base = designs[0]
     try:
         frame = base._query(sql)
     except Exception as exc:

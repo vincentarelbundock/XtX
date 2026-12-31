@@ -1,6 +1,41 @@
-## Lower a prepared row program over a single DuckDB relation. Distinct
+## Blocks can decline a row program while planning. Recognition uses only
+## the cached layout and direct numeric column references.
+xtx_sql_row_design <- function(x) {
+    inherits(x, "xtx_remote") && !xtx_is_sub(x) && xtx_remote_ready(x) &&
+        is.null(x$scale) && !length(x$nodes) && !xtx_is_db(xtx_con(x))
+}
+
+xtx_sql_row_column <- function(x) {
+    if (!xtx_is_column(x)) return(FALSE)
+    ref <- unclass(x)
+    name <- ref$label
+    xtx_sql_row_design(ref$frame) && xtx_recipe_names(name) && length(name) == 1L &&
+        name %in% names(ref$frame$src$types) && ref$frame$src$types[[name]] %in% c("double", "integer", "logical") &&
+        identical(ref$sql, sprintf("(%s)", xtx_sql_number(name)))
+}
+
+xtx_sql_row_block <- function(code, designs, columns) {
+    if (!all(vapply(designs, xtx_sql_row_design, NA))) return(NULL)
+    D <- designs[[1L]]
+    same <- function(x) identical(xtx_con(D), xtx_con(x)) && identical(D$src$select, x$src$select)
+    if (!all(vapply(designs, same, NA))) return(NULL)
+    for (i in seq_along(columns)) {
+        x <- columns[[i]]
+        if (xtx_is_column(x)) {
+            if (!xtx_sql_row_column(x) || !same(unclass(x)$frame)) return(NULL)
+        } else {
+            ## A block may supply a one-column coefficient matrix.
+            if (is.object(x) || !(is.numeric(x) || is.logical(x)) || !length(x) ||
+                (!is.null(dim(x)) && !(is.matrix(x) && ncol(x) == 1L)) || any(!is.finite(x))) return(NULL)
+            columns[[i]] <- as.double(x)
+        }
+    }
+    xtx_run_sql_rows(code, designs, columns, block = TRUE)
+}
+
+## Lower a row program over a single DuckDB relation. Distinct
 ## formulas may share the relation without sharing their design IDs.
-xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL, pairs = NULL) {
+xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL, pairs = NULL, block = FALSE) {
     results <- code$results
     if (!is.null(selected)) results <- results[, selected, drop = FALSE]
     D <- designs[[1L]]
@@ -16,6 +51,7 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     for (x in designs) check_frame(x)
     widths <- vapply(designs, function(x) x$p, 0L)
     if (any(widths < 1L | as.double(widths)^2 > the$table_cap)) {
+        if (block) return(NULL)
         stop("Design width exceeds the prepared SQL column selector budget.")
     }
 
@@ -26,7 +62,8 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     inputs <- lapply(seq_along(columns), function(i) {
         slot <- -code$columns[[i]]
         value <- columns[[i]]
-        if (slot <= first || slot > last) {
+        numeric_input <- if (block) !xtx_is_column(value) else slot <= first || slot > last
+        if (numeric_input) {
             xtx_recipe_column(value, NULL, "numeric input")
             if (!length(value) || any(!is.finite(value))) stop("Expected finite coefficients and literals.")
             return(xtx_sql_double(value))
@@ -70,7 +107,11 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     source <- xtx_root_render(src, nodes)$select
     query <- .Call(C_xtx_c_rows_sql, source, lapply(parts, `[[`, "sql"), inputs, code$ops,
                    as.integer(results), by, pairs)
-    if (is.null(query)) stop("Unsupported prepared row program for DuckDB.")
+    if (is.null(query)) {
+        if (block) return(NULL)
+        stop("Unsupported prepared row program for DuckDB.")
+    }
+    ## From this point a failure belongs to this query. Never retry it.
     result <- xtx_query_now(D, query)
     grouped <- !is.null(by) && is.null(pairs)
     if (grouped) {

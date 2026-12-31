@@ -622,7 +622,8 @@ xtx_pending_remote <- function(value, schema = NULL) {
     contrasts <- getOption("contrasts")
     ready <- FALSE
     force(schema)
-    resolve <- function(schema_only = FALSE) {
+    resolve <- function(schema_only = FALSE, ready_only = FALSE) {
+        if (ready_only) return(ready)
         if (schema_only) return(if (!ready) schema)
         if (!ready) {
             old <- options(contrasts = contrasts)
@@ -633,6 +634,11 @@ xtx_pending_remote <- function(value, schema = NULL) {
         value
     }
     structure(list(resolve), class = c("xtx_pending_remote", "xtx_remote"))
+}
+
+## Planning may read the cached width but must not trigger layout discovery.
+xtx_remote_ready <- function(x) {
+    !inherits(x, "xtx_pending_remote") || unclass(x)[[1L]](ready_only = TRUE)
 }
 
 xtx_pending_schema <- function(x) {

@@ -130,7 +130,10 @@ class GraphBuilder:
             return (TYPE["integer"], 0, 1, 1, 0, 0) if abs(x) <= 2**53 else None
         if isinstance(x, np.integer):
             return TYPE["integer"], 0, 1, 1, 0, 0
-        if not isinstance(x, (Design, DesignCombination, DesignColumns)) or not all(x.shape):
+        if not isinstance(x, (Design, DesignCombination, DesignColumns)):
+            from ._row_sql import describe
+            return describe(x)
+        if not all(x.shape):
             return None
         if type(x) is Design and x._scale is None:
             return TYPE["dense" if x._structure is None else "design"], 2, *x.shape, 0, 0
@@ -246,18 +249,22 @@ def rows(program, get):
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
-    matrices = []
-    for ref in program.designs:
-        d = unwrap(get(ref))
-        if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
-            return None
-        if d._dense is not None and d._dense.flags.f_contiguous:
-            matrices.append(d._dense)
-        elif d.structured:
-            matrices.append(d._core_design())
-        else:
-            return None
-    ans = program.execute(tuple(matrices), get, n_threads())
+    designs = tuple(unwrap(get(ref)) for ref in program.designs)
+    if designs and not isinstance(designs[0], Design):
+        from ._row_sql import block
+        ans = block(program, designs, get)
+    else:
+        matrices = []
+        for d in designs:
+            if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
+                return None
+            if d._dense is not None and d._dense.flags.f_contiguous:
+                matrices.append(d._dense)
+            elif d.structured:
+                matrices.append(d._core_design())
+            else:
+                return None
+        ans = program.execute(tuple(matrices), get, n_threads())
     if ans is None:
         return None
     note()
