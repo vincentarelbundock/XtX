@@ -775,7 +775,8 @@ static double stable_expit(double x)
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nodes, nr;
+    int nd, nodes, nr, paired;
+    double min_term, max_term;
     const xtx_row_design *design;
     const xtx_row_input *columns;
     const int *ops, *results;
@@ -882,10 +883,94 @@ static inline void add_weight(long double *dst, double w)
     memcpy(dst,&cell,sizeof(cell));
 }
 
+/* A product and the part lost in rounding are separate inputs to
+   TwoSum. Combining them in the same correction can lose a small
+   observation between opposite products. Each pair fits one existing
+   scratch cell. The original wide arithmetic handles range exceptions. */
+#if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8 && \
+    LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0
+/* Keep the whole loop in a single instruction set. GCC emits a
+   baseline copy too, selected automatically on CPUs without FMA. */
+#define ROW_TARGETS __attribute__((target_clones("fma","default")))
+#define ROW_INLINE inline __attribute__((always_inline))
+typedef double dot_pair __attribute__((vector_size(16),may_alias,aligned(8)));
+static int can_pair_products(void)
+{
+    return sizeof(dot_pair) == sizeof(long double) && __builtin_cpu_supports("fma");
+}
+
+static inline void add_dot(dot_pair *sum, dot_pair *error, double a, double b, double lo, double hi)
+{
+    double p = a*b;
+    /* Report a range failure with the other nonfinite cells below. */
+    if (fabs(p) > hi || (fabs(p) < lo && a && b)) p = NAN;
+    dot_pair v = {p,fma(a,b,-p)}, prev = *sum;
+    dot_pair next = prev+v, z = next-prev;
+    *error += (prev-(next-z))+(v-z);
+    *sum = next;
+}
+
+static ROW_INLINE int packed_product(const double *x, const double *w, const int *idx, int m,
+                          long double *dst, long double *error, xtx_len size, int last, const row_pass *pass)
+{
+    dot_pair *s = (dot_pair *)dst, *c = (dot_pair *)error;
+    for (int i = 0; i < m; i++) if (idx[i] >= 0)
+        add_dot(s+idx[i],c+idx[i],w[i],x[i],pass->min_term,pass->max_term);
+    if (last) for (xtx_len i = 0; i < size; i++)
+        if (!isfinite(s[i][0]) || !isfinite(s[i][1]) || !isfinite(c[i][0]) || !isfinite(c[i][1])) return 0;
+    return 1;
+}
+#else
+#define ROW_TARGETS
+#define ROW_INLINE inline
+#define can_pair_products() 0
+#define packed_product(...) 0
+#endif
+
+static inline int indexed_dot(const row_column *a, const row_column *b)
+{
+    /* Exactly one index and one numeric factor, besides the weight. */
+    return (a->index != NULL) != (b->index != NULL) &&
+           (a->value != NULL) != (b->value != NULL);
+}
+
+typedef struct {
+    int workers;
+    xtx_len offset, size;
+    long double **part;
+    int paired;
+} row_totals;
+
+/* Keep both parts separate until after the worker merge. An early
+   conversion back to one wide value can undo compensation where
+   equal and opposite products straddle a worker boundary. */
+static double merge_cell(const row_totals *r, xtx_len pos, int paired)
+{
+    long double sum = 0, err = 0, low = 0, rem = 0;
+    for (int t = 0; t < r->workers; t++) {
+        const long double *p = r->part[t]+r->offset+pos;
+        if (paired) {
+            double s[2], c[2];
+            memcpy(s,p,sizeof s);
+            memcpy(c,p+r->size,sizeof c);
+            add_term(&sum,&err,s[0]);
+            add_term(&low,&rem,s[1]);
+            err += c[0];
+            rem += c[1];
+        } else {
+            add_term(&sum,&err,*p);
+            err += p[r->size];
+        }
+    }
+    if (!paired) return (double)(sum+err);
+    add_term(&sum,&err,low);
+    return (double)(sum+(err+rem));
+}
+
 /* Size and scatter in the same order. The worker buffers never contain
    the structural zeros of a factor diagonal or the reflected triangle. */
 static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
-                            const long double *src, double *out)
+                            const row_totals *totals, double *out)
 {
     xtx_len pos = 0;
     for (int j = 0; j < y->active; j++) {
@@ -895,11 +980,12 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
             xtx_len size = pair_size(a,b,x->intercept);
             if (out && size) {
                 double *z = out+a->col+(xtx_len)width*b->col;
+                int paired = totals->paired && indexed_dot(a,b);
                 if (a == b) {
-                    for (xtx_len i = 0; i < size; i++) z[i+i*width] = (double)src[pos+i];
+                    for (xtx_len i = 0; i < size; i++) z[i+i*width] = merge_cell(totals,pos+i,paired);
                 } else {
                     int rows = cell_width(a);
-                    for (xtx_len i = 0; i < size; i++) z[i%rows+i/rows*width] = (double)src[pos+i];
+                    for (xtx_len i = 0; i < size; i++) z[i%rows+i/rows*width] = merge_cell(totals,pos+i,paired);
                 }
             }
             pos += size;
@@ -908,10 +994,22 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
     return pos;
 }
 
-static int column_product(const row_panel *x, const row_panel *y,
+static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
                           const double *w, long double *dst, xtx_len first, int m,
-                          long double *error, int packed, int last)
+                          long double *error, int packed, int last, const row_pass *pass)
 {
+    if (packed) {
+        /* Check the weights once for every unit indicator in this tile. */
+        int bad = 0;
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd reduction(|:bad)
+#endif
+        for (int i = 0; i < m; i++) {
+            double value = fabs(w[i]);
+            bad |= (value > pass->max_term) | ((value < pass->min_term) & (value != 0));
+        }
+        if (bad) return 0;
+    }
     for (int j = 0; j < y->active; j++) {
         const row_column *b = y->columns+j;
         const double *v = b->value ? b->value+first : NULL;
@@ -923,7 +1021,9 @@ static int column_product(const row_panel *x, const row_panel *y,
             int unit = !u && !v;
             int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
                          LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
-            if (!a->index && !b->index) {
+            if (pass->paired && packed && indexed_dot(a,b)) {
+                if (!packed_product(u ? u : v,w,a->index ? a->index : b->index,m,dst,error,size,last,pass)) return 0;
+            } else if (!a->index && !b->index) {
                 if (simple) {
                     weight_sum cell;
                     memcpy(&cell,dst,sizeof(cell));
@@ -1079,6 +1179,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 
 /* A missing design contributes the scalar one. Sums, transpose products,
    symmetric and rectangular products therefore share the same loop. */
+ROW_TARGETS
 static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                     xtx_len first, xtx_len end, int block, unsigned char *retry, int replay)
 {
@@ -1133,7 +1234,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         }
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
-            if (p->route[k] == COMPLETE || (replay && !retry[k])) continue;
+            if (p->route[k] == COMPLETE || replay != retry[k]) continue;
             const int *r = p->results + XTX_RESULT_WORDS*k;
             int a = r[1], b = r[2];
             if (p->route[k] == COPY_ROWS) {
@@ -1159,8 +1260,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             if (p->route[k] == MAPPED) {
                 long double *dst = acc+p->offset[k];
                 xtx_len len = p->offset[k+1]-p->offset[k];
-                if (!column_product(x,y,v[r[3]],dst,at,m,dst+len/2,!replay,at+m == end)) {
-                    memset(dst,0,len*sizeof(*dst));
+                if (!column_product(x,y,v[r[3]],dst,at,m,dst+len/2,!replay,at+m == end,p)) {
                     retry[k] = 1;
                     status = -1;
                 }
@@ -1388,20 +1488,46 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             x->value = xtx_alloc((size_t)d[j].p*block,sizeof(double));
         }
     }
-    int ok = 1, worker;
+    p.paired = can_pair_products();
+    /* Second-order losses in a double correction grow on the scale
+       (n*epsilon)^2 times the largest term. Use the wide path when
+       nonzero contributions leave a reciprocal interval whose ratio
+       reaches that scale. This screens risk, not all rounding errors. */
+    p.min_term = (double)n*DBL_EPSILON;
+    p.max_term = 1.0/p.min_term;
+    /* Opposite products on different workers must use the same
+       precision. A range failure replays that result on every worker. */
+    unsigned char wide[XTX_EXPR_MAX] = {0};
+    for (int replay = 0; replay <= 1; replay++) {
+        int ok = 1, again = 0, worker;
 #ifdef _OPENMP
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok) reduction(|:again)
 #endif
-    for (worker = 0; worker < T; worker++) {
-        int t = worker;
-        xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
-        row_panel *local = panels+(size_t)t*nd;
-        unsigned char retry[XTX_EXPR_MAX] = {0};
-        int rc = run_rows(&p,local,part[t],first,end,block,retry,0);
-        if (rc < 0) rc = run_rows(&p,local,part[t],first,end,block,retry,1);
-        ok &= rc;
+        for (worker = 0; worker < T; worker++) {
+            int t = worker;
+            xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
+            row_panel *local = panels+(size_t)t*nd;
+            unsigned char retry[XTX_EXPR_MAX] = {0};
+            if (replay) for (int k = 0; k < nr; k++) if (wide[k]) {
+                xtx_len length = p.offset[k+1]-p.offset[k];
+                memset(part[t]+p.offset[k],0,length*sizeof(long double));
+                retry[k] = 1;
+            }
+            int rc = run_rows(&p,local,part[t],first,end,block,retry,replay);
+            ok &= rc != 0;
+            if (rc < 0) {
+                again = 1;
+#ifdef _OPENMP
+#pragma omp critical(xtx_retry)
+#endif
+                {
+                    for (int k = 0; k < nr; k++) wide[k] |= retry[k];
+                }
+            }
+        }
+        if (!ok || (again && replay)) return 0;
+        if (!again) break;
     }
-    if (!ok) return 0;
     for (int k = 0; k < nr; k++) {
         int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2];
         if (p.weights[k]) {
@@ -1415,20 +1541,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         xtx_len size = (p.offset[k+1]-p.offset[k])/2;
         if (!size) continue;
-        long double *total = part[0]+p.offset[k];
-        for (int t = 1; t < T; t++) {
-            long double *other = part[t]+p.offset[k];
-            for (xtx_len j = 0; j < size; j++) {
-                add_term(total+j,total+size+j,other[j]);
-                total[size+j] += other[size+j];
-            }
-        }
-        for (xtx_len j = 0; j < size; j++) total[j] += total[size+j];
-        if (b >= 0 && p.route[k] == MAPPED) {
-            size = (xtx_len)d[a].p*d[b].p;
-            xtx_zero(out[k],size);
-            column_cells(panels+a,panels+b,d[a].p,total,out[k]);
-        } else for (xtx_len j = 0; j < size; j++) out[k][j] = (double)total[j];
+        row_totals totals = {T,p.offset[k],size,part,p.paired && !wide[k]};
+        if (a >= 0 && p.route[k] == MAPPED) {
+            row_column one = {0};
+            row_panel unit = {.columns=&one,.active=1};
+            size = (xtx_len)d[a].p*(b < 0 ? 1 : d[b].p);
+            if (b >= 0) xtx_zero(out[k],size);
+            column_cells(panels+a,b < 0 ? &unit : panels+b,d[a].p,&totals,out[k]);
+        } else for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cell(&totals,j,0);
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
             if (panels[a].columns && panels[a].intercept >= 0) {

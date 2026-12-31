@@ -85,20 +85,52 @@ def test_dense_moments_selection(threads):
 
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_opposite_products_preserve_intervening_unit(threads):
+@pytest.mark.parametrize("n", [4, 131072])
+def test_opposite_products_preserve_intervening_unit(threads, n):
     pd = pytest.importorskip("pandas")
     model_matrix = pytest.importorskip("formulaic").model_matrix
     previous = XtX.options(threads=threads)
     try:
         def moments(X, w):
-            return dict(score=X.T @ w, gram=X.T @ (w[:, None] * X))
+            return dict(score=X.T @ w, gram=X.T @ (w[:, None] * X), total=np.sum(w))
 
-        d = pd.DataFrame(dict(x=[1 + 2.**-27, 1., 1 + 2.**-27, 0.],
-                              f=pd.Categorical(["a", "a", "a", "b"])))
+        x = np.ones(n)
+        x[[0, -2]] += 2.**-27
+        d = pd.DataFrame(dict(x=x, f=pd.Categorical(["a"] * (n - 1) + ["b"])))
         X = model_matrix("~ 0 + f + x", d, materializer=XtX.FormulaicMaterializer)
         step = XtX.design_prepare(moments, X, coefficients=None, rows="w")
-        out = step(w=np.array([1e40, 1., -1e40, 0.]))
-        np.testing.assert_array_equal(out["score"], [1., 0., 1.])
-        assert out["gram"][0, 2] == 1.
+
+        def check(w):
+            out = step(w=w)
+            np.testing.assert_array_equal(out["score"], [1., 0., 1.])
+            assert out["total"] == out["gram"][0, 2] == 1.
+            for key in ("score", "gram"):
+                np.testing.assert_array_equal(out[key], step(w=w, outputs=key)[key])
+
+        w = np.zeros(n)
+        w[[0, 1, -2]] = [1e40, 1., -1e40]
+        check(w)
+        if n > 4 and np.finfo(np.longdouble).nmant > 52:
+            # Only the first worker sees a subnormal. Opposite products
+            # straddle workers. Then test cancellation in the correction.
+            w[2] = 2.**-1074
+            check(w)
+            w[1:4] = [1e16, 1., -1e16]
+            check(w)
+
+            def distinct(X, w, u):
+                return dict(g=X.T @ u, H=X.T @ (w[:, None] * X))
+
+            step = XtX.design_prepare(distinct, X, coefficients=None, rows=("w", "u"))
+            u = np.zeros(n)
+            u[[1, 2, -2]] = [1e40, 1., -1e40]
+            w = np.zeros(n)
+            h = 2.**-27
+            # Both endpoints have the same x, so use an interior row for -1.
+            w[[0, -3]] = [1 - h, -1.]
+            out = step(w=w, u=u)
+            assert out["H"][0, 2] == -h*h
+            np.testing.assert_array_equal(out["H"], step(w=w, u=u, outputs="H")["H"])
+            assert out["g"][0] == 1.
     finally:
         XtX.options(**previous)

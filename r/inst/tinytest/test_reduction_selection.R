@@ -94,14 +94,60 @@ local({
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
-    d <- data.frame(x = c(1 + 2^-27, 1, 1 + 2^-27, 0), f = factor(c("a", "a", "a", "b")))
+    products <- function(X, w) {
+        list(score = crossprod(X, w), gram = crossprod(X, X * w), total = sum(w))
+    }
+    for (n in c(4L, 131072L)) {
+        d <- data.frame(x = rep(1, n), f = factor(c(rep("a", n - 1L), "b")))
+        d$x[c(1L, n - 1L)] <- 1 + 2^-27
+        X <- design_matrix(~ 0 + f + x, d)
+        step <- design_prepare(products, X, coefficients = NULL, rows = "w")
+        for (threads in c(1L, 4L)) {
+            options(xtx.threads = threads)
+            check <- function(w) {
+                z <- step(w = w)
+                expect_identical(z$score, c(1, 0, 1))
+                expect_identical(z$total, 1)
+                expect_identical(z$gram[1, 3], 1)
+                expect_identical(z$gram, step(w = w, outputs = "gram")$gram)
+                expect_identical(z$score, step(w = w, outputs = "score")$score)
+            }
+            w <- numeric(n)
+            w[c(1L, 2L, n - 1L)] <- c(1e40, 1, -1e40)
+            check(w)
+            if (n > 4L && .Machine$longdouble.digits > 53) {
+                ## Only one worker encounters the tiny term. The large
+                ## opposite products are on different workers.
+                w[3L] <- 2^-1074
+                check(w)
+                ## The correction itself has to preserve the unit.
+                w[2:4] <- c(1e16, 1, -1e16)
+                check(w)
+            }
+        }
+    }
+})
+
+## Normal-range products. The residual and the rounded product cancel
+## across worker boundaries. A separate output must survive a retry.
+if (.Machine$longdouble.digits > 53) local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 131072L
+    h <- 2^-27
+    d <- data.frame(x = rep(1, n), f = factor(c(rep("a", n - 1L), "b")))
+    d$x[1] <- 1 - h
     X <- design_matrix(~ 0 + f + x, d)
-    products <- function(X, w) list(score = crossprod(X, w), gram = crossprod(X, X * w))
-    step <- design_prepare(products, X, coefficients = NULL, rows = "w")
+    f <- function(X, u, w) list(g = crossprod(X, u), H = crossprod(X, X * w))
+    step <- design_prepare(f, X, coefficients = NULL, rows = c("u", "w"))
+    w <- u <- numeric(n)
+    w[c(1L, n - 1L)] <- c(1 + h, -1)
+    u[c(2L, 3L, n - 1L)] <- c(1e40, 1, -1e40)
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        z <- step(w = c(1e40, 1, -1e40, 0))
-        expect_identical(z$score, c(1, 0, 1))
-        expect_identical(z$gram[1, 3], 1)
+        z <- step(u = u, w = w)
+        expect_identical(z$H[1, 3], -h*h)
+        expect_identical(z$H, step(u = u, w = w, outputs = "H")$H)
+        expect_identical(z$g, c(1, 0, 1))
     }
 })
