@@ -476,7 +476,7 @@ class Scope(dict):
             return operations
         from ._explain import explain
 
-        return explain(self, value, operations, analyze, any(step == "rows" for step, _ in steps))
+        return explain(self, value, operations, analyze, steps)
 
     def compute(self, value):
         """Execute the dependencies of value now and cache the requested nodes."""
@@ -509,7 +509,6 @@ class Scope(dict):
 
     def _run(self, state):
         """Execute one plan. A declined row program runs its original calls locally."""
-        from ._fuse import fuse
         nodes, outside = self.nodes, self.builder.values
 
         def get(i):
@@ -547,6 +546,4 @@ class Scope(dict):
                     finish()
                     late = ()
                 nodes[ids[0]].run()
-            elif step == "together":
-                fuse([nodes[i].run for i in ids if nodes[i].value is _missing])
         finish()

@@ -28,7 +28,7 @@ const char *xtx_plan_name(int table, int k)
         [XTX_VALUE_COMBINED] = "combined", [XTX_VALUE_SCALED] = "scaled"};
     static const char *const steps[] = {
         [XTX_STEP_CONSTANT] = "constant", [XTX_STEP_COUNTS] = "counts", [XTX_STEP_ROWS] = "rows",
-        [XTX_STEP_CALL] = "call", [XTX_STEP_TOGETHER] = "together"};
+        [XTX_STEP_CALL] = "call"};
 #define NAME(t) (k >= 0 && k < (int) (sizeof t / sizeof *t) ? t[k] : NULL)
     return table == 0 ? NAME(kinds) : table == 1 ? NAME(types) : table == 2 ? NAME(steps) : NULL;
 #undef NAME
@@ -37,7 +37,7 @@ const char *xtx_plan_name(int table, int k)
 typedef struct { int *x, n, cap, bad; } ints;
 
 typedef struct {
-    int n, recycle, max, outsides; /* max: the last stage */
+    int n, recycle, outsides;
     const int *graph, *state;
     const xtx_value *outside, *value;
     int *stage, *at;
@@ -483,46 +483,29 @@ static void plan_counts(plan *P)
 
 /* ---- The order ---- */
 
-static void plan_reductions(plan *P, int s)
-{
-    int n = P->n, at = begin(P, XTX_STEP_TOGETHER);
-    for (int i = 0; i < n; i++)
-        if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) != XTX_OP_ROW_COUNT) put(&P->out, i);
-    end(P, at);
-    /* The sums above can have supplied the number of rows. */
-    for (int i = 0; i < n; i++)
-        if (pending(P, i) && P->stage[i] == s && !P->late[i] && kind(P, i) == XTX_OP_ROW_COUNT) call(P,i);
-}
-
-/* One schedule per request. The host can evaluate the dependencies of
-   an unavailable row kernel directly. */
+/* Inputs precede their consumers. Only counts and their consumers need
+   delaying, so grouped outputs can supply the counts. */
 static void plan_steps(plan *P)
 {
     plan_constants(P);
     plan_counts(P);
     plan_row_programs(P);
-    for (int s = 0; s <= P->max; s += 2) {
+    for (int late = 0; late <= 1; late++)
         for (int i = 0; i < P->n; i++)
-            if (pending(P,i) && P->stage[i] == s && !P->late[i]) call(P,i);
-        plan_reductions(P,s+1);
-    }
-    for (int i = 0; i < P->n; i++)
-        if (pending(P,i) && P->late[i]) call(P,i);
+            if (pending(P,i) && P->late[i] == late) call(P,i);
 }
 
-/* The stage of each operation: -1 when nothing needs it, even for algebra, odd for sums over rows, which run at the
-   same time as the others of their stage. */
+/* Dependency depth for inspection and row compilation. Unused nodes
+   have stage -1, algebra has even stages and reductions have odd ones. */
 static void schedule(plan *P)
 {
     int *stage = P->stage;
     dependencies(P,stage,0);
-    P->max = 0;
     for (int i = 0; i < P->n; i++) {
         if (stage[i] < 0 || has(P, i, XTX_OP_DONE)) continue;
         int ready = 0;
         for (int j = 0; j < arity(P, i); j++) if (input(P, i, j) >= 0 && stage[input(P, i, j)] > ready) ready = stage[input(P, i, j)];
         stage[i] = ready + (ready & 1) + reduces(P, i);
-        if (stage[i] > P->max) P->max = stage[i];
     }
 }
 

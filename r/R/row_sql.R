@@ -112,7 +112,7 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
         stop("Unsupported prepared row program for DuckDB.")
     }
     ## From this point a failure belongs to this query. Never retry it.
-    result <- xtx_query_now(D, query)
+    result <- xtx_query(D, query)
     grouped <- !is.null(by) && is.null(pairs)
     if (grouped) {
         keys <- result[[1L]]

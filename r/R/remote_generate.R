@@ -267,9 +267,9 @@ xtx_sql_run <- function(D, p, retry = FALSE) {
              "Store its values in a column first.", call. = FALSE)
     }
     out <- vector("list", nrow(p$items))
-    results <- xtx_queries(D, p$sql, p$base)
+    if (length(p$sql) > 1L && !is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, p$sql)
     for (k in seq_along(p$sql)) {
-        res <- xtx_sql_decode(D, results[[k]])
+        res <- xtx_sql_decode(D, xtx_query(D, p$sql[[k]]))
         masks <- p$masks[[k]]
         parts <- if (!length(masks)) {
             list(res)

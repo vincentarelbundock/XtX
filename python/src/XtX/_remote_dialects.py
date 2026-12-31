@@ -188,10 +188,6 @@ class DialectConnection:
         version = str(self._run("SELECT VERSION()").fetchall()[0][0]).lower()
         return "mariadb" if "mariadb" in version else "mysql"
 
-    def same(self) -> tuple:
-        """Equal for two connections whose statements can be put together (see _fuse.py)."""
-        return id(self.con), self.dialect, tuple(self._names), self._kinds
-
     def _run(self, sql: str) -> _Result:
         """The rows of a statement in the SQL of the database."""
         rows = self._rows(sql)

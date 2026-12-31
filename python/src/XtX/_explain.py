@@ -4,8 +4,6 @@ from contextvars import ContextVar
 import operator
 import re
 
-from . import _core
-
 previewing = ContextVar("xtx_preview", default=False)
 _analysis = ContextVar("xtx_analysis", default=None)
 
@@ -35,12 +33,6 @@ def observe(con, source, sql, frame=None):
     report = _analysis.get()
     if report is not None:
         report["statements"].append(_statement(con, source, sql, frame))
-
-
-def fused():
-    report = _analysis.get()
-    if report is not None and "query fusion" not in report["optimizations"]:
-        report["optimizations"].append("query fusion")
 
 
 def tiled():
@@ -76,51 +68,44 @@ def _ready(scope, number):
     return not d._pending_levels
 
 
-def _preview(scope, operations, report):
-    from . import _fuse
+def _preview(scope, operations, report, steps):
     from ._graph import _missing
+    from ._remote import RemoteDesign
 
-    cells = []
-    for node, (_, _, stage) in zip(scope.nodes, operations):
-        if stage < 0 or node.value is not _missing:
-            continue
-        if stage == 1 and _ready(scope, node.number):
-            try:
-                node.fun(*node.args, **node.kw)
-            except Captured as capture:
-                for sql in capture.sql:
-                    cells.append(_fuse._Cell(design=capture.design, sql=sql))
+    def get(i):
+        return scope.builder.values[-1 - i] if i < 0 else scope.nodes[i].value
+
+    ready = set()
+    for step, ids in steps:
+        if step == "rows":
+            if not ids.designs or type(get(ids.designs[0])) is not RemoteDesign:
                 continue
-            except Pending:
-                pass
-        report["pending"].append(node.number)
-
-    def emit(d, sql):
-        report["statements"].append(_statement(d._con, d._source, sql))
-
-    for c in cells:
-        if not _core.sql_fusible(c.sql):
-            emit(c.design, c.sql)
-            c.done = True
-
-    def flush(group):
-        for sql, owners in _fuse._shared(group):
-            emit(owners[0][0].design, sql)
-            for c, _ in owners:
-                c.done = True
-            if len(owners) > 1 and "query fusion" not in report["optimizations"]:
-                report["optimizations"].append("query fusion")
-        for c in group:
-            if not c.done:
-                emit(c.design, c.sql)
-
-    pending = [c for c in cells if not c.done]
-    for start in range(0, len(pending), _fuse._DEPTH):
-        for group in _fuse._by_connection(pending[start:start + _fuse._DEPTH]):
-            flush(group)
+            if any(get(i) is _missing for i in (*ids.designs, *ids.inputs)):
+                continue
+            outputs = ids.outputs
+        elif step == "call":
+            outputs = ids
+        else:
+            continue
+        try:
+            if step == "rows":
+                scope.planner.rows(ids, get)
+            else:
+                i = ids[0]
+                node = scope.nodes[i]
+                if operations[i][2] == 1 and node.value is _missing and _ready(scope, i):
+                    node.fun(*node.args, **node.kw)
+        except Captured as capture:
+            d = capture.design
+            report["statements"].extend(_statement(d._con, d._source, sql) for sql in capture.sql)
+            ready.update(outputs)
+        except Pending:
+            pass
+    report["pending"] = [i for i, _, stage in operations
+                         if stage >= 0 and i not in ready and scope.nodes[i].value is _missing]
 
 
-def explain(scope, value, operations, analyze, rows):
+def explain(scope, value, operations, analyze, steps):
     from ._graph import _active
     from ._plan import _constant_varying
 
@@ -130,7 +115,7 @@ def explain(scope, value, operations, analyze, rows):
         if not analyze:
             report["pending"] = [i for i, _, stage in operations if stage >= 0]
             return report
-    if rows and not analyze:
+    if not analyze and any(step == "rows" for step, _ in steps):
         report["optimizations"].append("tiled row expressions")
     if any(scope.nodes[i].fun is _constant_varying for i, _, stage in operations if stage >= 0):
         report["optimizations"].append("within-group constancy")
@@ -150,7 +135,7 @@ def explain(scope, value, operations, analyze, rows):
         token = previewing.set(True)
         graph = _active.set(None)
         try:
-            _preview(scope, operations, report)
+            _preview(scope, operations, report, steps)
         finally:
             _active.reset(graph)
             previewing.reset(token)

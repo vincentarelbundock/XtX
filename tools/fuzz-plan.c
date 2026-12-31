@@ -18,7 +18,7 @@ static const xtx_value outside[OUTSIDE] = {
     {XTX_VALUE_INTEGER, 1, 100, 1, 0, 0}, {XTX_VALUE_DOUBLE, 2, 100, 2, 0, 0}, {XTX_VALUE_LOGICAL, 1, 100, 1, 0, 0}};
 
 static unsigned long long seed = 1, start;
-static long graph_number, steps_seen[XTX_STEP_TOGETHER+1], declined;
+static long graph_number, steps_seen[XTX_STEP_CALL+1], declined;
 static int n, m, graph[MOST * 8], at[MOST], state[MOST], stage[MOST];
 static xtx_value value[MOST];
 
@@ -165,7 +165,7 @@ static void follow(const int *p, int size)
         if (p[k] < 1 || p[k] >= size-k) fail("invalid step length",k,NULL,0);
         int step = p[k+1], len = p[k]-1;
         const int *a = p+k+2;
-        if (step < XTX_STEP_CONSTANT || step > XTX_STEP_TOGETHER)
+        if (step < XTX_STEP_CONSTANT || step > XTX_STEP_CALL)
             fail("unknown step",step,NULL,0);
         steps_seen[step]++;
         if (step == XTX_STEP_ROWS) {
@@ -217,7 +217,7 @@ int main(int argc, char **argv)
         }
     }
     printf("%ld graphs, %ld declined row passes\n",graphs,declined);
-    for (int k = XTX_STEP_CONSTANT; k <= XTX_STEP_TOGETHER; k++)
+    for (int k = XTX_STEP_CONSTANT; k <= XTX_STEP_CALL; k++)
         printf("%s %ld  ",xtx_plan_name(2,k),steps_seen[k]);
     puts("");
     return 0;

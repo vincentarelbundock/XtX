@@ -370,15 +370,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                     finish()
                     late <- integer()
                 }
-                set(at, xtx_graph_call(nodes[[at]]))
-            },
-            together = {
-                at <- at[!done[at]]
-                values <- xtx_fuse(lapply(nodes[at], function(x) {
-                    force(x)
-                    function() xtx_graph_call(x)
-                }))
-                for (k in seq_along(at)) set(at[k], values[[k]])
+                if (!done[at]) set(at, xtx_graph_call(nodes[[at]]))
             }
         )
     }

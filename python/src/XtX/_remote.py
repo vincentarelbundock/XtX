@@ -50,7 +50,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import _core, _explain, _fuse
+from . import _core, _explain
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
 from ._remote_dialects import dialect_of, driver_error
@@ -456,8 +456,6 @@ class RemoteDesign(_RemoteRows):
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * :func:`XtX.design_fuse` can combine ``D.crossprod(weights=w)``, ``D.T @ (w * y)`` and
-      ``(w * y * y).sum()`` in one scan when w and y are remote columns.
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
       ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y``, ``g @ values`` and ``g1.T @ g2``.
@@ -630,11 +628,8 @@ class RemoteDesign(_RemoteRows):
         return self._row_count()
 
     def _query(self, sql: str) -> pd.DataFrame:
-        return _fuse.queries(self, [sql])[0]
-
-    def _query_now(self, sql: str) -> pd.DataFrame:
         if _explain.previewing.get():
-            raise _explain.Pending()
+            raise _explain.Captured(self, [sql])
         self._log.append(sql)
         try:
             with in_turn(self._con):
@@ -735,8 +730,11 @@ class RemoteDesign(_RemoteRows):
         if (len(sqls) > 1 or guard) and _core.sql_volatile(base, []):
             raise ValueError("This operation needs several scans and a SQL expression can change between them. "
                              "Store its values in a column first.")
+        if _explain.previewing.get():
+            raise _explain.Captured(self, sqls)
         results = []
-        for df in _fuse.queries(self, sqls, base):
+        for sql in sqls:
+            df = self._query(sql)
             # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)
             keys = [nm for nm in df.columns if not nm.startswith("__xtx_m")]
             sums = df.iloc[:, len(keys):].to_numpy(dtype=np.float64, na_value=np.nan)

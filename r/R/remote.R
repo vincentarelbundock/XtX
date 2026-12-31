@@ -290,13 +290,8 @@ xtx_col_type <- function(x) {
     "other"
 }
 
-## Run a query (with the option xtx.remote_debug, print it; with the option
-## xtx.sql_log, record it). In design_fuse(), see xtx_queries().
+## Capture a preview before logging or sending any SQL.
 xtx_query <- function(D, sql) {
-    if (is.null(xtx_fusing$todo)) xtx_query_now(D, sql) else xtx_queries(D, as.character(sql))[[1L]]
-}
-
-xtx_query_now <- function(D, sql) {
     if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     if (isTRUE(getOption("xtx.remote_debug"))) {
         message(sql)
@@ -628,7 +623,7 @@ xtx_pending_remote <- function(value, schema = NULL) {
         if (!ready) {
             old <- options(contrasts = contrasts)
             on.exit(options(old))
-            xtx_fuse_apart(value)
+            force(value)
             ready <<- TRUE
         }
         value
