@@ -465,7 +465,7 @@ SEXP prediction(R_xlen_t n, SEXP b)
 
 /* prediction() of X b and diag(X V X') for a finite p x p double V, or NULL
    when the tables would hold more than cap doubles. */
-SEXP xtx_contract_predict(SEXP x, SEXP b, SEXP V, SEXP cap, SEXP threads)
+SEXP xtx_contract_predict(SEXP x, SEXP b, SEXP V, SEXP cap, SEXP threads, SEXP ordered)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
@@ -473,7 +473,7 @@ SEXP xtx_contract_predict(SEXP x, SEXP b, SEXP V, SEXP cap, SEXP threads)
         nrows(V)!=S.p || ncols(V)!=S.p) error("Invalid prediction arguments");
     SEXP out = PROTECT(prediction(S.n, b));
     int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(VECTOR_ELT(out,1)),
-                              isNull(b) ? NULL : REAL_RO(b), isNull(b) ? NULL : REAL(VECTOR_ELT(out,0)));
+                              isNull(b) ? NULL : REAL_RO(b), isNull(b) ? NULL : REAL(VECTOR_ELT(out,0)), asLogical(ordered));
     UNPROTECT(2);
     return ok ? out : R_NilValue;
 }

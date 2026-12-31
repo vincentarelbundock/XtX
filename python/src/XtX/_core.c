@@ -4110,13 +4110,13 @@ done:
     return out;
 }
 
-/* contract_predict(design, b, V, cap, threads): (X b, diag(X V X')) from the tables of the terms, or None
+/* contract_predict(design, b, V, cap, threads, ordered=False): (X b, diag(X V X')) from the tables of the terms, or None
    when they would hold more than cap doubles; b None: no X b. */
-typedef struct { const sctx *S; const double *b, *V; double cap; int T, ok; double *xb, *q; } cpredict_job;
+typedef struct { const sctx *S; const double *b, *V; double cap; int T, ok; double *xb, *q; int ordered; } cpredict_job;
 static void do_cpredict(void *v)
 {
     cpredict_job *a = v;
-    a->ok = xtx_core_predict(a->S, a->V, a->cap, a->T, a->q, a->b, a->xb);
+    a->ok = xtx_core_predict(a->S, a->V, a->cap, a->T, a->q, a->b, a->xb, a->ordered);
 }
 
 /* rows_predict(spec, b, V, threads): the same from the entries of each row (spec: a jspec). */
@@ -4133,7 +4133,7 @@ static void do_rpredict(void *v)
 
 static PyObject *predict(PyObject *args, int rows)
 {
-    int nthreads, k = 0, ok = 0;
+    int nthreads, k = 0, ok = 0, ordered = 0;
     double cap = 0;
     PyObject *spec = NULL, *b_o, *V_o, *xb = NULL, *q = NULL, *out = NULL;
     const double *b, *V;
@@ -4141,7 +4141,7 @@ static PyObject *predict(PyObject *args, int rows)
     jspec J = {0};
     held h = {0};
     if (rows ? !PyArg_ParseTuple(args, "OOOi", &spec, &b_o, &V_o, &nthreads)
-	: !PyArg_ParseTuple(args, "O&OOdi", a_design, &D, &b_o, &V_o, &cap, &nthreads)) return NULL;
+	: !PyArg_ParseTuple(args, "O&OOdi|p", a_design, &D, &b_o, &V_o, &cap, &nthreads, &ordered)) return NULL;
     if (rows && jspec_build(&J, spec) < 0) goto done;
     npy_intp n = rows ? J.n : D->S.n;
     int p = !rows ? D->S.p : J.cols ? (int) PyArray_SIZE(J.cols) : J.p;
@@ -4154,7 +4154,7 @@ static PyObject *predict(PyObject *args, int rows)
 	if (run_core(do_rpredict, &job) < 0) goto done;
 	ok = 1;
     } else {
-	cpredict_job job = {&D->S, b, V, cap, threads_of(nthreads), 0, xbp, qp};
+	cpredict_job job = {&D->S, b, V, cap, threads_of(nthreads), 0, xbp, qp, ordered};
 	if (run_core(do_cpredict, &job) < 0) goto done;
 	ok = job.ok;
     }

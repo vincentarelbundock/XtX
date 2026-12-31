@@ -667,9 +667,10 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
 
 /* o = diag(X V X') (n), V p x p finite, and xb = X b unless b is NULL.
    Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
-   (the caller then uses a row kernel). */
+   (the caller then uses a row kernel). Ordered products require mapped
+   terms and preserve both dot products without folding V. */
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
-                     const double *b, double *xb);
+                     const double *b, double *xb, int ordered);
 
 /* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows,
    and xb = X b unless b is NULL.

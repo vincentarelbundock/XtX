@@ -130,7 +130,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
     {"xtx_stream", (DL_FUNC) &xtx_stream, 3},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
-    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 5},
+    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 6},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 2},
     {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 2},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 1},

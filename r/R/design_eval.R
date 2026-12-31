@@ -9,7 +9,7 @@ xtx_joint_prediction <- function(x, b, V) {
         if (!is.null(st) && xtx_safe_product(V) &&
             !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V))) {
             ans <- .Call(C_xtx_contract_predict, st$design, b, V,
-                         the$table_cap, design_threads())
+                         the$table_cap, design_threads(), FALSE)
             if (!is.null(ans)) {
                 if (!is.null(st$scale)) {
                     ans$xb <- st$scale * ans$xb

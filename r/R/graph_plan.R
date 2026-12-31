@@ -411,6 +411,10 @@ xtx_project_rows <- function(x, b, V) {
     }
     J <- as_jac(x)
     if (!jac_kernel_ok(J) || !xtx_safe_product(V) || !xtx_design_bounded(x)) return(NULL)
+    if (is.null(cols) && !xtx_is_comb(x)) {
+        z <- .Call(C_xtx_contract_predict, x, b, V, the$table_cap, design_threads(), TRUE)
+        if (!is.null(z)) return(z)
+    }
     .Call(C_xtx_jac_predict, J, cols, b, V, NULL, design_threads())
 }
 

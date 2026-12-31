@@ -13,6 +13,10 @@
 
 ## In-memory execution
 
+* For factor designs with index maps, prediction and variance can use
+  ordered per-level tables while preserving the two products in
+  `diag(X %*% V %*% t(X))`. Large tables fall back to row evaluation.
+
 * `design_fuse()` can stream `diag(X %*% V %*% t(X))` for ordinary double
   matrices when the block computes `V`, including `solve(crossprod(X))`.
   Ineligible operands can still require the full product.

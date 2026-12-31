@@ -121,5 +121,5 @@ xtx_quad_sparse_rows <- function(d, ordered = FALSE) {
 ## the rows.
 xtx_struct_quad <- function(d, V, cap = the$table_cap) {
     storage.mode(V) <- "double"
-    .Call(C_xtx_contract_predict, d, NULL, V, cap, design_threads())$diag_xvxt
+    .Call(C_xtx_contract_predict, d, NULL, V, cap, design_threads(), FALSE)$diag_xvxt
 }

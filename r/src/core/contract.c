@@ -281,12 +281,125 @@ static double *mapped_pair(const sterm *A, const sterm *B, const int *ca, const 
     return M;
 }
 
+/* One active model column per numeric product and factor level. Keep
+   both directions of V separate: folding even a symmetric matrix can
+   change cancellation in (X V) X'. A term paired with itself reads the
+   same level twice, so only its diagonal of level pairs is needed. */
+typedef struct {
+    int term, levels, stride;
+    const int *column;
+    double *coef;
+} projection;
+
+static int ordered_predict(const sctx *S, const double *V, double cap, int threads,
+                           double *out, const double *b, double *xb)
+{
+    int q = 0;
+    double levels = 0, size = 0;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *A = S->t + t;
+        if (!A->kc || !A->ns || A->ns > S->p - q ||
+            (t && A->off < S->t[t-1].off + S->t[t-1].count)) return 0;
+        for (int f = 0; f < A->nf; f++) if (!A->cmap[f]) return 0;
+        q += A->ns;
+        double width = (double) A->ns * A->L;
+        size += width * (2 * levels + A->ns + (b != NULL));
+        levels += width;
+        if (size > cap) return 0;
+    }
+    if (!q || !(size <= SIZE_MAX / sizeof(double))) return 0;
+    double *next = xtx_alloc((size_t) size, sizeof(double));
+    projection *cols = xtx_alloc(q, sizeof(*cols));
+    for (int t = 0, j = 0; t < S->nt; t++) {
+        const sterm *A = S->t + t;
+        const int *map = mapped_columns(A);
+        for (int u = 0; u < A->ns; u++, j++) {
+            projection *d = cols + j;
+            *d = (projection){t, A->L, A->ns, map + u, b ? next : NULL};
+            if (b) next += A->L;
+            for (int l = 0; l < A->L; l++) {
+                const int *c = d->column + (size_t) l * d->stride;
+                if (u && *c >= 0 && *c <= c[-1]) return 0;
+                if (b) d->coef[l] = *c < 0 ? 0 : b[*c];
+            }
+        }
+    }
+    double **pair = xtx_alloc((size_t) q * q, sizeof(*pair));
+    for (int j = 0; j < q; j++) for (int h = 0; h < q; h++) {
+        const projection *d = cols + j, *a = cols + h;
+        int same = d->term == a->term, ld = same ? 1 : a->levels;
+        double *v = pair[(size_t) j*q+h] = next;
+        next += (size_t) ld * d->levels;
+        for (int l = 0; l < d->levels; l++) {
+            int y = d->column[(size_t) l * d->stride];
+            for (int r = 0; r < ld; r++) {
+                int x = a->column[(size_t) (same ? l : r) * a->stride];
+                v[r + (size_t) ld*l] = x < 0 || y < 0 ? 0 : V[x + (xtx_len) S->p*y];
+            }
+        }
+    }
+
+    xtx_len blocks = xtx_block_count(S->n, BLOCK), k;
+    int T = xtx_worker_count(threads, blocks);
+    int *codes = xtx_alloc((size_t) T * BLOCK * S->nt, sizeof(int));
+    double *values = xtx_alloc((size_t) T * BLOCK * (q+1), sizeof(double));
+    xtx_len step = T * xtx_batch_blocks(blocks, BLOCK, (double) q*q);
+    for (xtx_len first = 0; first < blocks; first += step) {
+        if (first && xtx_check_interrupt) xtx_check_interrupt();
+        xtx_len end = blocks - first < step ? blocks : first + step;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+        for (k = first; k < end; k++) {
+            size_t offset = (size_t) xtx_thread_id() * BLOCK;
+            int *F = codes + offset * S->nt;
+            double *N = values + offset * (q+1), *dot = N + (size_t) q * BLOCK;
+            xtx_len start = k * BLOCK;
+            int n = (int) (S->n - start < BLOCK ? S->n - start : BLOCK);
+            for (int t = 0, j = 0; t < S->nt; t++) {
+                term_block(S->t+t, S->n, start, n, F + (size_t) t*BLOCK, N + (size_t) j*BLOCK);
+                j += S->t[t].ns;
+            }
+            double *o = out + start, *fit = b ? xb + start : NULL;
+            memset(o, 0, n*sizeof(double));
+            if (fit) memset(fit, 0, n*sizeof(double));
+            for (int j = 0; j < q; j++) {
+                const projection *d = cols + j;
+                const int *f = F + (size_t) d->term*BLOCK;
+                const double *z = N + (size_t) j*BLOCK;
+                if (fit) for (int i = 0; i < n; i++) fit[i] += z[i] * d->coef[f[i]];
+                memset(dot, 0, n*sizeof(double));
+                for (int h = 0; h < q; h++) {
+                    const projection *a = cols + h;
+                    const double *v = pair[(size_t) j*q+h], *x = N + (size_t) h*BLOCK;
+                    const int *g = F + (size_t) a->term*BLOCK;
+                    if (a->term == d->term || a->levels == 1) {
+                        for (int i = 0; i < n; i++) dot[i] += x[i] * v[f[i]];
+                    } else if (d->levels == 1) {
+                        for (int i = 0; i < n; i++) dot[i] += x[i] * v[g[i]];
+                    } else {
+                        for (int i = 0; i < n; i++) dot[i] += x[i] * v[g[i] + (size_t) a->levels*f[i]];
+                    }
+                }
+                for (int i = 0; i < n; i++) o[i] += z[i] * dot[i];
+            }
+        }
+    }
+    return 1;
+}
+
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
-                     const double *beta, double *xb)
+                     const double *beta, double *xb, int ordered)
 {
     int nt = S->nt, p = S->p;
     for (int t = 0; t < nt; t++)
         if (!xtx_packed_contrasts_ok(&S->t[t])) return 0;
+    if (ordered) {
+        void *scratch = xtx_mark();
+        int ok = ordered_predict(S, V, cap, nthreads, o, beta, xb);
+        xtx_release(scratch);
+        return ok;
+    }
     int *dcols = (int *) xtx_alloc(at_least_one(p), sizeof(int));
     int qd = xtx_core_dense_columns(S, dcols);
     int *fac = (int *) xtx_alloc(at_least_one(nt), sizeof(int));

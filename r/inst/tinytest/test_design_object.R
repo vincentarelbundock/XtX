@@ -24,7 +24,7 @@ kernels <- list(
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
     xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),
     mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
-    predict = function(x) .Call(ns$C_xtx_contract_predict, x, NULL, V, 1e6, 1L),
+    predict = function(x) .Call(ns$C_xtx_contract_predict, x, NULL, V, 1e6, 1L, FALSE),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x, FALSE),
     fe_gsum = function(x) .Call(ns$C_xtx_fe_struct_gsum, x, w, list(codes), 2L, 1L),
     cross = function(x) .Call(ns$C_xtx_cross, D, x, w, 1e6, 1L),

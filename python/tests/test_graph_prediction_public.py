@@ -30,13 +30,14 @@ def test_public_prediction_projection(kind):
     v = rng.normal(size=(d.p, d.p))
     v = v + v.T
     expected = ((a @ v) * a).sum(axis=1)
-    with patch.object(_plan._core, "rows_predict", wraps=_plan._core.rows_predict) as quad:
+    kernel = "contract_predict" if kind == "factor" else "rows_predict"
+    with patch.object(_plan._core, kernel, wraps=getattr(_plan._core, kernel)) as quad:
         with XtX.design_fuse() as f:
             q = np.diag(d @ v @ d.T)
             assert "stream" in dict(f._plan(f._state(q))[1])
             np.testing.assert_allclose(f.compute(q), expected, atol=1e-12)
         assert quad.called == (kind != "subset")
-    with patch.object(_plan._core, "rows_predict", wraps=_plan._core.rows_predict) as joint:
+    with patch.object(_plan._core, kernel, wraps=getattr(_plan._core, kernel)) as joint:
         with XtX.design_fuse() as f:
             z = d @ v @ d.T
             out = [np.diag(z.T), d @ b]

@@ -427,6 +427,9 @@ def _project(x, b, V):
     if type(x) is Design and x._scale is None and cols is None:
         if x._structure is None or not _core.contract_quad_sparse(x._core_design(), True):
             return None
+        result = _core.contract_predict(x._core_design(), b, V, float(_ops.QUAD_CAP), n_threads(), True)
+        if result is not None:
+            return result
     return _core.rows_predict(_jspec(x, cols), b, V, n_threads())
 
 
