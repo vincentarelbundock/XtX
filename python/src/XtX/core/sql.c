@@ -439,9 +439,7 @@ static int scan_exprs(const xtx_sqlscan *sc, int *indices)
 
 /* DuckDB computes every aggregate in every grouping set. Split only wide,
    sparse plans: each item needs one (set, expression) pair, so ni bounds
-   the number used. Limit the size of the UNION tree the binder sees.
-   (fuse.c does not read the result. Merged with another statement it would
-   compute the unused sums again, which costs more than a second scan.) */
+   the number used. Limit the size of the UNION tree the binder sees. */
 static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge)
 {
     double slots = (double) nsets * nge;
@@ -1598,8 +1596,7 @@ char *xtx_sql_filter_ok(int n, const char *const *conds)
     const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
     sb_init(&b);
     if (!u) return NULL;
-    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows, and fuse.c
-       compares their text */
+    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows */
     for (i = 0; i < n; i++) u[i] = conds[i];
     qsort(u, (size_t) n, sizeof(char *), cmp_bytes);
     for (i = 0; i < n; i++) if (strcmp(u[i], "TRUE") && (!m || strcmp(u[m - 1], u[i]))) u[m++] = u[i];

@@ -1252,24 +1252,9 @@ char *xtx_sql_source(const char *select, const char *text, int n, const char *co
                      const double *temporary, const char *place);
 char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a table now: db, schema, name, stored */
 
-/* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
-   others (-1 when memory runs out).  xtx_sql_fuse(): the plan of n of them for one connection; lev[i] has the numbers
-   of levels of the nlev[i] variables of the design of statement i (0: not a factor; the keys __xtx_c<j> are theirs).
-   NULL when memory runs out.  The plan has the statements to run (a NULL one is not used) and, for each of the n, the
-   number of the statement that has its result, or -1: it is run as it is.  Its column j is there the column *col
-   (0-based) of kind *kind; with xtx_sql_fusion_folds(), the rows with the same keys are put together: summed, or for
-   XTX_FUSE_MIN and XTX_FUSE_MAX the smallest or largest value, NaN being the largest (without the NULLs; NULL for no
-   value, but 0 for XTX_FUSE_SUM0), and there is one row when it has no key.  The
-   column *null is then 1 where the value is NULL (-1: it never is).  A request with grouping sets
-   (xtx_sql_fusion_sets() > 0) that folds is so for each of them, one below the other: the keys not in set s are NULL,
-   and its column XTX_FUSE_MASK (*col -1) is xtx_sql_fusion_mask(). */
-enum { XTX_FUSE_KEY, XTX_FUSE_SUM, XTX_FUSE_SUM0, XTX_FUSE_VALUE, XTX_FUSE_MASK, XTX_FUSE_MIN, XTX_FUSE_MAX };
-typedef struct xtx_sql_fusion xtx_sql_fusion;
 /* Can identical column expressions share a projection? -1 on allocation failure. */
 int xtx_sql_repeatable(const char *sql);
-/* For ordinary generated scans, preflight the shared base just once.
-   xtx_sql_fuse still validates each complete statement before merging. */
-int xtx_sql_fusible(const char *sql, int base_only);
+
 /* ---- The plan of a design_fuse() block (plan.c) ----
 
    graph: for each of the n operations its kind, whether it sums over the rows (0 or 1; the planner knows it already of
@@ -1328,18 +1313,6 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
               const xtx_value *value, int recycle, int *stage, int *size);
 int xtx_sql_column_limit(const char *dialect);
 int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
-xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,
-                             const char *dialect);
-void xtx_sql_fusion_free(xtx_sql_fusion *f);
-int xtx_sql_fusion_statements(const xtx_sql_fusion *f);
-const char *xtx_sql_fusion_sql(const xtx_sql_fusion *f, int k);
-int xtx_sql_fusion_statement(const xtx_sql_fusion *f, int i);
-int xtx_sql_fusion_columns(const xtx_sql_fusion *f, int i);
-int xtx_sql_fusion_folds(const xtx_sql_fusion *f, int i);
-int xtx_sql_fusion_sets(const xtx_sql_fusion *f, int i);
-int xtx_sql_fusion_mask(const xtx_sql_fusion *f, int i, int s);
-int xtx_sql_fusion_in_set(const xtx_sql_fusion *f, int i, int s, int j);
-const char *xtx_sql_fusion_column(const xtx_sql_fusion *f, int i, int j, int *col, int *kind, int *null);
 
 /* name as a quoted identifier (a copy). */
 char *xtx_sql_quote(const char *name);
@@ -1652,7 +1625,7 @@ char *xtx_sql_products(const char *select, const char *filter, int n, const char
 /* The Gram of the columns v<cols> of a statement by group (xtx_sql_reduce()): p1, ... (its upper triangle by column), n1, ...,
    the values present in each column, nr, the rows, and n, the groups.  scale > 0: each column divided first by the root of
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
-   if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
+   if that is not all of them, the products are not those of R or NumPy.  Sums and counts only. */
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
 /* The sums v1, ... of the columns x by each of the `codes`, one grouping set each, g1, ... (never missing: the rows of set i
    are those with g<i>), and vn1, ..., the missing values.  A database without grouping sets reads b once for each, and MySQL
