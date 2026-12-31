@@ -66,8 +66,7 @@ design_explain <- function(x, details = FALSE, analyze = FALSE) {
     if (is.null(graph)) stop("Call design_explain() inside design_fuse().", call. = FALSE)
     checkmate::assert_flag(details)
     checkmate::assert_flag(analyze)
-    ops <- xtx_graph_run(graph, x, explain = TRUE)
-    if (details || analyze) xtx_inspect(graph, x, ops, analyze) else ops
+    xtx_graph_run(graph, x, explain = TRUE, details = details, analyze = analyze)
 }
 
 xtx_defer <- function(op, args, scan = FALSE) {
@@ -295,41 +294,75 @@ xtx_graph_call <- function(node) {
     })
 }
 
-xtx_graph_run <- function(graph, result, explain = FALSE) {
-    context <- xtx_graph_context
-    previous <- context$current
-    context$current <- NULL
-    on.exit(context$current <- previous, add = TRUE)
-    nodes <- graph$nodes
+xtx_graph_run <- function(graph, result, explain = FALSE, details = FALSE, analyze = FALSE) {
+    previous <- xtx_graph_context$current
+    xtx_graph_context$current <- NULL
+    on.exit(xtx_graph_context$current <- previous)
     roots <- unique(xtx_graph_refs(result, graph))
     if (!length(roots) && !explain) return(result)
-    if (!length(nodes)) return(data.frame(id = integer(), operation = character(), stage = integer(), output = logical()))
-    plan <- xtx_plan_request(graph, result, roots)
+    nodes <- graph$nodes
+    plan <- if (length(nodes)) xtx_plan_request(graph, result, roots) else list(stages = integer())
     if (explain) {
-        requested <- seq_along(nodes) %in% roots
-        graph$tiled <- "rows" %in% names(plan$steps)
-        return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
-                          stage = plan$stages, output = requested))
+        ops <- data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
+                          stage = plan$stages, output = seq_along(nodes) %in% roots)
+        if (!details && !analyze) return(ops)
+        return(xtx_inspect(graph, result, roots, plan, ops, analyze))
     }
+    xtx_graph_execute(graph, result, roots, plan)
+}
+
+## Execution and preview follow the same ordered plan. Only a declined
+## row program needs the host to recover its intermediate operations.
+xtx_graph_execute <- function(graph, result, roots, plan, preview = FALSE) {
+    if (!length(roots)) return(result)
+    nodes <- graph$nodes
     if (isTRUE(graph$compress)) {
         live <- which(plan$stages >= 0L & plan$state < 2L)
         return(xtx_compressed_graph(nodes, live, roots, result))
     }
+    context <- xtx_graph_context
+    trace <- context$inspect
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
     done <- plan$state >= 2L
-    ## Keep earlier requests and the outputs, not their intermediate arrays.
-    on.exit(for (x in nodes[plan$state == 0L]) x$value <- NULL, add = TRUE)
+    if (preview) {
+        saved <- lapply(nodes, function(x) x$value)
+        on.exit(for (i in seq_along(nodes)) {
+            node <- nodes[[i]]
+            node$value <- saved[[i]]
+        }, add = TRUE)
+    } else {
+        ## Retain earlier requests and the outputs only.
+        on.exit(for (x in nodes[plan$state == 0L]) x$value <- NULL, add = TRUE)
+    }
+    steps <- plan$steps
+    late <- steps[["counts"]] + 1L
+    if (length(late)) {
+        context$counts <- lapply(Filter(function(x) x$op == "group_count", nodes[late]),
+                                 function(x) attr(x$args[[1L]], "group_cache"))
+    }
     get <- function(i) if (i < 0L) graph$outside[[-i]] else nodes[[i + 1L]]$value
-    set <- function(i, value) {
-        x <- nodes[[i]]
-        x$value <- value
+    call <- function(i, fallback = FALSE) {
+        if (done[i]) return(invisible(NULL))
+        node <- nodes[[i]]
+        if (fallback) for (j in xtx_graph_refs(node$args, graph)) call(j, TRUE)
+        node$value <- if (preview) xtx_preview_call(node, graph, trace) else xtx_graph_call(node)
         done[i] <<- TRUE
     }
-    fallback <- function(i) {
-        if (done[i]) return(invisible(NULL))
-        for (j in xtx_graph_refs(nodes[[i]]$args, graph)) fallback(j)
-        set(i, xtx_graph_call(nodes[[i]]))
+    for (ids in steps[names(steps) == "rows"]) {
+        code <- xtx_row_code(ids)
+        several <- if (!preview) xtx_step_rows(code, get, nodes)
+        if (is.null(several)) {
+            for (i in code$results[1L, ] + 1L) call(i, TRUE)
+        } else {
+            for (k in seq_along(several[[1L]])) {
+                i <- several[[1L]][k] + 1L
+                node <- nodes[[i]]
+                node$value <- several[[2L]][[k]]
+                done[i] <- TRUE
+            }
+            if (!is.null(trace)) trace$tiled <- TRUE
+        }
     }
     finish <- function() {
         for (i in roots[done[roots]]) {
@@ -338,42 +371,13 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             x$done <- TRUE
         }
     }
-    late <- integer()
-    steps <- plan$steps
-    for (s in seq_along(steps)) {
-        step <- names(steps)[s]
-        ids <- steps[[s]]
-        if (step == "rows") {
-            code <- xtx_row_code(ids)
-            several <- xtx_step_rows(code, get, nodes)
-            if (is.null(several)) {
-                for (i in code$results[1L, ] + 1L) fallback(i)
-            } else {
-                for (k in seq_along(several[[1L]])) set(several[[1L]][k] + 1L, several[[2L]][[k]])
-                trace <- context$inspect
-                if (!is.null(trace)) trace$tiled <- TRUE
-            }
-            next
-        }
-        at <- ids + 1L
-        switch(step,
-            counts = {
-                late <- at
-                context$counts <- lapply(
-                    Filter(function(x) x$op == "group_count", nodes[at]),
-                    function(x) attr(x$args[[1L]], "group_cache")
-                )
-            },
-            call = {
-                ## Requested grouped results can supply these counts.
-                if (at %in% late) {
-                    finish()
-                    late <- integer()
-                }
-                if (!done[at]) set(at, xtx_graph_call(nodes[[at]]))
-            }
-        )
+    ## Materialize requested grouped results before their delayed counts.
+    first <- late[1L]
+    for (i in steps[["call"]] + 1L) {
+        if (!preview && length(late) && i == first) finish()
+        call(i)
     }
+    if (preview) return(invisible(NULL))
     finish()
     xtx_graph_value(result)
 }

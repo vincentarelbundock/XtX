@@ -21,56 +21,39 @@ xtx_trace_statement <- function(trace, sql, result = NULL) {
     )
 }
 
-xtx_preview <- function(graph, ops, trace) {
-    nodes <- graph$nodes
-    old <- xtx_graph_context$current
-    xtx_graph_context$current <- NULL
-    saved <- lapply(nodes, function(node) node$value)
-    on.exit({
-        xtx_graph_context$current <- old
-        for (i in seq_along(nodes)) {
-            node <- nodes[[i]]
-            node$value <- saved[[i]]
-        }
-    })
-    ready <- vapply(nodes, function(node) node$done, NA)
-    pending <- integer()
+xtx_preview_call <- function(node, graph, trace) {
     allowed <- c("cell_gram", "cell_sum", "group_standardize", "crossprod", "cbind", "sum", "mean", "colMeans", "colSums", "design_sweep",
                  "design_statistic", "gram_diagonal", "quadratic_diagonal", "+", "-", "*", "^", "/")
-    for (stage in sort(unique(ops$stage[ops$stage >= 0]))) {
-        for (i in which(ops$stage == stage & !ready)) {
-            node <- nodes[[i]]
-            if (!node$op %in% allowed || !all(ready[xtx_graph_refs(node$args, graph)])) {
-                pending <- c(pending, i)
-                next
-            }
-            args <- lapply(xtx_graph_value(node$args), xtx_unsub)
-            before <- length(trace$rows)
-            if (node$op %in% c("design_statistic", "group_standardize") ||
-                (node$op == "crossprod" && length(args) == 2L && inherits(args[[1L]], "xtx_groups") &&
-                 !inherits(args[[2L]], "xtx_groups"))) {
-                args <- lapply(args, function(a) if (inherits(a, "xtx_groups")) a$design else a)
-            }
-            if (node$op %in% c("cell_gram", "cell_sum") && inherits(args[[1L]], "xtx_group_stat")) {
-                args[[1L]] <- args[[1L]]$group$design
-            }
-            remote <- vapply(args, function(a) inherits(a, c("xtx_remote", "xtx_column")), NA)
-            safe <- vapply(args, function(a) {
-                if (!is.null(xtx_pending_schema(a))) return(FALSE)
-                if (inherits(a, c("xtx_column", "xtx_remote"))) return(TRUE)
-                is.null(a) || (is.atomic(a) && !is.object(a))
-            }, NA)
-            if (any(remote) && all(safe)) {
-                node$value <- tryCatch(xtx_graph_call(node), error = function(e) NULL)
-                ready[i] <- !is.null(node$value)
-            }
-            if (!ready[i] && before == length(trace$rows)) pending <- c(pending, i)
-        }
+    refs <- graph$nodes[xtx_graph_refs(node$args, graph)]
+    if (!node$op %in% allowed || any(vapply(refs, function(x) !x$done && is.null(x$value), NA))) {
+        trace$pending <- c(trace$pending, node$id)
+        return(NULL)
     }
-    pending
+    args <- lapply(xtx_graph_value(node$args), xtx_unsub)
+    before <- length(trace$rows)
+    if (node$op %in% c("design_statistic", "group_standardize") ||
+        (node$op == "crossprod" && length(args) == 2L && inherits(args[[1L]], "xtx_groups") &&
+         !inherits(args[[2L]], "xtx_groups"))) {
+        args <- lapply(args, function(a) if (inherits(a, "xtx_groups")) a$design else a)
+    }
+    if (node$op %in% c("cell_gram", "cell_sum") && inherits(args[[1L]], "xtx_group_stat")) {
+        args[[1L]] <- args[[1L]]$group$design
+    }
+    remote <- vapply(args, function(a) inherits(a, c("xtx_remote", "xtx_column")), NA)
+    safe <- vapply(args, function(a) {
+        if (!is.null(xtx_pending_schema(a))) return(FALSE)
+        if (inherits(a, c("xtx_column", "xtx_remote"))) return(TRUE)
+        is.null(a) || (is.atomic(a) && !is.object(a))
+    }, NA)
+    if (any(remote) && all(safe)) {
+        value <- tryCatch(xtx_graph_call(node), error = function(e) NULL)
+        if (!is.null(value) || before != length(trace$rows)) return(value)
+    }
+    trace$pending <- c(trace$pending, node$id)
+    NULL
 }
 
-xtx_inspect <- function(graph, result, ops, analyze) {
+xtx_inspect <- function(graph, result, roots, plan, ops, analyze) {
     trace <- new.env(parent = emptyenv())
     trace$analyze <- analyze
     trace$rows <- list()
@@ -78,13 +61,15 @@ xtx_inspect <- function(graph, result, ops, analyze) {
     xtx_graph_context$inspect <- trace
     on.exit(xtx_graph_context$inspect <- old)
     if (analyze) {
-        xtx_graph_run(graph, result)
+        xtx_graph_execute(graph, result, roots, plan)
         pending <- integer()
     } else if (isTRUE(graph$compress)) {
         pending <- ops$id[ops$stage >= 0L]
     } else {
-        trace$tiled <- graph$tiled
-        pending <- xtx_preview(graph, ops, trace)
+        trace$tiled <- "rows" %in% names(plan$steps)
+        trace$pending <- integer()
+        xtx_graph_execute(graph, result, roots, plan, preview = TRUE)
+        pending <- trace$pending
     }
     statements <- if (length(trace$rows)) do.call(rbind, trace$rows) else
         data.frame(sql = character(), source_references = integer(), ctes = integer(),

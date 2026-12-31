@@ -182,13 +182,6 @@ static void end(plan *P, int at)
     if (P->out.n - at == 2) P->out.n = at; /* (nothing to do) */
     else P->out.x[at] = P->out.n - at - 1;
 }
-static void call(plan *P, int i)
-{
-    int at = begin(P, XTX_STEP_CALL);
-    put(&P->out, i);
-    end(P, at);
-}
-
 /* Trace the outputs backwards, stopping at values already supplied.
    A candidate row pass can provide several of these values at once. */
 static int dependencies(plan *P, int *live, int pass)
@@ -490,9 +483,11 @@ static void plan_steps(plan *P)
     plan_constants(P);
     plan_counts(P);
     plan_row_programs(P);
+    int at = begin(P,XTX_STEP_CALL);
     for (int late = 0; late <= 1; late++)
         for (int i = 0; i < P->n; i++)
-            if (pending(P,i) && P->late[i] == late) call(P,i);
+            if (pending(P,i) && P->late[i] == late) put(&P->out,i);
+    end(P,at);
 }
 
 /* Dependency depth for inspection and row compilation. Unused nodes

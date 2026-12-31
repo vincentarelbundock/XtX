@@ -72,50 +72,45 @@ def _preview(scope, operations, report, steps):
     from ._graph import _missing
     from ._remote import RemoteDesign
 
-    def get(i):
-        return scope.builder.values[-1 - i] if i < 0 else scope.nodes[i].value
-
     ready = set()
-    for step, ids in steps:
-        if step == "rows":
-            if not ids.designs or type(get(ids.designs[0])) is not RemoteDesign:
-                continue
-            if any(get(i) is _missing for i in (*ids.designs, *ids.inputs)):
-                continue
-            outputs = ids.outputs
-        elif step == "call":
-            outputs = ids
-        else:
-            continue
+
+    def preview(outputs, fun, /, *args, **kw):
         try:
-            if step == "rows":
-                scope.planner.rows(ids, get)
-            else:
-                i = ids[0]
-                node = scope.nodes[i]
-                if operations[i][2] == 1 and node.value is _missing and _ready(scope, i):
-                    node.fun(*node.args, **node.kw)
+            fun(*args, **kw)
         except Captured as capture:
             d = capture.design
             report["statements"].extend(_statement(d._con, d._source, sql) for sql in capture.sql)
             ready.update(outputs)
         except Pending:
             pass
+
+    get = scope._operand
+    for step, ids in steps:
+        if step == "rows":
+            if not ids.designs or type(get(ids.designs[0])) is not RemoteDesign:
+                continue
+            if all(get(i) is not _missing for i in (*ids.designs, *ids.inputs)):
+                preview(ids.outputs, scope.planner.rows, ids, get)
+        elif step == "call":
+            for i in ids:
+                node = scope.nodes[i]
+                if operations[i][2] == 1 and node.value is _missing and _ready(scope, i):
+                    preview((i,), node.fun, *node.args, **node.kw)
     report["pending"] = [i for i, _, stage in operations
                          if stage >= 0 and i not in ready and scope.nodes[i].value is _missing]
 
 
-def explain(scope, value, operations, analyze, steps):
+def explain(scope, operations, steps, run):
     from ._graph import _active
     from ._plan import _constant_varying
 
     report = {"operations": operations, "statements": [], "optimizations": [], "pending": []}
     if scope.compress:
         report["optimizations"].append("block compression")
-        if not analyze:
+        if run is None:
             report["pending"] = [i for i, _, stage in operations if stage >= 0]
             return report
-    if not analyze and any(step == "rows" for step, _ in steps):
+    if run is None and any(step == "rows" for step, _ in steps):
         report["optimizations"].append("tiled row expressions")
     if any(scope.nodes[i].fun is _constant_varying for i, _, stage in operations if stage >= 0):
         report["optimizations"].append("within-group constancy")
@@ -125,10 +120,10 @@ def explain(scope, value, operations, analyze, steps):
         report["optimizations"].append("within-group Gram")
     if any(name == "cell_gram" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("compressed Gram")
-    if analyze:
+    if run is not None:
         token = _analysis.set(report)
         try:
-            scope.compute(value)
+            run()
         finally:
             _analysis.reset(token)
     else:

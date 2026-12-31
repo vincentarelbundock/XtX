@@ -470,23 +470,30 @@ class Scope(dict):
 
     def explain(self, value, *, details=False, analyze=False):
         """List operations and stages. Preview ready SQL with details, or run and cache with analyze."""
-        stages, steps = self._plan(self._state(value))
+        state = self._state(value)
+        stages, steps = self._plan(state)
         operations = [(n.number, n.name, s) for n, s in zip(self.nodes, stages)]
         if not (details or analyze):
             return operations
         from ._explain import explain
 
-        return explain(self, value, operations, analyze, steps)
+        def run():
+            self._execute(value, state, stages, steps)
+
+        return explain(self, operations, steps, run if analyze else None)
 
     def compute(self, value):
         """Execute the dependencies of value now and cache the requested nodes."""
+        state = self._state(value)
+        return self._execute(value, state, *self._plan(state))
+
+    def _execute(self, value, state, stages, steps):
         if self.closed:
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
-        state = self._state(value)
         if self.compress:
             from ._compressed_graph import compute
 
-            stages, roots = self._plan(state)[0], {i for i, s in enumerate(state) if s & 1}
+            roots = {i for i, s in enumerate(state) if s & 1}
             token = _active.set(None)
             try:
                 return compute(self, value, stages, roots)
@@ -496,7 +503,7 @@ class Scope(dict):
         running = executing.set(True)
         requested = requested_counts.set(())
         try:
-            self._run(state)
+            self._run(state, steps)
             return collect(value)
         finally:
             # Keep earlier requests and the outputs, not their intermediate arrays.
@@ -507,12 +514,12 @@ class Scope(dict):
             executing.reset(running)
             _active.reset(token)
 
-    def _run(self, state):
-        """Execute one plan. A declined row program runs its original calls locally."""
-        nodes, outside = self.nodes, self.builder.values
+    def _operand(self, i):
+        return self.builder.values[-1 - i] if i < 0 else self.nodes[i].value
 
-        def get(i):
-            return outside[-1 - i] if i < 0 else nodes[i].value
+    def _run(self, state, steps):
+        """Execute one plan. A declined row program runs its original calls locally."""
+        nodes = self.nodes
 
         def fallback(i):
             node = nodes[i]
@@ -526,10 +533,10 @@ class Scope(dict):
                 if flags & 1 and node.value is not _missing:
                     node.value = _result(node.value)
 
-        late = ()
-        for step, ids in self._plan(state)[1]:
+        first_count = None
+        for step, ids in steps:
             if step == "rows":
-                ans = self.planner.rows(ids, get)
+                ans = self.planner.rows(ids, self._operand)
                 if ans is None:
                     for i in ids.outputs:
                         fallback(i)
@@ -537,13 +544,12 @@ class Scope(dict):
                     for i, x in ans.items():
                         nodes[i].value = x
             elif step == "counts":
-                late = ids
+                first_count = ids[0] if ids else None
                 requested_counts.set(tuple(nodes[i].args[0] for i in ids if nodes[i].name == "group_count"))
             elif step == "call":
-                # Download requested grouped results before asking for counts
-                # that may come back with the same query.
-                if ids[0] in late:
-                    finish()
-                    late = ()
-                nodes[ids[0]].run()
+                for i in ids:
+                    # The first delayed count may come with a requested grouped result.
+                    if i == first_count:
+                        finish()
+                    nodes[i].run()
         finish()

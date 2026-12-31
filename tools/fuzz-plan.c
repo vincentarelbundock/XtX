@@ -175,14 +175,13 @@ static void follow(const int *p, int size)
         for (int j = 0; j < len; j++)
             if (a[j] < 0 || a[j] >= n) fail("invalid node",a[j],p,size);
         if (step == XTX_STEP_CONSTANT || step == XTX_STEP_COUNTS) continue;
-        if (step == XTX_STEP_CALL && len != 1) fail("invalid call",len,p,size);
         for (int j = 0; j < len; j++) {
             int i = a[j];
             if (has(i,XTX_OP_DONE)) fail("computed twice",i,p,size);
             for (int t = 0; t < arity(i); t++)
                 if (!known(input(i,t))) fail("input missing",input(i,t),p,size);
+            state[i] |= XTX_OP_DONE;
         }
-        for (int j = 0; j < len; j++) state[a[j]] |= XTX_OP_DONE;
     }
     for (int i = 0; i < n; i++)
         if (has(i,XTX_OP_REQUESTED) && !has(i,XTX_OP_DONE)) fail("requested, not computed",i,p,size);
