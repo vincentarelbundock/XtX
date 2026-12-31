@@ -1,0 +1,332 @@
+--- a/R/objective.R
++++ b/R/objective.R
+@@ -43,7 +43,7 @@
+     objective[c("loss", "gradient", "hessian")]
+ }
+
+-## One definition for ordinary vectors, matrix-free solvers and XtX graphs.
++## One definition for ordinary vectors and matrix-free solvers.
+ ## Bind the data once, leaving only row arithmetic inside the block.
+ xo_rows <- function(kind, y, w, delta) {
+     force(kind)
+@@ -92,23 +92,80 @@
+     }
+ }
+
+-xo_products <- function(X, b, rows, offset, second, keep_eta = FALSE) {
+-    # Ordinary matrix arithmetic is eager. A dense XtX design captures
+-    # the same operations and can accumulate weighted products in tiles.
+-    if (is.matrix(X) && (is.null(colnames(X)) || checkmate::testMatrix(X, col.names = "unique")))
+-        X <- XtX::design_matrix(X)
+-    ans <- XtX::design_fuse({
+-        eta <- X %*% b
+-        if (is.matrix(X)) eta <- as.vector(eta)
++## Compile once per fit, independently of which batches will be read.
++## Keep the smaller logistic tail on both sides, as in xo_rows().
++xo_compile_products <- function(kind) {
++    fun <- switch(kind,
++        function(X, b, y, w, off, active) {
++            e <- (drop(X %*% b) + off) * active
++            g <- e - y
++            list(value = sum(w * ((0.5 * g) * g)), gradient = crossprod(X, w * g),
++                 hessian = crossprod(X, X * w))
++        },
++        function(X, b, y, w, off, active) {
++            e <- (drop(X %*% b) + off) * active
++            neg <- e < 0
++            base <- (1 - neg) - y
++            t <- exp(-abs(e))
++            inv <- 1 / (1 + t)
++            tail <- t * inv
++            g <- base - (1 - 2 * neg) * tail
++            list(value = sum(w * (log1p(t) + base * e)), gradient = crossprod(X, w * g),
++                 hessian = crossprod(X, X * (w * (tail * inv))))
++        },
++        function(X, b, y, w, off, active) {
++            e <- (drop(X %*% b) + off) * active
++            mu <- exp(e)
++            list(value = sum(w * (mu - y * e)), gradient = crossprod(X, w * (mu - y)),
++                 hessian = crossprod(X, X * (w * mu)))
++        },
++        function(X, b, y, w, off, active, delta) {
++            e <- (drop(X %*% b) + off) * active
++            r <- e - y
++            a <- abs(r)
++            inside <- a < delta
++            clip <- a * inside + delta * (1 - inside)
++            g <- (1 - 2 * (r < 0)) * clip
++            list(value = sum(w * (clip * (a - 0.5 * clip))), gradient = crossprod(X, w * g),
++                 hessian = crossprod(X, X * (w * inside)))
++        })
++    XtX::design_compile(fun, fixed = names(formals(fun))[-(1:2)])
++}
++
++## Unsupported layouts retain ordinary algebra. A trial outside the
++## executor's numeric range is evaluated eagerly so the existing line
++## search still decides whether to halve the step.
++xo_try_rows <- function(expr) {
++    tryCatch(expr, error = function(e) {
++        if (!grepl("^(Expected a plain local design|Unsupported structured design layout|Non-finite design entries|Prepared evaluation failed)",
++                   conditionMessage(e))) stop(e)
++        NULL
++    })
++}
++
++xo_bind_products <- function(bind, X, y, w, offset, kind, delta) {
++    w <- w %||% rep(1, length(y))
++    active <- w != 0
++    fixed <- list(y = as.double(y) * active, w = as.double(w),
++                  off = as.double(offset %||% numeric(length(y))), active = active)
++    if (kind == 4L) fixed$delta <- rep(delta, length(y))
++    xo_try_rows(bind(X, fixed))
++}
++
++xo_products <- function(X, b, rows, offset, second, keep_eta = FALSE, step = NULL) {
++    ans <- if (!is.null(step))
++        xo_try_rows(step(b = as.double(b), outputs = if (!second) c("value", "gradient")))
++    if (is.null(ans) || keep_eta) {
++        eta <- as.vector(X %*% b)
+         if (!is.null(offset)) eta <- eta + offset
++    }
++    if (is.null(ans)) {
+         state <- rows(eta, second)
+-        out <- list(value = state$value, gradient = crossprod(X, state$gradient))
+-        if (second) out$hessian <- crossprod(X, state$hessian * X)
+-        if (keep_eta) out$eta <- eta
+-        out
+-    })
+-    ans$gradient <- as.vector(ans$gradient)
+-    if (keep_eta) ans$eta <- as.vector(ans$eta)
++        ans <- list(value = state$value, gradient = as.vector(crossprod(X, state$gradient)))
++        if (second) ans$hessian <- crossprod(X, X * state$hessian)
++    }
++    if (second) dimnames(ans$hessian) <- list(colnames(X), colnames(X))
++    if (keep_eta) ans$eta <- eta
+     ans
+ }
+
+--- a/R/optim.R
++++ b/R/optim.R
+@@ -45,9 +45,10 @@
+     ## summaries. Matrix-free solvers use the curvature in gram_operator().
+     products <- NULL
+     if (builtin && method %in% c("newton", "lbfgs", "fista")) {
++        step <- xo_bind_products(xo_compile_products(obj$kind), X, y, w, offset, obj$kind, ctl$delta)
+         products <- function(beta, hessian = FALSE) {
+             if (any(!is.finite(beta))) return(NULL)
+-            z <- xo_products(X, beta, rows, offset, hessian)
++            z <- xo_products(X, beta, rows, offset, hessian, step = step)
+             z$value <- z$value + sum(pen$ridge * beta^2) / 2
+             z$gradient <- z$gradient + pen$ridge * beta
+             if (is.finite(z$value) && all(is.finite(z$gradient)) && all(is.finite(z$hessian))) z
+@@ -156,7 +157,7 @@
+ #' @details
+ #' The `"reduce"` method applies [XtX::design_reduce()] once per pass,
+ #' using the whole design in memory or batches for replayable sources.
+-#' Built-in objectives use [XtX::design_fuse()] on supported
++#' Built-in objectives use [XtX::design_compile()] on supported
+ #' numeric designs and index-coded factors. Other layouts and custom R
+ #' objectives use whole-batch products. Set `options(xtx.threads = n)` to
+ #' control native parallelism.
+@@ -179,7 +180,7 @@
+ #' information at the reported coefficients with the same stopping rule.
+ #'
+ #' Gaussian identity on streams and remote designs uses weighted
+-#' [XtX::design_fuse()] moments and normally makes one source pass.
++#' cross-products and normally makes one source pass.
+ #' For unscaled SQL designs with a database response and no weights or
+ #' offset, the database computes the moments directly. Other designs
+ #' use batches. A second pass with blocked QR protects nearly exact fits and poorly
+--- a/R/reduce.R
++++ b/R/reduce.R
+@@ -69,6 +69,8 @@
+     ## A resident or compressed input keeps its bound row function.
+     ## A streamed batch lives only for the current call.
+     bound_rows <- if (!batched && !is.null(kind)) xo_rows(kind, y, weights, ctl$delta)
++    bind <- if (!is.null(kind) && !(batched && gaussian)) xo_compile_products(kind)
++    bound_step <- if (!is.null(bound_rows)) xo_bind_products(bind, X, y, weights, offset, kind, ctl$delta)
+     ## Capture normalized trials and prior weights in the same callback
+     ## as the initial fit. Never re-read a source to decide on compression.
+     reduce <- function(fun, initial) {
+@@ -110,6 +112,7 @@
+             }
+             patterns <<- list(x = grouped$x, y = mean, w = w, off = grouped$keys$off, within = within)
+             bound_rows <<- xo_rows(kind, mean, w, ctl$delta)
++            bound_step <<- xo_bind_products(bind, grouped$x, mean, w, patterns$off, kind, ctl$delta)
+         }
+         grouped$result
+     }
+@@ -136,7 +139,7 @@
+             H <- crossprod(D)
+             if (all(is.finite(H))) return(if (h[1L] == 1) H else h[1L] * H)
+         }
+-        if (is.matrix(D)) crossprod(D, h * D) else crossprod(D, weights = h)
++        crossprod(D, D * h)
+     }
+     factorize <- function(s) {
+         H <- s$hessian
+@@ -163,7 +166,8 @@
+                 if (initial) totals <- summarize(D, y, w)
+                 rows <- bound_rows %||% xo_rows(kind, y, w, ctl$delta)
+                 keep_eta <- last && !batched && is.null(patterns)
+-                part <- xo_products(D, b, rows, off, need_info, keep_eta)
++                current <- if (is.null(bound_rows)) xo_bind_products(bind, D, y, w, off, kind, ctl$delta) else bound_step
++                part <- xo_products(D, b, rows, off, need_info, keep_eta, current)
+                 if (!is.finite(part$value) || any(!is.finite(part$gradient)) ||
+                     any(!is.finite(part$hessian))) invalid()
+                 part$n <- length(y)
+--- a/R/optim_smooth.R
++++ b/R/optim_smooth.R
+@@ -112,7 +112,7 @@
+         if (is.null(op) && is.null(products)) h <- P$curvature(e)
+         if (method == "newton") {
+             H <- if (!is.null(products)) fixed %||% state$hessian else
+-                if (is.matrix(P$X)) crossprod(P$X, h * P$X) else crossprod(P$X, weights = h)
++                crossprod(P$X, P$X * h)
+             d <- xo_direct(H, ridge, g)
+             if (is.null(d)) {
+                 if (!auto) stop("Singular Hessian. Try newton_cg or a ridge penalty.")
+--- a/R/gaussian_reduce.R
++++ b/R/gaussian_reduce.R
+@@ -17,12 +17,15 @@
+     moments <- function(D, y, w, off) {
+         a <- inputs(D, y, w, off)
+         z <- a$z
+-        XtX::design_fuse({
+-            WD <- if (is.null(a$w)) D else a$w * D
+-            wz <- if (is.null(a$w)) z else a$w * z
+-            list(H = crossprod(D, WD), rhs = crossprod(WD, z),
+-                 yy = sum(z * wz), totals = a$totals)
+-        })
++        w <- a$w %||% rep(1, length(z))
++        ans <- xo_try_rows(bind(D, list(z = z, w = w))())
++        if (is.null(ans)) {
++            wz <- w * z
++            ans <- list(H = crossprod(D, D * w), rhs = crossprod(D, wz), yy = sum(z * wz))
++        }
++        ans$rhs <- as.vector(ans$rhs)
++        ans$totals <- a$totals
++        ans
+     }
+     ## DuckDB can materialize a complete Arrow result before returning
+     ## the first batch. Keep unweighted SQL moments in the database.
+@@ -41,6 +44,10 @@
+         m <- list(H = z$xtx, rhs = as.vector(z$xty), yy = as.numeric(z$yty),
+                   totals = c(n = nrow(X), positive = nrow(X)))
+     } else {
++        bind <- XtX::design_compile(function(X, z, w) {
++            wz <- w * z
++            list(H = crossprod(X, X * w), rhs = crossprod(X, wz), yy = sum(z * wz))
++        }, coefficients = NULL, fixed = c("z", "w"))
+         m <- XtX::design_reduce(X, moments, y = y, w = weights, off = offset)
+         m$rhs <- as.vector(m$rhs)
+     }
+--- a/inst/tinytest/test_reduce.R
++++ b/inst/tinytest/test_reduce.R
+@@ -22,7 +22,7 @@
+ }
+ a <- optimize_xtx(D, d$y, binomial(), "reduce", control = list(information = "estimate"))
+ p <- plogis(a$linear.predictors)
+-expect_equal(vcov(a), solve(crossprod(D, weights = p * (1 - p))))
++expect_equal(vcov(a), solve(crossprod(D, D * (p * (1 - p)))))
+ b <- optimize_xtx(D, cbind(d$y, 1 - d$y), binomial(), "reduce")
+ expect_equal(coef(a), coef(b))
+ obj <- list(loss = function(y, e) (y - e)^2/2, gradient = function(y, e) e - y,
+--- a/inst/tinytest/test_joint_products.R
++++ b/inst/tinytest/test_joint_products.R
+@@ -84,7 +84,10 @@
+ expect_equal(s$hessian[3:4], c(.5, 0))
+ X <- design_matrix(~ x, data.frame(x = e))
+ for (second in c(FALSE, TRUE)) {
+-    a <- xtx.fit:::xo_products(X, c(0, 1), rows, NULL, second)
++    step <- xtx.fit:::xo_bind_products(xtx.fit:::xo_compile_products(2L), X, c(0, 1, .75, 0),
++                                       c(1, 1, 2, 0), NULL, 2L, 1)
++    expect_true(is.function(step))
++    a <- xtx.fit:::xo_products(X, c(0, 1), rows, NULL, second, step = step)
+     expect_equal(a$value, s$value)
+     expect_equal(a$gradient, as.vector(crossprod(X, s$gradient)))
+     if (second) expect_equal(a$hessian, crossprod(X, s$hessian * X)) else expect_null(a$hessian)
+--- a/man/optimize_xtx.Rd
++++ b/man/optimize_xtx.Rd
+@@ -87,7 +87,7 @@
+ \details{
+ The \code{"reduce"} method applies \code{\link[XtX:design_reduce]{XtX::design_reduce()}} once per pass,
+ using the whole design in memory or batches for replayable sources.
+-Built-in objectives use \code{\link[XtX:design_fuse]{XtX::design_fuse()}} on supported
++Built-in objectives use \code{\link[XtX:design_compile]{XtX::design_compile()}} on supported
+ numeric designs and index-coded factors. Other layouts and custom R
+ objectives use whole-batch products. Set \code{options(xtx.threads = n)} to
+ control native parallelism.
+@@ -110,7 +110,7 @@
+ information at the reported coefficients with the same stopping rule.
+
+ Gaussian identity on streams and remote designs uses weighted
+-\code{\link[XtX:design_fuse]{XtX::design_fuse()}} moments and normally makes one source pass.
++cross-products and normally makes one source pass.
+ For unscaled SQL designs with a database response and no weights or
+ offset, the database computes the moments directly. Other designs
+ use batches. A second pass with blocked QR protects nearly exact fits and poorly
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,7 @@
+
+ The package also exports `optimize_xtx()` for coefficient estimation with
+ custom losses and penalties. It uses XtX's public design and matrix
+-operations. Install XtX 0.0.1.8 or later
++operations. Install an XtX build exporting `design_compile()` and `design_prepare()`
+ before building xtx.fit.
+
+ ## Installation
+@@ -201,20 +201,21 @@
+ Use `options(xtx.threads = 2L)` to request two workers. A single-threaded
+ BLAS avoids competing thread pools.
+
+-The built-in objectives use the same row formulas for ordinary vectors
+-and for deferred products. For example, this block computes the Poisson
+-loss and both derivatives at a trial coefficient vector.
++Bind a design and its response once. Request only the derivatives
++needed at the current trial point.
+
+ ```r
+ D <- XtX::design_matrix(~ x * f, d)
+ b <- numeric(ncol(D))
+-state <- XtX::design_fuse({
+-    eta <- D %*% b
++step <- XtX::design_prepare(function(X, b, y) {
++    eta <- drop(X %*% b)
+     mu <- exp(eta)
+-    list(value = sum(mu - d$k * eta),
+-         gradient = crossprod(D, mu - d$k),
+-         hessian = crossprod(D, mu * D))
+-})
++    list(value = sum(mu - y * eta),
++         gradient = crossprod(X, mu - y),
++         hessian = crossprod(X, X * mu))
++}, D, fixed = list(y = d$k))
++state <- step(b = b)
++trial <- step(b = b, outputs = c("value", "gradient"))
+ ```
+
+ Custom `optimize_xtx()` objectives still see a
+@@ -236,11 +237,12 @@
+
+ ```r
+ b <- numeric(ncol(D))
++library(XtX)
+ g <- XtX::design_groups(D, d$f)
+ s <- XtX::design_fuse({
+     mu <- exp(D %*% b)
+     error <- mu - d$k
+-    list(gradient = crossprod(D, error), diagonal = XtX::gram_diagonal(D, weights = mu),
++    list(gradient = crossprod(D, error), diagonal = gram_diagonal(D, weights = mu),
+          curvature = mu, scores = crossprod(g, error * D))
+ })
+ A <- XtX::gram_operator(D, as.vector(s$curvature), ridge = 0.1)
+@@ -253,6 +255,6 @@
+ ```r
+ XtX::design_fuse({
+     list(transpose = crossprod(D, cbind(1 - d$k, d$y)),
+-         diagonal = XtX::gram_diagonal(D, weights = s$curvature))
++         diagonal = gram_diagonal(D, weights = s$curvature))
+ })
+ ```
