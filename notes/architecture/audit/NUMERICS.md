@@ -7,7 +7,8 @@ three risks. This is a proposed release contract with regression tests.
 [Issue #43](https://github.com/vincentarelbundock/XtX/issues/43) remains
 open for portability, wider conditioning and backend coverage.
 
-See the [factor follow-up](FACTORS.md) and [checks across backends](CONTRACT.md).
+See the [intercept checks](MARGINS.md), [factor accumulation](FACTORS.md)
+and [checks across backends](CONTRACT.md).
 
 ## What to require
 

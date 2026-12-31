@@ -1,6 +1,6 @@
 # Prepare ordinary estimator functions
 
-Read the [factor measurements](audit/FACTORS.md) for the latest fits
+Read the [factor measurements](audit/MARGINS.md) for the latest fits
 and warm calls. The [broader numerical review](audit/CONTRACT.md)
 covers dense operations, DuckDB and remaining accuracy limits.
 The [removal report](audit/RETIREMENT.md) covers the migration from

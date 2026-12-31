@@ -1,5 +1,8 @@
 # Compensated products for factors
 
+See [the newer intercept measurements](MARGINS.md) for subsequent
+changes to the same factor workloads.
+
 **Keep the change.** All eight warm factor comparisons improved by
 13–25% over the previous draft. The largest complete fit changed by
 about 1%. On that fit the previous draft spent about 33 ms on setup and
