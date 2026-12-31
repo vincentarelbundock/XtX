@@ -688,10 +688,10 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
 /* Check a borrowed dense operand in parallel. Keep a single BLAS call
    with the host's original shape so validation cannot regroup dot products.
    A result check alone misses invalid entries skipped by a zero multiplier. */
-static int dense_vector(const double *X, int n, int p, const double *v, int transpose, int threads, double *out)
+static int dense_projection(const double *X, int n, int p, const double *v, int threads, double *out)
 {
     if (!X || !out || !v || n <= 0 || p <= 0 || n > PTRDIFF_MAX/p ||
-        !xtx_core_all_finite(v,transpose ? n : p)) return 0;
+        !xtx_core_all_finite(v,p)) return 0;
     xtx_len size = (xtx_len)n*p;
     int t, T = xtx_reduce_threads(threads,size,size,0), ok = 1;
 #ifdef _OPENMP
@@ -702,8 +702,8 @@ static int dense_vector(const double *X, int n, int p, const double *v, int tran
         ok &= xtx_core_all_finite(X+start,xtx_chunk_start(size,T,t+1,1)-start);
     }
     if (!ok) return 0;
-    xtx_dgemv(transpose ? "T" : "N",n,p,1,X,n,v,1,0,out,1);
-    return xtx_core_all_finite(out,transpose ? p : n);
+    xtx_dgemv("N",n,p,1,X,n,v,1,0,out,1);
+    return xtx_core_all_finite(out,n);
 }
 
 static int xtx_dense_weighted(const double *X, xtx_len n, int p, const double *w, int threads, double *out)
@@ -784,7 +784,7 @@ typedef struct {
     double **out;
     xtx_row_selection use;
     unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX];
-    enum { COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL } route[XTX_EXPR_MAX];
+    enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
 } row_pass;
@@ -856,8 +856,8 @@ static inline xtx_len pair_size(const row_column *a, const row_column *b, int in
    mantissa of long double. Products retain the extended exponent. */
 static inline void add_term(long double *total, long double *error, long double v)
 {
-    long double x = *total, sum = x+v, z = sum-x;
-    *error += (x-(sum-z))+(v-z);
+    long double x = *total, sum = x+v;
+    *error += fabsl(x) >= fabsl(v) ? (x-sum)+v : (v-sum)+x;
     *total = sum;
 }
 
@@ -866,14 +866,19 @@ static inline void add_term(long double *total, long double *error, long double 
    range, rerun only this output using the wide accumulator. */
 typedef struct { double sum, correction; } weight_sum;
 
+static inline void add_unit(weight_sum *cell, double w)
+{
+    double x = cell->sum;
+    double sum = x+w, z = sum-x;
+    cell->sum = sum;
+    cell->correction += (x-(sum-z))+(w-z);
+}
+
 static inline void add_weight(long double *dst, double w)
 {
     weight_sum cell;
     memcpy(&cell,dst,sizeof(cell));
-    double x = cell.sum;
-    double sum = x+w, z = sum-x;
-    cell.sum = sum;
-    cell.correction += (x-(sum-z))+(w-z);
+    add_unit(&cell,w);
     memcpy(dst,&cell,sizeof(cell));
 }
 
@@ -915,37 +920,29 @@ static int column_product(const row_panel *x, const row_panel *y,
             const double *u = a->value ? a->value+first : NULL;
             xtx_len size = pair_size(a,b,x->intercept);
             if (!size) continue;
-            /* Two independent dot products share the same weight and
-               right column, preserving row order in each sum. */
-            if (!a->index && !b->index && k+1 < (x == y ? j+1 : x->active) && !a[1].index) {
-                const double *other = a[1].value ? a[1].value+first : NULL;
-                long double left = dst[0], right = dst[1];
-                for (int i = 0; i < m; i++) {
-                    long double weight = w[i];
-                    left += weight*(u ? u[i] : 1)*(v ? v[i] : 1);
-                    right += weight*(other ? other[i] : 1)*(v ? v[i] : 1);
+            int unit = !u && !v;
+            int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
+                         LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
+            if (!a->index && !b->index) {
+                if (simple) {
+                    weight_sum cell;
+                    memcpy(&cell,dst,sizeof(cell));
+                    for (int i = 0; i < m; i++) add_unit(&cell,w[i]);
+                    memcpy(dst,&cell,sizeof(cell));
+                } else {
+                    long double sum = *dst, correction = *error;
+                    for (int i = 0; i < m; i++)
+                        add_term(&sum,&correction,(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
+                    *dst = sum;
+                    *error = correction;
                 }
-                dst[0] = left;
-                dst[1] = right;
-                k++;
-                size++;
-            } else if (!a->index && !b->index) {
-                long double sum = *dst;
-                for (int i = 0; i < m; i++)
-                    sum += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
-                *dst = sum;
             } else {
-                int unit = !u && !v;
-                int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
-                             LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
                 if (a == b || !a->index || !b->index) {
                     const int *idx = a->index ? a->index : b->index;
                     if (simple) {
                         for (int i = 0; i < m; i++) if (idx[i] >= 0) add_weight(dst+idx[i],w[i]);
-                    } else if (unit) {
-                        for (int i = 0; i < m; i++) if (idx[i] >= 0) add_term(dst+idx[i],error+idx[i],w[i]);
                     } else for (int i = 0; i < m; i++) if (idx[i] >= 0)
-                        dst[idx[i]] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
+                        add_term(dst+idx[i],error+idx[i],(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
                 } else {
                     xtx_len rows = cell_width(a);
                     for (int i = 0; i < m; i++) {
@@ -953,17 +950,16 @@ static int column_product(const row_panel *x, const row_panel *y,
                         if (l < 0 || r < 0) continue;
                         long double *cell = dst+l+rows*r;
                         if (simple) add_weight(cell,w[i]);
-                        else if (unit) add_term(cell,error+(cell-dst),w[i]);
-                        else *cell += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
+                        else add_term(cell,error+(cell-dst),(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
                     }
                 }
-                if (simple && last) for (xtx_len i = 0; i < size; i++) {
-                    weight_sum cell;
-                    memcpy(&cell,dst+i,sizeof(cell));
-                    if (!isfinite(cell.sum) || !isfinite(cell.correction)) return 0;
-                    dst[i] = cell.sum;
-                    error[i] = cell.correction;
-                }
+            }
+            if (simple && last) for (xtx_len i = 0; i < size; i++) {
+                weight_sum cell;
+                memcpy(&cell,dst+i,sizeof(cell));
+                if (!isfinite(cell.sum) || !isfinite(cell.correction)) return 0;
+                dst[i] = cell.sum;
+                error[i] = cell.correction;
             }
             dst += size;
             error += size;
@@ -1137,7 +1133,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         }
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
-            if (replay && !retry[k]) continue;
+            if (p->route[k] == COMPLETE || (replay && !retry[k])) continue;
             const int *r = p->results + XTX_RESULT_WORDS*k;
             int a = r[1], b = r[2];
             if (p->route[k] == COPY_ROWS) {
@@ -1149,9 +1145,11 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 const xtx_row_design *d = p->design+a;
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
-                    long double sum = acc[p->offset[k]+j];
-                    for (int i = 0; i < m; i++) sum += (long double)col[i]*v[r[3]][i];
-                    acc[p->offset[k]+j] = sum;
+                    long double *dst = acc+p->offset[k]+j;
+                    long double sum = *dst, correction = dst[d->p];
+                    for (int i = 0; i < m; i++) add_term(&sum,&correction,(long double)col[i]*v[r[3]][i]);
+                    *dst = sum;
+                    dst[d->p] = correction;
                 }
                 continue;
             }
@@ -1190,12 +1188,48 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
     return status;
 }
 
+/* BLAS rounds a scaled column before it adds the products. When
+   cancellation can erase the entire result, redo just that entry.
+   Cauchy-Schwarz bounds the sum of absolute terms by the product
+   of the column norms under |w|. For nonnegative weights the Gram
+   diagonal already supplies those norms. This is a screening rule,
+   not a relative error bound for the extended recomputation. */
+static void check_gram(const xtx_row_design *d, const double *w, double *out)
+{
+    xtx_len n = d->n, p = d->p;
+    int signed_weights = 0;
+    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
+        signed_weights = 1;
+        break;
+    }
+    long double *norm = xtx_alloc(p,sizeof(*norm));
+    for (xtx_len j = 0; j < p; j++) {
+        long double scale = out[j+j*p];
+        if (signed_weights) {
+            const double *x = d->matrix+j*n;
+            scale = 0;
+            for (xtx_len i = 0; i < n; i++) scale += (long double)fabs(w[i])*x[i]*x[i];
+        }
+        norm[j] = sqrtl(scale);
+    }
+    long double tol = ((long double)n+2)*DBL_EPSILON;
+    for (xtx_len j = 0; j < p; j++) for (xtx_len k = 0; k <= j; k++) {
+        if (!norm[k] || !norm[j] || fabs(out[k+j*p]) > tol*norm[k]*norm[j]) continue;
+        const double *x = d->matrix+k*n, *y = d->matrix+j*n;
+        long double sum = 0, error = 0;
+        for (xtx_len i = 0; i < n; i++)
+            add_term(&sum,&error,(w ? (long double)w[i] : 1)*x[i]*y[i]);
+        out[k+j*p] = out[j+k*p] = (double)(sum+error);
+    }
+}
+
 /* Prepared results must be finite even if the weighted kernel itself
    completed. Ordinary algebra can fall back to host overflow semantics. */
 static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
 {
     void *mark = xtx_mark();
     int done = xtx_dense_weighted(d->matrix,d->n,d->p,w,threads,out);
+    if (done) check_gram(d,w,out);
     xtx_release(mark);
     return done && xtx_core_all_finite(out,(xtx_len)d->p*d->p);
 }
@@ -1250,25 +1284,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     /* Select BLAS from the operands of a complete primitive. Keep each
        dense dot product whole even when validation used several workers. */
     if (!codes && nr == 1 && nodes == 1 && n <= INT_MAX && out[0]) {
-        int a = results[1], b = results[2];
-        if (a == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
-            return dense_vector(d[ops[1]].matrix,(int)n,d[ops[1]].p,columns[ops[2]].real,0,threads,out[0]);
-        if (a >= 0 && b < 0 && ops[0] == XTX_EXPR_INPUT && d[a].matrix &&
-            columns[ops[1]].real && columns[ops[1]].length == n)
-            return dense_vector(d[a].matrix,(int)n,d[a].p,columns[ops[1]].real,1,threads,out[0]);
-        if (a >= 0 && b >= 0 && ops[0] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
-            d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
-            xtx_core_safe_product(d[a].matrix,n*d[a].p) &&
-            (a == b || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
-            if (a == b) {
-                xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[0],d[a].p);
-                mirror_upper(out[0],d[a].p);
-            } else {
-                xtx_dgemm("T","N",d[a].p,d[b].p,(int)n,1,d[a].matrix,(int)n,d[b].matrix,
-                           (int)n,0,out[0],d[a].p);
-            }
-            return xtx_core_all_finite(out[0],(xtx_len)d[a].p*d[b].p);
-        }
+        if (results[1] == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
+            return dense_projection(d[ops[1]].matrix,(int)n,d[ops[1]].p,columns[ops[2]].real,threads,out[0]);
     }
     for (int j = 0; j < nd; j++) if (p.use.design[j]) width += d[j].p;
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
@@ -1287,6 +1304,24 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         if (!out[k] || (codes && a == XTX_ROW_OUTPUT)) return 0;
         if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols/G) return 0;
+        if (!codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
+            d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
+            xtx_core_safe_product(d[a].matrix,n*d[a].p) &&
+            (a == b || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
+            if (a == b) {
+                xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[k],d[a].p);
+                mirror_upper(out[k],d[a].p);
+                check_gram(d+a,NULL,out[k]);
+            } else {
+                xtx_dgemm("T","N",d[a].p,d[b].p,(int)n,1,d[a].matrix,(int)n,d[b].matrix,
+                           (int)n,0,out[k],d[a].p);
+            }
+            if (!xtx_core_all_finite(out[k],(xtx_len)d[a].p*d[b].p)) return 0;
+            if (nr == 1) return 1;
+            p.route[k] = COMPLETE;
+            p.offset[k+1] = p.offset[k];
+            continue;
+        }
         if (use_dense && !codes && a >= 0 && a == b && d[a].matrix) {
             if (nr == 1 && ops[3*root] == XTX_EXPR_INPUT) {
                 const xtx_row_input *w = columns+ops[3*root+1];
@@ -1311,7 +1346,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (a >= 0) p.gather[a] = p.unpack[a] = 1;
             if (b >= 0) p.gather[b] = p.unpack[b] = 1;
         }
-        if (p.route[k] == GENERAL || p.route[k] == MAPPED) {
+        if (size) {
             if (size > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/2) return 0;
             size *= 2; /* sums followed by corrections, charged to the worker budget */
         }
@@ -1369,20 +1404,17 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
             continue;
         }
-        xtx_len size = p.offset[k+1]-p.offset[k];
+        xtx_len size = (p.offset[k+1]-p.offset[k])/2;
+        if (!size) continue;
         long double *total = part[0]+p.offset[k];
-        if (p.route[k] == GENERAL || p.route[k] == MAPPED) {
-            size /= 2;
-            for (int t = 1; t < T; t++) {
-                long double *other = part[t]+p.offset[k];
-                for (xtx_len j = 0; j < size; j++) {
-                    add_term(total+j,total+size+j,other[j]);
-                    total[size+j] += other[size+j];
-                }
+        for (int t = 1; t < T; t++) {
+            long double *other = part[t]+p.offset[k];
+            for (xtx_len j = 0; j < size; j++) {
+                add_term(total+j,total+size+j,other[j]);
+                total[size+j] += other[size+j];
             }
-            for (xtx_len j = 0; j < size; j++) total[j] += total[size+j];
-        } else for (int t = 1; t < T; t++)
-            for (xtx_len j = 0; j < size; j++) total[j] += part[t][p.offset[k]+j];
+        }
+        for (xtx_len j = 0; j < size; j++) total[j] += total[size+j];
         if (b >= 0 && p.route[k] == MAPPED) {
             size = (xtx_len)d[a].p*d[b].p;
             xtx_zero(out[k],size);

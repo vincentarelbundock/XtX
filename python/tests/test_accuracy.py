@@ -50,3 +50,35 @@ def test_mixed_accumulation(n, threads):
                 np.testing.assert_array_equal(result[key].ravel(), [1, 0, 0, -3])
     finally:
         XtX.options(**previous)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_dense_moments_selection(threads):
+    def moments(X, w):
+        return dict(total=np.sum(w), score=X.T @ w, gram=X.T @ (w[:, None] * X), plain=X.T @ X)
+
+    previous = XtX.options(threads=threads)
+    try:
+        def check(x, w, expected=None):
+            X = np.column_stack((np.ones(len(x)), x))
+            step = XtX.design_prepare(moments, X, coefficients=None, rows="w")
+            out = step(w=w)
+            if expected is not None:
+                assert out["total"] == expected[0]
+                np.testing.assert_array_equal(out["score"], expected)
+                np.testing.assert_array_equal(out["gram"][0], expected)
+            else:
+                for key, ref in moments(X, w).items():
+                    np.testing.assert_allclose(out[key], ref, atol=1e-10, rtol=1e-10)
+            np.testing.assert_array_equal(out["gram"], out["gram"].T)
+            for key in out:
+                np.testing.assert_array_equal(step(w=w, outputs=key)[key], out[key])
+
+        check(np.ones(3), np.array([1e20, 1., -1e20]), [1., 1.])
+        if np.finfo(np.longdouble).nmant > 52:
+            h = 2.**-27
+            check([1 - h, 1.], np.array([1 + h, -1.]), [h, -h*h])
+        i = np.arange(32779)
+        check(np.sin(i / 37), np.cos(i / 29) - 0.1)
+    finally:
+        XtX.options(**previous)
