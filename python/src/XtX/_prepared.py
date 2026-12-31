@@ -1,4 +1,4 @@
-"""Private experiment with local designs and one stage of row reductions."""
+"""Compile one stage of row reductions independently of its data source."""
 
 import ast
 import inspect
@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from textwrap import dedent
 from types import CodeType, FunctionType
+from typing import NamedTuple
 
 import numpy as np
 from scipy.special import expit
@@ -15,7 +16,8 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import GraphBuilder
+from ._plan import GraphBuilder, RowProgram, _row_operand
+from ._remote import RemoteDesign
 
 
 def _names(value, what):
@@ -281,61 +283,69 @@ def _compile(fun, coefficients, columns, designs=("X",)):
         raise ValueError("Expression nesting is too deep.") from err
 
 
-def prepare(fun, X, fixed=None, coefficients="b", rows=()):
-    """Compile a Python function and snapshot X and fixed row vectors.
+def compile_rows(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
+    """Compile an ordinary function once, without invoking it or retaining its environment.
 
-    The source of an undecorated def must be available and match the loaded
-    code. Declare all inputs as arguments without defaults or variadics.
-    Use fresh local assignments, then return a dictionary of named reductions
-    with np.sum(v), X.T @ u or X.T @ (w[:, None] * X). Only the supported
-    arithmetic and known functions are accepted. Captures and control flow
-    are rejected. The function itself is never invoked.
-
-    X can be a matrix or a mapping from argument names to designs on the
-    same rows. Each projection determines the required coefficient length.
-    One design may have several coefficient vectors. Use coefficients=None
-    for reductions without a projection and omit the coefficient arguments.
-    Bind every changing input by name at each invocation. A string or sequence
-    of output names selects a subset. The default is all in declaration order.
+    Declare all function arguments by name. Return a dictionary of sums,
+    transpose products and weighted products. Use coefficients=None for
+    expressions without projections. Bind the result to local matrices or
+    to DuckDB designs on the same rows.
     """
-    return _own_rows(X, fixed)(fun, coefficients, rows)
-
-
-def _own_rows(X, fixed=None):
-    """Own one snapshot and bind functions without revisiting its sources."""
-    fixed = {} if fixed is None else fixed
-    if not isinstance(fixed, Mapping):
-        raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
-    fixed_names = _names(tuple(fixed), "Fixed inputs")
-    sources = X if isinstance(X, Mapping) else {"X": X}
-    designs = _names(tuple(sources), "Designs")
+    designs = _names(designs, "Designs")
     if not designs:
         raise ValueError("Supply at least one design.")
-    matrices, counts, _ = zip(*(_snapshot(sources[k]) for k in designs))
-    if len(set(counts)) != 1:
-        raise ValueError("All designs must have the same number of rows.")
-    n = counts[0]
-    frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
+    coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
+    fixed, rows = _names(fixed, "Fixed inputs"), _names(rows, "Rows")
+    if "outputs" in coefficients + rows:
+        raise ValueError("The name 'outputs' is reserved for output selection.")
+    slots, literals, program = _compile(fun, coefficients, fixed + rows, designs)
+    return _CompiledRows(designs, coefficients, fixed, rows, slots, literals, program)
 
-    def bind(fun, coefficients="b", rows=()):
-        coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
-        rows = _names(rows, "Rows")
-        dynamic = coefficients + rows
-        if "outputs" in dynamic:
-            raise ValueError("The name 'outputs' is reserved for output selection.")
-        slots, literals, program = _compile(fun, coefficients, fixed_names + rows, designs)
+
+class _CompiledRows(NamedTuple):
+    designs: tuple
+    coefficients: tuple
+    fixed: tuple
+    rows: tuple
+    slots: dict
+    literals: tuple
+    program: RowProgram
+
+    def bind(self, X, fixed=None):
+        """Bind by declared names, independent of the mapping's insertion order."""
+        if len(self.designs) == 1 and not isinstance(X, Mapping):
+            X = {self.designs[0]: X}
+        return self._bind(_OwnedRows(X, fixed))
+
+    def _bind(self, data):
+        if data.designs.keys() != set(self.designs) or data.fixed.keys() != set(self.fixed):
+            raise ValueError("Supply exactly the declared design and fixed input names.")
+        program = self.program
+        matrices = tuple(data.designs[k] for k in self.designs)
+        frozen = tuple(data.fixed[k] for k in self.fixed)
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
-        labels = tuple(slots)
+        dynamic = self.coefficients + self.rows
+        labels = tuple(self.slots)
 
         def step(*, outputs=None, **values):
-            if len(values) != len(dynamic) or any(k not in values for k in dynamic):
+            if values.keys() != set(dynamic):
                 raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
             names = labels if outputs is None else _names(outputs, "Outputs")
-            if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
+            if not names or len(set(names)) != len(names) or any(k not in self.slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            betas = tuple(_column(values[k], None, k) for k in coefficients)
-            outside = matrices + betas + frozen + tuple(_column(values[k], n, k) for k in rows) + literals
-            result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), [slots[k] for k in names])
+            selected = [self.slots[k] for k in names]
+            betas = tuple(_column(values[k], None, k) for k in self.coefficients)
+            if data.remote:
+                betas = tuple(map(_row_operand, betas))
+            inputs = tuple(data.column(values[k], k) for k in self.rows)
+            outside = matrices + betas + frozen + inputs + self.literals
+            if data.remote:
+                from ._row_sql import execute
+
+                columns = tuple(outside[-1 - i] for i in program.inputs)
+                result = execute(program, selected_designs, columns, selected)
+            else:
+                result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), selected)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
@@ -343,4 +353,54 @@ def _own_rows(X, fixed=None):
 
         return step
 
-    return bind
+
+class _OwnedRows:
+    """Keep local snapshots or remote references reusable across functions."""
+
+    def __init__(self, X, fixed):
+        fixed = {} if fixed is None else fixed
+        if not isinstance(fixed, Mapping):
+            raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
+        keys = _names(tuple(fixed), "Fixed inputs")
+        sources = X if isinstance(X, Mapping) else {"X": X}
+        names = _names(tuple(sources), "Designs")
+        if not names:
+            raise ValueError("Supply at least one design.")
+        matrices = tuple(unwrap(sources[k]) for k in names)
+        self.remote = any(isinstance(x, RemoteDesign) for x in matrices)
+        if self.remote:
+            from ._row_sql import validate
+
+            if not all(isinstance(x, RemoteDesign) for x in matrices):
+                raise TypeError("Use all local or all remote designs.")
+            validate(matrices)
+            self.anchor = matrices[0]
+        else:
+            matrices, counts, _ = zip(*map(_snapshot, matrices))
+            if len(set(counts)) != 1:
+                raise ValueError("All designs must have the same number of rows.")
+            self.n = counts[0]
+        self.designs = dict(zip(names, matrices))
+        self.fixed = {k: self.column(fixed[k], k, freeze=True) for k in keys}
+
+    def column(self, value, name, freeze=False):
+        if self.remote:
+            from ._row_sql import column_sql
+
+            column_sql(self.anchor, value)
+            return value
+        a = _column(value, self.n, name)
+        return _freeze(a) if freeze else a
+
+    def __call__(self, fun, coefficients="b", rows=()):
+        plan = compile_rows(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
+        return plan._bind(self)
+
+
+def _own_rows(X, fixed=None):
+    return _OwnedRows(X, fixed)
+
+
+def prepare(fun, X, fixed=None, coefficients="b", rows=()):
+    """Compile and bind a function to matrices or DuckDB designs in one call."""
+    return _own_rows(X, fixed)(fun, coefficients, rows)

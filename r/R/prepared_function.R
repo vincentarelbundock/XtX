@@ -1,3 +1,19 @@
+xtx_recipe_names <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
+
+xtx_row_plan <- function(fun, designs, coefficients, fixed, rows) {
+    if (!length(designs) || !xtx_recipe_names(designs)) stop("Declare design names.")
+    if (!is.null(coefficients) && !xtx_recipe_names(coefficients)) stop("Declare coefficient names or NULL.")
+    if (!is.null(fixed) && !xtx_recipe_names(fixed)) stop("Declare fixed input names.")
+    if (!xtx_recipe_names(rows)) stop("Declare row inputs with a character vector of names.")
+    if ("outputs" %in% c(coefficients, rows)) stop("The name 'outputs' is reserved for output selection.")
+    code <- xtx_recipe_function(fun, coefficients, c(fixed, rows), designs)
+    code$design_names <- designs
+    code$coefficients <- coefficients
+    code$fixed <- fixed
+    code$rows <- rows
+    code
+}
+
 ## Inspect syntax only. Neither call the supplied function nor look up its
 ## values. Input and assignment names are the entire row vocabulary.
 xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {

@@ -1,65 +1,89 @@
-## R owns the operands and instructions of a prepared function.
-## Dense snapshots carry a private validation marker, never a data pointer.
+## Compile once from names alone. The returned binder can own different
+## matrices or refer to DuckDB designs without revisiting the function.
+xtx_compile_rows <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
+    code <- xtx_row_plan(fun, designs, coefficients, fixed, rows)
+    fun <- NULL
+    function(X, fixed = list()) {
+        data <- xtx_row_data(X, fixed, code$design_names)
+        xtx_bind_rows(code, data)
+    }
+}
+
 xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character()) {
     bind <- xtx_own_rows(X, fixed)
     bind(fun, coefficients, rows)
 }
 
-## Only the snapshot owns the data. Several functions can be compiled
-## against it without a new copy or a scan of the original variables.
+## Conversely, own the data once and bind several functions to it.
 xtx_own_rows <- function(X, fixed = list()) {
+    data <- xtx_row_data(X, fixed)
+    X <- fixed <- NULL
+    function(fun, coefficients = "b", rows = character()) {
+        code <- xtx_row_plan(fun, names(data$X), coefficients, names(data$fixed), rows)
+        xtx_bind_rows(code, data)
+    }
+}
+
+xtx_row_data <- function(X, fixed, designs = "X") {
     if (typeof(fixed) != "list" || is.object(fixed) || !is.null(dim(fixed)) ||
         (length(fixed) && (is.null(names(fixed)) || anyDuplicated(names(fixed)) || anyNA(names(fixed)) || any(!nzchar(names(fixed)))))) {
         stop("Fixed inputs must be a named list.")
     }
-    if (!is.list(X) || is.object(X)) X <- list(X = X)
+    if (!is.list(X) || is.object(X)) {
+        if (length(designs) != 1L) stop("Supply a named list of designs.")
+        X <- setNames(list(X), designs)
+    }
     if (!length(X) || is.null(names(X)) || anyNA(names(X)) || any(!nzchar(names(X))) || anyDuplicated(names(X))) {
         stop("Supply a single design or a named list of designs.")
+    }
+    remote <- vapply(X, xtx_is_remote, NA)
+    if (any(remote)) {
+        if (!all(remote) || any(vapply(X, function(x) xtx_is_sub(x) || xtx_is_db(xtx_con(x)), NA))) {
+            stop("Remote inputs require all designs to be DuckDB designs.")
+        }
+        return(list(X = X, fixed = fixed, remote = TRUE))
     }
     X <- lapply(X, xtx_own_design)
     sizes <- vapply(X, `[[`, 0, "n")
     n <- sizes[[1L]]
     if (any(sizes != n)) stop("All designs must have the same number of rows.")
-    X <- lapply(X, `[[`, "design")
     for (k in names(fixed)) xtx_recipe_column(fixed[[k]], n, k)
-    fixed <- .Call(C_xtx_snapshot, fixed)
+    list(X = lapply(X, `[[`, "design"), fixed = .Call(C_xtx_snapshot, fixed), remote = FALSE, n = n)
+}
 
-    function(fun, coefficients = "b", rows = character()) {
-        strings <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
-        if (!is.null(coefficients) && !strings(coefficients)) stop("Declare coefficient names or NULL.")
-        if (!strings(rows)) stop("Declare row inputs with a character vector of names.")
-        dynamic <- c(coefficients, rows)
-        if ("outputs" %in% dynamic) stop("The name 'outputs' is reserved for output selection.")
-        plan <- xtx_recipe_function(fun, coefficients, c(names(fixed), rows), names(X))
-        fun <- NULL  # Do not retain the author's environment.
+xtx_bind_rows <- function(code, data) {
+    if (!setequal(names(data$X), code$design_names) || !setequal(names(data$fixed), code$fixed)) {
+        stop("Supply the declared designs and fixed inputs by name.")
+    }
+    data$X <- data$X[code$design_names]
+    data$fixed <- data$fixed[code$fixed]
+    dynamic <- c(code$coefficients, code$rows)
+    labels <- names(code$outputs)
+    run <- if (data$remote) xtx_run_sql_rows else xtx_run_rows
 
-        labels <- names(plan$outputs)
-
-        function(..., outputs = NULL) {
-            values <- list(...)
-            keys <- names(values)
-            if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
-                stop("Supply each dynamic input once by name: ", paste(dynamic, collapse = ", "), ".")
-            }
-            for (i in seq_along(coefficients)) {
-                key <- coefficients[[i]]
-                xtx_recipe_column(values[[key]], NULL, key)
-                values[[key]] <- as.double(values[[key]])
-            }
-            for (k in rows) xtx_recipe_column(values[[k]], n, k)
-
-            if (is.null(outputs)) outputs <- labels
-            if (!strings(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
-                stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
-            }
-            selected <- plan$outputs[outputs]
-            inputs <- c(X, values[coefficients], fixed, values[rows], plan$constants)
-            ans <- xtx_run_rows(plan, inputs[-plan$designs], inputs[-plan$columns], selected)
-            if (is.null(ans)) {
-                stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
-            }
-            setNames(ans, outputs)
+    function(..., outputs = NULL) {
+        values <- list(...)
+        keys <- names(values)
+        if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
+            stop("Supply each dynamic input once by name: ", paste(dynamic, collapse = ", "), ".")
         }
+        for (key in code$coefficients) {
+            xtx_recipe_column(values[[key]], NULL, key)
+            values[[key]] <- as.double(values[[key]])
+        }
+        if (!data$remote) for (k in code$rows) xtx_recipe_column(values[[k]], data$n, k)
+
+        if (is.null(outputs)) outputs <- labels
+        if (!xtx_recipe_names(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
+            stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
+        }
+        selected <- code$outputs[outputs]
+        inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
+        ans <- run(code, inputs[-code$designs], inputs[-code$columns], selected)
+        if (is.null(ans)) {
+            stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
+        }
+        setNames(ans, outputs)
     }
 }
 
