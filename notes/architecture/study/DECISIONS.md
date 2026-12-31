@@ -1,5 +1,7 @@
 # Decisions from the local workload study
 
+[Continuous formula benchmarks and the eight-response regression](continuous.md) cover the later explorer run and the change to cancellation screening.
+
 The baseline and methodology are in the [study overview](README.md). Compare `63eaacdf` with `1051df11` on the same machine. **All ratios here divide previous time by revised time.** A ratio above one is faster. The comparison to main in the overview answers a separate question.
 
 ## Adopt whole-column grouped sums
