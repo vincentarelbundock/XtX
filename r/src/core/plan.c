@@ -88,7 +88,7 @@ static int reduces(const plan *P, int i)
     return P->graph[P->at[i] + 1];
 }
 
-static int has(const plan *P, int i, int flag) { return P->state[i] & flag; }
+static int has(const plan *P, int i, int flag) { return P->state && (P->state[i] & flag); }
 static int pending(const plan *P, int i) { return P->stage[i] >= 0 && !P->over[i]; }
 
 /* What the host said of a value: NULL for an operation that has not run. */
@@ -367,7 +367,9 @@ static int compile(program *A, int i, int depth, term *out)
         return 1;
     }
     int op = kind(P, i), n = arity(P, i);
-    if (depth++ > XTX_EXPR_MAX || !pending(P, i) || P->copy[i] >= 0 || P->stage[i] != 0) return 0;
+    if (depth++ > XTX_EXPR_MAX) return 0;
+    /* Only a scheduled block can have previously computed dependencies. */
+    if (P->state && (!pending(P, i) || P->copy[i] >= 0 || P->stage[i] != 0)) return 0;
     if (op == XTX_OP_SAME && n == 1) {
         if (!compile(A, input(P, i, 0), depth, out)) return 0;
     } else if (op == XTX_OP_COLUMN && n == 1) {
@@ -438,7 +440,7 @@ static int compile_rows(program *A, int gram_id, int cross_id, int *sum_id)
     }
     term h = {-1,0,0}, g = {-1,0,0}, s = {-1,0,0};
     if (gram_id >= 0 && (!compile(A,wg,0,&h) || (!A->slots && !h.ndim) ||
-                         (A->by != NONE && !is_number(h.type)))) return 0;
+                         ((A->slots || A->by != NONE) && !is_number(h.type)))) return 0;
     if (cross_id >= 0 && (!compile(A,y,0,&g) || !g.ndim || !is_number(g.type))) return 0;
     xtx_row_program *code = &A->builder.code;
     if (!A->slots && *sum_id < 0) {
@@ -446,7 +448,8 @@ static int compile_rows(program *A, int gram_id, int cross_id, int *sum_id)
         if ((gram_id < 0 || cross_id < 0) && code->nodes == code->inputs) return 0;
         *sum_id = related(P,A->mark);
     }
-    if (*sum_id >= 0 && (!compile(A,input(P,*sum_id,0),0,&s) || !s.ndim || s.type == XTX_VALUE_INTEGER))
+    if (*sum_id >= 0 && (!compile(A,input(P,*sum_id,0),0,&s) || !s.ndim || s.type == XTX_VALUE_INTEGER ||
+                         (A->slots && !is_number(s.type))))
         return 0;
     code->g = g.step;
     code->h = h.step;
@@ -462,7 +465,7 @@ static void write_rows(program *A, int a, int b, int sum)
     plan *P = A->P;
     const xtx_row_program *code = &A->builder.code;
     int at = begin(P, XTX_STEP_ROWS);
-    int head[] = {a, b, sum, A->design, A->coef, code->g, code->h, code->sum,
+    int head[] = {a, b, sum, A->design, code->uses_eta ? A->coef : NONE, code->g, code->h, code->sum,
                   A->ndim, A->logical, code->inputs};
     for (size_t j = 0; j < sizeof head / sizeof *head; j++) put(&P->out, head[j]);
     for (int j = 0; j < code->inputs; j++) put(&P->out, code->slots[j]);
@@ -481,13 +484,12 @@ int *xtx_plan_function(int size, const int *graph, int columns, int literals,
     strcpy(error,"Invalid row graph or input count");
     if (!graph || !size_out || size <= 0 || columns < 0 || columns > XTX_EXPR_MAX ||
         literals < 0 || literals > XTX_EXPR_MAX - columns || (literals && !values)) return NULL;
-    int at[LIMIT], copy[LIMIT], mark[LIMIT] = {0}, memo[LIMIT], zero[LIMIT] = {0};
+    int at[LIMIT], mark[LIMIT] = {0}, memo[LIMIT];
     int slots[XTX_EXPR_MAX];
     /* Dimensions are symbolic until binding. Only rank matters here. */
     xtx_value outside[XTX_EXPR_MAX+2] = {{XTX_VALUE_DESIGN,2,0,0,0,0},
                                         {XTX_VALUE_DOUBLE,1,0,1,0,0}};
-    plan P = {.graph=graph, .at=at, .outside=outside, .state=zero, .stage=zero,
-              .over=zero, .copy=copy, .mark=mark, .memo=memo};
+    plan P = {.graph=graph, .at=at, .outside=outside, .mark=mark, .memo=memo};
     if (!read_graph(&P,size,2+columns+literals,LIMIT)) return NULL;
     for (int i = 0; i < columns + literals; i++) {
         int slot = i;
@@ -503,27 +505,12 @@ int *xtx_plan_function(int size, const int *graph, int columns, int literals,
     }
 
     int outputs[3] = {-1,-1,-1};
-    program A = {.P=&P, .design=-1, .coef=-2, .slots=slots, .mark=1};
-    /* Check every assignment, even when it feeds no selected output. */
+    /* Discover roots only. compile_rows owns the sole dependency walk. */
     strcpy(error,"Invalid row expression or operands");
     for (int i = 0; i < P.n; i++) {
-        copy[i] = -1;
         int k = kind(&P,i), n = arity(&P,i);
-        term result;
-        if (k != XTX_OP_SUM && k != XTX_OP_CROSS && k != XTX_OP_GRAM) {
-            if (!compile(&A,i,0,&result)) return NULL;
-            continue;
-        }
+        if (k != XTX_OP_SUM && k != XTX_OP_CROSS && k != XTX_OP_GRAM) continue;
         if (k == XTX_OP_SUM ? n != 1 : n != 2 || input(&P,i,0) != -1) return NULL;
-        if (!compile(&A,input(&P,i,n-1),0,&result)) return NULL;
-        if (result.type == XTX_VALUE_LOGICAL) {
-            strcpy(error,"Use a comparison as a numeric mask before reduction");
-            return NULL;
-        }
-        if (k != XTX_OP_GRAM && !result.ndim) {
-            strcpy(error,"A sum or transpose product must reduce a row vector");
-            return NULL;
-        }
         int j = k == XTX_OP_GRAM ? 0 : k == XTX_OP_CROSS ? 1 : 2;
         if (outputs[j] >= 0) {
             strcpy(error,"Duplicate reduction kind");
@@ -532,7 +519,7 @@ int *xtx_plan_function(int size, const int *graph, int columns, int literals,
         outputs[j] = i;
     }
     if (outputs[0] < 0 && outputs[1] < 0 && outputs[2] < 0) return NULL;
-    program request = {.P=&P, .design=-1, .coef=-2, .slots=slots, .mark=2};
+    program request = {.P=&P, .design=-1, .coef=-2, .slots=slots, .mark=1};
     if (!compile_rows(&request,outputs[0],outputs[1],&outputs[2])) return NULL;
     put(&P.out,0);
     write_rows(&request,outputs[0],outputs[1],outputs[2]);
