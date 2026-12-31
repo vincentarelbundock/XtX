@@ -37,7 +37,7 @@ def pairs(names):
     for key, data in group([r for name in names for r in read(name)], KEY).items():
         row = dict(zip(KEY,key))
         blocks = group(data, ['build','order'])
-        assert len(blocks) == (4 if names[0] in ('pairs','repeat') else 2)
+        assert len(blocks) == (4 if names[0] in ('pairs','repeat','wide') else 2)
         for build in ('base','candidate'):
             reps = [z for (b,i),z in blocks.items() if b == build]
             assert len(reps)*2 == len(blocks)
@@ -176,5 +176,9 @@ if __name__ == '__main__':
         repeats = list(pairs(['repeat']))
         assert len(repeats) == 120
         save('repeat-summary',repeats)
+    if (D/'wide.tsv').exists():
+        wide = list(pairs(['wide']))
+        assert len(wide) == 20
+        save('wide-summary',wide)
     save('comparisons',records)
     figures(records)

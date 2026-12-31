@@ -30,6 +30,10 @@ def manifest():
     for i,(n,p,g) in enumerate([(65539,16,7),(65539,16,511),(98317,61,7),(98317,61,1024)]):
         yield 'focus',81002+i,'continuous',n,p,g,0,i%2
 
+    # Fresh seeds for a variable short-wide result. No tuning on these cases.
+    for seed in [73977,73978]:
+        yield 'wide',seed,'continuous',1024,512,511,0,0
+
 
 def cases():
     for i,(split,seed,layout,n,p,g,sign,skew) in enumerate(manifest()):
@@ -41,7 +45,7 @@ def cases():
 def arms(split):
     if split == 'scale':
         return [(t,1) for t in (1,2,3,4,8,0)] + [(1,4),(4,4),(8,8)]
-    if split in ('smoke','repeat'):
+    if split in ('smoke','repeat','wide'):
         return [(4,1)]
     return [(1,1),(4,1)]
 

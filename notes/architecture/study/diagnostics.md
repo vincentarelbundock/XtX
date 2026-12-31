@@ -2,7 +2,7 @@
 
 Use this only for differential checks. Counter updates and printing perturb timings. Use the clean build for performance measurements.
 
-From the root of the architecture worktree on `experiment/architecture`, start with a fresh private copy of the synced R package. The generator refuses a target outside the ignored `.arch/` tree, symlinked or hard-linked source files, stale or modified copies, and ambiguous insertion points. It validates both inputs before writing either one. Run it again only on fresh copies.
+From the repository root, start with a fresh private copy of the synced R package. The generator refuses a target outside the ignored `.arch/` tree, symlinked or hard-linked source files, copies differing from the selected commit (HEAD by default), and ambiguous insertion points. It validates both inputs before writing either one. Run it again only on fresh copies.
 
 ```sh
 ulimit -c 0

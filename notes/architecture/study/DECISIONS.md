@@ -74,6 +74,36 @@ The initial four-worker million-row replay at width 128 measured Python group su
 - **Defer** switching the score to an ordinary BLAS dot product, packing all general accumulators or changing summation intervals. The new [joint profile](results/candidate-joint.txt) shows the compensated row loop remains expensive. The measurements do not establish equivalent error or a transferable gain for a replacement.
 - **Defer** alternate scheduling floors, selected-product and sparse quadratic thresholds. The [earlier threshold trials](../../optimization-audit/thresholds/README.md) and current shape probes are development evidence. No new selector, solver tolerance or worker default was fitted. A fresh factorial ablation of all historical constants, a second machine, quota tests and a full covering array over storage types remain outside this pass.
 
+### Which changes held up
+
+The [follow-up](results/repeat-summary.tsv) covers 120 comparisons on ten existing inputs. It includes both directions of unexpected changes. Each build runs twice in randomized ABBA or BAAB order, five warm measurements per process. Keep these separate from the broad panel because the cases were selected after seeing that panel. The largest scaled error was below 9.4e-13.
+
+| Four workers, one BLAS thread | Previous ms | Revised ms |
+|---|---:|---:|
+| Python, 1M × 128, dense grouped sum | 1008.58 | 17.50 |
+| R, 1M × 128, dense grouped sum | 48.65 | 17.87 |
+| Python, 1M × 128, prepared Gram and score | 232.32 | 226.36 |
+| R, 1M × 128, prepared Gram and score | 258.82 | 242.24 |
+| Python, 1M × 128, separate calls | 233.88 | 234.47 |
+| R, 100k × 128, separate calls | 31.68 | 31.21 |
+| Python, 1M × 128 interaction, eight responses | 19.21 | 18.17 |
+
+The two separate-call losses above 30 ms in the pilot did not recur. The 1M dense grouped sum consumed about 1006 versus 70 CPU ms in Python and 49 versus 72 CPU ms in R. At 65537 × 64, R group sums went from 2.28 to 2.50 ms at eight workers and 2.53 to 2.69 ms at the default. These small slowdowns and added CPU cost are the price of allowing the existing worker policy to parallelize columns. There is no new machine-specific cutoff.
+
+One short-wide Python weighted Gram had the largest loss in the confirmation panel, 4.71 to 13.08 ms. The revised process medians were 21.07 and 5.08 ms. The two reference process medians were 4.77 and 4.65 ms when rounded to two decimals. See the [individual observations](results/repeat.tsv). Timing variation also affected unchanged factor kernels. No speedup claim for those kernels is based on this panel.
+
+[Two fresh seeds](results/wide-summary.tsv) each used 11 warm observations in each of four processes per host at 1024 × 512. The Python ordinary weighted Gram measured 4.95 versus 4.69 ms and 4.95 versus 4.80 ms. The large initial Python loss did not repeat. The R control measured 6.29 versus 6.22 ms and 4.62 versus 6.46 ms. The latter regression remains unresolved. This is the borrowed-design control, where the range checks still run. The evidence does not justify a new short-wide route.
+
+## Verification
+
+The timed implementation at `1051df11` passed 29062 R checks in 160 files, with no worker exceptions. Python reported 4812 passed, 344 skipped and 83 warnings. The R launcher used four workers, with two XtX threads per worker and an exception log. The Python launcher used three pytest workers, two XtX threads each and an OpenMP limit of four. The default-thread issue previously seen under an OpenMP limit of two was outside this change.
+
+The two bindings agreed on 2800 results across 50 seeds in memory and DuckDB. Both estimator checks, the exact-rational review and the disposable XtX.fit rehearsal passed. Independent dense and factor checks had maximum scaled discrepancies below 1.1e-15 and 1.9e-16 respectively. The near-collinear check remains less accurate. With condition number about 28119 it measured scaled gaps of 1.58e-7 in R and 1.86e-8 in Python. The sanitizer build exercised the C core through Python with address and undefined-behavior checks, leak detection off, 131 tests passed and one database test deselected.
+
+The separate R interrupt check found a missed poll between batches of structured response columns. At one and four workers the 30000-response product exceeded its deadline and finished before the host regained control. In `d01018a9` the calling thread polls between completed batches after releasing scratch. The timed panels use at most eight simultaneous responses in their core comparisons. The extra poll applies only when there is another batch after the first 128 columns.
+
+The [one-worker](results/interrupt-1.txt) and [four-worker](results/interrupt-4.txt) reruns passed the response test and 17 other probes. The original group contrast input was too fast to time, so the separate probe repeats the levels 128 times and passed at both settings. Python delivered two signals before the large product finished and then returned the expected 129-column product. After this last production change the targeted checks covered 5010 R results and 208 Python tests. All 2800 cross-language comparisons and 131 sanitizer tests passed again, as did the Python signal and recovery probes under sanitizers. The full suites above cover the preceding optimization build.
+
 ## Reproduce the candidate
 
 After the commands in the [overview](README.md), run sequentially from the same shell. Use a clean checkout of the candidate or a later revision containing the study scripts. Keep the frozen packages in distinct directories.
@@ -92,7 +122,19 @@ bash "$s/sample.sh" candidate
 "$py" "$s/run.py" shapes shape candidate 2
 "$py" "$s/supplement.py" candidate trace extra blas
 "$py" "$s/run.py" repeat repeat base,candidate,candidate,base 5
+"$py" "$s/run.py" wide wide base,candidate,candidate,base 11
 bash "$s/sanitize.sh" candidate
+bash "$s/build.sh" d01018a9 final
+export R_LIBS="$PWD/.arch/study/final/lib"
+export PYTHONPATH="$PWD/.arch/study/final/src/python/src"
+export OMP_NUM_THREADS=4
+for t in 1 4; do
+    Rscript --vanilla tools/check-interrupts.R "$t"
+    Rscript --vanilla "$s/interrupt.R" "$t"
+    "$py" "$s/interrupt.py" "$t"
+done
+"$py" tools/compare-languages.py
+bash "$s/sanitize.sh" final
 ```
 
 The runner writes under `.arch/study`. The [summary script](summarize.py) reads the published TSVs in `results`. To regenerate tables and plots for an independent run, pass that run's data directory as its sole argument. Plotting requires Matplotlib.
