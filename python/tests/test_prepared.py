@@ -288,7 +288,15 @@ def test_invalid_dependencies_and_shapes_rejected_before_invocation():
         eta = X @ b
         return dict(value=np.sum(eta * 1e999))
 
-    for fun in (rebound, indexing, reduced_operand, repeated_reduction, wrong_domain, nonfinite_literal):
+    def rounded_integer(X, b):
+        return dict(value=np.sum(X @ b + (9007199254740993 - 9007199254740992)))
+
+    def invalid_unused_product(X, b):
+        eta = X @ b
+        bad = X.T @ 1.
+        return dict(value=np.sum(eta))
+
+    for fun in (invalid_unused_product, rounded_integer, rebound, indexing, reduced_operand, repeated_reduction, wrong_domain, nonfinite_literal):
         with pytest.raises(ValueError):
             prepare(fun, np.ones((3, 2)))
 
@@ -302,7 +310,7 @@ def test_input_output_names_and_shapes():
     with pytest.raises(ValueError):
         prepare(poisson, X, fixed={"y": y[:-1]}, coefficients="beta", rows=["offset"])
     step = prepare(poisson, X, fixed={"y": y}, coefficients="beta", rows=["offset"])
-    for changes in ({"beta": y}, {"offset": b}, {"offset": X}, {"unknown": b}, {"y": y},
+    for changes in ({"beta": b[:, None]}, {"offset": offset[:, None]}, {"beta": y}, {"offset": b}, {"offset": X}, {"unknown": b}, {"y": y},
                     {"outputs": ["no_such_output"]}, {"outputs": ["slope", "slope"]}, {"outputs": []}):
         with pytest.raises(ValueError):
             step(**({"beta": b, "offset": offset} | changes))
@@ -313,8 +321,8 @@ def test_input_output_names_and_shapes():
 
 def test_prepared_wide_float_columns_and_coefficients():
     X = np.array([[True, False], [True, True], [False, True]])
-    b = np.array([[2], [3]], dtype=np.longdouble)
-    z = np.arange(6, dtype=np.longdouble)[::2, None]
+    b = np.array([2, 3], dtype=np.longdouble)
+    z = np.arange(6, dtype=np.longdouble)[::2]
 
     def products(X, b, z):
         eta = X @ b

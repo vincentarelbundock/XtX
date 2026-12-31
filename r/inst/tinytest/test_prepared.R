@@ -71,7 +71,9 @@ local({
         check(first, ref)
         first$gradient[] <- 0
         first$hessian[] <- 0
-        check(step(b = matrix(b), offset = matrix(offset), a = matrix(a)), ref)
+        expect_error(step(b = matrix(b), offset = offset, a = a))
+        expect_error(step(b = b, offset = matrix(offset), a = a))
+        expect_error(step(b = b, offset = offset, a = matrix(a)))
     }
 
     ## Independent decimal references for exp(-x), rounded to binary64.

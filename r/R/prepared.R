@@ -74,7 +74,7 @@ xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = 
 
 xtx_recipe_column <- function(x, size, name) {
     if (is.object(x) || !(is.double(x) || is.integer(x) || is.logical(x)) ||
-        length(x) != size || (!is.null(dim(x)) && !(is.matrix(x) && ncol(x) == 1L))) {
-        stop("Input '", name, "' must be a numeric vector or single column of length ", size, ".")
+        length(x) != size || !is.null(dim(x))) {
+        stop("Input '", name, "' must be a numeric vector of length ", size, ".")
     }
 }

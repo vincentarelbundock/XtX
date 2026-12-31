@@ -28,9 +28,9 @@ def _names(value, what):
 def _column(value, length, name):
     if isinstance(value, (np.ndarray, tuple, list)):
         a = np.asanyarray(value)
-        if a.dtype.kind in "biuf" and a.shape in ((length,), (length, 1)):
+        if a.dtype.kind in "biuf" and a.shape == (length,):
             return a
-    raise ValueError(f"Input {name!r} must be a numeric vector or single column of length {length}.")
+    raise ValueError(f"Input {name!r} must be a numeric vector of length {length}.")
 
 
 def _bind(a):
@@ -39,8 +39,7 @@ def _bind(a):
         return a
     if np.ma.isMaskedArray(a):
         a = a.astype(np.float64, copy=False).filled(np.nan)
-    a = np.asarray(a, dtype=np.float64)
-    return a if a.ndim == 1 else a[:, 0]
+    return np.asarray(a, dtype=np.float64)
 
 
 def _freeze(a):
@@ -91,6 +90,8 @@ def _fail(node, reason):
 def _source(fun, inputs):
     if type(fun) is not FunctionType or fun.__code__.co_name == "<lambda>" or dict.__contains__(vars(fun), "__wrapped__"):
         raise ValueError("Expected a source-defined Python function (def).")
+    if type(fun.__globals__) is not dict or type(fun.__builtins__) is not dict:
+        raise ValueError("Expected plain global and built-in bindings.")
     try:
         tree = ast.parse(dedent(inspect.getsource(fun)))
     except (OSError, TypeError, SyntaxError, RecursionError) as err:
@@ -125,7 +126,8 @@ def _verify_source(tree, fun):
         except (SyntaxError, ValueError) as err:
             raise ValueError("Cannot verify function source.") from err
         bodies = [c for c in module.co_consts if isinstance(c, CodeType) and c.co_name == code.co_name]
-        return len(bodies) == 1 and all(getattr(bodies[0], k) == getattr(code, k) for k in fields)
+        return (len(bodies) == 1 and all(getattr(bodies[0], k) == getattr(code, k) for k in fields)
+                and all(type(a) is type(b) for a, b in zip(bodies[0].co_consts, code.co_consts)))
 
     if matches(tree):
         return
@@ -167,11 +169,7 @@ class _Function:
         code = self.fun.__code__
         if name in code.co_varnames or name in code.co_freevars or name in code.co_cellvars:
             return None
-        if dict.__contains__(self.fun.__globals__, name):
-            return dict.get(self.fun.__globals__, name)
-        if isinstance(self.fun.__builtins__, dict):
-            return dict.get(self.fun.__builtins__, name)
-        return None
+        return self.fun.__globals__.get(name, self.fun.__builtins__.get(name))
 
     def call(self, node):
         f = node.func
@@ -197,8 +195,8 @@ class _Function:
                 value = float(node.value)
             except OverflowError:
                 _fail(node, "numeric literal is out of range")
-            if not math.isfinite(value):
-                _fail(node, "numeric literals must be finite")
+            if not math.isfinite(value) or value != node.value:
+                _fail(node, "numeric literal is not representable as a finite double")
             return self.emit("constant", value)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return self.emit("neg", self.row(node.operand))
@@ -225,7 +223,10 @@ class _Function:
         if isinstance(node, ast.Call) and self.call(node) == "sum":
             if node.keywords or len(node.args) != 1:
                 _fail(node, "np.sum expects one row expression")
-            return "sum", self.row(node.args[0])
+            root = self.row(node.args[0])
+            if root in self.scalars:
+                _fail(node, "a sum requires a row vector")
+            return "sum", root
         if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.MatMult)
                 and isinstance(node.left, ast.Attribute) and node.left.attr == "T" and _name(node.left.value, "X")):
             rhs = node.right
@@ -241,7 +242,10 @@ class _Function:
                             _fail(w, "a scalar cannot be indexed as a row vector")
                         return "contract", weight
                 _fail(w, "row weights require an explicit column axis: w[:, None] * X")
-            return "transpose", self.row(rhs)
+            root = self.row(rhs)
+            if root in self.scalars:
+                _fail(node, "a transpose product requires a row vector")
+            return "transpose", root
         return None
 
     def outputs(self, node):
