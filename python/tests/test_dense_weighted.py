@@ -123,3 +123,12 @@ def test_last_panel_rejected_even_after_retry():
         gram, _, _ = _core.tile_expr(M, None, ops, (1.,), -1, 0, -1,
                                       XtX.options()["threads"], prepared)
         np.testing.assert_array_equal(gram, np.full((3, 3), len(M)))
+
+
+def test_only_the_diagonal_overflows_after_cancellation():
+    X = XtX.from_array([[2.**-6, 2.**1000], [-2.**23, 2.**1000], [2.**-6, 2.**1000]])
+    w = np.array([2.**29, 1., 2.**29])
+    # Scaling the second column first would overflow before cancellation.
+    for G in (X.T @ (w[:, None] * X), X.crossprod(weights=w)):
+        assert G[0, 1] == G[1, 0] == 2.**1023
+        assert np.isposinf(G[1, 1])

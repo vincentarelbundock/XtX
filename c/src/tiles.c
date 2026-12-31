@@ -307,18 +307,24 @@ static int weighted_tile(int m, int p, const double *X, int ld, const double *h,
             if (!check || (regular && xtx_core_safe_product(col,m))) {
                 for (int i = 0; i < m; i++) dst[i] = col[i]*h[i];
             } else {
-                /* A finite triple can survive even when one intermediate
-                   overflows or becomes subnormal. Accumulate those terms
-                   with the same exponent handling as the row kernels. */
+                /* If even one scaled entry loses range, accumulate this
+                   column in row order. Pulling only the exceptional terms
+                   ahead of BLAS can overflow before a cancellation. */
+                int exceptional = 0;
                 for (int i = 0; i < m; i++) {
                     if (!isfinite(col[i])) return 0;
-                    double v = col[i]*h[i];
-                    if ((!isfinite(v) || fabs(v) < DBL_MIN) && col[i] && h[i]) {
-                        for (int u = 0; u <= j+k; u++)
-                            H[(xtx_len)(j+k)*p+u] += xtx_weighted_entry(h[i],col[i],X[(xtx_len)u*ld+i]);
-                        v = 0;
+                    dst[i] = col[i]*h[i];
+                    if ((!isfinite(dst[i]) || fabs(dst[i]) < DBL_MIN) && col[i] && h[i])
+                        exceptional = 1;
+                }
+                if (exceptional) {
+                    for (int u = 0; u <= j+k; u++) {
+                        const double *left = X + (xtx_len)u*ld;
+                        double *sum = H + (xtx_len)(j+k)*p+u;
+                        for (int i = 0; i < m; i++)
+                            *sum += xtx_weighted_entry(h[i],col[i],left[i]);
                     }
-                    dst[i] = v;
+                    xtx_zero(dst,m);
                 }
             }
         }

@@ -72,6 +72,16 @@ local({
             expect_identical(G[2, 1], w)
         }
     }
+    ## The scaled second column overflows, but the off-diagonal terms
+    ## are exactly 2^1023, -2^1023, 2^1023 in row order.
+    X <- design_matrix(cbind(c(2^-6, -2^23, 2^-6), rep(2^1000, 3L)))
+    w <- c(2^29, 1, 2^29)
+    for (G in list(crossprod(X, X * w), crossprod(X, weights = w))) {
+        expect_identical(G[1, 1], 2^46 + 2^18)
+        expect_identical(G[1, 2], 2^1023)
+        expect_identical(G[2, 1], 2^1023)
+        expect_identical(G[2, 2], Inf)
+    }
     X <- design_matrix(rbind(c(3, 5), c(0, 0)))
     for (w in c(0.1, 0.1 * 2^-600)) {
         G <- crossprod(X, X * w)
