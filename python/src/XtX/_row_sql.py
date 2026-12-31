@@ -52,7 +52,7 @@ def group_key(base, by):
     return (sql if convert is None else f"CAST(({sql}) AS VARCHAR)"), convert
 
 
-def execute(program, designs, columns, selected, key=None, meat=False):
+def execute(program, designs, columns, selected, key=None, pairs=None):
     base = designs[0]
     inputs = []
     for x in columns:
@@ -64,7 +64,7 @@ def execute(program, designs, columns, selected, key=None, meat=False):
     matrices = tuple(map(design_columns, designs))
     source = _render_nodes(_source(designs + owners), tuple(n for m in matrices for n in m._nodes))
     records = np.ascontiguousarray(program.results[list(selected)])
-    groups = () if key is None else (key[0], meat)
+    groups = () if key is None else (key[0], pairs)
     sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), program.ops, records, *groups)
     try:
         frame = base._query(sql)
@@ -73,7 +73,7 @@ def execute(program, designs, columns, selected, key=None, meat=False):
             raise ValueError("Prepared designs must have the same rows.") from exc
         raise
 
-    grouped = key is not None and not meat
+    grouped = key is not None and pairs is None
     out = []
     if grouped:
         levels = frame.iloc[:, 0]
@@ -91,19 +91,20 @@ def execute(program, designs, columns, selected, key=None, meat=False):
 
     widths = tuple(d.p for d in designs)
     start = 0
+    if pairs is not None:
+        sizes = [widths[left] if left >= 0 else 1 for left in records[:, 1]]
+        for left, right in pairs:
+            p, q = sizes[left], sizes[right]
+            stop = start + p * q
+            out.append(rows[:, start:stop].reshape(p, q, order="F"))
+            start = stop
+        return tuple(out)
     for record in records:
         left, right = record[1:3]
         p = widths[left] if left >= 0 else 1
-        q = p if meat else widths[right] if right >= 0 else 1
+        q = widths[right] if right >= 0 else 1
         stop = start + p * q
-        block = rows[:, start:stop]
-        if grouped:
-            out.append(grouped_result(block, record, widths))
-        elif meat:
-            out.append(block.reshape(p, p, order="F"))
-        elif left < 0:
-            out.append(float(block[0, 0]))
-        else:
-            out.append(grouped_result(block, record, widths)[0])
+        values = grouped_result(rows[:, start:stop], record, widths)
+        out.append(values if grouped else values[0])
         start = stop
     return tuple(out)

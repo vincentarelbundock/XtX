@@ -3,24 +3,24 @@
 xtx_compile_rows <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
     code <- xtx_row_plan(fun, designs, coefficients, fixed, rows)
     fun <- NULL
-    function(X, fixed = list(), by = NULL) {
+    function(X, fixed = list(), by = NULL, then = NULL) {
         data <- xtx_row_data(X, fixed, code$design_names, by)
-        xtx_bind_rows(code, data)
+        xtx_bind_rows(code, data, then)
     }
 }
 
-xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL) {
+xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL, then = NULL) {
     bind <- xtx_own_rows(X, fixed, by)
-    bind(fun, coefficients, rows)
+    bind(fun, coefficients, rows, then)
 }
 
 ## Conversely, own the data once and bind several functions to it.
 xtx_own_rows <- function(X, fixed = list(), by = NULL) {
     data <- xtx_row_data(X, fixed, by = by)
     X <- fixed <- by <- NULL
-    function(fun, coefficients = "b", rows = character()) {
+    function(fun, coefficients = "b", rows = character(), then = NULL) {
         code <- xtx_row_plan(fun, names(data$X), coefficients, names(data$fixed), rows)
-        xtx_bind_rows(code, data)
+        xtx_bind_rows(code, data, then)
     }
 }
 
@@ -62,23 +62,25 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL) {
     list(X = lapply(X, `[[`, "design"), fixed = .Call(C_xtx_snapshot, fixed), remote = FALSE, n = n, by = by)
 }
 
-xtx_bind_rows <- function(code, data) {
+xtx_bind_rows <- function(code, data, then = NULL) {
     if (!setequal(names(data$X), code$design_names) || !setequal(names(data$fixed), code$fixed)) {
         stop("Supply the declared designs and fixed inputs by name.")
     }
     data$X <- data$X[code$design_names]
     data$fixed <- data$fixed[code$fixed]
     dynamic <- c(code$coefficients, code$rows)
-    labels <- names(code$outputs)
-    if ("meat" %in% dynamic) stop("The name 'meat' is reserved for clustered scores.")
-    if (!is.null(data$by) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
+    if (!is.null(then)) {
+        if (is.null(data$by)) stop("Supply a grouping key for then.")
+        then <- xtx_group_products(then, code)
+    }
+    labels <- names(if (is.null(then)) code$outputs else then$outputs)
+    if (!is.null(data$by) && is.null(then) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
     if (!data$remote && !is.null(data$by)) {
         data$by$widths <- data$by$widths[code$design_names][-code$designs]
     }
-    scores <- code$results[2L, ] >= 0L & code$results[3L, ] < 0L
     run <- if (data$remote) xtx_run_sql_rows else xtx_run_rows
 
-    function(..., outputs = NULL, meat = FALSE) {
+    function(..., outputs = NULL) {
         values <- list(...)
         keys <- names(values)
         if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
@@ -90,47 +92,39 @@ xtx_bind_rows <- function(code, data) {
         }
         if (!data$remote) for (k in code$rows) xtx_recipe_column(values[[k]], data$n, k)
 
-        checkmate::assert_flag(meat)
-        if (meat && is.null(data$by)) stop("Clustered scores require a grouping key.")
-        if (is.null(outputs)) outputs <- if (meat) labels[scores[code$outputs]] else labels
+        if (is.null(outputs)) outputs <- labels
         if (!xtx_recipe_names(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
             stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
         }
-        selected <- code$outputs[outputs]
-        if (meat && !all(scores[selected])) stop("Select only score vectors for clustered cross-products.")
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
-        ans <- run(code, inputs[-code$designs], inputs[-code$columns], selected, data$by, meat)
+        designs <- inputs[-code$designs]
+        columns <- inputs[-code$columns]
+        if (is.null(then)) {
+            ans <- run(code, designs, columns, code$outputs[outputs], data$by)
+            if (!is.null(data$by)) outputs <- c("keys", outputs)
+        } else {
+            ## Compact the selected operands once for either backend.
+            results <- then$results[, then$outputs[outputs], drop = FALSE]
+            operands <- then$inputs[results[2:3, ] + 1L]
+            selected <- unique(operands)
+            pairs <- match(operands, selected) - 1L
+            if (data$remote) {
+                ans <- xtx_run_sql_rows(code, designs, columns, selected, data$by, pairs)
+            } else {
+                ans <- xtx_run_rows(code, designs, columns, selected, data$by, raw = TRUE)
+                if (!is.null(ans)) {
+                    results[2:3, ] <- pairs
+                    outer <- then
+                    outer$results <- results
+                    ans <- xtx_run_rows(outer, ans, list())
+                }
+            }
+        }
         if (is.null(ans)) {
             stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
         }
-        if (!is.null(data$by) && !meat) outputs <- c("keys", outputs)
         setNames(ans, outputs)
     }
-}
-
-xtx_own_design <- function(X) {
-    if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
-        stop("Expected a plain local design or numeric matrix.")
-    }
-    if (inherits(X, "xtx_matrix") && !is.null(X$dense)) X <- X$dense
-    if (inherits(X, "xtx_matrix")) {
-        ## Retain the layout and values, without the formula environment,
-        ## source data or a validation cached by the original design.
-        X <- structure(list(
-            setup = .Call(C_xtx_snapshot, X$setup),
-            vars = .Call(C_xtx_snapshot, X$vars),
-            n = X$n, path = X$path, cache = new.env(parent = emptyenv())
-        ), class = "xtx_matrix")
-        attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
-        if (!length(X$vars) || !xtx_struct_ok(X)) stop("Unsupported structured design layout or product range.")
-    } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
-        stop("Expected a plain local design or numeric matrix.")
-    }
-    n <- nrow(X)
-    p <- ncol(X)
-    if (!n || !p) stop("The design must have at least one row and one column.")
-    if (!inherits(X, "xtx_matrix")) X <- .Call(C_xtx_dense_snapshot, X)
-    list(design = X, n = n, p = p)
 }
 
 xtx_recipe_column <- function(x, size, name) {

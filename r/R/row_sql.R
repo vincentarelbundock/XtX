@@ -1,6 +1,6 @@
 ## Lower a prepared row program over a single DuckDB relation. Distinct
 ## formulas may share the relation without sharing their design IDs.
-xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL, meat = FALSE) {
+xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL, pairs = NULL) {
     results <- code$results
     if (!is.null(selected)) results <- results[, selected, drop = FALSE]
     D <- designs[[1L]]
@@ -69,10 +69,10 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     names(nodes) <- vapply(nodes, `[[`, "", "id")
     source <- xtx_root_render(src, nodes)$select
     query <- .Call(C_xtx_c_rows_sql, source, lapply(parts, `[[`, "sql"), inputs, code$ops,
-                   as.integer(results), by, meat)
+                   as.integer(results), by, pairs)
     if (is.null(query)) stop("Unsupported prepared row program for DuckDB.")
     result <- xtx_query_now(D, query)
-    grouped <- !is.null(by) && !meat
+    grouped <- !is.null(by) && is.null(pairs)
     if (grouped) {
         keys <- result[[1L]]
         if (anyNA(keys)) stop("Missing grouping keys in prepared DuckDB reduction.")
@@ -80,7 +80,11 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     }
     shape <- c(1L, unname(widths))
     nr <- shape[results[2L, ] + 2L]
-    nc <- if (meat) nr else shape[results[3L, ] + 2L]
+    nc <- shape[results[3L, ] + 2L]
+    if (!is.null(pairs)) {
+        nc <- nr[pairs[c(FALSE, TRUE)] + 1L]
+        nr <- nr[pairs[c(TRUE, FALSE)] + 1L]
+    }
     ends <- cumsum(as.double(nr) * nc)
     if ((!grouped && nrow(result) != 1L) || ncol(result) != sum(nr * nc)) {
         stop("Unexpected DuckDB reduction dimensions.")
@@ -91,7 +95,7 @@ xtx_run_sql_rows <- function(code, designs, columns, selected = NULL, by = NULL,
     z <- lapply(seq_along(ends), function(i) {
         j <- seq.int(ends[i] - nr[i] * nc[i] + 1, ends[i])
         v <- values[, j, drop = !grouped]
-        if (!grouped && (meat || results[3L, i] >= 0L)) dim(v) <- c(nr[i], nc[i])
+        if (!grouped && (!is.null(pairs) || results[3L, i] >= 0L)) dim(v) <- c(nr[i], nc[i])
         v
     })
     if (grouped) xtx_grouped_rows(z, keys, results, widths) else z

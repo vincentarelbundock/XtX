@@ -463,7 +463,12 @@ local({
     }
     bind <- XtX:::xtx_compile_rows(moments, fixed = "y", rows = "w")
     b <- c(0.25, -0.5)
-    check <- function(step, weight, M, d) {
+    products <- function(score, loss) {
+        list(G = crossprod(score), H = crossprod(score, loss),
+             K = crossprod(loss, score), L = crossprod(loss))
+    }
+    check <- function(X, response, by, weight, M, d) {
+        step <- bind(X, fixed = list(y = response), by = by)
         keys <- sort(unique(d$cluster))
         score <- matrix(0, length(keys), ncol(M))
         gram <- array(0, c(length(keys), ncol(M), ncol(M)))
@@ -479,10 +484,21 @@ local({
         expect_identical(names(got), c("keys", "loss", "score", "gram"))
         expect_equal(got, list(keys = keys, loss = loss, score = score, gram = gram))
         expect_equal(step(b = b, w = weight, outputs = c("gram", "loss")), got[c("keys", "gram", "loss")])
-        expected_meat <- list(score = crossprod(score))
-        expect_equal(step(b = b, w = weight, outputs = "score", meat = TRUE), expected_meat)
-        expect_equal(step(b = b, w = weight, meat = TRUE), expected_meat)
-        expect_error(step(b = b, w = weight, outputs = "gram", meat = TRUE))
+        clustered <- bind(X, fixed = list(y = response), by = by, then = products)
+        expected <- products(score, matrix(loss))
+        expect_equal(clustered(b = b, w = weight), expected)
+        for (out in list("G", "L", c("K", "H"))) {
+            expect_equal(clustered(b = b, w = weight, outputs = out), expected[out])
+        }
+        expect_error(clustered(b = b, w = weight, outputs = "score"))
+
+        ## Selecting G must leave the reduction with a domain error dormant.
+        partial <- XtX:::xtx_prepare_rows(function(X, y) {
+            list(score = crossprod(X, y), loss = sum(log(-abs(y) - 1)))
+        }, X, fixed = list(y = response), coefficients = NULL, by = by, then = products)
+        sums <- rowsum(M * d$y, d$cluster)
+        expect_equal(partial(outputs = "G")$G, unname(crossprod(sums)))
+        expect_error(partial(outputs = "H"))
     }
     for (n in c(7L, 10L)) {
         i <- seq_len(n)
@@ -490,15 +506,20 @@ local({
                         cluster = rep_len(c(9L, -2L, 9L, 3L), n))
         M <- unname(model.matrix(~ x, d))
         X <- design_matrix(~ x, d)
-        local_step <- bind(X, fixed = list(y = d$y), by = d$cluster)
-        check(local_step, d$w, M, d)
+        check(X, d$y, d$cluster, d$w, M, d)
         expect_error(bind(X, fixed = list(y = d$y), by = d$cluster[-1L]))
         expect_error(bind(X, fixed = list(y = d$y), by = replace(d$cluster, 1L, NA_integer_)))
         plain <- bind(X, fixed = list(y = d$y))
         ref <- moments(M, b, d$y, d$w)
         ref$score <- as.vector(ref$score)
         expect_equal(plain(b = b, w = d$w), ref)
-        expect_error(plain(b = b, w = d$w, outputs = "score", meat = TRUE))
+        expect_error(bind(X, fixed = list(y = d$y), then = products))
+        expect_error(bind(X, fixed = list(y = d$y), by = d$cluster,
+                          then = function(gram) list(G = crossprod(gram))))
+        expect_error(bind(X, fixed = list(y = d$y), by = d$cluster,
+                          then = function(unknown) list(G = crossprod(unknown))))
+        expect_error(bind(X, fixed = list(y = d$y), by = d$cluster,
+                          then = function(score) list(G = crossprod(score, score * 2))))
     }
     if (requireNamespace("duckdb", quietly = TRUE)) {
         con <- DBI::dbConnect(duckdb::duckdb())
@@ -506,7 +527,7 @@ local({
         DBI::dbExecute(con, "SET threads = 1")
         DBI::dbWriteTable(con, "observations", d)
         D <- design_matrix(~ x, con, table = "observations")
-        check(bind(D, fixed = list(y = "y"), by = "cluster"), "w", M, d)
+        check(D, "y", "cluster", "w", M, d)
         expect_equal(bind(D, fixed = list(y = "y"))(b = b, w = "w"), ref)
     }
 })
@@ -545,6 +566,14 @@ local({
     z <- step(b1 = theta[1:3], b2 = theta[4:5])
     expect_equal(z$value, ll(theta), tolerance = 1e-12)
     expect_identical(dim(z$H12), c(3L, 2L))
+    cluster <- rep_len(c(3L, 1L, 2L), length(y))
+    mixed <- bind(list(X1 = A, X2 = B), fixed = list(y = y), by = cluster,
+                  then = function(score2, score1) list(H12 = crossprod(score1, score2)))
+    e <- y - as.vector(A %*% theta[1:3])
+    u <- e * exp(-2 * as.vector(B %*% theta[4:5]))
+    expected <- crossprod(rowsum(A * u, cluster), rowsum(B * (e * u - 1), cluster))
+    expect_equal(mixed(b1 = theta[1:3], b2 = theta[4:5])$H12, unname(expected))
+
     score <- c(z$score1, z$score2)
     H <- rbind(cbind(z$H11, z$H12), cbind(t(z$H12), z$H22))
     directions <- diag(length(theta))

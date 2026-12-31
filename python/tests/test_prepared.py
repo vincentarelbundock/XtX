@@ -620,7 +620,17 @@ def moments_plan():
 
 
 @pytest.mark.parametrize("remote", [False, True])
-def test_rebind_grouped_moments_and_score_meat(remote, moments_plan):
+def test_rebind_grouped_moments_and_products(remote, moments_plan):
+    def finish(loss, score):
+        return dict(G=score.T @ score, H=score.T @ loss, K=loss.T @ score, L=loss.T @ loss)
+
+    def invalid(gram):
+        return dict(G=gram.T @ gram)
+
+    def weighted(score):
+        w = 2.
+        return dict(G=score.T @ (w[:, None] * score))
+
     plan = moments_plan
     b = np.array([.25, -.5])
     for n in (7, 10):
@@ -648,8 +658,8 @@ def test_rebind_grouped_moments_and_score_meat(remote, moments_plan):
             assert list(got) == list(expected)
             for name, value in expected.items():
                 np.testing.assert_allclose(got[name], value, atol=1e-12)
-            with pytest.raises(ValueError):
-                plain(b=b, w=weight, outputs="score", meat=True)
+            with pytest.raises(ValueError, match="group"):
+                plan.bind(X, fixed=fixed, then=finish)
 
             # Split dense matrices first. Stack results with groups on axis zero.
             keys = np.unique(cluster)
@@ -663,12 +673,20 @@ def test_rebind_grouped_moments_and_score_meat(remote, moments_plan):
                 for name in outputs or ref:
                     assert got[name].shape == ref[name].shape
                     np.testing.assert_allclose(got[name], ref[name], atol=1e-12)
-            for options in ({}, {"outputs": "score"}):
-                meat = step(b=b, w=weight, meat=True, **options)
-                assert list(meat) == ["score"]
-                np.testing.assert_allclose(meat["score"], ref["score"].T @ ref["score"], atol=1e-12)
+            by = "cluster" if remote else cluster
+            final = plan.bind(X, fixed=fixed, by=by, then=finish)
+            products = finish(ref["loss"][:, None], ref["score"])
+            for outputs in (None, ("K", "G", "H"), ("L",)):
+                got = final(b=b, w=weight, outputs=outputs)
+                assert list(got) == list(outputs or products)
+                for name in got:
+                    assert got[name].shape == products[name].shape
+                    np.testing.assert_allclose(got[name], products[name], atol=1e-12)
             with pytest.raises(ValueError):
-                step(b=b, w=weight, outputs="gram", meat=True)
+                final(b=b, w=weight, outputs="score")
+            for bad in (invalid, weighted):
+                with pytest.raises(ValueError):
+                    plan.bind(X, fixed=fixed, by=by, then=bad)
         finally:
             if remote:
                 con.close()
@@ -714,3 +732,63 @@ def test_gaussian_location_log_scale_finite_differences():
                           for v in 2e-4 * directions] for u in 2e-4 * directions])
     np.testing.assert_allclose(score, g, rtol=0, atol=1e-7)
     np.testing.assert_allclose(H, expected, rtol=0, atol=3e-6)
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_selected_products_only_evaluate_required_group_tables(remote):
+    def scores(X, Z, y):
+        return dict(first=X.T @ y, other=Z.T @ y, bad=X.T @ np.sqrt(y),
+                    square=X.T @ X, rectangle=X.T @ Z)
+
+    def finish(bad, other, first):
+        return dict(unused=bad.T @ bad, forward=first.T @ other, reverse=other.T @ first)
+
+    frame = pd.DataFrame(dict(x=[-1., 2., 3., 0.], z=[3., -1., 2., 1.],
+                              y=[-2., 1., 3., -1.], g=[2, 1, 2, 1]))
+    A = np.column_stack((np.ones(len(frame)), frame.x))
+    B = np.column_stack((A, frame.z))
+    y = frame.y.to_numpy()
+    G = np.column_stack((frame.g == 1, frame.g == 2)).astype(float)
+    groups = G.T @ (y[:, None] * A)
+    expected = groups.T @ (G.T @ (y[:, None] * B))
+    if remote:
+        con = pytest.importorskip("duckdb").connect()
+        con.execute("SET threads = 1")
+        con.register("observations", frame)
+    try:
+        designs = (dict(X=design_matrix("~ x", con, table="observations"),
+                        Z=design_matrix("~ x + z", con, table="observations")) if remote
+                   else dict(X=A, Z=B))
+        fixed = {"y": "y" if remote else y}
+        plain = prepare(scores, designs, fixed=fixed, coefficients=None)
+        got = plain(outputs=["rectangle", "square"])
+        np.testing.assert_array_equal(got["rectangle"], A.T @ B)
+        np.testing.assert_array_equal(got["square"], A.T @ A)
+        final = prepare(scores, designs, fixed=fixed, coefficients=None,
+                        by="g" if remote else frame.g, then=finish)
+        got = final(outputs=["reverse", "forward"])
+        assert list(got) == ["reverse", "forward"]
+        np.testing.assert_array_equal(got["forward"], expected)
+        np.testing.assert_array_equal(got["reverse"], expected.T)
+        if not remote:
+            with pytest.raises(ValueError):
+                final(outputs="unused")
+    finally:
+        if remote:
+            con.close()
+
+
+@pytest.mark.parametrize("blocks", [False, True])
+def test_rebinding_borrowed_storage_reads_current_values(blocks):
+    def total(X, b):
+        return dict(value=np.sum(X @ b))
+
+    x = np.array([1., 2., 3.])
+    X = (XtX.from_blocks([dict(names=["x"], values=[x])], n=3)
+         if blocks else XtX.from_array(x[:, None]))
+    plan = compile_rows(total)
+    before = plan.bind(X)
+    x[:] *= 2
+    after = plan.bind(X)
+    assert before(b=[1.])["value"] == 6.
+    assert after(b=[1.])["value"] == 12.

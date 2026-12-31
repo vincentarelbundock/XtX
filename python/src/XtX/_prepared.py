@@ -4,7 +4,6 @@ import ast
 import inspect
 import math
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
 from textwrap import dedent
 from types import CodeType, FunctionType
 from typing import NamedTuple
@@ -12,12 +11,11 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import expit
 
-from . import _core
-from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import GraphBuilder, RowProgram, _row_operand, grouped_result
+from ._plan import KIND, GraphBuilder, RowProgram, _row_operand, grouped_result
 from ._remote import RemoteDesign
+from ._storage import _freeze, _snapshot
 
 
 def _names(value, what):
@@ -34,41 +32,6 @@ def _column(value, length, name):
         if a.dtype.kind in "biuf" and a.ndim == 1 and (length is None or a.size == length):
             return a
     raise ValueError(f"Input {name!r} must be a numeric vector" + ("" if length is None else f" of length {length}"))
-
-
-def _freeze(a):
-    # A subclass can override copy(). Own both the payload and any mask.
-    data = np.array(a, copy=True, subok=False)
-    if np.ma.isMaskedArray(a):
-        return np.ma.array(data, mask=np.array(np.ma.getmask(a), copy=True), copy=False)
-    return data
-
-
-def _snapshot(X):
-    x = unwrap(X)
-    if isinstance(x, Design) and x._scale is None and x._dense is not None:
-        x = x._dense
-    if isinstance(x, np.ndarray):
-        if x.ndim != 2 or x.dtype.kind not in "biuf" or not all(x.shape):
-            raise ValueError("X must be a nonempty numeric matrix.")
-        if np.ma.isMaskedArray(x) and np.any(np.ma.getmask(x)):
-            raise ValueError("X has missing entries.")
-        # Strip subclasses after checking masks. The capsule owns the only
-        # copy, whose range the core validates once before publishing it.
-        matrix = np.asarray(x)
-        return _core.prepare_dense(matrix), *matrix.shape
-    if not isinstance(x, Design) or x._scale is not None or x._structure is None:
-        raise TypeError("Expected a plain local design or numeric matrix.")
-    if not x.n or not x.p:
-        raise ValueError("X must have at least one row and one column.")
-    # Copy only the arrays and descriptors the core will read. deepcopy
-    # preserves component sharing across terms, without retaining the source
-    # frame, formula context, or a verdict cached before a caller edit.
-    terms = deepcopy([term.core() for term in x._structure.terms])
-    design = _core.Design(x.n, x.p, terms)
-    if _core.struct_ok(design, _core.TABLE_CAP) != 1:
-        raise ValueError("Unsupported structured design layout or product range.")
-    return design, x.n, x.p
 
 
 _NUMPY = {"sum": np.sum, "exp": np.exp, "log": np.log, "log1p": np.log1p, "expm1": np.expm1,
@@ -238,7 +201,7 @@ class _Function(GraphBuilder):
             seen.add(label)
             reduction = self.reduction(expr)
             if reduction is None:
-                _fail(expr, "expected np.sum(v), X.T @ u or X.T @ (w[:, None] * X)")
+                _fail(expr, "expected a sum or transpose product")
             result.append((label, *reduction))
         return result
 
@@ -296,11 +259,40 @@ def compile_rows(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
         raise ValueError("Supply at least one design.")
     coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
     fixed, rows = _names(fixed, "Fixed inputs"), _names(rows, "Rows")
-    for key in ("outputs", "meat"):
-        if key in coefficients + rows:
-            raise ValueError(f"The name {key!r} is reserved for output selection.")
+    if "outputs" in coefficients + rows:
+        raise ValueError("The name 'outputs' is reserved for output selection.")
     slots, literals, program = _compile(fun, coefficients, fixed + rows, designs)
     return _CompiledRows(designs, coefficients, fixed, rows, slots, literals, program)
+
+
+def _finish(inner, fun):
+    """Compile group products with one design per named group table."""
+    if type(fun) is not FunctionType:
+        raise ValueError("then requires a source-defined Python function.")
+    code = fun.__code__
+    names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
+    for name in names:
+        if name not in inner.slots or inner.program.results[inner.slots[name], 2] >= 0:
+            raise ValueError(f"Expected a grouped sum or score, got {name!r}.")
+    outer = compile_rows(fun, designs=names, coefficients=None)
+    program = outer.program
+    if (program.inputs or np.any(program.results[:, 1:3] < 0)
+            or np.any(program.ops[:, 0] != KIND["unit"])):
+        raise ValueError("then must return unweighted crossproducts of grouped sums or scores.")
+    # External references in this program point to the first stage's results.
+    sources = tuple(inner.slots[names[-1 - i]] for i in program.designs)
+    return outer.slots, program._replace(designs=sources)
+
+
+def _select_products(program, selected):
+    """Number only group tables needed by these products, in first-use order."""
+    records = program.results[selected, :]
+    tables = {}
+    for pair in records[:, 1:3]:
+        for side in (0, 1):
+            source = program.designs[pair[side]]
+            pair[side] = tables.setdefault(source, len(tables))
+    return list(tables), program._replace(designs=tuple(tables), results=records)
 
 
 class _CompiledRows(NamedTuple):
@@ -312,16 +304,18 @@ class _CompiledRows(NamedTuple):
     literals: tuple
     program: RowProgram
 
-    def bind(self, X, fixed=None, *, by=None):
+    def bind(self, X, fixed=None, *, by=None, then=None):
         """Bind by name. A grouping vector or DuckDB column name adds sorted
         'keys' to the result and a leading group axis to each reduction.
-        Use meat=True for score crossproducts, by default for every score.
+        An optional then function receives grouped scores or sums as
+        matrices and returns a dictionary of unweighted crossproducts.
+        Output selection applies to the final dictionary.
         """
         if len(self.designs) == 1 and not isinstance(X, Mapping):
             X = {self.designs[0]: X}
-        return self._bind(_OwnedRows(X, fixed), by)
+        return self._bind(_OwnedRows(X, fixed), by, then)
 
-    def _bind(self, data, by):
+    def _bind(self, data, by, then):
         if data.designs.keys() != set(self.designs) or data.fixed.keys() != set(self.fixed):
             raise ValueError("Supply exactly the declared design and fixed input names.")
         program = self.program
@@ -329,15 +323,15 @@ class _CompiledRows(NamedTuple):
         frozen = tuple(data.fixed[k] for k in self.fixed)
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         dynamic = self.coefficients + self.rows
-        labels = tuple(self.slots)
-        scores = tuple(name for name, i in self.slots.items()
-                       if program.results[i, 1] >= 0 and program.results[i, 2] < 0)
-
         grouped = by is not None
+        if then is not None and not grouped:
+            raise ValueError("then requires a grouping supplied with by.")
+        slots, finish = (self.slots, None) if then is None else _finish(self, then)
+        labels = tuple(slots)
         key = None
         groups = ()
         if grouped:
-            if "keys" in labels:
+            if finish is None and "keys" in labels:
                 raise ValueError("The output name 'keys' is reserved for group labels.")
             if data.remote:
                 from ._row_sql import group_key
@@ -352,16 +346,16 @@ class _CompiledRows(NamedTuple):
                 groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count))
                 widths = tuple(data.widths[self.designs[-1 - i]] for i in program.designs)
 
-        def step(*, outputs=None, meat=False, **values):
+        def step(*, outputs=None, **values):
             if values.keys() != set(dynamic):
                 raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
-            default = scores if meat else labels
-            names = default if outputs is None else _names(outputs, "Outputs")
-            if meat and (not grouped or not names or any(k not in scores for k in names)):
-                raise ValueError("meat=True requires grouped vector scores only.")
-            if not names or len(set(names)) != len(names) or any(k not in self.slots for k in names):
+            names = labels if outputs is None else _names(outputs, "Outputs")
+            if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            selected = [self.slots[k] for k in names]
+            selected = [slots[k] for k in names]
+            outer = None
+            if finish is not None:
+                selected, outer = _select_products(finish, selected)
             betas = tuple(_column(values[k], None, k) for k in self.coefficients)
             if data.remote:
                 betas = tuple(map(_row_operand, betas))
@@ -371,16 +365,15 @@ class _CompiledRows(NamedTuple):
                 from ._row_sql import execute
 
                 columns = tuple(outside[-1 - i] for i in program.inputs)
-                result = execute(program, selected_designs, columns, selected, key, meat)
-                if grouped and not meat and result is not None:
+                pairs = None if outer is None else np.ascontiguousarray(outer.results[:, 1:3])
+                result = execute(program, selected_designs, columns, selected, key, pairs)
+                if grouped and outer is None and result is not None:
                     keys, *result = result
             else:
                 result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(), selected, groups)
                 if groups and result is not None:
-                    if meat:
-                        result = tuple(score.T @ score for score in result)
-                        if not all(np.isfinite(x).all() for x in result):
-                            result = None
+                    if outer is not None:
+                        result = outer.execute(result, None, n_threads())
                     else:
                         keys = levels.copy()
                         result = tuple(grouped_result(x, program.results[i], widths) for x, i in zip(result, selected))
@@ -388,7 +381,7 @@ class _CompiledRows(NamedTuple):
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
             out = dict(zip(names, result))
-            return {"keys": keys, **out} if grouped and not meat else out
+            return {"keys": keys, **out} if grouped and outer is None else out
 
         return step
 
@@ -432,15 +425,15 @@ class _OwnedRows:
         a = _column(value, self.n, name)
         return _freeze(a) if freeze else a
 
-    def __call__(self, fun, coefficients="b", rows=(), *, by=None):
+    def __call__(self, fun, coefficients="b", rows=(), *, by=None, then=None):
         plan = compile_rows(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
-        return plan._bind(self, by)
+        return plan._bind(self, by, then)
 
 
 def _own_rows(X, fixed=None):
     return _OwnedRows(X, fixed)
 
 
-def prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None):
+def prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, then=None):
     """Compile and bind a function to matrices or DuckDB designs in one call."""
-    return _own_rows(X, fixed)(fun, coefficients, rows, by=by)
+    return _own_rows(X, fixed)(fun, coefficients, rows, by=by, then=then)

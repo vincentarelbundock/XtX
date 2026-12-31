@@ -111,13 +111,30 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
         op <- head_of(z)
         outputs[i] <- if (op == "sum" && length(z) == 2L) {
             emit("sum", row(z[[2L]]))
-        } else if (op == "crossprod" && length(z) == 3L && is.symbol(z[[2L]]) && as.character(z[[2L]]) %in% designs) {
-            emit("cross", row(z[[2L]]), row(z[[3L]]))
-        } else stop("Expected sum(v), crossprod(X, u) or crossprod(X, X * w) for ", labels[i], ".")
+        } else if (op == "crossprod" && length(z) %in% 2:3 && is.symbol(z[[2L]]) && as.character(z[[2L]]) %in% designs) {
+            left <- row(z[[2L]])
+            emit("cross", left, if (length(z) == 2L) left else row(z[[3L]]))
+        } else stop("Expected a sum or a cross-product for ", labels[i], ".")
     }
     if (!all(projected)) stop("Expected a projection for each declared coefficient vector.")
     code <- xtx_row_code(xtx_plan_steps(graph)$steps$rows)
     code$outputs <- setNames(match(outputs, code$results[1L, ]), labels)
     code$constants <- graph$outside[-placeholders]
+    code
+}
+
+## The second function sees one row per group. Its inputs refer to the
+## first function's reductions by name, irrespective of declaration order.
+xtx_group_products <- function(fun, inner) {
+    if (!is.function(fun)) stop("Supply a function for then.")
+    args <- names(formals(fun))
+    ids <- inner$outputs[args]
+    if (anyNA(ids) || any(inner$results[3L, ids] >= 0L)) stop("Use grouped scores or sums as inputs to then.")
+    code <- xtx_row_plan(fun, args, character(), character(), character())
+    if (any(code$results[2:3, ] < 0L) || length(code$columns) ||
+        any(code$ops[seq.int(1L, length(code$ops), 3L)] != the$plan$kind[["unit"]])) {
+        stop("Only unweighted cross-products are supported in then.")
+    }
+    code$inputs <- ids[-code$designs]
     code
 }

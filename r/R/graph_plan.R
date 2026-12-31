@@ -198,14 +198,13 @@ xtx_primitive <- function(X, op, value, Y = NULL) {
     xtx_run_rows(code, designs, list(value))[[1L]]
 }
 
-xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, meat = FALSE) {
+xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, raw = FALSE) {
     results <- code$results
     if (!is.null(selected)) results <- results[, selected, drop = FALSE]
     groups <- if (is.null(by)) 1L else length(by$keys)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(results), design_threads(),
                by$codes, groups)
-    if (is.null(z) || is.null(by)) return(z)
-    if (meat) return(lapply(z, crossprod))
+    if (is.null(z) || is.null(by) || raw) return(z)
     xtx_grouped_rows(z, by$keys, results, by$widths)
 }
 
