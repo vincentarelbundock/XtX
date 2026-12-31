@@ -124,6 +124,10 @@ class Structure:
 
     borrowed: bool = True  # unknown provenance unless constructed by Builder
 
+    @property
+    def numeric_only(self) -> bool:
+        return all(c.kind == "n" for t in self.terms for c in t.components)
+
     def column_dtypes(self, output: str) -> list[np.dtype]:
         return [dt for t in self.terms for dt in t.column_dtypes(output)]
 

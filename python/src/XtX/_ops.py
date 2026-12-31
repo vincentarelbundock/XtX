@@ -49,9 +49,9 @@ def contraction(X, w, Y=None):
     from ._plan import primitive
 
     # Give symmetric weighted products the same compensated indicator
-    # sums as a prepared reduction. Keep cell tables for other structures.
+    # sums as a prepared reduction. Numeric formulas retain tiled BLAS.
     if X._dense is None:
-        if Y is None and w is not None and w.size == X.n and X.structured:
+        if Y is None and w is not None and w.size == X.n and not X._structure.numeric_only and X.structured:
             return primitive(X, "weighted", w)
         return None
     if Y is not None and Y._dense is None:
