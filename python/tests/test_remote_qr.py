@@ -268,3 +268,32 @@ def test_powers_of_a_variable(con, degree):
     np.testing.assert_allclose(np.diag(p.R())[:p.rank], np.diag(q.R())[:p.rank], rtol=1e-6)
     e = d.y - np.asarray(E) @ np.nan_to_num(p.coef("y"))
     np.testing.assert_allclose(e @ e, np.sum(q.resid(d.y)**2), rtol=1e-8)
+
+
+@pytest.mark.parametrize("offset", [1e4, 1e8, 1.7e9])
+@pytest.mark.parametrize("formula", ["age + age:ts", "ts + age:ts", "f/age/ts", "0 + age + age:ts",
+                                     "f * ts", "ts + I(ts**2)", "age + twice + age:ts",
+                                     "off + off:ts", "f/off/ts"])
+def test_remote_shift(con, formula, offset):
+    d = _data(1000)
+    d["age"] = d.x
+    d["off"] = 1e8 + d.z ** 2
+    d["ts"] = offset * (1 + 0.01 * d.z)
+    D, E = _pair(con, "~ " + formula, d)
+    X = np.asarray(E)
+    # twice duplicates age, and off is constant to the rank tolerance
+    # within each level. Compare the independent columns to LAPACK.
+    keep = [i for i, name in enumerate(E.columns) if name != "twice" and not ("off" in name and "ts" not in name)]
+    for w in (None, D.column("w")):
+        a = np.ones(len(d)) if w is None else d.w.to_numpy()
+        y = D.column("y")
+        q = XtX.qr(D if w is None else w * D)
+        b = q.coef(y if w is None else w * y)
+        assert q.rank == len(keep)
+        np.testing.assert_array_equal(q.pivot[:q.rank], keep)
+        M, v = a[:, None] * X[:, keep], a * d.y.to_numpy()
+        Q, R = np.linalg.qr(M)
+        ref = np.linalg.solve(R, Q.T @ v)
+        np.testing.assert_allclose(b[keep], ref, rtol=1e-6, atol=1e-16)
+        np.testing.assert_allclose(v - M @ b[keep], v - Q @ (Q.T @ v), atol=1e-7)
+        np.testing.assert_allclose(np.sum(_by_id(q.Q()) ** 2, axis=1), np.sum(Q ** 2, axis=1), atol=1e-7)

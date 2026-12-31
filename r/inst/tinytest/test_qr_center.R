@@ -64,8 +64,7 @@ for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x)) {
 }
 
 # (design.matrix#r6g7) the shifted design is X T on every row: T is found
-# on prototypes built, like the shifted design, from the frame's columns as
-# stored; such designs are now centered (no guard)
+# from the terms of the frame's stored columns, like the shifted design
 ns <- asNamespace("XtX")
 # the design keeps the frame as a data frame, also where model.matrix()
 # unclasses it before its C routine (R-devel 4.7): centering reads nrow()
@@ -146,9 +145,7 @@ expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
 expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(xtx_p_center(design_matrix(y ~ u + f, ds)))
 
-# The prototype rows of the centering are drawn at random without changing
-# the state of the random number generator, which the caller's later draws
-# use (also when there is no state yet).
+# In-memory centering needs no random prototype, even without a seed.
 dk <- data.frame(y = rnorm(200), x = rnorm(200, 50, 3), z = rnorm(200, -20, 2), f = gl(4, 50))
 Dk <- design_matrix(y ~ x * z * f, dk)
 set.seed(11)
@@ -333,18 +330,14 @@ for (Do in list(design_matrix(y ~ x, do), as_design(Xo))) {
     expect_equal(unname(qr.coef(qo, do$y)), c(1.4e308 / 3, 0), tolerance = 1e-12)
 }
 
-## Scaled norms, prototype cleanup, and exact interaction coefficients.
+## Scaled norms, and exact interaction coefficients.
 local({
     X <- rbind(c(3e200, 3e-200, 0), c(4e200, 4e-200, 0))
     expect_equal(XtX:::xtx_p_colnorms(X) / c(5e200, 5e-200, 1), c(1, 1, 0))
     Tm <- rbind(c(1, -2, -3, 6), c(0, 1, 0, -3), c(0, 0, 1, -2), c(0, 0, 0, 1))
     K <- sign(Tm)
     member <- rbind(c(0L, 1L, 0L, 1L), c(0L, 0L, 1L, 1L))
-    noisy <- Tm + 1e-12 * (Tm == 0)
-    expect_identical(.Call(XtX:::C_xtx_center_check, noisy, Tm, noisy), Tm)
-    expect_null(.Call(XtX:::C_xtx_center_check, Tm, Tm, t(Tm)))
-    expect_identical(.Call(XtX:::C_xtx_center_closed, K, member, c(2, 3), Tm), Tm)
-    expect_null(.Call(XtX:::C_xtx_center_closed, K, member, c(2, 4), Tm))
+    expect_identical(.Call(XtX:::C_xtx_center_closed, K, member, c(2, 3)), Tm)
 })
 
 ## Older serialized plans store vars/assign instead of membership.
@@ -352,7 +345,6 @@ local({
     cache <- new.env(parent = emptyenv())
     cache$center_closed <- list(x = list(K = diag(2), vars = list("x"), assign = 0:1))
     expect_null(XtX:::xtx_center_cached(cache, c(x = 1)))
-    expect_null(XtX:::xtx_center_sample(list(p = 2001L)))
 })
 
 # The expansion of a product of shifted variables uses the same contrast
@@ -372,9 +364,40 @@ Da <- design_matrix(~ x + x:z, da)
 expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
 
 # The full dummy columns of f:x use both the intercept and contrasts
-# of f. The prototype can recover this change of basis.
-set.seed(91)
-Da <- design_matrix(~ f + f:x, droplevels(da))
-expect_null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L))
+# of f. Map all levels, even those with no observations, without sampling.
+for (ct in c("contr.treatment", "contr.SAS")) {
+    Da <- design_matrix(~ f + f:x, da, contrasts.arg = list(f = ct))
+    expect_false(is.null(.Call(XtX:::C_xtx_center_terms, Da, match("x", names(Da$vars)) - 1L)))
+    a <- xtx_p_center(Da)
+    expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)
+}
+# A shifted interaction with no matching lower-order term stays unshifted.
+expect_null(xtx_p_center(design_matrix(~ x + x:z, da)))
+
+# A subsequent substitution uses the already expanded slopes of both x and z.
+Da <- design_matrix(~ f + f:x + f:z + f:x:z, da)
 a <- xtx_p_center(Da)
 expect_equal(as.matrix(Da) %*% a$T, as.matrix(a$x), check.attributes = FALSE)
+
+# Replacing year by year - 2018 changes cell intercepts only. Check slope
+# variances even when the terms cannot express the centering transform.
+local({
+    set.seed(1)
+    d <- data.frame(
+        year = sample(2017:2020, 120, TRUE),
+        dose = ordered(rep(c("lo", "mid", "hi"), 40), levels = c("lo", "mid", "hi")),
+        g = factor(sample(1:2, 120, TRUE))
+    )
+    d$f <- factor(as.character(d$dose))
+    for (fo in list(~ dose / year, ~ f * g + f:g:year, ~ 0 + f + year)) {
+        D <- design_matrix(fo, d)
+        q <- qr(D)
+        X <- model.matrix(fo, transform(d, year = year - 2018))
+        slopes <- colSums(X != as.matrix(D)) > 0
+        expect_identical(q$rank, ncol(X))
+        expect_identical(q$pivot, seq_len(ncol(X)))
+        v <- diag(chol2inv(qr.R(q)))
+        v0 <- diag(chol2inv(qr.R(qr(X))))
+        expect_true(max(abs(v[slopes] / v0[slopes] - 1)) < 1e-12, info = deparse(fo))
+    }
+})
