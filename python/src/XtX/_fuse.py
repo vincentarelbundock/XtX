@@ -143,6 +143,10 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
             out.output(squares=np.diag(D.crossprod(weights=w)),
                        variance=np.diag(D @ V @ D.T))
 
+    With an ordinary array bound by ``A = out.input(X)``, the middle matrix
+    can itself be computed in the block, as in ``np.diag(A @ np.linalg.inv(A.T @ A) @ A.T)``.
+    An unsupported dtype or shape can still require the full product.
+
     For a nonsingular upper triangular factor R and a column permutation pivot,
     ``np.sum(np.linalg.solve(R.T, np.asarray(D)[:, pivot].T)**2, axis=0)``
     computes squared row norms without forming an inverse. This dense calculation

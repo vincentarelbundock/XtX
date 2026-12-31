@@ -198,12 +198,14 @@ def _array_product(values, a, b, scan):
         if type(b) is _Node and b.fun is not _same:
             return [KIND["cross"], 1, 2, values.matrix(x), b.number]
     x = _input(a)
+    if _matrix(x) and type(b) is _Node and b.fun is not _same:
+        return [KIND["product"], int(scan), 2, values.matrix(x), b.number]
     if _matrix(x) and type(y) is np.ndarray and y.dtype == np.float64:
         return [KIND["product"], int(scan), 2, values.matrix(x), values.number(y)]
     x = _transposed_input(b)
     if _matrix(x) and a.fun is operator.matmul and _input(a.args[0]) is x:
         v = a.args[1]
-        if _matrix(_input(v) if isinstance(v, _Node) else v):
+        if (type(v) is _Node and v.fun is not _same) or _matrix(_input(v) if isinstance(v, _Node) else v):
             return [KIND["right_transpose"], 0, 2, a.number, values.matrix(x)]
     return None
 
@@ -473,6 +475,8 @@ def stream(ids, get):
     if type(D) not in (Design, DesignCombination, DesignColumns):
         return None
     if type(V) is not np.ndarray or V.shape != (D.p, D.p) or V.dtype.kind not in "fiu":
+        return None
+    if np.result_type(V.dtype, np.float64) != np.float64:
         return None
     if type(D) is not Design or D._scale is not None:
         if not _bounded(D) or not _core.safe_product(V):

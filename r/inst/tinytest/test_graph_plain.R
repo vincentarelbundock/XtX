@@ -142,3 +142,14 @@ expect_identical(length(graph$outside), 0L)
 expect_identical(length(XtX:::xtx_plan_records(graph)), 1L)
 expect_identical(length(graph$outside), 1L)
 expect_identical(XtX:::xtx_plan_request(graph, leaf)$state, 3L)
+
+## A computed covariance must not force a square prediction matrix.
+X <- matrix(rnorm(355), 71, dimnames = list(as.character(1:71), NULL))
+V <- solve(crossprod(X))
+ans <- design_fuse({
+    v <- solve(crossprod(X))
+    h <- diag(X %*% v %*% t(X))
+    list(h, v, plain_steps(list(h, v)))
+})
+expect_true("stream" %in% ans[[3L]])
+expect_equal(ans[1:2], list(diag(X %*% V %*% t(X)), V))

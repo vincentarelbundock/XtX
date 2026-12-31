@@ -38,13 +38,13 @@ xtx_block_cross <- function(f, x, y = NULL) {
 xtx_block_product <- function(f, x, y, transpose = NULL) {
     graph <- xtx_graph_context$current
     if (!is.null(graph) && !graph$compress && !isTRUE(graph$loop) && identical(f, base::`%*%`)) {
-        if (xtx_plain_matrix(x) && is.null(transpose) && (
+        if (xtx_plain_matrix(x) && is.null(transpose) && (xtx_graph_node(y) ||
             (!is.object(y) && is.double(y) && is.null(dim(y)) && length(y) == ncol(x)) ||
             (xtx_plain_matrix(y) && ncol(x) == nrow(y) && ncol(x) == ncol(y)))) {
-            return(xtx_graph_add(graph, "%*%", xtx_plain_left, list(xtx_plain_design(graph, x), y), host_leaf = TRUE))
+            return(xtx_graph_add(graph, "%*%", xtx_plain_left, list(xtx_plain_design(graph, x), y), host_leaf = !xtx_graph_node(y)))
         }
         if (xtx_graph_node(x) && identical(x$fun, xtx_plain_left) && identical(x$graph, graph) &&
-            is.matrix(x$args[[2L]]) && xtx_plain_matrix(y) &&
+            (xtx_graph_node(x$args[[2L]]) || is.matrix(x$args[[2L]])) && xtx_plain_matrix(y) &&
             identical(utils::gethash(graph$plain, y), x$args[[1L]]) && xtx_base_transpose(transpose)) {
             return(xtx_graph_add(graph, "%*%", xtx_plain_right, list(x, t(x$args[[1L]]))))
         }

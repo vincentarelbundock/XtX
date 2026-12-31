@@ -249,8 +249,14 @@ def _matrix_product(node):
     if node.fun is operator.matmul:
         if node.graph.outside.plain:
             kinds = node.graph.planner.KIND
-            if node.graph.records[node.offset] in (kinds["gram"], kinds["right_transpose"]):
+            kind = node.graph.records[node.offset]
+            if kind == kinds["gram"]:
                 return True
+            if kind == kinds["right_transpose"]:
+                if not isinstance(node.args[1], _Node):
+                    return True
+                v = node.args[0].args[1]
+                return _matrix_operand(v.args[0] if isinstance(v, _Node) and v.fun is _same else v)
         a, b = node.args
         local = (Design, DesignColumns, DesignCombination)
         if (type(b) in (Transposed, TransposedAlgebra) and type(b.design) in local and isinstance(a, _Node)

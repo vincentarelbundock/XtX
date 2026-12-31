@@ -119,3 +119,34 @@ def test_plain_changed_metadata_and_warning_modes():
         a = np.full((4, 3), 1e-200)
         x = out.input(a)
         assert_float_behavior(lambda: np.diag(a.T @ a), lambda: out.compute(np.diag(x.T @ x)))
+
+
+def test_deferred_leverage(monkeypatch):
+    calls = []
+    native = _core.dense_quad
+
+    def stream(*args):
+        calls.append(args[0])
+        return native(*args)
+
+    monkeypatch.setattr(_core, "dense_quad", stream)
+    a = np.random.default_rng(38).normal(size=(71, 5))
+    v = np.linalg.inv(a.T @ a)
+    with XtX.design_fuse() as out:
+        x = out.input(a)
+        inv = np.linalg.inv(x.T @ x)
+        z = x @ inv @ x.T
+        out.output(h=np.diag(z), inv=inv)
+        stages, steps = out._plan(out._state(out.outputs))
+        assert stages[z.number] == -1 and "stream" in dict(steps)
+    assert len(calls) == 1 and calls[0] is a
+    np.testing.assert_allclose(out["h"], np.diag(a @ v @ a.T))
+    np.testing.assert_allclose(out["inv"], v)
+
+    scale = np.ones_like(v, dtype=np.longdouble)
+    with XtX.design_fuse() as out:
+        x = out.input(a)
+        out.output(h=np.diag(x @ (np.linalg.inv(x.T @ x) * scale) @ x.T))
+    expected = np.diag(a @ (v * scale) @ a.T)
+    assert out["h"].dtype == expected.dtype
+    np.testing.assert_allclose(out["h"], expected)

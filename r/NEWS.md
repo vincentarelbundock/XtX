@@ -11,6 +11,12 @@
   `design_compute()` to force a result. Ordinary products in loops run
   eagerly. Put a block inside each iteration to optimize its products.
 
+## In-memory execution
+
+* `design_fuse()` can stream `diag(X %*% V %*% t(X))` for ordinary double
+  matrices when the block computes `V`, including `solve(crossprod(X))`.
+  Ineligible operands can still require the full product.
+
 ## Numerical changes
 
 * In memory, `qr()` uses the terms of a design to center eligible columns.
