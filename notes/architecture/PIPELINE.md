@@ -1,5 +1,65 @@
 # Shared row execution
 
+## Verification at adf8872c against main 4f94fb5e
+
+**Keep the PR in draft.** Factor throughput regressed sharply. The maintained
+production directories are 1,452 lines smaller than main excluding synced C
+copies. Another deletion pass can wait until we understand the regression.
+
+Both packages built. The updated R suite reported 27,962 results and zero
+failures. Python reported 3,323 passes and 349 skips. These suites reflect
+the new block contract. Existing XtX.fit code uses conditionals and a helper
+inside a braced block and still needs migration. Running its original products
+on main and the draft prepared functions separately gave matching logistic
+and Poisson solver trajectories, including two rejections in 15 calls each.
+The largest scaled gap across coefficients, values, gradients and Hessians
+was below 9e-14.
+
+For one grouped score product over 20,000 rows and 3,000 groups, both hosts
+logged one statement, one sequential scan in DuckDB EXPLAIN and one returned
+row. The result agreed with direct SQL. The cancellation fixture now yields
+scores 1 and 0.25 and product 1.0625. The private SQL path sums integer parts
+in BIGNUM and fractional parts with fsum. Its cost, portability and accuracy
+for other inputs need review.
+
+### Complete logistic fits
+
+Four threads, median milliseconds including setup and backtracking.
+Eight measured dense fits and 17 factor fits after warmup. Separate processes
+per revision. The dense runs start with a matrix, the factor runs with an
+existing design. See [fit instructions](README.md) and [Python](dense-fit.py).
+
+| Case | Main block | Draft prepared | Draft ordinary |
+|---|---:|---:|---:|
+| R dense 20k × 128 | 83.7 | 72.1 | 63.4 |
+| Python dense 20k × 128 | 46.3 | 49.7 | 42.3 |
+| R one factor 200k | 49.8 | 50.2 | — |
+| R one factor 5M | 459.1 | 1098.4 | — |
+
+### Warm logistic gradient and Hessian
+
+Four threads, separate processes, 101 repetitions at 100 rows and 11
+elsewhere. These are single-machine measurements. The 1.25 ratio fails
+on every non-tiny factor case measured here. Peak process RSS for 5M
+two-factor rows rose from 407 to 496 MiB in R and 366 to 442 MiB in Python.
+The raw timings, single preparation measurements, memory and errors are
+in [verification.tsv](verification.tsv).
+
+| Case | R main | R prepared | Python main | Python prepared |
+|---|---:|---:|---:|---:|
+| 100 rows | 0.451 | 0.030 | 0.051 | 0.012 |
+| 200k one factor | 1.40 | 4.35 | 0.75 | 4.03 |
+| 200k two factors | 1.54 | 6.23 | 0.95 | 3.25 |
+| 5M one factor | 12.69 | 55.33 | 16.37 | 58.47 |
+| 5M two factors | 17.33 | 81.77 | 12.14 | 92.67 |
+
+A separate four-thread Python profile over 411 two-factor steps at 200k
+rows attributed 45% of sampled user cycles to run_rows, 11% to
+component_entries and 9% to xtx_core_all_finite. This locates the work
+without establishing a cause. Next isolate the cost of gathering active
+entries into full-width panels and accumulating each reduction. Keep
+the common mathematical program and compare physical execution strategies.
+
 ## Shared execution through 1ab8ca3c
 
 Ordinary row primitives, captured reductions and prepared functions enter
