@@ -1,14 +1,18 @@
 # Prepare ordinary estimator functions
 
-**Private draft with [focused checks and timings](PIPELINE.md).** Write an ordinary function and call it on
+**Private draft.** The [earlier checks and timings](PIPELINE.md) predate
+the `then` interface, storage changes and schedule simplification.
+This revision has not been built or tested.
+
+Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
 to local designs or DuckDB. At binding, choose whether to reduce over
 all rows or separately by group. At each call, choose which answers to
 return. The examples below illustrate the intended contract.
 
 R braced blocks now accept straight-line algebra. Put helper calls and
-control flow outside the block. The named form of `design_fuse()` and
-SQL scheduling remain separate. [The common planner](PLANNER.md) explains
+control flow outside the block. The named form of `design_fuse()` keeps
+its existing scheduler. [The common planner](PLANNER.md) explains
 how blocks and prepared functions share row instructions.
 
 ## R
@@ -40,7 +44,10 @@ group_step <- bind(X, fixed = list(y = y), by = d$cluster_id)
 grouped <- group_step(b = b)
 scores <- grouped$gradient
 from_scores <- crossprod(scores)
-local_meat <- group_step(b = b, meat = TRUE)$gradient
+
+finish <- function(gradient) list(G = crossprod(gradient))
+clustered <- bind(X, fixed = list(y = y), by = d$cluster_id, then = finish)
+local_G <- clustered(b = b)$G
 
 con <- DBI::dbConnect(duckdb::duckdb())
 DBI::dbWriteTable(con, "cars", d)
@@ -48,8 +55,8 @@ D <- design_matrix(~ x, con, table = "cars")
 remote_step <- bind(D, fixed = list(y = "y"))
 remote_score <- remote_step(b = b, outputs = "gradient")
 
-group_db <- bind(D, fixed = list(y = "y"), by = "cluster_id")
-remote_meat <- group_db(b = b, outputs = "gradient", meat = TRUE)$gradient
+clustered_db <- bind(D, fixed = list(y = "y"), by = "cluster_id", then = finish)
+remote_G <- clustered_db(b = b)$G
 DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 
@@ -87,7 +94,12 @@ group_step = plan.bind(X, fixed={"y": y}, by=cluster_id)
 grouped = group_step(b=b)
 scores = grouped["gradient"]
 from_scores = scores.T @ scores
-local_meat = group_step(b=b, meat=True)["gradient"]
+
+def finish(gradient):
+    return dict(G=gradient.T @ gradient)
+
+clustered = plan.bind(X, fixed={"y": y}, by=cluster_id, then=finish)
+local_G = clustered(b=b)["G"]
 
 import duckdb
 import pandas as pd
@@ -100,8 +112,8 @@ with duckdb.connect() as con:
     remote_step = plan.bind(D, fixed={"y": "y"})
     remote_score = remote_step(b=b, outputs="gradient")
 
-    group_db = plan.bind(D, fixed={"y": "y"}, by="cluster_id")
-    remote_meat = group_db(b=b, outputs="gradient", meat=True)["gradient"]
+    clustered_db = plan.bind(D, fixed={"y": "y"}, by="cluster_id", then=finish)
+    remote_G = clustered_db(b=b)["G"]
 ```
 
 ## Grouped reductions and clustered scores
@@ -122,17 +134,21 @@ In the logistic examples each row of `scores` is a cluster's contribution
 to the gradient of the negative log likelihood. If S stacks those rows,
 the middle matrix of the cluster sandwich is SᵀS. The examples show two
 ways to obtain it. Compute `from_scores` when the individual scores are
-also useful. Request `meat` directly when only the p × p matrix is needed.
-DuckDB then computes both reductions and sends back the final matrix
-without transferring the keys or per-cluster scores.
+also useful. To return only the final matrix, pass an ordinary function
+as `then` alongside `by` at binding. DuckDB can compute both stages in one
+statement and send back just the matrix.
 
-The `meat` option requires grouping. It selects every score by default,
-or just the scores named in `outputs`. It returns one matrix per selected
-score under the original output label. With several score vectors this
-leaves out cross-products between different scores. To form a joint
-matrix, request the grouped scores together, concatenate them by column
-and take their cross-product. Apply any small-sample correction and the
-outer sandwich factors separately.
+Each argument of `then` names a grouped result. Choose any subset of the
+scores and sums. A sum becomes a G × 1 matrix for this stage. Grouped
+matrix products cannot be inputs. Return a named list or dictionary
+of unweighted cross-products of those arguments. With `then`, the call
+returns only these final results and omits `keys`. Use `outputs` to select
+final names. XtX computes only the grouped inputs needed for that selection.
+
+The [Gaussian example](#gaussian-location-and-log-scale) uses two scores.
+Their cross-product gives the rectangular block of the joint sandwich
+matrix between location and log scale. Apply any small-sample correction
+and the outer sandwich factors separately.
 
 ## Products without a predictor
 
@@ -201,11 +217,21 @@ all_results <- evaluate(b1 = b1, b2 = b2)
 trial <- evaluate(b1 = b1, b2 = b2, outputs = "value")
 
 con <- DBI::dbConnect(duckdb::duckdb())
-DBI::dbWriteTable(con, "observations", data.frame(x = x, xx = x * x, y = response))
+cluster <- rep(1:4, length.out = length(x))
+DBI::dbWriteTable(con, "observations", data.frame(x = x, xx = x * x, y = response, cluster = cluster))
 D1 <- design_matrix(~ x + xx, con, table = "observations")
 D2 <- design_matrix(~ x, con, table = "observations")
 evaluate_db <- bind_pair(list(X1 = D1, X2 = D2), fixed = list(y = "y"))
 trial_db <- evaluate_db(b1 = b1, b2 = b2, outputs = "value")
+
+finish_pair <- function(score1, score2) {
+    list(G = crossprod(score1), H = crossprod(score1, score2))
+}
+joint <- bind_pair(designs, fixed = list(y = response), by = cluster, then = finish_pair)
+joint_db <- bind_pair(list(X1 = D1, X2 = D2), fixed = list(y = "y"),
+                      by = "cluster", then = finish_pair)
+blocks <- joint(b1 = b1, b2 = b2)
+mixed_db <- joint_db(b1 = b1, b2 = b2, outputs = "H")$H
 DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 
@@ -251,7 +277,13 @@ import duckdb
 import pandas as pd
 from formulaic import model_matrix
 
-d = pd.DataFrame({"x": x, "xx": x * x, "y": response})
+def finish_pair(score1, score2):
+    return dict(G=score1.T @ score1, H=score1.T @ score2)
+
+cluster = np.arange(len(x)) % 4 + 1
+joint = pair.bind(designs, fixed={"y": response}, by=cluster, then=finish_pair)
+blocks = joint(b1=b1, b2=b2)
+d = pd.DataFrame({"x": x, "xx": x * x, "y": response, "cluster": cluster})
 with duckdb.connect() as con:
     con.execute("CREATE TABLE observations AS SELECT * FROM d")
     table = con.table("observations")
@@ -259,6 +291,9 @@ with duckdb.connect() as con:
     D2 = model_matrix("~ x", table, materializer=XtX.FormulaicMaterializer)
     evaluate_db = pair.bind({"X1": D1, "X2": D2}, fixed={"y": "y"})
     trial_db = evaluate_db(b1=b1, b2=b2, outputs="value")
+    joint_db = pair.bind({"X1": D1, "X2": D2}, fixed={"y": "y"},
+                         by="cluster", then=finish_pair)
+    mixed_db = joint_db(b1=b1, b2=b2, outputs="H")["H"]
 ```
 
 ## Contract
@@ -275,13 +310,13 @@ with duckdb.connect() as con:
   source and included rows. Supply numeric column names or simple column
   references such as `design_column(D, "y")` or `D.column("y")`. Keep
   the connection open and the source unchanged while using the binding.
-- Reserve `outputs` and `meat` for call options and `keys` for the labels
+- Reserve `outputs` for selection and `keys` for the labels
   of grouped results.
 - At each call, supply all coefficient vectors and varying inputs by name.
   A coefficient vector has one entry per column of its design. Use plain
   vectors, since a column matrix changes broadcasting in NumPy.
-- With `meat` off, the step returns every output in declaration order by default. Select
-  any nonempty subset by name. A sum is a scalar. A score has one entry
+- By default a step returns all final outputs in declaration order.
+  Select any nonempty subset by name. For ungrouped results a sum is a scalar. A score has one entry
   per column of its design. A weighted product has one row per column of
   the left design and one column per column of the right design. Only a
   same-design product is necessarily symmetric. R's single-column score is
@@ -331,13 +366,17 @@ a likelihood-only trial and a separate grouped score calculation.
 Local prepared functions and captured row programs use one general
 executor for the collection of reductions. Ordinary structured vector
 products, eligible weighted products and sparse symmetric quadratic
-diagonals use single-instruction programs. Dense vector products and
-table-based quadratic forms retain specialized paths. For a DuckDB binding, `xtx_rows_sql` renders a query
+diagonals use single-instruction programs. Eligible dense vector products and unweighted contractions select
+BLAS inside the common executor. Table-based quadratic forms and
+specialized structured products retain separate paths. For a DuckDB binding, `xtx_rows_sql` renders a query
 over the common source with the projections and selected reductions.
 The two backends consume the same compiled instructions. For grouped
 calls the local executor takes integer group codes. The SQL renderer
-groups by a quoted source column and can aggregate the resulting scores
-again for `meat`. **Do not rely on DuckDB scores under severe cancellation.**
+groups by a quoted source column. With `then`, the local executor runs
+again on grouped rows and DuckDB sums products of the requested pairs
+of grouped columns in an outer query.
+
+**Do not rely on DuckDB scores under severe cancellation.**
 For example, summing 1e16, 1 and −1e16 in a single group can lose the
 unit residual. This also changes the outer cross-product.
 

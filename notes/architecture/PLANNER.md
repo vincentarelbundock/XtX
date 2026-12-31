@@ -29,6 +29,14 @@ compiled function across both backends.
 4. The host maps each selected output to its reduction record. Local
    execution and SQL rendering consume the same instructions and records.
 
+The library also compiles a small set of ordinary operations in
+`xtx_primitive_code` at load time. The hosts bind values to the resulting
+programs. This keeps the instruction layout out of ordinary dispatch.
+For example, a weighted product begins in `xtx_gram` in R or
+`_ops.contraction` in Python. Both choose a program by operand shape.
+The same compiler lowers the scaling and transpose product whether
+they come from that template or an estimator function.
+
 ## Collections of reductions
 
 A step holds a collection of reductions. Each record contains six fields in order.
@@ -62,8 +70,8 @@ and gathers structured entries in panels.
 Each worker owns an accumulator for each selected result. The final
 combination follows chunk order. This version uses extended precision
 where the platform provides it. It no longer uses the previous callback
-path's scaled retries for extreme products. Numerical behavior and
-performance are covered by [focused checks](PIPELINE.md).
+path's scaled retries for extreme products. The [focused checks](PIPELINE.md)
+cover an earlier version of this executor.
 
 A dense symmetric reduction can pass supplied weights directly to
 `xtx_dense_weighted`. Computed weights use the same kernel after the
@@ -77,11 +85,33 @@ source. The host supplies the source and column expressions and shapes
 the returned aggregates. Binding several designs requires the same
 connection, source and included rows. A single SQL statement describes
 the requested work. DuckDB chooses its physical plan. SQL uses its own
-aggregate arithmetic. This renderer applies to prepared reductions.
-A grouped binding adds a GROUP BY and optionally a second aggregate
-over the score columns. Only the resulting matrix cells cross the
-database boundary in that case. Named calls and broader remote blocks
-still use existing query machinery.
+aggregate arithmetic. The renderer serves prepared reductions and
+opt-in DuckDB blocks. Use `options(xtx.sql_rows = TRUE)` in R or the
+environment variable `XTX_SQL_ROWS=1` in Python for the block experiment.
+The latter requires a common design object. Layouts that need discovery,
+unsupported expressions and other databases retain the existing route.
+Execution errors propagate after query submission. The cancellation issue
+in [the earlier measurements](PIPELINE.md) remains open.
+
+## Cross-products over groups
+
+Binding with `by` gives the first stage one result per group. An optional
+`then` function names the grouped sums and scores it consumes and returns
+named cross-products. A grouped sum supplies one column and a grouped
+score supplies one column per coefficient. A grouped matrix has three
+axes and cannot enter this stage.
+
+The host maps a request for final outputs back to pairs of first-stage
+results. For instance, in the [Gaussian example](README.md#gaussian-location-and-log-scale)
+`G` needs only the location score while `H` needs both scores. Neither
+requires the grouped Hessian blocks. Input pairs retain their order so
+a rectangular block keeps its orientation.
+
+Locally the same reduction executor runs a second time with one row per
+group. In DuckDB, `xtx_rows_sql` groups the inner query and renders sums
+of paired grouped columns in the outer query. Only the selected matrix
+cells cross the database boundary. A binding without `then` returns the
+group keys and selected grouped results directly.
 
 ## Scheduling blocks
 
@@ -89,16 +119,28 @@ A compiled function declares all its reductions at once. Only a live
 block needs scheduling. The scheduler has retired the separate `gram`,
 `predict`, `copy`, `drop`, `again` and `collect` actions.
 
-For a live block, the scheduler groups eligible reductions that share a
-design, numeric column or intermediate expression. It follows dependencies
-backwards, stops at already computed inputs and ignores scalar constants.
-An intermediate requested separately must stay available to its caller.
-A component that cannot preserve that boundary stays with the ordinary
-block scheduler.
+For a live block, the compiler collects first-stage reductions by
+row count. The execution backend checks the actual inputs, including
+whether SQL operands share a source. A single backward walk discovers
+live operations and checks whether a proposed pass would hide an
+intermediate a caller needs. Such a pass stays with the host.
 
-The compiler checks graph references throughout and lowers only expressions
-reachable from those results. Unused assignments no longer get a separate
-operand validation pass.
+The separate score step and its downloaded-score cache are gone.
+Requesting both a grouped table and its product may now cost an extra
+query. The scheduler still handles host calls, grouping metadata,
+within-group constancy and query batching. The legacy SQL merger remains
+for operations that have no row representation.
+
+## Ownership
+
+A first bind creates a validated private snapshot in the design cache.
+A subsequent bind of the same owned data can reuse it. R checks the
+fields that determine the design, since a modified copy may still share
+a cache. Python tracks whether numerical blocks may alias user storage.
+Raw arrays and borrowed Python buffers still need fresh copies. Fixed
+columns and grouping keys can still require work proportional to the row
+count. Sharing a snapshot across bindings can retain an extra copy
+alongside the original design.
 
 ## Capture boundary
 
@@ -119,8 +161,8 @@ Neither source reader schedules operations or selects a numerical kernel.
 ## Historical results through `59eff3f1`
 
 The measurements below predate the single selectable step. The original
-[C parity harness](../../tools/test-recipe.c) expected separately compiled
-programs for the seven output combinations and needs migration.
+[C parity harness](../../tools/test-recipe.c) has since been migrated
+to selected outputs of a common program.
 
 In `45cbc404` we removed the separate C recipe source language, operation
 name lookup, constant and label protocol, and independent routine for
@@ -187,8 +229,9 @@ The [fuller measurements and suite counts](CONSOLIDATION.md) predate
 this compiler change. We did not repeat the full suites or the large
 fit timing grid on this revision.
 
-## Verification of the current pipeline
+## Earlier verification
 
-See the [focused checks and limitations](PIPELINE.md). In particular,
+The [focused checks and limitations](PIPELINE.md) predate the new
+`then` interface. They do not verify the second stage. In particular,
 the Gaussian location and log-scale checks cover both scores and all
 three Hessian blocks using independent finite differences.

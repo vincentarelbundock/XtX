@@ -1,4 +1,20 @@
-# Shared row execution at aeecb1ba
+# Shared row execution
+
+## Unverified changes through 3c2fcde2
+
+The [pipeline guide](PLANNER.md) describes the current implementation.
+An ordinary second function replaces the clustered-score switch. The
+same compiler now builds ordinary operation templates, prepared steps
+and the row portions of blocks. A design can retain a validated snapshot
+for subsequent bindings. The DuckDB block route remains opt-in.
+
+The production directories counted below gained 3,381 lines and lost
+2,367 relative to bcdb4323, a net increase of 1,014. Compared directly
+with main at 4f94fb5e, the net increase is 1,289 lines. The branch has
+not achieved the size goal. The results below are historical and do
+not validate these changes.
+
+## Measurements at aeecb1ba
 
 This draft uses the same result records for ordinary local primitives,
 captured row passes and reusable functions. DuckDB renders the selected
