@@ -140,10 +140,18 @@ xtx_group_join <- function(x) {
 #' @export
 #' @method crossprod xtx_group_stat
 crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) {
+        if (!is.null(a$weights) || !is.null(a$by)) {
+            stop("`crossprod()` here takes only `x` and `y`. Scale the rows before taking the product.", call. = FALSE)
+        }
+        x <- a$x
+        y <- a$y
+    }
     if (!is.null(y)) {
         if (inherits(x, "xtx_group_stat")) x <- as.matrix(x)
         if (inherits(y, "xtx_group_stat")) y <- as.matrix(y)
-        return(crossprod(x, y, ...))
+        return(crossprod(x, y))
     }
     row <- xtx_query(x$group$design, xtx_sql_text(x$frame, "gram", x$sql, seq_len(x$k)))
     xtx_group_learn(attr(x$group, "group_cache"), row$n)

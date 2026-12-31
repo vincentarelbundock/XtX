@@ -357,6 +357,10 @@ Ops.xtx_sub <- function(e1, e2) {
         return(xtx_sub(out, xtx_sub_cols(D)))
     }
     if (op %in% c("+", "-")) {
+        if (is_design(e1) && is_design(e2) && !xtx_is_remote(e1) && !xtx_is_remote(e2) &&
+            (identical(xtx_unsub(e1)$path, "dense") || identical(xtx_unsub(e2)$path, "dense"))) {
+            return(f(xtx_design_columns(e1), xtx_design_columns(e2)))
+        }
         out <- xtx_ops_columns(op, e1, e2)
         if (!is.null(out)) {
             return(out)

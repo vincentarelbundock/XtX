@@ -1225,6 +1225,14 @@ chooseOpsMethod.xtx_t <- function(x, y, mx, my, cl, reverse) TRUE
 #' @method tcrossprod xtx_matrix
 #' @export
 tcrossprod.xtx_matrix <- function(x, y = NULL, ...) {
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) {
+        if (!is.null(a$weights) || !is.null(a$by)) {
+            stop("`tcrossprod()` here takes only `x` and `y`. Scale the rows before taking the product.", call. = FALSE)
+        }
+        x <- a$x
+        y <- a$y
+    }
     is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
     if (is.null(y)) {
         if (inherits(x, "xtx_t")) {
