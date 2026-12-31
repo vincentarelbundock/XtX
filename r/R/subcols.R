@@ -340,6 +340,10 @@ Ops.xtx_sub <- function(e1, e2) {
     if (!is.null(xtx_graph_context$current)) {
         return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
     }
+    if (!missing(e2)) {
+        entry <- xtx_entrywise(.Generic, e1, e2)
+        if (!is.null(entry)) return(entry)
+    }
     op <- .Generic
     f <- get(op, envir = baseenv())
     if (nargs() == 1L) {
@@ -357,8 +361,8 @@ Ops.xtx_sub <- function(e1, e2) {
         return(xtx_sub(out, xtx_sub_cols(D)))
     }
     if (op %in% c("+", "-")) {
-        if (is_design(e1) && is_design(e2) && !xtx_is_remote(e1) && !xtx_is_remote(e2) &&
-            (identical(xtx_unsub(e1)$path, "dense") || identical(xtx_unsub(e2)$path, "dense"))) {
+        if (s1 != s2 && is_design(e1) && is_design(e2) && !xtx_is_remote(e1) && !xtx_is_remote(e2) &&
+            identical(dim(e1), dim(e2))) {
             return(f(xtx_design_columns(e1), xtx_design_columns(e2)))
         }
         out <- xtx_ops_columns(op, e1, e2)

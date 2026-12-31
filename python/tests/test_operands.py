@@ -108,10 +108,9 @@ def test_series_on_the_left(name):
     np.testing.assert_allclose((g.T @ (w * h)).toarray(), (g.T @ (w.to_numpy() * h)).toarray())
 
 
-def test_elementwise_functions_need_the_dense_matrix(pair):
+def test_elementwise_functions_use_dense_entries(pair):
     x, M = pair
-    with pytest.raises(TypeError, match="ufunc"):
-        np.exp(x)
+    np.testing.assert_allclose(np.exp(x), np.exp(M))
     with pytest.raises(TypeError):
         M / x
 

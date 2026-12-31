@@ -261,7 +261,7 @@ expect_true(same(crossprod(Dr, "y"), crossprod(M, na$y[c(1, 6, 7, 8)])))
 expect_true(same(crossprod(Dr, weights = "w"), crossprod(M)))
 expect_true(same(crossprod(Dr, "w" * Dr), crossprod(M)))
 expect_error(Dr + Dr, "not supported")
-expect_error(Dr * Dr, "two remote designs")
+expect_true(same(colSums(Dr * Dr), colSums(as.matrix(M)^2)))
 expect_error(1:3 * Dr, "only be scaled")
 expect_error(crossprod(Dr, suppressMessages(design_matrix(fo, con, table = "na"))), "same design")
 ## a column with missing values in the rows used gives NA, as in memory

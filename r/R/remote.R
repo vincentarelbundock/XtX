@@ -1310,6 +1310,10 @@ Ops.xtx_remote <- function(e1, e2) {
     if (!is.null(xtx_graph_context$current)) {
         return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
     }
+    if (!missing(e2)) {
+        entry <- xtx_entrywise(.Generic, e1, e2)
+        if (!is.null(entry)) return(entry)
+    }
     op <- .Generic
     if (nargs() == 1L) {
         if (op == "+") {

@@ -48,7 +48,7 @@ logit <- function(X, y, steps = 25) {
   b <- numeric(ncol(X))
   for (i in seq_len(steps)) {
     m <- with(X, plogis(X %*% b))
-    b <- b + solve(crossprod(X, weights = m * (1 - m)), crossprod(X, y - m))
+    b <- b + solve(crossprod(X, X * (m * (1 - m))), crossprod(X, y - m))
   }
   b
 }
@@ -61,8 +61,8 @@ def robust(X, y, cl):
     e = y - X @ b
     h = ((X @ V) * X).sum(axis=1)
     S = XtX.design_statistic(X, "sum", by=cl, weights=e).to_numpy()
-    return dict(b=b, hc1=V @ X.crossprod(weights=e**2) @ V,
-                hc3=V @ X.crossprod(weights=(e / (1 - h))**2) @ V, cr0=V @ S.T @ S @ V)
+    return dict(b=b, hc1=V @ (X.T @ ((e**2)[:, None] * X)) @ V,
+                hc3=V @ (X.T @ (((e / (1 - h))**2)[:, None] * X)) @ V, cr0=V @ S.T @ S @ V)
 ```
 
 Use the section 4 exception for non-generic R functions. Test the original bare plogis call as unsupported as well. These functions (finite-sample factors omitted) are acceptance tests. They must run unchanged on both backends.
@@ -136,13 +136,15 @@ Report the time and peak memory of `rowSums((X %*% V) * X)` and `colSums(X^2)` a
 
 ### 5.3 `cbind(X, y)`
 
-Return a design that keeps the structure of `X` when the other pieces are numeric columns or matrices with n rows, in R and Python (`XtX.column_stack`, `np.column_stack` where the protocol allows). `crossprod(cbind(X, y), weights = w)` must use the weights. Independently of that, find every other route by which an argument such as `weights` is accepted and ignored, and make it an error. This is a wrong result on `main`: give it its own commit and test.
+Return a design that keeps the structure of `X` when the other pieces are numeric columns or matrices with n rows, in R and Python (`XtX.column_stack`, `np.column_stack` where the protocol allows). Use `B <- cbind(X, y); crossprod(B, B * w)`. The former weights argument must error after migration. Independently of that, find every other route by which an argument such as `weights` is accepted and ignored, and make it an error. This is a wrong result on `main`: give it its own commit and test.
 
 ### 5.4 Weighted cross-products: gate G1
 
-Vincent's decision on 2026-12-31 supersedes the original timing boundary. For G1 precompute b, w and u outside the clock. Time only X %*% b, crossprod(X, weights = w) and crossprod(X, u), or Python equivalents. Compare those same three outputs in each reference block. Keep host arithmetic outside both sides of the limit because R runs it serially.
+Vincent's decision. Use `crossprod(X, X * w)` and `X.T @ (w[:, None] * X)` in the gate, examples and recipes. First transfer all kernels, SQL and numerical guarantees to the row-scaled route, with exact symmetry for the same design. Then remove the crossprod weights argument and its exclusive paths, migrate tests, both packages' documentation, recipes, benchmarks, affected published results and the built site. A leftover weights argument must error on designs, including through forwarded arguments. List every affected XtX.fit call in the report. Other weight arguments stay unchanged. Include XtX.fit reduce.R:139 and optim_smooth.R:115 in the migration table.
 
-Report the full step first alongside both blocks. Attribute the gap to host arithmetic, weighted Gram and separate passes, distinguishing measured components from residual estimates. The full step is `eta <- X %*% b`, the host's arithmetic for `w` and `u`, `crossprod(X, weights = w)` and `crossprod(X, u)`.
+Vincent's decision on 2026-12-31 supersedes the original timing boundary. For G1 precompute b, w and u outside the clock. Time only X %*% b, crossprod(X, X * w) and crossprod(X, u), or Python equivalents. Compare those same three outputs in each reference block. Keep host arithmetic outside both sides of the limit because R runs it serially.
+
+Report the full step first alongside both blocks. Attribute the gap to host arithmetic, weighted Gram and separate passes, distinguishing measured components from residual estimates. The full step is `eta <- X %*% b`, the host's arithmetic for `w` and `u`, `crossprod(X, X * w)` and `crossprod(X, u)`.
 
 - Sizes: 200,000 rows with one factor of 100 levels, and with 100 + 30 levels, plus a numeric; dense 20,000 x 128, 4,000 x 512, 200,000 x 10. R and Python, 1 and 4 threads, equal explicit XtX and BLAS budgets, warm calls, at least seven repetitions, alternating order. Compare medians of elapsed times, with identical inputs and constructors within each language.
 - Reference: the faster of the `design_fuse()` block of `main` and that of PR #37 at `ccb4a2b5`.
@@ -211,7 +213,7 @@ Keep fetching on first read only if, on DuckDB with 300,000 and 5 million rows, 
 
 **Tests are evidence, not ballast.** Before deleting a test file, sort its assertions: those about the value of an algebraic expression move to the plain spelling, those about capture or plans go. Record the count of each in the commit message. Fusions that only a block did (`within_gram`, `cell_gram`, `group_standardize`, repeated Gram detection) become plain calls: measure the recipes of `website/recipes/` before and after, and list any that lose more than 1.5 times.
 
-**Removed names.** Follow what the package did for earlier removals (`python/src/XtX/__init__.py:76`): a message that shows the ordinary spelling. In R choose the equivalent that does not keep the names in the public index.
+**Removed names.** Vincent decided against compatibility shims and deprecations. Give each replacement briefly in NEWS.
 
 ## 8. Fixes to take from PR #37
 
@@ -245,7 +247,7 @@ Not in scope: caching `X'X` in the design, HC combinations in one statement, rep
 ## 10. Rules of work
 
 - Work only in `/home/vincent/repos/XtX-dispatch`, on `refactor/dispatch`. Never touch the checkout `/home/vincent/repos/XtX`, its untracked files, PR #37 or `main`. Other agents use them.
-- Commit locally. **No push, no pull request, no merge, no force, no release, no email.** Vincent decides those.
+- Vincent's publishing decision. Push ordinary updates only to origin refactor/dispatch at phase ends and after other commits passing both suites. Keep private material out. Vincent handles the draft PR. Never force, merge, push another branch, mark ready, wait for CI, release or email.
 - Edit the core in `c/` only, then `make sync` and `make sync-check`.
 - Numerical decisions, thresholds and SQL belong in the core. R and Python keep the same names and behaviour. Prefer fewer arguments and base R or NumPy conventions.
 - `python/.venv` of the other checkout imports that checkout's tree. Create the environment of this worktree with `make py-install`, install R into a private library, and print the path of the loaded package in every benchmark.

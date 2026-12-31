@@ -113,7 +113,6 @@ class MatrixProtocol:
     ndim = 2
     dtype = np.dtype(np.float64)
     # The operators of NumPy's arrays (`x * D`) and of pandas' objects give way to those of designs.
-    __array_ufunc__ = None
     __array_priority__ = 100
     __pandas_priority__ = 5000
 
@@ -144,12 +143,35 @@ class MatrixProtocol:
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
         """``np.dot()``, ``np.sum()`` and ``np.mean()`` use the structured products; every other numpy function
         gets the dense matrix."""
+        if func is np.column_stack:
+            from ._remote_columns import column_stack
+            return column_stack(*args, **kwargs)
         fast = _FUNCTIONS.get(func)
         if fast is not None:
             out = fast(*args, **kwargs)
             if out is not NotImplemented:
                 return out
         return func(*_dense(tuple(args)), **_dense(dict(kwargs)))
+
+    def __pow__(self, k):
+        from ._entrywise import power
+        return power(self, k)
+
+    def __abs__(self):
+        from ._entrywise import transform
+        return transform(self, np.abs)
+
+    def __gt__(self, other):
+        return np.asarray(self) > other
+
+    def __lt__(self, other):
+        return np.asarray(self) < other
+
+    def __ge__(self, other):
+        return np.asarray(self) >= other
+
+    def __le__(self, other):
+        return np.asarray(self) <= other
 
     # Python's default would compare identities and give one False for the whole matrix.
     def __eq__(self, other: Any) -> Any:

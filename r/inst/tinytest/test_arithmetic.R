@@ -61,10 +61,10 @@ expect_stdout(print(s0 * X0), "scaled rows of one design")
 expect_stdout(print(X1 - X0), "combination of two designs")
 
 # errors
-expect_error(X0 * X1, "between two design matrices")
+expect_equal(X0 * X1, as.matrix(X0) * as.matrix(X1), check.attributes = FALSE)
 expect_error(1 / X0, "design first")
-expect_error(X0 + 1, "two design matrices")
-expect_error(X0^2, "not supported")
+expect_equal(X0 + 1, as.matrix(X0) + 1, check.attributes = FALSE)
+expect_equal(as.matrix(X0^2), as.matrix(X0)^2)
 expect_error(1:3 * X0, "length 30")
 expect_error(X1 - X0 + X0, "at most two designs")
 X2 <- design_matrix(~x, d)

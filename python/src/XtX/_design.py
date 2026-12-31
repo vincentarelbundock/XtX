@@ -681,6 +681,12 @@ class Design(MatrixProtocol):
         or one value per row. Every product (``D @ B``, ``D.T @ Y``,
         ``crossprod``, sums, ...) is that of the scaled matrix, computed
         without forming it; scales multiply, and survive ``D[i]``."""
+        if isinstance(s, MatrixProtocol) or (isinstance(s, np.ndarray) and s.ndim == 2 and s.shape[1] != 1):
+            if s.shape != self.shape:
+                raise ValueError("Rows can be scaled by a vector or multiplied by a matrix of the same shape.")
+            if s is self:
+                return self ** 2
+            return np.asarray(self) * np.asarray(s)
         return self._scaled(s)
 
     __rmul__ = __mul__

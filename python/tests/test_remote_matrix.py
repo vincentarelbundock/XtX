@@ -181,7 +181,6 @@ def test_literals_of_other_databases():
     (lambda D, Z: Z.T @ np.ones(D.n), "no order"),
     (lambda D, Z: Z @ D, "Z.T @ D"),
     (lambda D, Z: D - Z, "columns"),
-    (lambda D, Z: D - 1, "columns of that design"),
     (lambda D, Z: XtX.column_stack([Z, np.ones(D.n)]), "one remote design"),
     (lambda D, Z: XtX.column_stack([Z, D.filter(D.column("x") > 0)]), "different remote designs"),
     (lambda D, Z: Z.T @ D.filter(D.column("x") > 0), "another remote design"),
@@ -199,7 +198,8 @@ def test_arrays_and_designs_in_memory(pair):
                       (D[:, 1:3] - M[:, 1:3], X[:, 1:3] - M[:, 1:3]), (D - M[:, :1], X - M[:, :1])):
         assert isinstance(got, np.ndarray)
         np.testing.assert_allclose(got, want)
-    for bad in (M[:5], M[:, 0], np.float64(1)):
+    np.testing.assert_allclose(D - np.float64(1), X - 1)
+    for bad in (M[:5], M[:, 0]):
         with pytest.raises((TypeError, ValueError)):
             D - bad
     np.testing.assert_array_equal(XtX.column_stack([D, M]), np.column_stack([X, M]))

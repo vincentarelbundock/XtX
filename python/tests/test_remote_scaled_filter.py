@@ -107,8 +107,9 @@ def test_missing_scales(con):
 def test_scale_errors(con):
     r, D, E = _setup(con, formula="y ~ f + x")
     D2 = design_matrix("y ~ f + x", con, table="d")
+    _close((D * D).sum(axis=0), np.sum(np.asarray(E)**2, axis=0))
     for bad in (lambda: np.ones(D.n) * D, lambda: D * np.ones(D.n), lambda: D * [1.0] * D.n,
-                lambda: D / pd.Series(np.ones(D.n)), lambda: D * "w", lambda: D.column("x") / D, lambda: D * D):
+                lambda: D / pd.Series(np.ones(D.n)), lambda: D * "w", lambda: D.column("x") / D):
         with pytest.raises(TypeError):
             bad()
     with pytest.raises(ValueError, match="same design"):

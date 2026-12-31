@@ -104,16 +104,16 @@ def test_unsupported_raise_not_implemented(con):
             M.to_sparse()
         with pytest.raises(NotImplementedError, match="design_finite"):
             XtX.design_finite(M)
-        for key in (slice(0, 3), [0, 1], 0, (slice(None), 0), (slice(None), [0, 1]), np.arange(3) > 0):
+        for key in (slice(0, 3), [0, 1], 0, np.arange(3) > 0):
             with pytest.raises(NotImplementedError, match="by a condition"):
                 M[key]
-        for other in (M, D, E, 1.0):
+        for other in (M, D, E):
             with pytest.raises(NotImplementedError, match="in memory"):
                 M - other
             with pytest.raises(NotImplementedError, match="in memory"):
                 M + other
-        with pytest.raises(NotImplementedError, match="in memory"):
-            1.0 - M
+        np.testing.assert_allclose((1.0 - M).sum(axis=0), M.n - M.sum(axis=0), atol=1e-10)
+        np.testing.assert_allclose(M[:, [0, 1]].sum(axis=0), M.sum(axis=0)[:2], atol=1e-10)
         with pytest.raises(TypeError):
             iter(M)
     g = XtX.design_groups(D, "f")

@@ -133,6 +133,10 @@ xtx_cbind <- function(..., deparse.level = 1) {
     if (any(remote) && any(design & !remote)) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
+    if (!any(remote) && design[1L] && sum(design) == 1L && inherits(args[[1L]], "xtx_matrix")) {
+        out <- xtx_append_columns(args[[1L]], args[-1L], nm[-1L])
+        if (!is.null(out)) return(out)
+    }
     args[design] <- xtx_cbind_designs(args[design])
     if (!any(design | remote)) {
         names(args) <- nm
@@ -337,6 +341,9 @@ crossprod.xtx_column <- function(x, y = NULL, ...) {
     }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
+        if (!is.null(a$weights) && is.null(a$by) && xtx_is_column(a$weights) && xtx_ncols(a$weights) == 1L) {
+            return(xtx_column_products(a$x, a$weights * (a$y %||% a$x)))
+        }
         if (!is.null(a$weights) || !is.null(a$by)) {
             stop(
                 "`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
@@ -453,3 +460,30 @@ setMethod("rowMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_defaults_only(na.rm, dims)
     xtx_c_rowsums(x) / xtx_ncols(x)
 })
+
+## Append a numeric term to the existing factor layout. Rebuild the cache,
+## since every product and the term-to-column assignment have changed.
+xtx_append_columns <- function(x, extra, nm) {
+    if (is.null(x$setup) || xtx_is_comb(x) || !length(extra)) return(NULL)
+    if (!all(vapply(extra, function(a) (is.numeric(a) || is.logical(a)) &&
+            !is.object(a) && NROW(a) == nrow(x) && length(dim(a)) <= 2L, NA))) return(NULL)
+    names(extra) <- nm
+    z <- do.call(cbind, extra)
+    if (!ncol(z)) return(x)
+    storage.mode(z) <- "double"
+    s <- x$setup
+    s$factors <- cbind(rbind(s$factors, integer(s$nterms)), c(integer(s$nVar), 1L))
+    s$nVar <- s$nVar + 1L
+    s$nterms <- s$nterms + 1L
+    s$contr1 <- c(s$contr1, list(NULL))
+    s$contr2 <- c(s$contr2, list(NULL))
+    s$nlevs <- c(s$nlevs, 0L)
+    s$columns <- c(s$columns, ncol(z))
+    s$count <- c(s$count, ncol(z))
+    s$xnames <- c(s$xnames, colnames(z) %||% character(ncol(z)))
+    s$assign <- c(s$assign, rep.int(s$nterms, ncol(z)))
+    attr(s, "xtx_shared") <- new.env(parent = emptyenv())
+    vars <- x$vars
+    vars[[s$nVar]] <- z
+    xtx_new_design(NULL, vars, x$contrasts, s)
+}

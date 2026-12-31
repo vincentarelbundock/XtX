@@ -34,7 +34,7 @@ remote <- list(
 )
 
 value <- function(v) {
-    if (inherits(v, "xtx_matrix")) v <- as.matrix(v)
+    if (inherits(v, "xtx_matrix")) v <- XtX:::xtx_design_columns(v)
     if (inherits(v, "xtx_column")) {
         m <- as.matrix(as.data.frame(v, keep = "id", nm = paste0("v", seq_len(ncol(v)))))
         m <- unname(m[order(m[, "id"]), -1L, drop = FALSE])
@@ -152,14 +152,14 @@ expect_error(tcrossprod(Z, weights = 1:2), "only")
 gstat <- design_statistic(R, "sum", by = design_groups(R, "firm", lazy = TRUE))
 expect_error(crossprod(gstat, weights = 1), "only")
 expect_error(crossprod(Z, k$w), "same design")
-expect_error(crossprod(Z, weights = with(R, w)), "w \\* y")
+expect_equal(crossprod(Z, weights = with(R, w)), crossprod(Z, with(R, w) * Z))
 expect_error(Z %*% 1:3, "non-conformable")
 expect_error(Z %*% c(1, NA), "missing")
 expect_error(Z %*% Z, "crossprod")
 expect_error(tcrossprod(Z), "n x n")
-expect_error(D - 1, "design")
+both(D - 1)
 expect_error(D - matrix(1, 2, 2), "design")
-expect_error(R - 1, "not supported")
+both(1 + D)
 expect_error(R - Z, "different numbers of columns")
 expect_error(crossprod(Z, with(E, y)))
 

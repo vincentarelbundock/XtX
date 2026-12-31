@@ -716,6 +716,9 @@ class RemoteColumn:
         if ufunc in _BINARY and len(inputs) == 2:
             return self._binary(_BINARY[ufunc], *inputs)
         if len(inputs) == 1 and inputs[0] is self:
+            from scipy.special import expit
+            if ufunc is expit:
+                return self._unary(lambda s: _sql_fn("plogis", s))
             if ufunc in (np.isnan, np.isinf, np.isfinite):
                 return self._test(ufunc.__name__)
             if ufunc in (np.logical_not, np.invert):
@@ -735,6 +738,8 @@ class RemoteColumn:
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
         """``np.dot(a, b)`` is ``a @ b``. Another function reads the values of its column, and takes only one: each
         column is read by its own query, and two queries can return the rows in different orders."""
+        if func is np.column_stack and any(_is_design(x) for x in args[0]):
+            return column_stack(*args, **kwargs)
         found = _remote_columns((args, kwargs))
         if len(found) > 1:
             if func is np.dot and len(args) == 2 and not kwargs:
@@ -905,7 +910,8 @@ def column_stack(tup: Any) -> Any:
 
     xs = [unwrap(x) for x in tup]
     if not any(isinstance(x, RemoteColumn) or _is_design(x) for x in xs):
-        return np.column_stack(xs)
+        from ._entrywise import bind
+        return bind(xs)
     # Repeated designs share their factor projection and its column names.
     projected = {}
     cols = []

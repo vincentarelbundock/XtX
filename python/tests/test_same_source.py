@@ -13,8 +13,8 @@ def robust(X, y, cl):
     e = y - X @ b
     h = ((X @ V) * X).sum(axis=1)
     S = XtX.design_statistic(X, "sum", by=cl, weights=e).to_numpy()
-    return dict(b=b, hc1=V @ X.crossprod(weights=e**2) @ V,
-                hc3=V @ X.crossprod(weights=(e / (1 - h))**2) @ V, cr0=V @ S.T @ S @ V)
+    return dict(b=b, hc1=V @ (X.T @ ((e**2)[:, None] * X)) @ V,
+                hc3=V @ (X.T @ (((e / (1 - h))**2)[:, None] * X)) @ V, cr0=V @ S.T @ S @ V)
 
 
 def dense_report(x, y, cl):
@@ -55,7 +55,7 @@ def test_sources(inputs, formula):
     x, y, w, cl = mem
     a = np.asarray(x)
     for X, Y, W, C in (mem, db):
-        check(X.crossprod(weights=W), a.T @ (w[:, None]*a))
+        check(X.T @ (W[:, None] * X), a.T @ (w[:, None]*a))
         check(X.T @ Y, a.T @ y)
         if np.linalg.matrix_rank(a) == a.shape[1]:
             check(XtX.qr(X).coef(Y), np.linalg.lstsq(a, y, rcond=None)[0])
@@ -75,8 +75,7 @@ cases = {
     "stack": lambda X, y, w, cl: np.column_stack([X, y]).sum(axis=0),
     "logit": lambda X, y, w, cl: X.T @ expit(X @ np.ones(X.shape[1])),
 }
-known = {"memory": {"square", "product", "absolute", "add", "subtract", "compare", "predict"},
-         "remote": set(cases) - {"multiply", "divide"}}
+known = {"memory": set(), "remote": set()}
 
 
 @pytest.mark.parametrize("key", cases)

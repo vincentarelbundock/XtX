@@ -634,7 +634,7 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
 class DesignMatrix(ModelMatrix):
     """formulaic's ``ModelMatrix`` around a design: numpy's functions and operators see the design."""
 
-    __array_ufunc__ = None  # (`array * m` and `array @ m` are the operators of the design)
+    __array_priority__ = 100
 
     # (the proxies of wrapt before 2.0 have no `@`)
     def __matmul__(self, other: Any) -> Any:
@@ -652,6 +652,9 @@ class DesignMatrix(ModelMatrix):
 
 class _RemoteDesignMatrix(DesignMatrix):
     """The complete model spec needs factor levels, so resolve it on access."""
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        return getattr(ufunc, method)(*_unwrapped(inputs), **_unwrapped(kwargs))
 
     @property
     def model_spec(self):

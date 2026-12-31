@@ -25,3 +25,11 @@ R install flagged a stale QR caller. Updated primitives_lookup.R in the QR commi
 New tinytest file 256 checks and pytest file 21 tests green with explicit known failures. Exclude QR's extra moments attribute only. Python row scaling already works on the database when followed by a reduction. Its audit attempted np.asarray of an uncollected relation. Retain existing route tests while G1 is unresolved. More contrast, two-way and new-data cases to add.
 
 Vincent changed G1 during phase 3. Precompute b, w, u on both sides and compare the same three XtX results. Serial host arithmetic stays in the full report only, first with a gap breakdown. Earlier g1-base.txt is full step evidence, not a verdict on revised G1. Keep the 1.25 limit, all sizes, thread budgets, accuracy and removal condition.
+
+Vincent changed the weighted spelling and publishing policy during phase 3. G1 uses the row-scaled product on both sides. Deprecate only the crossprod argument, preserve exact symmetry and list both additional XtX.fit sites. Origin refactor/dispatch already points at 34d18945. Push only that branch after green commits. Evidence and build trees remain unstaged.
+
+Vincent superseded deprecation with removal before phase 5. Transfer kernels, SQL and guarantees first. Reject the old spelling even through forwarded calls, preserve unrelated weights arguments. No compatibility layers for any removals. Include package documentation, recipes, benchmark sources, results, built site and downstream inventory.
+
+## 3. Entrywise dispatch
+
+R and Python transform term components for positive integral powers and absolute value. Numeric binding appends a term to the factor layout in memory. Remote matrix operations use the existing column projection and SQL generator. Preserve pairing of remote columns by doing products on the server. Existing tests expecting rejection of now supported operations became value checks. NumPy masked-array multiplication broke with a general ufunc override, so in memory use reflected operators and priority. make test 27756 clean, make py-test 3301 passed and 349 skipped. Still to check extreme ranges, compact matrix multiplication, remote binding cost, memory measurements and public docs.

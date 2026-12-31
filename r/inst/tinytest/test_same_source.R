@@ -20,7 +20,7 @@ logit <- function(X, y, steps = 25) {
     b <- numeric(ncol(X))
     for (i in seq_len(steps)) {
         m <- with(X, plogis(X %*% b))
-        b <- b + solve(crossprod(X, weights = m * (1 - m)), crossprod(X, y - m))
+        b <- b + solve(crossprod(X, X * (m * (1 - m))), crossprod(X, y - m))
     }
     b
 }
@@ -48,9 +48,7 @@ cases <- list(
     qr = quote(qr.coef(qr(X), y)), logit = quote(logit(X, y, 3)),
     robust = quote(robust(X, y, cl))
 )
-known <- list(memory = c("square","product","abs","add","subtract","compare","leverage","robust"),
-              remote = c("square","product","abs","add","subtract","compare","leverage","robust",
-                         "bind","vector","concatenate","residual","grouped","sweep"))
+known <- list(memory = character(), remote = c("vector", "concatenate", "residual", "grouped", "sweep", "robust"))
 run <- function(X, y, w, cl, expr) {
     V <- solve(crossprod(X))
     b <- rep(.1, ncol(X))

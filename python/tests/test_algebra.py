@@ -206,10 +206,8 @@ def test_dense_designs():
 
 def test_validation(setup):
     rng, d, D, D1, D0 = setup
-    with pytest.raises(TypeError, match="two designs"):
-        D1 + 1
-    with pytest.raises(TypeError):
-        1 - D1
+    close(D1 + 1, np.asarray(D1) + 1)
+    close(1 - D1, 1 - np.asarray(D1))
     with pytest.raises(TypeError):
         np.ones(D.n) + D1
     with pytest.raises(ValueError, match="at most two"):
@@ -236,10 +234,8 @@ def test_validation(setup):
         D - D[::-1]
     J = D1[:10] - D0[:10]
     close(np.asarray(J), np.asarray(D1)[:10] - np.asarray(D0)[:10])
-    with pytest.raises(ValueError, match="two designs"):
-        D1 * D0
-    with pytest.raises(ValueError, match="two designs"):
-        (D1 - D0) * D0
+    close(D1 * D0, np.asarray(D1) * np.asarray(D0))
+    close((D1 - D0) * D0, np.asarray(D1 - D0) * np.asarray(D0))
 
 
 def test_row_correspondence():

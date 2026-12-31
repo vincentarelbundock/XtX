@@ -158,7 +158,13 @@ class _RemoteRows:
     _s: Any = None
 
     __iter__ = None
-    __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        if method == "__call__" and not kwargs:
+            if ufunc is np.absolute:
+                return abs(self)
+            if ufunc is np.multiply and isinstance(inputs[0], np.number):
+                return self * inputs[0].item()
+        return NotImplemented
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -176,6 +182,14 @@ class _RemoteRows:
         whose products are those of the scaled matrix (nothing is read here)."""
         from ._remote_scaled import scaled
 
+        from ._remote_columns import RemoteColumn, design_columns
+        if isinstance(s, _RemoteRows):
+            a = design_columns(self)
+            return a * (a if s is self else design_columns(s))
+        if isinstance(s, RemoteColumn) and s.k != 1:
+            if s.k != self.p:
+                raise ValueError("A row scale needs one column or a matrix matching the design.")
+            return design_columns(self) * s
         return scaled(self, s, "*")
 
     __rmul__ = __mul__
@@ -211,6 +225,26 @@ class _RemoteRows:
         _remote_gram_args(self, other, by)
         return self._base._moments([], self._weights(weights), True, scale=self._s)["xtx"]
 
+    def __pow__(self, k):
+        from ._remote_columns import design_columns
+        return design_columns(self) ** k
+
+    def __abs__(self):
+        from ._remote_columns import design_columns
+        return abs(design_columns(self))
+
+    def __gt__(self, value):
+        from ._remote_columns import design_columns
+        return design_columns(self) > value
+
+    def __array_function__(self, func, types, args, kwargs):
+        if func is np.dot:
+            raise _in_memory("np.dot()")
+        if func is np.column_stack:
+            from ._remote_columns import column_stack
+            return column_stack(*args, **kwargs)
+        return NotImplemented
+
     def _remote_quad(self, V: Any):
         from ._remote_columns import quadratic_column
 
@@ -220,6 +254,12 @@ class _RemoteRows:
         raise _in_memory("np.asarray()")
 
     def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], slice) and key[0] == slice(None):
+            from ._remote_columns import design_columns
+            j = key[1]
+            if isinstance(j, (int, np.integer)):
+                j = [j]
+            return design_columns(self)[:, j]
         raise NotImplementedError("A remote design selects rows by a condition, `D.filter(D.column(\"x\") > 0)`, "
                                   "not by position, and does not select columns.")
 
@@ -231,6 +271,9 @@ class _RemoteRows:
         """``D - Z`` and the like, Z columns of the design: a lazy column with the columns of the result."""
         from ._remote_columns import RemoteColumn, design_columns
 
+        if isinstance(other, (int, float, np.number)):
+            X = design_columns(self)
+            return X._binary(op, other, X) if reflected else X._binary(op, X, other)
         if not isinstance(other, RemoteColumn):
             raise NotImplementedError("Arithmetic between designs needs designs in memory, not remote ones; `+` and "
                                       "`-` of a remote design take columns of that design.")
@@ -282,6 +325,10 @@ class RemoteTransposed:
         D = self.design
         if unwrap(y) is D:
             return D.crossprod()
+        other = unwrap(y)
+        if isinstance(other, _RemoteRows) and other._base is D._base:
+            w = other._s if D._s is None else D._s if other._s is None else D._s * other._s
+            return D._base._moments([], w, True)["xtx"]
         ys, vec = _responses(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")

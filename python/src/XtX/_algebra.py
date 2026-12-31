@@ -179,6 +179,8 @@ def _scale_vector(s: Any, n: int) -> np.ndarray:
 
 def add(x: Any, y: Any, sign: int = 1) -> Any:
     """x + y (or x - y): designs, scaled designs, combinations, or column subsets alike."""
+    if isinstance(x, (int, float, np.number)) or isinstance(y, (int, float, np.number)):
+        return np.asarray(x) + sign * np.asarray(y)
     if isinstance(x, np.ndarray) != isinstance(y, np.ndarray):  # (columns, as `D - g @ m`: numpy's arithmetic)
         A, B = np.asarray(x), np.asarray(y)
         n = (y if isinstance(x, np.ndarray) else x).n
@@ -370,6 +372,12 @@ class _Algebra(MatrixProtocol):
     @record
     def __mul__(self, s: Any) -> Any:
         """``x * s`` (and ``s * x``): scale row i by ``s[i]``, a number or one value per row."""
+        if isinstance(s, MatrixProtocol) or (isinstance(s, np.ndarray) and s.ndim == 2 and s.shape[1] != 1):
+            if s.shape != self.shape:
+                raise ValueError("Rows can be scaled by a vector or multiplied by a matrix of the same shape.")
+            if s is self:
+                return self ** 2
+            return np.asarray(self) * np.asarray(s)
         return self._scaled(s)
 
     __rmul__ = __mul__

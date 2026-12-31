@@ -143,8 +143,9 @@ def test_scale_errors():
     D = design_matrix("~ x", DATA)
     with pytest.raises(ValueError):
         D * np.ones(N - 1)
+    np.testing.assert_equal(D * np.ones((N, 2)), np.asarray(D))
     with pytest.raises(ValueError):
-        D * np.ones((N, 2))
+        D * np.ones((N, 3))
     with pytest.raises(ValueError):
         D * "a"
     with pytest.raises(ValueError):
