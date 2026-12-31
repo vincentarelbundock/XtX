@@ -2,9 +2,35 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
-## Published grid at bba7ae1d
+## Paired measurements at 20b90e4b
 
-Each entry counts operations where the base R median was lower. Ties and the size of each win carry no weight. The first three sizes have 29 operations each and the largest size has five. These are single-machine observations with four XtX workers and one BLAS thread requested. A small difference in medians does not establish a repeatable difference.
+The [raw batches](results/continuous-paired.tsv) compare the package sources at `9240ac35` and `20b90e4b`, verified against both source manifests. The [explorer harness](../../../website/benchmarks/profile/README.md) generated the inputs and timed pre-built calls. A base R process supplied reference values. For each language we ran the old, new, new and old builds in separate processes in that order. Each process measured five batches per operation, or 13 at 2,048 rows. Every output agreed with base R to a maximum scaled difference below 4.13 × 10⁻¹³. We used four XtX workers and one BLAS thread on one machine.
+
+Each pair below gives both process medians in milliseconds for 100,000 rows and 128 columns. The base R column applies to R. For Python comparisons with NumPy use the explorer.
+
+| Operation | Base R | Earlier XtX R | Revised XtX R | Earlier XtX Python | Revised XtX Python |
+|---|---:|---:|---:|---:|---:|
+| One response | 3.85 | 6.07, 6.04 | 6.23, 3.42 | 4.99, 5.27 | 3.02, 3.02 |
+| Gram | 12.82 | 12.63, 12.71 | 12.69, 12.73 | 37.91, 38.05 | 38.07, 38.05 |
+| Least squares | 16.78 | 18.73, 18.95 | 16.10, 16.03 | 43.82, 43.90 | 41.73, 41.61 |
+| Ridge | 16.70 | 18.97, 18.73 | 16.02, 16.14 | 43.76, 43.81 | 41.65, 41.80 |
+| Logistic step | 58.13 | 19.69, 18.98 | 16.49, 16.58 | 18.87, 18.60 | 16.07, 16.08 |
+| Group sums | 6.58 | 7.06, 6.86 | 1.96, 1.94 | 27.89, 13.00 | 1.75, 1.74 |
+| Group means | 6.58 | 7.26, 7.51 | 2.02, 2.13 | 26.36, 13.79 | 1.83, 1.84 |
+| Center | 165.15 | 99.99, 130.43 | 95.78, 95.07 | 19.90, 27.63 | 17.21, 17.32 |
+| Dense conversion | 0.0012 | 11.83, 15.31 | 12.58, 17.02 | 8.01, 8.43 | 7.03, 6.98 |
+
+### What changed and where it helps
+
+* **One response.** The executor used to reserve 64 rows for each of 128 possible instructions. It now divides the same 64 KiB of scratch among the instructions in the program. For this single input, the design panel budget limits the block to 508 rows. Workers split the observations independently of this block size. Eligible dense scores use four lanes with [compensated multiplication and addition](../audit/NUMERICS.md). Either change alone disappointed in trial builds. With fixed blocks the Python score slowed from about 5.1 to 6.7 ms. With just larger blocks the R score took 6.22 ms against 6.02 ms before. We discarded two other slower implementations.
+* **Variation matters.** In the first revised R process, the five one-response batches went from 7.87 to 8.65, 6.23, 4.16 and 3.21 ms. The two process medians fall on opposite sides of base R. The least-squares and ridge timings improved in both processes. The unchanged Gram still accounts for most of those fits, especially in Python.
+* **Group sums and means.** One numeric matrix term is already in formula order. The bindings can read it directly and divide independent columns among workers. R counts local levels with `tabulate()` after validating the codes. These unweighted sums now use the same order as a dense design in each language. R can combine partial sums and Python follows `np.add.at` row order. Changing grouping order can affect rounding. Weighted grouped scores retain their compensated reduction.
+* **Materialization.** Centering in R postpones labeling until after the arithmetic. R still has to construct and label a public dense output. Base R can return the matrix it already owns. Python borrows the numeric block internally and copies the public array. This helped on the wide case but hurt conversion at 20,000 × 16, where the old Python medians were about 0.016 ms and the new ones 0.046 ms.
+* **Small fits.** The original gap persists at 2,048 × 16. Least squares in R fell from about 0.126 to 0.117 ms against 0.041 ms in base R. At 20,000 × 16 it fell from about 0.45 to 0.35 ms against 0.34 ms. Users starting with a dense matrix and making only a few small products should include object creation and dispatch costs in their decision.
+
+## Earlier grid at bba7ae1d
+
+Each entry counts operations where the base R median was lower in the [earlier CSV](https://github.com/vincentarelbundock/XtX/blob/9bed5298/website/explorer/results.csv). Ties and the size of each win carry no weight. The first three sizes have 29 operations each and the largest size has five. These are single-machine observations with four XtX workers and one BLAS thread requested. A small difference in medians does not establish a repeatable difference.
 
 | Rows | Pre-built, 16 cols | Pre-built, 128 cols | Build, 16 cols | Build, 128 cols |
 |---:|---:|---:|---:|---:|
@@ -40,11 +66,11 @@ The serial sum of squares in extended precision read both operands again. The ne
 
 The million-row R results straddle base R. They still exceed the earlier formula path without the shared cancellation screen. Both bindings test exact recovery of a residual of one between two contributions of opposite sign and magnitude 10²⁰.
 
-### What remains
+### What remained at 9240ac35
 
 - **One response, least squares and ridge.** All six pre-built cases for each of these operations favored base R. The single response uses compensated accumulation in the row executor. On the new 100,000 × 128 run it took 7.23–7.27 ms in R versus 4.28 ms for base R. The ordinary Gram took 18.16–18.54 ms versus 20.71 ms. Least squares and ridge also compute the response product and solve a system. Both fits still cost about 31 ms versus 18–19 ms for base R. These timings do not isolate all costs of a fit.
 - **Dense output, centering and sparse conversion.** Base R can return the input from `as.matrix()`. XtX materializes 102.4 MB at 100,000 × 128. Centering expands the design before column operations. Conversion to sparse storage counts and emits nearly every entry for this fixture. Timing ranges overlap for centering and sparse conversion on this wide case.
 - **Grouped work.** The R grouped sums shortcut still checks the explicit dense path. A formula can therefore rebuild numeric blocks for this operation. For means, the benchmark precomputes group sizes for base R while XtX computes counts in the statistic. Group counts alone are mostly a comparison with `tabulate()`. The new variance kernel can borrow the matrix and distribute columns across workers.
 - **Small problems.** One confirmation process timed six successive 2,048 × 16 weighted Gram batches near 6 ms after three near 0.18 ms. The same revision in two independent four-worker processes gave medians of 0.19 and 0.18 ms across 13 batches each. The single-response call took about 0.06 ms versus 0.008 ms for base R. Fixed call costs matter, but the source of the 6 ms episodes remains unresolved. All original batches remain in the CSV.
 
-For a concrete counterexample to a general dense slowdown, the complete pre-built logistic fit on 100,000 × 128 took 101 ms in XtX R and 239 ms in base R on the published grid. This result includes convergence. It does not predict other dimensions or models.
+For a concrete counterexample to a general dense slowdown, the complete pre-built logistic fit on 100,000 × 128 took 101 ms in XtX R and 239 ms in base R on the earlier grid. This result includes convergence. It does not predict other dimensions or models.

@@ -38,10 +38,24 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
   cannot recover it. The general path and mapped indicator sums now retain addition
   residuals through the worker merge. Unit indicators and plain sums
   can keep two doubles together and retry a range failure in a wider
-  accumulator. Eligible indexed numeric products accumulate the rounded
-  value and multiplication residual separately through the worker merge.
-  Other numeric mapped products and dense scores retain an addition
-  correction alongside the wide sum.
+  accumulator. Eligible indexed numeric products and dense scores
+  accumulate the rounded value and multiplication residual separately
+  through the worker merge. Other numeric mapped products retain an
+  addition correction alongside the wide sum.
+* On eligible x86-64 Linux builds with glibc, GCC and hardware FMA, the dense score
+  processes four rows at a time. Each lane keeps separate corrections
+  for additions of rounded products and their multiplication residuals.
+  The lanes fold into the same accumulator as indexed products. A
+  nonzero product outside the interval from `n * DBL_EPSILON` to its
+  reciprocal, including a product rounded down to zero from two
+  nonzero operands, triggers a wide retry for that score on every worker.
+  The wide route is the default on other builds. The
+  [R](../../../r/inst/tinytest/test_matrix_term.R) and
+  [Python](../../../python/tests/test_matrix_term_products.py) cases
+  test 131,075 rows, opposite products at the two ends, a residual of
+  2⁻³⁰ in one score when another retries, and a product residual of −2⁻⁵⁴
+  on systems with extra mantissa bits. This screen cannot guarantee
+  correct rounding for every input.
 * A second discrepancy was visible only through ordinary dispatch. The R
   score and Python weighted factor Gram could lose a unit even at `1e16`.
   The first R fix sent one vector through the stronger path. That made
