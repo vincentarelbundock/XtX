@@ -869,3 +869,21 @@ def test_packed_cells_preserve_cancellation_and_range():
     out = step(w=np.array([1e16, 1., -1e16, top, top, -top]))
     np.testing.assert_array_equal(out["g"], [1., top])
     np.testing.assert_array_equal(out["H"], np.diag([1., top]))
+
+
+def test_packed_rectangular_outputs_and_offsets():
+    def products(X, Z, w):
+        return dict(xx=X.T @ (w[:, None] * X), xz=X.T @ (w[:, None] * Z),
+                    g=Z.T @ w, zx=Z.T @ (w[:, None] * X), total=np.sum(w))
+
+    i = np.arange(4099)
+    data = pd.DataFrame(dict(x=i % 5 - 2., f=(i % 11).astype(str), g=(i % 7).astype(str)))
+    X = design_matrix("~ x * f", data)
+    Z = design_matrix("~ 0 + g", data)
+    w = (i % 9 - 4.).astype(float)
+    step = compile_rows(products, designs=("X", "Z"), rows="w", coefficients=None).bind({"X": X, "Z": Z})
+    expected = products(np.asarray(X), np.asarray(Z), w)
+    for keys in (tuple(expected), ("zx", "xx", "g"), ("total", "xz")):
+        got = step(w=w, outputs=keys)
+        for key in keys:
+            np.testing.assert_array_equal(got[key], expected[key])

@@ -651,3 +651,21 @@ local({
     expect_identical(after(b = b)$value, sum(as.matrix(changed) %*% b))
     expect_identical(bind(X)(b = b)$value, sum(as.matrix(X) %*% b))
 })
+
+local({
+    products <- function(X, Z, w) {
+        list(xx = crossprod(X, X * w), xz = crossprod(X, Z * w), g = crossprod(Z, w),
+             zx = crossprod(Z, X * w), total = sum(w))
+    }
+    i <- 0:4098
+    d <- data.frame(x = i %% 5 - 2, f = factor(i %% 11), g = factor(i %% 7))
+    w <- i %% 9 - 4
+    bind <- XtX:::xtx_compile_rows(products, designs = c("X", "Z"), rows = "w", coefficients = NULL)
+    step <- bind(list(X = design_matrix(~ x * f, d), Z = design_matrix(~ 0 + g, d)))
+    ref <- products(model.matrix(~ x * f, d), model.matrix(~ 0 + g, d), w)
+    ref$g <- as.vector(ref$g)
+    for (keys in list(names(ref), c("zx", "xx", "g"), c("total", "xz"))) {
+        got <- step(w = w, outputs = keys)
+        for (key in keys) expect_identical(got[[key]], unname(ref[[key]]))
+    }
+})
