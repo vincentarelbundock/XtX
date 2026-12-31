@@ -108,7 +108,7 @@
     // Pad very close results to avoid exaggerating small differences.
     const pad = Math.max(0.065 * (max - min), (0.7 - max + min) / 2, 0.035);
     const lo = min - pad, hi = max + pad;
-    const y = v => 78 - 70 * (Math.log10(v) - lo) / (hi - lo);
+    const y = v => 94 - 86 * (Math.log10(v) - lo) / (hi - lo);
     const candidates = [];
     for (let d = Math.floor(lo); d <= Math.floor(hi); d++) {
       for (const m of [1, 2, 5, 3, 4, 6, 8, 1.5, 2.5, 7, 9]) {
@@ -131,10 +131,10 @@
   }
 
   function chart({key, width, series, description}, heights, scale) {
-    const x = i => 60 + 148 * i / (heights.length - 1);
+    const x = i => heights.length === 1 ? 134 : 60 + 148 * i / (heights.length - 1);
     let svg = scale.ticks;
     heights.forEach((n, i) => {
-      svg += `<text x="${x(i)}" y="95" text-anchor="middle">${rowLabel(n)}</text>`;
+      svg += `<text x="${x(i)}" y="111" text-anchor="middle">${rowLabel(n)}</text>`;
     });
     const marks = [];
     series.forEach(({key, points}, j) => {
@@ -153,7 +153,7 @@
     });
     return `<figure data-layout="${key}" data-width="${width}">
       <figcaption>${layouts[key]} · ${width} cols</figcaption>
-      <svg class="plot" viewBox="0 0 229 100" role="img" aria-label="${escape(description)}">
+      <svg class="plot" viewBox="0 0 229 116" role="img" aria-label="${escape(description)}">
         ${svg}${marks.join("")}
       </svg>
     </figure>`;
