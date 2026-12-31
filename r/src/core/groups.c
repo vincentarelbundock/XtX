@@ -263,13 +263,22 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
     }
 }
 
-void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w)
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
 {
     int G = A->G;
     if (m && (codes ? !xtx_codes_in_range(codes, m, G, 0) : G != 1)) xtx_error("Invalid group index.");
     if (A->count && !A->pass && !A->counted)
 	for (xtx_len i = 0; i < m; i++) A->count[codes ? codes[i] - 1 : 0] += w ? w[i] : 1;
-    for (int j = 0; j < A->p; j++) {
+    /* Codes and counts are shared. A column has its own accumulator and
+       flags, and visits the rows in exactly the same order on every pass. */
+    int j;
+#ifdef _OPENMP
+    int workers = xtx_reduce_threads(threads, A->p, (double) m * A->p, 0);
+#pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+#else
+    (void)threads;
+#endif
+    for (j = 0; j < A->p; j++) {
 	const double *x = X + j * ld;
 	xtx_len at = (xtx_len) j * G;
 	double *out = A->out + at;

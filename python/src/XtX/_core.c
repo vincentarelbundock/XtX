@@ -4091,11 +4091,11 @@ static PyObject *py_patterns_totals(PyObject *self, PyObject *args)
     return out;
 }
 
-/* stat_new(stat, G, p): a reduction within groups over blocks of rows
+/* stat_new(stat, G, p, threads): a reduction within groups over blocks of rows
    (xtx_stat_start() in core/xtx_core.h).  stat_add(state, m, codes, X, w): one
    block of m rows (codes and w may be None).  stat_next(state): None when the
    same blocks are needed again, else the results (G x p). */
-typedef struct { xtx_stat *A; PyObject *out; } stat_state;
+typedef struct { xtx_stat *A; PyObject *out; int threads; } stat_state;
 
 static void stat_free(PyObject *cap)
 {
@@ -4108,8 +4108,8 @@ static void stat_free(PyObject *cap)
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
 {
     const char *name;
-    int G, p;
-    if (!PyArg_ParseTuple(args, "sii", &name, &G, &p)) return NULL;
+    int G, p, threads;
+    if (!PyArg_ParseTuple(args, "siii", &name, &G, &p, &threads)) return NULL;
     int op = xtx_stat_code(name);
     if (op < 0 || G < 0 || p < 0) { PyErr_SetString(PyExc_ValueError, "invalid statistic"); return NULL; }
     npy_intp dims[2] = {G, p};
@@ -4118,6 +4118,7 @@ static PyObject *py_stat_new(PyObject *self, PyObject *args)
     PyObject *cap = PyCapsule_New(s, "XtX.stat", stat_free);
     if (!cap) { PyMem_Free(s); return NULL; }
     void *memory = PyMem_Malloc(xtx_stat_size(op, G, p));
+    s->threads = threads_of(threads);
     s->A = (xtx_stat *) memory;
     s->out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!memory || !s->out) { Py_DECREF(cap); return PyErr_Occurred() ? NULL : PyErr_NoMemory(); }
@@ -4125,25 +4126,56 @@ static PyObject *py_stat_new(PyObject *self, PyObject *args)
     return cap;
 }
 
-typedef struct { xtx_stat *A; const int *codes; npy_intp m; const double *X, *w; } stat_job;
-static void do_stat_add(void *v) { stat_job *a = v; xtx_stat_add(a->A, a->codes, a->m, a->X, a->m, a->w); }
+typedef struct { stat_state *s; const int *codes; npy_intp m, ld; const double *X, *w; } stat_job;
+
+static void do_stat_add(void *v)
+{
+    stat_job *a = v;
+    xtx_stat_add(a->s->A, a->codes, a->m, a->X, a->ld, a->w, a->s->threads);
+}
+
+/* A row slice of a column-major matrix retains its parent's leading
+   dimension. Borrow its columns for this call, even when there are gaps. */
+static int stat_matrix(stat_job *job, held *h, PyObject *o)
+{
+    npy_intp p = PyArray_DIM((PyArrayObject *) job->s->out, 1);
+    if (PyArray_CheckExact(o)) {
+        PyArrayObject *x = (PyArrayObject *) o;
+        const npy_intp item = sizeof(double);
+        if (PyArray_TYPE(x) == NPY_DOUBLE && PyArray_ISALIGNED(x) && PyArray_ISNOTSWAPPED(x) &&
+            PyArray_NDIM(x) == 2 && PyArray_DIM(x, 0) == job->m && PyArray_DIM(x, 1) == p &&
+            PyArray_STRIDE(x, 0) == item && PyArray_STRIDE(x, 1) % item == 0) {
+            npy_intp ld = PyArray_STRIDE(x, 1) / item;
+            if (p && ld >= job->m && ld <= PTRDIFF_MAX / p) {
+                job->X = (const double *) PyArray_DATA(x);
+                job->ld = ld;
+                return 0;
+            }
+        }
+    }
+    int width;
+    job->ld = job->m;
+    if (doubles(h, o, job->m, &width, "X", &job->X) < 0) return -1;
+    if (!job->X || width != p) {
+        PyErr_SetString(PyExc_ValueError, "`X` has the wrong dimensions");
+        return -1;
+    }
+    return 0;
+}
 
 static PyObject *py_stat_add(PyObject *self, PyObject *args)
 {
     PyObject *cap, *codes, *X_o, *w, *out = NULL;
     held h = {0};
     stat_job job = {0};
-    int p;
     if (!PyArg_ParseTuple(args, "OnOOO", &cap, &job.m, &codes, &X_o, &w)) return NULL;
     stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
     if (!s) return NULL;
-    job.A = s->A;
+    job.s = s;
     if (integers(&h, codes, job.m, "codes", &job.codes, NULL) == 0 &&
-	doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 && doubles(&h, X_o, job.m, &p, "X", &job.X) == 0) {
-	if (!job.X || p != PyArray_DIM((PyArrayObject *) s->out, 1))
-	    PyErr_SetString(PyExc_ValueError, "`X` has the wrong dimensions");
-	else if (run_core(do_stat_add, &job) == 0) out = Py_NewRef(Py_None);
-    }
+        doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 &&
+        stat_matrix(&job, &h, X_o) == 0 && run_core(do_stat_add, &job) == 0)
+        out = Py_NewRef(Py_None);
     release(&h);
     return out;
 }

@@ -216,7 +216,7 @@ def test_statistics_do_not_depend_on_the_blocks():
     for stat in ("min", "max", "varying", "nobs", "var", "sd"):
         got = []
         for step in (1000, 7, 1):
-            state, out = _core.stat_new(stat, 5, 2), None
+            state, out = _core.stat_new(stat, 5, 2, 1), None
             while out is None:
                 for i in range(0, 1000, step):
                     _core.stat_add(state, min(step, 1000 - i), g[i:i + step], x[i:i + step], None)
@@ -226,7 +226,7 @@ def test_statistics_do_not_depend_on_the_blocks():
         np.testing.assert_array_equal(got[0], got[2])
         assert (got[0][4] == 0).all() if stat == "nobs" else np.isnan(got[0][4]).all()  # (no row)
     with pytest.raises(RuntimeError, match="group index"):
-        _core.stat_add(_core.stat_new("var", 3, 2), 1000, g, x, None)
+        _core.stat_add(_core.stat_new("var", 3, 2, 1), 1000, g, x, None)
 
 
 def test_statistics_of_special_values():

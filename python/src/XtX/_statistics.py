@@ -5,6 +5,7 @@ import numpy as np
 
 from . import _core
 from ._numpy import unwrap
+from ._options import n_threads
 from ._groups import Groups, GroupStatistics, _by_codes, _na_msg
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
@@ -26,8 +27,12 @@ def statistic(x, stat, by=None, weights=None):
 def _chunks(x):
     """Design combinations and column subsets support slicing instead of _fill_rows."""
     from . import _ops
+    from ._design import Design
 
-    if hasattr(x, "_fill_rows"):
+    matrix = x._matrix_view() if isinstance(x, Design) else None
+    if matrix is not None and matrix.flags.f_contiguous:
+        yield 0, x.n, matrix
+    elif hasattr(x, "_fill_rows"):
         yield from _ops.dense_chunks(x)
     else:
         step = _core.block_rows(x.p)
@@ -60,9 +65,14 @@ def _local(x, stat, by, weights):
     else:
         codes, G, levels = None, 1, None
 
-    state, out = _core.stat_new(stat, G, x.p), None
+    state, out = _core.stat_new(stat, G, x.p, n_threads()), None
+    # Reuse a single bounded expansion for both passes and any range retry.
+    # Larger designs stream the same row blocks again.
+    blocks = None
+    if stat in ("var", "sd") and x.n <= _core.block_rows(x.p):
+        blocks = tuple(_chunks(x))
     while out is None:
-        for i, j, a in _chunks(x):
+        for i, j, a in blocks if blocks is not None else _chunks(x):
             _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
         out = _core.stat_next(state)
     if stat == "varying":

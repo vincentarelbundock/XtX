@@ -67,10 +67,15 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
         codes <- groups$codes
         G <- length(groups$levels)
     }
+    if (inherits(x, "xtx_matrix")) x <- x$dense %||% xtx_matrix_term(x) %||% x
     if (xtx_is_any_design(x)) {
-        ## Bound temporary storage by one expanded column, even for factors.
-        out <- matrix(0, G, ncol(x))
-        for (j in seq_len(ncol(x))) {
+        ## Match the native panel width. Bound both the expansion and
+        ## the temporary result by 8 MiB each, or one column if larger.
+        p <- ncol(x)
+        width <- max(1L, min(16L, 2^20 %/% max(1, n, G)))
+        out <- matrix(0, G, p)
+        if (p) for (start in seq.int(1L, p, by = width)) {
+            j <- seq.int(start, min(p, start + width - 1L))
             out[, j] <- xtx_group_stat_kernel(xtx_p_columns(x, j), codes, G, stat, w)
         }
     } else {

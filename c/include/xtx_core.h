@@ -888,7 +888,7 @@ typedef struct xtx_stat xtx_stat;
 int xtx_stat_code(const char *name);  /* the op of a name, or -1 */
 size_t xtx_stat_size(int op, int G, int p);
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
-void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w);
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads);
 int xtx_stat_next(xtx_stat *A);
 /* After the results: the same rows and groups again, for p other columns (at
    most those of the start). */

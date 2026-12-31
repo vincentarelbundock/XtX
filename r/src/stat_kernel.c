@@ -13,12 +13,12 @@ static void to_double(SEXP x, R_xlen_t i, R_xlen_t m, double *buf)
 /* The rows of a block. */
 #define ROWS 4096
 
-SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights)
+SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SEXP threads)
 {
     int op = TYPEOF(stat) == STRSXP && XLENGTH(stat) == 1 ? xtx_stat_code(CHAR(STRING_ELT(stat, 0))) : -1;
     if (op < 0) error("Unknown group statistic.");
     if (!isNumeric(x) && !isLogical(x)) error("Expected numeric or logical values.");
-    int G = asInteger(groups);
+    int G = asInteger(groups), nt = asInteger(threads);
     SEXP dim = getAttrib(x, R_DimSymbol);
     if (!isNull(dim) && XLENGTH(dim) != 2) error("Expected a matrix or vector.");
     R_xlen_t n = isNull(dim) ? XLENGTH(x) : INTEGER(dim)[0];
@@ -54,7 +54,7 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights)
                 const double *w = NULL;
                 if (weighted && TYPEOF(weights) == REALSXP) w = REAL_RO(weights) + i;
                 else if (weighted) { to_double(weights, i, m, buf + (R_xlen_t) k * ROWS); w = buf + (R_xlen_t) k * ROWS; }
-                xtx_stat_add(A, isNull(codes) ? NULL : INTEGER_RO(codes) + i, m, X, ld, w);
+                xtx_stat_add(A, isNull(codes) ? NULL : INTEGER_RO(codes) + i, m, X, ld, w, nt);
             }
         } while (xtx_stat_next(A));
     }
