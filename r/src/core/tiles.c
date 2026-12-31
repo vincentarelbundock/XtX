@@ -1037,15 +1037,25 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 for (int i = 0; i < m; i++) z[i] = scalar;
             } else if (column->integer) {
                 const int *src = column->integer + first;
+                int bad = 0;
                 for (int i = 0; i < m; i++) {
-                    if (src[i] == INT_MIN) return 0;
+                    bad |= src[i] == INT_MIN;
                     z[i] = (double)src[i];
                 }
+                if (bad) return 0;
                 continue;
             } else v[j] = column->real + first;
         } else {
             const double *x = v[a], *y = b < 0 ? NULL : v[b];
-#define EXPR_OP(code, expr) case XTX_EXPR_##code: for (int i = 0; i < m; i++) z[i] = (expr); break
+/* Every instruction writes fresh storage. Different rows never
+   depend on one another. Keep strict floating-point semantics within
+   a row and leave the reductions in their original order. */
+#if defined(_OPENMP) && _OPENMP >= 201307
+#define XTX_EXPR_SIMD _Pragma("omp simd")
+#else
+#define XTX_EXPR_SIMD
+#endif
+#define EXPR_OP(code, expr) case XTX_EXPR_##code: XTX_EXPR_SIMD for (int i = 0; i < m; i++) z[i] = (expr); break
             switch (op) {
             EXPR_OP(ADD, x[i] + y[i]);
             EXPR_OP(SUB, x[i] - y[i]);
@@ -1064,6 +1074,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             default: return 0;
             }
 #undef EXPR_OP
+#undef XTX_EXPR_SIMD
         }
         if (!p->covered[j] && !xtx_core_all_finite(v[j],m)) return 0;
     }
