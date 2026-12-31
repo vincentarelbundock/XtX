@@ -49,7 +49,7 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then, block) {
         column <- if (block) xtx_is_column(x) else slot > first && slot <= last
         if (column) {
             sql <- xtx_sql_row_column(x, D)
-            if (is.null(sql)) return(decline("Use a numeric source column name or a simple design_column() reference."))
+            if (is.null(sql)) return(decline("Use a numeric source column name or a simple column reference."))
             inputs[[i]] <- sql
         } else {
             if (is.object(x) || !(is.numeric(x) || is.logical(x)) || !length(x) ||
@@ -60,17 +60,8 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then, block) {
         }
     }
 
-    ## Compare membership per source row, including NULL predicates. Equal
-    ## row counts do not establish that two formulas kept the same rows.
-    filters <- unique(filters)
-    filter <- filters[[1L]]
-    if (length(filters) > 1L) {
-        different <- sprintf("((%s) IS TRUE) <> ((%s) IS TRUE)", filter, filters[-1L])
-        filter <- sprintf("CASE WHEN %s THEN error('Designs must use the same rows') ELSE (%s) END",
-                          paste(different, collapse = " OR "), filter)
-    }
     src <- D$src
-    if (!identical(filter, "TRUE")) src$select <- xtx_sql_text(D, "rows", src$select, filter, "s.*", NULL, -1L)
+    src$select <- xtx_sql_text(D, "row_source", src$select, unique(filters))
 
     ## A separate projection per design keeps factor lookup joins local
     ## to that design while the source is still read only once.

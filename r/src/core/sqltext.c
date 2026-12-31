@@ -982,7 +982,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss?s?S"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
-    {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
+    {"row_source", "sS"}, {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
@@ -1057,6 +1057,22 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_copy(str(a), str(a + 1), str(a + 2), a[3].n, a[3].s);
     }
     else if (!strcmp(op, "numbers")) *out = xtx_sql_numbers(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "row_source")) {
+        /* Equal counts alone do not establish alignment. */
+        if (!a[1].n) return -2;
+        const char *first = a[1].s[0];
+        sbuf q = {0};
+        sb_printf(&q,"SELECT s.* FROM (%s) AS s WHERE ",str(a));
+        if (a[1].n > 1) {
+            sb_puts(&q,"CASE WHEN ");
+            for (int j = 1; j < a[1].n; j++)
+                sb_printf(&q,"%s((%s) IS TRUE) <> ((%s) IS TRUE)",j > 1 ? " OR " : "",first,a[1].s[j]);
+            sb_puts(&q," THEN error('Prepared designs must have the same rows') ELSE ");
+        }
+        sb_printf(&q,"(%s) IS TRUE",first);
+        if (a[1].n > 1) sb_puts(&q," END");
+        *out = sb_take(&q);
+    }
     else if (!strcmp(op, "rows")) {
         if (a[3].n && a[3].n != a[2].n) return -2;
         *out = xtx_sql_rows(str(a), str(a + 1), a[2].n, a[2].s, a[3].s, a[4].n ? num(a + 4) : -1);
@@ -1271,13 +1287,17 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
                 int swap = a == b && row > col;
                 int l = swap ? col : row, r = swap ? row : col;
                 if (pos) sb_puts(&q,", ");
-                if (stage) sb_printf(&q,"coalesce(sum(r%zu * r%zu",base[a]+l,base[b]+r);
+                /* DuckDB versions differ on fsum(1e16,1,-1e16).
+                   Sum integral parts separately from fractional residuals. */
+                char term[128];
+                if (stage) snprintf(term,sizeof term,"r%zu * r%zu",base[a]+l,base[b]+r);
                 else {
-                    sb_printf(&q,"coalesce(sum(v%d",results[6*j+3]);
-                    if (a >= 0) sb_printf(&q," * x%d_%d",a,l);
-                    if (b >= 0) sb_printf(&q," * x%d_%d",b,r);
+                    int n = snprintf(term,sizeof term,"v%d",results[6*j+3]);
+                    if (a >= 0) n += snprintf(term+n,sizeof term-n," * x%d_%d",a,l);
+                    if (b >= 0) snprintf(term+n,sizeof term-n," * x%d_%d",b,r);
                 }
-                sb_puts(&q,"),0.0)");
+                sb_printf(&q,"coalesce(sum(trunc(%s)::BIGNUM)::DOUBLE + fsum((%s) - trunc(%s)),0.0)",
+                          term,term,term);
                 if (!stage && !pos) sb_puts(&q," ELSE error('Non-finite prepared row expression') END");
                 sb_printf(&q," AS r%zu",pos++);
             }

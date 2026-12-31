@@ -792,3 +792,28 @@ def test_rebinding_borrowed_storage_reads_current_values(blocks):
     after = plan.bind(X)
     assert before(b=[1.])["value"] == 6.
     assert after(b=[1.])["value"] == 12.
+
+
+def test_duckdb_group_cancellation():
+    def scores(X, y):
+        return dict(score=X.T @ y, total=np.sum(y))
+
+    def products(score):
+        return dict(meat=score.T @ score)
+
+    con = pytest.importorskip("duckdb").connect()
+    try:
+        con.execute("SET threads = 1")
+        d = pd.DataFrame(dict(x=np.ones(6), g=[1, 1, 1, 2, 2, 2],
+                              y=[1e16, 1., -1e16, -1e16, .25, 1e16]))
+        con.register("obs", d)
+        D = design_matrix("~ 0 + x", con, table="obs")
+        grouped = prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g")
+        np.testing.assert_array_equal(grouped()["score"], [[1.], [.25]])
+        np.testing.assert_array_equal(grouped(outputs="total")["total"], [1., .25])
+        step = prepare(scores, D, fixed={"y": "y"}, coefficients=None, by="g", then=products)
+        start = len(D._log)
+        np.testing.assert_array_equal(step()["meat"], [[1.0625]])
+        assert len(D._log) == start + 1
+    finally:
+        con.close()

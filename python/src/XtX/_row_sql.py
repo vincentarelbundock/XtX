@@ -52,15 +52,8 @@ def describe(x):
 
 
 def _source(designs):
-    # Different predictors can induce different missing-value filters. Check
-    # membership on the unfiltered source in the reduction query itself.
-    first, *others = dict.fromkeys(d._filter for d in designs)
-    where = f"({first}) IS TRUE"
-    if others:
-        different = " OR ".join(f"(({f}) IS TRUE) <> ({where})" for f in others)
-        where = (f"CASE WHEN {different} THEN error('Prepared designs must have the same rows') "
-                 f"ELSE {where} END")
-    return f"SELECT s.* FROM ({designs[0]._source}) AS s WHERE {where}"
+    filters = tuple(dict.fromkeys(d._filter for d in designs))
+    return _core.sql_text("row_source", designs[0]._source, filters)
 
 
 def group_key(base, by):
@@ -68,7 +61,7 @@ def group_key(base, by):
         raise ValueError("Supply an existing DuckDB column name for by.")
     sql, convert = base._group_key(by)
     # DuckDB's pandas conversion rounds large decimals and HUGEINT keys.
-    return (sql if convert is None else f"CAST(({sql}) AS VARCHAR)"), convert
+    return (sql if convert is None else _core.sql_text("fn", "text", [sql])), convert
 
 
 def execute(ops, designs, columns, records, groups, finish, block):

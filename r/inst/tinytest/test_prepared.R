@@ -591,3 +591,20 @@ local({
     }
     expect_equal(H, t(H), tolerance = 1e-12)
 })
+
+if (requireNamespace("duckdb", quietly = TRUE)) local({
+    con <- DBI::dbConnect(duckdb::duckdb())
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    DBI::dbExecute(con, "SET threads = 1")
+    d <- data.frame(x = rep(1, 6), g = rep(1:2, each = 3), y = c(1e16, 1, -1e16, -1e16, .25, 1e16))
+    DBI::dbWriteTable(con, "obs", d)
+    D <- design_matrix(~ 0 + x, con, table = "obs")
+    scores <- function(X, y) list(score = crossprod(X, y), total = sum(y))
+    products <- function(score) list(meat = crossprod(score))
+    bind <- XtX:::xtx_compile_rows(scores, fixed = "y", coefficients = NULL)
+    grouped <- bind(D, fixed = list(y = "y"), by = "g")
+    expect_identical(grouped()$score, matrix(c(1, .25)))
+    expect_identical(grouped(outputs = "total")$total, c(1, .25))
+    step <- bind(D, fixed = list(y = "y"), by = "g", then = products)
+    expect_identical(step()$meat, matrix(1.0625))
+})
