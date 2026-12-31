@@ -319,20 +319,32 @@ SEXP xtx_graph_names(void)
     return out;
 }
 
-/* The plan of a block (xtx_plan()): list(stages, steps). `outside` and `value` have one column for each value: type,
-   number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled design. */
+/* A block supplies state and six fields per value (type, rank, rows,
+   columns, design, weights). A closed function supplies NULL state,
+   literal values and a column count. Both return list(stages, steps). */
 SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
 {
-    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || !isReal(value) || LENGTH(outside) % 6 ||
-	XLENGTH(value) != 6 * XLENGTH(state)) error("Invalid graph");
-    int n = LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
-    xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
-    read_values(outside, k, v);
-    read_values(value, n, v + k);
+    int closed = isNull(state);
+    if (!isInteger(graph) || !isReal(outside) ||
+        (closed ? isArray(graph) || isObject(graph) || isArray(outside) || isObject(outside) ||
+                  !isInteger(value) || isObject(value) || isArray(value) || XLENGTH(value) != 1
+                : !isInteger(state) || !isReal(value) || LENGTH(outside) % 6 || XLENGTH(value) != 6 * XLENGTH(state)))
+        error("Invalid graph");
+    int n = closed ? 0 : LENGTH(state), size = 0, count = 0, *plan;
     SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
     SET_VECTOR_ELT(out, 0, stage);
-    int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
-    if (!plan) error("Invalid graph");
+    char msg[256] = "Invalid graph";
+    if (closed) {
+        plan = xtx_plan_function(LENGTH(graph), INTEGER_RO(graph), INTEGER_ELT(value,0),
+                                 LENGTH(outside), REAL_RO(outside), &size, msg);
+    } else {
+        int k = LENGTH(outside) / 6;
+        xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
+        read_values(outside, k, v);
+        read_values(value, n, v + k);
+        plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
+    }
+    if (!plan) error("%s",msg);
     int *copy = (int *) R_alloc(size, sizeof(int)); /* (an error in allocVector() frees nothing) */
     memcpy(copy, plan, (size_t) size * sizeof(int));
     free(plan);

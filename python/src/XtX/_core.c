@@ -3526,27 +3526,46 @@ static PyObject *plan_ints(const int *x, int n)
     return out;
 }
 
-/* plan(graph, state, outside, values): (stages, steps) of a block (xtx_plan()). Each step is a tuple: its kind and
-   its numbers. */
+/* plan(graph, state, outside, values) -> (stages, steps). A closed function
+   supplies None as state, then literal values and a column count. */
 static PyObject *py_plan(PyObject *self, PyObject *args)
 {
     PyObject *graph, *state, *outside, *values, *steps = NULL, *out = NULL;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyList_Type, &graph, &PyList_Type, &state, &PyList_Type, &outside, &PyList_Type, &values))
-	return NULL;
-    Py_ssize_t m = PyList_GET_SIZE(graph), n = PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
-    if (m > INT_MAX / 4 || n > INT_MAX / 4 || k > INT_MAX / 4 || PyList_GET_SIZE(values) != n)
-	return PyErr_Format(PyExc_ValueError, "Invalid graph");
+    if (!PyArg_ParseTuple(args, "O!OO!O", &PyList_Type, &graph, &state, &PyList_Type, &outside, &values))
+        return NULL;
+    int closed = state == Py_None;
+    if (closed ? !PyLong_CheckExact(values) : !PyList_Check(state) || !PyList_Check(values))
+        return PyErr_Format(PyExc_TypeError, "Invalid graph arguments");
+    Py_ssize_t m = PyList_GET_SIZE(graph), n = closed ? 0 : PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
+    if (m > INT_MAX / 4 || n > INT_MAX / 4 || (closed ? k > XTX_EXPR_MAX : k > INT_MAX / 4 || PyList_GET_SIZE(values) != n))
+        return PyErr_Format(PyExc_ValueError, "Invalid graph");
     int *mem = malloc((size_t) (m + 2 * n + 1) * sizeof(int)), *plan = NULL, size = 0;
-    xtx_value *v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
-    if (!mem || !v) { PyErr_NoMemory(); goto done; }
+    xtx_value *v = NULL;
+    if (!mem) return PyErr_NoMemory();
     for (Py_ssize_t i = 0; i < m + n; i++) {
 	long x = PyLong_AsLong(i < m ? PyList_GET_ITEM(graph, i) : PyList_GET_ITEM(state, i - m));
 	if (x == -1 && PyErr_Occurred()) goto done;
 	mem[i] = x > INT_MAX || x < INT_MIN ? INT_MAX : (int) x; /* (refused below) */
     }
-    if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
-    plan = xtx_plan((int) n, (int) m, mem, mem + m, (int) k, v, v + k, 0, mem + m + n, &size);
-    if (!plan) { PyErr_SetString(PyExc_ValueError, "Invalid graph"); goto done; }
+    char msg[256] = "Invalid graph";
+    if (closed) {
+        long columns = PyLong_AsLong(values);
+        if (PyErr_Occurred()) goto done;
+        if (columns < 0 || columns > INT_MAX) { PyErr_SetString(PyExc_ValueError, msg); goto done; }
+        double literals[XTX_EXPR_MAX];
+        for (Py_ssize_t i = 0; i < k; i++) {
+            PyObject *x = PyList_GET_ITEM(outside, i);
+            if (!PyFloat_Check(x)) { PyErr_SetString(PyExc_TypeError, "Expected float literals"); goto done; }
+            literals[i] = PyFloat_AS_DOUBLE(x);
+        }
+        plan = xtx_plan_function((int)m, mem, (int)columns, (int)k, literals, &size, msg);
+    } else {
+        v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
+        if (!v) { PyErr_NoMemory(); goto done; }
+        if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
+        plan = xtx_plan((int) n, (int) m, mem, mem + m, (int) k, v, v + k, 0, mem + m + n, &size);
+    }
+    if (!plan) { PyErr_SetString(PyExc_ValueError, msg); goto done; }
     if (!(steps = PyList_New(0))) goto done;
     for (int i = 1; i < size; i += plan[i] + 1) {
 	PyObject *one = plan_ints(plan + i + 1, plan[i]);
@@ -3737,64 +3756,6 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
     if (size) *size = PyArray_SIZE(a);
     *out = (const int *) PyArray_DATA(a);
     return 0;
-}
-
-/* Bind only the columns read by this output subset. Renumber the inputs
-   once at preparation so even a strided, unused vector needs no copy. */
-static PyObject *recipe_variant(const xtx_row_program *v)
-{
-    npy_intp dims[] = {v->nodes, 3};
-    PyObject *ops = PyArray_EMPTY(2, dims, NPY_INT, 0);
-    if (!ops) return NULL;
-    int *code = (int *) PyArray_DATA((PyArrayObject *) ops);
-    memcpy(code, v->ops, (size_t) v->nodes * 3 * sizeof(int));
-    PyArray_CLEARFLAGS((PyArrayObject *) ops, NPY_ARRAY_WRITEABLE);
-    PyObject *inputs = PyTuple_New(v->inputs);
-    if (!inputs) { Py_DECREF(ops); return NULL; }
-    for (int i = 0; i < v->inputs; i++) {
-        if (put(inputs, i, PyLong_FromLong(v->slots[i])) < 0) {
-            Py_DECREF(inputs);
-            Py_DECREF(ops);
-            return NULL;
-        }
-    }
-    return Py_BuildValue("NNiiii", ops, inputs, v->uses_eta, v->g, v->h, v->sum);
-}
-
-static PyObject *py_prepare_plan(PyObject *self, PyObject *args)
-{
-    PyArrayObject *graph, *literals;
-    PyObject *columns;
-    (void)self;
-    if (!PyArg_ParseTuple(args, "O!OO!:prepare_plan", &PyArray_Type, &graph,
-                          &columns, &PyArray_Type, &literals)) return NULL;
-    if (!PyLong_CheckExact(columns))
-        return PyErr_Format(PyExc_TypeError, "Expected an integer column count");
-    long ncols = PyLong_AsLong(columns);
-    if (PyErr_Occurred()) return NULL;
-    if (ncols < 0 || ncols > INT_MAX ||
-        PyArray_NDIM(graph) != 1 || PyArray_TYPE(graph) != NPY_INT ||
-        !PyArray_ISCARRAY_RO(graph) || PyArray_SIZE(graph) > INT_MAX ||
-        PyArray_NDIM(literals) != 1 || PyArray_TYPE(literals) != NPY_DOUBLE ||
-        !PyArray_ISCARRAY_RO(literals) || PyArray_SIZE(literals) > INT_MAX)
-        return PyErr_Format(PyExc_ValueError, "Expected a flat intc graph, column count and flat float64 literals");
-
-    xtx_row_program variants[8] = {0};
-    char msg[256];
-    int outputs = xtx_prepare_plan((int)PyArray_SIZE(graph), (const int *)PyArray_DATA(graph),
-                                   (int)ncols, (int)PyArray_SIZE(literals),
-                                   (const double *)PyArray_DATA(literals), variants, msg);
-    if (!outputs) return PyErr_Format(PyExc_ValueError, "%s", msg);
-    int masks = (1 << outputs) - 1;
-    PyObject *out = PyTuple_New(masks);
-    if (!out) return NULL;
-    for (int i = 1; i <= masks; i++) {
-        if (put(out, i - 1, recipe_variant(&variants[i])) < 0) {
-            Py_DECREF(out);
-            return NULL;
-        }
-    }
-    return out;
 }
 
 /* Only this capsule can vouch for a dense matrix. Never trust a flag
@@ -4393,7 +4354,6 @@ static PyMethodDef methods[] = {
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
-    {"prepare_plan", py_prepare_plan, METH_VARARGS, "Compile a row graph for each requested output subset."},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},

@@ -48,7 +48,6 @@ xtx_own_rows <- function(X, fixed = list()) {
         fun <- NULL  # Do not retain the author's environment.
 
         labels <- names(plan$outputs)
-        bits <- 2L^(seq_along(labels) - 1L)
 
         function(..., outputs = NULL) {
             values <- list(...)
@@ -56,9 +55,10 @@ xtx_own_rows <- function(X, fixed = list()) {
             if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
                 stop("Supply each dynamic input once by name: ", paste(dynamic, collapse = ", "), ".")
             }
-            if (!is.null(coefficients)) {
+            b <- if (!is.null(coefficients)) {
                 beta <- values[[coefficients]]
                 xtx_recipe_column(beta, p, coefficients)
+                as.double(beta)
             }
             for (k in rows) xtx_recipe_column(values[[k]], n, k)
 
@@ -66,16 +66,16 @@ xtx_own_rows <- function(X, fixed = list()) {
             if (!strings(outputs) || !length(outputs) || anyDuplicated(outputs) || !all(outputs %in% labels)) {
                 stop("Select one or more distinct output names from ", paste(labels, collapse = ", "), ".")
             }
-            pos <- match(outputs, labels)
-            code <- plan$variants[[sum(bits[pos])]]
+            selected <- plan$outputs[outputs]
+            roots <- plan$roots
+            roots[!names(roots) %in% selected] <- -1L
             inputs <- c(fixed, values[rows], plan$constants)
-            b <- if (code$uses_beta) as.double(beta)
-            ans <- .Call(C_xtx_graph_tiles, X, b, code$ops, inputs[code$slots],
-                         code$roots, n, design_threads())
+            ans <- .Call(C_xtx_graph_tiles, X, b, plan$ops, inputs[plan$slots],
+                         roots, n, design_threads())
             if (is.null(ans)) {
                 stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
             }
-            out <- ans[plan$outputs[pos]]
+            out <- ans[selected]
             names(out) <- outputs
             out
         }

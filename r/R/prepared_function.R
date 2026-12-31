@@ -122,7 +122,11 @@ xtx_recipe_function <- function(fun, coefficient, columns) {
         } else stop("Expected sum(v), crossprod(X, u) or crossprod(X, X * w) for ", labels[i], ".")
     }
     if (!is.null(coefficient) && !projected) stop("Expected a projection of the design onto its coefficient vector.")
-    variants <- .Call(C_xtx_prepare_plan, as.integer(unlist(records)), as.integer(length(columns)),
-                      as.double(unlist(constants)))
-    list(outputs = outputs, constants = constants, variants = variants)
+    plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), NULL,
+                  as.double(unlist(constants)), as.integer(length(columns)))
+    code <- xtx_row_code(plan[[2L]][[1L]][-1L])
+    code$slots <- -code$slots - 2L
+    code$outputs <- outputs
+    code$constants <- constants
+    code
 }

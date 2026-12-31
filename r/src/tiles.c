@@ -267,48 +267,6 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* Only slots index R lists. Instructions and roots stay zero-based. */
-static SEXP recipe_code(const xtx_row_program *v)
-{
-    const char *labels[] = {"ops", "roots", "slots", "uses_beta", ""};
-    SEXP code = PROTECT(Rf_mkNamed(VECSXP, labels));
-    SEXP ops = PROTECT(allocVector(INTSXP, 3 * v->nodes));
-    memcpy(INTEGER(ops), v->ops, 3 * v->nodes * sizeof(int));
-    SEXP roots = PROTECT(allocVector(INTSXP, 3));
-    INTEGER(roots)[0] = v->g;
-    INTEGER(roots)[1] = v->h;
-    INTEGER(roots)[2] = v->sum;
-    SEXP slots = PROTECT(allocVector(INTSXP, v->inputs));
-    for (int j = 0; j < v->inputs; j++) INTEGER(slots)[j] = v->slots[j] + 1;
-    SET_VECTOR_ELT(code, 0, ops);
-    SET_VECTOR_ELT(code, 1, roots);
-    SET_VECTOR_ELT(code, 2, slots);
-    SET_VECTOR_ELT(code, 3, ScalarLogical(v->uses_eta));
-    UNPROTECT(4);
-    return code;
-}
-
-SEXP xtx_prepare_plan_call(SEXP graph, SEXP columns, SEXP literals)
-{
-    if (!isInteger(graph) || isObject(graph) || isArray(graph) || XLENGTH(graph) > INT_MAX ||
-        !isInteger(columns) || isObject(columns) || isArray(columns) || XLENGTH(columns) != 1 ||
-        INTEGER_ELT(columns,0) < 0 ||
-        !isReal(literals) || isObject(literals) || isArray(literals) || XLENGTH(literals) > INT_MAX)
-        error("Expected a flat integer graph, column count and flat double literals.");
-    xtx_row_program *variants = (xtx_row_program *)R_alloc(8, sizeof(xtx_row_program));
-    memset(variants, 0, 8 * sizeof(*variants));
-    char msg[256];
-    int outputs = xtx_prepare_plan(length(graph), INTEGER_RO(graph), INTEGER_ELT(columns,0),
-                                   length(literals), REAL_RO(literals), variants, msg);
-    if (!outputs) error("%s", msg);
-    int masks = (1 << outputs) - 1;
-    SEXP out = PROTECT(allocVector(VECSXP, masks));
-    for (int mask = 1; mask <= masks; mask++)
-        SET_VECTOR_ELT(out, mask-1, recipe_code(&variants[mask]));
-    UNPROTECT(1);
-    return out;
-}
-
 /* Both producers supply flat triples and roots (gradient, Gram, sum).
    An absent root is -1. The core checks all instruction references. */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,

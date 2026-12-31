@@ -3,7 +3,7 @@ run, in what order and in which pass over the rows, and the steps that compute s
 from __future__ import annotations
 
 import operator
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -158,6 +158,24 @@ def _vector(x):
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
 
 
+class RowProgram(NamedTuple):
+    outputs: tuple[int, int, int]
+    design: int
+    beta: int
+    roots: tuple[int, int, int]
+    ndim: int
+    logical: bool
+    inputs: tuple[int, ...]
+    ops: np.ndarray
+
+
+def decode_rows(ids):
+    """Decode a planner step. Outputs and roots follow tile_expr's result order."""
+    gram, cross, total, x, b, g, h, value, ndim, logical, k, *rest = ids
+    ops = np.asarray(rest[k:], dtype=np.intc).reshape(-1, 3)
+    return RowProgram((gram, cross, total), x, b, (h, g, value), ndim, bool(logical), tuple(rest[:k]), ops)
+
+
 def rows(ids, get):
     """X' diag(h) X, X' g and a sum of expressions of the rows, in one pass."""
     from ._explain import tiled as note
@@ -166,21 +184,23 @@ def rows(ids, get):
     # Finite underflow in the compiled program cannot signal NumPy warnings.
     if np.geterr()["under"] != "ignore":
         return None
-    gram, cross, total, x, b, g, h, value, ndim, logical, k, *rest = ids
-    inputs = [_vector(v) if isinstance(v, np.ndarray) else float(v) for v in map(get, rest[:k])]
-    code = np.array(rest[k:], dtype=np.intc).reshape(-1, 3)
-    ans = tiled(get(x), None if b == NONE else _vector(get(b)), code, inputs, g=g, h=h, total=value)
+    program = decode_rows(ids)
+    gram, cross, total = program.outputs
+    h, g, value = program.roots
+    inputs = [_vector(v) if isinstance(v, np.ndarray) else float(v) for v in map(get, program.inputs)]
+    beta = None if program.beta == NONE else _vector(get(program.beta))
+    ans = tiled(get(program.design), beta, program.ops, inputs, g=g, h=h, total=value)
     if ans is None:
         return None
     note()
     A, B, s = ans
     out = {}
     if cross >= 0:
-        out[cross] = B if ndim == 1 else B[:, None]
+        out[cross] = B if program.ndim == 1 else B[:, None]
     if gram >= 0:
         out[gram] = A
     if total >= 0:
-        out[total] = np.int64(s) if logical else np.float64(s)
+        out[total] = np.int64(s) if program.logical else np.float64(s)
     return out
 
 

@@ -15,7 +15,7 @@ from . import _core
 from ._design import Design
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import KIND
+from ._plan import KIND, STEP, decode_rows
 
 
 def _names(value, what):
@@ -35,7 +35,7 @@ def _column(value, length, name):
 
 
 def _bind(a):
-    """Convert only live operands, preserving missing values for the core's checks."""
+    """Preserve missing values for the core to check on selected paths."""
     if type(a) is float:  # Literal from the compiler.
         return a
     if np.ma.isMaskedArray(a):
@@ -83,7 +83,6 @@ _NUMPY = {"sum": np.sum, "exp": np.exp, "log": np.log, "log1p": np.log1p, "expm1
 _DIRECT = {"expit": expit, "abs": abs, "dict": dict}
 _BINARY = {ast.Add: "add", ast.Sub: "subtract", ast.Mult: "multiply", ast.Div: "divide"}
 _CALL = {"abs": "absolute", "expit": "stable_expit"}
-_REDUCTIONS = ("sum", "cross", "gram")  # sum, transpose product, weighted Gram
 
 
 def _fail(node, reason):
@@ -305,17 +304,15 @@ class _Function:
         if self.beta is not None and self.project is None:
             _fail(f, f"expected a projection X @ {self.beta}")
         _verify_source(tree, self.fun)
-        # Append only the requested reductions, in dictionary order. The
-        # planner numbers output masks by this order, not assignment order.
-        for _, op, root in results:
-            if op == "sum":
-                self.emit(op, root)
-            else:
-                self.emit(op, -1, root)
-        variants = _core.prepare_plan(np.asarray(self.graph, dtype=np.intc), self.ncolumns,
-                                      np.asarray(self.literals, dtype=np.float64))
-        outputs = tuple((name, _REDUCTIONS.index(op)) for name, op, _ in results)
-        return outputs, tuple(self.literals), variants
+        outputs = {}
+        for name, op, root in results:
+            outputs[name] = self.emit(op, root) if op == "sum" else self.emit(op, -1, root)
+        _, steps = _core.plan(self.graph, None, self.literals, self.ncolumns)
+        if len(steps) != 1 or steps[0][0] != STEP["rows"]:
+            raise ValueError("Expected one row reduction step.")
+        program = decode_rows(steps[0][1:])
+        slots = {name: program.outputs.index(node) for name, node in outputs.items()}
+        return slots, tuple(self.literals), program
 
 
 def _compile(fun, beta, columns):
@@ -364,10 +361,7 @@ def _own_rows(X, fixed=None):
         dynamic = coefficients + rows
         if "outputs" in dynamic:
             raise ValueError("The name 'outputs' is reserved for output selection.")
-        outputs, literals, variants = _compile(fun, beta, fixed_names + rows)
-        # tile_expr returns (Gram, transpose, sum), in reverse kind order.
-        slots = {name: 2 - kind for name, kind in outputs}
-        bits = {name: 1 << i for i, name in enumerate(slots)}
+        slots, literals, program = _compile(fun, beta, fixed_names + rows)
         labels = tuple(slots)
 
         def step(*, outputs=None, **values):
@@ -376,12 +370,15 @@ def _own_rows(X, fixed=None):
             names = labels if outputs is None else _names(outputs, "Outputs")
             if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
                 raise ValueError("Select distinct output names from " + ", ".join(labels))
-            mask = sum(bits[k] for k in names)
-            ops, active, uses_beta, g, h, total = variants[mask - 1]
-            b = None if beta is None else _column(values[beta], p, beta)
+            roots = [-1, -1, -1]
+            for name in names:
+                slot = slots[name]
+                roots[slot] = program.roots[slot]
+            h, g, total = roots
+            b = None if beta is None else _bind(_column(values[beta], p, beta))
             inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
-            args = tuple(_bind(inputs[i]) for i in active)
-            result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads())
+            args = tuple(_bind(inputs[-3 - i]) for i in program.inputs)
+            result = _core.tile_expr(matrix, b, program.ops, args, g, h, total, n_threads())
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

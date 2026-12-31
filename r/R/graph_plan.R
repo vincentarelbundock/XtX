@@ -144,15 +144,20 @@ xtx_constant_varying <- function(x, stat, by, weights) {
 ## the value of a number.
 ## ---------------------------------------------------------------------------
 
+## Both a block and a prepared function receive the same rows step.
+xtx_row_code <- function(ids) {
+    k <- ids[11L]
+    list(roots = setNames(ids[6:8], c("gradient", "info", "value")),
+         slots = ids[11L + seq_len(k)], ops = ids[-seq_len(11L + k)])
+}
+
 ## X'diag(h)X, X'g and a sum of expressions of the rows, in one pass.
 xtx_step_rows <- function(ids, get, nodes) {
     if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(NULL)
     X <- get(ids[4L])
     b <- if (!is.na(ids[5L])) as.double(get(ids[5L]))
-    k <- ids[11L]
-    inputs <- lapply(ids[11L + seq_len(k)], get)
-    code <- ids[-seq_len(11L + k)]
-    z <- xtx_graph_tile_eval(X, b, code, inputs, ids[6:8])
+    code <- xtx_row_code(ids)
+    z <- xtx_graph_tile_eval(X, b, code$ops, lapply(code$slots, get), code$roots)
     if (is.null(z)) return(NULL)
     cn <- colnames(X)
     ## The name of a response is that of the first operand that has one.

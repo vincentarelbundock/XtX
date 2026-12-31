@@ -549,7 +549,7 @@ enum {
     XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM
 };
 /* Both captured blocks and prepared functions emit the same program.
-   Slots map each compact input operand to a host or recipe input.
+   Slots map compact input operands to graph references.
    The three roots are zero based, with -1 for absent results. */
 typedef struct {
     int nodes, ops[3 * XTX_EXPR_MAX];
@@ -557,8 +557,8 @@ typedef struct {
     int g, h, sum;
 } xtx_row_program;
 /* The executor uses the compiler's triples directly. Each call supplies
-   a real or integer buffer per active slot and derives the finite checks
-   from this output selection. */
+   a real or integer buffer per slot and selects the dependencies of
+   the requested outputs. */
 typedef struct {
     const double *real;
     const int *integer;
@@ -568,22 +568,13 @@ typedef struct {
     xtx_row_program code;
     xtx_len n;
     xtx_row_input columns[XTX_EXPR_MAX];
-    unsigned char check[XTX_EXPR_MAX];
+    unsigned char live[XTX_EXPR_MAX];
 } xtx_bound_rows;
-typedef struct { int step, type, ndim; } xtx_row_term;
-typedef struct {
-    xtx_row_program code;
-    xtx_row_term terms[XTX_EXPR_MAX];
-} xtx_row_builder;
-enum { XTX_ROWS_PREPARED, XTX_ROWS_R, XTX_ROWS_NUMPY };
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
     return op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
 }
-int xtx_row_load(xtx_row_builder *, int op, int slot, int type, int ndim, xtx_row_term *);
-int xtx_row_apply(xtx_row_builder *, int mode, int op, xtx_row_term, xtx_row_term, xtx_row_term *);
-
 /* Fill columns[0..inputs) before binding. INT_MIN denotes missing data.
    Snapshot the host triples and check references before running workers.
    Return zero on malformed instructions or invalid dimensions. */
@@ -1311,11 +1302,10 @@ enum {
 const char *xtx_plan_name(int table, int k);
 /* Compile a closed row calculation from the same records as a block.
    External operands -1 and -2 denote the design and coefficients. Row
-   vectors follow, then numeric literals. Reduction order numbers the
-   requested outputs. Pass eight slots for the nonempty output masks.
-   Return the number of outputs or zero with a diagnostic in error[256]. */
-int xtx_prepare_plan(int size, const int *graph, int columns, int literals,
-                     const double *values, xtx_row_program *variants, char *error);
+   vectors follow, then numeric literals. Return an ordinary plan with
+   one ROWS step, or NULL with a diagnostic in error[256]. */
+int *xtx_plan_function(int size, const int *graph, int columns, int literals,
+                       const double *values, int *size_out, char *error);
 /* A plan as ints, to free(): 0, then for each step the count of numbers that follow, its kind and its numbers. NULL for
    a malformed graph or when memory runs out. value[n]: those of the operations that are done. recycle: a vector times a
    matrix scales its rows, as in R, not its columns, as in NumPy. Fills stage[n]: -1 for an operation that nothing needs,

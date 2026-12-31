@@ -814,8 +814,8 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     return 1;
 }
 
-/* Row expression programs are immutable after validation. Instructions
-   borrow their input vectors. A zero stride in a broadcasts one scalar. */
+/* Select outputs on one immutable instruction stream. Walking backwards
+   marks the operands of each live instruction before visiting them. */
 int xtx_bind_rows(xtx_bound_rows *bound, xtx_len n, int nodes, const int *ops,
                   int inputs, int g, int h, int sum)
 {
@@ -836,31 +836,25 @@ int xtx_bind_rows(xtx_bound_rows *bound, xtx_len n, int nodes, const int *ops,
     memcpy(p->ops,ops,3*nodes*sizeof(int));
     p->inputs = inputs;
     p->uses_eta = 0;
-    for (int j = 0; j < nodes; j++) {
+    memset(bound->live,0,sizeof bound->live);
+    if (g >= 0) bound->live[g] = 1;
+    if (h >= 0) bound->live[h] = 1;
+    if (sum >= 0) bound->live[sum] = 1;
+    for (int j = nodes-1; j >= 0; j--) {
         int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
         if (op == XTX_EXPR_ETA) {
             if (a != -1 || b != -1) return 0;
-            p->uses_eta = 1;
+            if (bound->live[j]) p->uses_eta = 1;
         } else if (op == XTX_EXPR_INPUT) {
             if (a < 0 || a >= inputs || b != -1) return 0;
         } else {
             int arity = xtx_row_arity(op);
             if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
+            if (bound->live[j]) {
+                bound->live[a] = 1;
+                if (arity == 2) bound->live[b] = 1;
+            }
         }
-        /* A nonfinite operand necessarily makes these results nonfinite.
-           A check on any such path covers the input, even if another
-           consumer masks it. Keep checks at every leaf of the execution
-           graph and before operations that can turn infinity into zero
-           (e.g. the denominator of a division). Always range-check the
-           final product multipliers separately. */
-        if (op == XTX_EXPR_ADD || op == XTX_EXPR_SUB || op == XTX_EXPR_MUL) {
-            bound->check[a] = 0;
-            bound->check[b] = 0;
-        } else if (op == XTX_EXPR_NEG || op == XTX_EXPR_ABS || op == XTX_EXPR_DIV ||
-                   op == XTX_EXPR_LOG || op == XTX_EXPR_LOG1P || op == XTX_EXPR_SQRT) {
-            bound->check[a] = 0;
-        }
-        bound->check[j] = 1;
     }
     bound->n = n;
     p->g = g;
@@ -919,6 +913,7 @@ static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
     for (int off = 0; off < n; ) {
         int m = n-off < EXPR_ROWS ? n-off : EXPR_ROWS;
         for (int j = 0; j < p->nodes; j++) {
+            if (!bound->live[j]) continue;
             int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
             double *z = tmp[j];
             v[j] = z;
@@ -976,7 +971,7 @@ static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
                masks the error, e.g. sqrt(-1) raised to the power zero. */
             if (!range && (j == p->g || j == p->h)) {
                 if (!xtx_core_safe_product(v[j], m)) return NAN;
-            } else if (bound->check[j] && !xtx_core_all_finite(v[j], m)) return NAN;
+            } else if (!xtx_core_all_finite(v[j], m)) return NAN;
         }
         if (g) {
             if (p->g < 0) memset(g+off, 0, m*sizeof(double));
@@ -1044,6 +1039,7 @@ double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
         (program->code.g >= 0 && !g) || (program->code.h >= 0 && !H))
         return NAN;
     xtx_len p = tiles->p, nh = H ? p*p : 0;
+    if (!program->code.uses_eta) beta = NULL;
     if (beta) {
         if (!xtx_core_safe_product(beta,p)) return NAN;
     } else {
