@@ -198,3 +198,19 @@ def test_weighted_exponent_range(dense):
         # Apply the weights to the design first to avoid underflow in w * y.
         out.output(xty=((D * 1e100) * w).T @ y)
     np.testing.assert_allclose(out["xty"], [1e-220], atol=0)
+
+
+def test_dense_tile_cancellation():
+    a = np.zeros((40001, 2))
+    a[::20000] = [[1e10, 1e10], [1, 1], [1e10, -1e10]]
+    x = XtX.from_array(a)
+    w = np.full(len(a), 3.)
+    assert (x.T @ (w[:, None] * x))[0, 1] == 3
+    w[-1] = -3
+    np.testing.assert_array_equal(np.diag(x.T @ (w[:, None] * x)), [3., 3.])
+
+
+def test_dense_sqrt_weight_rounding():
+    x = XtX.from_array(np.array([[1., 2.**24], [1., -2.**25 + 2]]))
+    w = np.array([2., 1.])
+    assert (x.T @ (w[:, None] * x))[0, 1] == 2

@@ -30,14 +30,28 @@ for (tag in c("f","fg","128","512","10")) {
     }
     funcs <- list(full, fused, direct, block, host, function() crossprod(X, X * w),
                   function() X %*% b, function() crossprod(X,u))
+    build <- Sys.getenv("G1_BUILD","current")
+    current <- build == "current"
+    dense <- !startsWith(tag,"f")
+    if (current && dense)
+        funcs[[9]] <- function() .Call(XtX:::C_xtx_dense_weighted, X$dense, w, getOption("xtx.threads"))
+    if (!current) funcs <- list(fused,block)
     z <- lapply(funcs, function(f) f())
-    for (j in c(1L,3L)) stopifnot(isTRUE(all.equal(z[[j]],z[[j+1L]],tolerance=1e-10)))
-    ms <- matrix(0,9,length(funcs))
-    for(i in 1:9) for(j in if(i%%2) seq_along(funcs) else rev(seq_along(funcs))) {
+    file <- function(b) sprintf(".dispatch/g1-%s-%s-%s.rds",b,getOption("xtx.threads"),tag)
+    same <- function(a,b) stopifnot(isTRUE(all.equal(a,b,tolerance=1e-10)))
+    if (current) {
+        for (j in c(1L,3L)) same(z[[j]],z[[j+1L]])
+        for (bld in c("main","pr")) same(z[[3]],readRDS(file(bld)))
+        if (dense) same(unname(z[[6]]),z[[9]])
+        stopifnot(identical(z[[6]],t(z[[6]])))
+    } else saveRDS(z[[2]],file(build),compress=FALSE)
+    reps <- if (dense) 17L else 61L
+    ms <- matrix(0,reps,length(funcs))
+    for(i in seq_len(reps)) for(j in if(i%%2) seq_along(funcs) else rev(seq_along(funcs))) {
         f <- funcs[[j]]
         t <- Sys.time()
         f()
         ms[i,j] <- as.numeric(difftime(Sys.time(),t,units="secs"))*1000
     }
-    cat(tag,apply(ms,2,median),max(abs(z[[6]]-t(z[[6]]))),"\n")
+    cat(tag,apply(ms,2,median),if(current && !dense) "nan",if(current) max(abs(z[[6]]-t(z[[6]]))),"\n")
 }

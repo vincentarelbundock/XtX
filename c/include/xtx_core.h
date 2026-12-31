@@ -625,11 +625,13 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *b, double *xb);
 
+/* Symmetric X' (w X). Return zero for the host fallback outside the safe range. */
+int xtx_dense_weighted(const double *X, int n, int p, const double *w, int threads, double *out);
+
 /* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows,
    and xb = X b unless b is NULL.
    Returns 0 when V is out of the bounds of the structured kernels or a result is
    not finite (the host then computes the products as written). */
-int xtx_dense_weighted(const double *X, int n, int p, const double *w, int threads, double *out);
 int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
                         const double *b, double *xb);
 

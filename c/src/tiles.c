@@ -2,6 +2,7 @@
    inputs and outputs. Scratch is allocated before starting workers. */
 #include "xtx_core.h"
 #include <math.h>
+#include <float.h>
 #include <limits.h>
 #include <string.h>
 
@@ -20,6 +21,8 @@ struct xtx_tiles {
     const double *slope;
     int slope_col, groups;
     const xtx_reductions *extra;
+    int *signed_tile;            /* one flag per worker, for diagonal repair */
+    int weighted_only;           /* pack directly from the dense input */
     int direct_info;             /* read supplied weights and RHS in place */
     const xtx_reductions *fused; /* extra products gathered with the upper triangle */
     const double *V;
@@ -291,20 +294,40 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *e = buf, *g = a->order ? e+m : NULL;
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
     double *X = e + (1+a->order+extra_h(a))*m;
-    pack_numeric(a,first,m,X);
-    if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
-    double value = evaluate(a,first,m,e,g,h,X);
-    if (!isfinite(value)) return value;
-    if (g && a->beta) xtx_dgemv("T",m,p,1,X,m,g,1,1,grad,1);
+    double value = 0;
+    if (a->weighted_only) {
+        memcpy(h,a->extra->weights+first,m*sizeof(double));
+    } else {
+        pack_numeric(a,first,m,X);
+        if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
+        value = evaluate(a,first,m,e,g,h,X);
+        if (!isfinite(value)) return value;
+        if (g && a->beta) xtx_dgemv("T",m,p,1,X,m,g,1,1,grad,1);
+    }
     if (H) {
         int positive = 1;
         for (int i = 0; i < m; i++) if (h[i] < 0) { positive = 0; break; }
-        if (positive) {
-            for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
+        if (positive) for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
+        if (a->weighted_only) {
+            if (!positive) a->signed_tile[a->worker] = 1;
+            int bad = 0;
+            for (int j = 0; j < p; j++) {
+                const double *src = a->matrix + first + (xtx_len)j*a->n;
+                double *col = X + (xtx_len)j*m;
+                for (int i = 0; i < m; i++) {
+                    double v = fabs(src[i]);
+                    bad |= (v != 0) & ((v < XTX_PRODUCT_LO) | !(v <= XTX_PRODUCT_HI));
+                    col[i] = positive ? src[i]*h[i] : src[i];
+                }
+            }
+            if (bad) return NAN;
+        } else if (positive) {
             for (int j = 0; j < p; j++) {
                 double *col = X + (xtx_len)j*m;
                 for (int i = 0; i < m; i++) col[i] *= h[i];
             }
+        }
+        if (positive) {
             xtx_dsyrk("U","T",p,m,1,X,m,1,H,p);
         } else {
             /* Signed curvature has no real square root. Reuse the
@@ -557,6 +580,56 @@ static void mirror_upper(double *A, xtx_len p)
         for (xtx_len i = 0; i < j; i++) A[i*p+j] = A[j*p+i];
 }
 
+/* The absolute-weight column norms bound each dot product before
+   cancellation. With nonnegative weights the diagonal already supplies
+   them. Revisit only ill-conditioned entries, without splitting w into
+   two rounded square roots. Include signed diagonals in this check. */
+static void repair_weighted(const plan *a, double *H, int signed_w)
+{
+    const double *w = a->extra->weights;
+    xtx_len p = a->p, n = a->n;
+    double *norm = xtx_alloc(p,sizeof(double));
+    for (xtx_len j = 0; j < p; j++) {
+        double d = H[j*p+j];
+        if (signed_w) {
+            const double *x = a->matrix+j*n;
+            d = 0;
+            for (xtx_len r = 0; r < n; r++) d += fabs(w[r])*x[r]*x[r];
+            if (xtx_check_interrupt) xtx_check_interrupt();
+        }
+        norm[j] = sqrt(d);
+    }
+    /* Allow for rounding sqrt(w), both scaled inputs and their product
+       before cancellation amplifies that error beyond 1e-10. */
+    const double cutoff = 4*DBL_EPSILON/1e-10;
+    for (xtx_len j = 0; j < p; j++) {
+        const double *y = a->matrix+j*n;
+        for (xtx_len i = 0; i < j+signed_w; i++) {
+            double bound = norm[i]*norm[j];
+            if (!bound || fabs(H[j*p+i]) > cutoff*bound) continue;
+            const double *x = a->matrix+i*n;
+            long double sum = 0, err = 0;
+            for (xtx_len r = 0; r < n; r++) {
+                long double v = (long double)x[r]*y[r]*w[r], t = sum+v;
+                err += fabsl(sum) >= fabsl(v) ? (sum-t)+v : (v-t)+sum;
+                sum = t;
+            }
+            H[j*p+i] = (double)(sum+err);
+            if (xtx_check_interrupt) xtx_check_interrupt();
+        }
+        if (xtx_check_interrupt) xtx_check_interrupt();
+    }
+}
+
+int xtx_dense_weighted(const double *X, int n, int p, const double *w, int threads, double *out)
+{
+    if (n <= 0 || p <= 0 || !xtx_core_safe_product(w,n)) return 0;
+    xtx_tiles tiles = {.matrix=X, .n=n, .p=p, .order=2, .weighted_only=1};
+    xtx_reductions inputs = {.weights=w};
+    size_panel(&tiles);
+    return isfinite(xtx_tiles_collect(&tiles,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,&inputs));
+}
+
 double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const double *offset,
                          int threads, xtx_tile_callback fn, const void *context,
                          double *eta, double *g, double *H, const xtx_reductions *z)
@@ -580,7 +653,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     a.context = context;
     a.eta = eta;
     int order = a.order;
-    if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
+    if ((order && ((!fn && beta) || (!g && !a.weighted_only))) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
     /* Without factors, the Hessian is the product of a dense matrix with
@@ -618,7 +691,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
-    xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
+    xtx_len ng = order && !a.pass && !a.weighted_only ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
     /* Bound sparse work by active entries and their upper triangle.
        Group moments update only the intercept and slope. */
@@ -635,6 +708,10 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     double **B = !a.group && nh ? xtx_chunk_acc(H,T,nh) : NULL;
     double **M = nm ? xtx_chunk_acc((double *)xtx_alloc(nm,sizeof(double)),T,nm) : NULL;
     worker *w = (worker *)xtx_alloc(T,sizeof(worker));
+    if (a.weighted_only) {
+        a.signed_tile = xtx_alloc(T,sizeof(int));
+        memset(a.signed_tile,0,T*sizeof(int));
+    }
     double *panels = a.buffer && !a.group && !a.indexed && size <= PTRDIFF_MAX/T
         ? a.buffer(a.owner,size*T) : NULL;
     for (int t = 0; t < T; t++) {
@@ -667,6 +744,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (G) xtx_combine(G,T,ng);
     if (B) {
         xtx_combine(B,T,nh);
+        if (a.weighted_only) {
+            for (int t = 0; t < T; t++) if (!isfinite(w[t].value)) return NAN;
+            int signed_w = 0;
+            for (int t = 0; t < T; t++) signed_w |= a.signed_tile[t];
+            repair_weighted(&a,H,signed_w);
+        }
         mirror_upper(H,p);
     }
     if (a.pass && g) xtx_row_pass_end(a.pass,g);

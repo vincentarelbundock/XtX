@@ -40,15 +40,42 @@ for tag in ["f","fg","128","512","10"]:
         m = expit(eta)
         return m*(1-m), y-m
     funcs = [full, fused, direct, block, host, lambda: X.T @ (w[:, None]*X), lambda: X @ b, lambda: X.T @ u]
+    build = os.getenv("G1_BUILD", "current")
+    current = build == "current"
+    dense = not tag.startswith("f")
+    if current and dense:
+        from XtX import _core
+        funcs.append(lambda: _core.dense_weighted(X._dense, w, t))
+    if not current:
+        funcs = [fused, block]
     z = [f() for f in funcs]
-    for j in (0,2):
-        for a,c in zip(z[j],z[j+1],strict=True):
-            np.testing.assert_allclose(a,c,atol=1e-9,rtol=1e-10)
-    ms = np.empty((9,len(funcs)))
-    for i in range(9):
+    def same(a, b):
+        for x, v in zip(a,b,strict=True):
+            np.testing.assert_allclose(x,v,atol=1e-9,rtol=1e-10)
+    def file(bld):
+        return f".dispatch/g1-{bld}-{t}-{tag}.npz"
+    if current:
+        for j in (0,2):
+            same(z[j],z[j+1])
+        for bld in ("main","pr"):
+            with np.load(file(bld)) as ref:
+                same(z[2],ref.values())
+        if dense:
+            np.testing.assert_array_equal(z[5],z[8])
+        np.testing.assert_array_equal(z[5],z[5].T)
+    else:
+        np.savez(file(build),*z[1])
+    reps = 17 if dense else 61
+    ms = np.empty((reps,len(funcs)))
+    for i in range(reps):
         for j in range(len(funcs)) if i%2 else reversed(range(len(funcs))):
             f = funcs[j]
             start = perf_counter()
             f()
             ms[i,j] = 1000*(perf_counter()-start)
-    print(tag,*np.median(ms,axis=0),np.max(abs(z[5]-z[5].T)),flush=True)
+    values = list(np.median(ms,axis=0))
+    if current:
+        if not dense:
+            values.append(np.nan)
+        values.append(np.max(abs(z[5]-z[5].T)))
+    print(tag,*values,flush=True)

@@ -24,12 +24,12 @@ rows = []
 for key, build, ms in cells(sys.argv[2]):
     assert build == "current"
     main, pr = base[key]["main"], base[key]["pr"]
-    full, _, calls, _, host, gram, pred, score, asym = ms
+    full, fused, calls, joint, host, gram, pred, score, kernel, asym = ms
     ref = min(main[1], pr[1])
-    rows.append((calls / ref, key, [full, main[0], pr[0], calls, main[1], pr[1], host, gram,
+    rows.append((calls / ref, key, [full, main[0], pr[0], calls, main[1], pr[1], joint, kernel, gram, host, fused,
                                    pred + score, calls - gram - pred - score, asym]))
-assert len(rows) == 20
-print("language threads case full main_full pr_full direct main pr host gram pred+score residual asymmetry ratio")
+assert len(rows) == len({row[1] for row in rows}) == 20
+print("language threads case full main_full pr_full direct main pr joint kernel gram host fused pred+score residual asymmetry ratio")
 for ratio, key, values in sorted(rows, reverse=True):
     print(*key, *(f"{v:.4f}" for v in values), f"{ratio:.3f}")
 print("G1 cells within budget", sum(row[0] <= 1.25 for row in rows), "of 20")

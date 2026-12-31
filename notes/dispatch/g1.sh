@@ -6,7 +6,8 @@ export MALLOC_ARENA_MAX=2
 for build in "$@"; do
  for t in 1 4; do
   export OPENBLAS_NUM_THREADS=$t OMP_NUM_THREADS=$t MKL_NUM_THREADS=$t BLIS_NUM_THREADS=$t
-  echo "$build $t full fused direct block host gram prediction score asymmetry"
+  export G1_BUILD="$build"
+  echo "$build $t"
   if [ "$build" = current ]; then
    R_LIBS="$PWD/.dispatch/lib" Rscript notes/dispatch/g1.R
    python/.venv/bin/python notes/dispatch/g1.py

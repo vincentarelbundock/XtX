@@ -352,3 +352,20 @@ local({
     expect_error(tcrossprod(D, weights = c(1, 2)), "only")
     expect_error(tcrossprod(D, diag(2), ignored = TRUE), "ignored")
 })
+
+## A small remainder across row tiles, with and without signed weights.
+local({
+    A <- matrix(0, 40001, 2)
+    A[c(1, 20001, 40001), ] <- cbind(c(1e10, 1, 1e10), c(1e10, 1, -1e10))
+    D <- design_matrix(A)
+    w <- rep(3, nrow(A))
+    expect_equal(crossprod(D, D * w)[1, 2], 3)
+    w[40001] <- -3
+    expect_equal(diag(crossprod(D, D * w)), c(3, 3))
+})
+
+## Splitting the first weight into two square roots rounds the large term.
+local({
+    D <- design_matrix(cbind(c(1, 1), c(2^24, -2^25 + 2)))
+    expect_identical(crossprod(D, D * c(2, 1))[1, 2], 2)
+})
