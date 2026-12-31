@@ -3,7 +3,7 @@
 ## xtx_column()) is also what users get from a remote design:
 ## design_column(D, "y"), the products D %*% b, rowSums(D), rowMeans(D) and
 ## quadratic_diagonal() return it, arithmetic composes it lazily, and
-## the base generics as.vector(), as.matrix() and as.data.frame() evaluate
+## the base generics as.matrix() and as.data.frame() evaluate
 ## it; col_compute() stores it in a table (temporary, or permanent with a
 ## name). In memory a column is a plain numeric vector (or matrix), base R
 ## applies to it, and col_compute() returns it.
@@ -16,7 +16,7 @@
 #' `design_column`: a lazy SQL expression over the rows of the design, which
 #' nothing evaluates until its values are asked for. Products with a remote
 #' design return one, arithmetic on it builds a new one, and the base
-#' generics [as.vector()], [as.matrix()] and [as.data.frame()] evaluate it,
+#' generics [as.matrix()] and [as.data.frame()] evaluate it,
 #' as they would a vector in memory. So the same code runs on a data frame
 #' and on a DuckDB table:
 #'
@@ -24,7 +24,7 @@
 #' eta <- D %*% beta                 # vector in memory, design_column remotely
 #' mu  <- exp(eta)
 #' r   <- design_column(D, "y") - mu
-#' as.vector(r)                      # the values, in R
+#' as.vector(as.matrix(r))           # the values, in R
 #' ```
 #'
 #' @section Making columns:
@@ -60,18 +60,16 @@
 #'   `crossprod(D, w * D)`).
 #'
 #' @section Getting values:
-#' * `as.vector(x)`: the values in R, a double vector, for a column with one
-#'   column (a column with several columns is an error: use `as.matrix()`).
-#'   `as.matrix(x)`: an `n x k` double matrix, without dimnames (as the
-#'   products in memory), for one column or several. Remotely both read
-#'   every row: only for results that fit in memory. In memory they are
-#'   base R's functions on the vector or matrix.
+#' * `as.vector(x)` and `c(x)` preserve one remote column without a query.
+#'   Use `as.vector(as.matrix(x))` to read its values into a vector.
+#'   `as.matrix(x)` reads an n by k matrix. Use it only for results
+#'   that fit in memory.
 #' * `as.data.frame(x, keep = "id")`: a data frame with one column per
 #'   column of `x` (named `.fitted` for `D %*% b`, `.rowsum`, `.rowmean`,
 #'   `.quad`, the column name for `design_column(D, "y")`, else `.value`;
 #'   or `nm`), after the columns `keep` of the remote data, read in the same
 #'   query. Remote rows have no order: to match the values with other data,
-#'   keep a key column. Two calls to `as.vector()` need not return the rows
+#'   keep a key column. Two calls to `as.matrix()` need not return the rows
 #'   in the same order.
 #' * `col_compute(x)`: the column computed once into a temporary table, and
 #'   a column that reads it (later queries scan the table instead of
@@ -116,7 +114,7 @@
 #' `(D %*% b) / sqrt(quadratic_diagonal(D, V))`): a product is a SQL
 #' expression over the rows of the design, which each query that reads it
 #' computes with the other columns of that query, over the same rows.
-#' Reading a column (with `as.vector()`, `as.data.frame()`, a sum, ...)
+#' Reading a column (with `as.matrix()`, `as.data.frame()`, a sum, ...)
 #' creates nothing in the database and changes no column, so columns
 #' combine in the same way whatever was read before. A column stored with
 #' `col_compute()` combines with the other columns of its design, which
@@ -148,7 +146,7 @@
 #' @param mode As in [as.vector()].
 #' @param ... Not used.
 #' @return `design_column()`: a double vector in memory, a `design_column`
-#'   remotely. `as.vector()`: a double vector. `as.matrix()`: a double
+#'   remotely. `as.vector()`: a remote column by default. `as.matrix()`: a double
 #'   matrix. `as.data.frame()`: a data frame. `col_compute()`: a
 #'   `design_column` that reads the table (in memory, `x`).
 #' @examples
@@ -252,6 +250,7 @@ as.vector.xtx_column <- function(x, mode = "any") {
         )
     }
     xtx_column_valid(x)
+    if (mode == "any") return(x)
     as.vector(xtx_p_collect(x), mode)
 }
 
@@ -408,4 +407,12 @@ format.xtx_column <- function(x, ...) {
 print.xtx_column <- function(x, ...) {
     cat(format(x), sep = "\n")
     invisible(x)
+}
+
+#' @export
+c.xtx_column <- function(..., recursive = FALSE, use.names = TRUE) {
+    if (...length() != 1L || recursive || xtx_ncols(..1) != 1L) {
+        stop("Use cbind() for several remote columns. Remote rows have no order to concatenate.", call. = FALSE)
+    }
+    ..1
 }

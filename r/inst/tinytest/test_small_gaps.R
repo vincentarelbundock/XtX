@@ -74,7 +74,7 @@ if (requireNamespace("bit64", quietly = TRUE)) {
             crossprod(design_matrix(~ i + I(i^2), con, table = "d")),
             crossprod(design_matrix(~ factor(i), con, table = "d")),
             crossprod(R, weights = "w"), crossprod("w" * R), crossprod(R, "i"),
-            as.vector(design_matrices(~x, con, table = "d", weights = w)$weights),
+            as.vector(as.matrix(design_matrices(~x, con, table = "d", weights = w)$weights)),
             ## (keys beyond 2^53 stay apart)
             design_statistic(R, "sum", by = "id")
         )

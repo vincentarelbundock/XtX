@@ -20,7 +20,7 @@ for (table in c("exprs", "expr_view")) {
     D <- suppressMessages(design_matrix(~ shift(x), con, table = table, chunk_size = 2))
     expect_equal(nrow(D), 4)
     expect_equal(crossprod(D), crossprod(design_matrix(~ shift(x), d)))
-    expect_equal(sort(as.vector(XtX:::design_column(D, "RowID")), na.last = TRUE), sort(d$RowID, na.last = TRUE))
+    expect_equal(sort(as.vector(as.matrix(XtX:::design_column(D, "RowID"))), na.last = TRUE), sort(d$RowID, na.last = TRUE))
 }
 
 local({

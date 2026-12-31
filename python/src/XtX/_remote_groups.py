@@ -363,6 +363,15 @@ def remote_groups(D: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     if levels is not None:
         raise NotImplementedError("`levels=` is not available for a remote design: its grouping takes the levels of "
                                   "the key among the rows of the design.")
+    from ._remote_columns import RemoteColumn
+    if isinstance(key, RemoteColumn):
+        D._expr(key, "by")
+        if key._label is None or key._label[0] not in D._types:
+            raise ValueError("A grouping needs a named column of the remote table.")
+        name = key._label[0]
+        if key._sql != D.column(name)._sql:
+            raise ValueError("A grouping needs an unmodified column of the remote table.")
+        key = name
     if isinstance(key, (list, tuple, dict)) or hasattr(key, "columns"):
         raise NotImplementedError("A remote grouping has one key: the name of a column of the table (several key "
                                   "variables are not supported).")

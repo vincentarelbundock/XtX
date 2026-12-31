@@ -112,3 +112,10 @@ def test_row_order(inputs):
     check(np.asarray(mem[0][:3]), np.asarray(mem[0])[:3])
     with pytest.raises(NotImplementedError, match="position"):
         db[0][:3]
+
+
+def test_column_grouping(inputs):
+    mem, db = pair(inputs, "~x+f")
+    for X, y, w, cl in (mem, db):
+        g = XtX.design_groups(X, cl)
+        check(g.T @ y, np.bincount(mem[3], weights=mem[1]))

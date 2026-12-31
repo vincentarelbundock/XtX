@@ -76,7 +76,7 @@ for (mode in c("scores", "gram", "within")) {
     expect_identical(length(log$sql), 1L, info = mode)
     if (mode == "scores") {
         expect_equal(crossprod(g, Z), result$A)
-        expect_equal(as.vector(g$codes), match(d$cyl[-1], sort(unique(d$cyl[-1]))))
+        expect_equal(as.vector(as.matrix(g$codes)), match(d$cyl[-1], sort(unique(d$cyl[-1]))))
     }
 }
 log$sql <- NULL

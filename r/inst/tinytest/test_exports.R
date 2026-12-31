@@ -142,7 +142,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     Di <- design_matrix(y ~ x + z, con, table = "di")
     expect_identical(read(xtx_design_columns(Di), di), unname(cbind(1, di$x, di$z)))
     ## and finite_rows(), built on it, still flags the row
-    expect_identical(as.vector(XtX:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
+    expect_identical(as.vector(as.matrix(XtX:::finite_rows(Di))) == 1, c(TRUE, FALSE, TRUE, TRUE))
     ## one-hot columns (dummies) test their level instead of reading a list
     ## or a joined table of every level: text, ENUM of the levels, ENUM of
     ## other values, logical, integer, interactions with numeric variables;

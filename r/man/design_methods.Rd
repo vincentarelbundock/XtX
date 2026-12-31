@@ -72,6 +72,7 @@
 \alias{summary.xtx_remote}
 \alias{rowsum.xtx_matrix}
 \alias{rowsum.xtx_remote}
+\alias{rowsum.xtx_column}
 \alias{[.xtx_matrix}
 \alias{with.xtx_matrix}
 \title{Base R methods on a design}
@@ -180,6 +181,8 @@
 \method{rowsum}{xtx_matrix}(x, group, reorder = TRUE, na.rm = FALSE, ...)
 
 \method{rowsum}{xtx_remote}(x, group, reorder = TRUE, na.rm = FALSE, ...)
+
+\method{rowsum}{xtx_column}(x, group, reorder = TRUE, na.rm = FALSE, ...)
 
 \method{[}{xtx_matrix}(x, i, j, ..., drop = FALSE)
 
@@ -313,7 +316,7 @@ the rows (\verb{y'y - sum(b * h)} is the residual sum of squares); these
 are those of the centered design when the factor is.
 \code{with()}, \code{within()} and the methods of columns: \code{with()}: in memory, the value of \code{expr}; remotely, a column (or a
 number, for an expression that uses no column). \code{within()}: a design
-with the rows and columns of \code{data}. \code{as.vector()}: a double vector
+with the rows and columns of \code{data}. \code{as.vector()}: a lazy remote column
 (one column). \code{as.matrix()}: an \verb{n x k} double matrix.
 \code{as.data.frame()}: a data frame. The \code{Summary} methods and \code{mean()}: a
 number, two for \code{range()}, a logical value for \code{any()} and \code{all()}.
@@ -614,7 +617,7 @@ database table:
 \if{html}{\out{<div class="sourceCode">}}\preformatted{eta <- D \%*\% beta                    # a vector in memory, a column remotely
 r   <- with(D, y - exp(eta))
 with(D, ifelse(r > 0, r, 0))
-as.vector(r)                         # the values, in R
+as.vector(as.matrix(r))              # the values, in R
 }\if{html}{\out{</div>}}
 
 \code{within(D, a <- value)} returns the design with new values of some of its
@@ -657,7 +660,7 @@ order.
 \item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}: a remote column (see \link{design_methods}),
 a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;
-\code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}
+\code{as.matrix(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}
 reads them with columns of the remote data (to join them back), and
 \code{with(D, p, compute = "preds")} stores it in a table. \code{with(D, y)}
 makes a column from a column of the remote data, and \code{D[, "v"] \%*\% 1}
@@ -721,7 +724,7 @@ The base generics then work on a remote column as on a vector:
 arithmetic and the functions above build new columns lazily (no query);
 \code{sum()}, \code{prod()}, \code{min()}, \code{max()}, \code{range()}, \code{any()}, \code{all()} and
 \code{mean()} return numbers, one query whatever the number of arguments;
-\code{as.vector()}, \code{as.matrix()} and \code{as.data.frame()} read the values (with
+\code{as.matrix()} and \code{as.data.frame()} read the values (with
 \code{keep}, columns of the remote data to read with them, such as a key);
 \code{\link[=design_statistic]{design_statistic()}} gives the sums or means of several columns, within
 groups and weighted, in one query.
@@ -757,7 +760,7 @@ make long queries.
 Columns of different designs do not combine (a subset \code{D[i, ]} is another
 design). SQL \code{NULL} is \code{NA} and IEEE \code{NaN} is \code{NaN}, with R's rules.
 Remote values are doubles: a comparison sums to a double, and
-\code{as.vector()} returns it as 0 and 1. Sums over many rows can differ from
+\code{as.matrix()} returns it as 0 and 1. Sums over many rows can differ from
 R's in the last bits. Remote rows have no order: \code{x[i]} with numbers is
 refused, and \code{x[, j]} selects columns of a column with several.
 }

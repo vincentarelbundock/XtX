@@ -67,7 +67,7 @@ for (A in list(D, 2 * D, D[, 2:3], (2 * D)[, 2:3])) {
              xb = pred, eta = pred + off, diag_xvxt = quadratic_diagonal(A, V))
     })
     expect_identical(names(z), names(ref))
-    for (key in names(ref)) expect_true(same(as.vector(z[[key]]), ref[[key]]), info = key)
+    for (key in names(ref)) expect_true(same(as.vector(as.matrix(z[[key]])), ref[[key]]), info = key)
     expect_true(same(gram_diagonal(A, "w"), ref$diag_xtwx))
     expect_true(same(crossprod(w * A, DBI::SQL("2*y")), 2 * ref$xtwy[, 1L]))
 }

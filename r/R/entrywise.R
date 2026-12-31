@@ -33,6 +33,11 @@ xtx_entrywise <- function(op, x, y) {
     if (op == "*" && a && b && identical(x, y)) return(xtx_transform_entries(x, function(z) z * z))
     other <- if (a) y else x
     D <- if (a) x else y
+    if (op %in% c("+", "-", "*", "/") && xtx_is_remote(D) && is.matrix(other) && is.numeric(other) &&
+        ncol(other) == ncol(D) && nrow(other) > 0L && nrow(other) == nrow(D) &&
+        all(vapply(seq_len(ncol(other)), function(j) identical(other[, j], rep(other[1L, j], nrow(other))), NA))) {
+        if (a || op %in% c("+", "*")) return(design_sweep(D, other[1L, ], op))
+    }
     if (op %in% c("+", "-") && !(is.numeric(other) && length(other) == 1L)) return(NULL)
     if (op %in% c("*", "/") && !(a && b)) {
         if (xtx_is_column(other)) {

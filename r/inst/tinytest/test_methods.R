@@ -344,7 +344,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(fo, con, table = "d")
     expect_equal(as.matrix(R[, c("x", "f3")]), X[, c("x", "f3")], check.attributes = FALSE)
-    expect_equal(sort(as.vector(R[DBI::SQL("x > 0"), "x"])), sort(d$x[d$x > 0]))
+    expect_equal(sort(as.vector(as.matrix(R[DBI::SQL("x > 0"), "x"]))), sort(d$x[d$x > 0]))
     etar <- R %*% b
     r <- with(R, y - etar)
     expect_true(inherits(r, "xtx_column"))
@@ -498,7 +498,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_error(M_m %*% R_m, "no order")
     expect_error(M_m %*% R_m[, 1:2], "no order")
     expect_equal(
-        sort(as.vector(tcrossprod(R_m, B_m[1, , drop = FALSE]))),
+        sort(as.vector(as.matrix(tcrossprod(R_m, B_m[1, , drop = FALSE])))),
         sort(drop(tcrossprod(X_m, B_m[1, , drop = FALSE]))),
         check.attributes = FALSE
     )

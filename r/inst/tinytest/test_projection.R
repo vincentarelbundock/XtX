@@ -15,7 +15,7 @@ local({
     b <- with(D, y - 1, project = TRUE)
     ab <- with(D, a * b, project = TRUE)
     expect_equal(length(log$sql), 0L)
-    expect_equal(as.vector(ab), (d$x+1)*(d$y-1))
+    expect_equal(as.vector(as.matrix(ab)), (d$x+1)*(d$y-1))
     expect_false(any(grepl("CREATE ", log$sql)))
     # DuckDB can inline nested aliases without the projection boundary.
     expect_true(any(grepl("OFFSET 0", log$sql, fixed = TRUE)))

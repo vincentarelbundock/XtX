@@ -79,7 +79,7 @@ qq <- D %*% b2
 before <- list(pp, qq)
 rq <- record_queries({
     sum(pp)
-    as.vector(qq)
+    as.vector(as.matrix(qq))
     as.data.frame(pp - qq, keep = "id")
 })
 expect_equal(rq$count, 3L)
@@ -101,7 +101,7 @@ big <- pp * 1e308 * 1e308
 v <- by_id(big - big)
 expect_true(all(is.nan(v) | v == 0))
 expect_true(any(is.nan(v)))
-sql <- record_queries(as.vector(pp - pp))$log$sql
+sql <- record_queries(as.vector(as.matrix(pp - pp)))$log$sql
 expect_equal(count(paste0(" AS \"?", node(pp), "_1"), sql), 1L)
 
 ## ---- nested lookups, a lookup keyed by a computed column ----
@@ -134,7 +134,7 @@ expect_true(same(by_id(cb), cbind(m2, m1, ref1)))
 expect_true(same(by_id(cb[, c(3, 1)]), cbind(ref1, m2)))
 expect_true(same(by_id(P[, 1] - pp), rep(0, n)))
 ## a slice reads only the nodes it names
-sql <- record_queries(as.vector(cb[, 3]))$log$sql
+sql <- record_queries(as.vector(as.matrix(cb[, 3])))$log$sql
 expect_false(grepl(node(pp), sql, fixed = TRUE))
 
 ## ---- two projections of one source combine (were refused before) ----
@@ -168,7 +168,7 @@ expect_true(same(by_id(st + l1 + f2), m1 + ref1 + 2 * m2))
 expect_true(same(by_id(D %*% b2 + st), m1 + m2)) # a product made after the store
 expect_identical(objects_now(), t1)
 ## the stored value is read from the table, not computed again
-sql <- record_queries(as.vector(st))$log$sql
+sql <- record_queries(as.vector(as.matrix(st)))$log$sql
 expect_false(grepl("FROM d\\b", sql))
 ## a store on a store: the deepest relation holds both values
 st_b <- col_compute(st * 2 + qq)
@@ -250,7 +250,7 @@ lk <- group_lookup(vals, g)
 t1 <- objects_now()
 expect_equal(length(setdiff(t1$tables, t0$tables)), 1L)
 bad <- lk + design_column(D, DBI::SQL("CAST(s AS DOUBLE)"))
-expect_error(as.vector(bad), "Could not convert")
+expect_error(as.vector(as.matrix(bad)), "Could not convert")
 expect_error(sum(bad), "Could not convert")
 expect_identical(objects_now(), t1)
 expect_true(same(by_id(lk + pp), ref1 + m1)) # retry with the same handles

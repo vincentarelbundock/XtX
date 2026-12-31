@@ -282,7 +282,7 @@
 #' eta <- D %*% beta                    # a vector in memory, a column remotely
 #' r   <- with(D, y - exp(eta))
 #' with(D, ifelse(r > 0, r, 0))
-#' as.vector(r)                         # the values, in R
+#' as.vector(as.matrix(r))              # the values, in R
 #' ```
 #'
 #' `within(D, a <- value)` returns the design with new values of some of its
@@ -323,7 +323,7 @@
 #' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and [quadratic_diagonal()]: a remote column (see [design_methods]),
 #'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;
-#'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`
+#'   `as.matrix(p)` reads its values into R, `as.data.frame(p, keep = "id")`
 #'   reads them with columns of the remote data (to join them back), and
 #'   `with(D, p, compute = "preds")` stores it in a table. `with(D, y)`
 #'   makes a column from a column of the remote data, and `D[, "v"] %*% 1`
@@ -384,7 +384,7 @@
 #' arithmetic and the functions above build new columns lazily (no query);
 #' `sum()`, `prod()`, `min()`, `max()`, `range()`, `any()`, `all()` and
 #' `mean()` return numbers, one query whatever the number of arguments;
-#' `as.vector()`, `as.matrix()` and `as.data.frame()` read the values (with
+#' `as.matrix()` and `as.data.frame()` read the values (with
 #' `keep`, columns of the remote data to read with them, such as a key);
 #' [design_statistic()] gives the sums or means of several columns, within
 #' groups and weighted, in one query.
@@ -416,7 +416,7 @@
 #' Columns of different designs do not combine (a subset `D[i, ]` is another
 #' design). SQL `NULL` is `NA` and IEEE `NaN` is `NaN`, with R's rules.
 #' Remote values are doubles: a comparison sums to a double, and
-#' `as.vector()` returns it as 0 and 1. Sums over many rows can differ from
+#' `as.matrix()` returns it as 0 and 1. Sums over many rows can differ from
 #' R's in the last bits. Remote rows have no order: `x[i]` with numbers is
 #' refused, and `x[, j]` selects columns of a column with several.
 #'
@@ -577,7 +577,7 @@
 #'   are those of the centered design when the factor is.
 #'   `with()`, `within()` and the methods of columns: `with()`: in memory, the value of `expr`; remotely, a column (or a
 #'   number, for an expression that uses no column). `within()`: a design
-#'   with the rows and columns of `data`. `as.vector()`: a double vector
+#'   with the rows and columns of `data`. `as.vector()`: a lazy remote column
 #'   (one column). `as.matrix()`: an `n x k` double matrix.
 #'   `as.data.frame()`: a data frame. The `Summary` methods and `mean()`: a
 #'   number, two for `range()`, a logical value for `any()` and `all()`.

@@ -33,3 +33,7 @@ Vincent superseded deprecation with removal before phase 5. Transfer kernels, SQ
 ## 3. Entrywise dispatch
 
 R and Python transform term components for positive integral powers and absolute value. Numeric binding appends a term to the factor layout in memory. Remote matrix operations use the existing column projection and SQL generator. Preserve pairing of remote columns by doing products on the server. Existing tests expecting rejection of now supported operations became value checks. NumPy masked-array multiplication broke with a general ufunc override, so in memory use reflected operators and priority. make test 27756 clean, make py-test 3301 passed and 349 skipped. Still to check extreme ranges, compact matrix multiplication, remote binding cost, memory measurements and public docs.
+
+## 4. Column operations
+
+Single-column as.vector and c preserve the SQL relation. Tests that require a read now use as.vector(as.matrix(x)) and still verify query counts. Grouped sums take a remote key. Python design_groups validates ownership and column identity. Base sweep is not generic and expands constants before dispatch. The remote operator accepts the resulting matrix only after checking its columns are constant across rows. Use design_sweep for large tables to avoid that host allocation. R QR extra moments excluded from value comparison, names retained. Revised logit and both reports pass. make test 27758 results with zero failures, make py-test 3302 passed, 349 skipped.

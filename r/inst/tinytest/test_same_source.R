@@ -48,7 +48,7 @@ cases <- list(
     qr = quote(qr.coef(qr(X), y)), logit = quote(logit(X, y, 3)),
     robust = quote(robust(X, y, cl))
 )
-known <- list(memory = character(), remote = c("vector", "concatenate", "residual", "grouped", "sweep", "robust"))
+known <- list(memory = character(), remote = character())
 run <- function(X, y, w, cl, expr) {
     V <- solve(crossprod(X))
     b <- rep(.1, ncol(X))

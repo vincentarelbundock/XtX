@@ -114,7 +114,7 @@ budget(sum(rowMeans(D)), 1L, 3L, 2L, sum(rowMeans(M)), "sum(rowMeans(D))")
 budget(sum(quadratic_diagonal(D, V)), 1L, 3L, 2L, sum((M %*% V) * M), "sum(quadratic_diagonal(D, V))")
 budget(sum((design_column(D, "y") - D %*% b)^2), 1L, 3L, 2L, sum((d$y - M %*% b)^2), "residual sum of squares")
 ## (collecting one is the caller's explicit request for its rows)
-r <- record_queries(head(as.vector(pr)))
+r <- record_queries(head(as.vector(as.matrix(pr))))
 expect_true(r$max_rows <= n)
 
 ## summary(D, sql = TRUE) shows the statement that crossprod(D) sends, and

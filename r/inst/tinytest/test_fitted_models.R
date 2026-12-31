@@ -407,7 +407,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         expect_error(design_matrix(m, newdata = con, table = "nd", fallback = TRUE), "are not supported")
     }
     m <- lm(y ~ x * f + ch + lg, d)
-    expect_equal(as.vector(design_matrix(m, con, table = "nd") %*% coef(m)), as.vector(predict(m, nd)))
+    expect_equal(as.vector(as.matrix(design_matrix(m, con, table = "nd") %*% coef(m))), as.vector(predict(m, nd)))
     if (requireNamespace("nlme", quietly = TRUE)) {
         for (v in c("ch", "lg")) {
             m <- nlme::gls(form("y", v), d)

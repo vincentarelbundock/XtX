@@ -66,7 +66,7 @@ for (tb in tabs) {
         expect_true(same(unlist(a), unlist(b)), info = paste(info, "moments", z))
     }
     r <- with(D, `my col` - `a"b`)
-    expect_true(same(sort(as.vector(r)), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))
+    expect_true(same(sort(as.vector(as.matrix(r))), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))
     b <- seq(-1, 1, length.out = ncol(D))
     fr <- as.data.frame(D %*% b, keep = c("x;DROP TABLE t;--", "a`b"), nm = "fit")
     o <- order(d[["x;DROP TABLE t;--"]])
@@ -111,7 +111,7 @@ f <- suppressMessages(xtx_frame_remote(
     weights = myf(x)
 ))
 expect_true(same(crossprod(f$x), crossprod(design_matrix(y ~ `__xtx_eval1` + `__xtx_eval_value`, d2))))
-expect_true(same(as.vector(f$weights)[order(as.vector(f$x %*% c(0, 1, 0)))], myf(d2$x)[order(d2[["__xtx_eval1"]])]))
+expect_true(same(as.vector(as.matrix(f$weights))[order(as.vector(as.matrix(f$x %*% c(0, 1, 0))))], myf(d2$x)[order(d2[["__xtx_eval1"]])]))
 ## (with(): __xtx_eval_value)
 D <- design_matrix(y ~ `__xtx_eval_value`, con, table = "xtx_hostile_e")
 r <- suppressMessages(with(D, myf(x)))
@@ -149,10 +149,10 @@ DBI::dbWriteTable(con, "xtx_hostile_n", d3, overwrite = TRUE)
 D <- design_matrix(y ~ x, con, table = "xtx_hostile_n")
 fit <- D %*% c(0.5, 2)
 ref <- 0.5 + 2 * d3$x
-expect_true(same(sort(as.vector(fit)), sort(ref)))
+expect_true(same(sort(as.vector(as.matrix(fit))), sort(ref)))
 expect_true(same(sum(col_compute(fit) * 2), 2 * sum(ref)))
 G <- design_groups(D, "g")
-expect_true(same(sort(as.vector(G %*% c(10, 20, 30))), sort(c(10, 20, 30)[d3$g])))
+expect_true(same(sort(as.vector(as.matrix(G %*% c(10, 20, 30)))), sort(c(10, 20, 30)[d3$g])))
 
 ## as.matrix() of scaled rows reads the scale as an added column, which a
 ## data column named __xtx_scale shadowed

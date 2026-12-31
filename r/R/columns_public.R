@@ -133,7 +133,7 @@ xtx_summary_aggregates <- function(args, what) {
 #' the test is `NA`.
 #'
 #' Remote values are doubles: a logical remote column (a comparison) sums
-#' to a double, where base R gives an integer, and `as.vector()` returns it
+#' to a double, where base R gives an integer, and `as.matrix()` returns it
 #' as 0 and 1. Sums over many rows can differ from R's in the last bits
 #' (the database adds in another order, and R in extended precision);
 #' `gamma()` and `lgamma()` follow R at their edges (zero, the negative
@@ -319,7 +319,7 @@ mean.xtx_sub <- mean.xtx_matrix
 as.double.xtx_column <- function(x, ...) {
     stop(
         "The values of a remote column stay in the database: `design_statistic(x, \"sd\")` gives its standard deviation, ",
-        "and `as.vector(x)` reads the values.",
+        "and `as.vector(as.matrix(x))` reads the values.",
         call. = FALSE
     )
 }

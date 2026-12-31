@@ -66,6 +66,7 @@ S3method(as.vector,xtx_graph_node)
 S3method(as.vector,xtx_qr_aux)
 S3method(as.vector,xtx_qr_compact)
 S3method(as.vector,xtx_sub)
+S3method(c,xtx_column)
 S3method(cbind,xtx_column)
 S3method(cbind,xtx_graph_node)
 S3method(cbind,xtx_group_stat)
@@ -178,6 +179,7 @@ S3method(rbind,xtx_groups)
 S3method(rbind,xtx_matrix)
 S3method(rbind,xtx_remote)
 S3method(rbind,xtx_sub)
+S3method(rowsum,xtx_column)
 S3method(rowsum,xtx_matrix)
 S3method(rowsum,xtx_remote)
 S3method(rowsum,xtx_sub)
@@ -241,20 +243,16 @@ import(stats)
 importClassesFrom(Matrix,CsparseMatrix)
 importClassesFrom(Matrix,dgCMatrix)
 importClassesFrom(Matrix,sparseMatrix)
-importFrom(Matrix,
-  qr.Q,
-  qr.coef,
-  qr.fitted,
-  qr.qty,
-  qr.qy,
-  qr.resid
-)
-importFrom(methods,
-  as,
-  new,
-  setAs,
-  setMethod,
-  setOldClass
-)
+importFrom(Matrix,qr.Q)
+importFrom(Matrix,qr.coef)
+importFrom(Matrix,qr.fitted)
+importFrom(Matrix,qr.qty)
+importFrom(Matrix,qr.qy)
+importFrom(Matrix,qr.resid)
+importFrom(methods,as)
+importFrom(methods,new)
+importFrom(methods,setAs)
+importFrom(methods,setMethod)
+importFrom(methods,setOldClass)
 importMethodsFrom(methods,coerce)
 useDynLib(XtX, .registration = TRUE, .fixes = "C_")

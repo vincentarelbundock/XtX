@@ -124,7 +124,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(y ~ x * f + log(z) + g, con, table = "d")
     Rs <- R[, j]
-    srt <- function(v) sort(as.vector(v))
+    srt <- function(v) sort(as.vector(as.matrix(v)))
     expect_inherits(Rs, "xtx_sub")
     expect_true(same(crossprod(Rs), crossprod(Xs)))
     expect_true(same(crossprod(Rs, "w"), crossprod(Xs, d$w)))
