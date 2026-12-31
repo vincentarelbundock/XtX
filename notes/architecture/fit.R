@@ -2,10 +2,12 @@
 ## ulimit -c 0
 ## OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript notes/architecture/fit.R
 ## Optional argument points to XtX.fit/R/objective.R in a sibling checkout.
+## Append --dense for eight measured rounds and one warm-up (iteration 0).
+## Set OMP_NUM_THREADS and the BLAS thread count to the same value (1 or 4).
 options(xtx.threads = 1L)
 library(XtX)
 args <- commandArgs(TRUE)
-path <- if (length(args)) args[[1L]] else "../XtX.fit/R/objective.R"
+path <- if (length(args) && args[[1L]] != "--dense") args[[1L]] else "../XtX.fit/R/objective.R"
 fit <- new.env(parent = globalenv())
 sys.source(path, envir = fit)
 cat("XtX", find.package("XtX"), "objective.R MD5", unname(tools::md5sum(path)), "\n", file = stderr())
@@ -158,6 +160,95 @@ time_fits <- function(n, matched = FALSE) {
                       length(z$trace), z$value, gap, sep = "\t"), "\n", sep = "")
         }
     }
+}
+
+## Start each fit from the same dense matrix. Include the design wrapper,
+## any owned copies and compilation, and all method-specific row setup.
+time_dense <- function(threads) {
+    set.seed(2027)
+    n <- 20000L
+    p <- 128L
+    M <- cbind(1, matrix(rnorm(n * (p - 1L)), n))
+    a <- sample(c(0, 0.5, 1, 2, 3), n, replace = TRUE)
+    offset <- runif(n, -0.25, 0.25)
+    eta <- -0.3 + 0.4 * M[, 2L] - 0.2 * M[, 3L] + offset
+    y <- as.double(rbinom(n, 1, plogis(eta)))
+    offset[a == 0] <- 1000
+    start <- c(3, numeric(p - 1L))
+    scale <- sum(a)
+
+    run <- function(method) {
+        t0 <- Sys.time()
+        X <- if (method == "base") M else design_matrix(M)
+        if (method == "block") {
+            rows <- fit$xo_rows(2L, y, a, NULL)
+            products <- function(b, second) fit$xo_products(X, b, rows, offset, second)
+        } else {
+            active <- a != 0
+            response <- y * active
+            if (method == "prepared") {
+                step <- XtX:::xtx_prepare_rows(logistic_shared, X, fixed = list(y = response, active = active),
+                                               rows = c("a", "offset"))
+                products <- function(b, second) {
+                    out <- if (!second) c("value", "gradient")
+                    step(b = b, a = a, offset = offset, outputs = out)
+                }
+            } else {
+                ## Ordinary dispatch and base R use identical code. In a
+                ## line search skip both the weights and the Hessian.
+                products <- function(b, second) {
+                    eta <- (as.vector(X %*% b) + offset) * active
+                    neg <- eta < 0
+                    base <- (1 - neg) - response
+                    t <- exp(-abs(eta))
+                    inv <- 1 / (1 + t)
+                    tail <- t * inv
+                    v <- a * (log1p(t) + base * eta)
+                    u <- a * (base - (1 - 2 * neg) * tail)
+                    out <- list(value = sum(v), gradient = as.vector(crossprod(X, u)))
+                    if (second) {
+                        w <- a * (tail * inv)
+                        out$hessian <- crossprod(X, X * w)
+                    }
+                    out
+                }
+            }
+        }
+        setup <- 1000 * as.numeric(difftime(Sys.time(), t0, units = "secs"))
+        z <- newton(products, start, scale)
+        z$ms <- 1000 * as.numeric(difftime(Sys.time(), t0, units = "secs"))
+        z$setup <- setup
+        z
+    }
+
+    cat("n\tp\tthreads\titeration\tposition\tmethod\tsetup_ms\ttotal_ms\tsteps\trejected\tcalls\tobjective\tmax_coef_diff\tobjective_diff\n")
+    methods <- c("block", "prepared", "dispatch", "base")
+    for (i in 0:8) {
+        ## Rotate each pair of forward and reverse rounds so each method
+        ## occupies each position twice after the warm-up.
+        if (i %% 2L) methods <- c(methods[-1L], methods[1L])
+        order <- if (i %% 2L) methods else rev(methods)
+        batch <- list()
+        for (method in order) batch[[method]] <- run(method)
+        ref <- batch$base
+        for (method in order) {
+            z <- batch[[method]]
+            gap <- max(abs(z$b - ref$b))
+            dv <- abs(z$value - ref$value)
+            stopifnot(z$converged, z$iterations == ref$iterations, z$rejected == ref$rejected,
+                      length(z$trace) == length(ref$trace), gap < 1e-9, dv < 1e-9 * (1 + abs(ref$value)))
+            cat(paste(n, p, threads, i, match(method, order), method, z$setup, z$ms,
+                      z$iterations, z$rejected, length(z$trace), z$value, gap, dv, sep = "\t"), "\n", sep = "")
+        }
+    }
+}
+
+if ("--dense" %in% args) {
+    threads <- as.integer(Sys.getenv("OMP_NUM_THREADS", "1"))
+    stopifnot(threads %in% c(1L, 4L))
+    options(xtx.threads = threads)
+    time_dense(threads)
+    quit(save = "no")
 }
 
 if (length(args) >= 3L && args[2] == "--time") {
