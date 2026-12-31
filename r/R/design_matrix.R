@@ -838,6 +838,8 @@ as_design <- function(x) {
 }
 
 xtx_dense_design <- function(X) {
+    ## Detach externally backed ALTREP storage, as for structured variables.
+    X <- .Call(C_xtx_unwrap_vars, list(X))[[1L]]
     out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense",
                 cache = new.env(parent = emptyenv()))
     out["dense"] <- list(X) # keep the element even when X is NULL

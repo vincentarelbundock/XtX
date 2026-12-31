@@ -165,6 +165,10 @@ class Design(MatrixProtocol):
     def _threads(self) -> int:
         return n_threads()
 
+    def _owns_storage(self) -> bool:
+        """Is the unscaled matrix independent of caller-supplied arrays?"""
+        return not (self._shared if self._dense is not None else self._structure.borrowed)
+
     def _core_design(self) -> Any:
         """The design as the kernels read it, checked when it is made."""
         core = self._cache.get("core")

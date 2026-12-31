@@ -122,6 +122,8 @@ class Structure:
     kept: Any = None  # positions in `data` of the rows the design kept (na_action drops others), or None for all
     context: Any = None  # the extra names of the formula, which D.column() expressions see
 
+    borrowed: bool = True  # unknown provenance unless constructed by Builder
+
     def column_dtypes(self, output: str) -> list[np.dtype]:
         return [dt for t in self.terms for dt in t.column_dtypes(output)]
 
@@ -137,6 +139,7 @@ class Builder:
         if not 0 <= n <= np.iinfo(np.int32).max:
             raise ValueError("Invalid row count.")
         self.n = n
+        self._borrowed = False
         self._variables = {}
         self._components = {}
         self.terms = []
@@ -160,6 +163,7 @@ class Builder:
             raise ValueError("Expected one numeric vector per component column.")
         if len(columns) == 1 and not copy:
             values = np.asfortranarray(columns[0][:, None], dtype=np.float64)
+            self._borrowed |= np.may_share_memory(values, columns[0])
         else:
             values = np.empty((self.n, len(columns)), dtype=np.float64, order="F")
             for j, column in enumerate(columns):
@@ -188,4 +192,7 @@ class Builder:
         self.names.extend(names)
 
     def finish(self, *, index, spec=None, **metadata) -> Structure:
-        return Structure(self.terms, self.names, self.n, len(self._variables), spec, index, **metadata)
+        # Both frontends create fresh factor codes and contrast encodings.
+        # Only single-column numeric blocks can retain caller storage.
+        return Structure(self.terms, self.names, self.n, len(self._variables), spec, index,
+                         borrowed=self._borrowed, **metadata)
