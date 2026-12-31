@@ -3,6 +3,7 @@
 #include "xtx_core.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <limits.h>
 #include <string.h>
@@ -106,6 +107,51 @@ static void builder_checks(void)
     assert(z.ndim == 0);
 }
 
+/* Declare the sum first. The score loads the column before the shared
+   exponential, so changing root traversal changes instruction numbering. */
+static void parity_checks(void)
+{
+    const int graph[] = {
+        TWO(XTX_OP_PRODUCT,-1,-2), ONE(XTX_EXPR_EXP,0), TWO(XTX_EXPR_SUB,-3,1),
+        ONE(XTX_OP_SUM,1), TWO(XTX_OP_CROSS,-1,2), TWO(XTX_OP_GRAM,-1,1)
+    };
+    const xtx_value outside[] = {
+        {XTX_VALUE_DESIGN,2,30,4,0,0}, {XTX_VALUE_DOUBLE,1,4,1,0,0},
+        {XTX_VALUE_DOUBLE,1,30,1,0,0}
+    };
+    xtx_row_program variants[8] = {0};
+    char error[256];
+    assert(xtx_prepare_plan(LEN(graph),graph,1,0,NULL,variants,error) == 3);
+    for (int mask = 1; mask < 8; mask++) {
+        const xtx_row_program *v = variants+mask;
+        int state[6] = {0}, stage[6], size;
+        xtx_value value[6] = {0};
+        for (int j = 0; j < 3; j++)
+            if (mask & (1 << j)) state[3+j] = XTX_OP_REQUESTED;
+        int *plan = xtx_plan(6,LEN(graph),graph,state,LEN(outside),outside,value,0,stage,&size);
+        assert(plan && size > 1 && plan[0] == 0);
+        int rows = 0;
+        for (int i = 1; i < size; i += 1+plan[i]) {
+            assert(plan[i] > 0 && plan[i] < size-i);
+            if (plan[i+1] != XTX_STEP_ROWS) continue;
+            rows++;
+            const int *head = plan+i+2;
+            assert(plan[i] == 1+11+v->inputs+3*v->nodes);
+            assert(head[0] == (mask & 4 ? 5 : -1));
+            assert(head[1] == (mask & 2 ? 4 : -1));
+            assert(head[2] == (mask & 1 ? 3 : -1));
+            assert(head[3] == -1 && head[4] == -2 && v->uses_eta);
+            const int roots[] = {v->g,v->h,v->sum};
+            assert(!memcmp(head+5,roots,sizeof roots));
+            assert(head[10] == v->inputs && v->inputs == !!(mask & 2));
+            if (v->inputs) assert(head[11] == -3 && v->slots[0] == 0);
+            assert(!memcmp(head+11+v->inputs,v->ops,3*v->nodes*sizeof(int)));
+        }
+        assert(rows == 1);
+        free(plan);
+    }
+}
+
 static void repeated_checks(void)
 {
     const int graph[] = {
@@ -145,6 +191,7 @@ static void boundary_checks(void)
 int main(void)
 {
     builder_checks();
+    parity_checks();
     repeated_checks();
     boundary_checks();
     const int graph[] = {

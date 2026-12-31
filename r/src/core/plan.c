@@ -330,7 +330,7 @@ typedef xtx_row_term term;
 typedef struct {
     plan *P;
     xtx_len n, k;
-    int design, coef, mark;
+    int design, coef, mark, by, ndim, logical;
     const int *slots;  /* fixed input layout, or NULL for an open block */
     xtx_row_builder builder;
 } program;
@@ -394,16 +394,59 @@ static int compile(program *A, int i, int depth, term *out)
     return 1;
 }
 
-/* A row program has independent consumers. Compile just the operands
-   they read. No reduction needs another reduction to be present. */
-static int select_root(program *A, int kind, int operand, term *root)
+/* The first sum that needs what the program computes, or -1. */
+static int related(plan *P, int mark)
 {
-    if (!compile(A,operand,0,root)) return 0;
+    int *reach = P->work;
+    for (int i = 0; i < P->n; i++) {
+        int found = P->mark[i] == mark;
+        if (pending(P, i)) for (int j = 0; j < arity(P, i) && !found; j++)
+            found = input(P, i, j) >= 0 && reach[input(P, i, j)];
+        reach[i] = found;
+        if (found && pending(P, i) && P->copy[i] < 0 && P->stage[i] == 1 && !has(P, i, XTX_OP_DECLINED) &&
+            kind(P, i) == XTX_OP_SUM && arity(P, i) == 1) return i;
+    }
+    return -1;
+}
+
+/* Both kinds of request supply reduction node IDs, -1 for absent
+   results. Walk in a fixed order regardless of the caller's labels.
+   An open block may also have a sum that shares the selected products. */
+static int compile_rows(program *A, int gram_id, int cross_id, int *sum_id)
+{
+    plan *P = A->P;
+    int d = A->design, w, y = NONE, dg, wg = NONE;
+    A->by = NONE;
+    if (cross_id >= 0 && (!response(P,cross_id,&d,&w,&y) || w != NONE)) return 0;
+    if (gram_id >= 0) {
+        if (!gram(P,gram_id,&dg,&wg,&A->by) || wg == NONE || (d != NONE && d != dg)) return 0;
+        d = dg;
+    }
+    A->design = d;
+    if (d != NONE) {
+        const xtx_value *X = known(P,d);
+        if (!X || !is_design(X->type)) return 0;
+        A->n = X->rows;
+        A->k = X->cols;
+    }
+    term h = {-1,0,0}, g = {-1,0,0}, s = {-1,0,0};
+    if (gram_id >= 0 && (!compile(A,wg,0,&h) || (!A->slots && !h.ndim) ||
+                         (A->by != NONE && !is_number(h.type)))) return 0;
+    if (cross_id >= 0 && (!compile(A,y,0,&g) || !g.ndim || !is_number(g.type))) return 0;
     xtx_row_program *code = &A->builder.code;
-    if (kind == XTX_OP_SUM) code->sum = root->step;
-    else if (kind == XTX_OP_CROSS) code->g = root->step;
-    else code->h = root->step;
-    return 1;
+    if (!A->slots && *sum_id < 0) {
+        /* Leave a single product of raw inputs to ordinary algebra. */
+        if ((gram_id < 0 || cross_id < 0) && code->nodes == code->inputs) return 0;
+        *sum_id = related(P,A->mark);
+    }
+    if (*sum_id >= 0 && (!compile(A,input(P,*sum_id,0),0,&s) || !s.ndim || s.type == XTX_VALUE_INTEGER))
+        return 0;
+    code->g = g.step;
+    code->h = h.step;
+    code->sum = s.step;
+    A->ndim = g.ndim;
+    A->logical = s.type == XTX_VALUE_LOGICAL;
+    return A->design != NONE;
 }
 
 /* Prepared functions have a closed input layout and explicit outputs.
@@ -438,7 +481,7 @@ int xtx_prepare_plan(int size, const int *graph, int columns, int literals,
         outside[i+2] = (xtx_value){XTX_VALUE_DOUBLE,i < columns,0,1,0,0};
     }
 
-    int ids[3], count = 0;
+    int outputs[3] = {-1,-1,-1}, bits[3] = {0}, count = 0;
     program A = {.P=&P, .design=-1, .coef=-2, .slots=slots, .mark=1};
     /* Check every assignment, even when it feeds no selected output. */
     strcpy(error,"Invalid row expression or operands");
@@ -460,74 +503,35 @@ int xtx_prepare_plan(int size, const int *graph, int columns, int literals,
             strcpy(error,"A sum or transpose product must reduce a row vector");
             return 0;
         }
-        for (int j = 0; j < count; j++) if (kind(&P,ids[j]) == k) {
+        int j = k == XTX_OP_GRAM ? 0 : k == XTX_OP_CROSS ? 1 : 2;
+        if (bits[j]) {
             strcpy(error,"Duplicate reduction kind");
             return 0;
         }
-        ids[count++] = i;
+        outputs[j] = i;
+        bits[j] = 1 << count++;
     }
     if (!count) return 0;
     /* Request just the selected roots. This is the same dependency
        walk as for a block, with no separate pruning or renumbering. */
     for (int mask = 1; mask < (1 << count); mask++) {
-        A.mark++;
-        xtx_row_program *code = &A.builder.code;
-        *code = (xtx_row_program){.sum=-1,.g=-1,.h=-1};
-        for (int j = 0; j < count; j++) if (mask & (1 << j)) {
-            int i = ids[j], k = kind(&P,i);
-            term root;
-            if (!select_root(&A,k,input(&P,i,arity(&P,i)-1),&root)) return 0;
-        }
-        variants[mask] = *code;
+        int selected[3];
+        for (int j = 0; j < 3; j++) selected[j] = mask & bits[j] ? outputs[j] : -1;
+        program request = {.P=&P, .design=-1, .coef=-2, .slots=slots, .mark=mask+1};
+        if (!compile_rows(&request,selected[0],selected[1],&selected[2])) return 0;
+        variants[mask] = request.builder.code;
     }
     *error = 0;
     return count;
 }
 
-/* The first sum that needs what the program computes, or -1. */
-static int related(plan *P, int mark)
-{
-    int *reach = P->work;
-    for (int i = 0; i < P->n; i++) {
-        int found = P->mark[i] == mark;
-        if (pending(P, i)) for (int j = 0; j < arity(P, i) && !found; j++)
-            found = input(P, i, j) >= 0 && reach[input(P, i, j)];
-        reach[i] = found;
-        if (found && pending(P, i) && P->copy[i] < 0 && P->stage[i] == 1 && !has(P, i, XTX_OP_DECLINED) &&
-            kind(P, i) == XTX_OP_SUM && arity(P, i) == 1) return i;
-    }
-    return -1;
-}
-
-/* Schedule any nonempty subset of the three row reductions. A product
-   anchors the search for a related sum. A sum can also stand alone. */
+/* A block must also account for readers outside this pass. */
 static int row_program(plan *P, int a, int b, int sum)
 {
-    int d = NONE, w, y = NONE, by = NONE, dg, wg = NONE;
-    if (b >= 0 && (!response(P,b,&d,&w,&y) || w != NONE)) return 0;
-    if (a >= 0) {
-        if (!gram(P,a,&dg,&wg,&by) || wg == NONE || (b >= 0 && d != dg)) return 0;
-        d = dg;
-    }
-    program A = {.P=P, .n=-1, .design=d, .coef=NONE, .mark=++P->marks};
-    if (d != NONE) {
-        const xtx_value *X = known(P,d);
-        if (!X || !is_design(X->type)) return 0;
-        A.n = X->rows;
-        A.k = X->cols;
-    }
+    program A = {.P=P, .n=-1, .design=NONE, .coef=NONE, .mark=++P->marks};
+    if (!compile_rows(&A,a,b,&sum)) return 0;
     xtx_row_program *code = &A.builder.code;
-    code->sum = code->g = code->h = -1;
-    term h, g = {0}, s = {0};
-    if (a >= 0 && (!select_root(&A,XTX_OP_GRAM,wg,&h) || !h.ndim ||
-                   (by != NONE && !is_number(h.type)))) return 0;
-    if (b >= 0 && (!select_root(&A,XTX_OP_CROSS,y,&g) || !g.ndim || !is_number(g.type))) return 0;
-    /* Leave a single product of raw inputs to ordinary algebra. */
-    if (sum < 0 && (a < 0 || b < 0) && code->nodes == code->inputs) return 0;
-    if (sum < 0) sum = related(P,A.mark);
-    if (sum >= 0 && (!select_root(&A,XTX_OP_SUM,input(P,sum,0),&s) ||
-                     !s.ndim || s.type == XTX_VALUE_INTEGER)) return 0;
-    if (A.design == NONE) return 0;
+    int by = A.by;
     int n = P->n;
     /* What a program computes is not kept: nothing else may need it. (compile() did not meet diag(w) X, so that one is
        marked only here.) */
@@ -542,7 +546,7 @@ static int row_program(plan *P, int a, int b, int sum)
     }
     int at = begin(P, XTX_STEP_ROWS);
     int head[] = {a, b, sum, A.design, A.coef, code->g, code->h, code->sum,
-                  g.ndim, s.type == XTX_VALUE_LOGICAL, code->inputs};
+                  A.ndim, A.logical, code->inputs};
     for (size_t j = 0; j < sizeof head / sizeof *head; j++) put(&P->out, head[j]);
     for (int j = 0; j < code->inputs; j++) put(&P->out, code->slots[j]);
     for (int j = 0; j < 3 * code->nodes; j++) put(&P->out, code->ops[j]);
