@@ -24,7 +24,17 @@ design_sweep <- function(x, stats, op = "-") {
     if (!is.numeric(stats) || !is.null(dim(stats))) {
         stop("`stats` must be a numeric vector.", call. = FALSE)
     }
-    if (xtx_is_any_design(x)) x <- xtx_design_columns(x)
+    term <- if (inherits(x, "xtx_matrix")) xtx_matrix_term(x)
+    if (!is.null(term) && ncol(term)) {
+        ## The term already has the right numbers. Work on a plain copy,
+        ## without attaching the formula's row labels to every column.
+        design_threads()
+        labels <- dimnames(x)
+        x <- term
+        attributes(x) <- list(dim = dim(x))
+    } else if (xtx_is_any_design(x)) {
+        x <- xtx_design_columns(x)
+    }
     if (!xtx_is_column(x) && !(is.matrix(x) && is.numeric(x))) {
         stop("`x` must be a design, numeric matrix or remote columns.", call. = FALSE)
     }
@@ -41,5 +51,6 @@ design_sweep <- function(x, stats, op = "-") {
     }
     ## Avoid allocating a second n by p matrix of repeated statistics.
     for (j in seq_len(p)) x[, j] <- fun(x[, j], stats[j])
+    if (!is.null(term)) dimnames(x) <- labels
     x
 }

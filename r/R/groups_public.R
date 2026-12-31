@@ -296,6 +296,9 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
 ## the number of rows in each group of g (as the rows of xtx_group_sums(x, g))
 xtx_groups_counts <- function(x, g) {
     if (inherits(g, "xtx_groups")) {
+        ## The preceding sum already checked the codes. Keep unused levels
+        ## without allocating a vector of ones for each local grouping.
+        if (!inherits(g$design, "xtx_remote")) return(tabulate(g$codes, g$G))
         return(xtx_group_sums(1, g)[, 1L])
     }
     gc <- xtx_vector_codes(g)

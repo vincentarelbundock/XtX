@@ -437,9 +437,12 @@ xtx_group_sums_dense <- function(x, codes, G) {
     if (!inherits(x, "xtx_matrix")) {
         return(NULL)
     }
-    if (identical(x$path, "dense") && is.double(x$dense) && !is.object(x$dense)) {
-        nt <- if (ncol(x$dense) > 1L) design_threads() else 1L
-        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), x$dense, nt))
+    ## A plain matrix term already stores the columns in formula order.
+    ## Leave scaled terms on the compensated grouped transpose route.
+    X <- x$dense %||% xtx_matrix_term(x)
+    if (is.double(X) && !is.object(X)) {
+        nt <- if (ncol(X) > 1L) design_threads() else 1L
+        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), X, nt))
     }
     terms <- xtx_terms(x)
     if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) {
