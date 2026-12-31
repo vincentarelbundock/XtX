@@ -6,20 +6,6 @@
 #include <float.h>
 #include <string.h>
 
-/* The tile callback is one physical layout for a reduction set. Only
-   this backend assigns roots to fixed gradient and curvature buffers. */
-typedef struct {
-    int nodes;
-    const int *ops;
-    int uses_eta, g, h, sum;
-} xtx_row_program;
-typedef struct {
-    xtx_row_program code;
-    xtx_len n;
-    const xtx_row_input *columns;
-    unsigned char live[XTX_EXPR_MAX];
-} xtx_bound_rows;
-
 struct xtx_tiles {
     xtx_len n;
     int p, order, rows, indexed, active;
@@ -42,13 +28,11 @@ struct xtx_tiles {
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
-    int validated_dense;  /* private snapshot passed xtx_core_safe_product() */
     int structured;       /* the products can be regrouped (xtx_core_struct_ok()) */
     int general;          /* structured, with terms that none of the layouts above has */
     xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
     xtx_gram_sum *gram;   /* and X'diag(h)X, for a Hessian */
     int worker;
-    const xtx_bound_rows *expr;
     xtx_tile_callback fn;
     const void *context;
 };
@@ -153,7 +137,6 @@ xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, 
     init.order = order;
     init.matrix = matrix;
     init.structured = S && validated;
-    init.validated_dense = !S && validated;
     if (S && !layout(&init,S)) {
         if (!validated) return NULL;
         init.design = S;
@@ -371,19 +354,12 @@ static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
     double *scaled = borrow ? panel : buf + a->scratch;
     if (a->direct_info)
         return weighted_tile(m,p,X,ld,a->extra->weights+first,scaled,H,1) ? 0 : NAN;
-    /* Check borrowed inputs where consumed. A prepared request by itself
-       guarantees nothing about storage ownership or range. */
-    const xtx_bound_rows *expr = a->expr;
-    if (expr && a->matrix && !a->validated_dense)
-        for (int j = 0; j < p; j++)
-            if (!xtx_core_safe_product(X+(xtx_len)j*ld,m)) return NAN;
-    if (a->beta && (!expr || expr->code.uses_eta))
-        xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
+    if (a->beta) xtx_dgemv("N",m,p,1,X,ld,a->beta,1,0,e,1);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
-    if (g && a->beta && (!expr || expr->code.g >= 0))
+    if (g && a->beta)
         xtx_dgemv("T",m,p,1,X,ld,g,1,1,grad,1);
-    if (H && !weighted_tile(m,p,X,ld,h,scaled,H,!expr)) return NAN;
+    if (H && !weighted_tile(m,p,X,ld,h,scaled,H,1)) return NAN;
     return value;
 }
 
@@ -838,47 +814,47 @@ static double stable_expit(double x)
 }
 
 
-/* A tiny derivative need not be added separately from a cancelling
-   neighbour. On retry, find the largest magnitude in each reduction.
-   Scale as many rows together as possible, starting at that magnitude.
-   Only values still too small after scaling need another pass. */
+/* The plan is independent of tile size, matrix storage and result count.
+   One immutable dependency closure feeds every worker. */
 typedef struct {
-    double peak[2], *remaining;
-    int shift[2];
-} product_range;
+    int nd, nodes, nr;
+    const xtx_row_design *design;
+    const xtx_row_input *columns;
+    const int *ops, *results;
+    xtx_row_selection use;
+    xtx_len offset[XTX_EXPR_MAX+1];
+} row_pass;
 
-static int scaled_copy(double *dst, const double *src, int n, product_range *r, int k)
-{
-    /* A negative shift denotes the initial measurement. */
-    for (int i = 0; i < n; i++) {
-        double x = src[i], a = fabs(x);
-        if (!(a <= XTX_PRODUCT_HI)) return 0;
-        dst[i] = 0;
-        if (a > r->peak[k]) continue;
-        double z = r->shift[k] < 0 ? 0 : scalbn(x,r->shift[k]);
-        if (fabs(z) >= XTX_PRODUCT_LO) dst[i] = z;
-        else if (a > r->remaining[k]) r->remaining[k] = a;
-    }
-    return 1;
-}
+typedef struct {
+    const xtx_rows *terms;
+    int *index, *count;
+    double *value;
+} row_panel;
 
 enum { EXPR_ROWS = (64 * 1024) / (XTX_EXPR_MAX * sizeof(double)) };
 
-/* Both execution strategies use this arithmetic interpreter. A tile
-   supplies one vector of predictions, a general row one scalar per ETA. */
-static int evaluate_chunk(const xtx_bound_rows *bound, xtx_len first, int m,
-                          const double *eta, const double *projections, int check_range,
+static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
                           double tmp[][EXPR_ROWS], const double **v)
 {
-    const xtx_row_program *p = &bound->code;
     for (int j = 0; j < p->nodes; j++) {
-        if (!bound->live[j]) continue;
+        if (!p->use.live[j]) continue;
         int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
         double *z = tmp[j];
         v[j] = z;
-        if (op == XTX_EXPR_ETA) v[j] = eta ? eta : projections + j;
-        else if (op == XTX_EXPR_INPUT) {
-            const xtx_row_input *column = &bound->columns[a];
+        if (op == XTX_EXPR_ETA) {
+            const row_panel *x = panels+a;
+            const xtx_row_input *coef = p->columns+b;
+            for (int i = 0; i < m; i++) {
+                xtx_len start = (xtx_len)i*p->design[a].p;
+                double sum = 0;
+                for (int t = 0; t < x->count[i]; t++) {
+                    int k = x->index[start+t];
+                    sum += x->value[start+t] * (coef->real ? coef->real[k] : coef->integer[k]);
+                }
+                z[i] = sum;
+            }
+        } else if (op == XTX_EXPR_INPUT) {
+            const xtx_row_input *column = &p->columns[a];
             if (column->length == 1) {
                 /* Broadcast to the current chunk. */
                 if (column->integer && *column->integer == INT_MIN) return 0;
@@ -902,7 +878,7 @@ static int evaluate_chunk(const xtx_bound_rows *bound, xtx_len first, int m,
             EXPR_OP(DIV, x[i] / y[i]);
             case XTX_EXPR_POW:
                 if (p->ops[3*b] == XTX_EXPR_INPUT &&
-                    bound->columns[p->ops[3*b+1]].length == 1 && y[0] == 2.0)
+                    p->columns[p->ops[3*b+1]].length == 1 && y[0] == 2.0)
                     for (int i = 0; i < m; i++) z[i] = x[i] * x[i];
                 else for (int i = 0; i < m; i++) z[i] = pow(x[i], y[i]);
                 break;
@@ -927,288 +903,133 @@ static int evaluate_chunk(const xtx_bound_rows *bound, xtx_len first, int m,
         }
         /* Reject invalid intermediates even if a later operation
            masks the error, e.g. sqrt(-1) raised to the power zero. */
-        if (check_range && (j == p->g || j == p->h)) {
-            if (!xtx_core_safe_product(v[j], m)) return 0;
-        } else if (!xtx_core_all_finite(v[j], m)) return 0;
+        if (!xtx_core_all_finite(v[j],m)) return 0;
     }
     return 1;
 }
 
-static double evaluate_expr(const xtx_bound_rows *bound, xtx_len first, int n,
-                            const double *eta, double *g, double *h, product_range *range)
+/* A missing design contributes the scalar one. Sums, transpose products,
+   symmetric and rectangular products therefore share the same loop. */
+static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
+                    xtx_len first, xtx_len end, int block)
 {
-    const xtx_row_program *p = &bound->code;
-    if (!p->nodes || first < 0 || n < 0 || first > bound->n - n ||
-        (n && p->uses_eta && !eta)) return NAN;
+    int unit_count = 1, unit_index = 0;
+    double unit_value = 1, tmp[XTX_EXPR_MAX][EXPR_ROWS];
     const double *v[XTX_EXPR_MAX];
-    double tmp[XTX_EXPR_MAX][EXPR_ROWS];
-    long double total = 0;
-    for (int off = 0; off < n; ) {
-        int m = n-off < EXPR_ROWS ? n-off : EXPR_ROWS;
-        if (!evaluate_chunk(bound,first+off,m,eta ? eta+off : NULL,NULL,!range,tmp,v)) return NAN;
-        if (g) {
-            if (p->g < 0) memset(g+off, 0, m*sizeof(double));
-            else if (!range) memcpy(g+off, v[p->g], m*sizeof(double));
-            else if (!scaled_copy(g+off,v[p->g],m,range,0)) return NAN;
+    row_panel unit = {NULL,&unit_index,&unit_count,&unit_value};
+    for (xtx_len at = first; at < end; ) {
+        int m = end-at < block ? (int)(end-at) : block;
+        for (int j = 0; j < p->nd; j++) if (p->use.design[j]) {
+            const xtx_row_design *d = p->design+j;
+            row_panel *x = panels+j;
+            for (int i = 0; i < m; i++) {
+                xtx_len start = (xtx_len)i*d->p;
+                if (d->S) x->count[i] = xtx_row_entries(x->terms,at+i,0,x->index+start,x->value+start);
+                else {
+                    x->count[i] = d->p;
+                    for (int k = 0; k < d->p; k++) {
+                        x->index[start+k] = k;
+                        x->value[start+k] = d->matrix[at+i+d->n*k];
+                    }
+                }
+                if (!xtx_core_all_finite(x->value+start,x->count[i])) return 0;
+            }
         }
-        if (h) {
-            if (p->h < 0) memset(h+off, 0, m*sizeof(double));
-            else if (!range) memcpy(h+off, v[p->h], m*sizeof(double));
-            else if (!scaled_copy(h+off,v[p->h],m,range,1)) return NAN;
-        }
-        if (p->sum >= 0) {
-            const double *z = v[p->sum];
-            for (int i = 0; i < m; i++) total += z[i];
-        }
-        off += m;
-    }
-    return (double)total;
-}
-
-typedef struct {
-    const xtx_bound_rows *program;
-    product_range *range;
-} recipe_part;
-
-static double tile_part(const void *context, xtx_len first, int n,
-                        const double *eta, const double *q, double *g, double *h)
-{
-    const recipe_part *part = context;
-    (void)q;
-    if (!part->range)
-        return evaluate_expr(part->program,first,n,eta,g,h,NULL);
-    double remaining[2] = {0};
-    product_range local = *part->range;
-    local.remaining = remaining;
-    double value = evaluate_expr(part->program,first,n,eta,g,h,&local);
-#ifdef _OPENMP
-#pragma omp critical(xtx_product_range)
-#endif
-    {
-        for (int k = 0; k < 2; k++)
-            if (remaining[k] > part->range->remaining[k])
-                part->range->remaining[k] = remaining[k];
-    }
-    return value;
-}
-
-static double expr_pass(const xtx_tiles *tiles, const double *beta, int threads,
-                        product_range *range, double *g, double *H)
-{
-    recipe_part part = {tiles->expr, range};
-    void *mark = xtx_mark();
-    double value = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,g,H);
-    xtx_release(mark);
-    return value;
-}
-
-/* Lower a compatible reduction set to the existing tile callback. */
-static double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
-                    const xtx_bound_rows *program, double *g, double *H)
-{
-    if (!tiles || !program || !program->code.nodes || program->n != tiles->n ||
-        (program->code.uses_eta && !beta) ||
-        (program->code.g >= 0 && !g) || (program->code.h >= 0 && !H))
-        return NAN;
-    xtx_len p = tiles->p, nh = H ? p*p : 0;
-    if (!program->code.uses_eta) beta = NULL;
-    if (beta) {
-        if (!xtx_core_safe_product(beta,p)) return NAN;
-    } else {
-        /* A non-null coefficient pointer selects the callback path.
-           Numeric tiles skip the unused projection. */
-        double *zero = xtx_alloc(p,sizeof(double));
-        xtx_zero(zero,p);
-        beta = zero;
-    }
-    plan layout = *tiles;
-    layout.expr = program;
-    /* For numeric terms, keep projection order and panel height
-       fixed when selecting outputs, even under cancellation. */
-    if (!layout.general && !layout.group && !layout.indexed) {
-        layout.structured = 0;
-        int rows = xtx_block_rows(p+3,XTX_BLAS_PANEL);
-        if (layout.rows > rows) layout.rows = rows;
-    }
-    double value = expr_pass(&layout,beta,threads,NULL,g,H);
-    if (!isfinite(value) && g) {
-        double remaining[2] = {0};
-        product_range r = {{XTX_PRODUCT_HI,XTX_PRODUCT_HI},remaining,{-1,-1}};
-        value = expr_pass(&layout,beta,threads,&r,g,H);
-        if (!isfinite(value)) return NAN;
-        double *dg = xtx_alloc(p,sizeof(double));
-        double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
-        /* Each shift covers at least 663 binary exponents. The full
-           supported range needs at most three nonempty passes. */
-        for (int pass = 0; remaining[0] || remaining[1]; pass++) {
-            if (pass == 3) return NAN;
-            for (int k = 0; k < 2; k++) {
-                double hi = r.peak[k] = remaining[k];
-                remaining[k] = 0;
-                r.shift[k] = 0;
-                if (hi) {
-                    int shift = ilogb(XTX_PRODUCT_HI) - ilogb(hi);
-                    r.shift[k] = shift - (scalbn(hi,shift) > XTX_PRODUCT_HI);
+        if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
+        for (int k = 0; k < p->nr; k++) {
+            const int *r = p->results + 6*k;
+            int a = r[1], b = r[2];
+            const row_panel *x = a < 0 ? &unit : panels+a;
+            const row_panel *y = b < 0 ? &unit : panels+b;
+            xtx_len width = a < 0 ? 1 : p->design[a].p;
+            long double *dst = acc + p->offset[k];
+            for (int i = 0; i < m; i++) {
+                xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
+                long double w = v[r[3]][i];
+                for (int j = 0; j < y->count[b < 0 ? 0 : i]; j++) {
+                    xtx_len col = width*y->index[yi+j];
+                    for (int t = 0; t < x->count[a < 0 ? 0 : i]; t++) {
+                        if (a == b && t > j) break;
+                        dst[col+x->index[xi+t]] += w*x->value[xi+t]*y->value[yi+j];
+                    }
                 }
             }
-            double v = expr_pass(&layout,beta,threads,&r,dg,dH);
-            if (!isfinite(v)) return NAN;
-            for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],-r.shift[0]);
-            for (xtx_len i = 0; i < nh; i++) H[i] += scalbn(dH[i],-r.shift[1]);
         }
-    }
-    if (!isfinite(value) || (g && !xtx_core_all_finite(g,p)) ||
-        (H && !xtx_core_all_finite(H,nh))) return NAN;
-    return value;
-}
-
-
-/* General reduction algebra. An absent design contributes the scalar 1.
-   Each design row and each live expression is evaluated once per row,
-   regardless of how many results consume it. */
-typedef struct {
-    const xtx_rows *terms;
-    int count, *index;
-    double *value;
-} row_view;
-
-static int reduce_collection(const xtx_bound_rows *bound, int nd, const xtx_row_design *d,
-                             const int *used, int nr, const int *results, double **out)
-{
-    const xtx_row_program *code = &bound->code;
-    row_view rows[XTX_EXPR_MAX] = {0};
-    int zero = 0;
-    double one = 1;
-    row_view unit = {NULL,1,&zero,&one};
-    for (int j = 0; j < nd; j++) if (used[j]) {
-        row_view *x = rows+j;
-        x->index = xtx_alloc(d[j].p,sizeof(int));
-        x->value = xtx_alloc(d[j].p,sizeof(double));
-        if (d[j].S) x->terms = xtx_rows_new(d[j].S,d[j].order,NAN);
-        else {
-            x->count = d[j].p;
-            for (int k = 0; k < x->count; k++) x->index[k] = k;
-        }
-    }
-    long double *acc[XTX_EXPR_MAX];
-    xtx_len sizes[XTX_EXPR_MAX];
-    for (int k = 0; k < nr; k++) {
-        int a = results[6*k+1], b = results[6*k+2];
-        xtx_len width = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
-        if (width > PTRDIFF_MAX / (xtx_len)sizeof(long double) / cols) return 0;
-        sizes[k] = width * cols;
-        acc[k] = xtx_alloc(sizes[k],sizeof(long double));
-        memset(acc[k],0,sizes[k]*sizeof(long double));
-    }
-    double eta[XTX_EXPR_MAX], tmp[XTX_EXPR_MAX][EXPR_ROWS];
-    const double *values[XTX_EXPR_MAX];
-    for (xtx_len i = 0; i < bound->n; i++) {
-        for (int j = 0; j < nd; j++) if (used[j]) {
-            row_view *x = rows+j;
-            if (x->terms) x->count = xtx_row_entries(x->terms,i,0,x->index,x->value);
-            else for (int t = 0; t < x->count; t++) x->value[t] = d[j].matrix[i+bound->n*t];
-            if (!xtx_core_all_finite(x->value,x->count)) return 0;
-        }
-        for (int j = 0; j < code->nodes; j++) if (bound->live[j] && code->ops[3*j] == XTX_EXPR_ETA) {
-            const row_view *x = rows + code->ops[3*j+1];
-            const xtx_row_input *b = bound->columns + code->ops[3*j+2];
-            double v = 0;
-            for (int t = 0; t < x->count; t++) {
-                int h = x->index[t];
-                v += x->value[t] * (b->real ? b->real[h] : b->integer[h]);
-            }
-            eta[j] = v;
-        }
-        if (!evaluate_chunk(bound,i,1,NULL,eta,0,tmp,values)) return 0;
-        for (int k = 0; k < nr; k++) {
-            const int *r = results + 6*k;
-            const row_view *x = r[1] < 0 ? &unit : rows+r[1];
-            const row_view *y = r[2] < 0 ? &unit : rows+r[2];
-            xtx_len width = r[1] < 0 ? 1 : d[r[1]].p;
-            long double w = *values[r[3]];
-            for (int v = 0; v < y->count; v++)
-                for (int u = 0; u < x->count; u++) {
-                    if (x == y && u > v) break;
-                    acc[k][x->index[u] + width*y->index[v]] += w*x->value[u]*y->value[v];
-                }
-        }
-    }
-    for (int k = 0; k < nr; k++) {
-        int a = results[6*k+1], b = results[6*k+2];
-        for (xtx_len j = 0; j < sizes[k]; j++) out[k][j] = (double)acc[k][j];
-        if (a >= 0 && a == b) {
-            xtx_len p = d[a].p;
-            for (xtx_len j = 0; j < p; j++)
-                for (xtx_len i = 0; i < j; i++) out[k][j+i*p] = out[k][i+j*p];
-        }
-        if (!xtx_core_all_finite(out[k],sizes[k])) return 0;
+        at += m;
     }
     return 1;
 }
 
-/* Bind selected roots to one dependency closure. The fixed-buffer tile
-   kernel is eligible only if the selected work fits that layout. */
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads)
 {
-    if (nd < 1 || nd > XTX_EXPR_MAX || nc < 0 || nc > XTX_EXPR_MAX ||
-        nodes < 1 || nodes > XTX_EXPR_MAX || nr < 1 || nr > XTX_EXPR_MAX ||
-        !d || !ops || !results || !out || (nc && !columns)) return 0;
-    xtx_len n = d[0].n;
+    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results};
+    if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
+    xtx_len n = d[0].n, width = 0;
     if (n <= 0) return 0;
-    xtx_bound_rows bound = {.n=n,.columns=columns,.code={nodes,ops,0,-1,-1,-1}};
-    int used[XTX_EXPR_MAX] = {0};
-    int tile = nd == 1;
-    double *g = NULL, *H = NULL, *total = NULL;
-    const double *beta = NULL;
-    for (int j = 0; j < nd; j++)
+    for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
-    for (int j = 0; j < nc; j++)
-        if ((columns[j].real == NULL) == (columns[j].integer == NULL)) return 0;
-    for (int j = 0; j < nr; j++) {
-        const int *r = results + 6*j;
-        int a = r[1], b = r[2], root = r[3];
-        if (!out[j] || a < -1 || a >= nd || b < -1 || b >= nd || (a < 0 && b >= 0) ||
-            root < 0 || root >= nodes) return 0;
-        if (a >= 0) used[a] = 1;
-        if (b >= 0) used[b] = 1;
-        bound.live[root] = 1;
-        double **dest = a < 0 ? &total : b < 0 ? &g : &H;
-        if (*dest) tile = 0;
-        *dest = out[j];
-        int *slot = a < 0 ? &bound.code.sum : b < 0 ? &bound.code.g : &bound.code.h;
-        *slot = root;
+        if (p.use.design[j]) width += d[j].p;
     }
-    for (int j = nodes-1; j >= 0; j--) {
+    for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op == XTX_EXPR_ETA) {
-            if (a < 0 || a >= nd || b < 0 || b >= nc || columns[b].length != d[a].p) return 0;
-            if (!bound.live[j]) continue;
-            used[a] = 1;
-            if (bound.code.uses_eta || !columns[b].real) tile = 0;
-            bound.code.uses_eta = 1;
-            beta = columns[b].real;
-            if (beta) {
-                if (!xtx_core_all_finite(beta,d[a].p)) return 0;
-            } else for (int k = 0; k < d[a].p; k++) if (columns[b].integer[k] == INT_MIN) return 0;
-        } else if (op == XTX_EXPR_INPUT) {
-            if (a < 0 || a >= nc || b != -1 || (columns[a].length != 1 && columns[a].length != n)) return 0;
+        if (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT) continue;
+        const xtx_row_input *x = columns + (op == XTX_EXPR_ETA ? b : a);
+        if ((x->real == NULL) == (x->integer == NULL)) return 0;
+        if (op == XTX_EXPR_INPUT) {
+            if (x->length != 1 && x->length != n) return 0;
         } else {
-            int arity = xtx_row_arity(op);
-            if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
-            if (bound.live[j]) {
-                bound.live[a] = 1;
-                if (arity == 2) bound.live[b] = 1;
-            }
+            if (x->length != d[a].p) return 0;
+            if (x->real && !xtx_core_all_finite(x->real,x->length)) return 0;
+            if (x->integer) for (int i = 0; i < d[a].p; i++) if (x->integer[i] == INT_MIN) return 0;
         }
     }
-    if (!tile) return reduce_collection(&bound,nd,d,used,nr,results,out);
-    xtx_tiles *tiles = xtx_tiles_new(d->S,d->matrix,n,d->p,H ? 2 : g != NULL,d->validated);
-    if (!tiles) return 0;
-    if (H && !g) g = xtx_alloc(d->p,sizeof(double));
-    double value = xtx_expr_run(tiles,beta,threads,&bound,g,H);
-    if (total) *total = value;
-    return isfinite(value);
+    for (int k = 0; k < nr; k++) {
+        int a = results[6*k+1], b = results[6*k+2];
+        xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
+        if (!out[k] || rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols) return 0;
+        p.offset[k+1] = p.offset[k] + rows*cols;
+    }
+    xtx_len len = p.offset[nr];
+    int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
+    if (block > EXPR_ROWS) block = EXPR_ROWS;
+    int T = xtx_reduce_threads(threads,xtx_block_count(n,block),(double)n*(nodes+len),
+                               2.0*(len+width*block));
+    row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
+    long double **part = xtx_alloc(T,sizeof(long double *));
+    for (int t = 0; t < T; t++) {
+        part[t] = xtx_alloc(len,sizeof(long double));
+        memset(part[t],0,len*sizeof(long double));
+        for (int j = 0; j < nd; j++) if (p.use.design[j]) {
+            row_panel *x = panels+(size_t)t*nd+j;
+            x->terms = !d[j].S ? NULL : t ? panels[j].terms : xtx_rows_new(d[j].S,d[j].order,NAN);
+            x->count = xtx_alloc(block,sizeof(int));
+            x->index = xtx_alloc((size_t)d[j].p*block,sizeof(int));
+            x->value = xtx_alloc((size_t)d[j].p*block,sizeof(double));
+        }
+    }
+    int ok = 1;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
+#endif
+    for (int t = 0; t < T; t++)
+        ok &= run_rows(&p,panels+(size_t)t*nd,part[t],xtx_chunk_start(n,T,t,block),
+                       xtx_chunk_start(n,T,t+1,block),block);
+    if (!ok) return 0;
+    for (int t = 1; t < T; t++)
+        for (xtx_len j = 0; j < len; j++) part[0][j] += part[t][j];
+    for (int k = 0; k < nr; k++) {
+        int a = results[6*k+1], b = results[6*k+2];
+        xtx_len size = p.offset[k+1]-p.offset[k];
+        for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
+        if (a >= 0 && a == b) {
+            xtx_len cols = d[a].p;
+            for (xtx_len j = 0; j < cols; j++)
+                for (xtx_len i = 0; i < j; i++) out[k][j+i*cols] = out[k][i+j*cols];
+        }
+        if (!xtx_core_all_finite(out[k],size)) return 0;
+    }
+    return 1;
 }

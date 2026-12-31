@@ -142,7 +142,7 @@ xtx_plan_shared <- function(graph, record) {
 }
 
 ## The stages and the steps of the block. `state` has one number for each
-## operation: requested 1, done 2, fresh 4, declined 8, dropped 16.
+## operation: requested 1, done 2.
 xtx_plan_steps <- function(graph, state = NULL) {
     nodes <- graph$nodes
     value <- numeric()
@@ -160,8 +160,7 @@ xtx_plan_steps <- function(graph, state = NULL) {
 }
 
 ## The plan of a request, before anything runs.
-xtx_plan_request <- function(graph, result) {
-    roots <- unique(xtx_graph_refs(result, graph))
+xtx_plan_request <- function(graph, result, roots = unique(xtx_graph_refs(result, graph))) {
     state <- 2L * vapply(graph$nodes, function(x) x$done, NA)
     state[roots] <- state[roots] + 1L
     c(xtx_plan_steps(graph, state), list(state = state))
@@ -224,56 +223,4 @@ xtx_step_rows <- function(code, get, nodes) {
         }
     }
     list(code$results[1L, ], z)
-}
-
-## Share X'WX and X'WY. Only form the augmented Gram when Y'WY is requested.
-xtx_step_gram <- function(ids, get) {
-    X <- get(ids[2L])
-    w <- if (!is.na(ids[3L])) as.double(get(ids[3L]))
-    parts <- matrix(ids[-(1:3)], 3L)
-    of <- unique(parts[2L, ])
-    ys <- lapply(of, get)
-    Y <- if (length(ys) == 1L) ys[[1L]] else do.call(cbind, ys)
-    if (!is.double(Y)) storage.mode(Y) <- "double"
-    z <- xtx_gram_xty(X, Y, w, response_gram = any(parts[3L, ] != 0L))
-    if (is.null(z)) return(NULL)
-    last <- cumsum(vapply(ys, NCOL, 1L))
-    values <- lapply(seq_len(ncol(parts)), function(k) {
-        own <- parts[3L, k] != 0L
-        if (length(ys) == 1L) return(if (own) z$yty else z$xty)
-        i <- match(parts[2L, k], of)
-        j <- seq.int(to = last[i], length.out = NCOL(ys[[i]]))
-        yn <- colnames(ys[[i]])
-        out <- if (own) z$yty[j, j, drop = FALSE] else z$xty[, j, drop = FALSE]
-        dimnames(out) <- if (!own) list(colnames(X), yn) else if (!is.null(yn)) list(yn, yn)
-        out
-    })
-    list(c(ids[1L], parts[1L, ]), c(list(z$xtx), values))
-}
-
-## X b and diag(X V X').
-xtx_step_predict <- function(ids, nodes) {
-    fit <- nodes[[ids[1L] + 1L]]$args
-    x <- xtx_graph_value(fit[[1L]])
-    b <- xtx_graph_value(fit[[2L]])
-    V <- xtx_graph_value(nodes[[ids[2L] + 1L]]$args[[2L]])
-    p <- ncol(x)
-    if (is.object(b) || !is.numeric(b) || length(b) != p || NCOL(b) != 1L || !all(is.finite(b)) ||
-        is.object(V) || !is.matrix(V) || !is.numeric(V) || any(dim(V) != p) || !all(is.finite(V))) return(NULL)
-    storage.mode(V) <- "double"
-    z <- xtx_joint_prediction(x, as.double(b), V)
-    if (is.null(z)) return(NULL)
-    xb <- matrix(z$xb, ncol = 1L)
-    if (!is.null(colnames(b))) colnames(xb) <- colnames(b)
-    list(ids, list(xb, z$diag_xvxt))
-}
-
-## The same Gram matrix as another operation, or its diagonal.
-xtx_step_copy <- function(ids, get, nodes) {
-    G <- get(ids[2L])
-    if (nodes[[ids[1L] + 1L]]$op == "gram_diagonal") {
-        G <- diag(G)
-        if (!all(is.finite(G))) return(NULL)
-    }
-    list(ids[1L], list(G))
 }

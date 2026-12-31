@@ -3,13 +3,13 @@ run, in what order and in which pass over the rows, and the steps that compute s
 from __future__ import annotations
 
 import operator
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 
-from . import _core, _ops
-from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra, _bounded, _jspec
-from ._design import Design, Transposed, _is_symmetric, design_statistic, quadratic_diagonal
+from . import _core
+from ._algebra import DesignColumns, DesignCombination, TransposedAlgebra
+from ._design import Design, Transposed, design_statistic, quadratic_diagonal
 from ._diagonals import gram_diagonal
 from ._graph import _mean, _missing, _Node, _same, _sum, _transpose, _values
 from ._numpy import unwrap
@@ -19,7 +19,6 @@ from ._sweep import design_sweep
 
 KIND, TYPE, STEP = _core.plan_names()
 STEP_NAMES = {v: k for k, v in STEP.items()}
-NONE = _core.PLAN_NONE
 
 # The function of an operation, never an unrelated one with the same name or a reduction method.
 _KINDS = {
@@ -244,107 +243,3 @@ def rows(program, get):
             value = value[:, None]
         out[int(node)] = value
     return out
-
-
-def _normal_equations(x: Design, Y: np.ndarray, w: np.ndarray | None, response_gram: bool):
-    """Compute the response square only when requested."""
-    return _ops.gram(x, w, Y, pair=not response_gram)
-
-
-def gram(ids, get):
-    """Share design moments for X'WX, X'WY and any requested Y'WY."""
-    gram, x, w, *rest = ids
-    d = get(x)
-    w = None if w == NONE else _vector(get(w))
-    if not _bounded(d) or not d.structured or (w is not None and not _core.safe_product(w)):
-        return None
-    parts = list(zip(rest[::3], rest[1::3], rest[2::3]))
-    ys = {y: get(y) for _, y, _ in parts}
-    at, start = {}, 0
-    for y, v in ys.items():
-        stop = start + (1 if v.ndim == 1 else v.shape[1])
-        at[y] = start if v.ndim == 1 else slice(start, stop)
-        start = stop
-    if len(ys) == 1:
-        Y = np.asfortranarray(next(iter(ys.values())), dtype=np.float64)
-    else:
-        Y = np.empty((d.n, start), dtype=np.float64, order="F")
-        for y, v in ys.items():
-            Y[:, at[y]] = v
-    if not _core.safe_product(Y):
-        return None
-    own_gram = any(own for _, _, own in parts)
-    result = _normal_equations(d, Y, w, own_gram)
-    if result is None:
-        return None
-    if own_gram:
-        p = d.p
-        G = result[:p, :p].copy(order="F")
-        rhs, square = result[:p, p:], result[p:, p:]
-    else:
-        G, rhs = result
-    out = {gram: G}
-    for i, y, own in parts:
-        block = square[at[y], at[y]] if own else rhs[:, at[y]]
-        # Release the augmented matrix and keep repeated results independent.
-        if (own_gram or len(parts) > 1) and isinstance(block, np.ndarray):
-            block = block.copy(order="F")
-        out[i] = block
-    return out
-
-
-def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    """X b and diag(X V X'), which share the look-up of each row's terms."""
-    if isinstance(x, Design):
-        if x._scale is not None and x._can_fold_scale(V) and x._can_fold_scale(b):
-            ans = _predict(x._unscaled(), b, V)
-            return ans and (x._scale * ans[0], x._scale**2 * ans[1])
-        if x._structure is None:
-            dense = x._scale is None and x._dense.flags.f_contiguous
-            return _core.dense_quad(x._dense, V, x._threads(), b) if dense else None
-        if (x._scale is None and x.structured and _core.safe_product(V)
-                and _core.safe_product(b) and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
-            ans = _core.contract_predict(x._core_design(), b, V, float(_ops.QUAD_CAP), n_threads())
-            if ans is not None and _core.all_finite(ans[0]) and _core.all_finite(ans[1]):
-                return ans
-    outer = None
-    if isinstance(x, DesignCombination) and x._outer is not None:
-        if x._fold(V) and x._fold(b):
-            outer = x._outer
-        else:
-            x = x._distributed()
-    xb, q = _core.rows_predict(_jspec(x, None), b, V, n_threads())
-    return (xb, q) if outer is None else (outer * xb, outer**2 * q)
-
-
-def predict(ids, nodes):
-    """X b and diag(X V X')."""
-    fit, diagonal = ids
-
-    def read(x):
-        return unwrap(x.value if isinstance(x, _Node) else x)
-
-    x, b = map(read, nodes[fit].args)
-    V = read(nodes[diagonal].args[1])
-    if type(x) not in (Design, DesignCombination) or not _bounded(x):
-        return None
-    for v, shapes in ((b, ((x.p,), (x.p, 1))), (V, ((x.p, x.p),))):
-        if type(v) is not np.ndarray or v.shape not in shapes or v.dtype.kind not in "fiu":
-            return None
-    column = b.ndim == 2
-    b, V = _vector(b), np.asarray(V, dtype=np.float64)
-    if not _core.safe_product(b) or not _core.safe_product(V):
-        return None
-    ans = _predict(x, b, V)
-    return ans and {fit: ans[0][:, None] if column else ans[0], diagonal: ans[1]}
-
-
-def copy(ids, get, nodes):
-    """The same Gram matrix as another operation, or its diagonal, in an array of its own."""
-    i, source = ids
-    G = get(source)
-    if nodes[i].fun is gram_diagonal.__wrapped__:
-        G = G.diagonal()
-        if not np.isfinite(G).all():
-            return None
-    return {i: G.copy(order="K")}

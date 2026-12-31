@@ -568,6 +568,50 @@ static inline int xtx_row_arity(int op)
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
     return op <= XTX_EXPR_POW || op == XTX_EXPR_LT || op == XTX_EXPR_MAXIMUM ? 2 : 1;
 }
+/* Both backends validate and slice the same instruction stream. */
+typedef struct {
+    unsigned char live[XTX_EXPR_MAX], design[XTX_EXPR_MAX];
+} xtx_row_selection;
+
+static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, int nodes,
+                                       const int *ops, int nr, const int *results)
+{
+    if (nd < 1 || nd > XTX_EXPR_MAX || nc < 0 || nc > XTX_EXPR_MAX ||
+        nodes < 1 || nodes > XTX_EXPR_MAX || nr < 1 || nr > XTX_EXPR_MAX || !ops || !results) return 0;
+    *use = (xtx_row_selection){0};
+    for (int j = 0; j < nr; j++) {
+        int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
+        if (a < -1 || a >= nd || b < -1 || b >= nd || (a < 0 && b >= 0) ||
+            root < 0 || root >= nodes) return 0;
+        if (a >= 0) use->design[a] = 1;
+        if (b >= 0) use->design[b] = 1;
+        use->live[root] = 1;
+    }
+    for (int j = nodes-1; j >= 0; j--) {
+        int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        if (op == XTX_EXPR_ETA) {
+            if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
+            if (use->live[j]) use->design[a] = 1;
+        } else if (op == XTX_EXPR_INPUT) {
+            if (a < 0 || a >= nc || b != -1) return 0;
+        } else {
+            int arity = xtx_row_arity(op);
+            if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
+            if (use->live[j]) {
+                use->live[a] = 1;
+                if (arity == 2) use->live[b] = 1;
+            }
+        }
+    }
+    return 1;
+}
+
+/* DuckDB over an already resolved SELECT. SQL operands come from the
+   host's trusted column and literal encoders. Free the returned string. */
+char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
+                   int nc, const int *lengths, const char *const *inputs,
+                   int nodes, const int *ops, int nr, const int *results);
+
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
                    const double *, int, double *);
@@ -1248,11 +1292,7 @@ enum {
     XTX_OP_VARYING,		/* X, g: do the columns of X vary within the groups? */
     XTX_OP_GROUP_COUNT, XTX_OP_ROW_COUNT
 };
-/* The state of an operation. Requested: its value stays. Done: it has a value. Fresh: that value was computed since the
-   request that is running began. Declined: a step with it was refused, plan it apart. Dropped: it had a value in this
-   request, and a step dropped it. An operation that is needed again after that gets a plan without passes, which is the
-   last one, so that every other plan computes an operation for the first time or declines one: there are at most 2n + 1. */
-enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2, XTX_OP_FRESH = 4, XTX_OP_DECLINED = 8, XTX_OP_DROPPED = 16 };
+enum { XTX_OP_REQUESTED = 1, XTX_OP_DONE = 2 };
 /* A value from outside, or of an operation that is done. ndim 0: a number. rows and cols are 1 when they do not apply.
    design and scale: the numbers of d and w in diag(w) d, for XTX_VALUE_SCALED only. */
 enum {
@@ -1263,22 +1303,10 @@ enum {
     XTX_VALUE_SCALED
 };
 typedef struct { int type, ndim; xtx_len rows, cols; int design, scale; } xtx_value;
-/* The steps, in the order to run them. A host that cannot do ROWS, GRAM, PREDICT or COPY (a value out of the range of a
-   kernel) marks the operations that the step computes as declined and asks for another plan. */
+/* Host operations grouped by dependency stage, with optional compiled row passes. */
 enum {
-    XTX_STEP_AGAIN = 1,		/* 0: ask for another plan, with the values computed since */
-    XTX_STEP_CONSTANT,		/* the operations XTX_OP_VARYING whose X has one value by group; comes first */
-    XTX_STEP_COUNTS,		/* the counts that run last, which the queries before them can bring; comes first */
-    XTX_STEP_ROWS,              /* counts of designs, columns and results, design and column references,
-                                   six integers per result (xtx_reduce_rows), then instruction triples */
-    XTX_STEP_GRAM,		/* gram, X, w, then operation, Y, 0 for X' diag(w) Y or 1 for Y' diag(w) Y */
-    XTX_STEP_PREDICT,		/* X b, diag(X V X') */
-    XTX_STEP_CALL,		/* run this operation */
-    XTX_STEP_SCORES,		/* operation, S: S'S of the next step, where the caller gets S anyway */
-    XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
-    XTX_STEP_COPY,		/* operation, the one with the same Gram matrix */
-    XTX_STEP_DROP,		/* nothing reads these values any more */
-    XTX_STEP_COLLECT		/* turn the values of these requested operations into what the caller gets */
+    XTX_STEP_CONSTANT = 1, XTX_STEP_COUNTS, XTX_STEP_ROWS,
+    XTX_STEP_CALL, XTX_STEP_SCORES, XTX_STEP_TOGETHER
 };
 /* The names of the kinds (table 0), of the types of values (1) and of the steps (2), so that a host need not repeat
    their numbers: that of number k, or NULL. */

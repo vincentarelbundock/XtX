@@ -304,22 +304,22 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     roots <- unique(xtx_graph_refs(result, graph))
     if (!length(roots) && !explain) return(result)
     if (!length(nodes)) return(data.frame(id = integer(), operation = character(), stage = integer(), output = logical()))
-    requested <- seq_along(nodes) %in% roots
+    plan <- xtx_plan_request(graph, result, roots)
     if (explain) {
-        plan <- xtx_plan_request(graph, result)
+        requested <- seq_along(nodes) %in% roots
         graph$tiled <- "rows" %in% names(plan$steps)
         return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
                           stage = plan$stages, output = requested))
     }
     if (isTRUE(graph$compress)) {
-        plan <- xtx_plan_request(graph, result)
         live <- which(plan$stages >= 0L & plan$state < 2L)
         return(xtx_compressed_graph(nodes, live, roots, result))
     }
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
-    kept <- done <- vapply(nodes, function(x) x$done, NA)
-    declined <- dropped <- logical(length(nodes))
+    done <- plan$state >= 2L
+    ## Keep earlier requests and the outputs, not their intermediate arrays.
+    on.exit(for (x in nodes[plan$state == 0L]) x$value <- NULL, add = TRUE)
     ## A requested score matrix must cross the wire anyway. Keep that copy
     ## for its Gram, but leave the SQL expression available for lookups.
     scores <- vector("list", length(nodes))
@@ -335,70 +335,68 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
         x$value <- value
         done[i] <<- TRUE
     }
-    repeat {
-        ask <- FALSE
-        ready <- integer()
-        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined + 16L * dropped
-        plan <- xtx_plan_steps(graph, state)$steps
-        for (s in seq_along(plan)) {
-            step <- names(plan)[s]
-            ids <- plan[[s]]
-            at <- ids + 1L # (the places in `nodes`)
-            if (!step %in% c("rows", "gram", "predict", "copy")) {
-                switch(step,
-                    again = ask <- TRUE,
-                    counts = context$counts <- lapply(
-                        Filter(function(x) x$op == "group_count", nodes[at]),
-                        function(x) attr(x$args[[1L]], "group_cache")
-                    ),
-                    call = set(at, xtx_graph_call(nodes[[at]])),
-                    scores = for (k in seq(1L, length(at), 2L)) {
-                        if (!inherits(nodes[[at[k + 1L]]]$value, "xtx_group_stat")) next
-                        set(at[k], crossprod(collect(at[k + 1L])))
-                        ready <- c(ready, at[k])
-                    },
-                    together = {
-                        at <- setdiff(at, ready)
-                        values <- xtx_fuse(lapply(nodes[at], function(x) {
-                            force(x)
-                            function() xtx_graph_call(x)
-                        }))
-                        for (k in seq_along(at)) set(at[k], values[[k]])
-                        values <- NULL
-                    },
-                    drop = {
-                        for (x in nodes[at]) x$value <- NULL
-                        done[at] <- FALSE
-                        dropped[at] <- TRUE
-                    },
-                    collect = for (i in at) {
-                        x <- nodes[[i]]
-                        x$value <- collect(i)
-                        x$done <- TRUE
-                    }
-                )
-                next
-            }
-            if (step == "rows") code <- xtx_row_code(ids)
-            several <- switch(step,
-                rows = xtx_step_rows(code, get, nodes),
-                gram = xtx_step_gram(ids, get),
-                predict = xtx_step_predict(ids, nodes),
-                copy = xtx_step_copy(ids, get, nodes)
-            )
-            if (is.null(several)) {
-                ## The rest of the plan needs these: run them apart.
-                own <- switch(step, rows = code$results[1L, ], predict = ids[1:2], ids[1L])
-                declined[own[own >= 0L] + 1L] <- TRUE
-                ask <- TRUE
-                break
-            }
-            for (k in seq_along(several[[1L]])) set(several[[1L]][k] + 1L, several[[2L]][[k]])
-            trace <- context$inspect
-            if (step == "rows" && !is.null(trace)) trace$tiled <- TRUE
-        }
-        if (!ask) break
+    fallback <- function(i) {
+        if (done[i]) return(invisible(NULL))
+        for (j in xtx_graph_refs(nodes[[i]]$args, graph)) fallback(j)
+        set(i, xtx_graph_call(nodes[[i]]))
     }
+    finish <- function() {
+        for (i in roots[done[roots]]) {
+            x <- nodes[[i]]
+            x$value <- collect(i)
+            x$done <- TRUE
+        }
+    }
+    late <- integer()
+    steps <- plan$steps
+    for (s in seq_along(steps)) {
+        step <- names(steps)[s]
+        ids <- steps[[s]]
+        if (step == "rows") {
+            code <- xtx_row_code(ids)
+            several <- xtx_step_rows(code, get, nodes)
+            if (is.null(several)) {
+                for (i in code$results[1L, ] + 1L) fallback(i)
+            } else {
+                for (k in seq_along(several[[1L]])) set(several[[1L]][k] + 1L, several[[2L]][[k]])
+                trace <- context$inspect
+                if (!is.null(trace)) trace$tiled <- TRUE
+            }
+            next
+        }
+        at <- ids + 1L
+        switch(step,
+            counts = {
+                late <- at
+                context$counts <- lapply(
+                    Filter(function(x) x$op == "group_count", nodes[at]),
+                    function(x) attr(x$args[[1L]], "group_cache")
+                )
+            },
+            call = {
+                ## Requested grouped results can supply these counts.
+                if (at %in% late) {
+                    finish()
+                    late <- integer()
+                }
+                set(at, xtx_graph_call(nodes[[at]]))
+            },
+            scores = for (k in seq(1L, length(at), 2L)) {
+                if (inherits(nodes[[at[k + 1L]]]$value, "xtx_group_stat")) {
+                    set(at[k], crossprod(collect(at[k + 1L])))
+                }
+            },
+            together = {
+                at <- at[!done[at]]
+                values <- xtx_fuse(lapply(nodes[at], function(x) {
+                    force(x)
+                    function() xtx_graph_call(x)
+                }))
+                for (k in seq_along(at)) set(at[k], values[[k]])
+            }
+        )
+    }
+    finish()
     xtx_graph_value(result)
 }
 

@@ -503,58 +503,59 @@ class Scope(dict):
         running = executing.set(True)
         requested = requested_counts.set(())
         try:
-            # What was computed before stays: the caller can ask for it again.
-            kept = [s | s >> 1 & 1 for s in state]
-            while self._run(kept, state, scores):
-                pass
-
-            def read(n):
-                n.value = _result(n.value, scores)
-                return n.value
-
-            return collect(value, read)
+            self._run(state, scores)
+            return collect(value)
         finally:
+            # Keep earlier requests and the outputs, not their intermediate arrays.
+            for node, flags in zip(self.nodes, state):
+                if not flags:
+                    node.value = _missing
             requested_counts.reset(requested)
             executing.reset(running)
             _active.reset(token)
 
-    def _run(self, state, before, scores):
-        """Follow one plan. True when the rest needs another one, with the values computed since."""
+    def _run(self, state, scores):
+        """Execute one plan. A declined row program runs its original calls locally."""
         from ._fuse import fuse
         from ._groups import GroupStatistics
         from ._remote_groups import _Grouped
 
-        nodes, outside, planner = self.nodes, self.builder.values, self.planner
+        nodes, outside = self.nodes, self.builder.values
 
         def get(i):
             return outside[-1 - i] if i < 0 else nodes[i].value
 
-        for i, n in enumerate(nodes):
-            done = n.value is not _missing
-            state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
-        ready = set()
+        def fallback(i):
+            node = nodes[i]
+            if node.value is _missing:
+                for j in self.refs((node.args, node.kw)):
+                    fallback(j)
+                node.run()
+
+        def finish():
+            for node, flags in zip(nodes, state):
+                if flags & 1 and node.value is not _missing:
+                    node.value = _result(node.value, scores)
+
+        late = ()
         for step, ids in self._plan(state)[1]:
-            if step in ("rows", "gram", "predict", "copy"):
-                if step == "predict":
-                    ans = planner.predict(ids, nodes)
-                elif step == "copy":
-                    ans = planner.copy(ids, get, nodes)
-                else:
-                    ans = getattr(planner, step)(ids, get)
+            if step == "rows":
+                ans = self.planner.rows(ids, get)
                 if ans is None:
-                    # The rest of the plan needs these: run them apart.
-                    declined = ids.outputs if step == "rows" else ids[:2 if step == "predict" else 1]
-                    for i in declined:
-                        if i >= 0:
-                            state[i] |= 8
-                    return True
-                for i, x in ans.items():
-                    nodes[i].value = x
-            elif step == "again":
-                return True
+                    for i in ids.outputs:
+                        fallback(i)
+                else:
+                    for i, x in ans.items():
+                        nodes[i].value = x
             elif step == "counts":
+                late = ids
                 requested_counts.set(tuple(nodes[i].args[0] for i in ids if nodes[i].name == "group_count"))
             elif step == "call":
+                # Download requested grouped results before asking for counts
+                # that may come back with the same query.
+                if ids[0] in late:
+                    finish()
+                    late = ()
                 nodes[ids[0]].run()
             elif step == "scores":
                 for i, s in zip(ids[::2], ids[1::2]):
@@ -563,14 +564,6 @@ class Scope(dict):
                     if isinstance(S, _Grouped):
                         S = _result(S, scores)
                         nodes[i].value = S.T @ S
-                        ready.add(i)
             elif step == "together":
-                fuse([nodes[i].run for i in ids if i not in ready])
-            elif step == "drop":
-                for i in ids:
-                    nodes[i].value = _missing
-                    state[i] |= 16
-            elif step == "collect":
-                for i in ids:
-                    nodes[i].value = _result(nodes[i].value, scores)
-        return False
+                fuse([nodes[i].run for i in ids if nodes[i].value is _missing])
+        finish()
