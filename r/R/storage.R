@@ -1,4 +1,4 @@
-## A design owns its validated storage from the first bind. Raw matrices
+## Structured designs track owned columns. Validation is lazy. Raw matrices
 ## have no design cache and are copied at every bind.
 xtx_own_design <- function(X) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
@@ -28,15 +28,23 @@ xtx_own_design <- function(X) {
 xtx_snapshot_design <- function(X) {
     if (inherits(X, "xtx_matrix") && !is.null(X$dense)) X <- X$dense
     if (inherits(X, "xtx_matrix")) {
-        ## Keep the layout and values without the formula environment,
-        ## source data or validation cached by the original design.
+        ## Share only the numerical payloads. Drop model-frame attributes
+        ## and retain a separate cache for the bound layout. The native scan
+        ## cache checks each column by pointer, including after replacement.
+        cache <- X$cache
+        prior <- cache$owned_vars
+        known <- cache$struct_scan
+        vars <- .Call(C_xtx_unwrap_vars, X$vars, prior, if (is.null(known)) list() else known)[[1L]]
+        attributes(vars) <- list(names = names(vars))
         X <- structure(list(
             setup = .Call(C_xtx_snapshot, X$setup),
-            vars = .Call(C_xtx_snapshot, X$vars),
-            n = X$n, path = X$path, cache = new.env(parent = emptyenv())
+            vars = vars, n = X$n, path = X$path, cache = new.env(parent = emptyenv())
         ), class = "xtx_matrix")
         attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
-        if (!length(X$vars) || !xtx_struct_ok(X)) stop("Unsupported structured design layout or product range.")
+        X$cache$struct_scan <- known
+        if (!length(vars) || !xtx_struct_ok(X)) stop("Unsupported structured design layout or product range.")
+        if (is.environment(cache) && is.null(cache$struct_scan)) cache$struct_scan <- X$cache$struct_scan
+        X$vars <- X$cache$struct_scan[[3L]]
     } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }

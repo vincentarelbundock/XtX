@@ -53,17 +53,41 @@ SEXP xtx_notnan(SEXP x_)
    factor on a column shared with the model frame, which makes it a
    wrapper; the kernels take writable pointers to the variables, and R
    then copies a wrapper's data at every call.  One copy here instead. */
-SEXP xtx_unwrap_vars(SEXP vars)
+/* A design records the columns it has materialized. Detach borrowed
+   columns only for a binding, never just to construct an ordinary design.
+   A replacement inherits ownership only for identical column objects. */
+SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
     R_xlen_t nv = XLENGTH(vars);
+    int detach = !isNull(scans);
+    SEXP source = R_NilValue, numeric = R_NilValue;
+    if (TYPEOF(scans) == VECSXP && XLENGTH(scans) >= 3) {
+        source = VECTOR_ELT(scans,0);
+        numeric = VECTOR_ELT(scans,2);
+    }
+    SEXP owned = PROTECT(allocVector(VECSXP, nv));
     PROTECT_INDEX idx;
     SEXP out = vars;
     PROTECT_WITH_INDEX(out, &idx);
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
-	if (!ALTREP(v) || (t != INTSXP && t != REALSXP && t != LGLSXP)) continue;
+	if (t != INTSXP && t != REALSXP && t != LGLSXP) continue;
+        if (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v) {
+            /* A validated integer predictor already has a private
+               double representation. Reuse only that exact conversion. */
+            if (TYPEOF(source) == VECSXP && TYPEOF(numeric) == VECSXP &&
+                j < XLENGTH(source) && j < XLENGTH(numeric) && VECTOR_ELT(source,j) == v &&
+                VECTOR_ELT(numeric,j) != v) {
+                if (out == vars) REPROTECT(out = shallow_duplicate(vars), idx);
+                v = VECTOR_ELT(numeric,j);
+                SET_VECTOR_ELT(out,j,v);
+            }
+            SET_VECTOR_ELT(owned,j,v);
+            continue;
+        }
+        if (!detach && !ALTREP(v)) continue;
 	if (out == vars) {
 	    REPROTECT(out = shallow_duplicate(vars), idx);
 	}
@@ -74,10 +98,14 @@ SEXP xtx_unwrap_vars(SEXP vars)
 	if (n > 0) memcpy(dst, DATAPTR_RO(v), sz * (size_t) n);
 	DUPLICATE_ATTRIB(c, v);
 	SET_VECTOR_ELT(out, j, c);
-	UNPROTECT(1);
+        SET_VECTOR_ELT(owned,j,c);
+        UNPROTECT(1);
     }
-    UNPROTECT(1);
-    return out;
+    SEXP res = PROTECT(allocVector(VECSXP,2));
+    SET_VECTOR_ELT(res,0,out);
+    SET_VECTOR_ELT(res,1,owned);
+    UNPROTECT(3);
+    return res;
 }
 
 /* Does factor x (integer codes, L levels) leave a level unused, as

@@ -624,3 +624,30 @@ local({
         expect_identical(out$gram, step(w = w, outputs = "gram")$gram)
     }
 })
+
+if (isTRUE(.Machine$longdouble.digits > 53 && .Machine$longdouble.max.exp > 1024)) local({
+    products <- function(X, w) list(g = crossprod(X, w), H = crossprod(X, X * w))
+    d <- data.frame(f = factor(rep(c("a", "b"), each = 3)))
+    X <- design_matrix(~ 0 + f, d)
+    step <- XtX:::xtx_prepare_rows(products, X, rows = "w", coefficients = NULL)
+    top <- .Machine$double.xmax
+    z <- step(w = c(1e16, 1, -1e16, top, top, -top))
+    expect_identical(z$g, c(1, top))
+    expect_identical(z$H, diag(c(1, top)))
+})
+
+local({
+    X <- design_matrix(~ x + f, data.frame(x = 1:60, f = gl(3, 20)))
+    b <- seq_len(ncol(X))
+    predict_sum <- function(X, b) list(value = sum(as.vector(X %*% b)))
+    bind <- XtX:::xtx_compile_rows(predict_sum)
+    expect_true(XtX:::xtx_struct_ok(X))
+    before <- bind(X)
+    target <- sum(as.matrix(X) %*% b)
+    changed <- XtX:::design_replace(X, list(x = rep(2, 60)))
+    after <- bind(changed)
+    X$vars$x[] <- 10L
+    expect_identical(before(b = b)$value, target)
+    expect_identical(after(b = b)$value, sum(as.matrix(changed) %*% b))
+    expect_identical(bind(X)(b = b)$value, sum(as.matrix(X) %*% b))
+})

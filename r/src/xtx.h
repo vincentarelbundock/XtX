@@ -111,7 +111,7 @@ SEXP xtx_fe_lookup(SEXP, SEXP);
 /* fused.c */
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);
 SEXP xtx_notnan(SEXP);
-SEXP xtx_unwrap_vars(SEXP);
+SEXP xtx_unwrap_vars(SEXP, SEXP, SEXP);
 SEXP xtx_levels_unused(SEXP, SEXP);
 SEXP xtx_omp_max_threads(void);
 void xtx_find_blas_threads(void);

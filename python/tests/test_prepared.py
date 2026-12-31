@@ -855,3 +855,17 @@ def test_owned_factors_share_the_validated_core(monkeypatch):
     frame["f"] = "a"
     del X
     assert step(b=[1., 2.])["value"] == 5.
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52 or np.finfo(np.longdouble).maxexp <= 1024,
+                    reason="requires extended precision and range")
+def test_packed_cells_preserve_cancellation_and_range():
+    def products(X, w):
+        return dict(g=X.T @ w, H=X.T @ (w[:, None] * X))
+
+    X = design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(list("aaabbb"))}))
+    step = prepare(products, X, rows="w", coefficients=None)
+    top = np.finfo(float).max
+    out = step(w=np.array([1e16, 1., -1e16, top, top, -top]))
+    np.testing.assert_array_equal(out["g"], [1., top])
+    np.testing.assert_array_equal(out["H"], np.diag([1., top]))

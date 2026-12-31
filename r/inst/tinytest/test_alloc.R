@@ -51,5 +51,21 @@ f <- factor(c("a", "b", NA), levels = c("a", "b", "c"))
 expect_true(.Call(cl("xtx_levels_unused"), f, 3L))
 expect_false(.Call(cl("xtx_levels_unused"), droplevels(f), 2L))
 vars <- list(a = 1:10, b = structure(c(1L, 2L), levels = c("x", "y"), class = "factor"))
-u <- .Call(cl("xtx_unwrap_vars"), vars)
+u <- .Call(cl("xtx_unwrap_vars"), vars, NULL, NULL)[[1L]]
 expect_identical(u, vars)
+
+## A private materialized column can be shared. A borrowed vector must be
+## detached at bind time. Pointer equality is checked per variable.
+local({
+    raw <- list(x = 1:1000, y = rep(1, 1000))
+    storage <- .Call(cl("xtx_unwrap_vars"), raw, NULL, NULL)
+    expect_identical(storage[[1L]], raw)
+    expect_identical(storage[[2L]][[1L]], raw$x)
+    expect_null(storage[[2L]][[2L]])
+    bound <- .Call(cl("xtx_unwrap_vars"), storage[[1L]], storage[[2L]], list())
+    expect_identical(unname(bound[[1L]]), bound[[2L]])
+    changed <- storage[[1L]]
+    changed$x <- rep(2L, 1000)
+    next_storage <- .Call(cl("xtx_unwrap_vars"), changed, storage[[2L]], NULL)
+    expect_null(next_storage[[2L]][[1L]])
+})

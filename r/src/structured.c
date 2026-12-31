@@ -165,7 +165,7 @@ SEXP xtx_cross(SEXP x, SEXP y, SEXP w, SEXP cap, SEXP threads)
 SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP known)
 {
     sctx S;
-    PROTECT(build_sctx(&S, x));
+    SEXP numeric = PROTECT(build_sctx(&S, x));
     SEXP vars = xtx_field(x, "vars");
     int nVar = asInteger(VECTOR_ELT(xtx_field(x, "setup"), XTX_SETUP_NVAR));
     xtx_scan *scans = (xtx_scan *) R_alloc(nVar > 0 ? nVar : 1, sizeof(xtx_scan));
@@ -173,9 +173,12 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP known)
     if (!isNull(known) && XLENGTH(VECTOR_ELT(known, 0)) == nVar &&
 	XLENGTH(VECTOR_ELT(known, 1)) == nVar) {
 	SEXP kvars = VECTOR_ELT(known, 0), kres = VECTOR_ELT(known, 1);
+        SEXP converted = XLENGTH(known) >= 3 ? VECTOR_ELT(known, 2) : R_NilValue;
 	for (int i = 0; i < nVar; i++) {
 	    SEXP r = VECTOR_ELT(kres, i);
-	    if (isNull(r) || VECTOR_ELT(kvars, i) != VECTOR_ELT(vars, i)) continue;
+	    if (isNull(r) || (VECTOR_ELT(kvars, i) != VECTOR_ELT(vars, i) &&
+                (TYPEOF(converted) != VECSXP || XLENGTH(converted) != nVar ||
+                 VECTOR_ELT(converted, i) != VECTOR_ELT(vars, i)))) continue;
 	    if (TYPEOF(r) == INTSXP && XLENGTH(r) == 2) {
 		scans[i].state = 1;
 		scans[i].imin = INTEGER(r)[0];
@@ -201,10 +204,12 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP known)
 	}
 	SET_VECTOR_ELT(res, i, r);
     }
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SEXP out = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(out, 0, ScalarLogical(ok == 1));
     SET_VECTOR_ELT(out, 1, res);
     SET_VECTOR_ELT(out, 2, ScalarLogical(ok > 0));
+    /* Keep the coerced numerical inputs alongside their scans. */
+    SET_VECTOR_ELT(out, 3, numeric);
     UNPROTECT(3);
     return out;
 }

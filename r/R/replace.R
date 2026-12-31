@@ -73,7 +73,8 @@ design_replace <- function(x, values) {
     for (nm in nms) {
         vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     }
-    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path)
+    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path,
+                          owned = x$cache$owned_vars)
     ## (the scans of the variables of x, if x was checked: those of the
     ## variables not replaced are not redone, see xtx_struct_ok())
     if (is.environment(x$cache)) {

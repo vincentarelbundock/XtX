@@ -780,11 +780,12 @@ deparse2 <- function(x) {
 ## contrast evaluation and warning of that routine, in the same order.
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
-xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment()) {
+xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(), owned = NULL) {
     ## (plain copies of ALTREP variables, such as factors that stats made
     ## wrappers by setting their contrasts: the kernels would copy them at
     ## every call)
-    vars <- .Call(C_xtx_unwrap_vars, vars)
+    storage <- .Call(C_xtx_unwrap_vars, vars, owned, NULL)
+    vars <- storage[[1L]]
     if (is.null(setup)) {
         setup <- .Call(C_xtx_setup, t, vars, rho)
         ## What follows from the set-up alone (the term layout of the
@@ -802,6 +803,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
         path = path,
         cache = new.env(parent = emptyenv())
     )
+    out$cache$owned_vars <- storage[[2L]]
     class(out) <- "xtx_matrix"
     out
 }
@@ -839,7 +841,7 @@ as_design <- function(x) {
 
 xtx_dense_design <- function(X) {
     ## Detach externally backed ALTREP storage, as for structured variables.
-    X <- .Call(C_xtx_unwrap_vars, list(X))[[1L]]
+    X <- .Call(C_xtx_unwrap_vars, list(X), NULL, NULL)[[1L]][[1L]]
     out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense",
                 cache = new.env(parent = emptyenv()))
     out["dense"] <- list(X) # keep the element even when X is NULL

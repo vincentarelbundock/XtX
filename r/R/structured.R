@@ -10,7 +10,7 @@
 ## turns these kernels off (the row kernels are used instead).
 
 ## Is the structured path available for this plain design? Cached, with
-## the scans of the variables it read (struct_scan: list(vars, scans)). The
+## the scans of the variables it read (struct_scan: list(vars, scans, numeric)). The
 ## verdict is a function of the set-up and of one scan per variable, so a
 ## design that shares variables with one already checked (design_replace(),
 ## which hands on its struct_scan) scans only the variables it does not
@@ -32,7 +32,7 @@ xtx_struct_ok <- function(d, sums = FALSE) {
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
         cache$struct_sums <- r[[3L]]
-        cache$struct_scan <- list(d$vars, r[[2L]])
+        cache$struct_scan <- list(d$vars, r[[2L]], r[[4L]])
     }
     if (sums) r[[3L]] else r[[1L]]
 }
