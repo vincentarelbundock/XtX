@@ -225,6 +225,8 @@ Abbreviations:
 
 == In memory
 
+Within `design_fuse()`, a diagonal request on $X' W X$ can use weighted column sums of squares. If a separate reader needs the full Gram matrix, the planner can take the diagonal from that result. For $X V X'$, a private $X V$ can be computed in blocks and contracted against the matching rows of $X$. Requesting the left product keeps it available. Eager evaluation and fallback can allocate the full square matrix.
+
 #table(
   columns: (auto, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
   [*Operation*], [*Dense*], [*Structured*], [*Scaled rows*], [*Row subset*], [*Column subset*], [*`D1 - D0`*],
@@ -234,8 +236,6 @@ Abbreviations:
   [$X' W Z$, two designs], [R: Dn. Py: Rk], [R: the numeric kernel without factors ($n >= 256$, 8 columns or more), else Rk. Py: Rk], [Rk with the scales], [as plain], [Rk on the selected columns], [J],
   [`crossprod(by =)`], [R: Dn by group. Py: Rk], [Rk with the group codes, one pass (R: identical rows of a group grouped); groups averaging 2,048 rows or more: S of each group's rows], [Rk with $s$], [as plain], [Rk on the selected columns], [J with the group codes],
   [sums, means], [Dn], [S ($X' 1$), else Rk], [as $X' s$], [as plain], [the parent's sums, then the columns], [J],
-  [`quadratic_diagonal`], [Dn], [S tables (under $2^23$ cells, $V$ in range, result finite; not for wide sparse rows with a symmetric $V$), else Rk], [S times $s^2$; else Rk], [as plain], [selected entries, combining repeats when safe and using BLAS panels for wide dense selections], [J],
-  [`gram_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk], [Rk, the scaled entries squared], [as plain], [the parent's, then the columns], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
   [Least squares moments], [`design_fuse()` with weighted products], [S on $[X, z]$ where supported], [separate products], [as plain], [separate products], [separate products. R can use J],
   [`qr`], [Cholesky of $X'X$; centered (R and Py) when the first column is all ones, the rank is at least 2 and the estimated $kappa^2$ exceeds $10^6$], [Cholesky of $X'X$, centered when exact. Squares out of range: R a dense QR, Py columns scaled by powers of two (formed densely)], [as structured, with the scale], [as plain], [R: Cholesky, never centered. Py: dense], [R: Cholesky of the J product, never centered. Py: dense],
@@ -254,8 +254,6 @@ Abbreviations:
   [$X' y$], [SQL `GROUP BY` on the cells of the terms], [the scale as a weight], [as plain],
   [$X' W X$], [SQL `GROUP BY`], [weights $s_x s_y w$], [as plain],
   [sums, means], [SQL], [the scale as a weight], [as plain],
-  [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [the scale before squaring], [as plain],
-  [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. A vector of values is an error], [R: yes. Py: —, use `weights=`], [as plain],
   [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
   [`qr`], [$X'X$ from SQL, centered by a sample mean], [the scale as a weight], [as plain],
@@ -267,7 +265,7 @@ Abbreviations:
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). `test_routes.R` compares many operations, groupings, remote column subsets and `as.matrix()` of a remote design included, with base R: in memory, on DuckDB, and inside `design_fuse()`. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, row quadratic forms, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, row quadratic forms, weighted column sums of squares, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). `test_routes.R` compares many operations, groupings, remote column subsets and `as.matrix()` of a remote design included, with base R: in memory, on DuckDB, and inside `design_fuse()`. Cells with no such test:
 
 - the remote sparse conversion (R);
 - groupings and their algebra in Python (`Groups`) on representations other than structured;

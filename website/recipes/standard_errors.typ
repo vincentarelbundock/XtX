@@ -16,9 +16,9 @@ options(width = 200)
 
 #title()
 
-Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors (heteroskedasticity-consistent and clustered), products of the design scaled by the residuals and sums of its rows within clusters. `XtX` computes all of them without forming the dense matrix, in memory and on data that stay in a database.
+The diagonal of $X V X^top$ gives prediction variances or leverage, depending on $V$. Robust standard errors use products of the design scaled by the residuals and sums of its rows within clusters. The examples below compute both quantities in memory and show HC1 and clustered standard errors on a database.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each one checks its result against base R, or against NumPy and pandas on the dense matrix in Python, and its benchmark times it on one thread.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each one checks its result against base R, or against NumPy and pandas on the dense matrix in Python, and the benchmarks run on one thread.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -61,7 +61,7 @@ e = y - D @ beta                                   # residuals
 
 = Predictions
 
-The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients. `quadratic_diagonal()` computes that diagonal without forming the $n times n$ matrix.
+The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients. Request the diagonal inside `design_fuse()` so the planner can skip the $n times n$ matrix on this in-memory design. Computing the product outside the block or falling back to ordinary evaluation can allocate that matrix in full.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -71,7 +71,8 @@ base_predict_se <- function(fit, newdata) {
 }
 fast_predict_se <- function(fit, newdata) {
     D <- design_matrix(fit, newdata = newdata)
-    sqrt(quadratic_diagonal(D, vcov(fit)))
+    V <- vcov(fit)
+    sqrt(design_fuse({ diag(D %*% V %*% t(D)) }))
 }
 
 a <- base_predict_se(fit, d)
@@ -85,7 +86,9 @@ all.equal(a, b, check.attributes = FALSE)
 V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
     D_new = D.model_spec.get_model_matrix(newdata)
-    return np.sqrt(XtX.quadratic_diagonal(D_new, V))
+    with XtX.design_fuse() as out:
+        out.output(variance=np.diag(D_new @ V @ D_new.T))
+    return np.sqrt(out["variance"])
 
 X = np.asarray(D)
 np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
@@ -106,7 +109,8 @@ The leverage of an observation, its hat value, measures how much it pulls its ow
 ```r
 D <- design_matrix(fit, newdata = d)
 a <- hatvalues(fit)
-b <- quadratic_diagonal(D, vcov(fit) / sigma(fit)^2)
+bread <- vcov(fit) / sigma(fit)^2
+b <- design_fuse({ diag(D %*% bread %*% t(D)) })
 all.equal(a, b, check.attributes = FALSE)
 ```
   ]
@@ -115,7 +119,9 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 X = np.asarray(D)
 a = np.sum((X @ np.linalg.inv(X.T @ X)) * X, axis=1)   # the diagonal of X (X'X)^-1 X'
-b = XtX.quadratic_diagonal(D, bread)
+with XtX.design_fuse() as out:
+    out.output(leverage=np.diag(D @ bread @ D.T))
+b = out["leverage"]
 np.allclose(a, b)
 ```
   ]
@@ -140,7 +146,7 @@ hc_vcov <- function(X, omega, bread) {
 D <- design_matrix(fit, newdata = d)
 bread <- vcov(fit) / sigma(fit)^2
 e <- residuals(fit)
-h <- quadratic_diagonal(D, bread)   # hat values
+h <- design_fuse({ diag(D %*% bread %*% t(D)) })
 X <- model.matrix(fit)
 c(HC0 = all.equal(hc_vcov(D, e^2, bread), hc_vcov(X, e^2, bread), check.attributes = FALSE),
   HC2 = all.equal(hc_vcov(D, e^2 / (1 - h), bread), hc_vcov(X, e^2 / (1 - hatvalues(fit)), bread), check.attributes = FALSE),
@@ -154,7 +160,9 @@ def fast_hc_vcov(D, omega, bread):
     return bread @ D.crossprod(weights=omega) @ bread           # X' diag(omega) X
 def numpy_hc_vcov(X, omega, bread):
     return bread @ (X.T @ (omega[:, None] * X)) @ bread
-h = XtX.quadratic_diagonal(D, bread)   # hat values
+with XtX.design_fuse() as out:
+    out.output(leverage=np.diag(D @ bread @ D.T))
+h = out["leverage"]
 X = np.asarray(D)
 h_np = np.sum((X @ bread) * X, axis=1)
 [np.allclose(fast_hc_vcov(D, e ** 2, bread), numpy_hc_vcov(X, e ** 2, bread)),
@@ -206,7 +214,7 @@ The benchmark runs in a fresh R process. The `XtX` bar times the first call on a
 
 = On a database
 
-The same computations run on a DuckDB table, with the data left in the database. The remote examples need the DBI and duckdb packages in R, and duckdb in Python.
+This example computes HC1 and clustered standard errors on a DuckDB table. HC2 and HC3 require the hat values from the in-memory example above. The remote examples need the DBI and duckdb packages in R, and duckdb in Python.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -247,7 +255,7 @@ _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
   ]
 ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. The sums of `e_i x_i` by cluster come from `design_statistic()`, on the scaled design `e * D`. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. The sums of `e_i x_i` by cluster come from `design_statistic()`, on the scaled design `e * D`. The example computes HC1 and two clustered covariance matrices, by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -261,8 +269,6 @@ k <- ncol(D)
 
 meat <- crossprod(D, weights = e * e)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
-h <- quadratic_diagonal(D, bread)   # hat values, a column
-V_hc3 <- bread %*% crossprod(D, weights = (e / (1 - h))^2) %*% bread
 
 ## the meat of the scores summed within groups, with the correction G / (G - 1)
 cluster_meat <- function(by) {
@@ -272,7 +278,7 @@ cluster_meat <- function(by) {
 V_cl <- (n - 1) / (n - k) * bread %*% cluster_meat("cl") %*% bread
 meat2 <- cluster_meat("cl") + cluster_meat("t") - cluster_meat(design_groups(D, c("cl", "t")))
 V_cl2 <- (n - 1) / (n - k) * bread %*% meat2 %*% bread
-sqrt(cbind(HC1 = diag(V_hc1), HC3 = diag(V_hc3), CR1 = diag(V_cl), CR1_2way = diag(V_cl2)))
+sqrt(cbind(HC1 = diag(V_hc1), CR1 = diag(V_cl), CR1_2way = diag(V_cl2)))
 ```
   ]
 
@@ -287,8 +293,6 @@ e_r = Dr.column("y") - Dr @ b_r                        # a lazy column: nothing 
 
 meat = Dr.crossprod(weights=e_r ** 2)
 V_hc1 = n_r / (n_r - k_r) * bread_r @ meat @ bread_r
-h_r = XtX.quadratic_diagonal(Dr, bread_r)   # hat values, a lazy column
-V_hc3 = bread_r @ Dr.crossprod(weights=(e_r / (1 - h_r)) ** 2) @ bread_r
 
 def cluster_meat(by):                                   # with the correction G / (G - 1)
     S = XtX.design_statistic(e_r * Dr, "sum", by=by).to_numpy()
@@ -297,7 +301,7 @@ def cluster_meat(by):                                   # with the correction G 
 V_cl = (n_r - 1) / (n_r - k_r) * bread_r @ cluster_meat("cl") @ bread_r
 meat2 = cluster_meat("cl") + cluster_meat("t") - cluster_meat("concat(cl, '_', t)")
 V_cl2 = (n_r - 1) / (n_r - k_r) * bread_r @ meat2 @ bread_r
-np.sqrt(np.column_stack([np.diag(V_hc1), np.diag(V_hc3), np.diag(V_cl), np.diag(V_cl2)]))
+np.sqrt(np.column_stack([np.diag(V_hc1), np.diag(V_cl), np.diag(V_cl2)]))
 ```
   ]
 ]
@@ -309,7 +313,6 @@ The same estimators from `sandwich` in R, and on the dense model matrix in Pytho
 ```r
 l <- lm(y ~ x + f, d)
 c(HC1 = all.equal(V_hc1, sandwich::vcovHC(l, type = "HC1"), check.attributes = FALSE),
-  HC3 = all.equal(V_hc3, sandwich::vcovHC(l, type = "HC3"), check.attributes = FALSE),
   CR1 = all.equal(V_cl, sandwich::vcovCL(l, cluster = ~cl, type = "HC1"), check.attributes = FALSE),
   CR1_2way = all.equal(V_cl2, sandwich::vcovCL(l, cluster = ~cl + t, type = "HC1"), check.attributes = FALSE))
 ```
@@ -321,7 +324,6 @@ X = np.asarray(model_matrix("~ x + f", db, materializer=XtX.FormulaicMaterialize
 y_db = db["y"].to_numpy()
 e_db = y_db - X @ np.linalg.lstsq(X, y_db, rcond=None)[0]
 B = np.linalg.inv(X.T @ X)
-h_db = np.sum((X @ B) * X, axis=1)
 def numpy_cluster_meat(groups):
     S = pd.DataFrame(e_db[:, None] * X).groupby(groups).sum().to_numpy()
     G = S.shape[0]
@@ -330,7 +332,6 @@ cl_db, t_db = db["cl"].to_numpy(), db["t"].to_numpy()
 meat2_db = numpy_cluster_meat(cl_db) + numpy_cluster_meat(t_db) - numpy_cluster_meat([cl_db, t_db])
 c = (n_r - 1) / (n_r - k_r)
 [np.allclose(V_hc1, n_r / (n_r - k_r) * B @ (X.T @ (e_db[:, None] ** 2 * X)) @ B),
- np.allclose(V_hc3, B @ (X.T @ ((e_db / (1 - h_db))[:, None] ** 2 * X)) @ B),
  np.allclose(V_cl, c * B @ numpy_cluster_meat(cl_db) @ B),
  np.allclose(V_cl2, c * B @ meat2_db @ B)]
 ```

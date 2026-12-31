@@ -91,8 +91,8 @@ The operators and functions of base R work on a design as on the matrix. Results
   [`crossprod(D[, 1:2], D[, "hours"])`], [a block of $X^top X$, without the rest],
   [`crossprod(D, by = g)`], [$X^top X$ within each group, a $p times p times G$ array],
   [`colSums(D)`, `colMeans(D)`, `rowSums(D)`, `rowMeans(D)`], [sums and means],
-  [`gram_diagonal(D, weights = w)`], [the diagonal of $X^top W X$],
-  [`quadratic_diagonal(D, V)`], [the diagonal of $X V X^top$],
+  [`design_fuse({ diag(crossprod(D, weights = w)) })`], [the diagonal of $X^top W X$],
+  [`design_fuse({ diag(D %*% V %*% t(D)) })`], [the diagonal of $X V X^top$],
   [`design_finite(D)`], [whether every entry is finite],
 )
 
@@ -100,20 +100,21 @@ With `by`, `groups` selects some of the groups by their number, and `max_size` l
 
 = Predictions and standard errors
 
-The variance of the prediction $x_i^top beta$ is $x_i^top V x_i$, with $V$ the covariance matrix of the coefficients. #link("reference/r/quadratic_diagonal.html")[`quadratic_diagonal()`] computes it for every row:
+The variance of the prediction $x_i^top beta$ is $x_i^top V x_i$, with $V$ the covariance matrix of the coefficients. For a supported in-memory design, `design_fuse()` can compute just the diagonal. Eager evaluation and fallback can form the entire square matrix.
 
 ```r
 yhat <- drop(D_new %*% coef(fit))
-se <- sqrt(quadratic_diagonal(D_new, vcov(fit)))
+V <- vcov(fit)
+se <- sqrt(design_fuse({ diag(D_new %*% V %*% t(D_new)) }))
 cbind(yhat, se)
 ```
 
-`within()` gives new values to the variables of a design. Transformations of these variables, such as `poly(hours, 2)`, are computed again with their first parameters. The difference of two designs is a design as well, so the effect of ten more hours for each worker and its standard error are:
+`within()` gives new values to the variables of a design. Transformations of these variables, such as `poly(hours, 2)`, are computed again with their first parameters. The difference of two designs gives the effect of ten more hours for each worker. For this combination, the row sums use a dense copy of the difference to avoid a square matrix of observation pairs.
 
 ```r
 effect <- within(D, hours <- hours + 10) - D
 b <- drop(effect %*% coef(fit))
-se <- sqrt(quadratic_diagonal(effect, vcov(fit)))
+se <- sqrt(rowSums((effect %*% V) * as.matrix(effect)))
 head(cbind(b, se), 3)
 ```
 

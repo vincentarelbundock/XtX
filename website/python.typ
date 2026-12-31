@@ -128,10 +128,12 @@ With a lazy frame, name the other columns that `D.column()` will need in `materi
   [`D.crossprod(by=g)`], [$X^top X$ within each group, a $(G, p, p)$ array],
   [`D.sum()`, `D.mean()`], [sums and means of the columns, also with `weights=w`],
   [`D.sum(axis=1)`, `D.mean(axis=1)`], [sums and means of the rows],
-  [`XtX.gram_diagonal(D, weights=w)`], [the diagonal of $X^top W X$],
-  [`XtX.quadratic_diagonal(D, V)`], [the diagonal of $X V X^top$],
+  [`XtX.design_fuse(g=lambda: np.diag(D.crossprod(weights=w)))["g"]`], [the diagonal of $X^top W X$],
+  [`XtX.design_fuse(v=lambda: np.diag(D @ V @ D.T))["v"]`], [the diagonal of $X V X^top$],
   [`XtX.design_finite(D)`], [whether every entry is finite],
 )
+
+The prediction example below shows the block form of `design_fuse()` for the same diagonal calculation.
 
 With `by`, `groups` selects some of the groups by their position, and `max_size` limits the number of values of the result (default $10^8$).
 
@@ -152,23 +154,25 @@ When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the
 
 = Predictions and standard errors
 
-The variance of the prediction $x_i^top beta$ is $x_i^top V x_i$, with $V$ the covariance matrix of the coefficients. #link("reference/python/XtX.quadratic_diagonal.html")[`XtX.quadratic_diagonal()`] computes it for every row:
+The variance of the prediction $x_i^top beta$ is $x_i^top V x_i$, with $V$ the covariance matrix of the coefficients. For a supported in-memory design, `design_fuse()` can compute just the diagonal. Eager evaluation and fallback can form the entire square matrix.
 
 ```python
 e = y - D @ beta
 bread = np.linalg.inv(D.crossprod())
 V = bread * (e @ e) / (D.n - D.p)
 yhat = D_new @ beta
-se = np.sqrt(XtX.quadratic_diagonal(D_new, V))
+with XtX.design_fuse() as out:
+    out.output(variance=np.diag(D_new @ V @ D_new.T))
+se = np.sqrt(out["variance"])
 pd.DataFrame({"yhat": yhat, "se": se})
 ```
 
-To change variables, make a design of the changed data. The difference of two designs is a design as well, so the effect of ten more hours for each worker and its standard error are:
+To change variables, make a design of the changed data. The difference of two designs gives the effect of ten more hours for each worker. For this combination, the row sums use a dense copy of the difference to avoid a square matrix of observation pairs.
 
 ```python
 effect = D.model_spec.get_model_matrix(d.assign(hours=d.hours + 10)) - D
 b = effect @ beta
-se = np.sqrt(XtX.quadratic_diagonal(effect, V))
+se = np.sqrt(((effect @ V) * np.asarray(effect)).sum(axis=1))
 pd.DataFrame({"b": b, "se": se}).head(3)
 ```
 

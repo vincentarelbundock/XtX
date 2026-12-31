@@ -65,13 +65,13 @@ cl = rng.integers(1, 51, n)
   #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
-D <- design_matrix(y ~ x * f1 + f2, d)        # or "d.parquet", or a DuckDB table
+D <- design_matrix(y ~ x * f1 + f2, d)        # in-memory design
 X <- model.matrix(y ~ x * f1 + f2, d)         # the dense matrix, for comparison
 
 XtX <- crossprod(D)                           # X'X
 QR <- qr(D)                                   # least squares QR
 yhat <- drop(D %*% beta)
-se <- sqrt(quadratic_diagonal(D, V))
+se <- sqrt(design_fuse({ diag(D %*% V %*% t(D)) }))
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
 D_new <- design_matrix(fit, newdata = newdata) # a fitted model's columns on new data
 
@@ -85,7 +85,7 @@ c(matrix = identical(as.matrix(D), X),          # bit for bit
 import XtX
 from formulaic import model_matrix
 
-fo = "y ~ x * f1 + f2"                         # d: pandas or polars data, or "d.parquet"
+fo = "y ~ x * f1 + f2"                         # d is a pandas or polars data frame
 D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 X = model_matrix(fo, d).rhs                   # the dense matrix, for comparison
 
@@ -93,7 +93,9 @@ XX = D.crossprod()                            # X'X
 beta = np.linalg.solve(XX, D.T @ d.y)         # least squares
 V = np.linalg.inv(XX)
 yhat = D @ beta
-se = np.sqrt(XtX.quadratic_diagonal(D, V))
+with XtX.design_fuse() as out:
+    out.output(variance=np.diag(D @ V @ D.T))
+se = np.sqrt(out["variance"])
 e = d.y.to_numpy() - yhat
 S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
 D_new = D.model_spec.get_model_matrix(d[:5])  # the same columns on new data

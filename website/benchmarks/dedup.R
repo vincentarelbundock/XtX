@@ -8,17 +8,17 @@ pd <- design_matrix(~ f1 * f3 + f2, dup, contrasts.arg = list(f1 = "contr.sum", 
 lev <- levels(dup$f3)
 D1 <- design_matrix(pd, transform(dup, f3 = factor(lev[1], lev)))
 D0 <- design_matrix(pd, transform(dup, f3 = factor(lev[2], lev)))
-Vd <- diag(ncol(D1))
+B <- matrix(rnorm(ncol(D1) * 3L), ncol(D1))
 
-quad <- function(mode, J = D1 - D0) {
+compare_predictions <- function(mode, J = D1 - D0) {
     op <- options(xtx.dedup = mode)
     on.exit(options(op))
-    quadratic_diagonal(J, Vd)
+    J %*% B
 }
 J_cached <- D1 - D0
-invisible(quad("auto", J_cached))
+invisible(compare_predictions(TRUE, J_cached))
 bench::mark(
-    "every row"              = quad(FALSE),
-    "grouped, first call"    = quad("auto"),
-    "grouped, groups cached" = quad("auto", J_cached),
+    "every row"              = compare_predictions(FALSE),
+    "grouped, first call"    = compare_predictions(TRUE),
+    "grouped, groups cached" = compare_predictions(TRUE, J_cached),
     iterations = iters(5), check = same)

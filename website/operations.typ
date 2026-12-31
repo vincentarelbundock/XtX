@@ -40,6 +40,8 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
 
 = Products and sums
 
+For the two diagonals, `design_fuse()` lets the planner skip the square matrix on supported in-memory designs. Eager evaluation and fallback can form it in full.
+
 #equivalents(
   [$X b$], [`D %*% b`], [`D @ b`],
   [$A X$], [`A %*% D`], [`A @ D`],
@@ -56,8 +58,8 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
   [Weighted column sums], [`colSums(w * D)`], [`D.sum(weights=w)`],
   [Weighted column means], [`design_statistic(D, "mean", weights = w)`], [`D.mean(weights=w)`],
   [Row sums], [`rowSums(D)`], [`D.sum(axis=1)`],
-  [Diagonal of $X^top W X$], [`gram_diagonal(D, weights = w)`], [`XtX.gram_diagonal(D, weights=w)`],
-  [Diagonal of $X V X^top$], [`quadratic_diagonal(D, V)`], [`XtX.quadratic_diagonal(D, V)`],
+  [Diagonal of $X^top W X$], [`design_fuse({ diag(crossprod(D, weights = w)) })`], [`XtX.design_fuse(g=lambda: np.diag(D.crossprod(weights=w)))["g"]`],
+  [Diagonal of $X V X^top$], [`design_fuse({ diag(D %*% V %*% t(D)) })`], [`XtX.design_fuse(v=lambda: np.diag(D @ V @ D.T))["v"]`],
   [$X^top W X b$, without $X^top W X$], [`gram_operator(D, weights = w)$mult(b)`], [`XtX.gram_operator(D, weights=w).mult(b)`],
   [Whether all entries are finite], [`design_finite(D)`], [`XtX.design_finite(D)`],
 )
@@ -141,7 +143,6 @@ Here `s` is the design of data in pieces.
   [Some columns], [`R[, c("x", "fb")]`], [none],
   [Scaled rows], [`with(R, w) * R`], [`R.column("w") * R`],
   [Columns side by side], [`cbind(R, with(R, y))`], [`XtX.column_stack([R, R.column("y")])`],
-  [Diagonal of $X V X^top$, as a column], [`quadratic_diagonal(R, V)`], [`XtX.quadratic_diagonal(R, V)`],
   [Values of a column], [`as.data.frame(with(R, y), keep = "id")`], [`R.column("y").to_frame(keep="id")`],
   [Column stored in a temporary table], [`with(R, y^2, compute = TRUE)`], [none],
   [Column stored in a permanent table], [`with(R, y^2, compute = "name", overwrite = TRUE)`], [none],

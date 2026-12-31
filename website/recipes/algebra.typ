@@ -82,7 +82,7 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
   [`colSums(D); rowMeans(D)`], [`colSums(X); rowMeans(X)`],
   [`design_statistic(D, "sum", by = g)`], [`rowsum(X, g)`],
   [`design_statistic(w * D, "sum", by = g)`], [`rowsum(w * X, g)`],
-  [`quadratic_diagonal(D, V)`], [`rowSums((X %*% V) * X)`],
+  [`design_fuse({ diag(D %*% V %*% t(D)) })`], [`rowSums((X %*% V) * X)`],
   [`design_fuse({ list(crossprod(D, w * D), crossprod(w * D, y), sum(w * y^2)) })`], [`list(xtwx = crossprod(X, w * X), xtwy = crossprod(X, w * y), ytwy = crossprod(y, w * y))`],
   [`design_finite(D)`], [`all(is.finite(X))`],
   [`qr(D)`], [`qr(X)`],
@@ -96,6 +96,8 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
   ]
 
   #calepin.elements.tab("Python")[
+See #link("standard_errors.html")[Standard errors] for the block form of the prediction diagonal calculation. Eager evaluation can allocate a square matrix with one row per observation.
+
 The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`. `i` is a vector of row numbers, `s` one scale per row, `g` one group label per row and `w` one weight per row.
 
 #table(
@@ -115,7 +117,7 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [`D.sum(); D.mean(axis=1)`], [`X.sum(0); X.mean(1)`],
   [`XtX.design_statistic(D, "sum", by=g)`], [`pd.DataFrame(X).groupby(g).sum()`],
   [`XtX.design_statistic(D, "sum", by=g, weights=w)`], [`pd.DataFrame(w[:, None] * X).groupby(g).sum()`],
-  [`XtX.quadratic_diagonal(D, V)`], [`((X @ V) * X).sum(1)`],
+  [`XtX.design_fuse(v=lambda: np.diag(D @ V @ D.T))["v"]`], [`((X @ V) * X).sum(1)`],
   [`D.crossprod(weights=w); D.T @ (w * y); (w * y**2).sum()`], [`X.T @ (w[:, None] * X); X.T @ (w * y); w @ y**2`],
   [`XtX.design_finite(D)`], [`np.isfinite(X).all()`],
   [`XtX.qr(D)`], [`np.linalg.qr(X)`],
@@ -162,6 +164,6 @@ b = D.to_formulaic("sparse")
 
 When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. This is R only. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
-Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, the quadratic form of `D1 - D0`, the difference of two designs with a factor set to two levels, has 1,000 patterns over 200,000 rows.
+Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here we compare predictions at two levels of a factor for three coefficient vectors. The pair of designs has 1,000 input patterns over 200,000 rows.
 
 #bench("dedup")
