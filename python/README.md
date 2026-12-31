@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import XtX
 from formulaic import model_matrix
+XtX.options(threads=1)
 
 d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
 D = model_matrix("~ x + group", d, materializer=XtX.FormulaicMaterializer)
@@ -59,6 +60,37 @@ J.mean() @ beta                  # the average comparison
 keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 ```
+
+## Repeated evaluations
+
+Save the following function in a Python source file. XtX inspects the
+function without calling it. Use straight-line array arithmetic and
+return a dictionary of sums and products. Keep the optimizer loop outside.
+
+```python
+def least_squares(X, b, y):
+    e = X @ b - y
+    return dict(loss=np.sum(0.5 * e * e), gradient=X.T @ e)
+
+y = np.array([5., 7., 10.])
+step = XtX.design_prepare(least_squares, D, fixed={"y": y})
+initial = step(b=np.zeros(D.p))
+trial = step(b=beta, outputs="loss")
+```
+
+To reuse the same calculation across datasets, compile before supplying
+data. The result of each binding accepts coefficients by name.
+
+```python
+plan = XtX.design_compile(least_squares, fixed=("y",))
+first = plan.bind(D, fixed={"y": y})
+second = plan.bind(D1, fixed={"y": y})
+loss_change = second(b=beta, outputs="loss")["loss"] - first(b=beta, outputs="loss")["loss"]
+```
+
+For DuckDB, bind a remote design and supply the response column name
+in `fixed`. Related reductions can share a query. Separate keyword
+callbacks to `design_fuse()` run in order and issue their own queries.
 
 ## Making a design
 

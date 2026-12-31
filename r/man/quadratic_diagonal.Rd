@@ -16,7 +16,6 @@ A numeric vector, or a lazy column for a remote design.
 }
 \description{
 Compute the diagonal of X V X' without constructing the square result.
-Use this with \code{x \%*\% b} inside \code{\link[=design_fuse]{design_fuse()}} to share prediction work.
 }
 \examples{
 X <- design_matrix(~ wt, mtcars)

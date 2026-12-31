@@ -59,8 +59,8 @@ These include \code{crossprod()}, \code{design_statistic()}, \code{sum()}, \code
 
 Keep helper calls, loops, conditions and changes to parts of an object
 such as \code{A[1, 1] <- 0} outside the block. A helper can wrap the whole
-\code{design_fuse()} call. For an iterative fit, put the block inside the
-loop and check convergence after the block returns.
+\code{design_fuse()} call. For repeated row calculations, see \code{\link[=design_prepare]{design_prepare()}}
+and \code{\link[=design_compile]{design_compile()}}. Keep the convergence check in the caller.
 
 \code{design_compute(x)} computes and keeps a result explicitly.
 \code{design_explain(x)} reports the operations needed for \code{x} without running

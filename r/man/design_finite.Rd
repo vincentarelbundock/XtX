@@ -14,14 +14,9 @@ design backed by a dense matrix) or a numeric matrix.}
 \code{TRUE} or \code{FALSE}.
 }
 \description{
-Checks without forming the matrix and, in the usual case, without any
-product over its columns. Each column of a design is a product of the
-variables of its term (a factor contributes a contrast value), so its
-entries are bounded by the product of the largest absolute values of
-those variables. When every variable used is finite and every bound is
-far from overflow, all entries are finite. Otherwise (a missing value, a
-value so large that a product could overflow) the matrix is checked
-exactly.
+Checks the bounds on the variables and scales used by the structured
+kernels. If those bounds do not establish finiteness, XtX checks the
+actual entries in each row. A plain dense matrix is scanned directly.
 }
 \examples{
 fit <- lm(mpg ~ factor(cyl) * wt, data = mtcars)

@@ -126,7 +126,7 @@ callr::r(function(pq) {
 }, list(pq))
 ```
 
-`crossprod()` on the 100 million rows is one pass over the file, which keeps only a few sums, and so are the least squares coefficients from `X'X` and `X'y`. Sums by group run in DuckDB too, and only the result comes back:
+DuckDB computes the cross-products on the 100 million rows and returns the sums needed for the solve. Here `X'X` and `X'y` are separate calls. Sums by group also run in DuckDB.
 
 ```r
 D <- design_matrix(y ~ x1 + x2 + x3, pq)

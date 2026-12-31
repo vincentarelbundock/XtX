@@ -1,7 +1,7 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Several results at once with `design_fuse()` and `design_reduce()`])
+#set document(title: [Preparing functions and sharing work in blocks])
 #metadata((title: "Fused operations")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
@@ -11,6 +11,7 @@
 import numpy as np
 import pandas as pd
 import XtX
+XtX.options(threads=1)
 
 mtcars = pd.DataFrame({
     "mpg": [21, 21, 22.8, 21.4, 18.7, 18.1, 14.3, 24.4, 22.8, 19.2, 17.8, 16.4, 17.3, 15.2, 10.4, 10.4, 14.7, 32.4, 30.4, 33.9, 21.5, 15.5, 15.2, 13.3, 19.2, 27.3, 26, 30.4, 15.8, 19.7, 15, 21.4],
@@ -24,40 +25,36 @@ mtcars = pd.DataFrame({
 
 #title()
 
-`design_fuse()` computes the results of a block of code together. The code is ordinary R or Python, and the results are those of the operations one by one, up to rounding. In memory, products that share a prediction or weights are computed in small blocks of rows, without storing one vector per step. In a database, sums over the same rows share queries.
-
-`design_reduce()` calls a function on batches of rows and adds the results. It is for data that arrive in pieces, and for functions that `design_fuse()` cannot follow.
+Use `design_prepare()` to evaluate an ordinary function repeatedly with different coefficients. Use `design_compile()` to bind the same function to different datasets. For a single calculation, `design_fuse()` records a block and evaluates the requested results. For data that arrive in pieces, `design_reduce()` calls a function on each batch and adds its results.
 
 = A logistic regression step
 
-For a binary response, the gradient of the negative log likelihood is $X^top (p - y)$ and its Hessian is $X^top W X$, where $p$ is the fitted probability and $W$ has diagonal $p (1-p)$. The block returns the two products and the loss. The helper computes $log(1+exp(s))$ without large exponentials.
+For a binary response, the gradient of the negative log likelihood is $X^top (p - y)$ and its Hessian is $X^top W X$, where $p$ is the fitted probability and $W$ has diagonal $p (1-p)$. The block returns the two products and the loss. The expression for the loss computes $log(1+exp(s))$ without large exponentials.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
+options(xtx.threads = 1L)
 m <- design_matrices(am ~ wt + hp, mtcars)
 b <- numeric(ncol(m$x))
-
-binary_loss <- function(eta, y) {
-    s <- (1 - 2 * y) * eta
-    a <- abs(s)
-    sum((s / 2 + a / 2) + log1p(exp(-a)))
-}
 
 evaluate <- function(X, y) {
     design_fuse({
         eta <- X %*% b
         p <- plogis(eta)
-        list(value = binary_loss(eta, y),
+        s <- (1 - 2 * y) * eta
+        a <- abs(s)
+        list(value = sum((s / 2 + a / 2) + log1p(exp(-a))),
              gradient = crossprod(X, p - y),
-             hessian = crossprod(X, weights = p * (1 - p)))
+             hessian = crossprod(X, X * as.vector(p * (1 - p))))
     })
 }
 
 step <- evaluate(m$x, m$y)
 trial <- b - drop(solve(step$hessian, step$gradient))
-c(before = step$value, after = binary_loss(m$x %*% trial, m$y))
+s <- (1 - 2 * m$y) * (m$x %*% trial)
+c(before = step$value, after = sum(pmax(s, 0) + log1p(exp(-abs(s)))))
 ```
   ]
 
@@ -81,7 +78,7 @@ def evaluate(X, y):
         p = expit(eta)
         out.output(value=binary_loss(eta, y),
                    gradient=X.T @ (p - y),
-                   hessian=X.crossprod(weights=p * (1 - p)))
+                   hessian=X.T @ ((p * (1 - p))[:, None] * X))
     return dict(out)
 
 step = evaluate(D, y)
@@ -112,25 +109,79 @@ all.equal(colSums(scores), drop(step$gradient))
 g = XtX.design_groups(D, mtcars["cyl"])
 with XtX.design_fuse() as out:
     p = expit(D @ b)
-    out.output(scores=g.T @ ((p - y) * D))
+    out.output(scores=g.T @ ((p - y)[:, None] * D))
 np.allclose(np.asarray(out["scores"]).sum(axis=0), step["gradient"])
 ```
   ]
 ]
 
-= A regression in a database
+= Repeated evaluations
 
-The function below computes least squares coefficients, their robust covariance matrix and the residual sum of squares. It knows nothing of databases. Called alone, each sum is a query. In a block, this regression takes two: one for $X^top X$ and $X^top y$, and one for the sums that need the coefficients. A design with factors may need one more, to read their levels.
+Use `design_prepare()` when a solver will call the same function at new coefficients. Write a function that takes a design `X`, coefficients `b` and any row inputs. Use simple assignments and return named sums, scores or cross-products. Keep loops, branching, helper calls and linear solves in the caller. The function below also works on a dense matrix.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-robust <- function(D, y) {
-    A <- crossprod(D)
-    b <- solve(A, crossprod(D, y))
-    e <- y - D %*% b
-    meat <- crossprod(D, weights = e^2)
-    list(beta = b, vcov = solve(A) %*% meat %*% solve(A), rss = sum(e^2))
+objective <- function(X, b, y) {
+    e <- as.vector(X %*% b) - y
+    list(loss = sum(0.5 * e * e), score = crossprod(X, e))
+}
+A <- design_matrix(~ wt, mtcars)
+data <- list(y = mtcars$mpg)
+run <- design_prepare(objective, A, fixed = data)
+run(b = c(30, -3))
+run(b = c(35, -5), outputs = "loss")
+
+bind <- design_compile(objective, fixed = "y")
+by_cyl <- bind(A, fixed = data, by = mtcars$cyl)
+by_cyl(b = c(35, -5), outputs = "score")
+```
+  ]
+  #calepin.elements.tab("Python")[
+Save this example in a Python source file so XtX can inspect the function.
+
+```python
+#| eval: false
+import numpy as np
+import XtX
+XtX.options(threads=1)
+
+def objective(X, b, y):
+    e = X @ b - y
+    return dict(loss=np.sum(0.5 * e * e), score=X.T @ e)
+
+A = XtX.from_array(np.array([[1., 2.6], [1., 2.9], [1., 2.3], [1., 3.2]]))
+data = {"y": np.array([21., 21., 22.8, 21.4])}
+run = XtX.design_prepare(objective, A, fixed=data)
+run(b=[30., -3.])
+run(b=[35., -5.], outputs="loss")
+
+plan = XtX.design_compile(objective, fixed="y")
+by_cyl = plan.bind(A, fixed=data, by=np.array([6, 6, 4, 6]))
+by_cyl(b=[35., -5.], outputs="score")
+```
+  ]
+]
+
+`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. Local bindings take a snapshot of the design and fixed columns. For a DuckDB design, supply a column name such as `"mpg"` and keep the source available. Pass changing row inputs by declaring their names in `rows` and supplying their values at each call.
+
+With `by`, the result includes sorted `keys` and one row per group. To compute the cross-product of grouped scores, add `then` at binding. Its function takes the grouped result by name and returns named cross-products. In R use `function(score) list(G = crossprod(score))`. In Python define a function taking `score` and returning `dict(G=score.T @ score)`. Select the final result by its name, `G`.
+
+= A regression in a database
+
+The next block computes least squares coefficients, their robust covariance matrix and the residual sum of squares. Products that use the residuals must wait for the coefficients. A design with factors may need an additional query to read the levels.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+robust <- function(D, y, compress = FALSE) {
+    design_fuse({
+        A <- crossprod(D)
+        b <- solve(A, crossprod(D, y))
+        e <- y - D %*% b
+        meat <- crossprod(D, D * (e^2))
+        list(beta = b, vcov = solve(A) %*% meat %*% solve(A), rss = sum(e^2))
+    }, compress = compress)
 }
 
 con <- DBI::dbConnect(duckdb::duckdb())
@@ -138,7 +189,7 @@ DBI::dbWriteTable(con, "cars", mtcars)
 D <- design_matrix(~ wt + factor(cyl), con, table = "cars")
 mpg <- with(D, mpg)
 
-out <- design_fuse({ robust(D, mpg) })
+out <- robust(D, mpg)
 cbind(beta = drop(out$beta), se = sqrt(diag(out$vcov)))
 ```
   ]
@@ -168,7 +219,9 @@ pd.DataFrame({"beta": out["beta"], "se": np.sqrt(np.diag(out["vcov"]))}, index=R
 
 In R the block returns its last expression. In Python, `out.output()` names the results, which are ready when the block ends. Only what these results need is computed.
 
-Operations on ordinary numbers run at once, as usual. Results of the block are not numbers yet. In R, a function that XtX does not know, such as one of another package, gets their values, and so does a condition. In Python, `out.compute(x)` gives the value of `x` (in R, `design_compute(x)`). `design_explain(x)` or `out.explain(x)` shows how `x` will be computed. Leave the data unchanged until the block ends. In Python, blocks cannot be nested.
+In R, use simple local assignments and direct calls to supported functions. Put helper calls, loops, conditions and changes to parts of an object outside the braces. A helper can wrap the whole block, as `robust()` does. In Python, blocks cannot be nested. Keep inputs unchanged until the block ends.
+
+Use `design_compute(x)` in R or `out.compute(x)` in Python to obtain an intermediate value. To inspect the plan, use `design_explain(x)` or `out.explain(x)`.
 
 = Named results
 
@@ -182,7 +235,7 @@ z <- design_fuse(
     xty = crossprod(D, mpg),
     b = solve(xtx, xty),
     rss = sum((mpg - D %*% b)^2),
-    meat = crossprod(D, weights = (mpg - D %*% b)^2)
+    meat = crossprod(D, D * ((mpg - D %*% b)^2))
 )
 all.equal(z$rss, out$rss)
 ```
@@ -202,16 +255,15 @@ np.allclose(z["rss"], out["rss"])
   ]
 ]
 
-This form is for databases: in memory, the operations run one after the other. A step inside an expression is not shared. `sum((y - mean(y))^2)` takes two queries and shares only the first, so write `m = mean(y), tss = sum((y - m)^2)`.
+Named expressions in R and keyword callbacks in Python run directly in the order supplied. Each database operation issues its own queries. Evaluation stops at the first error.
 
-= What shares a query
+= What work can be shared?
 
-Operations share a query only if they read the same rows of the same table. A design leaves out its rows with missing values, so designs with other missing values have other rows. Among them, these share a query:
+- *Common subexpression elimination* reuses a calculation such as `exp(eta)` when it occurs several times with the same operands in a row program. Writing the calculation once and naming it can make the code easier to read.
+- *Shared evaluation* computes several results together. A loss and a gradient can use the same prediction while traversing a batch of rows.
+- *SQL generation* can put several reductions in a single query when they belong to one mathematical program over the same source. XtX no longer merges independently generated SQL statements. The database decides how many scans a query requires.
 
-- Sums by the factors of the designs, when their levels have at most 10,000 combinations.
-- Sums by the same groups, such as weighted and unweighted sums of one design.
-
-Otherwise a shared query would compute sums that nobody reads, so `design_fuse()` sends separate ones. For a design of three factors with 100 levels each, $X^top X$ and $X^top y$ are two queries, because $X^top X$ needs the pairs of factors and $X^top y$ needs each factor. In a block, `design_explain(x, details = TRUE)` or `out.explain(x, details=True)` shows the queries.
+Prepared DuckDB functions use the row program directly. For eligible DuckDB blocks, this path is experimental. Enable it with `options(xtx.sql_rows = TRUE)` in R or `XTX_SQL_ROWS=1` in Python. A block can still run separate operations. Inspect the planned SQL with `design_explain(x, details = TRUE)` or `out.explain(x, details=True)`.
 
 = Compressing the rows
 
@@ -220,7 +272,7 @@ When many rows have the same predictors, ask for one query that groups them. XtX
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-compressed <- design_fuse({ robust(D, mpg) }, compress = TRUE)
+compressed <- robust(D, mpg, compress = TRUE)
 all.equal(compressed, out)
 ```
   ]
@@ -238,7 +290,7 @@ Compression needs DuckDB or Parquet data, a block in braces or a `with` statemen
 
 = Demeaned variables
 
-A block can subtract the means of a grouping without writing the demeaned rows. For a database, the block below is one query, and only the final $p times p$ matrix comes back. It gives the cross-product of the sums by `h` of the variables demeaned by `g`:
+A block can subtract the means of a grouping without writing the demeaned rows. The database can compute the grouped sums and return only the final $p times p$ matrix. It gives the cross-product of the sums by `h` of the variables demeaned by `g`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

@@ -111,6 +111,11 @@ expect_equal(compact$sums$y, c(4, 2))
 
 expect_equal(gram_operator(D, rhs = w)$transpose, drop(crossprod(X, w)))
 expect_equal(gram_operator(D, w)$mult(rep(1, ncol(X))), drop(crossprod(X, w * rowSums(X))))
+products <- function(X, y) list(score = crossprod(X, y))
+bind <- design_compile(products, fixed = "y", coefficients = NULL)
+step <- design_prepare(products, D, fixed = list(y = d$y), coefficients = NULL)
+expect_equal(step()$score, as.numeric(crossprod(X, d$y)))
+expect_equal(bind(D, list(y = d$y))(), step())
 options(op)
 
 expect_equal(design_fuse({A <- crossprod(D); design_compute(A)}), crossprod(D))

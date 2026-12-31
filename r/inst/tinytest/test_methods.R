@@ -16,6 +16,8 @@ expect_equal(
         "gram_diagonal",
         "quadratic_diagonal",
         "design_fuse",
+        "design_compile",
+        "design_prepare",
         "design_compute",
         "design_explain",
         "gram_operator",

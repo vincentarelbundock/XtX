@@ -13,6 +13,7 @@ remotes::install_github("vincentarelbundock/XtX/r")
 
 ```r
 library(XtX)
+options(xtx.threads = 1L)
 
 dat <- transform(mtcars, cyl = factor(cyl), gear = factor(gear))
 D <- design_matrix(~ cyl * hp + gear, dat)
@@ -35,8 +36,14 @@ cbind(fit = yhat, se = se)
 # Column means by group
 design_statistic(D, "mean", by = dat$am)
 
-# Number of threads
-options(xtx.threads = 4)
+# Reuse the same loss and gradient at different coefficients
+least_squares <- function(X, b, y) {
+    e <- as.vector(X %*% b) - y
+    list(loss = sum(0.5 * e * e), gradient = crossprod(X, e))
+}
+evaluate <- design_prepare(least_squares, D, fixed = list(y = dat$mpg))
+evaluate(b = numeric(ncol(D)))
+evaluate(b = unname(coef(mod)), outputs = "loss")
 ```
 
 The [guide for R](https://vincentarelbundock.github.io/XtX/r.html) covers least squares, groups, databases and the other operations.
@@ -52,6 +59,7 @@ import numpy as np
 import pandas as pd
 import XtX
 from formulaic import model_matrix
+XtX.options(threads=1)
 
 df = pd.DataFrame({
     "y": np.random.normal(size=1000),
@@ -81,12 +89,31 @@ se = np.sqrt(XtX.quadratic_diagonal(D_new, V))
 
 # Column sums by group
 XtX.design_statistic(D, "sum", by="g")
+```
 
-# Number of threads
-XtX.options(threads=4)
+For repeated evaluations, define the function in a Python source file so
+XtX can inspect it. With the design and response above, prepare it once
+and request just the loss at a trial point.
+
+```python
+def least_squares(X, b, y):
+    e = X @ b - y
+    return dict(loss=np.sum(0.5 * e * e), gradient=X.T @ e)
+
+evaluate = XtX.design_prepare(least_squares, D, fixed={"y": y})
+initial = evaluate(b=np.zeros(D.p))
+trial = evaluate(b=beta, outputs="loss")
 ```
 
 The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) covers least squares, groups, databases and the other operations.
+
+## Reusing a calculation
+
+`design_prepare()` binds a function to one dataset. Use `design_compile()`
+to bind the same function to different datasets, including DuckDB tables.
+For a single calculation, `design_fuse()` can share work inside a block.
+Named calls run in order and send separate database queries. See
+[the examples](https://vincentarelbundock.github.io/XtX/fused-operations.html).
 
 ## More
 

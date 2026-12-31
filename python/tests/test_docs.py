@@ -30,11 +30,14 @@ def test_docstring_examples(test):
 
 
 @pytest.mark.parametrize("path", ["README.md", "python/README.md", "website/python.typ"])
-def test_blocks_of_a_page(path):
+def test_blocks_of_a_page(path, tmp_path):
     # the blocks of a page share one namespace, as a reader's session does
     ns = {}
     text = (ROOT / path).read_text()
-    for block in re.findall(r"```python\n(.*?)```", text, re.S):
+    for i, block in enumerate(re.findall(r"```python\n(.*?)```", text, re.S)):
         if "import duckdb" in block:
             pytest.importorskip("duckdb")
-        exec(compile(block, path, "exec"), ns)
+        # Prepared functions inspect the file containing the definition.
+        source = tmp_path / f"example_{i}.py"
+        source.write_text(block, encoding="utf-8")
+        exec(compile(block, source, "exec"), ns)

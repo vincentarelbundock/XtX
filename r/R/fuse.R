@@ -17,8 +17,8 @@
 #'
 #' Keep helper calls, loops, conditions and changes to parts of an object
 #' such as `A[1, 1] <- 0` outside the block. A helper can wrap the whole
-#' `design_fuse()` call. For an iterative fit, put the block inside the
-#' loop and check convergence after the block returns.
+#' `design_fuse()` call. For repeated row calculations, see [design_prepare()]
+#' and [design_compile()]. Keep the convergence check in the caller.
 #'
 #' `design_compute(x)` computes and keeps a result explicitly.
 #' `design_explain(x)` reports the operations needed for `x` without running

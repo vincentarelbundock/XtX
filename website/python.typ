@@ -260,7 +260,7 @@ A design is a matrix for linear algebra, and not an array. `@`, `np.dot()`, `np.
 
 = Several results at once
 
-#link("reference/python/XtX.design_fuse.html")[`XtX.design_fuse()`] runs a block of ordinary code, and computes its products together. In memory this avoids storing intermediate vectors. In a database it saves queries.
+#link("reference/python/XtX.design_fuse.html")[`XtX.design_fuse()`] records a block of algebra. Related products can share a prediction or a pass over the rows. In DuckDB, query sharing depends on whether those products form a single supported calculation.
 
 ```python
 with XtX.design_fuse() as z:
@@ -269,7 +269,7 @@ with XtX.design_fuse() as z:
 np.sqrt(np.diag(bread @ z["meat"] @ bread)).round(4)   # robust standard errors
 ```
 
-`z.output()` names the results to keep, and they are ready after the block. The results can also be functions, whose arguments name earlier results:
+`z.output()` names the results to keep, and they are ready after the block. Alternatively, give functions by keyword. They run in order and issue their own queries. Their arguments name earlier results.
 
 ```python
 z = XtX.design_fuse(
@@ -279,7 +279,7 @@ z = XtX.design_fuse(
 np.allclose(z["b"], beta)
 ```
 
-See #link("fused-operations.html")[Fused operations].
+For repeated calls, bind a function to data with `XtX.design_prepare()` or reuse a plan across datasets with `XtX.design_compile()`. See #link("fused-operations.html")[Fused operations].
 
 #link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
 

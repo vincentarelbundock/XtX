@@ -106,8 +106,13 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
 
 = Several results at once
 
+Here `fun(X, b, y)` returns a named loss and score as in #link("fused-operations.html")[Fused operations].
+
 #equivalents(
   [Block of code], [`design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e)) })`], [`with XtX.design_fuse() as out: e = y - D @ b; out.output(a=(e ** 2).sum(), b=D.T @ e)`],
+  [Prepare a function], [`step <- design_prepare(fun, D, fixed = list(y = y))`], [`step = XtX.design_prepare(fun, D, fixed={"y": y})`],
+  [Compile before binding], [`bind <- design_compile(fun, fixed = "y")` \ `step <- bind(D, fixed = list(y = y))`], [`plan = XtX.design_compile(fun, fixed="y")` \ `step = plan.bind(D, fixed={"y": y})`],
+  [Select an output], [`step(b = b, outputs = "loss")$loss`], [`step(b=b, outputs="loss")["loss"]`],
   [Named results], [`design_fuse(a = crossprod(D), b = solve(a, crossprod(D, y)))`], [`XtX.design_fuse(a=lambda: D.crossprod(), b=lambda a: np.linalg.solve(a, D.T @ y))`],
   [Value or plan of `x`, inside a block], [`design_compute(x)`, `design_explain(x)`], [`out.compute(x)`, `out.explain(x)`],
   [Sum over batches], [`design_reduce(s, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(s, lambda X, y: X.T @ y, "y")`],

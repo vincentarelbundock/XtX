@@ -195,7 +195,7 @@ They have the operations of this page, except that `within()` and new data need 
 
 = Several results at once
 
-#link("reference/r/design_fuse.html")[`design_fuse()`] runs a block of ordinary code, and computes its products together. In memory this avoids storing intermediate vectors. In a database it saves queries.
+#link("reference/r/design_fuse.html")[`design_fuse()`] records a block of algebra. Related products can share a prediction or a pass over the rows. In DuckDB, query sharing depends on whether those products form a single supported calculation.
 
 ```r
 z <- design_fuse({
@@ -205,7 +205,7 @@ z <- design_fuse({
 sqrt(diag(bread %*% z$meat %*% bread))   # robust standard errors
 ```
 
-The value of the block is that of its last expression. Results can also be named, and then used by later ones: `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty))`. See #link("fused-operations.html")[Fused operations].
+Write simple assignments and direct calls in braces. Put helpers and control flow outside. The block returns its last expression. Named expressions run in order and issue their own queries. Later expressions can use earlier results, as in `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty))`. For repeated calls, bind a function to data with `design_prepare()` or reuse a plan across datasets with `design_compile()`. See #link("fused-operations.html")[Fused operations].
 
 #link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
 

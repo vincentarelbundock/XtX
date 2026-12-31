@@ -85,7 +85,9 @@ The calls are listed in #link("operations.html#products-and-sums")[R and Python 
 
 A #link("fused-operations.html")[`design_fuse()`] block records dependencies between operations on designs and evaluates the requested results. For example, a logistic regression step can share the predictor between a gradient and a Hessian.
 
-On supported local designs, a `design_fuse()` block can evaluate a predictor, row arithmetic, two crossproducts and an optional scalar sum together. The packages translate supported operations into instructions for the shared C evaluator. It computes a block of rows at a time and accumulates the products without returning full predictor and weight vectors. Expressions that need those vectors as outputs can use the ordinary graph operations.
+For repeated calls, `design_prepare()` binds an ordinary function to data. With `design_compile()`, the same function can be bound to different datasets. Both use row instructions from the block planner. Common subexpression elimination lets several outputs refer to the same instruction for a repeated calculation. Shared evaluation also allows distinct reductions to run together over the same rows.
+
+On supported local designs, a `design_fuse()` block can evaluate a predictor, row arithmetic, cross-products and sums together. The packages translate supported operations into instructions for the shared C evaluator. It computes a block of rows at a time and accumulates the products without returning full predictor and weight vectors. Expressions that need those vectors as outputs can use the ordinary graph operations.
 
 In the named form of `design_fuse()`, R evaluates expressions and Python calls keyword functions in the order supplied. Later operations can use earlier results (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). Separate remote operations issue separate statements, even when they read the same rows. XtX no longer merges SQL text.
 
@@ -238,7 +240,7 @@ Abbreviations:
   [`quadratic_diagonal`], [Dn], [S tables (under $2^23$ cells, $V$ in range, result finite; not for wide sparse rows with a symmetric $V$), else Rk], [S times $s^2$; else Rk], [as plain], [selected entries, combining repeats when safe and using BLAS panels for wide dense selections], [J],
   [`gram_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk], [Rk, the scaled entries squared], [as plain], [the parent's, then the columns], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
-  [Least squares moments], [`design_fuse()` with weighted products], [S on $[X, z]$ where supported], [separate products], [as plain], [separate products], [separate products. R can use J],
+  [Least squares moments], [`design_fuse()` with weighted products], [Shared row program where supported], [separate products], [as plain], [separate products], [separate products. R can use J],
   [`qr`], [Cholesky of $X'X$; centered (R and Py) when the first column is all ones, the rank is at least 2 and the estimated $kappa^2$ exceeds $10^6$], [Cholesky of $X'X$, centered when exact. Squares out of range: R a dense QR, Py columns scaled by powers of two (formed densely)], [as structured, with the scale], [as plain], [R: Cholesky, never centered. Py: dense], [R: Cholesky of the J product, never centered. Py: dense],
   [dense, sparse], [the stored matrix], [C fill; sparse from the row entries (Rk)], [R: J kernels. Py: fill times $s$], [as plain], [R: fill of the columns; sparse from the parent. Py: dense by blocks; no `to_sparse()`], [J. Py: no `to_sparse()`],
   [row subset], [rows copied], [the variables subset (a new design)], [the scale subset too], [composes], [rows of the parent], [rows of each design],

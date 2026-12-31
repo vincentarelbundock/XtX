@@ -289,7 +289,8 @@ db$y <- db$x + (db$f == "b") + rnorm(m)
 DBI::dbWriteTable(con, "d", db)
 
 D <- design_matrix(y ~ x + f, con, table = "d")
-z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, with(D, y))) })
+response <- with(D, y)
+z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, response)) })
 b <- drop(solve(z$xtx, z$xty))
 all.equal(b, coef(lm(y ~ x + f, db)), check.attributes = FALSE)
 ```
