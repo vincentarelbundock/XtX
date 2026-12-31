@@ -1,40 +1,188 @@
-# Prepared reductions experiment
+# Prepare ordinary estimator functions
 
-Can an estimator author express new row mathematics once and get near-native
-performance in both R and Python? Start with a private in-memory experiment
-on the existing tile interpreter. The current planner, public API, SQL and
-ordinary algebra stay in place. This branch starts at bcdb4323.
+This private experiment targets repeated evaluations on one in-memory
+design. Write the estimator's mathematics in R or Python, run it on a
+dense matrix to check the result, then prepare the **same function**
+for a local XtX design. Choose the required outputs at each call.
+
+The current public API, block planner and SQL paths stay in place.
+Preparation takes a function. It accepts no text specification.
+[Results and limitations](RESULTS.md) include one-time costs, warm
+performance and the comparison with downstream optimization.
+
+## R
+
+```r
+library(XtX)
+options(xtx.threads = 1L)
+
+logistic <- function(X, b, y) {
+    eta <- as.vector(X %*% b)
+    p <- plogis(eta)
+    q <- plogis(-eta)
+    list(gradient = crossprod(X, (1 - y) * p - y * q),
+         hessian = crossprod(X, X * (p * q)))
+}
+
+M <- model.matrix(~ wt + factor(cyl), mtcars)
+X <- design_matrix(~ wt + factor(cyl), mtcars)
+b <- rep(0, ncol(M))
+y <- mtcars$am
+reference <- logistic(M, b, y)
+step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y))
+both <- step(b = b)
+only_score <- step(b = b, outputs = "gradient")
+stopifnot(isTRUE(all.equal(both$gradient, as.vector(reference$gradient))),
+          isTRUE(all.equal(both$hessian, unname(reference$hessian))))
+```
+
+## Python
+
+Save the function in a source file so Python can inspect it.
+
+```python
+import numpy as np
+from scipy.special import expit
+import XtX
+from XtX._prepared import prepare
+
+XtX.options(threads=1)
+
+def logistic(X, b, y):
+    eta = X @ b
+    p = expit(eta)
+    q = expit(-eta)
+    return dict(gradient=X.T @ ((1 - y) * p - y * q),
+                hessian=X.T @ ((p * q)[:, None] * X))
+
+M = np.column_stack([np.ones(20), np.linspace(-1, 1, 20)])
+X = XtX.from_array(M)
+b = np.zeros(M.shape[1])
+y = np.arange(20, dtype=float) % 2
+reference = logistic(M, b, y)
+step = prepare(logistic, X, fixed={"y": y})
+both = step(b=b)
+only_score = step(b=b, outputs="gradient")
+for name in reference:
+    np.testing.assert_allclose(both[name], reference[name], atol=1e-12)
+```
+
+[compare.py](compare.py) includes both languages with a likelihood,
+case weights and offsets. [fit.R](fit.R) also shows Poisson, a line
+search and a comparison with `XtX.fit`'s `xo_products()`.
 
 ## Contract
 
-One specification describes a projection, row arithmetic and a choice of
-three reductions. The following example gives the negative log likelihood
-for a binary response and its first two derivatives.
+- Declare the design as `X` and the coefficient vector as `b` or specify
+  a different name with `coefficients`. Pass fixed columns once in `fixed`.
+  Declare other row vectors by name with `rows`. All are required, named
+  inputs on every prepared call except the fixed data and design.
+- Use ordinary vectors of length `p` for coefficients and `n` for rows.
+  A column matrix can change broadcasting in NumPy or fail in R and is
+  rejected. Use double precision for dense comparisons. XtX converts
+  numeric inputs to doubles for arithmetic, including integers, without
+  emulating host integer overflow, narrow dtypes or array subclasses.
+- By default the step returns every output in declaration order. Select
+  any nonempty subset by name. Output shapes are a scalar, a length-`p`
+  vector and a symmetric `p` by `p` matrix. R's single-column score is
+  returned as a vector and array labels are omitted. Results are owned
+  independently of subsequent calls.
+- The design and fixed data are snapshotted. Changing the originals
+  cannot change a prepared result. All dynamic shapes are checked.
+  Numerical checks and arithmetic for unrequested outputs are skipped.
+  Every invocation has its own scratch and publishes only complete results.
 
-```text
-eta = project(X, b) + offset
-p = expit(eta)
-q = expit(-eta)
-loss = a * (y * softplus(-eta) + (1 - y) * softplus(eta))
-u = a * ((1 - y) * p - y * q)
-w = a * p * q
-output value = sum(loss)
-output gradient = transpose(X, u)
-output hessian = contract(X, w, X)
+## Which functions work
+
+The front ends read a restricted, straight-line subset of ordinary host
+syntax. Neither invokes the estimator during preparation. Use simple
+assignments to fresh names and finish with a named list or dictionary of
+reductions. Use one projection and at most one reduction of each kind.
+Output labels are ASCII identifiers up to 63 bytes.
+
+| Operation | R | Python |
+|---|---|---|
+| Project | `as.vector(X %*% b)` or `drop(X %*% b)` | `X @ b` |
+| Arithmetic | `+ - * /`, unary minus, parentheses | Same |
+| Unary math | `exp log log1p expm1 sqrt abs` | NumPy equivalents |
+| Sigmoid | `plogis(z)` | `expit(z)` from SciPy |
+| Pairwise maximum | `pmax(x, y)` | `np.maximum(x, y)` |
+| Scalar reduction | `sum(v)` | `np.sum(v)` |
+| Score | `crossprod(X, u)` | `X.T @ u` |
+| Weighted Gram | `crossprod(X, X * w)` | `X.T @ (w[:, None] * X)` |
+
+Arbitrary helpers, control flow, masked function names, implicit captures,
+defaults and variadic parameters are outside the contract. The R front
+end inspects the function body and accepts direct calls with trusted
+base or stats bindings. Python needs an undecorated `def` with retrievable
+source. It checks the parsed syntax against the loaded code. Interactive,
+generated or edited definitions may be rejected. Neither host attempts
+a fallback that silently runs an unsupported function.
+
+## Execution and numerical behavior
+
+The two translators produce the same typed operations. The
+[C compiler](../../c/src/recipe.c) validates row and scalar dependencies
+and traces each of at most seven output subsets backwards. It stores
+compact instruction arrays with active input slots. The limits are 128
+row instructions and 128 inputs and constants combined. No model name
+or distribution family enters the compiler.
+
+The existing [tile interpreter](../../c/src/tiles.c) binds fresh buffers
+for each call. A value-only call has no derivative buffers. A gradient
+needs no Gram buffer. Hessian-only requests still use a scratch gradient
+in the second-order tile interface. A dead projection can use a zero
+coefficient placeholder. The implementation also repeats some layout
+and range checks, including a dense design scan.
+
+The estimator author chooses the loss, signs and statistical domain.
+For example, explicitly mask a zero-weight predictor before an exponential
+can overflow. Active domain errors, nonfinite values and unsupported
+product ranges fail the call. Tiny derivative multipliers can trigger a
+retry in three magnitude ranges, scaled by exact powers of two. The
+scalar sum counts once. This can cost four passes.
+
+Evaluating both logistic tails preserves representable derivatives even
+when the probability on the other side rounds to one. The prepared
+sigmoid can preserve a negative tail beyond the range of a host's
+reciprocal formula. A literal `p * (1 - p)` still produces zero when
+`p` rounds to one. The implementation preserves the predictor's addition
+order across output choices. Reductions can still round differently with
+other BLAS libraries, worker counts or design layouts.
+
+## Reproduction
+
+Use a Linux checkout with the package build dependencies. The shell
+commands below start from the repository root. The two benchmark hosts
+run one after the other with the same thread budget. Keep other builds
+and tests off the machine during timing.
+
+```sh
+ulimit -c 0
+mkdir -p .arch/lib
+export R_LIBS="$PWD/.arch/lib" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+make sync-check
+make install
+make py-install
+Rscript tools/test-r.R 4
+PYTEST_XDIST_AUTO_NUM_WORKERS=2 make py-test
+cc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -Ic/include tools/test-recipe.c c/src/recipe.c -o .arch/check
+ASAN_OPTIONS=detect_leaks=0 .arch/check
+python/.venv/bin/python notes/architecture/compare.py
+bash notes/architecture/memory.sh
+python/.venv/bin/python notes/architecture/profile.py
+METHODS="dispatch block prepared native" bash notes/architecture/bench.sh --smoke
+METHODS="dispatch block prepared native" SKIP_SLOW=1 \
+    bash notes/architecture/bench.sh > .arch/grid.tsv
+OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2 \
+    Rscript notes/architecture/series.R > .arch/series.tsv
 ```
 
-The compiler reads a closed vocabulary. It never evaluates text as R,
-Python or SQL. Bind the design and fixed columns once. Pass coefficients,
-offsets, case weights and the names of the desired outputs at invocation.
-An unrequested output must not evaluate its arithmetic. A line search
-requesting only the value should never allocate the Hessian.
+For the downstream comparison also run
+`Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R`. The file
+argument points at a local downstream checkout. The script reads it and
+uses its objective functions in a separate environment.
 
-## Evaluation
-
-- Compare against independent dense answers, tiny logistic tails, a second
-  objective, signed curvature, dynamic inputs and inactive invalid expressions.
-- Measure preparation separately from warm calls. Compare the full step
-  with ordinary code and the existing block at equal XtX and BLAS budgets.
-  Include small designs and large factor models.
-- Evaluate fast and safe alternatives before considering a public interface.
-  A successful experiment alone does not justify removing the planner.
+See [measurements and limits](RESULTS.md) for comparator definitions,
+raw data and which parts of the larger proposal remain untested.
