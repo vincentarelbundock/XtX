@@ -1,7 +1,7 @@
 ## Compare batches of changing coefficients, including a fresh preparation
 ## in each batch. The design stays fixed. No linear system is solved.
 library(XtX)
-options(xtx.threads = 4L)
+options(xtx.threads = as.integer(Sys.getenv("OMP_NUM_THREADS", "1")))
 n <- 5000000L
 set.seed(33)
 data <- data.frame(x = rnorm(n), f = factor(sample(rep_len(1:100, n))))
@@ -12,16 +12,11 @@ logistic <- function(X, b, y) {
     mu <- plogis(as.vector(X %*% b))
     list(gradient = crossprod(X, y - mu), hessian = crossprod(X, X * (mu * (1 - mu))))
 }
-block <- function(b) {
-    design_fuse({
-        mu <- plogis(X %*% b)
-        list(gradient = crossprod(X, y - mu), hessian = crossprod(X, X * (mu * (1 - mu))))
-    })
-}
+dispatch <- function(b) logistic(X, b, y)
 elapsed <- function(start) 1000 * as.numeric(difftime(Sys.time(), start, units = "secs"))
 batch <- function(prepared) {
     t0 <- Sys.time()
-    step <- if (prepared) XtX::design_prepare(logistic, X, fixed = list(y = y)) else block
+    step <- if (prepared) XtX::design_prepare(logistic, X, fixed = list(y = y)) else dispatch
     setup <- elapsed(t0)
     times <- numeric(25)
     checksum <- 0
@@ -35,9 +30,9 @@ batch <- function(prepared) {
 cat("iteration\tmethod\tsetup_ms\tfirst_ms\tfive_ms\ttotal_ms\tchecksum\n")
 for (i in 0:17) {
     result <- list()
-    for (method in if (i %% 2) c("block", "prepared") else c("prepared", "block")) {
+    for (method in if (i %% 2) c("dispatch", "prepared") else c("prepared", "dispatch")) {
         result[[method]] <- batch(method == "prepared")
         cat(paste(i, method, paste(result[[method]], collapse = "\t"), sep = "\t"), "\n", sep = "")
     }
-    stopifnot(isTRUE(all.equal(result$prepared["checksum"], result$block["checksum"], tolerance = 1e-10)))
+    stopifnot(isTRUE(all.equal(result$prepared["checksum"], result$dispatch["checksum"], tolerance = 1e-10)))
 }

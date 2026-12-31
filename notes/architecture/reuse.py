@@ -30,12 +30,6 @@ def factored(X, b, y):
     return dict(value=np.sum(mu - y * eta), gradient=X.T @ (mu - y), hessian=X.T @ (mu[:, None] * X))
 
 
-def block(fn, b):
-    with XtX.design_fuse() as out:
-        out.output(**fn(X, b, y))
-    return dict(out)
-
-
 rng = np.random.default_rng(33)
 n = 200000
 d = pd.DataFrame(dict(x=rng.normal(size=n), f=pd.Categorical(rng.permutation(np.arange(n) % 100))))
@@ -44,7 +38,8 @@ y = rng.poisson(np.exp(0.3 * d.x.to_numpy())).astype(float)
 B = rng.normal(size=(reps + 2, X.shape[1])) / 10
 calls = dict(prepared_repeated=XtX.design_prepare(repeated, X, fixed={"y": y}),
              prepared_factored=XtX.design_prepare(factored, X, fixed={"y": y}),
-             block_repeated=lambda b: block(repeated, b), block_factored=lambda b: block(factored, b))
+             dispatch_repeated=lambda b: repeated(X, b, y),
+             dispatch_factored=lambda b: factored(X, b, y))
 print("build\tlang\tthreads\tround\tmethod\tcall_ms\tchecksum\tmax_scaled_error")
 for i, b in enumerate(B, -1):
     results, times = {}, {}

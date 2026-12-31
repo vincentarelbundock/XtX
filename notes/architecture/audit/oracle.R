@@ -45,8 +45,7 @@ for (label in names(cases)) for (nt in c(1L, 4L)) {
         worst <- max(worst, check(one))
     }
     direct <- products(A, design_matrix(Z), u, w)
-    block <- design_fuse({list(g = crossprod(A, u), H = crossprod(A, A * w))})
-    cat("R", label, nt, max(worst, check(direct), check(block)), "\n")
+    cat("R", label, nt, max(worst, check(direct)), "\n")
 }
 
 options(xtx.threads = 1L)

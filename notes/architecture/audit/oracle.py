@@ -85,9 +85,7 @@ def run(data, ref):
                 for k in names:
                     np.testing.assert_array_equal(one[k], step(u=u, w=w, outputs=names)[k])
             direct = products(a, XtX.from_array(Z), u, w)
-            with XtX.design_fuse() as scope:
-                scope.output(g=a.T @ u, H=a.T @ (w[:, None] * a))
-            print("Python", label, threads, max(worst, check(direct, ref), check(dict(scope), ref)))
+            print("Python", label, threads, max(worst, check(direct, ref)))
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ candidate <- function() {
     tmp <- tempfile("fit-", tmpdir = dir)
     dir.create(tmp)
     on.exit(unlink(tmp, recursive = TRUE))
-    for (sub in c("R", "man", "inst/tinytest")) dir.create(file.path(tmp, sub), recursive = TRUE)
+    for (sub in c("R", "man", "inst/tinytest", "notes")) dir.create(file.path(tmp, sub), recursive = TRUE)
     patch <- file.path(dir, "XtX.fit.patch")
     files <- sub("^--- a/", "", grep("^--- a/", readLines(patch), value = TRUE))
     files <- unique(c(files, file.path("R", list.files(file.path(source, "R"), pattern = "[.]R$"))))

@@ -8,12 +8,12 @@ Check the package paths printed by the workers.
 ```sh
 ulimit -c 0
 bash notes/architecture/bench.sh --smoke
-R_LIBS="$MAIN_LIB" PYTHON="$MAIN_PYTHON" REVISION=main METHODS="dispatch block" \
+R_LIBS="$MAIN_LIB" PYTHON="$MAIN_PYTHON" REVISION=main METHODS="dispatch" \
     bash notes/architecture/bench.sh --smoke
 ```
 
-Use `METHODS="dispatch block prepared native"` to include the R tile
-callback. The Python workers run the first three methods. Use one method
+Use `METHODS="dispatch prepared native"` to include the R tile
+callback. Python runs dispatch and prepared. Use one method
 and one output per process to isolate peak memory. `SKIP_SLOW=1` skips full
 ordinary dense steps in Python on either build.
 
@@ -24,6 +24,27 @@ run the reference first and pass the same fresh `XTX_TRACE` path to both
 processes for each case. The standalone `--dense` comparison needs no trace.
 The separate preparation and output selection diagnostics require a build
 with `design_compile` and `design_prepare`.
+
+The current scripts compare ordinary dispatch with prepared calls. The
+two roots scripts request one result at a time from a prepared function.
+The reuse and series scripts use ordinary dispatch as the baseline.
+The dense Python reference uses NumPy and ordinary calls. Do not use
+`--skip-ordinary` on that reference if you want a second method.
+Only the R fit reference calls the historical XtX.fit objective on main.
+
+## Structural checks
+
+```sh
+ulimit -c 0
+export R_LIBS="$PWD/.arch/lib" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+Rscript --vanilla notes/architecture/audit/fusion.R
+python/.venv/bin/python notes/architecture/audit/oracle.py
+```
+
+The first script counts reductions in prepared programs and scans in
+DuckDB plans. The second checks ordinary and prepared results against
+exact rational products and checks grouped scores and clustered products.
+It covers one and four XtX threads and invokes the R oracle itself.
 
 ## Historical results
 

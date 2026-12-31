@@ -25,22 +25,11 @@ X <- design_matrix(~ x + f, d)
 y <- as.double(rpois(n, exp(0.3 * d$x)))
 B <- matrix(rnorm(ncol(X) * (reps + 2L)) / 10, ncol(X))
 bind <- function(fun) design_prepare(fun, X, fixed = list(y = y))
-# The R block keeps the one-column predictor. as.vector() would force it
-# before the graph can combine all three reductions.
 calls <- list(
     prepared_repeated = bind(repeated),
     prepared_factored = bind(factored),
-    block_repeated = function(b) design_fuse({
-        eta <- X %*% b
-        list(value = sum(exp(eta) - y * eta), gradient = crossprod(X, exp(eta) - y),
-             hessian = crossprod(X, X * exp(eta)))
-    }),
-    block_factored = function(b) design_fuse({
-        eta <- X %*% b
-        mu <- exp(eta)
-        list(value = sum(mu - y * eta), gradient = crossprod(X, mu - y),
-             hessian = crossprod(X, X * mu))
-    })
+    dispatch_repeated = function(b) repeated(X, b, y),
+    dispatch_factored = function(b) factored(X, b, y)
 )
 clock <- function() 1000 * as.numeric(Sys.time())
 cat("build\tlang\tthreads\tround\tmethod\tcall_ms\tchecksum\tmax_scaled_error\n")

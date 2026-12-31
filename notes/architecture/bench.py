@@ -63,15 +63,6 @@ def dispatch(full):
     return dict(gradient=X.T @ (y - expit(X @ b)))
 
 
-def block(full):
-    with XtX.design_fuse() as out:
-        mu = expit(X @ b)
-        out.output(gradient=X.T @ (y - mu))
-        if full:
-            out.output(hessian=X.T @ ((mu * (1 - mu))[:, None] * X))
-    return dict(out)
-
-
 def prepared(full):
     return step(b=b) if full else step(b=b, outputs="gradient")
 
@@ -85,7 +76,7 @@ def split(full):
     return {**step(b=b, outputs="gradient"), **step(b=b, outputs="hessian")}
 
 
-calls = dict(dispatch=dispatch, block=block, prepared=prepared, plain=plain, split=split)
+calls = dict(dispatch=dispatch, prepared=prepared, plain=plain, split=split)
 if not methods or set(methods) - calls.keys():
     raise ValueError(f"Expected methods from {list(calls)}.")
 assert set(outputs) <= {"gradient", "full"} and reps > 0

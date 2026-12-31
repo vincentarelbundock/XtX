@@ -210,7 +210,19 @@
      }
      ## DuckDB can materialize a complete Arrow result before returning
      ## the first batch. Keep unweighted SQL moments in the database.
-@@ -41,6 +44,10 @@
+@@ -32,15 +35,19 @@
+         (inherits(y, "xtx_column") || is.character(y) || inherits(y, "SQL"))
+     if (sql) {
+         response <- if (xf_is_column(y)) y else xf_remote_eval(X, y, environment(), sql_only = TRUE)
+-        z <- XtX::design_fuse({
+-            list(xtx = crossprod(X), xty = crossprod(X, response), yty = sum(response^2))
+-        })
++        ## Keep arbitrary response expressions on the database, including
++        ## those outside the prepared row language.
++        z <- list(xtx = crossprod(X), xty = crossprod(X, response), yty = sum(response^2))
+         if (length(z$xty) != p || length(z$yty) != 1L) stop("Supply one response per row.")
+         if (!is.finite(z$yty) || any(!is.finite(z$xty)) || any(!is.finite(z$xtx)))
+             stop("Non-finite Gaussian moments. Check the response and design.")
          m <- list(H = z$xtx, rhs = as.vector(z$xty), yy = as.numeric(z$yty),
                    totals = c(n = nrow(X), positive = nrow(X)))
      } else {
@@ -277,6 +289,19 @@
  before building xtx.fit.
 
  ## Installation
+@@ -155,10 +155,10 @@
+ `fit$passes` counts objective passes over the source. `fit$evaluations`
+ counts all trials including those on compressed rows.
+
+-Gaussian identity fits on streams and remote sources normally compute
++Gaussian identity fits on streams normally compute
+ crossproducts, the response sum of squares and row counts in one pass.
+ For an unscaled SQL design with a database response, no weights and no
+-offset, the database computes those quantities. Poor conditioning or
++offset, the database computes those quantities in separate queries. Poor conditioning or
+ near cancellation in the residual sum of squares triggers a QR replay.
+
+ The default remote GLM retains the initialization, alias handling and
 @@ -201,20 +201,21 @@
  Use `options(xtx.threads = 2L)` to request two workers. A single-threaded
  BLAS avoids competing thread pools.
@@ -308,24 +333,152 @@
  ```
 
  Custom `optimize_xtx()` objectives still see a
-@@ -236,11 +237,12 @@
+@@ -236,25 +237,29 @@
 
  ```r
  b <- numeric(ncol(D))
-+library(XtX)
- g <- XtX::design_groups(D, d$f)
- s <- XtX::design_fuse({
-     mu <- exp(D %*% b)
-     error <- mu - d$k
+-g <- XtX::design_groups(D, d$f)
+-s <- XtX::design_fuse({
+-    mu <- exp(D %*% b)
+-    error <- mu - d$k
 -    list(gradient = crossprod(D, error), diagonal = XtX::gram_diagonal(D, weights = mu),
-+    list(gradient = crossprod(D, error), diagonal = gram_diagonal(D, weights = mu),
-          curvature = mu, scores = crossprod(g, error * D))
- })
- A <- XtX::gram_operator(D, as.vector(s$curvature), ridge = 0.1)
-@@ -254,5 +256,5 @@
- XtX::design_fuse({
-     list(transpose = crossprod(D, cbind(1 - d$k, d$y)),
--         diagonal = XtX::gram_diagonal(D, weights = s$curvature))
-+         diagonal = gram_diagonal(D, weights = s$curvature))
- })
+-         curvature = mu, scores = crossprod(g, error * D))
+-})
+-A <- XtX::gram_operator(D, as.vector(s$curvature), ridge = 0.1)
+-direction <- A$precondition(-drop(s$gradient))
++scores <- function(X, b, y) {
++    mu <- exp(drop(X %*% b))
++    list(score = crossprod(X, mu - y))
++}
++bind <- XtX::design_compile(scores, fixed = "y")
++grouped <- bind(D, fixed = list(y = d$k), by = d$f)
++s <- grouped(b = b)
++cluster <- bind(D, fixed = list(y = d$k), by = d$f,
++                then = function(score) list(meat = crossprod(score)))
++meat <- cluster(b = b)$meat
++stopifnot(isTRUE(all.equal(meat, crossprod(s$score))))
++mu <- exp(drop(D %*% b))
++gradient <- step(b = b, outputs = "gradient")$gradient
++A <- XtX::gram_operator(D, mu, ridge = 0.1)
++direction <- A$precondition(-gradient)
+ A$mult(direction)
  ```
+
+ Weights apply to the Gram diagonal and leave both transpose products unchanged.
+
+ ```r
+-XtX::design_fuse({
+-    list(transpose = crossprod(D, cbind(1 - d$k, d$y)),
+-         diagonal = XtX::gram_diagonal(D, weights = s$curvature))
+-})
++list(transpose = crossprod(D, cbind(1 - d$k, d$y)),
++     diagonal = XtX::gram_diagonal(D, weights = mu))
+ ```
+
+ Build a new operator when weights change. See the historical
+--- a/R/xtx.fit-package.R
++++ b/R/xtx.fit-package.R
+@@ -13,7 +13,7 @@
+ #' functions: [XtX::design_matrix()], [XtX::design_matrices()], the base R methods of designs and
+ #' columns ([XtX::design_methods]: products, `qr()`, `with()`, row
+ #' subsets), [XtX::design_statistic()], [XtX::design_groups()] and
+-#' [XtX::design_fuse()].
++#' [XtX::design_compile()].
+ #' @useDynLib xtx.fit, .registration = TRUE, .fixes = "C_"
+ #' @keywords internal
+ #' @importFrom XtX design_groups design_matrices design_matrix design_statistic qr.coef
+--- a/man/xtx.fit-package.Rd
++++ b/man/xtx.fit-package.Rd
+@@ -20,7 +20,7 @@
+ functions: \code{\link[XtX:design_matrix]{XtX::design_matrix()}}, \code{\link[XtX:design_matrices]{XtX::design_matrices()}}, the base R methods of designs and
+ columns (\link[XtX:design_methods]{XtX::design_methods}: products, \code{qr()}, \code{with()}, row
+ subsets), \code{\link[XtX:design_statistic]{XtX::design_statistic()}}, \code{\link[XtX:design_groups]{XtX::design_groups()}} and
+-\code{\link[XtX:design_fuse]{XtX::design_fuse()}}.
++\code{\link[XtX:design_compile]{XtX::design_compile()}}.
+ }
+ \seealso{
+ Useful links:
+--- a/notes/benchmark-plans.R
++++ b/notes/benchmark-plans.R
+@@ -40,14 +40,17 @@
+     if (is.matrix(X)) X <- design_matrix(X)
+     vs <- lapply(1:10, function(i) rnorm(ncol(X)))
+     b <- vs[[1L]]
+-    evaluate <- function() design_fuse({
+-        e <- X %*% b
+-        list(gradient = crossprod(X, w * (e - d$y)), diagonal = gram_diagonal(X, w))
+-    })
++    score <- design_prepare(function(X, b, w, y) {
++        e <- drop(X %*% b)
++        list(gradient = crossprod(X, w * (e - y)))
++    }, X, fixed = list(w = w, y = d$y))
++    evaluate <- function() list(gradient = score(b = b)$gradient, diagonal = gram_diagonal(X, w))
++    grouped <- design_prepare(function(X, u) list(scores = crossprod(X, u)),
++                              X, fixed = list(u = Y[, 1L]), coefficients = NULL, by = d$f)
+     tests <- rbind(
+         compare("evaluate", function() {
+             e <- drop(X %*% b)
+-            list(gradient = crossprod(X, w*(e-d$y)), diagonal = gram_diagonal(X,w))
++            list(gradient = drop(crossprod(X, w*(e-d$y))), diagonal = gram_diagonal(X,w))
+         }, evaluate),
+         compare("products", function() list(transpose = crossprod(X,Y), diagonal = gram_diagonal(X,w)),
+                 function() {
+@@ -56,10 +59,8 @@
+                 }),
+         compare("scores", function() list(transpose = crossprod(X,Y), diagonal = gram_diagonal(X,w),
+                                           scores = design_statistic(X, "sum", by = d$f, weights = Y[,1L])),
+-                function() design_fuse({
+-                    list(transpose = crossprod(X,Y), diagonal = gram_diagonal(X,w),
+-                         scores = design_statistic(X, "sum", by = d$f, weights = Y[,1L]))
+-                })),
++                function() list(transpose = crossprod(X, Y), diagonal = gram_diagonal(X, w),
++                                scores = grouped()$scores)),
+         compare("10 products", function() list(gram_diagonal(X,w), lapply(vs, function(v) gram_operator(X,w)$mult(v))),
+                 function() { A <- gram_operator(X,w); list(A$diagonal, lapply(vs,A$mult)) }))
+     data.frame(design = key, tests)
+--- a/notes/benchmark-row-kernel.R
++++ b/notes/benchmark-row-kernel.R
+@@ -19,17 +19,14 @@
+     D <- X[[name]]
+     b <- runif(ncol(D), -.1, .1)
+     G <- if (is.matrix(D)) design_matrix(D) else D
+-    graph <- function() {
+-        result <- design_fuse({
+-            eta <- G %*% b
+-            p <- plogis(eta)
+-            list(value = sum(w * (log1p(exp(-abs(eta))) + ((1 - (eta < 0)) - y) * eta)),
+-                 gradient = crossprod(G, w * (p - y)),
+-                 hessian = crossprod(G, (w * p * (1 - p)) * G))
+-        })
+-        result$gradient <- drop(result$gradient)
+-        result
+-    }
++    step <- design_prepare(function(X, b, y, w) {
++        eta <- drop(X %*% b)
++        p <- plogis(eta)
++        list(value = sum(w * (log1p(exp(-abs(eta))) + ((1 - (eta < 0)) - y) * eta)),
++             gradient = crossprod(X, w * (p - y)),
++             hessian = crossprod(X, X * (w * p * (1 - p))))
++    }, G, fixed = list(y = y, w = w))
++    prepared <- function() step(b = b)
+     separate <- function() {
+         z <- F(drop(G %*% b), seq_along(y), 2L)
+         list(value = z$value, gradient = drop(crossprod(G, z$d1)),
+@@ -37,12 +34,12 @@
+     }
+     fit <- function() optimize_xtx(D, y, binomial(), "reduce", weights = w)
+     ref <- separate()
+-    val <- graph()
+-    stopifnot(isTRUE(all.equal(val, ref, tolerance = 1e-8)), fit()$converged)
+-    times <- microbenchmark(graph = graph(), separate = separate(), fit = fit(), times = 9L)
++    val <- prepared()
++    stopifnot(isTRUE(all.equal(val, ref, check.attributes = FALSE, tolerance = 1e-8)), fit()$converged)
++    times <- microbenchmark(prepared = prepared(), separate = separate(), fit = fit(), times = 9L)
+     ms <- tapply(times$time/1e6, times$expr, median)
+-    data.frame(design = name, n, p = length(b), graph_ms = ms[["graph"]],
+-               separate_ms = ms[["separate"]], speedup = ms[["separate"]] / ms[["graph"]],
++    data.frame(design = name, n, p = length(b), prepared_ms = ms[["prepared"]],
++               separate_ms = ms[["separate"]], speedup = ms[["separate"]] / ms[["prepared"]],
+                fit_ms = ms[["fit"]])
+ }
+ args <- commandArgs(TRUE)

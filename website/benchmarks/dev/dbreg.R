@@ -3,6 +3,7 @@
 # threshold, RSS and finite-sample corrections are identical in both arms.
 library(XtX)
 library(dbreg)
+options(xtx.threads = 1L)
 
 fit_ols <- getFromNamespace("fit_ols", "dbreg")
 compute_vcov <- getFromNamespace("compute_vcov", "dbreg")
@@ -12,35 +13,44 @@ xtx_fit <- function(con, method, pushdown = FALSE) {
     within <- method == "within"
     D <- design_matrix(if (within) ~ 0 + x + z else ~ x + z, con, table = "d")
     y <- with(D, y)
-    if (within || method == "cluster") g <- design_groups(D, "worker")
-    moments <- design_fuse({
-        Z <- cbind(D, y)
-        if (within) Z <- Z - g %*% design_statistic(Z, "mean", by = g)
-        list(S = crossprod(Z), groups = if (within) g$G)
-    })
-    S <- moments$S
+    Z <- cbind(D, y)
+    if (within) {
+        g <- design_groups(D, "worker", lazy = TRUE)
+        Z <- Z - g %*% design_statistic(Z, "mean", by = g)
+    }
+    S <- crossprod(Z)
     vars <- colnames(D)
     dimnames(S) <- rep(list(c(vars, "y")), 2)
     fit <- fit_ols(S, "y", vars, drop_collinear = TRUE)
     kept <- fit$x
     n <- nrow(D)
-    p <- length(kept) + if (within) moments$groups else 0
+    p <- length(kept) + if (within) g$G else 0
     df <- max(n - p, 1)
     meat <- NULL
-    if (method %in% c("hc1", "cluster")) {
+    if (method == "hc1") {
         X <- if (identical(kept, vars)) D else D[, kept, drop = FALSE]
         e <- y - X %*% fit$coef
-        if (method == "hc1") {
-            meat <- crossprod(X, weights = e * e)
-        } else if (pushdown) {
-            reduced <- design_fuse({list(meat = crossprod(crossprod(g, e * X)), groups = g$G)})
-            meat <- reduced$meat
-            attr(meat, "n_clusters") <- reduced$groups
+        meat <- crossprod(X, X * (e * e))
+    } else if (method == "cluster") {
+        ## Keep both arms on the same design even when the fit drops a column.
+        beta <- setNames(numeric(length(vars)), vars)
+        beta[kept] <- fit$coef
+        finish <- if (pushdown) function(score) list(meat = crossprod(score))
+        step <- design_prepare(function(X, b, y) {
+            e <- y - drop(X %*% b)
+            list(score = crossprod(X, e))
+        }, D, fixed = list(y = "y"), by = "worker", then = finish)
+        z <- step(b = beta)
+        if (pushdown) {
+            meat <- z$meat
+            groups <- design_groups(D, "worker", lazy = TRUE)$G
         } else {
-            scores <- design_fuse({crossprod(g, e * X)})
-            meat <- crossprod(scores)
-            attr(meat, "n_clusters") <- nrow(scores)
+            meat <- crossprod(z$score)
+            groups <- nrow(z$score)
         }
+        dimnames(meat) <- list(vars, vars)
+        meat <- meat[kept, kept, drop = FALSE]
+        attr(meat, "n_clusters") <- groups
     }
     V <- compute_vcov(if (within) "iid" else method, if (within) "demean" else "moments",
                       fit$bread, fit$rss, df, n, p, meat = meat)

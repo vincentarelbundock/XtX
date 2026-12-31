@@ -32,13 +32,15 @@ from pathlib import Path
 
 # Both processes inherit these numbers of threads. The libraries read them when they load, hence before the imports.
 # (DuckDB has its own: each connection below takes one thread, and one for reading files, where the default is 64.)
-os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2")
+os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
 
 import numpy as np
 import pandas as pd
 from formulaic import Formula, ModelSpec
 
 import XtX
+
+XtX.options(threads=1)
 
 # Terms: R, Python. An interaction comes with its main effects. f * g comes first in a formula (see above).
 TERMS = [("f * g", "f * g"), ("x", "x"), ("z", "z"), ("k", "k"), ("f", "f"), ("g", "g"), ("log(z)", "np.log(z)"),
@@ -93,8 +95,8 @@ MEMORY = [
     ("qr(D)$pivot - 1", "XtX.qr(D).pivot", "0"),
     ("qr.fitted(qr(D), y)", "XtX.qr(D).fitted(y)", "kappa * ay.max()"),
     ("is.na(qr.coef(qr(D), y))", "np.isnan(XtX.qr(D).coef(y))", "0"),
-    ("unlist(design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e), c = crossprod(D, w * e)) }))",
-     "flat(XtX.design_fuse(a=lambda: ((y - D @ b) ** 2).sum(), b=lambda: D.T @ (y - D @ b), c=lambda: D.T @ (w * (y - D @ b))))",
+    ("{ e <- y - D %*% b; unlist(list(a = sum(e^2), b = crossprod(D, e), c = crossprod(D, w * e))) }",
+     "residual_products(D, b, y, w)",
      "flat(dict(a=((ay + A @ ab) ** 2).sum(), b=A.T @ (ay + A @ ab), c=A.T @ (aw * (ay + A @ ab))))"),
     ("design_matrix(D, newlevel, na.action = na.omit) %*% b", "design(D.model_spec, newlevel) @ b", "A @ ab", r"\bf\b"),
 ]
@@ -115,8 +117,8 @@ REMOTE = [
     ("qr(D)$rank", "XtX.qr(D).rank", "0"),
     ("qr(D)$pivot - 1", "XtX.qr(D).pivot", "0"),
     ("rows(D %*% nona(qr.coef(qr(D), \"y\")))", "rows(D @ np.nan_to_num(XtX.qr(D).coef('y')))", "kappa * ay.max()"),
-    ("unlist(design_fuse({ e <- with(D, y) - D %*% b; list(a = sum(e^2), b = crossprod(D, e), c = colSums(D)) }))",
-     "flat(XtX.design_fuse(a=lambda: ((D.column('y') - D @ b) ** 2).sum(), b=lambda: D.T @ (D.column('y') - D @ b), c=lambda: D.sum()))",
+    ("{ e <- with(D, y) - D %*% b; unlist(list(a = sum(e^2), b = crossprod(D, e), c = colSums(D))) }",
+     "residual_products(D, b, D.column('y'))",
      "flat(dict(a=((ay + A @ ab) ** 2).sum(), b=A.T @ (ay + A @ ab), c=A.sum(0)))"),
     # (the table gains a row with a new level: these are the last operations)
     ("{ DBI::dbExecute(con, change); rows(D %*% b) }", "(con.execute(change), rows(D @ b))[1]", "(A @ ab).max()", r"\b[fg]\b"),
@@ -126,7 +128,7 @@ REMOTE = [
 # One line for each result: seed, number of the operation, then the values by rows (or "error" and the message).
 PRELUDE = """\
 suppressPackageStartupMessages({ library(XtX); library(splines) })
-options(xtx.threads = 2L, na.action = "na.omit")
+options(xtx.threads = 1L, na.action = "na.omit")
 invisible(Sys.setlocale("LC_COLLATE", "C"))  # (the order of text in Python)
 out <- file(OUT, "w")
 nona <- function(x) replace(x, is.na(x), 0)
@@ -175,6 +177,11 @@ def to_r(v):
 
 def flat(values):
     return np.concatenate([np.ravel(v) for v in values.values()])
+
+
+def residual_products(D, b, y, w=None):
+    e = y - D @ b
+    return flat(dict(a=(e ** 2).sum(), b=D.T @ e, c=D.sum() if w is None else D.T @ (w * e)))
 
 
 def rows(column):
@@ -235,6 +242,7 @@ def case(seed, kind, operations):
     (formula_r, formula), shared = draw(seed, kind)
     rng, d = np.random.default_rng([seed, 1]), shared["d"]
     env = {"np": np, "XtX": XtX, "flat": flat, "rows": rows, "design": design, "d": d}
+    env["residual_products"] = residual_products
     code = [f"d <- {to_r(d)}"]
     if kind == "memory":
         D = env["D"] = design(formula, d)

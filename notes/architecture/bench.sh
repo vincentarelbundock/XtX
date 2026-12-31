@@ -2,8 +2,8 @@
 # From the worktree root after installing both packages:
 #   bash notes/architecture/bench.sh --smoke
 #   THREADS=4 LANGUAGES=R bash notes/architecture/bench.sh f fg
-#   LANGUAGES=R METHODS='dispatch block prepared native' bash notes/architecture/bench.sh small
-#   REVISION=main METHODS='dispatch block' bash notes/architecture/bench.sh --smoke
+#   LANGUAGES=R METHODS='dispatch prepared native' bash notes/architecture/bench.sh small
+#   REVISION=main METHODS='dispatch' bash notes/architecture/bench.sh --smoke
 #   SKIP_SLOW=1 bash notes/architecture/bench.sh > measurements.tsv
 # One process per language, thread budget and case. To isolate a peak RSS:
 #   METHODS=prepared OUTPUTS=gradient bash notes/architecture/bench.sh 128
@@ -13,12 +13,12 @@ set -euo pipefail
 ulimit -v 33554432
 export MALLOC_ARENA_MAX=2 R_LIBS="${R_LIBS:-$PWD/.arch/lib}"
 export REVISION="${REVISION:-$(git rev-parse --short=12 HEAD)}" SMOKE=0
-export METHODS="${METHODS:-dispatch block prepared}" OUTPUTS="${OUTPUTS:-gradient full}"
+export METHODS="${METHODS:-dispatch prepared}" OUTPUTS="${OUTPUTS:-gradient full}"
 # Only R has a public native tile callback.
 python_methods=()
 for method in $METHODS; do
     case $method in
-        dispatch|block|prepared|plain|split) python_methods+=("$method") ;;
+        dispatch|prepared|plain|split) python_methods+=("$method") ;;
         native) ;;
         *) echo "Unknown method $method" >&2; exit 2 ;;
     esac

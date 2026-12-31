@@ -32,7 +32,7 @@ the XtX.fit checkout.
 | R/objective.R, xo_products, line 100 | Move the branching block into four ordinary functions. Select the function before compilation. The step returns loss and gradient, with the Hessian only when requested. Recompute a final predictor only when requested. |
 | R/optim.R, xo_problem, line 50 | Bind once for direct Newton, L-BFGS and FISTA. Keep penalty terms and line search in the solver. |
 | R/reduce.R, lines 71, 112 and 166 | Compile once per fit. Bind once for resident data, once per transient batch and again when compression replaces the source with a pattern table. |
-| R/gaussian_reduce.R, lines 20 and 35 | Compile projection-free weighted moments for batches. Keep the unweighted SQL block and the existing QR replay for ill-conditioned or near-exact fits. |
+| R/gaussian_reduce.R, lines 20 and 35 | Compile projection-free weighted moments for batches. Issue the three unweighted SQL reductions directly, keeping arbitrary response expressions on the database. Preserve QR replay for ill-conditioned or near-exact fits. |
 | R/reduce.R line 139 and R/optim_smooth.R line 115 | Use `crossprod(D, D * h)` on matrices and designs. |
 | inst/tinytest/test_reduce.R line 25 and test_joint_products.R line 87 | Update the weighted reference and exercise both output selections through a bound step. |
 
@@ -40,8 +40,11 @@ These are all three runtime blocks and both explicit weighted
 `crossprod()` calls under R/. The other diagonal calls in methods.R
 and optim_prox.R, matrix-free operators, custom objectives, formula
 fitting and remote column expressions retain their existing APIs.
-The patch updates the optimizer help and README. The two historical
-benchmark scripts under notes/ still measure blocks and are unchanged.
+The README now includes a grouped score example and a second-stage
+clustered product using `by` and `then`. The package and optimizer help,
+notes/benchmark-plans.R and notes/benchmark-row-kernel.R also move to
+public compiled or prepared functions. Historical timings describe
+the old implementations.
 
 ## Small numerical checks
 
@@ -60,7 +63,8 @@ differences observed using the candidate compiler were as follows.
 | Three-batch versus resident Poisson coefficients | 0 |
 | DuckDB Gaussian against lm.fit coefficients | 1.25e-16 |
 
-The rerun against the public exports reproduced these bounds.
+The rerun after removing capture used ordinary queries for the DuckDB fit.
+Its largest coefficient difference remained below 1.25e-16.
 All 12 resident solver fits converged. The script separately checks the
 logistic tails at ±40, a zero-weight row at 1000 and rejection of an
 overflowing Poisson start. The figures above are rounded up.

@@ -52,14 +52,6 @@ calls <- list(
     split.full = function() c(step(b = b, outputs = "gradient"), step(b = b, outputs = "hessian")),
     dispatch.gradient = function() list(gradient = crossprod(X, y - plogis(X %*% b))),
     dispatch.full = function() logistic(X, b, y),
-    block.gradient = function() design_fuse({
-        mu <- plogis(X %*% b)
-        list(gradient = crossprod(X, y - mu))
-    }),
-    block.full = function() design_fuse({
-        mu <- plogis(X %*% b)
-        list(gradient = crossprod(X, y - mu), hessian = crossprod(X, X * (mu * (1 - mu))))
-    }),
     prepared.gradient = function() step(b = b, outputs = "gradient"),
     prepared.full = function() step(b = b),
     native.gradient = function() .Call(native, X, b, y, threads, FALSE),

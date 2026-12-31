@@ -53,10 +53,6 @@ def evaluator(method, M, y):
 
     def evaluate(b, second):
         fn = logistic if second else trial
-        if method == "block":
-            with XtX.design_fuse() as out:
-                out.output(**fn(X, b, y))
-            return dict(out)
         return fn(X, b, y)
 
     return evaluate
@@ -112,7 +108,7 @@ def main():
     M[:, 0] = 1.
     eta = -0.3 + 0.4 * M[:, 1] - 0.6 * M[:, 2]
     y = rng.binomial(1, 1. / (1. + np.exp(-eta))).astype(float)
-    methods = ["numpy", "block"]
+    methods = ["numpy"]
     if not args.reference:
         methods.append("prepared")
     if not args.skip_ordinary:

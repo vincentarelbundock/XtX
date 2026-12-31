@@ -1,4 +1,4 @@
-## A block with no score. Use the same code with main and the draft.
+## Select one reduction without computing a score.
 library(XtX)
 threads <- as.integer(Sys.getenv("OMP_NUM_THREADS"))
 options(xtx.threads = threads)
@@ -10,10 +10,12 @@ M <- as.matrix(X)
 b <- seq(-0.3, 0.5, length.out = ncol(M))
 want <- exp(as.vector(M %*% b))
 ref <- list(total = sum(want), gram = unname(crossprod(M, M * want)))
-calls <- list(
-    total = function() design_fuse({sum(exp(X %*% b))}),
-    gram = function() design_fuse({crossprod(X, X * exp(X %*% b))})
-)
+step <- design_prepare(function(X, b) {
+    w <- exp(drop(X %*% b))
+    list(total = sum(w), gram = crossprod(X, X * w))
+}, X)
+calls <- list(total = function() step(b = b, outputs = "total")$total,
+              gram = function() step(b = b, outputs = "gram")$gram)
 cat("revision\tlang\tthreads\tround\toutput\tms\tmax_scaled_error\n")
 for (j in -1:31) {
     for (key in if (j %% 2L) names(calls) else rev(names(calls))) {

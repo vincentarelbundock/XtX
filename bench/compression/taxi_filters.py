@@ -14,6 +14,8 @@ from scipy.linalg import cho_solve
 
 import XtX
 
+XtX.options(threads=1)
+
 
 def fit(con, original):
     trips = con.read_parquet("cache/dbreg-taxi/nyc-taxi/**/*.parquet", hive_partitioning=True)
@@ -26,14 +28,17 @@ def fit(con, original):
             for name in ("tip_amount", "fare_amount")
         ) + ' AND s.passenger_count IS NOT NULL AND s."month" IS NOT NULL AND s.vendor_name IS NOT NULL'
     y = X.column("tip_amount")
-    with XtX.design_fuse(compress=True) as out:
-        L = np.linalg.cholesky(X.crossprod())
-        beta = np.linalg.solve(L.T, np.linalg.solve(L, X.T @ y))
-        out.output(L=L, beta=beta, meat=X.crossprod(weights=(y - X @ beta) ** 2))
-    bread = cho_solve((out["L"], True), np.eye(X.p))
-    se = np.sqrt(np.diag(bread @ out["meat"] @ bread.T) * X.n / (X.n - X.p))
+    cells = XtX.design_cells(X, y=y, yy=y * y)
+    A, counts, totals = cells["X"], cells["n"], cells["totals"]
+    L = np.linalg.cholesky(A.T @ (counts[:, None] * A))
+    beta = np.linalg.solve(L.T, np.linalg.solve(L, A.T @ totals["y"]))
+    eta = A @ beta
+    rss = totals["yy"] - 2 * eta * totals["y"] + counts * eta**2
+    meat = A.T @ (rss[:, None] * A)
+    bread = cho_solve((L, True), np.eye(X.p))
+    se = np.sqrt(np.diag(bread @ meat @ bread.T) * X.n / (X.n - X.p))
     assert X.n == 178_544_324 and len(X._log) == 1
-    return np.concatenate([out["beta"], se])
+    return np.concatenate([beta, se])
 
 
 if __name__ == "__main__":
