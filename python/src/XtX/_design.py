@@ -446,11 +446,14 @@ class Design(_LocalMatrix):
             self._cache["struct_ok"] = ok
         return ok
 
-    def _fill_rows(self, i0: int, i1: int) -> np.ndarray:
+    def _fill_rows(self, i0: int, i1: int, *, copy: bool = False) -> np.ndarray:
+        """Internal readers may borrow a matrix block. Public conversions need independent storage."""
         if self._scale is not None:
             return self._scale[i0:i1, None] * self._unscaled()._fill_rows(i0, i1)
-        if self._dense is not None:
-            return self._dense[i0:i1]
+        matrix = self._matrix_view()
+        if matrix is not None:
+            rows = matrix[i0:i1]
+            return np.array(rows, dtype=np.float64, copy=True) if copy else rows
         if i0 == 0 and i1 == self.n:
             return _core.fill(self._core_design(), self._threads())
         terms = []
@@ -471,11 +474,7 @@ class Design(_LocalMatrix):
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64)."""
-        if self._scale is not None:
-            return self._scale[:, None] * self._unscaled().to_numpy()
-        if self._dense is not None:
-            return np.array(self._dense, dtype=np.float64)
-        return self._fill_rows(0, self.n)
+        return self._fill_rows(0, self.n, copy=True)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
         if copy is False:
@@ -1164,9 +1163,9 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
         wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
         x = x._unscaled()
     # Keep the row order of np.add.at, including across partial-sum boundaries.
-    if wv is None and x._scale is None and x._dense is not None:
-        data = x._dense
-        if data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
+    if wv is None:
+        data = x._matrix_view()
+        if data is not None and data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
             return _core.group_sum(codes, G, data, n_threads(), True)
     if wv is not None and x._scale is None and G:
         # Same grouped transpose product as a prepared score.
