@@ -821,6 +821,8 @@ typedef struct {
     const xtx_row_design *design;
     const xtx_row_input *columns;
     const int *ops, *results;
+    const int *codes;
+    double **out;
     xtx_row_selection use;
     xtx_len offset[XTX_EXPR_MAX+1];
 } row_pass;
@@ -841,11 +843,15 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
         int op = p->ops[3*j], a = p->ops[3*j+1], b = p->ops[3*j+2];
         double *z = tmp[j];
         v[j] = z;
-        if (op == XTX_EXPR_ETA) {
+        if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
             for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*p->design[a].p;
+                if (op == XTX_EXPR_QUAD) {
+                    z[i] = xtx_quad_row(x->index+start,x->value+start,x->count[i],coef->real,p->design[a].p);
+                    continue;
+                }
                 double sum = 0;
                 for (int t = 0; t < x->count[i]; t++) {
                     int k = x->index[start+t];
@@ -939,11 +945,17 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         for (int k = 0; k < p->nr; k++) {
             const int *r = p->results + 6*k;
             int a = r[1], b = r[2];
+            if (a == XTX_ROW_OUTPUT) {
+                memcpy(p->out[k]+at,v[r[3]],m*sizeof(double));
+                continue;
+            }
             const row_panel *x = a < 0 ? &unit : panels+a;
             const row_panel *y = b < 0 ? &unit : panels+b;
             xtx_len width = a < 0 ? 1 : p->design[a].p;
-            long double *dst = acc + p->offset[k];
+            xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
             for (int i = 0; i < m; i++) {
+                int g = p->codes ? p->codes[at+i] : 0;
+                long double *dst = acc + p->offset[k] + stride*g;
                 xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
                 long double w = v[r[3]][i];
                 for (int j = 0; j < y->count[b < 0 ? 0 : i]; j++) {
@@ -961,12 +973,14 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
 }
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
-                    int nodes, const int *ops, int nr, const int *results, double **out, int threads)
+                    int nodes, const int *ops, int nr, const int *results, double **out, int threads,
+                    const int *codes, int G)
 {
-    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results};
+    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.codes=codes,.out=out};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     xtx_len n = d[0].n, width = 0;
-    if (n <= 0) return 0;
+    if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
+    if (codes) for (xtx_len i = 0; i < n; i++) if (codes[i] < 0 || codes[i] >= G) return 0;
     for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
@@ -975,13 +989,18 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT) continue;
-        const xtx_row_input *x = columns + (op == XTX_EXPR_ETA ? b : a);
+        if (op != XTX_EXPR_ETA && op != XTX_EXPR_QUAD && op != XTX_EXPR_INPUT) continue;
+        const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;
         if (op == XTX_EXPR_INPUT) {
             if (x->length != 1 && x->length != n) return 0;
         } else {
-            if (x->length != d[a].p) return 0;
+            xtx_len width = d[a].p;
+            if (op == XTX_EXPR_QUAD) {
+                if (!x->real || width > PTRDIFF_MAX/width) return 0;
+                width *= width;
+            }
+            if (x->length != width) return 0;
             if (x->real && !xtx_core_all_finite(x->real,x->length)) return 0;
             if (x->integer) for (int i = 0; i < d[a].p; i++) if (x->integer[i] == INT_MIN) return 0;
         }
@@ -989,8 +1008,18 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     for (int k = 0; k < nr; k++) {
         int a = results[6*k+1], b = results[6*k+2];
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
-        if (!out[k] || rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols) return 0;
-        p.offset[k+1] = p.offset[k] + rows*cols;
+        if (!out[k] || (codes && a == XTX_ROW_OUTPUT)) return 0;
+        if (a == XTX_ROW_OUTPUT) rows = 0;
+        if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/cols/G) return 0;
+        p.offset[k+1] = p.offset[k] + rows*cols*G;
+    }
+    /* Single reductions can use the same specialized kernels irrespective
+       of whether the caller prepared, captured or directly supplied them. */
+    if (!codes && nr == 1 && nodes == 1 && ops[0] == XTX_EXPR_INPUT) {
+        const xtx_row_input *w = columns+ops[1];
+        int a = results[1], b = results[2];
+        if (w->real && w->length == n && a >= 0 && a == b && d[a].matrix)
+            return xtx_dense_weighted(d[a].matrix,n,d[a].p,w->real,threads,out[0]);
     }
     xtx_len len = p.offset[nr];
     int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
@@ -1000,7 +1029,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));
     for (int t = 0; t < T; t++) {
-        part[t] = xtx_alloc(len,sizeof(long double));
+        part[t] = xtx_alloc(len ? len : 1,sizeof(long double));
         memset(part[t],0,len*sizeof(long double));
         for (int j = 0; j < nd; j++) if (p.use.design[j]) {
             row_panel *x = panels+(size_t)t*nd+j;
@@ -1010,13 +1039,15 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             x->value = xtx_alloc((size_t)d[j].p*block,sizeof(double));
         }
     }
-    int ok = 1;
+    int ok = 1, worker;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
 #endif
-    for (int t = 0; t < T; t++)
+    for (worker = 0; worker < T; worker++) {
+        int t = worker;
         ok &= run_rows(&p,panels+(size_t)t*nd,part[t],xtx_chunk_start(n,T,t,block),
                        xtx_chunk_start(n,T,t+1,block),block);
+    }
     if (!ok) return 0;
     for (int t = 1; t < T; t++)
         for (xtx_len j = 0; j < len; j++) part[0][j] += part[t][j];
@@ -1026,8 +1057,11 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
-            for (xtx_len j = 0; j < cols; j++)
-                for (xtx_len i = 0; i < j; i++) out[k][j+i*cols] = out[k][i+j*cols];
+            for (int g = 0; g < G; g++) {
+                double *z = out[k] + g*cols*cols;
+                for (xtx_len j = 0; j < cols; j++)
+                    for (xtx_len i = 0; i < j; i++) z[j+i*cols] = z[i+j*cols];
+            }
         }
         if (!xtx_core_all_finite(out[k],size)) return 0;
     }

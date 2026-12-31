@@ -1190,11 +1190,16 @@ static int row_operation(sbuf *sql, int op, int left, int right)
 
 char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
                    int nc, const int *lengths, const char *const *inputs,
-                   int nodes, const int *ops, int nr, const int *results)
+                   int nodes, const int *ops, int nr, const int *results, const char *key, int meat)
 {
     xtx_row_selection use;
     if (!xtx_row_dependencies(&use,nd,nc,nodes,ops,nr,results) ||
         !source || !widths || !design_columns || (nc && (!lengths || !inputs))) return NULL;
+    if (meat && !key) return NULL;
+    for (int j = 0; j < nr; j++) {
+        int a = results[6*j+1], b = results[6*j+2];
+        if (a == XTX_ROW_OUTPUT || (meat && (a < 0 || b >= 0))) return NULL;
+    }
     size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
     for (int j = 0; j < nd; j++) {
         if (widths[j] < 1) return NULL;
@@ -1207,11 +1212,13 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     int depth[XTX_EXPR_MAX] = {0}, last = 0;
     sbuf q = {0};
     sb_puts(&q,"WITH xtx_stage0 AS (SELECT 1 AS anchor");
+    if (key) sb_printf(&q,", CASE WHEN (%s) IS NULL THEN error('Missing grouping key') ELSE (%s) END AS group_key",key,key);
     for (int j = 0; j < nd; j++) if (use.design[j])
         for (int k = 0; k < widths[j]; k++)
             sb_printf(&q,", CAST((%s) AS DOUBLE) AS x%d_%d",design_columns[dx[j]+k],j,k);
     for (int j = 0; j < nodes; j++) if (use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        if (op == XTX_EXPR_QUAD) goto fail;
         if (op == XTX_EXPR_INPUT) {
             if (lengths[a] != 1) goto fail;
             sb_printf(&q,", CAST((%s) AS DOUBLE) AS v%d",inputs[cx[a]],j);
@@ -1237,7 +1244,8 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     }
     /* A SQL aggregate would silently discard NULL rows. Check every live
        expression, including inputs hidden by a later comparison or mask. */
-    sb_puts(&q," SELECT CASE WHEN count(*) = 0 THEN 0.0 WHEN bool_and(coalesce(TRUE");
+    sb_puts(&q,key ? ", xtx_grouped AS (SELECT group_key, " : " SELECT ");
+    sb_puts(&q,"CASE WHEN count(*) = 0 THEN 0.0 WHEN bool_and(coalesce(TRUE");
     for (int j = 0; j < nodes; j++) if (use.live[j]) sb_printf(&q," AND isfinite(v%d)",j);
     for (int j = 0; j < nd; j++) if (use.design[j])
         for (int k = 0; k < widths[j]; k++) sb_printf(&q," AND isfinite(x%d_%d)",j,k);
@@ -1258,6 +1266,22 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
         }
     }
     sb_printf(&q," FROM xtx_stage%d",last);
+    if (key) sb_puts(&q," GROUP BY group_key)");
+    if (key && !meat) sb_puts(&q," SELECT * FROM xtx_grouped ORDER BY group_key");
+    if (meat) {
+        size_t start = 0, cell = 0;
+        sb_puts(&q," SELECT ");
+        for (int j = 0; j < nr; j++) {
+            int p = widths[results[6*j+1]];
+            for (int col = 0; col < p; col++) for (int row = 0; row < p; row++) {
+                if (cell) sb_puts(&q,", ");
+                sb_printf(&q,"coalesce(sum(r%zu * r%zu),0.0) AS m%zu",
+                          start+row,start+col,cell++);
+            }
+            start += p;
+        }
+        sb_puts(&q," FROM xtx_grouped");
+    }
     return sb_keep(&q);
 fail:
     sb_free(&q);

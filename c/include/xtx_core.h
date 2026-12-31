@@ -544,7 +544,7 @@ enum {
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
     XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
-    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM
+    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD
 };
 typedef struct {
     const sctx *S;
@@ -558,11 +558,14 @@ typedef struct {
     xtx_len length;
 } xtx_row_input;
 
+enum { XTX_ROW_OUTPUT = -2 }; /* emit each row instead of summing */
 /* A result is (node,left,right,root,rank,logical). Accumulate the root
    over rows, optionally multiplying by the left and right design rows.
+   Grouped results contain G consecutive column-major blocks.
    Results follow request order. All arrays remain owned by the caller. */
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
-                    int nodes, const int *ops, int nr, const int *results, double **out, int threads);
+                    int nodes, const int *ops, int nr, const int *results, double **out, int threads,
+                    const int *codes, int G);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
@@ -581,7 +584,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
     *use = (xtx_row_selection){0};
     for (int j = 0; j < nr; j++) {
         int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
-        if (a < -1 || a >= nd || b < -1 || b >= nd || (a < 0 && b >= 0) ||
+        if (a < XTX_ROW_OUTPUT || a >= nd || b < -1 || b >= nd || (a < 0 && b >= 0) ||
             root < 0 || root >= nodes) return 0;
         if (a >= 0) use->design[a] = 1;
         if (b >= 0) use->design[b] = 1;
@@ -589,7 +592,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
     }
     for (int j = nodes-1; j >= 0; j--) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op == XTX_EXPR_ETA) {
+        if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
             if (use->live[j]) use->design[a] = 1;
         } else if (op == XTX_EXPR_INPUT) {
@@ -610,7 +613,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
    host's trusted column and literal encoders. Free the returned string. */
 char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
                    int nc, const int *lengths, const char *const *inputs,
-                   int nodes, const int *ops, int nr, const int *results);
+                   int nodes, const int *ops, int nr, const int *results, const char *key, int meat);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
@@ -771,6 +774,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
+double xtx_quad_row(const int *, const double *, int, const double *, int);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
 /* out = diag(J V J') (n) for a finite p x p V, and xb = J b unless b is NULL. */

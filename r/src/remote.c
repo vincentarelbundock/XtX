@@ -379,19 +379,24 @@ static SEXP row_sql_string(void *sql)
     return ScalarString(mkCharCE((const char *)sql, CE_UTF8));
 }
 
-SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP results)
+SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP results,
+                    SEXP key, SEXP meat)
 {
     if (TYPEOF(source) != STRSXP || XLENGTH(source) != 1 || STRING_ELT(source,0) == NA_STRING ||
         TYPEOF(designs) != VECSXP || !XLENGTH(designs) || XLENGTH(designs) > XTX_EXPR_MAX ||
         TYPEOF(inputs) != VECSXP || XLENGTH(inputs) > XTX_EXPR_MAX ||
         !isInteger(ops) || isArray(ops) || !XLENGTH(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
         !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > 6*XTX_EXPR_MAX ||
-        XLENGTH(results)%6) error("Invalid prepared SQL arguments");
+        XLENGTH(results)%6 ||
+        (!isNull(key) && (TYPEOF(key) != STRSXP || XLENGTH(key) != 1 || STRING_ELT(key,0) == NA_STRING)) ||
+        !isLogical(meat) || XLENGTH(meat) != 1 || asLogical(meat) == NA_LOGICAL)
+        error("Invalid prepared SQL arguments");
+    const char *group = isNull(key) ? NULL : translateCharUTF8(STRING_ELT(key,0));
     int widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
     const char **cols = row_sql_parts(designs,widths);
     const char **values = row_sql_parts(inputs,lengths);
     char *sql = xtx_rows_sql(translateCharUTF8(STRING_ELT(source,0)), LENGTH(designs), widths, cols,
                              LENGTH(inputs), lengths, values, LENGTH(ops)/3, INTEGER_RO(ops),
-                             LENGTH(results)/6, INTEGER_RO(results));
+                             LENGTH(results)/6, INTEGER_RO(results), group, asLogical(meat));
     return sql ? R_ExecWithCleanup(row_sql_string,sql,free,sql) : R_NilValue;
 }

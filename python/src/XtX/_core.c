@@ -3777,7 +3777,8 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, ok;
+    int nd, nc, nodes, nr, threads, ok, G;
+    const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
     int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
@@ -3788,7 +3789,7 @@ static void do_rows(void *v)
 {
     rows_job *a = v;
     a->ok = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
-                            a->nr, a->results, a->out, a->threads);
+                            a->nr, a->results, a->out, a->threads, a->codes, a->G);
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3826,7 +3827,8 @@ static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
 }
 
 typedef struct {
-    const char *source, **designs, **inputs;
+    const char *source, **designs, **inputs, *key;
+    int meat;
     int nd, nc, nodes, nr, widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
     int ops[3 * XTX_EXPR_MAX], results[6 * XTX_EXPR_MAX];
     char *sql;
@@ -3836,7 +3838,7 @@ static void do_rows_sql(void *v)
 {
     row_sql_job *a = v;
     a->sql = xtx_rows_sql(a->source, a->nd, a->widths, a->designs, a->nc, a->lengths,
-                          a->inputs, a->nodes, a->ops, a->nr, a->results);
+                          a->inputs, a->nodes, a->ops, a->nr, a->results, a->key, a->meat);
 }
 
 static PyObject *py_rows_sql(PyObject *self, PyObject *args)
@@ -3846,8 +3848,8 @@ static PyObject *py_rows_sql(PyObject *self, PyObject *args)
     pool P = {0};
     row_sql_job job = {0};
     (void)self;
-    if (!PyArg_ParseTuple(args, "sO!O!O!O!", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
-                          &PyArray_Type, &ops, &PyArray_Type, &results)) return NULL;
+    if (!PyArg_ParseTuple(args, "sO!O!O!O!|zp", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &results, &job.key, &job.meat)) return NULL;
     job.nodes = row_records(ops, 3, job.ops);
     job.nr = row_records(results, 6, job.results);
     if (!job.nodes || !job.nr || !PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
@@ -3870,14 +3872,15 @@ done:
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     PyObject *designs, *columns, *out = NULL, *results = NULL;
-    PyArrayObject *ops, *records;
+    PyArrayObject *ops, *records, *codes = NULL;
     int threads;
     held refs = {0};
-    rows_job job = {0};
+    rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
-                          &PyArray_Type, &ops, &PyArray_Type, &records, &threads)) return NULL;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|O!i", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
+                          &PyArray_Type, &codes, &job.G)) return NULL;
     if (!PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
         PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX) Py_RETURN_NONE;
     job.nd = (int) PyTuple_GET_SIZE(designs);
@@ -3918,18 +3921,31 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         if (PyArray_NDIM(a) > 1) goto done;
         job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
+    if (codes) {
+        if (PyTuple_GET_SIZE(args) != 7 || job.G < 1 || PyArray_TYPE(codes) != NPY_INT ||
+            !PyArray_ISCARRAY_RO(codes) || PyArray_NDIM(codes) != 1 ||
+            PyArray_DIM(codes, 0) != job.designs[0].n) goto done;
+        job.codes = PyArray_DATA(codes);
+    }
     results = PyTuple_New(job.nr);
     if (!results) goto done;
     for (int i = 0; i < job.nr; i++) {
         const int *r = job.results + 6*i;
         int left = r[1], right = r[2];
-        if (left < -1 || left >= job.nd || right < -1 || right >= job.nd ||
+        if (left < XTX_ROW_OUTPUT || (left == XTX_ROW_OUTPUT && codes) ||
+            left >= job.nd || right < -1 || right >= job.nd ||
             r[3] < 0 || r[3] >= job.nodes || (left < 0 && right >= 0)) goto done;
-        if (left < 0) {
+        if (left == -1 && !codes) {
             job.out[i] = sums + i;
         } else {
-            npy_intp dims[] = {job.designs[left].p, right < 0 ? 1 : job.designs[right].p};
-            PyObject *a = PyArray_EMPTY(right < 0 ? 1 : 2, dims, NPY_FLOAT64, 1);
+            npy_intp dims[] = {left < 0 ? 1 : job.designs[left].p, right < 0 ? 1 : job.designs[right].p};
+            if (left == XTX_ROW_OUTPUT) dims[0] = job.designs[0].n;
+            if (codes) {
+                if (dims[0] > NPY_MAX_INTP / dims[1]) goto done;
+                dims[1] *= dims[0];
+                dims[0] = job.G;
+            }
+            PyObject *a = PyArray_EMPTY(codes || right >= 0 ? 2 : 1, dims, NPY_FLOAT64, !codes);
             if (!a) goto done;
             PyTuple_SET_ITEM(results, i, a);
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
@@ -3937,7 +3953,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     }
     if (run_core(do_rows, &job) < 0 || !job.ok) goto done;
     for (int i = 0; i < job.nr; i++)
-        if (job.results[6*i+1] < 0 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
+        if (!codes && job.results[6*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;
     results = NULL;
 done:
