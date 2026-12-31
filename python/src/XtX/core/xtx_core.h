@@ -534,7 +534,7 @@ enum {
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
     XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT,
-    XTX_EXPR_EXPIT, XTX_EXPR_SOFTPLUS
+    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM
 };
 typedef struct {
     int op, a, b, check;
@@ -548,8 +548,8 @@ typedef struct {
 } xtx_expr_program;
 /* Private, in-memory reduction prototype. Each output occupies a bit in
    declaration order. Each variant maps its compact input operands through
-   slots to the supplied columns (fixed
-   then dynamic), followed by scalar constants. All indices are zero based. */
+   slots to the supplied columns (fixed then dynamic), followed by
+   scalar constants. All indices are zero based. */
 #define XTX_RECIPE_NAME 64
 typedef struct {
     int nodes, ops[3 * XTX_EXPR_MAX];
@@ -563,9 +563,16 @@ typedef struct {
     double values[XTX_EXPR_MAX];
     xtx_recipe_variant variants[8]; /* index by nonempty output mask */
 } xtx_recipe;
+/* Zero-based, topologically ordered operands. A column indexes the
+   declared inputs and a constant contains its literal value in a.
+   Use -1 for absent operands. The compiler validates before casting. */
+typedef struct {
+    int nodes, inputs, outputs;
+    const char *op[XTX_EXPR_MAX], *names[3], *kinds[3];
+    double a[XTX_EXPR_MAX], b[XTX_EXPR_MAX], roots[3];
+} xtx_recipe_source;
 /* Returns 1 on success, 0 with a diagnostic in error[256]. */
-int xtx_recipe_compile(xtx_recipe *out, const char *spec, const char *coefficient,
-                       int count, const char *const *inputs, char *error);
+int xtx_recipe_compile(xtx_recipe *, const xtx_recipe_source *, char *error);
 
 /* One on success, zero for malformed instructions or invalid dimensions.
    integers is NULL, or a parallel array that holds the pointers of integer

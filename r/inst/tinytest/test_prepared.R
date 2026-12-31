@@ -5,18 +5,16 @@ local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
     prepare <- XtX:::xtx_prepare_rows
-    logit <- paste(
-        "eta = project(X, b) + offset",
-        "p = expit(eta)",
-        "q = expit(-eta)",
-        "loss = a * (y * softplus(-eta) + (1 - y) * softplus(eta))",
-        "u = a * ((1 - y) * p - y * q)",
-        "w = a * p * q",
-        "output value = sum(loss)",
-        "output gradient = transpose(X, u)",
-        "output hessian = contract(X, w, X)",
-        sep = "\n"
-    )
+    logit <- function(X, b, y, offset, a) {
+        eta <- as.vector(X %*% b) + offset
+        p <- plogis(eta)
+        q <- plogis(-eta)
+        correction <- log1p(exp(-abs(eta)))
+        loss <- a * (y * (pmax(-eta, 0) + correction) + (1 - y) * (pmax(eta, 0) + correction))
+        u <- a * ((1 - y) * p - y * q)
+        w <- a * p * q
+        list(value = sum(loss), gradient = crossprod(X, u), hessian = crossprod(X, X * w))
+    }
     ## Independent dense reference. Keep the small probability on both tails.
     reference <- function(X, b, y, offset, a) {
         eta <- as.vector(X %*% b) + offset
@@ -49,11 +47,18 @@ local({
     y <- sample(0:1, n, TRUE)
     a <- sample(0:3, n, TRUE)
     ref <- reference(M, b, y, offset, a)
+    ## Use the exact function supplied to prepare on a plain matrix. Base R
+    ## returns a one-column matrix for the score and keeps column labels.
+    plain <- logit(M, b, y, offset, a)
+    plain$gradient <- as.vector(plain$gradient)
+    plain$hessian <- unname(plain$hessian)
     for (X in list(M, design_matrix(M), design_matrix(~ x * f, d))) {
         fixed <- list(y = y)
         step <- prepare(logit, X, fixed, coefficients = "b", rows = c("offset", "a"))
         fixed$y[] <- 1L - fixed$y
+        if (is.matrix(X)) X[1, 1] <- 1e6
         first <- step(a = a, offset = offset, b = b)
+        check(first, plain)
         check(first, ref)
         for (out in list("value", "gradient", "hessian", c("gradient", "value"),
                          c("hessian", "value"), c("gradient", "hessian"), rev(names(ref)))) {
@@ -91,23 +96,30 @@ local({
             expect_equal(got$hessian, matrix(0))
         }
     }
-    literal <- sub("a * p * q", "a * p * (1 - p)", logit, fixed = TRUE)
-    rounded <- prepare(literal, matrix(1), fixed = list(y = 1), rows = c("offset", "a"))
-    expect_identical(rounded(b = 40, offset = 0, a = 1)$hessian, matrix(0))
+    literal <- function(X, b) {
+        eta <- as.vector(X %*% b)
+        p <- plogis(eta)
+        w <- p * (1 - p)
+        list(hessian = crossprod(X, X * w))
+    }
+    rounded <- prepare(literal, matrix(1))
+    expect_identical(rounded(b = 40)$hessian, matrix(0))
+    expect_identical(rounded(b = 40), literal(matrix(1), 40))
 
     ## Change coefficient and output names, declaration order and objective.
-    poisson <- paste(
-        "z = project(X, beta)",
-        "mu = exp(z)",
-        "output curvature = contract(X, mu, X)",
-        "output cost = sum(mu - y * z)",
-        "output score = transpose(X, mu - y)",
-        sep = "\n"
-    )
+    poisson <- function(X, beta, y) {
+        z <- drop(X %*% beta)
+        mu <- exp(z)
+        return(list(curvature = crossprod(X, mu * X), cost = sum(mu - y * z), score = crossprod(X, mu - y)))
+    }
     pois <- prepare(poisson, M, coefficients = "beta", rows = "y")
     eta <- drop(M %*% b)
     mu <- exp(eta)
     z <- pois(beta = b, y = a)
+    ordinary <- poisson(M, b, a)
+    ordinary$curvature <- unname(ordinary$curvature)
+    ordinary$score <- as.vector(ordinary$score)
+    check(z, ordinary)
     check(z, list(curvature = unname(crossprod(M, M * mu)), cost = sum(mu - a * eta),
                   score = as.vector(crossprod(M, mu - a))))
     h <- 1e-5
@@ -118,16 +130,13 @@ local({
     expect_equal((plus$score - minus$score) / (2 * h), drop(z$curvature %*% dir), tolerance = 1e-8)
 
     ## Dormant roots cannot introduce domain errors. Shapes still matter.
-    source <- paste(
-        "z = project(X, b)",
-        "output cost = sum(abs(z))",
-        "output score = transpose(X, log(x))",
-        "output info = contract(X, w, X)",
-        sep = "\n"
-    )
+    reductions <- function(X, b, x, w) {
+        z <- as.vector(X %*% b)
+        list(cost = sum(abs(z)), score = crossprod(X, log(x)), info = crossprod(X, X * w))
+    }
     A <- cbind(1, c(-1, 2, 3))
     w <- c(1, 0, -2)
-    run <- prepare(source, A, rows = c("x", "w"))
+    run <- prepare(reductions, A, rows = c("x", "w"))
     cost <- sum(abs(drop(A %*% c(1, 2))))
     info <- unname(crossprod(A, A * w))
     expect_error(run(b = 1:2, x = -1:-3, w = w), "domain|non-finite")
@@ -150,29 +159,80 @@ local({
     check(run(b = 1:2, x = 1:3, w = w),
           list(cost = cost, score = as.vector(crossprod(A, log(1:3))), info = info))
 
-    fixed <- prepare(source, A, fixed = list(x = c(Inf, NA, 2)), rows = "w")
+    fixed <- prepare(reductions, A, fixed = list(x = c(Inf, NA, 2)), rows = "w")
     check(fixed(b = 1:2, w = w, outputs = "cost"), list(cost = cost))
     expect_error(fixed(b = 1:2, w = w, outputs = "score"), "domain|non-finite")
     expect_error(fixed(b = 1:2, w = w, x = 1:3))
-    expect_error(prepare(source, matrix(NA_real_), rows = c("x", "w")))
-    expect_error(prepare(source, matrix(1, 0L, 2L), rows = c("x", "w")))
-    expect_error(prepare(source, 2 * design_matrix(A), rows = c("x", "w")))
-    expect_error(prepare(source, A, fixed = list(x = 1:2), rows = "w"))
-    expect_error(prepare(source, A, fixed = list(1:3), rows = "w"))
-    expect_error(prepare(source, A, fixed = list(x = 1:3), rows = c("w", "x")))
-    expect_error(prepare(source, A, rows = c("x", "x", "w")))
-    expect_error(prepare(source, A, rows = c("b", "x", "w")))
-    expect_error(prepare(source, A, coefficients = c("b", "c"), rows = c("x", "w")))
-    expect_error(prepare(source, A, rows = c("x", "w", "outputs")))
+    expect_error(prepare(reductions, matrix(NA_real_), rows = c("x", "w")))
+    expect_error(prepare(reductions, matrix(1, 0L, 2L), rows = c("x", "w")))
+    expect_error(prepare(reductions, 2 * design_matrix(A), rows = c("x", "w")))
+    expect_error(prepare(reductions, A, fixed = list(x = 1:2), rows = "w"))
+    expect_error(prepare(reductions, A, fixed = list(1:3), rows = "w"))
+    expect_error(prepare(reductions, A, fixed = list(x = 1:3), rows = c("w", "x")))
+    expect_error(prepare(reductions, A, rows = c("x", "x", "w")))
+    expect_error(prepare(reductions, A, rows = c("b", "x", "w")))
+    expect_error(prepare(reductions, A, coefficients = c("b", "c"), rows = c("x", "w")))
+    expect_error(prepare(reductions, A, rows = c("x", "w", "outputs")))
 
-    ## No host lookup, including in assignments outside every requested root.
+    ## Preparation must inspect the function without invoking it or any
+    ## helpers in its environment, even on an unused assignment.
     ambient <- 1:3
     called <- FALSE
-    arbitrary <- function(x) { called <<- TRUE; x }
-    for (bad in c("ambient", "arbitrary(z)", "z[1]", "ifelse(z, 1, 2)", "log(", "cost + z")) {
-        src <- paste(source, paste("unused =", bad), sep = "\n")
-        expect_error(prepare(src, A, rows = c("x", "w")), "line 5")
+    arbitrary <- function(z) {
+        called <<- TRUE
+        z
     }
+    expect_error(prepare("not a function", A))
+    expect_error(prepare(function(X, b = 1) list(value = sum(drop(X %*% b))), A))
+    expect_error(prepare(function(X, b, ...) list(value = sum(drop(X %*% b))), A))
+    expect_error(prepare(function(X, b, y) list(value = sum(drop(X %*% b))), A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        called <<- TRUE
+        list(value = sum(z))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        ignored <- arbitrary(z)
+        list(value = sum(z))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(z + ambient))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(ifelse(z, 1, 2)))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(z[1]))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        z <- exp(z)
+        list(value = sum(z))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(z), value = crossprod(X, z))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(z), other = sum(exp(z)))
+    }, A))
+    expect_error(prepare(function(X, b) {
+        z <- drop(X %*% b)
+        list(sum(z))
+    }, A))
+    masked <- local({
+        exp <- arbitrary
+        function(X, b) {
+            z <- drop(X %*% b)
+            list(value = sum(exp(z)))
+        }
+    })
+    expect_error(prepare(masked, A))
     expect_false(called)
 })
 
@@ -183,7 +243,34 @@ local({
     d <- data.frame(x1 = rep(1, 30), x2 = 1, x3 = 1, x4 = 1)
     X <- design_matrix(~ x1 + x2 + x3 + x4, d)
     b <- c(1, 1e16, -1e16, 0, 0)
-    step <- XtX:::xtx_prepare_rows(
-        "z = project(X,b)\noutput v = sum(exp(z))\noutput H = contract(X,1,X)", X)
+    products <- function(X, b) {
+        z <- as.vector(X %*% b)
+        list(v = sum(exp(z)), H = crossprod(X, X * 1))
+    }
+    step <- XtX:::xtx_prepare_rows(products, X)
     expect_identical(step(b = b, outputs = "v")$v, step(b = b)$v)
+})
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    logistic <- function(X, b, y) {
+        eta <- as.vector(X %*% b)
+        p <- plogis(eta)
+        q <- plogis(-eta)
+        list(gradient = crossprod(X, (1 - y) * p - y * q),
+             hessian = crossprod(X, X * (p * q)))
+    }
+    X <- matrix(seq_len(10), 5)
+    b <- c(0.1, -0.2)
+    y <- c(0, 1, 0, 1, 1)
+    reference <- logistic(X, b, y)
+    step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y))
+    expect_equal(step(b = b)$gradient, as.vector(reference$gradient))
+    expect_equal(step(b = b)$hessian, reference$hessian)
+    scalar <- function(X, b) {
+        z <- as.vector(X %*% b)
+        list(value = sum(1), gradient = crossprod(X, z))
+    }
+    expect_error(XtX:::xtx_prepare_rows(scalar, X), "row vector")
 })

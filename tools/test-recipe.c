@@ -3,7 +3,7 @@
 #include "xtx_core.h"
 #include <assert.h>
 #include <stdio.h>
-#include <string.h>
+#include <math.h>
 
 static unsigned seed = 43;
 static unsigned next(void)
@@ -12,12 +12,11 @@ static unsigned next(void)
     return seed >> 8;
 }
 
-static int check(const char *text)
+static int check(const xtx_recipe_source *src)
 {
     xtx_recipe r;
-    const char *names[] = {"y", "a"};
     char error[256];
-    if (!xtx_recipe_compile(&r,text,"b",2,names,error)) {
+    if (!xtx_recipe_compile(&r,src,error)) {
         assert(error[0]);
         return 0;
     }
@@ -38,7 +37,7 @@ static int check(const char *text)
             if (op[0] == XTX_EXPR_ETA) eta++;
             else if (op[0] == XTX_EXPR_INPUT) {
                 assert(op[1] >= 0 && op[1] < v->inputs && op[1] < XTX_EXPR_MAX);
-                assert(v->slots[op[1]] >= 0 && v->slots[op[1]] < 2 + r.constants);
+                assert(v->slots[op[1]] >= 0 && v->slots[op[1]] < src->inputs + r.constants);
                 count++;
             } else {
                 assert(op[1] >= 0 && op[1] < j && op[2] >= -1 && op[2] < j);
@@ -46,32 +45,58 @@ static int check(const char *text)
                 if (op[2] >= 0) seen[op[2]] = 1;
             }
         }
-        assert(eta == v->uses_eta && count == v->inputs);
+        assert(!!eta == v->uses_eta && count == v->inputs);
     }
     return 1;
 }
 
 int main(void)
 {
-    const char spec[] = "z = project(X,b)\nt = log(a)\noutput H = contract(X,t,X)\n"
-                        "output f = sum(softplus(-z) + y*z)\noutput s = transpose(X,1.25e-2 * z)";
-    char buf[1024];
-    assert(check(spec));
-    assert(!check("z = project(X,b)\noutput f = sum(z)\noutput h = sum(a)"));
-    assert(!check("z = project(X,b)\noutput f = sum(1e-999)"));
-    strcpy(buf,"z = project(X,b)\noutput f = sum(");
-    for (int i = 1; i < XTX_EXPR_MAX; i++) strcat(buf,"-");
-    strcat(buf,"z)");
-    assert(check(buf));
-    buf[strlen(buf)-2] = '-';
-    buf[strlen(buf)-1] = 'z';
-    strcat(buf,")");
-    assert(!check(buf));
+    const xtx_recipe_source source = {
+        .nodes = 7, .inputs = 2, .outputs = 3,
+        .op = {"project","column","log","column","sub","constant","mul"},
+        .a = {-1,1,1,0,3,1.25e-2,5}, .b = {-1,-1,-1,-1,0,-1,4},
+        .names = {"H","value","s"}, .kinds = {"contract","sum","transpose"},
+        .roots = {2,4,6}
+    };
+    assert(check(&source));
+    xtx_recipe_source x = source;
+    x.roots[1] = 5;
+    assert(!check(&x)); /* A scalar cannot be summed over the design. */
+    x = source;
+    x.kinds[0] = "sum";
+    assert(!check(&x));
+    x = source;
+    x.a[6] = NAN;
+    assert(!check(&x));
+    x = source;
+    for (int j = x.nodes; j < XTX_EXPR_MAX; j++) {
+        x.op[j] = "neg";
+        x.a[j] = j-1;
+        x.b[j] = -1;
+        x.nodes++;
+        x.roots[2] = j;
+    }
+    assert(check(&x));
+    x.nodes++;
+    assert(!check(&x));
+    const char *ops[] = {"project","constant","column","neg","add","maximum","invalid",NULL};
+    double bad[] = {-2,-1,0,1,2,0.5,1e100,-INFINITY,NAN};
     for (int i = 0; i < 20000; i++) {
-        strcpy(buf,spec);
-        int edits = 1 + next()%10;
-        for (int j = 0; j < edits; j++) buf[next()%(sizeof spec - 1)] = (char) next();
-        check(buf);
+        x = source;
+        int edits = 1 + next()%6;
+        for (int j = 0; j < edits; j++) {
+            int k = next()%7;
+            switch (next()%6) {
+            case 0: x.op[k] = ops[next()%8]; break;
+            case 1: x.a[k] = bad[next()%9]; break;
+            case 2: x.b[k] = bad[next()%9]; break;
+            case 3: x.roots[k%3] = bad[next()%9]; break;
+            case 4: x.inputs = (int)(next()%132)-1; break;
+            case 5: x.outputs = (int)(next()%6)-1; break;
+            }
+        }
+        check(&x);
     }
     puts("Recipe compiler checks passed.");
     return 0;

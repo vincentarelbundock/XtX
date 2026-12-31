@@ -258,28 +258,47 @@ static SEXP recipe_code(const xtx_recipe_variant *v)
     return code;
 }
 
-SEXP xtx_compile_recipe(SEXP spec, SEXP coefficient, SEXP inputs)
+static int recipe_size(SEXP x, int limit)
 {
-    if (!isString(spec) || XLENGTH(spec) != 1 ||
-        !isString(coefficient) || XLENGTH(coefficient) != 1 ||
-        !isString(inputs) || XLENGTH(inputs) > XTX_EXPR_MAX)
-        error("Invalid specification or input declarations");
-    /* An ALTREP string vector can produce elements on demand. Keep each
-       CHARSXP alive until the compiler has finished reading its bytes. */
-    SEXP text = PROTECT(STRING_ELT(spec, 0));
-    SEXP beta = PROTECT(STRING_ELT(coefficient, 0));
-    if (text == NA_STRING || beta == NA_STRING) error("Missing specification or coefficient name");
-    int n = length(inputs);
-    const char *columns[XTX_EXPR_MAX];
-    for (int i = 0; i < n; i++) {
-        SEXP name = PROTECT(STRING_ELT(inputs, i));
-        if (name == NA_STRING) error("Missing input name");
-        columns[i] = CHAR(name);
+    if (TYPEOF(x) != VECSXP || XLENGTH(x) != 3) error("Expected three instruction fields");
+    R_xlen_t n = XLENGTH(VECTOR_ELT(x,0));
+    if (n < 1 || n > limit || XLENGTH(VECTOR_ELT(x,1)) != n || XLENGTH(VECTOR_ELT(x,2)) != n)
+        error("Expected 1 to %d entries in each instruction field", limit);
+    return (int)n;
+}
+
+SEXP xtx_compile_recipe(SEXP code, SEXP outputs_in, SEXP count)
+{
+    xtx_recipe_source src = {0};
+    src.nodes = recipe_size(code,XTX_EXPR_MAX);
+    src.outputs = recipe_size(outputs_in,3);
+    src.inputs = asInteger(count);
+    SEXP op = VECTOR_ELT(code,0), a = VECTOR_ELT(code,1), b = VECTOR_ELT(code,2);
+    SEXP labels = VECTOR_ELT(outputs_in,0), kinds = VECTOR_ELT(outputs_in,1);
+    SEXP roots = VECTOR_ELT(outputs_in,2);
+    if (!isString(op) || !isReal(a) || !isReal(b) ||
+        !isString(labels) || !isString(kinds) || !isReal(roots))
+        error("Invalid instruction field types");
+    int np = 0;
+    for (int i = 0; i < src.nodes; i++) {
+        SEXP name = PROTECT(STRING_ELT(op,i)); np++;
+        if (name == NA_STRING) error("Missing operation");
+        src.op[i] = CHAR(name);
+        src.a[i] = REAL_ELT(a,i);
+        src.b[i] = REAL_ELT(b,i);
+    }
+    for (int i = 0; i < src.outputs; i++) {
+        SEXP name = PROTECT(STRING_ELT(labels,i)); np++;
+        SEXP kind = PROTECT(STRING_ELT(kinds,i)); np++;
+        if (name == NA_STRING || kind == NA_STRING) error("Missing output declaration");
+        src.names[i] = CHAR(name);
+        src.kinds[i] = CHAR(kind);
+        src.roots[i] = REAL_ELT(roots,i);
     }
     xtx_recipe *r = (xtx_recipe *) R_alloc(1, sizeof(xtx_recipe));
     char msg[256];
-    if (!xtx_recipe_compile(r, CHAR(text), CHAR(beta), n, columns, msg)) error("%s", msg);
-    UNPROTECT(n + 2);
+    if (!xtx_recipe_compile(r,&src,msg)) error("%s",msg);
+    UNPROTECT(np);
 
     const char *fields[] = {"outputs", "constants", "variants", ""};
     const char *results[] = {"value", "gradient", "info"};

@@ -1,9 +1,15 @@
 """Private experiment with one local design and one stage of row reductions."""
 
+import ast
+import inspect
+import math
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from textwrap import dedent
+from types import CodeType, FunctionType
 
 import numpy as np
+from scipy.special import expit
 
 from . import _core
 from ._design import Design
@@ -72,14 +78,241 @@ def _snapshot(X):
     return design, x.n, x.p
 
 
-def prepare(spec, X, fixed=None, coefficients="b", rows=()):
-    """Compile a reduction specification and snapshot X and fixed row vectors.
+_NUMPY = {"sum": np.sum, "exp": np.exp, "log": np.log, "log1p": np.log1p, "expm1": np.expm1,
+          "sqrt": np.sqrt, "abs": np.abs, "maximum": np.maximum}
+_DIRECT = {"expit": expit, "abs": abs, "dict": dict}
+_BINARY = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
+
+
+def _fail(node, reason):
+    raise ValueError(f"line {node.lineno}, column {node.col_offset + 1}: {reason}")
+
+
+def _source(fun, inputs):
+    if type(fun) is not FunctionType or fun.__code__.co_name == "<lambda>" or dict.__contains__(vars(fun), "__wrapped__"):
+        raise ValueError("Expected a source-defined Python function (def).")
+    try:
+        tree = ast.parse(dedent(inspect.getsource(fun)))
+    except (OSError, TypeError, SyntaxError, RecursionError) as err:
+        raise ValueError(f"Cannot retrieve source for {fun.__name__}.") from err
+    code = fun.__code__
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        raise ValueError("Expected a single source-defined Python function (def).")
+    f = tree.body[0]
+    if f.decorator_list or f.name != code.co_name or f.name != fun.__name__:
+        _fail(f, "expected an undecorated function matching the available source")
+    a = f.args
+    if (a.vararg or a.kwarg or a.defaults or any(v is not None for v in a.kw_defaults)
+            or fun.__defaults__ is not None or fun.__kwdefaults__ is not None
+            or code.co_flags & (inspect.CO_VARARGS | inspect.CO_VARKEYWORDS)):
+        _fail(f, "defaults, *args and **kwargs are unsupported")
+    names = tuple(arg.arg for arg in a.posonlyargs + a.args + a.kwonlyargs)
+    if (len(names) != len(inputs) or set(names) != set(inputs)
+            or names != code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]):
+        _fail(f, "the arguments must be X and each declared input exactly once: " + ", ".join(inputs))
+    return tree, f
+
+
+def _verify_source(tree, fun):
+    """Reject stale source. Compile only the checked syntax, never run it."""
+    code = fun.__code__
+    fields = ("co_code", "co_names", "co_varnames", "co_argcount", "co_posonlyargcount",
+              "co_kwonlyargcount", "co_freevars", "co_cellvars", "co_consts")
+
+    def matches(tree):
+        try:
+            module = compile(tree, code.co_filename, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as err:
+            raise ValueError("Cannot verify function source.") from err
+        bodies = [c for c in module.co_consts if isinstance(c, CodeType) and c.co_name == code.co_name]
+        return len(bodies) == 1 and all(getattr(bodies[0], k) == getattr(code, k) for k in fields)
+
+    if matches(tree):
+        return
+    # Python can compile calls on imported modules differently. Recreate
+    # that context for known NumPy bindings without executing any imports.
+    aliases = [ast.alias(name="numpy", asname=k) for k in code.co_names if dict.get(fun.__globals__, k) is np]
+    if aliases:
+        tree.body.insert(0, ast.Import(names=aliases))
+        if matches(ast.fix_missing_locations(tree)):
+            return
+    raise ValueError("Function source does not match its loaded code.")
+
+
+def _name(node, name):
+    return isinstance(node, ast.Name) and node.id == name
+
+
+class _Function:
+    """Translate the closed set of expressions. Never call the supplied function."""
+
+    def __init__(self, fun, beta, columns):
+        self.fun = fun
+        self.beta = beta
+        self.inputs = ("X", beta, *columns)
+        self.columns = {name: i for i, name in enumerate(columns)}
+        self.values = {}
+        self.reductions = {}
+        self.ops = []
+        self.scalars = {-1}  # absent second operand of a unary operation
+        self.project = None
+
+    def emit(self, op, a=-1, b=-1):
+        if op == "constant" or (op not in ("column", "project") and a in self.scalars and b in self.scalars):
+            self.scalars.add(len(self.ops))
+        self.ops.append((op, a, b))
+        return len(self.ops) - 1
+
+    def binding(self, name):
+        code = self.fun.__code__
+        if name in code.co_varnames or name in code.co_freevars or name in code.co_cellvars:
+            return None
+        if dict.__contains__(self.fun.__globals__, name):
+            return dict.get(self.fun.__globals__, name)
+        if isinstance(self.fun.__builtins__, dict):
+            return dict.get(self.fun.__builtins__, name)
+        return None
+
+    def call(self, node):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in _DIRECT and self.binding(f.id) is _DIRECT[f.id]:
+            return f.id
+        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+                and f.attr in _NUMPY and self.binding(f.value.id) is np
+                and vars(np).get(f.attr) is _NUMPY[f.attr]):
+            return f.attr
+        _fail(f, "unsupported or shadowed function")
+
+    def row(self, node):
+        if isinstance(node, ast.Name):
+            if node.id in self.values:
+                return self.values[node.id]
+            if node.id in self.columns:
+                slot = self.emit("column", self.columns[node.id])
+                self.values[node.id] = slot
+                return slot
+            _fail(node, f"expected an input column or earlier row expression, got {node.id!r}")
+        if isinstance(node, ast.Constant) and type(node.value) in (float, int):
+            try:
+                value = float(node.value)
+            except OverflowError:
+                _fail(node, "numeric literal is out of range")
+            if not math.isfinite(value):
+                _fail(node, "numeric literals must be finite")
+            return self.emit("constant", value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return self.emit("neg", self.row(node.operand))
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.MatMult) and _name(node.left, "X") and _name(node.right, self.beta):
+                if self.project is None:
+                    self.project = self.emit("project")
+                return self.project
+            if type(node.op) in _BINARY:
+                return self.emit(_BINARY[type(node.op)], self.row(node.left), self.row(node.right))
+        if isinstance(node, ast.Call):
+            op = self.call(node)
+            if op in ("dict", "sum"):
+                _fail(node, "a reduction or dictionary cannot be a row expression")
+            arity = 2 if op == "maximum" else 1
+            if node.keywords or len(node.args) != arity:
+                _fail(node, f"{op} expects {arity} positional argument(s)")
+            return self.emit(op, *(self.row(arg) for arg in node.args))
+        _fail(node, f"unsupported row expression ({type(node).__name__})")
+
+    def reduction(self, node):
+        if isinstance(node, ast.Name) and node.id in self.reductions:
+            return self.reductions[node.id]
+        if isinstance(node, ast.Call) and self.call(node) == "sum":
+            if node.keywords or len(node.args) != 1:
+                _fail(node, "np.sum expects one row expression")
+            return "sum", self.row(node.args[0])
+        if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.MatMult)
+                and isinstance(node.left, ast.Attribute) and node.left.attr == "T" and _name(node.left.value, "X")):
+            rhs = node.right
+            if isinstance(rhs, ast.BinOp) and isinstance(rhs.op, ast.Mult) and (
+                    _name(rhs.left, "X") or _name(rhs.right, "X")):
+                w = rhs.right if _name(rhs.left, "X") else rhs.left
+                if isinstance(w, ast.Subscript) and isinstance(w.slice, ast.Tuple) and len(w.slice.elts) == 2:
+                    rows, axis = w.slice.elts
+                    if (isinstance(rows, ast.Slice) and rows.lower is rows.upper is rows.step is None
+                            and isinstance(axis, ast.Constant) and axis.value is None):
+                        weight = self.row(w.value)
+                        if weight in self.scalars:
+                            _fail(w, "a scalar cannot be indexed as a row vector")
+                        return "contract", weight
+                _fail(w, "row weights require an explicit column axis: w[:, None] * X")
+            return "transpose", self.row(rhs)
+        return None
+
+    def outputs(self, node):
+        if isinstance(node, ast.Dict):
+            pairs = [(k.value if isinstance(k, ast.Constant) else None, v) for k, v in zip(node.keys, node.values)]
+        elif isinstance(node, ast.Call) and self.call(node) == "dict" and not node.args:
+            pairs = [(kw.arg, kw.value) for kw in node.keywords]
+        else:
+            _fail(node, "return a dictionary of named reductions")
+        if not pairs:
+            _fail(node, "return at least one reduction")
+        result = []
+        seen = set()
+        for label, expr in pairs:
+            if not isinstance(label, str) or not label.isascii() or not label.isidentifier() or len(label) > 63:
+                _fail(expr, "output names must be ASCII identifiers of at most 63 characters")
+            if label in seen:
+                _fail(expr, f"duplicate output name {label!r}")
+            seen.add(label)
+            reduction = self.reduction(expr)
+            if reduction is None:
+                _fail(expr, "expected np.sum(v), X.T @ u or X.T @ (w[:, None] * X)")
+            result.append((label, *reduction))
+        return result
+
+    def compile(self):
+        tree, f = _source(self.fun, self.inputs)
+        for i, stmt in enumerate(f.body[:-1]):
+            if (i == 0 and isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)):
+                continue  # function docstring
+            if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+                _fail(stmt, f"unsupported statement ({type(stmt).__name__}), expected a simple assignment")
+            name = stmt.targets[0].id
+            if name in self.inputs or name in self.values or name in self.reductions:
+                _fail(stmt, f"duplicate assignment to {name!r}")
+            reduction = self.reduction(stmt.value)
+            if reduction is None:
+                self.values[name] = self.row(stmt.value)
+            else:
+                self.reductions[name] = reduction
+        last = f.body[-1]
+        if not isinstance(last, ast.Return) or last.value is None:
+            _fail(last, "expected a final return of named reductions")
+        results = self.outputs(last.value)
+        if self.project is None:
+            _fail(f, f"expected a projection X @ {self.beta}")
+        _verify_source(tree, self.fun)
+        return _core.recipe_compile(tuple(zip(*self.ops)), tuple(zip(*results)), len(self.columns))
+
+
+def _compile(fun, beta, columns):
+    try:
+        return _Function(fun, beta, columns).compile()
+    except RecursionError as err:
+        raise ValueError("Expression nesting is too deep.") from err
+
+
+def prepare(fun, X, fixed=None, coefficients="b", rows=()):
+    """Compile a Python function and snapshot X and fixed row vectors.
+
+    The source of an undecorated def must be available and match the loaded
+    code. Declare X and all inputs as arguments without defaults or variadics.
+    Use fresh local assignments, then return a dictionary of named reductions
+    with np.sum(v), X.T @ u or X.T @ (w[:, None] * X). Only the supported
+    arithmetic and known functions are accepted. Captures and control flow
+    are rejected. The function itself is never invoked.
 
     Bind every changing input by name at each invocation. A string or sequence
     of output names selects a subset. The default is all in declaration order.
     """
-    if not isinstance(spec, str):
-        raise ValueError("Expected a single specification string.")
     fixed = {} if fixed is None else fixed
     if not isinstance(fixed, Mapping):
         raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
@@ -92,7 +325,7 @@ def prepare(spec, X, fixed=None, coefficients="b", rows=()):
     dynamic = coefficients + rows
     if "outputs" in dynamic:
         raise ValueError("The name 'outputs' is reserved for output selection.")
-    outputs, literals, variants = _core.recipe_compile(spec, beta, fixed_names + rows)
+    outputs, literals, variants = _compile(fun, beta, fixed_names + rows)
     matrix, n, p = _snapshot(X)
     frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
     # tile_expr returns (Gram, transpose, sum), in reverse kind order.

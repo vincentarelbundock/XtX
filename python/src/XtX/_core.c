@@ -3791,20 +3791,47 @@ static PyObject *recipe_variant(const xtx_recipe_variant *v)
     return Py_BuildValue("NNiiii", ops, inputs, v->uses_eta, v->g, v->h, v->sum);
 }
 
+static int recipe_fields(PyObject *fields, int limit, PyObject **a, PyObject **b, PyObject **c)
+{
+    if (!PyArg_ParseTuple(fields, "O!O!O!", &PyTuple_Type, a, &PyTuple_Type, b, &PyTuple_Type, c))
+        return -1;
+    Py_ssize_t n = PyTuple_GET_SIZE(*a);
+    if (n < 1 || n > limit || PyTuple_GET_SIZE(*b) != n || PyTuple_GET_SIZE(*c) != n) {
+        PyErr_Format(PyExc_ValueError, "Expected 1 to %d entries in each instruction field", limit);
+        return -1;
+    }
+    return (int)n;
+}
+
 static PyObject *py_recipe_compile(PyObject *self, PyObject *args)
 {
-    const char *spec, *beta, *names[XTX_EXPR_MAX];
-    PyObject *inputs;
-    if (!PyArg_ParseTuple(args, "ssO!", &spec, &beta, &PyTuple_Type, &inputs)) return NULL;
-    Py_ssize_t count = PyTuple_GET_SIZE(inputs);
-    if (count > XTX_EXPR_MAX) return PyErr_Format(PyExc_ValueError, "too many row inputs");
-    for (Py_ssize_t i = 0; i < count; i++) {
-        names[i] = str_of(PyTuple_GET_ITEM(inputs, i));
-        if (!names[i]) return NULL;
+    PyObject *rows, *results, *ops, *a, *b, *labels, *kinds, *roots;
+    xtx_recipe_source src = {0};
+    if (!PyArg_ParseTuple(args, "O!O!i", &PyTuple_Type, &rows, &PyTuple_Type, &results, &src.inputs))
+        return NULL;
+    src.nodes = recipe_fields(rows,XTX_EXPR_MAX,&ops,&a,&b);
+    if (src.nodes < 0) return NULL;
+    src.outputs = recipe_fields(results,3,&labels,&kinds,&roots);
+    if (src.outputs < 0) return NULL;
+    for (int i = 0; i < src.nodes; i++) {
+        src.op[i] = str_of(PyTuple_GET_ITEM(ops,i));
+        if (!src.op[i]) return NULL;
+        src.a[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(a,i));
+        if (PyErr_Occurred()) return NULL;
+        src.b[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(b,i));
+        if (PyErr_Occurred()) return NULL;
+    }
+    for (int i = 0; i < src.outputs; i++) {
+        src.names[i] = str_of(PyTuple_GET_ITEM(labels,i));
+        if (!src.names[i]) return NULL;
+        src.kinds[i] = str_of(PyTuple_GET_ITEM(kinds,i));
+        if (!src.kinds[i]) return NULL;
+        src.roots[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(roots,i));
+        if (PyErr_Occurred()) return NULL;
     }
     xtx_recipe recipe;
     char error[256];
-    if (!xtx_recipe_compile(&recipe, spec, beta, (int) count, names, error))
+    if (!xtx_recipe_compile(&recipe,&src,error))
         return PyErr_Format(PyExc_ValueError, "%s", error);
 
     int masks = (1 << recipe.outputs) - 1;
@@ -4362,7 +4389,7 @@ static PyMethodDef methods[] = {
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
-    {"recipe_compile", py_recipe_compile, METH_VARARGS, "Compile a private reduction specification."},
+    {"recipe_compile", py_recipe_compile, METH_VARARGS, "Compile validated row operations for a prepared function."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},

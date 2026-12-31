@@ -1,8 +1,7 @@
-## Private, single-design prototype. The shared compiler parses spec as
-## data. The closure retains R objects only, never a bound tile program.
-xtx_prepare_rows <- function(spec, X, fixed = list(), coefficients = "b", rows = character()) {
+## Private, single-design prototype. Keep only ordinary R operands and
+## instructions in the returned closure. No data pointers survive a call.
+xtx_prepare_rows <- function(fun, X, fixed = list(), coefficients = "b", rows = character()) {
     strings <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
-    if (!strings(spec) || length(spec) != 1L) stop("Expected a single specification string.")
     if (!strings(coefficients) || length(coefficients) != 1L) stop("Declare one coefficient name.")
     if (!strings(rows)) stop("Declare row inputs with a character vector of names.")
     if (typeof(fixed) != "list" || is.object(fixed) || !is.null(dim(fixed)) ||
@@ -11,7 +10,8 @@ xtx_prepare_rows <- function(spec, X, fixed = list(), coefficients = "b", rows =
     }
     dynamic <- c(coefficients, rows)
     if ("outputs" %in% dynamic) stop("The name 'outputs' is reserved for output selection.")
-    plan <- .Call(C_xtx_compile_recipe, spec, coefficients, as.character(c(names(fixed), rows)))
+    plan <- xtx_recipe_function(fun, coefficients, c(names(fixed), rows))
+    fun <- NULL  # Do not retain the author's environment.
 
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
