@@ -168,7 +168,7 @@ pd.DataFrame({"beta": out["beta"], "se": np.sqrt(np.diag(out["vcov"]))}, index=R
 
 In R the block returns its last expression. In Python, `out.output()` names the results, which are ready when the block ends. Only what these results need is computed.
 
-Operations on ordinary numbers run at once, as usual. Results of the block are not numbers yet. In R, a function that XtX does not know, such as one of another package, gets their values, and so does a condition. In Python, `out.compute(x)` gives the value of `x` (in R, `design_compute(x)`). `design_explain(x)` or `out.explain(x)` shows how `x` will be computed. Leave the data unchanged until the block ends. In Python, blocks cannot be nested.
+R can defer products of ordinary double matrices. Inside a loop those products run eagerly, so put a block inside each iteration to optimize them. In Python, register an array with `out.input()`. For an R design, `diag(D %*% V %*% t(D))` returns an unnamed vector even when the dense matrix has row names. Results of the block are not numbers yet. In R, a function that XtX does not know, such as one of another package, gets their values, and so does a condition. In Python, `out.compute(x)` gives the value of `x` (in R, `design_compute(x)`). `design_explain(x)` or `out.explain(x)` shows how `x` will be computed. Leave the data unchanged until the block ends. In Python, blocks cannot be nested.
 
 = Named results
 

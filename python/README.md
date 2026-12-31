@@ -1,5 +1,7 @@
 # XtX for Python
 
+**Breaking change.** The public functions `gram_diagonal()` and `quadratic_diagonal()` have been removed. Inside `design_fuse()`, use `np.diag(D.T @ D)` and `np.diag(D @ V @ D.T)` for in-memory designs. Remote prediction variances have no equivalent replacement.
+
 `XtX` computes with the model matrix of a formula without building it: `X'X`, predictions and their standard errors, sums by group, least squares. The results come directly from the factor codes and numeric columns. The data can be a data frame, Parquet files or a database table.
 
 Formulas are those of [formulaic](https://matthewwardrop.github.io/formulaic/), and the dense matrix, when you ask for it, is identical bit for bit to that of its `model_matrix()`. There is one deliberate exception: interactions of narrow integer or `float32` columns are computed in float64.

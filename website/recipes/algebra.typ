@@ -164,6 +164,6 @@ b = D.to_formulaic("sparse")
 
 When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. This is R only. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
-Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here we compare predictions at two levels of a factor for three coefficient vectors. The pair of designs has 1,000 input patterns over 200,000 rows.
+The grouped timings below use `xtx.dedup = TRUE`. The default `"auto"` can leave this product ungrouped. Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here we compare predictions at two levels of a factor for three coefficient vectors. The pair of designs has 1,000 input patterns over 200,000 rows.
 
 #bench("dedup")

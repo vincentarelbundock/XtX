@@ -1,9 +1,24 @@
-# XtX 0.0.1.8
+# XtX 0.0.1.9
 
-* Removed the public functions `gram_diagonal()` and `quadratic_diagonal()`.
-  Use `diag(crossprod(D))` and `diag(D %*% V %*% t(D))` inside `design_fuse()`
-  for in-memory designs. Matrix multiplication preserves the written order,
-  which can change rounding for asymmetric inputs. See `?design_fuse` for factors.
+## Breaking changes
+
+* Removed `gram_diagonal()` and `quadratic_diagonal()`. In memory, use
+  `diag(crossprod(D))` and `diag(D %*% V %*% t(D))` inside `design_fuse()`.
+  The latter respects the written product order, which can change rounding.
+  There is no equivalent remote prediction variance operation in this release.
+* Blocks now defer supported ordinary double matrix products. Unused
+  operations can be skipped along with their errors and warnings. Use
+  `design_compute()` to force a result. Ordinary products in loops run
+  eagerly. Put a block inside each iteration to optimize its products.
+
+## Numerical changes
+
+* In memory, `qr()` uses the terms of a design to center eligible columns.
+  When centering is incomplete, it retains corrective passes over the rows.
+  Very large offsets in remote interactions can still cause inaccurate fits.
+  Check such fits against a direct QR decomposition of the data.
+
+# XtX 0.0.1.8
 
 * **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
   only the classes of models listed in `?design_parts`, each tested against its

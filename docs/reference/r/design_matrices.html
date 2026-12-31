@@ -3227,14 +3227,14 @@ attr(,"class")
     w <span class="calepin-syntax-scope-27">&lt;-</span> m<span class="calepin-syntax-scope-6">$</span>weights
     <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">A</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> X)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>y))
 })</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$A
-            (Intercept)         x
-(Intercept)    5.728350 -1.953198
-x             -1.953198  5.494402
+            (Intercept)        x
+(Intercept)    4.645195 1.543131
+x              1.543131 4.804656
 
 $b
-                [,1]
-(Intercept) 0.921047
-x           1.539724</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
+                  [,1]
+(Intercept) -0.3237426
+x            0.8985689</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
 m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrices</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> w<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">include</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-6">~</span> firm)
 g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(m<span class="calepin-syntax-scope-6">$</span>x<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>include<span class="calepin-syntax-scope-6">$</span>firm)</code></pre></div>
         </main>

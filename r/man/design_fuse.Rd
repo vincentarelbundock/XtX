@@ -97,7 +97,10 @@ them. A negative stage is unused, an odd stage contains reductions
 that can share work, and an even stage contains the intervening algebra.
 
 Keep inputs and database tables unchanged until the block finishes.
-Use one block per iteration when later iterations depend on the values
+Ordinary matrix products run eagerly in for, while and repeat loops.
+Put a block inside each iteration to optimize its products, especially
+when computing only the diagonal of a large matrix. Use one block per
+iteration when later iterations depend on the values
 of earlier ones. A block inside of another one runs on its own. In memory a block can share
 a Gram and a response product and form the cross-product of demeaned
 rows in bounded blocks. On remote designs, grouped statistics can
@@ -131,8 +134,8 @@ that shares the row arithmetic can run in the same pass. A sum and
 response product alone can also share a pass. This lets a first-order
 optimizer compute its loss and gradient without forming a Gram. Return only
 the reductions to avoid allocating full-length intermediate vectors.
-Returning a shared prediction or using unsupported operations keeps
-ordinary evaluation. Use \code{design_explain(result, analyze = TRUE)} inside
+A shared prediction can also be returned from that pass. Unsupported
+expressions use ordinary evaluation. Use \code{design_explain(result, analyze = TRUE)} inside
 the block to check for \verb{tiled row expressions}.
 
 Supported expressions include arithmetic, \code{exp()}, \code{log()}, \code{expm1()},
