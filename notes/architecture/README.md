@@ -1,8 +1,9 @@
 # Prepare ordinary estimator functions
 
-Start with the [implementation audit](audit/README.md) for the latest
-accuracy checks, benchmarks and [proposal for design_fuse](audit/FUSION.md).
-The [earlier pipeline comparison](PIPELINE.md) records the preceding draft.
+The [removal report](audit/RETIREMENT.md) covers the migration from
+dynamic capture, correctness checks, changes in code size and complete
+fit timings. The [implementation audit](audit/README.md) records the
+earlier decision and alternatives.
 
 Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
@@ -12,17 +13,12 @@ return. Use `design_prepare()` to compile and bind in one call, or
 `design_compile()` to reuse the same plan across data sets. See the
 [public API](audit/API.md).
 
-R braced blocks now accept straight-line algebra. Put helper calls and
-control flow outside the block. R named expressions and Python keyword
-callbacks in `design_fuse()` run directly in the order supplied. Later
-operations can use earlier results. Their SQL statements run separately.
-
-[The common planner](PLANNER.md) explains how captured blocks and
-prepared functions share row instructions. Enable the experimental
-DuckDB block path with `options(xtx.sql_rows = TRUE)` in R or
-`XTX_SQL_ROWS=1` in Python. Prepared DuckDB functions already use that
-renderer. Only reductions in a common mathematical program share a
-query. XtX no longer merges independently generated SQL statements.
+Keep loops, solves, decisions and arbitrary helpers in the calling language.
+Use `design_explain(step)` to inspect the bound outputs without running
+the step. Use `design_groups(..., lazy = TRUE)` in R or `lazy=True` in
+Python for a remote group table consumed by a lookup or another aggregate.
+For a small number of distinct predictor values, `design_cells()` returns
+explicit counts and sums from DuckDB. See [how the compiler works](PLANNER.md).
 
 ## R
 
@@ -363,7 +359,7 @@ a fallback that silently runs an unsupported function.
 
 ## Execution
 
-The host readers emit numbered operations for the [C planner](../../c/src/plan.c).
+The host readers emit numbered operations for the [C compiler](../../c/src/plan.c).
 Each projection names a design and a coefficient vector. Each reduction
 identifies its row expression and the designs needed to form its result.
 The compiled plan contains input slots and instructions. Binding supplies
@@ -372,7 +368,7 @@ records in the desired order. Their dependencies determine which row
 expressions are active. The same plan can therefore serve a full iteration,
 a likelihood-only trial and a separate grouped score calculation.
 
-Local prepared functions and captured row programs use one general
+Local prepared functions use one general
 executor for the collection of reductions. Ordinary structured vector
 products, eligible weighted products and sparse symmetric quadratic
 diagonals use single-instruction programs. Eligible dense vector products and unweighted contractions select
@@ -393,8 +389,8 @@ unit residual. This also changes the outer cross-product.
 
 [Consolidation](CONSOLIDATION.md), [comparison with main](COMPARISON.md),
 [first results](RESULTS.md) and [dense products](WEIGHTED.md) document
-earlier revisions. The commands below describe those experiments.
-They predate the current binding interface and executor.
+earlier revisions. The [benchmark notes](audit/Benchmarks.md) describe
+the current scripts and the differences from older runs.
 
 Use a Linux checkout with the package build dependencies. The shell
 commands below start from the repository root. The two benchmark hosts
@@ -410,9 +406,6 @@ make install
 make py-install
 Rscript tools/test-r.R 4
 PYTEST_XDIST_AUTO_NUM_WORKERS=2 make py-test
-cc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Ic/include tools/test-recipe.c c/src/plan.c -o .arch/check
-ASAN_OPTIONS=detect_leaks=0 .arch/check
 FUZZ_GRAPHS=150000 make fuzz-plan
 python/.venv/bin/python notes/architecture/compare.py
 bash notes/architecture/memory.sh
@@ -420,10 +413,10 @@ python/.venv/bin/python notes/architecture/profile.py
 Rscript notes/architecture/preparation.R > .arch/preparation.tsv
 Rscript notes/architecture/binding.R > .arch/bindingR.tsv
 python/.venv/bin/python notes/architecture/binding.py > .arch/bindingPython.tsv
-METHODS="dispatch block prepared native" bash notes/architecture/bench.sh --smoke
-METHODS="dispatch block prepared native" SKIP_SLOW=1 \
+METHODS="dispatch prepared native" bash notes/architecture/bench.sh --smoke
+METHODS="dispatch prepared native" SKIP_SLOW=1 \
     bash notes/architecture/bench.sh > .arch/grid.tsv
-METHODS="block prepared" OUTPUTS=full bash notes/architecture/bench.sh f fg f5 fg5 > .arch/shared.tsv
+METHODS="split prepared" OUTPUTS=full bash notes/architecture/bench.sh f fg f5 fg5 > .arch/shared.tsv
 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2 \
     Rscript notes/architecture/series.R > .arch/series.tsv
 ```

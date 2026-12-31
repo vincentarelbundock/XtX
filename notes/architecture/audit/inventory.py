@@ -32,7 +32,7 @@ def classify(names, code, tests):
 
 
 if __name__ == "__main__":
-    for ref in ("4f94fb5e", "831b667e", "HEAD"):
+    for ref in ("4f94fb5e", "831b667e", "77166d73", "HEAD"):
         count(ref)
     c = text("c/src/*.c")
     adapters = text("r/src/*.c") + text("python/src/XtX/_core.c")

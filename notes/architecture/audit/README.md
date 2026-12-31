@@ -1,5 +1,10 @@
 # Architecture review and deletion plan
 
+**Implemented on the architecture branch.** Read the
+[removal report](RETIREMENT.md) for the current API and results.
+The review below records the decision against the earlier draft.
+Source paths and line numbers in the original review refer to that revision.
+
 **Keep joint execution. Retire `design_fuse()` in stages. Keep the PR in
 draft.** An estimator author can already write a normal function, compile
 the supported reductions, and request just the results needed for this
@@ -10,7 +15,7 @@ dynamic block's useful behavior.
 
 This review covers the code at `da3c1a3c` on [PR #41](https://github.com/vincentarelbundock/XtX/pull/41).
 The comparison build of main was `4f94fb5e`. Review work started at
-`831b667e`. The API retirement below is a proposal. The draft still
+`831b667e`. The API retirement below is a proposal. The reviewed build still
 provides ordered calls, dynamic blocks, explicit computation and plan
 inspection. The existing restriction on R braced code and the loss of
 SQL batching for ordered arguments are real changes from main.

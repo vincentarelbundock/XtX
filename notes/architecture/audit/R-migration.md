@@ -38,9 +38,8 @@ fixture have been removed. The numerical golden tests are independent.
 
 ## Verification and follow-up
 
-Static parsing and whitespace checks passed during migration. No suite was run
-as part of this edit. Verify the R suites, especially the SQL transfer checks,
-SQLite and other dialects, and the randomized routes. For future cross-language
+See the [removal report](RETIREMENT.md) for results from the installed
+package and backend limitations. For future cross-language
 golden coverage, compare output names, reduction types, shapes and values of
 equivalent prepared functions. A test that requires identical internal IDs
 would also constrain harmless compiler changes.

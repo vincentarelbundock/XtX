@@ -6,8 +6,10 @@ behavior.** Adding a third spelling for a one-shot function buys little.
 Today a package author can already call the evaluator once. Ordinary calls
 remain useful for one-off calculations and as a reference.
 
-This is a proposal. The block, context manager and ordered forms still work
-on the draft. No flag silently changes their behavior.
+This proposal describes the build before removal. The
+[implementation report](RETIREMENT.md) records which decisions changed.
+The current [probe](fusion.R) checks the surviving routes. To repeat
+the block measurements, use the script and package from `77166d73`.
 
 ## What the code actually does
 
@@ -92,7 +94,7 @@ even inside a joint program.
 | Compression | Polynomial moments over a grouped DuckDB table use a different algorithm with different rounding. | Explicit compression on eligible reductions only. Keep refusal cases, caps and precision warnings. |
 | Fallback | Unsupported live operations lose ordinary R and NumPy behavior. | Compilation fails early on unsupported mathematics. A user can call the original function directly. Never retry a query already sent. |
 
-The open block in [plan.c](../../../c/src/plan.c) schedules by dependency
+The open block in [plan.c](https://github.com/vincentarelbundock/XtX/blob/77166d73/c/src/plan.c) schedules by dependency
 depth, probes pending stage-one reductions and partitions by row count.
 Later host calls are scheduled in dependency order with counts delayed.
 This is not a general optimizer that retimes an entire fit. A solve is
@@ -159,7 +161,7 @@ this the universal replacement for exploratory blocks.
 
 ## How much of a rewrite is actually necessary?
 
-The starting point in [plan.c](../../../c/src/plan.c) is unusually clear.
+The starting point in [plan.c](https://github.com/vincentarelbundock/XtX/blob/77166d73/c/src/plan.c) is unusually clear.
 `xtx_plan` already has a fork. With no `state`, it reads a closed graph
 and passes the ordered result IDs to `row_program`. With `state`, it
 also has to account for host values, work completed, dependency depth,
@@ -169,8 +171,8 @@ a second scheduler in a wrapper around it.
 
 | Slice at `da3c1a3c` | Change after migration | Preserve |
 | --- | --- | --- |
-| [R fuse.R](../../../r/R/fuse.R), lines 178–221, and [Python _fuse.py](../../../python/src/XtX/_fuse.py), lines 171–194 | Drop the ordered loops, matching rules and argument walkers. Remove their overloads, examples and tests of the old syntax. | Keep ordinary sequential examples and checks of returned results. The loops are only about 70 lines in total. |
-| [C plan.c](../../../c/src/plan.c), lines 381–429 | Keep the closed path. Drop stage probing, partitioning and marking escaped values when there is no open consumer. | Keep operand checks, reduction recognition, instruction limits, program encoding and result dependencies. |
+| [R fuse.R](https://github.com/vincentarelbundock/XtX/blob/77166d73/r/R/fuse.R), lines 178–221, and [Python _fuse.py](https://github.com/vincentarelbundock/XtX/blob/77166d73/python/src/XtX/_fuse.py), lines 171–194 | Drop the ordered loops, matching rules and argument walkers. Remove their overloads, examples and tests of the old syntax. | Keep ordinary sequential examples and checks of returned results. The loops are only about 70 lines in total. |
+| [C plan.c](https://github.com/vincentarelbundock/XtX/blob/77166d73/c/src/plan.c), lines 381–429 | Keep the closed path. Drop stage probing, partitioning and marking escaped values when there is no open consumer. | Keep operand checks, reduction recognition, instruction limits, program encoding and result dependencies. |
 | Same file, lines 430–505, and open-plan callers | Delete constant and count scheduling, dynamic steps and depth calculation together. Remove host packet decoders in the same change. | Preserve lazy group and count semantics in relations first. |
 | R and Python graph and compression code | Move the small shared builder, symbolic metadata and validation out of the lifetime of an active scope. Delete the live node store, dispatch hooks and partial evaluation only at the end. | Compression eligibility, preview, explicit group keys, source identity, selected results and numeric fallback remain observable. |
 

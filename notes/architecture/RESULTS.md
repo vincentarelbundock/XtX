@@ -219,7 +219,7 @@ The prepared path starts from explicit parameters and named outputs,
 then compiles the subsets a caller can select.
 
 It would be unsafe to replay an arbitrary captured block as a reusable
-function. [R](../../r/R/graph_plan.R) can give equal external values a
+function. [R](https://github.com/vincentarelbundock/XtX/blob/77166d73/r/R/graph_plan.R) can give equal external values a
 single slot. [Python](../../python/src/XtX/_plan.py) can give two names
 for the same array a single slot. Two equal initial inputs can vary
 independently later. Host control flow can also choose different

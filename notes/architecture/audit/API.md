@@ -92,8 +92,7 @@ clustered score product. Only the final results are returned.
   data from the original function's environment. Unsupported expressions,
   layouts, excessive widths and non-finite active values can be rejected.
   There is no automatic replay as ordinary host code.
-- The public surface adds two functions in each language. The previous
-  private entry points have been removed. R uses a callable binder and
+- The preparation API has two entry points in each language. R uses a callable binder and
   Python uses its existing `.bind()` method. Plan records and native storage
   remain implementation details. No name conflicts were found among the
   existing package exports.
