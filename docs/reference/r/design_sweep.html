@@ -3029,15 +3029,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3154,15 +3158,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3233,12 +3241,10 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="design_sweep">Apply one number to each column</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_sweep</span>(x<span class="calepin-syntax-scope-26">,</span> stats<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">op</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">-</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><h3 id="description">Description</h3><p><code>design_sweep(x, stats, op)</code> applies <code>x[, j] op stats[j]</code> to each column. It operates on the columns of the expanded design, including any intercept, indicator and interaction columns. Use zero for an additive shift or one for a scale to leave a column unchanged.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, a numeric matrix or remote columns.</td></tr><tr><td><code>stats</code></td><td>A numeric vector with one value per column in column order. Names are ignored. Values are never recycled.</td></tr><tr><td><code>op</code></td><td>One of <code>"-"</code> (the default), <code>"+"</code>, <code>"*"</code> or <code>"/"</code>.</td></tr></table><h3 id="value">Value</h3><p>A dense matrix in memory, or lazy columns on the database. Remote arithmetic runs in the query that consumes the result. Inside <code>design_fuse()</code>, <code>stats</code> may itself be a deferred result.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-23">0</span> <span class="calepin-syntax-scope-24">+</span> wt <span class="calepin-syntax-scope-24">+</span> hp<span class="calepin-syntax-scope-26">,</span> mtcars)
-<span class="calepin-syntax-scope-22">design_fuse</span>({
-    centered <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_sweep</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">colMeans</span>(D))
-    scaled <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_sweep</span>(centered<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">/</span><span class="calepin-syntax-scope-4">"</span>)
-    <span class="calepin-syntax-scope-21">crossprod</span>(scaled)
-})</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         wt       hp
+            <h2 id="design_sweep">Apply one number to each column</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_sweep</span>(x<span class="calepin-syntax-scope-26">,</span> stats<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">op</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">-</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><h3 id="description">Description</h3><p><code>design_sweep(x, stats, op)</code> applies <code>x[, j] op stats[j]</code> to each column. It operates on the columns of the expanded design, including any intercept, indicator and interaction columns. Use zero for an additive shift or one for a scale to leave a column unchanged.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, a numeric matrix or remote columns.</td></tr><tr><td><code>stats</code></td><td>A numeric vector with one value per column in column order. Names are ignored. Values are never recycled.</td></tr><tr><td><code>op</code></td><td>One of <code>"-"</code> (the default), <code>"+"</code>, <code>"*"</code> or <code>"/"</code>.</td></tr></table><h3 id="value">Value</h3><p>A dense matrix in memory, or lazy columns on the database. Remote arithmetic runs in the query that consumes the result.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-23">0</span> <span class="calepin-syntax-scope-24">+</span> wt <span class="calepin-syntax-scope-24">+</span> hp<span class="calepin-syntax-scope-26">,</span> mtcars)
+centered <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_sweep</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">colMeans</span>(D))
+scaled <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_sweep</span>(centered<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">/</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-21">crossprod</span>(scaled)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         wt       hp
 wt 29.67875 13.69973
 hp 13.69973 14.57269</code></pre></div>
         </main>
@@ -3439,6 +3445,13 @@ hp 13.69973 14.57269</code></pre></div>
 
 
 
+
+
+
+
+
+
+
         
     
         
@@ -3447,6 +3460,13 @@ hp 13.69973 14.57269</code></pre></div>
             
         
         
+
+
+
+
+
+
+
 
 
 

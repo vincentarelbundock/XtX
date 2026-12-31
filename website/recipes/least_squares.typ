@@ -140,7 +140,7 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 ```r
 D <- design_matrix(fo, d)
 b_qr <- qr.coef(qr(D), d$y)
-z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, d$y)) })
+z <- list(xtx = crossprod(D), xty = crossprod(D, d$y))
 b_ne <- drop(solve(z$xtx, z$xty))
 fit <- lm(fo, d)
 c(qr = all.equal(b_qr, coef(fit)),
@@ -193,14 +193,14 @@ Without missing values, `design_matrix()` builds the model frame without the cop
 
 = Weights
 
-The weighted equations require $X^top W X$ and $X^top W y$. #link("../fused-operations.html")[`design_fuse()`] computes the requested products together.
+The weighted equations require $X^top W X$ and $X^top W y$.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 w <- runif(n, 0.5, 2)
 D <- design_matrix(fo, d)
-m <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, d$y)) })
+m <- list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, d$y))
 b <- drop(solve(m$xtwx, m$xtwy))
 all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 ```
@@ -211,8 +211,7 @@ all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 w = rng.uniform(0.5, 2, n)
 D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
-with XtX.design_fuse() as m:
-    m.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y))
+m = dict(xtwx=D.T @ (w[:, None] * D), xtwy=D.T @ (w * y))
 b = np.linalg.solve(m["xtwx"], m["xtwy"]).ravel()
 X = np.asarray(D)
 np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0])
@@ -290,7 +289,7 @@ DBI::dbWriteTable(con, "d", db)
 
 D <- design_matrix(y ~ x + f, con, table = "d")
 response <- with(D, y)
-z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, response)) })
+z <- list(xtx = crossprod(D), xty = crossprod(D, response))
 b <- drop(solve(z$xtx, z$xty))
 all.equal(b, coef(lm(y ~ x + f, db)), check.attributes = FALSE)
 ```

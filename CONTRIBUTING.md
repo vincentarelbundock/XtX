@@ -48,19 +48,17 @@ The R and Python suites share `r/inst/sql-corpus` (`r/inst/tinytest/test_sql_cor
 
 In R, a variable with no SQL translation is evaluated by `xtx_materialize()` (`r/R/remote_resolve.R`) on whole columns. Only the functions of base R listed in `xtx_elementwise` are evaluated in batches of rows: add one there only if each value depends on its own element alone, for every column type and on every platform.
 
-`r/inst/tinytest/test_routes.R` checks that every operation gives the same answer by every route: in memory, on DuckDB, inside a `design_fuse()` block, as a named argument of it, by another way to write the grouping or the weights, and on a design reused with new data. The oracle is base R on `model.matrix()`. A new operation is one line of `ops`. The list `known` holds the wrong answers of today, and `unsupported` the errors by design. The test fails when an entry is no longer true: remove the entry with the fix.
+`r/inst/tinytest/test_routes.R` checks that every operation gives the same answer by every route: in memory, on DuckDB, by another way to write the grouping or the weights, and on a design reused with new data. The oracle is base R on `model.matrix()`. A new operation is one line of `ops`. The list `known` holds the wrong answers of today, and `unsupported` the errors by design. The test fails when an entry is no longer true: remove the entry with the fix.
 
 Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). `make databases` starts PostgreSQL, MySQL and MariaDB (`tools/databases.yml`, with docker compose), runs these tests in both languages and removes the servers; `make databases-up`, `test-databases`, `py-test-databases` and `databases-down` are its steps, which the `databases` jobs of CI use too. A server or a driver that is missing is a failure there, and a skip in an ordinary run. Spark, Trino and BigQuery are not in CI: `test_sql_corpus.py` has sqlglot translate the statements for them back to DuckDB and compares the results.
 
 Write SQL in the core, not in R or Python. `c/src/sqltext.c` has the functions, conditions and statistics of columns; both packages ask for a text by name (`xtx_sql_text()` in R, `_core.sql_text()` in Python), so a new one needs an entry in its table and no other C code. Where R and NumPy have different rules, such as for a power or a comparison with a missing value, the core has both and the package names the one it wants.
 
-In R, `r/R/fuse_block.R` checks the straight-line statements of a `design_fuse({ })` block before evaluating it locally. Add supported direct calls to `xtx_block_calls`. Use `xtx_block_adapters` for calls that need help dispatching on deferred results. Keep helpers and control flow outside the block. Compare the result of each new operation inside and outside a block.
+Extend the ordinary function grammar in `r/R/prepared_function.R` and `python/src/XtX/_prepared.py` together. Compare the same function on a dense matrix, a local design and a DuckDB design. Cover both `design_prepare()` and a second binding of `design_compile()`. Test output selection, including any grouped results.
 
 Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
-The C core plans a block for both languages (`xtx_plan()` in `c/src/plan.c`): the order of the operations, and the products that share a pass over the rows. The hosts describe each operation with a few numbers when it is recorded (`xtx_plan_kind()` in `r/R/graph_plan.R`, `_lower()` in `python/src/XtX/_plan.py`) and run the steps of the plan. An operation that the core does not know is `XTX_OP_HOST`, which is always correct but shares nothing. `r/inst/golden/plans.txt` has blocks in both languages with their plans, and both test suites compare them. `Rscript r/inst/golden/plans.R` writes the plans again: read the difference.
-
-Named expressions in R and keyword callbacks in Python run directly in argument order. Each operation sends its own queries. XtX no longer merges SQL strings. To share work across reductions, describe them together in the planner before SQL generation. The DuckDB renderer `xtx_rows_sql` in `c/src/sqltext.c` consumes the same row instructions as the local executor. For eligible captured blocks, opt in with `options(xtx.sql_rows = TRUE)` in R or `XTX_SQL_ROWS=1` in Python.
+Keep repeated arithmetic and shared evaluation separate in tests. An identical expression can reuse an instruction. Different reductions can share a pass over the rows. The DuckDB renderer `xtx_rows_sql` in `c/src/sqltext.c` consumes the same row instructions as the local executor. It generates a query for a prepared calculation. Separate ordinary operations issue their own queries.
 
 ### Checking R interrupts manually
 
@@ -94,7 +92,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R
 - `sync.yml`: `make sync-check`.
 - `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `make test-databases` on PostgreSQL, MySQL and MariaDB.
 - `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2), and with the full tier on Python 3.13 on Linux; on Linux, the oldest version of every dependency that `pyproject.toml` allows, the latest without the optional backends (their tests skip), polars without pyarrow, and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`); `make py-test-databases` on PostgreSQL, MySQL and MariaDB; `tools/compare-languages.py`, which compares the numbers of the two packages. On macOS, OpenMP is R's runtime, installed by `tools/install-libomp-macos.sh`; the other jobs check that the package runs on several threads.
-- `sanitizers.yml`: both packages built with ASan and UBSan, default tier, and `make fuzz-plan`, random graphs for the planner of `design_fuse()` (allowed to fail for now).
+- `sanitizers.yml` builds both packages with ASan and UBSan.
 - `wheels.yml` (on pull requests that touch `c/` or `python/`, on tags `py-v*` and by hand): the sdist and the PyPI wheels built with cibuildwheel, for CPython 3.11 to 3.14 on Linux (x86_64 and aarch64, manylinux and musllinux), macOS (x86_64 and arm64, for macOS 11 and later) and Windows (AMD64), all with OpenMP (bundled in the wheel), each tested in a fresh environment (3.11 and 3.14 only); publishes on PyPI on a tag (see Releasing the Python package).
 
 ## Naming
@@ -102,7 +100,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R
 Public functions, in both packages:
 
 - A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
-- Give specialized quantities descriptive names such as `gram_diagonal()` and `quadratic_diagonal()`. Combine ordinary operations in `design_fuse()`.
+- Give specialized quantities descriptive names such as `gram_diagonal()` and `quadratic_diagonal()`. Use `design_prepare()` for repeated reductions.
 - The `design_` prefix is only for generic nouns and constructors: `design_groups()`, `design_finite()`, `design_statistic()`.
 - The packages differ in how a design is built. R has `design_matrix()`. Python has `FormulaicMaterializer`, an extension of formulaic, and `from_array()`, `from_blocks()` and `from_batches()`, which need no formula.
 
@@ -123,10 +121,8 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - `xtx.qr_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables in `qr()` of a badly conditioned design in memory, to compare the factor with and without it.
 - `xtx.fe_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a design in memory built from a formula (`xtx_center_memory()`), on which `qr()` relies.
 - `xtx.remote_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a remote design in `qr()`.
-- `xtx.graph_tiles` defaults to `TRUE`. Set it to `FALSE` to benchmark local `design_fuse()` blocks without tiling row expressions and weighted products together.
 - `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
 - `xtx.remote_debug` (default `FALSE`): `TRUE` prints, as a message, each SQL statement that the package sends.
-- `xtx.sql_rows` defaults to `FALSE`. Set it to `TRUE` to try compiling eligible DuckDB block reductions into a single statement. Python uses `XTX_SQL_ROWS=1`.
 - `xtx.sql_log` (unset): an environment (each SQL statement is appended to its `sql`) or a file name (one statement per line); the remote golden corpus is recorded with it.
 
 ## Documentation

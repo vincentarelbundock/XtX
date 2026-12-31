@@ -52,9 +52,8 @@ D1 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1))
 D0 = D.model_spec.get_model_matrix(d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
-with XtX.design_fuse() as z:
-    z.output(estimate=J @ beta, se=np.sqrt(XtX.quadratic_diagonal(J, V)))
-estimate, se = z["estimate"], z["se"]
+estimate = J @ beta
+se = np.sqrt(XtX.quadratic_diagonal(J, V))
 J.mean() @ beta                  # the average comparison
 
 keep = ["x", "group[T.b]"]
@@ -89,8 +88,18 @@ loss_change = second(b=beta, outputs="loss")["loss"] - first(b=beta, outputs="lo
 ```
 
 For DuckDB, bind a remote design and supply the response column name
-in `fixed`. Related reductions can share a query. Separate keyword
-callbacks to `design_fuse()` run in order and issue their own queries.
+in `fixed`. Related reductions can share a query. Inspect the selected
+calculation with `XtX.design_explain(first, outputs="loss")` without
+querying the database. To sum gradients by cluster, supply a grouping
+key in `by` when binding. Add `then` for a cross-product of those sums.
+
+```python
+def finish(gradient):
+    return dict(meat=gradient.T @ gradient)
+
+clustered = plan.bind(D, fixed={"y": y}, by=d["group"].to_numpy(), then=finish)
+meat = clustered(b=beta)["meat"]
+```
 
 ## Making a design
 

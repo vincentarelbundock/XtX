@@ -109,12 +109,11 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
 Here `fun(X, b, y)` returns a named loss and score as in #link("fused-operations.html")[Fused operations].
 
 #equivalents(
-  [Block of code], [`design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e)) })`], [`with XtX.design_fuse() as out: e = y - D @ b; out.output(a=(e ** 2).sum(), b=D.T @ e)`],
   [Prepare a function], [`step <- design_prepare(fun, D, fixed = list(y = y))`], [`step = XtX.design_prepare(fun, D, fixed={"y": y})`],
   [Compile before binding], [`bind <- design_compile(fun, fixed = "y")` \ `step <- bind(D, fixed = list(y = y))`], [`plan = XtX.design_compile(fun, fixed="y")` \ `step = plan.bind(D, fixed={"y": y})`],
   [Select an output], [`step(b = b, outputs = "loss")$loss`], [`step(b=b, outputs="loss")["loss"]`],
-  [Named results], [`design_fuse(a = crossprod(D), b = solve(a, crossprod(D, y)))`], [`XtX.design_fuse(a=lambda: D.crossprod(), b=lambda a: np.linalg.solve(a, D.T @ y))`],
-  [Value or plan of `x`, inside a block], [`design_compute(x)`, `design_explain(x)`], [`out.compute(x)`, `out.explain(x)`],
+  [Inspect without execution], [`design_explain(step, outputs = "loss")`], [`XtX.design_explain(step, outputs="loss")`],
+  [Group by firm], [`bind(D, fixed = list(y = y), by = d$firm)`], [`plan.bind(D, fixed={"y": y}, by=d["firm"])`],
   [Sum over batches], [`design_reduce(s, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(s, lambda X, y: X.T @ y, "y")`],
 )
 
@@ -136,6 +135,7 @@ Here `s` is the design of data in pieces.
   [Column means], [`colMeans(R)`], [`R.mean()`],
   [Sums by group], [`design_statistic(R, "sum", by = "firm")`], [`XtX.design_statistic(R, "sum", by="firm")`],
   [Grouping], [`design_groups(R, "firm")`], [`XtX.design_groups(R, "firm")`],
+  [Keep group results in SQL], [`design_groups(R, "firm", lazy = TRUE)`], [`XtX.design_groups(R, "firm", lazy=True)`],
   [Grouping by two variables], [`design_groups(R, c("firm", "year"))`], [none],
   [Column of the table], [`with(R, y)`], [`R.column("y")`],
   [Residuals, as a column], [`with(R, y) - R %*% b`], [`R.column("y") - R @ b`],
@@ -153,7 +153,6 @@ Here `s` is the design of data in pieces.
   [Rows of the matrix], [`as.matrix(R)`], [none],
   [Coefficients], [`qr.coef(qr(R), "y")`], [`XtX.qr(R).coef("y")`],
   [Coefficients, with one query less], [`qr.coef(qr(R, y = "y"), "y")`], [`XtX.qr(R, y="y").coef("y")`],
-  [Compressed block], [`design_fuse({ crossprod(R) }, compress = TRUE)`], [`with XtX.design_fuse(compress=True) as out: out.output(a=R.crossprod())`],
   [Sum over batches], [`design_reduce(R, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(R, lambda X, y: X.T @ y, "y")`],
   [Design of a fitted model], [`design_matrix(fit, con, table = "t")`], [none],
   [Terms that SQL cannot compute, such as `poly()`], [evaluated in R (DuckDB only)], [none],
@@ -165,7 +164,7 @@ Neither language has these for a remote design: rows by number, new values of va
 
 #equivalents(
   [Threads], [`options(xtx.threads = 4)`], [`XtX.options(threads=4)`],
-  [Most distinct rows of a compressed block], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
+  [Most distinct rows for compressed batches], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
   [Compute once for equal rows], [`options(xtx.dedup = "auto")`], [none],
   [Use the structure of the columns], [`options(xtx.structured = TRUE)`], [none],
   [Rows per batch, for variables evaluated in R in batches], [`options(xtx.chunk_size = 250000)`], [none],

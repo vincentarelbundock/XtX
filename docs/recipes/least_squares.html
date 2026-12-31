@@ -3093,15 +3093,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3218,15 +3222,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3404,7 +3412,7 @@ d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-
     <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> pd.<span class="calepin-syntax-scope-22">Categorical</span>(rng.<span class="calepin-syntax-scope-22">choice</span>(<span class="calepin-syntax-scope-17">list</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">abcde</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> n))})                         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> 5 levels</span>
 fo <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2</span><span class="calepin-syntax-scope-4">"</span></code></pre></div></wa-tab-panel></wa-tab-group><h2 id="coefficients">Coefficients</h2><p><code>qr()</code> on a design, <code>XtX.qr()</code> in Python, is the Cholesky factor of <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, with the pivoting of <code>lm()</code> for aliased columns. Its coefficients are refined from the residuals. It also takes a design whose rows are in a database. The normal equations need the two products <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑦</mi></math> only, and no column can be redundant.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-3" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-3" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d)
 b_qr <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">qr.coef</span>(<span class="calepin-syntax-scope-21">qr</span>(D)<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y)
-z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_fuse</span>({ <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xty</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y)) })
+z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xty</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y))
 b_ne <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(z<span class="calepin-syntax-scope-6">$</span>xtx<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-6">$</span>xty))
 fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(fo<span class="calepin-syntax-scope-26">,</span> d)
 <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-28">qr</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">all.equal</span>(b_qr<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(fit))<span class="calepin-syntax-scope-26">,</span>
@@ -3423,15 +3431,14 @@ d_na.loc[rng.<span class="calepin-syntax-scope-22">choice</span>(n<span class="c
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d_na<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer).rhs
 D.n</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>190000</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">y <span class="calepin-syntax-scope-27">=</span> d_na[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].loc[D.index].<span class="calepin-syntax-scope-22">to_numpy</span>()
 b <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(D.<span class="calepin-syntax-scope-22">crossprod</span>()<span class="calepin-syntax-scope-26">,</span> D.T <span class="calepin-syntax-scope-24">@</span> y)
-np.<span class="calepin-syntax-scope-22">allclose</span>(b<span class="calepin-syntax-scope-26">,</span> np.linalg.<span class="calepin-syntax-scope-22">lstsq</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rcond</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)[<span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>Without missing values, <code>design_matrix()</code> builds the model frame without the copy of the whole data that <code>na.omit()</code> makes when it drops nothing. With missing values, the rows must be subset, so that part of the gain disappears.</p><h2 id="weights">Weights</h2><p>The weighted equations require <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑦</mi></math>. <a href="../fused-operations.html"><code>design_fuse()</code></a> computes the requested products together.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">w <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">runif</span>(n<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>)
+np.<span class="calepin-syntax-scope-22">allclose</span>(b<span class="calepin-syntax-scope-26">,</span> np.linalg.<span class="calepin-syntax-scope-22">lstsq</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rcond</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)[<span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>Without missing values, <code>design_matrix()</code> builds the model frame without the copy of the whole data that <code>na.omit()</code> makes when it drops nothing. With missing values, the rows must be subset, so that part of the gain disappears.</p><h2 id="weights">Weights</h2><p>The weighted equations require <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑦</mi></math>.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">w <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">runif</span>(n<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>)
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d)
-m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_fuse</span>({ <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtwx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xtwy</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y)) })
+m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtwx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xtwy</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y))
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(m<span class="calepin-syntax-scope-6">$</span>xtwx<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>xtwy))
 <span class="calepin-syntax-scope-21">all.equal</span>(b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(fo<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> w))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-8" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-8"><div class="sourceCode" data-lang="python"><pre><code data-lang="python">w <span class="calepin-syntax-scope-27">=</span> rng.<span class="calepin-syntax-scope-22">uniform</span>(<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> n)
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer).rhs
 y <span class="calepin-syntax-scope-27">=</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>()
-<span class="calepin-syntax-scope-10">with</span> XtX.<span class="calepin-syntax-scope-22">design_fuse</span>() <span class="calepin-syntax-scope-10">as</span> m:
-    m.<span class="calepin-syntax-scope-22">output</span>(<span class="calepin-syntax-scope-28">xtwx</span><span class="calepin-syntax-scope-27">=</span>D.<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>w)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xtwy</span><span class="calepin-syntax-scope-27">=</span>D.T <span class="calepin-syntax-scope-24">@</span> (w <span class="calepin-syntax-scope-24">*</span> y))
+m <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-17">dict</span>(<span class="calepin-syntax-scope-28">xtwx</span><span class="calepin-syntax-scope-27">=</span>D.T <span class="calepin-syntax-scope-24">@</span> (w[<span class="calepin-syntax-scope-26">:</span>, <span class="calepin-syntax-scope-11">None</span>] <span class="calepin-syntax-scope-24">*</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xtwy</span><span class="calepin-syntax-scope-27">=</span>D.T <span class="calepin-syntax-scope-24">@</span> (w <span class="calepin-syntax-scope-24">*</span> y))
 b <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(m[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> m[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>]).<span class="calepin-syntax-scope-22">ravel</span>()
 X <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">asarray</span>(D)
 np.<span class="calepin-syntax-scope-22">allclose</span>(b<span class="calepin-syntax-scope-26">,</span> np.linalg.<span class="calepin-syntax-scope-22">lstsq</span>(X <span class="calepin-syntax-scope-24">*</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(w)[<span class="calepin-syntax-scope-26">:</span>, <span class="calepin-syntax-scope-11">None</span>]<span class="calepin-syntax-scope-26">,</span> y <span class="calepin-syntax-scope-24">*</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(w)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rcond</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)[<span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="wide-factors-a-sparse-gram">Wide factors: a sparse Gram</h2><p>With a factor of thousands of levels (firms, workers, products), <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math> is mostly zeros: each row has one entry per factor, and the dense <math><mi>𝑝</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝑝</mi></math> product of 20,000 columns takes 3.2 GB. The sparse matrix of the design, <code>as(D, "CsparseMatrix")</code> in R and <code>D.to_sparse()</code> in Python, is built from each row’s non-zero entries, in time proportional to their number, without the dense matrix. Its Gram stays sparse, and a sparse Cholesky factorization solves the normal equations. In R, <code>Matrix::solve()</code> on the symmetric <code>dsCMatrix</code> that <code>crossprod()</code> returns uses CHOLMOD, and <code>Matrix::Cholesky()</code> keeps the factor for several right-hand sides. In Python, <code>scipy.sparse.linalg.spsolve()</code> uses SuperLU; <code>sksparse.cholmod.cholesky()</code> (the scikit-sparse package) gives CHOLMOD when it is installed.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-9" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-9" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(Matrix)
@@ -3475,7 +3482,7 @@ DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="c
 
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
 response <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y)
-z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_fuse</span>({ <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xty</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> response)) })
+z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xty</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> response))
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(z<span class="calepin-syntax-scope-6">$</span>xtx<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-6">$</span>xty))
 <span class="calepin-syntax-scope-21">all.equal</span>(b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> db))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-12" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-12"><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
@@ -3595,10 +3602,6 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(b<span class="calepin-s
 
 
 
-            
-            
-        
-        
 
 
 
@@ -3608,21 +3611,39 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(b<span class="calepin-s
 
 
 
-        
-    
-        
-        
-
-            
 
 
 
 
 
 
-            
-        
-        
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

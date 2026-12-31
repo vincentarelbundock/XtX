@@ -116,7 +116,7 @@ S.T @ S
   ]
 ]
 
-Keep the table unchanged while using a lazy grouping. By default, XtX records the key and reads levels only when needed. Inside a `design_fuse()` block the grouped operations stay lazy automatically. Use `lazy = FALSE` in R or `lazy=False` in Python to validate the key and read levels immediately. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement.
+Keep the table unchanged while using a lazy grouping. By default, XtX records the key and reads levels only when needed. Use `lazy = FALSE` in R or `lazy=False` in Python to validate the key and read levels immediately. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement.
 
 = The within transformation
 
@@ -208,7 +208,7 @@ two_way(columns(D_db), g_db, XtX.design_groups(D_db, "f"))
   ]
 ]
 
-With ordinary eager groupings outside a block, each sweep in the database is one query per grouping, and nothing but the group means comes back. A remote `Z` is computed again by each query that reads it, so the queries grow with the number of sweeps.
+With eager groupings, each sweep in the database is one query per grouping, and nothing but the group means comes back. A remote `Z` is computed again by each query that reads it, so the queries grow with the number of sweeps.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

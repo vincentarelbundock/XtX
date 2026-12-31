@@ -29,7 +29,7 @@ Three choices follow:
   [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
   [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
-  [Fused operations], [Graph evaluation, row losses and tiled reductions], [`r/R/graph.R`, `r/R/graph_plan.R`, `r/R/reduce.R`, `r/R/gram_operator.R`, `r/src/tiles.c`, `c/src/plan.c`, `c/src/tiles.c`, `c/src/cells.c`; Python: `python/src/XtX/_graph.py`, `_plan.py`, `_reduce.py`, `_gram_operator.py`],
+  [Fused operations], [Function compilation, binding and reductions], [`r/R/prepared.R`, `r/R/prepared_function.R`, `python/src/XtX/_prepared.py`, `c/src/tiles.c`, `c/src/sqltext.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/keys.c`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
@@ -83,15 +83,11 @@ The calls are listed in #link("operations.html#products-and-sums")[R and Python 
 
 == Fused operations
 
-A #link("fused-operations.html")[`design_fuse()`] block records dependencies between operations on designs and evaluates the requested results. For example, a logistic regression step can share the predictor between a gradient and a Hessian.
+A #link("fused-operations.html")[prepared function] describes the calculations for each row and the sums or products to return. `design_compile()` translates an ordinary function once. Bind it to local data or a DuckDB design. `design_prepare()` combines these two steps. `design_explain()` inspects a bound function for the requested outputs without executing it.
 
-For repeated calls, `design_prepare()` binds an ordinary function to data. With `design_compile()`, the same function can be bound to different datasets. Both use row instructions from the block planner. Common subexpression elimination lets several outputs refer to the same instruction for a repeated calculation. Shared evaluation also allows distinct reductions to run together over the same rows.
+Common subexpression elimination lets several outputs refer to one instruction for repeated arithmetic. Distinct reductions can also share a pass over the rows. For example, a logistic regression can use the same predictor for the loss, gradient and Hessian. A caller requesting only the loss skips work needed solely by the derivatives.
 
-On supported local designs, a `design_fuse()` block can evaluate a predictor, row arithmetic, cross-products and sums together. The packages translate supported operations into instructions for the shared C evaluator. It computes a block of rows at a time and accumulates the products without returning full predictor and weight vectors. Expressions that need those vectors as outputs can use the ordinary graph operations.
-
-In the named form of `design_fuse()`, R evaluates expressions and Python calls keyword functions in the order supplied. Later operations can use earlier results (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). Separate remote operations issue separate statements, even when they read the same rows. XtX no longer merges SQL text.
-
-A captured block can share a query when the planner combines the requested reductions into one mathematical program before generating SQL. For DuckDB this is experimental. Enable it with `options(xtx.sql_rows = TRUE)` in R or the environment variable `XTX_SQL_ROWS=1` in Python. The Python block path requires a common design object. Operations outside the supported program use their ordinary methods. DuckDB decides how many scans a statement needs.
+The local executor accumulates the products in C. For DuckDB, XtX uses the same instructions to generate a query. DuckDB chooses the number of scans. Separate ordinary operations send separate queries. With `by`, XtX reduces each group separately. An optional `then` function computes cross-products of those grouped sums or scores.
 
 The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native callers. Its callback receives a zero-based starting row, a tile of predictors, optional quadratic forms and buffers for the requested derivatives. The callback returns a sum over the tile. It must be safe to run on worker threads and must avoid the R API. The caller handles unsupported layouts and chooses the optimization steps.
 
@@ -111,7 +107,6 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
-  [`plan.c`], [The plan of a `design_fuse()` block: what to run, in what order and in which pass over the rows],
   [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, one `GROUP BY` of all the factors or `GROUPING SETS` under a cap on the cells, identifier quoting and the keys of the results],
   [`sqltext.c`], [SQL for remote columns and statistics (`xtx_sql_text()`) and DuckDB queries for shared row programs (`xtx_rows_sql`)],
   [`dialect.c`], [The statements in the SQL of other databases],
@@ -179,10 +174,6 @@ The scan also counts the rows with a value too large or too small for a plain pr
 
 A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, on whole columns, into a temporary table. It is then a column like any other. Only the R package does this, and only with DuckDB.
 
-== Compression
-
-When the data have few patterns, a block can also group by the numeric variables of the design: `design_fuse(compress = TRUE)` in R, `design_fuse(compress=True)` in Python. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells. The option `xtx.remote_compress_max` (`remote_compress_max` in Python) sets the most cells, one million by default.
-
 == Trusted input
 
 Some inputs are code, run with the rights of the R or Python session and of the database connection. Others are names or data, which are never run. Only code you trust may be passed where code is expected.
@@ -240,7 +231,7 @@ Abbreviations:
   [`quadratic_diagonal`], [Dn], [S tables (under $2^23$ cells, $V$ in range, result finite; not for wide sparse rows with a symmetric $V$), else Rk], [S times $s^2$; else Rk], [as plain], [selected entries, combining repeats when safe and using BLAS panels for wide dense selections], [J],
   [`gram_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk], [Rk, the scaled entries squared], [as plain], [the parent's, then the columns], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
-  [Least squares moments], [`design_fuse()` with weighted products], [Shared row program where supported], [separate products], [as plain], [separate products], [separate products. R can use J],
+  [Least squares moments], [ordinary weighted products], [Separate products or a prepared function], [separate products], [as plain], [separate products], [separate products. R can use J],
   [`qr`], [Cholesky of $X'X$; centered (R and Py) when the first column is all ones, the rank is at least 2 and the estimated $kappa^2$ exceeds $10^6$], [Cholesky of $X'X$, centered when exact. Squares out of range: R a dense QR, Py columns scaled by powers of two (formed densely)], [as structured, with the scale], [as plain], [R: Cholesky, never centered. Py: dense], [R: Cholesky of the J product, never centered. Py: dense],
   [dense, sparse], [the stored matrix], [C fill; sparse from the row entries (Rk)], [R: J kernels. Py: fill times $s$], [as plain], [R: fill of the columns; sparse from the parent. Py: dense by blocks; no `to_sparse()`], [J. Py: no `to_sparse()`],
   [row subset], [rows copied], [the variables subset (a new design)], [the scale subset too], [composes], [rows of the parent], [rows of each design],
@@ -260,7 +251,7 @@ Abbreviations:
   [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [the scale before squaring], [as plain],
   [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. A vector of values is an error], [R: yes. Py: —, use `weights=`], [as plain],
-  [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
+  [Least squares moments], [SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
   [`qr`], [$X'X$ from SQL, centered by a sample mean], [the scale as a weight], [as plain],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [R: keeps the scale. Py: —], [composes],
@@ -270,7 +261,7 @@ Abbreviations:
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). `test_routes.R` compares many operations, groupings, remote column subsets and `as.matrix()` of a remote design included, with base R: in memory, on DuckDB, and inside `design_fuse()`. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential_1.R` to `_4.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). `test_routes.R` compares many operations, groupings, remote column subsets and `as.matrix()` of a remote design included, with base R: in memory and on DuckDB. Cells with no such test:
 
 - the remote sparse conversion (R);
 - groupings and their algebra in Python (`Groups`) on representations other than structured;

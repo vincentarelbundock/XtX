@@ -77,13 +77,13 @@ The loop starts from least squares. Each step scales the residuals by their medi
 ```r
 huber <- function(D, k = 1.345, tol = 1e-8, maxit = 50) {
     y <- with(D, y)
-    z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, y)) })
+    z <- list(xtx = crossprod(D), xty = crossprod(D, y))
     b <- drop(solve(z$xtx, z$xty))                        # least squares start
     for (it in seq_len(maxit)) {
         e <- with(D, y - drop(D %*% b), compute = TRUE)
         s <- median(abs(as.vector(e))) / 0.6745           # MAD scale
         w <- with(D, pmin(1, k * s / abs(e)))             # Huber weights
-        z <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y)) })
+        z <- list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y))
         b1 <- drop(solve(z$xtwx, z$xtwy))
         if (max(abs(b1 - b)) < tol) break
         b <- b1

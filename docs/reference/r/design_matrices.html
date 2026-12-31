@@ -3029,15 +3029,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3154,15 +3158,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3250,19 +3258,17 @@ m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">dim</span>(m<span class="calepin-syntax-scope-6">$</span>x)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 9 2</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">length</span>(m<span class="calepin-syntax-scope-6">$</span>y)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 9</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">m<span class="calepin-syntax-scope-6">$</span>na.action</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>1 
 1 
 attr(,"class")
-[1] "omit"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_fuse</span>({
-    X <span class="calepin-syntax-scope-27">&lt;-</span> m<span class="calepin-syntax-scope-6">$</span>x
-    w <span class="calepin-syntax-scope-27">&lt;-</span> m<span class="calepin-syntax-scope-6">$</span>weights
-    <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">A</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> X)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>y))
-})</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$A
-            (Intercept)         x
-(Intercept)   5.1252817 0.7206619
-x             0.7206619 2.6857578
+[1] "omit"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> m<span class="calepin-syntax-scope-6">$</span>x
+w <span class="calepin-syntax-scope-27">&lt;-</span> m<span class="calepin-syntax-scope-6">$</span>weights
+<span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">A</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> X)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(w <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>y))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$A
+            (Intercept)          x
+(Intercept)   4.3086515 -0.4214051
+x            -0.4214051  2.4529025
 
 $b
                   [,1]
-(Intercept)  0.2282444
-x           -1.1469280</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
+(Intercept) -0.2877061
+x            0.3421859</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)
 m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrices</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> w<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">include</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-6">~</span> firm)
 g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(m<span class="calepin-syntax-scope-6">$</span>x<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>include<span class="calepin-syntax-scope-6">$</span>firm)</code></pre></div>
         </main>
@@ -3427,6 +3433,13 @@ g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 
 
 
+
+
+
+
+
+
+
             
             
         
@@ -3688,6 +3701,13 @@ g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
         
     
+
+
+
+
+
+
+
 
 
 

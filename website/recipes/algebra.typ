@@ -83,7 +83,7 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
   [`design_statistic(D, "sum", by = g)`], [`rowsum(X, g)`],
   [`design_statistic(w * D, "sum", by = g)`], [`rowsum(w * X, g)`],
   [`quadratic_diagonal(D, V)`], [`rowSums((X %*% V) * X)`],
-  [`design_fuse({ list(crossprod(D, w * D), crossprod(w * D, y), sum(w * y^2)) })`], [`list(xtwx = crossprod(X, w * X), xtwy = crossprod(X, w * y), ytwy = crossprod(y, w * y))`],
+  [`list(crossprod(D, w * D), crossprod(w * D, y), sum(w * y^2))`], [`list(xtwx = crossprod(X, w * X), xtwy = crossprod(X, w * y), ytwy = crossprod(y, w * y))`],
   [`design_finite(D)`], [`all(is.finite(X))`],
   [`qr(D)`], [`qr(X)`],
   [`with(D, log(y))`], [`log(d$y)`],

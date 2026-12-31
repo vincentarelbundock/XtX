@@ -260,28 +260,17 @@ A design is a matrix for linear algebra, and not an array. `@`, `np.dot()`, `np.
 
 = Several results at once
 
-#link("reference/python/XtX.design_fuse.html")[`XtX.design_fuse()`] records a block of algebra. Related products can share a prediction or a pass over the rows. In DuckDB, query sharing depends on whether those products form a single supported calculation.
+Ordinary operations compute the residuals and robust standard errors directly.
 
 ```python
-with XtX.design_fuse() as z:
-    e = y - D @ beta
-    z.output(rss=(e ** 2).sum(), meat=D.crossprod(weights=e ** 2))
-np.sqrt(np.diag(bread @ z["meat"] @ bread)).round(4)   # robust standard errors
-```
-
-`z.output()` names the results to keep, and they are ready after the block. Alternatively, give functions by keyword. They run in order and issue their own queries. Their arguments name earlier results.
-
-```python
-z = XtX.design_fuse(
-    xtx=lambda: D.crossprod(),
-    xty=lambda: D.T @ y,
-    b=lambda xtx, xty: np.linalg.solve(xtx, xty))
-np.allclose(z["b"], beta)
+e = y - D @ beta
+meat = D.T @ ((e * e)[:, None] * D)
+np.sqrt(np.diag(bread @ meat @ bread)).round(4)
 ```
 
 For repeated calls, bind a function to data with `XtX.design_prepare()` or reuse a plan across datasets with `XtX.design_compile()`. See #link("fused-operations.html")[Fused operations].
 
-#link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
+#link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that needs ordinary Python control flow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
 
 ```python
 s = XtX.from_batches(D, lambda i: d[500 * i:500 * (i + 1)], n_chunks=4)
@@ -314,9 +303,7 @@ Database rows have no order, so an array cannot be matched with them. Give the n
 ```python
 e = R.column("wage") - R @ beta
 e
-with XtX.design_fuse() as z:
-    z.output(rss=(e ** 2).sum(), meat=R.crossprod(weights=e ** 2))
-z["rss"].round(3)
+round((e ** 2).sum(), 3)
 XtX.design_statistic(R, "mean", by="educ", weights="w")
 ```
 
@@ -367,7 +354,7 @@ con.close()
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
   [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
-  [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress=True)` and `design_reduce(compress=True)` may have.],
+  [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_reduce(compress=True)` may have.],
 )
 
 = What the Python package does not have

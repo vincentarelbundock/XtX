@@ -3029,15 +3029,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3154,15 +3158,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3233,14 +3241,12 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.design_sweep">Apply one number to each column of a design or matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_sweep</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">stats</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">op</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">-</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><h3 id="description">Description</h3><p>Column j becomes <code>x[:, j] op stats[j]</code>. The columns include the intercept, indicators and interactions. Use a shift of zero or a scale of one to leave a column unchanged.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td><code>design, array_like or RemoteColumn</code><br>A design, numeric matrix or remote columns.</td></tr><tr><td><code>stats</code></td><td><code>array_like</code><br>One number per column, in column order. Inside <code>design_fuse()</code> these numbers may be a deferred result such as <code>D.mean()</code>.</td></tr><tr><td><code>op</code></td><td><code>{"-", "+", "*", "/"}</code><br>Arithmetic operation.</td></tr></table><h3 id="value">Value</h3><p><code>numpy.ndarray or RemoteColumn</code>: A dense array in memory. Remote expressions are evaluated in SQL when the result is used.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> XtX
+            <h2 id="XtX.design_sweep">Apply one number to each column of a design or matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_sweep</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">stats</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">op</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">-</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><h3 id="description">Description</h3><p>Column j becomes <code>x[:, j] op stats[j]</code>. The columns include the intercept, indicators and interactions. Use a shift of zero or a scale of one to leave a column unchanged.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td><code>design, array_like or RemoteColumn</code><br>A design, numeric matrix or remote columns.</td></tr><tr><td><code>stats</code></td><td><code>array_like</code><br>One number per column, in column order.</td></tr><tr><td><code>op</code></td><td><code>{"-", "+", "*", "/"}</code><br>Arithmetic operation.</td></tr></table><h3 id="value">Value</h3><p><code>numpy.ndarray or RemoteColumn</code>: A dense array in memory. Remote expressions are evaluated in SQL when the result is used.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np
 D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">from_array</span>(np.<span class="calepin-syntax-scope-22">array</span>([[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span>]<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">8</span><span class="calepin-syntax-scope-26">.</span>]]))
-<span class="calepin-syntax-scope-10">with</span> XtX.<span class="calepin-syntax-scope-22">design_fuse</span>() <span class="calepin-syntax-scope-10">as</span> out:
-    centered <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_sweep</span>(D<span class="calepin-syntax-scope-26">,</span> D.<span class="calepin-syntax-scope-22">mean</span>())
-    scaled <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_sweep</span>(centered<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">/</span><span class="calepin-syntax-scope-4">"</span>)
-    out.<span class="calepin-syntax-scope-22">output</span>(<span class="calepin-syntax-scope-28">gram</span><span class="calepin-syntax-scope-27">=</span>scaled.T <span class="calepin-syntax-scope-24">@</span> scaled)
-out[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">gram</span><span class="calepin-syntax-scope-4">"</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[2., 2.],
+centered <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_sweep</span>(D<span class="calepin-syntax-scope-26">,</span> D.<span class="calepin-syntax-scope-22">mean</span>())
+scaled <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_sweep</span>(centered<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">/</span><span class="calepin-syntax-scope-4">"</span>)
+scaled.T <span class="calepin-syntax-scope-24">@</span> scaled</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[2., 2.],
        [2., 2.]])</code></pre></div>
         </main>
                 
@@ -3577,6 +3583,20 @@ out[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-sco
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

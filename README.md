@@ -111,8 +111,9 @@ The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) cov
 
 `design_prepare()` binds a function to one dataset. Use `design_compile()`
 to bind the same function to different datasets, including DuckDB tables.
-For a single calculation, `design_fuse()` can share work inside a block.
-Named calls run in order and send separate database queries. See
+For one-off calculations, use ordinary algebra. To inspect a prepared
+function without running it, call `design_explain(evaluate)` in R or
+`XtX.design_explain(evaluate)` in Python. See
 [the examples](https://vincentarelbundock.github.io/XtX/fused-operations.html).
 
 ## More

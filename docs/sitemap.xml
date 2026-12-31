@@ -27,9 +27,10 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.column_stack.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_cells.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_compile.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_explain.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_fuse.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_prepare.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html</loc></url>
@@ -44,9 +45,10 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_cells.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_compile.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_explain.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_fuse.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html</loc></url>

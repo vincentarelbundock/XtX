@@ -3029,15 +3029,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3154,15 +3158,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3233,7 +3241,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.quadratic_diagonal">diag(X V X’), the quadratic form of each row: <code>((X @ V) * X).sum(1)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">quadratic_diagonal</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">V</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h3 id="description">Description</h3><p>With the covariance matrix of the coefficients, these are the variances of the predictions <code>x @ b</code>.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design of any kind, also <code>D1 - D0</code> and <code>D[:, j]</code>, or a numeric matrix.</td></tr><tr><td><code>V</code></td><td>A finite square matrix with one row and one column per column of <code>x</code>. It can be asymmetric.</td></tr></table><h3 id="value">Value</h3><p><code>numpy.ndarray or RemoteColumn</code>: An array with one value per row, or a lazy column for a remote design. Use <code>design_fuse</code> to share work with <code>x @ b</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.quadratic_diagonal">diag(X V X’), the quadratic form of each row: <code>((X @ V) * X).sum(1)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">quadratic_diagonal</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">V</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h3 id="description">Description</h3><p>With the covariance matrix of the coefficients, these are the variances of the predictions <code>x @ b</code>.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design of any kind, also <code>D1 - D0</code> and <code>D[:, j]</code>, or a numeric matrix.</td></tr><tr><td><code>V</code></td><td>A finite square matrix with one row and one column per column of <code>x</code>. It can be asymmetric.</td></tr></table><h3 id="value">Value</h3><p><code>numpy.ndarray or RemoteColumn</code>: An array with one value per row, or a lazy column for a remote design.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>]})
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
@@ -3632,6 +3640,20 @@ np.<span class="calepin-syntax-scope-22">sqrt</span>(XtX.<span class="calepin-sy
     
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

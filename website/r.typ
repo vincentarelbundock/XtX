@@ -195,19 +195,22 @@ They have the operations of this page, except that `within()` and new data need 
 
 = Several results at once
 
-#link("reference/r/design_fuse.html")[`design_fuse()`] records a block of algebra. Related products can share a prediction or a pass over the rows. In DuckDB, query sharing depends on whether those products form a single supported calculation.
+Write the residual calculation as a function. Use `design_prepare()` to reuse it at other coefficients. The sum of squares and the middle matrix for robust standard errors share the residuals.
 
 ```r
-z <- design_fuse({
-    e <- d$wage - D %*% beta
-    list(rss = sum(e^2), meat = crossprod(D, weights = e^2))
-})
-sqrt(diag(bread %*% z$meat %*% bread))   # robust standard errors
+residuals_at <- function(X, b, y) {
+    e <- y - as.vector(X %*% b)
+    w <- e * e
+    list(rss = sum(w), meat = crossprod(X, X * w))
+}
+run <- design_prepare(residuals_at, D, fixed = list(y = d$wage))
+z <- run(b = as.vector(beta))
+sqrt(diag(bread %*% z$meat %*% bread))
 ```
 
-Write simple assignments and direct calls in braces. Put helpers and control flow outside. The block returns its last expression. Named expressions run in order and issue their own queries. Later expressions can use earlier results, as in `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty))`. For repeated calls, bind a function to data with `design_prepare()` or reuse a plan across datasets with `design_compile()`. See #link("fused-operations.html")[Fused operations].
+Use `design_compile()` to bind the function to different datasets. See #link("fused-operations.html")[Fused operations].
 
-#link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
+#link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that needs ordinary R control flow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
 
 ```r
 read <- function(i) d[(500 * i - 499):(500 * i), ]
@@ -241,9 +244,8 @@ Database rows have no order, so a vector of R cannot be matched with them. Give 
 y <- with(R, wage)
 e <- y - R %*% beta
 e
-z <- design_fuse({
-    list(rss = sum(e^2), meat = crossprod(R, weights = e^2))
-})
+remote <- design_prepare(residuals_at, R, fixed = list(y = "wage"))
+z <- remote(b = as.vector(beta))
 z$rss
 head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)
 ```
@@ -294,7 +296,7 @@ DBI::dbDisconnect(con, shutdown = TRUE)
   [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
   [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],
   [`xtx.remote_max_rows`], [`1e5`], [The most rows that `as.matrix()` reads from a database without `force = TRUE`.],
-  [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
+  [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_reduce(compress = TRUE)` may have.],
 )
 
 = What the R package does not have

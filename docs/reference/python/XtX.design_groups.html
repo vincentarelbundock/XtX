@@ -3029,15 +3029,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3154,15 +3158,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3239,7 +3247,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">levels</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">lazy</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">bool</span> <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>Design</code> (a row scale, <code>s * D</code>, is ignored), or a <code>RemoteDesign</code>: then <code>key</code> is the name of one column of its table and the result a <code>RemoteGroups</code>, whose levels are read once on first use. Missing keys raise an error when used.</td></tr><tr><td><code>key</code></td><td>One or more variables whose combinations of values are the groups. A string, or a list of strings, names variables of the data of the design, in its formula or not, and takes them on the rows of the design: <code>"firm"</code>, <code>["firm", "year"]</code>. Or their values, one per row of <code>x</code>: an array or a pandas (or polars) Series, a DataFrame, a dict of such columns, or a list of them. The labels of the rows go in an array or a Series, as a list of strings holds names.</td></tr><tr><td><code>lazy</code></td><td>By default, defer reading levels and counts until needed. False reads and validates them immediately. With True, keep sums and means on a remote grouping in SQL. For example, use <code>g = XtX.design_groups(D, "firm", lazy=True)</code>, then <code>s = g.T @ Z</code>. Both <code>s.T @ s</code> and <code>g @ (s / g.counts[:, None])</code> use grouped subqueries. Indexing or <code>np.asarray(s)</code> reads the values. Keep the source unchanged. In memory this option has no effect.</td></tr><tr><td><code>levels</code></td><td>None, or the <code>levels</code> of a grouping made before (a dict or a data frame, with one column per key variable): the rows are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code 0 (no error): such a grouping works with <code>g @ values</code> (NaN for those rows), not with sums or crosstabs.</td></tr></table><h3 id="value">Value</h3><p><code>Groups</code>: With <code>codes</code> (int32, <code>1..G</code>), <code>G</code>, <code>levels</code>, <code>n</code> and <code>design</code>.</p><h3 id="notes">Notes</h3><p>The groups are the combinations of key values that occur, sorted by the first key variable, then the second, and so on: numbers in increasing order, strings in the C locale (byte order: upper case before lower case), <code>False</code> before <code>True</code> (logical keys give integer levels 0 and 1), and pandas categoricals in the order of their categories (only the categories that occur are levels). A missing key value is an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>Design</code> (a row scale, <code>s * D</code>, is ignored), or a <code>RemoteDesign</code>: then <code>key</code> is the name of one column of its table and the result a <code>RemoteGroups</code>, whose levels are read once on first use. Missing keys raise an error when used.</td></tr><tr><td><code>key</code></td><td>One or more variables whose combinations of values are the groups. A string, or a list of strings, names variables of the data of the design, in its formula or not, and takes them on the rows of the design: <code>"firm"</code>, <code>["firm", "year"]</code>. Or their values, one per row of <code>x</code>: an array or a pandas (or polars) Series, a DataFrame, a dict of such columns, or a list of them. The labels of the rows go in an array or a Series, as a list of strings holds names.</td></tr><tr><td><code>lazy</code></td><td>By default, defer reading levels and counts until needed. False reads and validates them immediately. With True, keep sums and means on a remote grouping in SQL. For example, use <code>g = XtX.design_groups(D, "firm", lazy=True)</code>, then <code>s = g.T @ Z</code>. Both <code>s.T @ s</code> and <code>g @ (s / g.counts[:, None])</code> use grouped subqueries. With a grouped matrix, <code>s.sum(axis=0)</code> reads just the totals. <code>s.crossprod(columns=[1, 2], normalize=0)</code> computes the self-product after dividing columns 1 and 2 by the square root of column 0. Invalid divisors cause the calculation to finish in NumPy. Indexing or <code>np.asarray(s)</code> reads the values. Keep the source unchanged. In memory this option has no effect.</td></tr><tr><td><code>levels</code></td><td>None, or the <code>levels</code> of a grouping made before (a dict or a data frame, with one column per key variable): the rows are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code 0 (no error): such a grouping works with <code>g @ values</code> (NaN for those rows), not with sums or crosstabs.</td></tr></table><h3 id="value">Value</h3><p><code>Groups</code>: With <code>codes</code> (int32, <code>1..G</code>), <code>G</code>, <code>levels</code>, <code>n</code> and <code>design</code>.</p><h3 id="notes">Notes</h3><p>The groups are the combinations of key values that occur, sorted by the first key variable, then the second, and so on: numbers in increasing order, strings in the C locale (byte order: upper case before lower case), <code>False</code> before <code>True</code> (logical keys give integer levels 0 and 1), and pandas categoricals in the order of their categories (only the categories that occur are levels). A missing key value is an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span>]})
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ 1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
@@ -3594,7 +3602,21 @@ gr.levels[<span class="calepin-syntax-scope-4">"</span><span class="calepin-synt
 
 
 
+
             
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -3699,11 +3721,11 @@ gr.levels[<span class="calepin-syntax-scope-4">"</span><span class="calepin-synt
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_fuse.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_finite.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">design_fuse</span>
+            <span class="calepin-website-page-nav-title">design_finite</span>
           </span>
         </a>
         
