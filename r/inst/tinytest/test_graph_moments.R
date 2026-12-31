@@ -67,7 +67,7 @@ expect_identical(design_fuse({
 expect_equal(design_fuse({
     list(crossprod(D), crossprod(D, wide), crossprod(D, mtcars$mpg), crossprod(D, wide))
 }), list(crossprod(X), crossprod(X, wide), crossprod(X, mtcars$mpg), crossprod(X, wide)))
-## The explicitly requested wide square remains a separate operation.
+## An explicitly requested square can share the step even for wide responses.
 Bw <- matrix(seq_len(ncol(D) * 12L) / 100, ncol(D))
 Zw <- unname(X %*% Bw)
 expect_equal(design_fuse({
@@ -76,10 +76,77 @@ expect_equal(design_fuse({
          crossprod(D, weights = w), crossprod(w * D, z), crossprod(z, w * z))
 }), list(crossprod(X), crossprod(X, Zw), crossprod(Zw),
          crossprod(X, w * X), crossprod(X, w * Zw), crossprod(Zw, w * Zw)))
+expect_identical(design_fuse({
+    z <- D %*% Bw
+    design_compute(z)
+    paired(crossprod(D), crossprod(D, z), crossprod(z))
+}), rep(TRUE, 3L))
+## A late decline must leave the computed response available to all readers.
+extreme <- Bw * 1e110
+late <- D %*% extreme
+expect_equal(design_fuse({
+    z <- D %*% extreme
+    list(crossprod(D), crossprod(D, z), crossprod(z))
+}), list(crossprod(D), crossprod(D, late), crossprod(late)))
+
+## A gap between response squares, reversed square requests and repeated
+## readers must preserve the original operands and column names.
+local({
+    colnames(Bw) <- paste0("y", seq_len(ncol(Bw)))
+    colnames(B) <- c("a", "b")
+    a <- D %*% B
+    b <- D %*% Bw
+    got <- design_fuse({
+        u <- D %*% B
+        v <- D %*% Bw
+        list(crossprod(D, weights = w), crossprod(w * D, u), crossprod(w * D, Y),
+             crossprod(w * D, v), crossprod(v, w * v), crossprod(u, w * u), crossprod(v, w * v))
+    })
+    expect_equal(got, list(crossprod(X, w * X), crossprod(X, w * a), crossprod(X, w * Y),
+                           crossprod(X, w * b), crossprod(b, w * b), crossprod(a, w * a), crossprod(b, w * b)))
+    expect_identical(dimnames(got[[5L]]), list(colnames(Bw), colnames(Bw)))
+    expect_identical(got[[5L]], t(got[[5L]]))
+    got[[5L]][1L, 1L] <- -111
+    expect_equal(got[[7L]], crossprod(b, w * b))
+
+    ## Isolate the destination protocol. Request only the second and
+    ## fourth operands, one a vector and one a named matrix.
+    operands <- list(D, a, mtcars$mpg, Y, b)
+    ids <- c(10L, 1L, NA_integer_, 11L, 2L, 0L, 12L, 3L, 0L, 13L, 4L, 0L,
+             14L, 5L, 0L, 15L, 5L, 1L, 16L, 3L, 1L, 17L, 5L, 1L)
+    step <- XtX:::xtx_step_gram(ids, function(i) operands[[i]])
+    expect_identical(step[[1L]], 10:17)
+    expect_equal(step[[2L]], list(crossprod(X), crossprod(X, a), crossprod(X, mtcars$mpg),
+                                  crossprod(X, Y), crossprod(X, b), crossprod(b),
+                                  crossprod(mtcars$mpg), crossprod(b)))
+    operands[[5L]][1L, 1L] <- Inf
+    expect_identical(XtX:::xtx_step_gram(ids, function(i) operands[[i]]), NULL)
+})
+
+## Reject malformed intervals before allocating any response square.
+for (bad in list(c(0L, 1L), matrix(c(-1L, 1L), 2L), matrix(c(0L, NA_integer_), 2L),
+                 matrix(c(0L, 2L, 1L, 1L), 2L), matrix(c(1L, 2L), 2L))) {
+    expect_error(XtX:::xtx_gram_xty(D, Y, squares = bad), "invalid response range")
+}
+
+## A square starting inside the packed response spans an interrupt tile.
+local({
+    z <- matrix(sin(seq_len(nrow(X) * 516L)), nrow(X))
+    ranges <- matrix(c(0L, 1L, 2L, 513L, 515L, 1L), 2L)
+    for (wt in list(NULL, w)) {
+        got <- XtX:::xtx_gram_xty(D, z, wt, squares = ranges)$squares
+        for (i in seq_len(ncol(ranges))) {
+            y <- z[, ranges[1L, i] + seq_len(ranges[2L, i]), drop = FALSE]
+            expect_equal(got[[i]], crossprod(y, if (is.null(wt)) y else wt * y))
+            expect_identical(got[[i]], t(got[[i]]))
+        }
+    }
+})
 
 ## Oversized response workspace returns control to the separate products.
 huge <- matrix(1, nrow(X), 20000L)
 expect_identical(XtX:::xtx_gram_xty(D, huge), NULL)
+expect_identical(XtX:::xtx_gram_xty(D, huge, squares = matrix(c(0L, ncol(huge)), 2L)), NULL)
 expect_equal(design_fuse({list(crossprod(D), crossprod(D, huge))}),
              list(crossprod(X), crossprod(X, huge)))
 

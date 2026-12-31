@@ -48,15 +48,15 @@ def test_other_operands_need_real_numbers():
     V = np.eye(3)
     for bad in bad_vectors(N):
         for f in (lambda: D * bad, lambda: D / bad, lambda: D.T * bad, lambda: D.crossprod(weights=bad), lambda: D.sum(weights=bad),
-                  lambda: XtX.gram_diagonal(D, weights=bad),
+                  lambda: XtX._diagonals.gram_diagonal(D, weights=bad),
                   lambda: XtX.gram_operator(D, weights=bad), lambda: XtX.gram_operator(D, rhs=bad), lambda: XtX.qr(D).coef(bad),
                   lambda: XtX.design_statistic(D, "sum", weights=bad), lambda: g.T @ bad, lambda: g.__rmul__(bad),
                   lambda: g @ bad[:3], lambda: XtX.from_array(np.reshape(bad, (N, 1))),
-                  lambda: XtX.quadratic_diagonal(D, np.reshape(bad[:1], (1, 1)))):
+                  lambda: XtX._design.quadratic_diagonal(D, np.reshape(bad[:1], (1, 1)))):
             with pytest.raises(ValueError, match="real numbers"):
                 f()
     with pytest.raises(ValueError, match="real numbers"):
-        XtX.quadratic_diagonal(D, V * 1j)
+        XtX._design.quadratic_diagonal(D, V * 1j)
 
 
 def test_shapes_of_operands(pair):
@@ -72,7 +72,7 @@ def test_shapes_of_operands(pair):
 
 @pytest.mark.parametrize("weights", [np.ones((2, 3)), np.ones((3, 2)), np.ones((1, 6)), np.ones(5), np.array(2.0)])
 def test_weights_are_one_number_per_row(weights):
-    for f in (D.crossprod, D.sum, D.mean, lambda weights: XtX.gram_diagonal(D, weights=weights),
+    for f in (D.crossprod, D.sum, D.mean, lambda weights: XtX._diagonals.gram_diagonal(D, weights=weights),
               lambda weights: XtX.design_statistic(D, "sum", weights=weights)):
         with pytest.raises(ValueError, match="weights"):
             f(weights=weights)

@@ -7,7 +7,7 @@ import pytest
 from _frames import design_matrix, duckdb
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from XtX import _formulaic as F
 from XtX import _remote_columns as RCOL
 

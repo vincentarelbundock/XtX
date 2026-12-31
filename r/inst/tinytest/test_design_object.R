@@ -19,7 +19,7 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
-    struct_gram = function(x) .Call(ns$C_xtx_struct_gram, x, w, NULL, 1L),
+    struct_gram = function(x) .Call(ns$C_xtx_struct_gram, x, w, 1L),
     struct_gram_diag = function(x) .Call(ns$C_xtx_struct_gram_diag, x, w, 1L),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
     xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),

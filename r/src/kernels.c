@@ -306,27 +306,42 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
     return out;
 }
 
-/* Only the requested pairs, in matching order, with one-based selectors. */
-SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads)
+/* Return the requested pairs in matching order. A factor moment pass
+   can also return the diagonal. Other kernels leave it to the host. */
+SEXP xtx_gram_pairs(SEXP x, SEXP ia, SEXP ib, SEXP structured, SEXP threads, SEXP diagonal)
 {
     int count = LENGTH(ia), nt = asInteger(threads);
     if (count != LENGTH(ib)) error("one column per row index");
     SEXP out = PROTECT(allocVector(REALSXP, count));
-    if (isMatrix(x)) {
-        if (!isReal(x)) error("expected a double matrix");
-        int n = nrows(x), p = ncols(x);
-        const int *a = selected_cols(ia, p), *b = selected_cols(ib, p);
-        xtx_dense_gram_pairs(REAL_RO(x), n, p, 1, n, a, b, count, nt, REAL(out));
-    } else {
-        rjac A;
-        PROTECT(build_jac(&A, x));
-        const int *a = selected_cols(ia, A.J.p), *b = selected_cols(ib, A.J.p);
-        if (asLogical(structured) != TRUE ||
-            !xtx_core_struct_pairs(&A.S[0], a, b, count, nt, REAL(out)))
-            xtx_rows_gram_pairs(&A.J, a, b, count, nt, REAL(out));
-        UNPROTECT(1);
+    rjac A;
+    int dense = isMatrix(x);
+    if (dense && !isReal(x)) error("expected a double matrix");
+    PROTECT(dense ? R_NilValue : build_jac(&A, x));
+    int p = dense ? ncols(x) : A.J.p;
+    int *a = selected_cols(ia, p), *b = selected_cols(ib, p);
+    int *gather = xtx_alloc(count, sizeof(int));
+    int k = xtx_gram_coordinates(a, b, count, gather);
+    double *values = xtx_alloc(k, sizeof(double));
+    int use = !dense && asLogical(structured) == TRUE && k > 0;
+    SEXP diag = PROTECT(use && asLogical(diagonal) == TRUE ? allocVector(REALSXP, p) : R_NilValue);
+    double *d = isNull(diag) ? NULL : REAL(diag);
+    if (dense) {
+        int n = nrows(x);
+        xtx_dense_gram_pairs(REAL_RO(x), n, p, 1, n, a, b, k, nt, values);
+    } else if (!use || !xtx_core_struct_projection(&A.S[0], a, b, k, nt, values, d)) {
+        xtx_rows_gram_pairs(&A.J, a, b, k, nt, values);
+        d = NULL;
     }
-    UNPROTECT(1);
+    double *dst = REAL(out);
+    for (int i = 0; i < count; i++) dst[i] = values[gather[i]];
+    if (d && xtx_core_all_finite(d, p)) {
+        SEXP both = PROTECT(allocVector(VECSXP, 2));
+        SET_VECTOR_ELT(both, 0, out);
+        SET_VECTOR_ELT(both, 1, diag);
+        UNPROTECT(4);
+        return both;
+    }
+    UNPROTECT(3);
     return out;
 }
 

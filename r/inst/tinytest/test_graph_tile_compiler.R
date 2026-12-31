@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only")
 library(XtX)
+quadratic_diagonal <- XtX:::quadratic_diagonal
 
 ## Check plan selection as well as numerical agreement. Ineligible cases
 ## must keep the original operations and all requested intermediates.

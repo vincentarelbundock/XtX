@@ -5,7 +5,8 @@
 #' records operations on designs, groupings, remote columns and their
 #' results, including calls inside your helper functions. Only the
 #' operations required for the returned values run. Assignments are local
-#' to the block. Operations on plain R values run as usual.
+#' to the block. The block also recognizes products of ordinary double
+#' matrices. Other operations on plain R values run as usual.
 #'
 #' In the named form, give operations as named arguments. On a remote
 #' design, those that sum over the same rows share queries. The results are
@@ -155,7 +156,21 @@
 #'   `analyze` it returns a list of operations, database statements, selected
 #'   optimizations and pending operation identifiers. If some named expressions
 #'   fail, the error of the first.
-#' @seealso [quadratic_diagonal()], [gram_diagonal()], [design_reduce()]
+#' @section Diagonals in memory:
+#' For an ordinary double matrix `X`, a vector `y` and a square double
+#' matrix `V`, the block can compute
+#' `design_fuse({list(diag(crossprod(X)), crossprod(X, y), diag(X %*% V %*% t(X)))})`
+#' without storing either square product. Asking for the full Gram uses
+#' the original matrix with `base::crossprod()`. Use the default
+#' `matprod` option and positional arguments for these optimizations.
+#'
+#' Use `design_fuse({diag(crossprod(D, weights = w))})` for weighted column
+#' sums of squares and `design_fuse({diag(D %*% V %*% t(D))})` for prediction
+#' variances. Unsupported expressions can allocate the full matrix.
+#' For a nonsingular upper triangular factor `R` and a column permutation
+#' `pivot`, use `colSums(backsolve(R, t(as.matrix(D)[, pivot, drop = FALSE]), transpose = TRUE)^2)`.
+#' This dense solve materializes the design and solution. Check numerical rank first.
+#' @seealso [design_reduce()]
 #' @examples
 #' D <- design_matrix(~ wt + factor(cyl), mtcars)
 #' coefficients <- function(D, y) solve(crossprod(D), crossprod(D, y))

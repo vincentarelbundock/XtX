@@ -928,7 +928,7 @@ def quadratic_diagonal(x: Any, V: Any = None, *, factor: Any = None, pivot: Any 
     >>> bread = np.linalg.inv(D.crossprod())
     >>> e = d["y"] - D @ (bread @ (D.T @ d["y"]))
     >>> V = bread * (e @ e) / (D.n - D.p)
-    >>> np.sqrt(XtX.quadratic_diagonal(D, V)).round(3)  # the standard errors of the fitted values
+    >>> np.sqrt(np.diag(D @ V @ D.T)).round(3)  # the standard errors of the fitted values
     array([0.794, 0.52 , 0.52 , 0.794])
     """
     if factor is not None:

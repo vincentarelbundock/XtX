@@ -243,9 +243,12 @@ Y <- cbind(d$y, d$z)
 w <- rep(c(-1, 0, 2), 40L)
 for (fo in list(~ m * x, ~ f1 * f2 + f1 * f3 + f2 * (m + x))) {
     D <- design_matrix(fo, d)
-    A <- cbind(model.matrix(fo, d), Y)
+    A <- model.matrix(fo, d)
     expect_true(XtX:::xtx_struct_ok(D))
-    expect_true(close_to(XtX:::xtx_struct_gram(D, w, Y), crossprod(A, w * A)))
+    pair <- XtX:::xtx_gram_xty(D, Y, w, squares = matrix(c(0L, ncol(Y)), 2L))
+    expect_true(close_to(pair$xtx, crossprod(A, w * A)))
+    expect_true(close_to(pair$xty, crossprod(A, w * Y)))
+    expect_true(close_to(pair$squares[[1L]], crossprod(Y, w * Y)))
 }
 
 # ---- the range of the values of a variable (range_scan() in

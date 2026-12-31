@@ -76,6 +76,17 @@ def _map(x, visit):
     return x
 
 
+def _references(x, graph, refs):
+    """Visit dependencies without reconstructing the argument containers."""
+    if isinstance(x, _Node):
+        if x.graph is not graph:
+            raise ValueError("An operand belongs to another design_fuse() scope.")
+        refs.add(x.number)
+    elif type(x) in (tuple, list, dict):
+        for value in x.values() if type(x) is dict else x:
+            _references(value, graph, refs)
+
+
 def collect(value, read=lambda node: node.value):
     """`value` with the results of its nodes, each in an array of its own. A block computes a repeated expression once,
     and a transpose is a view of its operand: without a copy, a change of one result would change the other."""
@@ -86,7 +97,10 @@ def collect(value, read=lambda node: node.value):
         if type(x) is np.ndarray:
             owner = id(x if x.base is None else x.base)
             if owner in owners:
-                return x.copy(order="K")
+                result = x.copy(order="K")
+                if not x.flags.writeable:
+                    result.flags.writeable = False
+                return result
             owners.add(owner)
         return x
 
@@ -204,7 +218,11 @@ def _matrix_product(node):
         if (type(b) is Transposed and type(b.design) is Design and isinstance(a, _Node)
                 and a.fun is operator.matmul and type(a.args[0]) is Design):
             return _matrix_operand(a.args[1])
-        return type(a) is Transposed and type(b) is Design and a.design is b
+        # Transposed.__matmul__ unwraps Formulaic's model matrix proxy.
+        # Use the same identity test before lowering its default trace.
+        from ._numpy import unwrap
+
+        return type(a) is Transposed and type(a.design) is Design and a.design is unwrap(b)
     return False
 
 
@@ -240,6 +258,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     def __init__(self, graph, name, fun, args, kw):
         self.graph, self.number = graph, len(graph.nodes)
+        self.offset = len(graph.records)
         self.name, self.fun, self.args, self.kw = name, fun, args, kw
         self.value = _missing
 
@@ -391,6 +410,13 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     def run(self):
         def read(node):
+            if node.value is _missing and self.fun is operator.matmul:
+                # A plain matrix edge bypasses its identity and transpose
+                # nodes. Recreate only these views for an eager product.
+                if node.name == "input":
+                    return node.args[0]
+                if node.name == "transpose" and node.args[0].name == "input":
+                    return node.args[0].args[0].T
             return node.value
 
         try:
@@ -418,7 +444,7 @@ class Scope(dict):
         self.compress = compress
         super().__init__()
         self.nodes = []
-        self.records = []  # the numbers of each operation, for the planner
+        self.records = []  # Flat operation records, also used on a retry.
         self.outside = _plan.Values()
         self.outputs = {}
         self.shared = {}
@@ -436,7 +462,7 @@ class Scope(dict):
         try:
             with suppress(ValueError):  # (a generator that opened the block in another context: `closed` ends it there)
                 _active.reset(self.token)
-            if kind is None:
+            if kind is None and self.outputs:
                 self.update(self.compute(self.outputs))
         finally:
             self.closed = True
@@ -446,6 +472,7 @@ class Scope(dict):
             for node in self.nodes:
                 node.args, node.kw, node.value = (), {}, _missing
             self.nodes.clear()
+            self.records.clear()
 
     def output(self, **values):
         """Request these named results at context exit."""
@@ -459,13 +486,7 @@ class Scope(dict):
 
     def refs(self, values):
         refs = set()
-
-        def visit(node):
-            if node.graph is not self:
-                raise ValueError("An operand belongs to another design_fuse() scope.")
-            refs.add(node.number)
-
-        _map(values, visit)
+        _references(values, self, refs)
         return sorted(refs)
 
     def add(self, name, fun, args, kw, scan=False):
@@ -477,13 +498,13 @@ class Scope(dict):
             result = total(self, args[0])
             if result is not None:
                 return result
-        refs = self.refs((args, kw))
+        refs = self.refs((args, kw) if kw else args)
         numbers, key = self.planner.record(self.outside, name, fun, args, kw, scan, refs)
         if key is not None and key in self.shared:
             return self.shared[key]
         node = _Node(self, name, fun, args, kw)
         self.nodes.append(node)
-        self.records.append(numbers)
+        self.records.extend(numbers)
         if key is not None:
             self.shared[key] = node
         return node
@@ -530,13 +551,19 @@ class Scope(dict):
         scan = scan or (isinstance(a, RemoteColumn) and a._vec) or (isinstance(a, _Node) and a.name == "transpose")
         return self.add("lookup" if lookup else "matmul", operator.matmul, (a, b), {}, scan=scan)
 
-    def _plan(self, state):
+    def _descriptions(self):
+        about = self.outside.describe
+        return [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
+
+    def _plan(self, state, values=None):
         """The stages and the steps of the block. `state` has the flags of each operation (XTX_OP_REQUESTED, ...)."""
         if not self.nodes:
             return (), []
-        about = self.outside.describe
-        values = [None if n.value is _missing else about(n.value, outside=False) for n in self.nodes]
-        stages, steps = _core.plan([i for row in self.records for i in row], state, self.outside.about, values)
+        if self.outside.plain:
+            self.outside.check_plain()
+        if values is None:
+            values = self._descriptions()
+        stages, steps = _core.plan(self.records, state, self.outside.about, values)
         names = self.planner.STEP_NAMES
         steps = [(names[which], ids) for which, *ids in steps]
         if steps and steps[0][0] == "constant":
@@ -581,8 +608,13 @@ class Scope(dict):
         try:
             # What was computed before stays: the caller can ask for it again.
             kept = [s | s >> 1 & 1 for s in state]
-            while self._run(kept, state, scores):
-                pass
+            values = self._descriptions()
+            while self._run(kept, values, scores):
+                # Only a retry needs fresh done flags and newly computed descriptors.
+                for i, n in enumerate(self.nodes):
+                    if n.value is not _missing and not kept[i] & 2:
+                        kept[i] |= 6
+                        values[i] = self.outside.describe(n.value, outside=False)
 
             def read(n):
                 n.value = _result(n.value, scores)
@@ -594,7 +626,7 @@ class Scope(dict):
             executing.reset(running)
             _active.reset(token)
 
-    def _run(self, state, before, scores):
+    def _run(self, state, values, scores):
         """Follow one plan. True when the rest needs another one, with the values computed since."""
         from ._fuse import fuse
         from ._groups import GroupStatistics
@@ -605,11 +637,8 @@ class Scope(dict):
         def get(i):
             return outside.values[-1 - i] if i < 0 else nodes[i].value
 
-        for i, n in enumerate(nodes):
-            done = n.value is not _missing
-            state[i] = state[i] & ~6 | 2 * done | 4 * (done and not before[i] & 2)
         ready = set()
-        for step, ids in self._plan(state)[1]:
+        for step, ids in self._plan(state, values)[1]:
             if step in ("rows", "panel", "gram", "predict", "copy", "diagonal", "selection", "contraction", "stream"):
                 if step == "predict":
                     ans = planner.predict(ids, nodes)
@@ -617,6 +646,11 @@ class Scope(dict):
                     ans = planner.selection(ids, get, nodes)
                 elif step == "diagonal":
                     i, x, w = ids
+                    if outside.plain and x in outside.plain.values() and not planner._bounded(get(x)):
+                        # A discarded off-diagonal could signal an exception.
+                        # Keep NumPy's original multiplication on retry.
+                        outside.about[-1-x] = None
+                        return True
                     ans = {i: planner.gram_diagonal(get(x), weights=None if w == planner.NONE else get(w))}
                 elif step == "copy":
                     ans = planner.copy(ids, get, nodes)
@@ -626,7 +660,8 @@ class Scope(dict):
                     # The rest of the plan needs these: run them apart.
                     own = ids[4:4 + ids[3]] if step == "panel" else ids[:{"rows": 3, "predict": 2}.get(step, 1)]
                     if step == "selection":
-                        own = ids[1:]
+                        # The full Gram needed for indexing can supply the diagonal too.
+                        own = [i for i in ids[1:] if nodes[i].fun is operator.getitem]
                     if step == "rows":
                         own = (*own, *ids[12:12 + ids[11]])
                     for i in own:
@@ -667,7 +702,8 @@ class Scope(dict):
             elif step == "drop":
                 for i in ids:
                     nodes[i].value = _missing
-                    state[i] |= 16
+                    values[i] = None
+                    state[i] = state[i] & ~6 | 16
             elif step == "collect":
                 for i in ids:
                     nodes[i].value = _result(nodes[i].value, scores)

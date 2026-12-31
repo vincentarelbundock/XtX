@@ -25,7 +25,7 @@ D = model_matrix("x * f", d, materializer=XtX.FormulaicMaterializer)
 
 def run():
     return [np.asarray(D), D.crossprod(), D.T @ np.ones(n), 
-            XtX.quadratic_diagonal(D, np.eye(D.p))]
+            XtX._design.quadratic_diagonal(D, np.eye(D.p))]
 
 def child(q):
     q.put((XtX.options()["threads"], [np.asarray(v).copy() for v in run()]))

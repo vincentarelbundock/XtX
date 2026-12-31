@@ -1,4 +1,5 @@
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
 set.seed(721)
 n <- 70003L
 x <- rnorm(n)

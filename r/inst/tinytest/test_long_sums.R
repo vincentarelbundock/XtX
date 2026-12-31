@@ -5,6 +5,7 @@ if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
 
 n <- 6e5L
 f <- rep_len(1:3, n)

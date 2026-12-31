@@ -10,7 +10,7 @@ from formulaic import model_matrix
 from formulaic.errors import FactorEncodingError
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from _frames import design_matrix, moments, to_polars
 
 FORMULAS = [
@@ -772,6 +772,6 @@ def test_two_factors_with_many_levels_keep_their_tables(monkeypatch):
     assert close(D.T @ y, X.T @ y)
     assert close((w * D).T @ y, X.T @ (w * y))
     assert close(D @ np.ones(D.p), X.sum(1))
-    assert close(XtX.gram_diagonal(D, weights=w), (X * X * w[:, None]).sum(0))
+    assert close(XtX._diagonals.gram_diagonal(D, weights=w), (X * X * w[:, None]).sum(0))
     assert close(D.crossprod(), X.T @ X)
     assert close(quadratic_diagonal(D, np.eye(D.p)), (X * X).sum(1))

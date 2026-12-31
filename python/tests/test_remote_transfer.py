@@ -26,11 +26,11 @@ OPERATIONS = {
     "varying": lambda D: XtX.design_statistic(D, "varying", by="key"),
     "groups": lambda D: XtX.design_groups(D, "key").T @ D,
     "crossed groups": lambda D: XtX.design_groups(D, "key").T @ XtX.design_groups(D, "f"),
-    "gram_diagonal": lambda D: XtX.gram_diagonal(D, weights="w"),
-    "quadratic_diagonal": lambda D: XtX.quadratic_diagonal(D, np.eye(F + G)).sum(),
+    "gram_diagonal": lambda D: XtX._diagonals.gram_diagonal(D, weights="w"),
+    "quadratic_diagonal": lambda D: XtX._design.quadratic_diagonal(D, np.eye(F + G)).sum(),
     "a sum of squares": lambda D: ((D.column("y") - D @ B) ** 2).sum(),
     "qr": lambda D: XtX.qr(D).coef("y"),
-    "rows not asked for": lambda D: (D @ B, XtX.qr(D).fitted("y"), XtX.quadratic_diagonal(D, np.eye(F + G))),
+    "rows not asked for": lambda D: (D @ B, XtX.qr(D).fitted("y"), XtX._design.quadratic_diagonal(D, np.eye(F + G))),
     "design_fuse": lambda D: XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ (D.column("y") - D @ B)),
 }
 

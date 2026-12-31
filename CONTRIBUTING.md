@@ -102,7 +102,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R
 Public functions, in both packages:
 
 - A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
-- Give specialized quantities descriptive names such as `gram_diagonal()` and `quadratic_diagonal()`. Combine ordinary operations in `design_fuse()`.
+- Prefer ordinary R and NumPy expressions, such as `diag(crossprod(D))` and `np.diag(D.T @ D)`. Use `design_fuse()` to recognize work across operations. Keep specialized kernels internal.
 - The `design_` prefix is only for generic nouns and constructors: `design_groups()`, `design_finite()`, `design_statistic()`.
 - The packages differ in how a design is built. R has `design_matrix()`. Python has `FormulaicMaterializer`, an extension of formulaic, and `from_array()`, `from_blocks()` and `from_batches()`, which need no formula.
 

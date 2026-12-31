@@ -13,7 +13,7 @@ xtx_plan_binary <- c("+" = "add", "-" = "subtract", "*" = "multiply", "/" = "div
 
 ## The kind of an operation and the operands that decide its plan, or NULL
 ## for one that only R knows.
-xtx_plan_kind <- function(op, args) {
+xtx_plan_kind <- function(op, args, graph) {
     n <- length(args)
     nms <- names(args)
     if (is.null(nms)) {
@@ -36,7 +36,7 @@ xtx_plan_kind <- function(op, args) {
             if (is.null(nms)) names(args) <- c("x", "y", "")[seq_len(n)]
             if (!all(names(args) %in% c("x", "y", "weights"))) return(NULL)
             w <- args$weights
-            if (n == 3L && !identical(args$x, args$y)) return(NULL)
+            if (n == 3L && xtx_plan_number(graph, args$x) != xtx_plan_number(graph, args$y)) return(NULL)
             if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
         },
         colSums = if (inherits(x, "xtx_matrix") && n == 3L && identical(args[[2L]], FALSE) &&
@@ -63,16 +63,29 @@ xtx_plan_kind <- function(op, args) {
     )
 }
 
-## A value from outside of the block is numbered -1, -2, ... The same value
-## has the same number.
+## The graph owns the keys and values until block exit. Key by reference
+## so recognizing a repeated matrix never requires reading its contents.
 xtx_plan_number <- function(graph, x) {
     if (xtx_graph_node(x)) return(x$id - 1L)
-    ## (0 and -0 are two values: 1 / x differs)
-    for (i in seq_along(graph$outside)) if (identical(graph$outside[[i]], x, num.eq = FALSE)) return(-i)
+    ## Repeated literals need not have the same address. Intern bare
+    ## scalar constants by value, preserving type and the sign of zero.
+    key <- x
+    if ((is.double(x) || is.integer(x) || is.logical(x)) && !is.object(x) &&
+        length(x) == 1L && is.null(attributes(x))) {
+        if (is.null(graph$constants)) graph$constants <- utils::hashtab("identical")
+        ids <- graph$constants
+        if (identical(x, -0, num.eq = FALSE)) key <- "-0"
+    } else {
+        if (is.null(graph$ids)) graph$ids <- utils::hashtab("address")
+        ids <- graph$ids
+    }
+    id <- utils::gethash(ids, key)
+    if (!is.null(id)) return(id)
     about <- xtx_plan_value(x, graph) # (numbers the parts of a scaled design)
     i <- length(graph$outside) + 1L
     graph$outside[i] <- list(x)
     graph$about[[i]] <- about
+    utils::sethash(ids, key, -i)
     -i
 }
 
@@ -104,7 +117,7 @@ xtx_plan_value <- function(x, graph = NULL) {
 xtx_plan_record <- function(graph, op, args, scan) {
     deps <- unique(xtx_graph_refs(args, graph))
     deps <- if (is.null(deps)) integer() else deps - 1L
-    kind <- xtx_plan_kind(op, args)
+    kind <- xtx_plan_kind(op, args, graph)
     if (is.null(kind)) return(c(0L, scan, length(deps), deps))
     operands <- kind[[2L]]
     inputs <- integer(length(operands))
@@ -131,12 +144,22 @@ xtx_plan_shared <- function(graph, record) {
 ## keep a streamed product 32.
 xtx_plan_steps <- function(graph, state) {
     nodes <- graph$nodes
-    value <- matrix(0, 6L, length(nodes))
-    for (i in which(bitwAnd(state, 2L) > 0L)) value[, i] <- xtx_plan_value(nodes[[i]]$value)
-    plan <- .Call(C_xtx_graph_plan, unlist(graph$records), as.integer(state), as.double(unlist(graph$about)), value)
+    ## Records are append-only. Reuse the flat request across retries and
+    ## invalidate it when capture continues after an intermediate result.
+    flat <- graph$flat
+    if (is.null(flat) || flat$n != length(nodes)) {
+        flat <- list(n = length(nodes), records = unlist(graph$records, use.names = FALSE),
+                     outside = as.double(unlist(graph$about, use.names = FALSE)))
+        graph$flat <- flat
+    }
+    done <- which(bitwAnd(state, 2L) > 0L)
+    value <- NULL
+    if (length(done)) {
+        value <- matrix(0, 6L, length(nodes))
+        for (i in done) value[, i] <- xtx_plan_value(nodes[[i]]$value)
+    }
+    plan <- .Call(C_xtx_graph_plan, flat$records, as.integer(state), flat$outside, value)
     names(plan) <- c("stages", "steps")
-    names(plan$steps) <- names(the$plan$step)[match(vapply(plan$steps, `[[`, 1L, 1L), the$plan$step)]
-    plan$steps <- lapply(plan$steps, `[`, -1L)
     for (node in nodes[plan$steps[["constant"]] + 1L]) node$fun <- xtx_constant_varying
     plan
 }
@@ -193,7 +216,13 @@ xtx_step_panel <- function(ids, get, nodes) {
         if (op == kind[["cross"]] || op == kind[["product"]]) {
             yn <- xtx_response_label(nodes[[out[i] + 1L]]$args[[2L]])
             dim(z[[i]]) <- c(length(z[[i]]), 1L)
-            if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
+            if (inherits(X, "xtx_matrix") && isTRUE(X$plain)) {
+                axis <- if (op == kind[["cross"]]) 2L else 1L
+                y <- nodes[[out[i] + 1L]]$args[[2L]]
+                dn <- c((dimnames(X) %||% list(NULL, NULL))[axis],
+                        (dimnames(y) %||% list(NULL, NULL))[2L])
+                if (!is.null(dn[[1L]]) || !is.null(dn[[2L]])) dimnames(z[[i]]) <- dn
+            } else if (op == kind[["cross"]]) dimnames(z[[i]]) <- list(cn, yn)
             else if (!is.null(yn)) dimnames(z[[i]]) <- list(NULL, yn)
         } else if (op != kind[["sum"]]) names(z[[i]]) <- cn
     }
@@ -231,7 +260,8 @@ xtx_step_values <- function(ids, values) {
     list(ids[keep], values[keep])
 }
 
-## Share X'WX and X'WY. Only form the augmented Gram when Y'WY is requested.
+## Pack each response once. Only requested response squares have destinations,
+## in the same order as the corresponding columns of Y.
 xtx_step_gram <- function(ids, get) {
     X <- get(ids[2L])
     w <- if (!is.na(ids[3L])) as.double(get(ids[3L]))
@@ -240,17 +270,29 @@ xtx_step_gram <- function(ids, get) {
     ys <- lapply(of, get)
     Y <- if (length(ys) == 1L) ys[[1L]] else do.call(cbind, ys)
     if (!is.double(Y)) storage.mode(Y) <- "double"
-    z <- xtx_gram_xty(X, Y, w, response_gram = any(parts[3L, ] != 0L))
+    own <- parts[3L, ] != 0L
+    width <- vapply(ys, NCOL, 1L)
+    first <- cumsum(width) - width
+    if (any(own)) {
+        want <- which(of %in% parts[2L, own])
+        squares <- rbind(first[want], width[want])
+    } else squares <- NULL
+    z <- xtx_gram_xty(X, Y, w, squares)
     if (is.null(z)) return(NULL)
-    last <- cumsum(vapply(ys, NCOL, 1L))
+    index <- match(parts[2L, ], of)
+    if (any(own)) {
+        slot <- match(index, want)
+        for (i in seq_along(want)) {
+            yn <- colnames(ys[[want[i]]])
+            if (!is.null(yn)) dimnames(z$squares[[i]]) <- list(yn, yn)
+        }
+    }
     values <- lapply(seq_len(ncol(parts)), function(k) {
-        own <- parts[3L, k] != 0L
-        if (length(ys) == 1L) return(if (own) z$yty else z$xty)
-        i <- match(parts[2L, k], of)
-        j <- seq.int(to = last[i], length.out = NCOL(ys[[i]]))
-        yn <- colnames(ys[[i]])
-        out <- if (own) z$yty[j, j, drop = FALSE] else z$xty[, j, drop = FALSE]
-        dimnames(out) <- if (!own) list(colnames(X), yn) else if (!is.null(yn)) list(yn, yn)
+        if (own[k]) return(z$squares[[slot[k]]])
+        if (length(ys) == 1L) return(z$xty)
+        i <- index[k]
+        out <- z$xty[, first[i] + seq_len(width[i]), drop = FALSE]
+        dimnames(out) <- list(colnames(X), colnames(ys[[i]]))
         out
     })
     list(c(ids[1L], parts[1L, ]), c(list(z$xtx), values))
@@ -308,6 +350,7 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
             z <- .Call(C_xtx_stream, D, M, design_threads())
         }
         if (is.null(z)) return(NULL)
+        if (isTRUE(D$plain)) names(z) <- rownames(D$dense)
         return(list(ids[1L], list(z)))
     }
     if (!xtx_safe_product(M)) return(NULL)
@@ -325,6 +368,7 @@ xtx_step_contraction <- function(ids, get, stream = FALSE) {
         ## rowSums can change the result of a cancelling dot product.
         out[rows] <- (left * X) %*% ones
     }
+    if (isTRUE(D$plain)) names(out) <- rownames(D$dense)
     list(ids[1L], list(out))
 }
 
@@ -385,22 +429,13 @@ xtx_selection_supported <- function(args) {
 
 ## Collapse symmetric duplicate coordinates without flattening the indices
 ## into a potentially inexact double or building a Cartesian product.
-xtx_selection_pairs <- function(x, i, j) {
-    a <- pmin.int(i, j)
-    b <- pmax.int(i, j)
-    ord <- order(a, b, method = "radix")
-    a <- a[ord]
-    b <- b[ord]
-    first <- c(TRUE, diff(a) != 0L | diff(b) != 0L)
+xtx_selection_pairs <- function(x, i, j, diagonal = FALSE) {
     structured <- xtx_struct_ok(x)
     if (identical(x$path, "dense")) {
         x <- x$dense
         if (!is.double(x)) storage.mode(x) <- "double"
     }
-    v <- .Call(C_xtx_gram_pairs, x, a[first], b[first], structured, design_threads())
-    out <- numeric(length(i))
-    out[ord] <- v[cumsum(first)]
-    out
+    .Call(C_xtx_gram_pairs, x, i, j, structured, design_threads(), diagonal)
 }
 
 xtx_step_selection <- function(ids, get, nodes) {
@@ -408,6 +443,23 @@ xtx_step_selection <- function(ids, get, nodes) {
     readers <- ids[-1L]
     p <- ncol(x)
     dn <- colnames(x)
+    ## A trailing diagonal reader can share the moment pass for scattered
+    ## entries. Whole axes and rectangles keep their specialized routes.
+    last <- length(readers)
+    diagonal <- nodes[[readers[last] + 1L]]$op %in% c("diag", "gram_diagonal")
+    if (diagonal) readers <- readers[-last]
+    finish <- function(d = NULL) {
+        if (isTRUE(x$plain)) {
+            labels <- names(dimnames(x$dense))[c(2L, 2L)]
+            for (i in seq_along(answers)) if (is.matrix(answers[[i]])) {
+                if (is.null(dn)) dimnames(answers[[i]]) <- NULL
+                else if (!is.null(labels)) names(dimnames(answers[[i]])) <- labels
+            }
+        }
+        if (!diagonal) return(list(readers, answers))
+        if (is.null(d)) d <- gram_diagonal(x) else names(d) <- dn
+        list(ids[-1L], c(answers, list(d)))
+    }
     index <- function(a) {
         if (identical(a, quote(expr = ))) return(NULL)
         if (is.character(a)) match(a, dn) else as.integer(a)
@@ -463,7 +515,7 @@ xtx_step_selection <- function(ids, get, nodes) {
         }
     }
     pending <- which(pending)
-    if (!length(pending)) return(list(readers, answers))
+    if (!length(pending)) return(finish())
     coords <- keys[pending]
     if (length(coords) == 1L && !isTRUE(coords[[1L]]$pair)) {
         k <- coords[[1L]]
@@ -473,7 +525,7 @@ xtx_step_selection <- function(ids, get, nodes) {
             z <- xtx_gram_sel(x, cx = u, cy = v)
             dimnames(z) <- list(dn[u], dn[v])
             answers[[pending]] <- z[match(k$i, u), match(k$j, v), drop = k$drop]
-            return(list(readers, answers))
+            return(finish())
         }
     }
     ## Expand only explicit Cartesian requests. Paired and linear readers
@@ -494,9 +546,15 @@ xtx_step_selection <- function(ids, get, nodes) {
         out[ib] <- C[cbind(i[ib], b[ib])]
         need <- which(!ia & !ib)
     } else need <- seq_along(i)
+    d <- NULL
     if (length(need)) {
         if (length(need) > .Machine$integer.max || !identical(x$path, "dense") && !kernel_ok(x)) return(NULL)
-        out[need] <- xtx_selection_pairs(x, i[need], j[need])
+        z <- xtx_selection_pairs(x, i[need], j[need], diagonal)
+        if (is.list(z)) {
+            d <- z[[2L]]
+            z <- z[[1L]]
+        }
+        out[need] <- z
     }
     pos <- 0L
     for (a in seq_along(pending)) {
@@ -512,5 +570,5 @@ xtx_step_selection <- function(ids, get, nodes) {
         }
         answers[[s]] <- z
     }
-    list(readers, answers)
+    finish(d)
 }

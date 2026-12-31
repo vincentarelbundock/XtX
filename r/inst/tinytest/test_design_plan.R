@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
 set.seed(922)
 n <- 12527
 d <- data.frame(x = rnorm(n), g = factor(sample(1:6, n, TRUE)), f = factor(sample(1:6, n, TRUE)))

@@ -26,8 +26,8 @@ def _text(code):
     i = np.arange(1, 41)
     x, z, w = i / 10, np.cos(i), 1 + i / 40
     D = design_matrix("~ x + f", pd.DataFrame({"x": x, "f": np.tile(["a", "b"], 20)}))
-    names = dict(np=np, inv=np.linalg.inv, expit=expit, gram_diagonal=XtX.gram_diagonal,
-                 quadratic_diagonal=XtX.quadratic_diagonal, design_sweep=XtX.design_sweep, D=D, S=w * D,
+    names = dict(np=np, inv=np.linalg.inv, expit=expit, gram_diagonal=XtX._diagonals.gram_diagonal,
+                 quadratic_diagonal=XtX._design.quadratic_diagonal, design_sweep=XtX.design_sweep, D=D, S=w * D,
                  E=XtX.from_array(np.column_stack([np.ones(40), x, z])), w=w, z=z, y=np.sin(i), i=i,
                  b=np.array([.1, .2, .3]), a=np.array([1., 2., 3.]), V=np.eye(3) + .1)
     names["Y"] = np.column_stack([names["y"], z])
@@ -40,11 +40,11 @@ def _text(code):
             else:
                 out.append(eval(line, names))
         steps = block._plan(block._state(out))[1]
-        records = block.records
+        opcodes = [block.records[node.offset] for node in block.nodes]
     kinds = {v: k for k, v in _plan.KIND.items()}
 
     def kind(ids):
-        return ["none" if j < 0 else kinds[records[j][0]] for j in ids]
+        return ["none" if j < 0 else kinds[opcodes[j]] for j in ids]
 
     def line(step, s):
         if step == "diagonal":

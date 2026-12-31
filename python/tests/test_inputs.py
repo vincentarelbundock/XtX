@@ -173,7 +173,7 @@ def test_length_errors_say_what_was_given_and_what_to_do():
     column = r"per row of the design: 5, not 6\. If rows with missing values were dropped, `D.column\(\"name\"\)` reads"
     for x in (D, C, D[:, ["x"]]):
         for f, what in ((lambda: x.crossprod(weights=d.y), "`weights`"), (lambda: x.sum(weights=d.y), "`weights`"),
-                        (lambda: XtX.gram_diagonal(x, weights=d.y), "`weights`"), (lambda: x.T @ d.y, "`Y`"),
+                        (lambda: XtX._diagonals.gram_diagonal(x, weights=d.y), "`weights`"), (lambda: x.T @ d.y, "`Y`"),
                         (lambda: XtX.design_statistic(x, "sum", weights=d.y), "`weights`"), (lambda: d.y * x, "A design"),
                         (lambda: XtX.qr(x).coef(d.y), "`y`"), (lambda: g.T @ d.y, "`Y`")):
             with pytest.raises(ValueError, match=f"^{what} (must|can only) .*{column}"):

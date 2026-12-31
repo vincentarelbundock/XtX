@@ -17,15 +17,17 @@ def test_factor_diagonal(threads):
     pivot = rng.permutation(p)
     q, r = np.linalg.qr(x[:, pivot])
     expected = (q*q).sum(axis=1)
+    solved = np.linalg.solve(r.T, np.asarray(d)[:, pivot].T)
+    np.testing.assert_allclose(np.sum(solved**2, axis=0), expected)
     orig = r.copy()
     old = XtX.options(threads=threads)
     try:
         for a in (d, x, XtX.from_array(x), np.ascontiguousarray(x)):
-            np.testing.assert_allclose(XtX.quadratic_diagonal(a, factor=r, pivot=pivot), expected)
-        np.testing.assert_allclose(XtX.quadratic_diagonal(x[::-2], factor=r, pivot=pivot), expected[::-2])
+            np.testing.assert_allclose(XtX._design.quadratic_diagonal(a, factor=r, pivot=pivot), expected)
+        np.testing.assert_allclose(XtX._design.quadratic_diagonal(x[::-2], factor=r, pivot=pivot), expected[::-2])
         with XtX.design_fuse() as out:
             u = np.linalg.cholesky(d.T @ d).T
-            out.output(se=np.sqrt(XtX.quadratic_diagonal(d, factor=u)), fit=d @ np.ones(p))
+            out.output(se=np.sqrt(XtX._design.quadratic_diagonal(d, factor=u)), fit=d @ np.ones(p))
         np.testing.assert_allclose(out["se"], np.sqrt(expected))
         np.testing.assert_allclose(out["fit"], x.sum(axis=1))
         np.testing.assert_array_equal(r, orig)
@@ -34,7 +36,7 @@ def test_factor_diagonal(threads):
 
 
 def test_factor_boundaries():
-    f = XtX.quadratic_diagonal
+    f = XtX._design.quadratic_diagonal
     x = np.eye(2)
     for r in (np.zeros((2, 2)), np.ones((2, 2)), np.diag([np.inf, 1]), np.eye(3)):
         with pytest.raises(ValueError, match="factor"):
@@ -66,7 +68,7 @@ def test_factor_row_identity(threads, formula):
             x = np.asarray(obj)
             z = np.linalg.solve(u.T, x[:, perm].T)
             with XtX.design_fuse() as block:
-                block.output(h=XtX.quadratic_diagonal(obj, factor=u, pivot=perm))
+                block.output(h=XtX._design.quadratic_diagonal(obj, factor=u, pivot=perm))
             np.testing.assert_allclose(block["h"], (z*z).sum(axis=0))
     finally:
         XtX.options(**old)
@@ -75,10 +77,10 @@ def test_factor_row_identity(threads, formula):
 def test_factor_codes_can_change():
     d = design_matrix("~ g", pd.DataFrame(dict(g=list("abcabcabc"))))
     u = np.diag([1., 2., 3.])
-    before = XtX.quadratic_diagonal(d, factor=u)
+    before = XtX._design.quadratic_diagonal(d, factor=u)
     codes = d._structure.terms[1].components[0].codes
     codes[0] = codes[1]
-    after = XtX.quadratic_diagonal(d, factor=u)
+    after = XtX._design.quadratic_diagonal(d, factor=u)
     assert after[0] == before[1] != before[0]
     np.testing.assert_array_equal(after[1:], before[1:])
 
@@ -104,7 +106,7 @@ def test_factor_closed_and_coupled_rows(threads):
                 r[0, j] = -7
             z = np.linalg.solve(r.T, x.T)
             with XtX.design_fuse() as graph:
-                graph.output(h=XtX.quadratic_diagonal(d, factor=r, pivot=pivot))
+                graph.output(h=XtX._design.quadratic_diagonal(d, factor=r, pivot=pivot))
             np.testing.assert_allclose(graph["h"], (z*z).sum(axis=0), rtol=1e-12)
     finally:
         XtX.options(**old)
@@ -116,5 +118,5 @@ def test_factor_exact_dependency():
     d = design_matrix("~ 0 + g + g:x", df)
     r = np.eye(d.p)
     r[0, 1] = r[1, 1] = 1e-100
-    result = XtX.quadratic_diagonal(d, factor=r)
+    result = XtX._design.quadratic_diagonal(d, factor=r)
     np.testing.assert_allclose(result, [2., 1e200, 5., 11., 17., 1e200], rtol=1e-14)

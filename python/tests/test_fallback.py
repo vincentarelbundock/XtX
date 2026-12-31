@@ -10,7 +10,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 
 
 def make(n=400, seed=3):

@@ -37,6 +37,14 @@ for (D in list(design_matrix(~ x * g, df), design_matrix(cbind(a = 1, b = df$x))
     }), list(diag(A), A))
     expect_equal(design_fuse({diag(t(crossprod(D)))}), diag(crossprod(D)))
     expect_equal(design_fuse({diag(t(D %*% V %*% t(D)))}), diag(t(A)))
+    expect_equal(design_fuse({
+        z <- D %*% V %*% t(D)
+        list(diag(t(z), names = FALSE), diag(z))
+    }), list(diag(t(A), names = FALSE), diag(A)))
+    expect_equal(design_fuse({
+        z <- D %*% huge %*% t(D)
+        list(diag(z), diag(t(z)))
+    }), rep(list(diag(D %*% huge %*% t(D))), 2L))
     W <- M[1:9, , drop = FALSE]
     expect_equal(design_fuse({diag(W %*% t(D))}), diag(W %*% t(D)))
     Z <- M
@@ -89,6 +97,10 @@ if (at_home()) {
         z <- diag(D %*% V %*% t(D))
         steps(z)
     }), c("stream", "collect"))
+    expect_identical(design_fuse({
+        z <- D %*% V %*% t(D)
+        steps(list(diag(z), diag(t(z))))
+    }), c("stream", "copy", "collect"))
     expect_true(design_fuse({
         z <- diag(D %*% solve(crossprod(D)) %*% t(D))
         "stream" %in% steps(z)

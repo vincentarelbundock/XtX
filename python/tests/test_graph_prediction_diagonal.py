@@ -45,7 +45,8 @@ def test_prediction_uses_computed_operand_and_full_output():
         m[1] = 0
         z = left @ d.T
         a = np.diag(z)
-        assert f.compute(a)[1] == 0
+        first, second = f.compute([a, np.diag(z.T)])
+        assert first[1] == second[1] == 0
     with XtX.design_fuse() as f:
         z = d @ np.eye(d.p) @ d.T
         output = [z, np.diag(z), np.diagonal(z, 1)]
@@ -53,6 +54,30 @@ def test_prediction_uses_computed_operand_and_full_output():
         full, diag, offset = f.compute(output)
         np.testing.assert_array_equal(diag, full.diagonal())
         np.testing.assert_array_equal(offset, full.diagonal(1))
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_transpose_diagonals_share_one_projection(live):
+    rng = np.random.default_rng(123)
+    d = XtX.from_array(rng.normal(size=(53, 5)))
+    v = rng.normal(size=(5, 5))
+    with XtX.design_fuse() as f:
+        m = d @ v
+        z = m @ d.T
+        outputs = [z.T.diagonal(), np.diag(z)]
+        if live:
+            outputs.append(m.sum())
+        stages, steps = f._plan(f._state(outputs))
+        assert (stages[m.number] >= 0) == live
+        assert [k for k, _ in steps if k in ("stream", "contraction", "copy")] == [
+            "contraction" if live else "stream", "copy"]
+        a, b, *extra = f.compute(outputs)
+    assert not a.flags.writeable and not b.flags.writeable
+    assert not np.shares_memory(a, b)
+    np.testing.assert_array_equal(a, b)
+    np.testing.assert_allclose(a, np.diag(d @ v @ d.T), atol=1e-12)
+    if live:
+        np.testing.assert_allclose(extra[0], (d @ v).sum())
 
 
 @pytest.mark.parametrize("rows", [2, 8])
@@ -166,9 +191,11 @@ def test_refused_stream_retries_contraction_before_square(monkeypatch):
 
     monkeypatch.setattr(_plan, "contraction", checked)
     with XtX.design_fuse() as f:
-        a = np.diag((d @ v) @ d.T)
-        assert "stream" in dict(f._plan(f._state(a))[1])
-        np.testing.assert_array_equal(f.compute(a), np.zeros(d.n))
+        z = (d @ v) @ d.T
+        outputs = [np.diag(z), np.diag(z.T)]
+        assert "stream" in dict(f._plan(f._state(outputs))[1])
+        for a in f.compute(outputs):
+            np.testing.assert_array_equal(a, np.zeros(d.n))
     assert len(seen) == 1
 
 

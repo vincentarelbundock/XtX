@@ -27,9 +27,9 @@ def tiled(design, beta, ops, inputs, g=-1, h=-1, total=-1, panel=None):
                 or not v.flags.c_contiguous or not v.flags.aligned):
             return None
     if d._dense is not None:
-        if not d._dense.flags.f_contiguous:
-            return None
         x = d._dense
+        if not (x.flags.aligned and x.flags.forc and x.dtype == np.float64):
+            return None
     elif d.structured:
         x = d._core_design()
     else:

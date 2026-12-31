@@ -5,6 +5,7 @@ if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
 library(XtX)
+quadratic_diagonal <- XtX:::quadratic_diagonal
 state <- function() .Call(XtX:::C_xtx_blas_state)
 if (grepl("openblas-pthread", extSoftVersion()[["BLAS"]], fixed = TRUE)) {
     expect_false(is.null(state()))

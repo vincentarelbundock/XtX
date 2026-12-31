@@ -58,5 +58,5 @@ def test_one_remote_column_is_read(columns):
     Z = XtX.column_stack([D, y])
     values = np.sort(Z.to_numpy(), axis=0)
     np.testing.assert_array_equal(np.sort(XtX.from_array(Z).to_numpy(), axis=0), values)
-    np.testing.assert_allclose(XtX.gram_diagonal(Z), (values**2).sum(axis=0))
+    np.testing.assert_allclose(XtX._diagonals.gram_diagonal(Z), (values**2).sum(axis=0))
     assert XtX.design_finite(y)

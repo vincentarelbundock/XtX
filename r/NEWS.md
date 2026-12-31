@@ -1,5 +1,10 @@
 # XtX 0.0.1.8
 
+* Removed the public functions `gram_diagonal()` and `quadratic_diagonal()`.
+  Use `diag(crossprod(D))` and `diag(D %*% V %*% t(D))` inside `design_fuse()`
+  for in-memory designs. Matrix multiplication preserves the written order,
+  which can change rounding for asymmetric inputs. See `?design_fuse` for factors.
+
 * **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
   only the classes of models listed in `?design_parts`, each tested against its
   own `model.matrix()` and `predict()`. Any other model is an error, also with

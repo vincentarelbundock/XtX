@@ -21,6 +21,7 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
             node$args <- node$value <- NULL
         }
         graph$nodes <- graph$outside <- graph$shared <- NULL
+        graph$ids <- graph$constants <- graph$plain <- NULL
     })
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
@@ -152,7 +153,12 @@ t.xtx_graph_node <- function(x) xtx_defer("t", list(x))
 ## Base diag() asks for shape and dimnames before subsetting. Carry the
 ## axes of common matrix products so those questions need no database I/O.
 xtx_graph_axes <- function(x) {
-    if (xtx_graph_node(x)) return(x$axes)
+    if (xtx_graph_node(x)) {
+        ## Most results are consumed directly. Only infer axes if a reader
+        ## needs them, and remember even an unknown shape.
+        if (!exists("axes", x, inherits = FALSE)) x$axes <- xtx_graph_shape(x$op, x$args)
+        return(x$axes)
+    }
     if (inherits(x, c("xtx_deferred_groups", "xtx_pending_remote"))) return(NULL)
     if (inherits(x, "xtx_groups")) return(list(n = c(x$n, x$G), dn = list(NULL, NULL)))
     if (inherits(x, "xtx_remote")) {
@@ -189,15 +195,23 @@ xtx_graph_shape <- function(op, args) {
 
 #' @export
 dim.xtx_graph_node <- function(x) {
-    n <- x$axes$n
+    n <- xtx_graph_axes(x)$n
     if (is.null(n) || anyNA(n)) dim(design_compute(x)) else n
 }
 
 #' @export
-dimnames.xtx_graph_node <- function(x) x$axes$dn %||% dimnames(design_compute(x))
+dimnames.xtx_graph_node <- function(x) {
+    dn <- xtx_graph_axes(x)$dn
+    if (is.null(dn)) return(dimnames(design_compute(x)))
+    ## Base products omit dimnames when neither axis has labels.
+    if (is.null(dn[[1L]]) && is.null(dn[[2L]]) &&
+        (identical(x$fun, xtx_plain_gram) || identical(x$fun, xtx_plain_left) ||
+         identical(x$fun, xtx_plain_right))) return(NULL)
+    dn
+}
 
 #' @export
-is.matrix.xtx_graph_node <- function(x) !is.null(x$axes) || is.matrix(design_compute(x))
+is.matrix.xtx_graph_node <- function(x) !is.null(xtx_graph_axes(x)) || is.matrix(design_compute(x))
 
 #' @export
 `names<-.xtx_graph_node` <- function(x, value) {
@@ -267,7 +281,6 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
     id <- length(graph$nodes) + 1L
     node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
     class(node) <- "xtx_graph_node"
-    node$axes <- xtx_graph_shape(op, args)
     graph$nodes[[id]] <- node
     graph$records[[id]] <- record
     if (!is.null(key)) graph$shared[[key]] <- node
@@ -443,7 +456,14 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             )
             if (is.null(several)) {
                 ## The rest of the plan needs these: run them apart.
-                own <- switch(step, selection = seq_along(ids)[-1L], panel = 4L + seq_len(ids[4L]), rows = c(1:3, 12L + seq_len(ids[12L])), predict = 1:2, 1L)
+                own <- switch(step,
+                    ## Invalid indices need ordinary subsetting. A trailing
+                    ## diagonal reader can still use its own kernel.
+                    selection = which(vapply(nodes[at[-1L]], function(node) node$op == "[", NA)) + 1L,
+                    panel = 4L + seq_len(ids[4L]),
+                    rows = c(1:3, 12L + seq_len(ids[12L])),
+                    predict = 1:2, 1L
+                )
                 target <- at[own[ids[own] >= 0L]]
                 ## A failed stream can still contract a materialized left product.
                 declined[target] <- bitwOr(declined[target], if (step == "stream") 32L else 8L)
@@ -514,7 +534,7 @@ as.vector.xtx_graph_node <- function(x, mode = "any") as.vector(design_compute(x
 
 #' @export
 length.xtx_graph_node <- function(x) {
-    if (!is.null(x$axes)) prod(dim(x)) else length(design_compute(x))
+    if (!is.null(xtx_graph_axes(x))) prod(dim(x)) else length(design_compute(x))
 }
 
 #' @export

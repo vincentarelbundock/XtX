@@ -96,6 +96,19 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     ``isinstance(x, np.ndarray)`` is False. A deferred variable belongs to its block only.
     Use a separate block per iteration and do not nest contexts.
 
+    For an ordinary C- or Fortran-contiguous float64 matrix A, a response
+    vector y and a square float64 matrix V, request just the diagonals::
+
+        with XtX.design_fuse() as out:
+            X = out.input(A)
+            G = X.T @ X
+            out.output(norms=np.diag(G), score=X.T @ y,
+                       variances=np.diag(X @ V @ X.T))
+
+    Eligible products avoid both square intermediates. Returning G as well
+    uses NumPy multiplication on the original matrix. Unsupported layouts
+    or unsafe numerical inputs can require the full intermediates.
+
     ``out.explain(x)`` returns triples of node number, operation and stage. A negative stage is unused, odd
     stages are independent reductions and even stages contain the intervening algebra. A local block
     can share a Gram and response product or compute a demeaned Gram in bounded blocks.
@@ -114,10 +127,16 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
             out.output(gram=D.crossprod(weights=weights),
                        rhs=D.T @ (weights[:, None] * Y))
 
-    For a single vector response use ``D.T @ (weights * y)``. On eligible
-    designs the products share an augmented Gram matrix. Likewise, requesting
-    ``D @ b`` together with ``XtX.quadratic_diagonal(D, V)`` lets prediction
-    and its variance share the work of looking up each row's entries.
+    For a single vector response use ``D.T @ (weights * y)``. Eligible designs can share a traversal. For in-memory diagonals use::
+
+        with XtX.design_fuse() as out:
+            out.output(squares=np.diag(D.crossprod(weights=w)),
+                       variance=np.diag(D @ V @ D.T))
+
+    For a nonsingular upper triangular factor R and a column permutation pivot,
+    ``np.sum(np.linalg.solve(R.T, np.asarray(D)[:, pivot].T)**2, axis=0)``
+    computes squared row norms without forming an inverse. This dense calculation
+    materializes the design and the solution. Check numerical rank first.
 
     Local weighted products can share a predictor and evaluate row expressions
     in bounded blocks. For example, one logistic regression update uses::
@@ -197,11 +216,6 @@ def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) ->
     together. A step inside of a function is not seen: ``((y - y.mean()) ** 2).sum()`` needs two queries and runs the
     second alone. Write ``m=lambda: y.mean(), tss=lambda m: ((y - m) ** 2).sum()`` to share both. Operations that write
     a temporary table do so alone. With data in memory, the operations are computed one after the other.
-
-    See Also
-    --------
-    gram_diagonal : weighted sums of squared columns.
-    quadratic_diagonal : quadratic forms of rows, including prediction variances.
 
     Examples
     --------

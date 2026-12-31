@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+quadratic_diagonal <- XtX:::quadratic_diagonal
 set.seed(503)
 n <- 24011L
 d <- data.frame(x = rnorm(n), z = rnorm(n), f = gl(7, 3, n), g = gl(5, 8, n))

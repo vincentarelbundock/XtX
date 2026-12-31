@@ -110,6 +110,34 @@ static void sort_keys(uint64_t *k, int *o, int m, uint64_t *k2, int *o2)
     }
 }
 
+/* A symmetric Gram entry is identified by an ordered pair of columns.
+   Pack the keys first, then reuse both private selector arrays for sorting.
+   The unique prefix never overwrites an unread permutation entry. */
+int xtx_gram_coordinates(int *a, int *b, int count, int *gather)
+{
+    if (!count) return 0;
+    void *mark = xtx_mark();
+    uint64_t *keys = xtx_alloc((size_t) count * 2, sizeof(*keys));
+    for (int i = 0; i < count; i++) {
+        int x = a[i], y = b[i];
+        keys[i] = ((uint64_t) (x < y ? x : y) << 32) | (uint32_t) (x < y ? y : x);
+        a[i] = i;
+    }
+    sort_keys(keys, a, count, keys + count, b);
+    int k = 0;
+    for (int i = 0; i < count; i++) {
+        int pos = a[i];
+        if (!i || keys[i] != keys[i - 1]) {
+            a[k] = (int) (keys[i] >> 32);
+            b[k] = (int) (uint32_t) keys[i];
+            k++;
+        }
+        gather[pos] = k - 1;
+    }
+    xtx_release(mark);
+    return k;
+}
+
 /* o[0..m), positions in the texts s, in the order of their bytes (that of
    the code points in UTF-8, and of the C locale). Eight bytes at a time. */
 static void sort_texts(const char *const *s, size_t at, int *o, int m, uint64_t *k, uint64_t *k2, int *o2)

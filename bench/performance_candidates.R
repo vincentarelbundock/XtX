@@ -37,7 +37,7 @@ d <- data.frame(x = rnorm(n), f = factor(sample.int(1000L, n, TRUE)))
 D <- design_matrix(~ x + f, d)
 p <- ncol(D)
 V <- crossprod(matrix(rnorm(p * p) / sqrt(p), p))
-measure("quadratic_diagonal, 1,000 factor levels", function() quadratic_diagonal(D, V))
+measure("quadratic_diagonal, 1,000 factor levels", function() XtX:::quadratic_diagonal(D, V))
 measure("qr, full rank, 100k by 1,001", function() qr(D))
 
 n <- 20000L

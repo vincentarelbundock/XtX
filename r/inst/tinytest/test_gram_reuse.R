@@ -27,10 +27,14 @@ for (contrast in c("contr.treatment", "contr.sum")) {
     X$vars$z2 <- X$vars$z
     expect_identical(as.matrix(X), as.matrix(Y))
     for (weights in list(NULL, w)) {
-        a <- XtX:::xtx_struct_gram(X, weights, rhs)
-        b <- XtX:::xtx_struct_gram(Y, weights, rhs)
+        square <- matrix(c(0L, 1L), 2L)
+        a <- XtX:::xtx_gram_xty(X, rhs, weights, square)
+        b <- XtX:::xtx_gram_xty(Y, rhs, weights, square)
         expect_identical(a, b)
-        M <- cbind(as.matrix(X), rhs)
-        expect_equal(unname(a), unname(crossprod(M, if (is.null(weights)) M else weights * M)))
+        M <- as.matrix(X)
+        wrhs <- if (is.null(weights)) rhs else weights * rhs
+        expect_equal(a$xtx, crossprod(M, if (is.null(weights)) M else weights * M))
+        expect_equal(a$xty, crossprod(M, wrhs))
+        expect_equal(a$squares[[1L]], crossprod(rhs, wrhs))
     }
 }

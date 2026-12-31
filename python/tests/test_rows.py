@@ -6,7 +6,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 
 RNG = np.random.default_rng(7)
 N = 60

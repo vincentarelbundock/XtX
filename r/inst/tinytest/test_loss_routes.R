@@ -1,5 +1,7 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
+quadratic_diagonal <- XtX:::quadratic_diagonal
 
 # Logistic value, gradient and curvature agree with dense calculations
 # across design layouts and thread counts.

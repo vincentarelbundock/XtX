@@ -109,7 +109,7 @@ def run(call, formula, frame, con=None, table=None):
         statistic=lambda D, what, by, w=None: stat(D, what, by=key(by), weights=w),
         cross=lambda D, a, b: (groups(D, a).T @ groups(D, b)).toarray(),
         fitted=lambda D: D @ (np.arange(1, p + 1) / 8),
-        quad=lambda D: XtX.quadratic_diagonal(D, np.eye(p) + 0.5),
+        quad=lambda D: XtX._design.quadratic_diagonal(D, np.eye(p) + 0.5),
         filter=lambda D, keep: D.filter(keep) if remote else design_matrix(formula, frame[keep]),
         rows=lambda x: x.to_frame(keep="id").sort_values("id").iloc[:, -1] if remote else x)
     code = compile(call, call, "eval")

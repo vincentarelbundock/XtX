@@ -48,11 +48,11 @@ def test_long_sums(designs, threads):
             "sums by group, numeric": (np.asarray(XtX.design_statistic(V, "sum", by=F))[1, 1], BY_F),
             "sums of a vector by group": ((g.T @ Y)[1], BY_F),
             "sums of a matrix by group": (np.asarray(g.T @ np.c_[Y, Y])[1, 1], BY_F),
-            "diagonal": (XtX.gram_diagonal(D, weights=Y)[1], BY_F),
+            "diagonal": (XtX._diagonals.gram_diagonal(D, weights=Y)[1], BY_F),
             "operator": ((XtX.gram_operator(D, weights=Y) @ np.eye(4)[1])[1], BY_F),
             "two designs, X'y": ((two.T @ Y)[1], 2 * BY_F),
             "two designs, X'X": (two.crossprod(weights=Y)[0, 1], 4 * BY_F),
-            "two designs, diagonal": (XtX.gram_diagonal(two, weights=Y)[1], 4 * BY_F),
+            "two designs, diagonal": (XtX._diagonals.gram_diagonal(two, weights=Y)[1], 4 * BY_F),
         }
     finally:
         XtX.options(**old)

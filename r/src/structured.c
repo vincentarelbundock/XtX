@@ -231,51 +231,75 @@ SEXP xtx_struct_info(SEXP x)
     return ScalarReal(width);
 }
 
-/* With dimnames for the two outputs, write X'WX and X'WY directly. */
-static SEXP struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
+SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP nthreads_)
 {
     sctx S;
     PROTECT(build_sctx(&S, x));
-    int K = 0;
-    const double *Y = NULL;
-    if (!isNull(Y_)) {
-	if (!isReal(Y_) || nrows(Y_) != S.n) error("internal error: one row of Y per row of the design");
-	K = ncols(Y_);
-	Y = REAL_RO(Y_);
-    }
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
-    if (!isNull(dn)) {
-	if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
-	SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
-	SEXP rhs = PROTECT(allocMatrix(REALSXP, S.p, K));
-	if (!xtx_core_struct_pair(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs))) {
-	    UNPROTECT(3);
-	    return R_NilValue;
-	}
-	setAttrib(G, R_DimNamesSymbol, VECTOR_ELT(dn, 0));
-	setAttrib(rhs, R_DimNamesSymbol, VECTOR_ELT(dn, 1));
-	SEXP out = PROTECT(allocVector(VECSXP, 2));
-	SET_VECTOR_ELT(out, 0, G);
-	SET_VECTOR_ELT(out, 1, rhs);
-	UNPROTECT(4);
-	return out;
-    }
-    if (K > INT_MAX - S.p || K > INT_MAX - S.nt) error("too many response columns");
-    SEXP G = PROTECT(allocMatrix(REALSXP, S.p + K, S.p + K));
-    xtx_core_struct_gram(&S, w, Y, K, asInteger(nthreads_), REAL(G));
+    SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
+    xtx_core_struct_gram(&S, w, asInteger(nthreads_), REAL(G));
     UNPROTECT(2);
     return G;
 }
 
-SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_)
+/* Write X'WX, X'WY and the requested response squares directly.
+   Each column of ranges is a zero-based start and width. */
+SEXP xtx_struct_pair(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn, SEXP ranges)
 {
-    return struct_gram(x, w_, Y_, nthreads_, R_NilValue);
-}
-
-SEXP xtx_struct_pair(SEXP x, SEXP w_, SEXP Y_, SEXP nthreads_, SEXP dn)
-{
-    return struct_gram(x, w_, Y_, nthreads_, dn);
+    sctx S;
+    PROTECT(build_sctx(&S, x));
+    if (!isReal(Y_) || nrows(Y_) != S.n) error("internal error: one row of Y per row of the design");
+    int K = ncols(Y_);
+    const double *Y = REAL_RO(Y_);
+    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
+    if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
+    if (!isNewList(dn) || XLENGTH(dn) != 2) error("internal error: expected two sets of dimnames");
+    if (!isNull(ranges) && (TYPEOF(ranges) != INTSXP || !isMatrix(ranges) || nrows(ranges) != 2))
+        error("invalid response ranges");
+    int count = isNull(ranges) ? 0 : ncols(ranges);
+    int end = 0;
+    double area = 0;
+    const int *spec = count ? INTEGER_RO(ranges) : NULL;
+    for (R_xlen_t i = 0; i < count; i++) {
+        int first = spec[2*i], width = spec[2*i+1];
+        if (first < end || width < 1 || first > K - width) error("invalid response range");
+        end = first + width;
+        area += (double) width * width;
+    }
+    /* The core needs at least one accumulator of this size. Decline
+       before allocating large results that cannot be used. */
+    if (area * sizeof(double) > XTX_RED_MAX_BYTES) {
+        UNPROTECT(1);
+        return R_NilValue;
+    }
+    SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
+    SEXP rhs = PROTECT(allocMatrix(REALSXP, S.p, K));
+    SEXP out = PROTECT(allocVector(VECSXP, count ? 3 : 2));
+    xtx_square *sq = NULL;
+    if (count) {
+        sq = (xtx_square *) R_alloc(count, sizeof(xtx_square));
+        SEXP squares = PROTECT(allocVector(VECSXP, count));
+        SET_VECTOR_ELT(out, 2, squares);
+        for (int i = 0; i < count; i++) {
+            int first = spec[2*i], width = spec[2*i+1];
+            SEXP z = PROTECT(allocMatrix(REALSXP, width, width));
+            SET_VECTOR_ELT(squares, i, z);
+            sq[i] = (xtx_square){first, width, REAL(z)};
+            UNPROTECT(1);
+        }
+        UNPROTECT(1);
+    }
+    if (!xtx_core_struct_multi(&S, w, Y, K, asInteger(nthreads_), REAL(G), REAL(rhs), sq, count)) {
+        UNPROTECT(4);
+        return R_NilValue;
+    }
+    setAttrib(G, R_DimNamesSymbol, VECTOR_ELT(dn, 0));
+    setAttrib(rhs, R_DimNamesSymbol, VECTOR_ELT(dn, 1));
+    SET_VECTOR_ELT(out, 0, G);
+    SET_VECTOR_ELT(out, 1, rhs);
+    UNPROTECT(4);
+    return out;
 }
 
 /* A lower bound on the absolute value of every non-zero entry of the
@@ -483,7 +507,8 @@ SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
 {
     if (!isReal(X) || !isMatrix(X) || !isReal(V) || XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) return R_NilValue;
     SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
-    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out), NULL, NULL);
+    int ok = xtx_core_dense_quad((xtx_dense_input){REAL_RO(X), 0}, nrows(X), ncols(X),
+                                 (xtx_dense_input){REAL_RO(V), 0}, asInteger(threads), REAL(out), NULL, NULL);
     UNPROTECT(1);
     return ok ? out : R_NilValue;
 }

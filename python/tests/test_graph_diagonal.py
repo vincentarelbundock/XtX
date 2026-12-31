@@ -4,6 +4,20 @@ import pytest
 import XtX
 
 
+def test_diagonals_use_standard_public_syntax():
+    for name in ("gram_diagonal", "quadratic_diagonal"):
+        assert name not in XtX.__all__
+        assert not hasattr(XtX, name)
+    x = np.arange(12., dtype=float).reshape(4, 3)
+    d = XtX.from_array(x)
+    w = np.array([1., -2., 0., 3.])
+    v = np.arange(9.).reshape(3, 3)
+    with XtX.design_fuse() as out:
+        out.output(squares=np.diag(d.crossprod(weights=w)), variance=np.diag(d @ v @ d.T))
+    np.testing.assert_allclose(out["squares"], (w[:, None] * x**2).sum(axis=0))
+    np.testing.assert_allclose(out["variance"], ((x @ v) * x).sum(axis=1))
+
+
 @pytest.mark.parametrize("extract", [np.diag, np.diagonal])
 @pytest.mark.parametrize("weighted", [False, True])
 def test_project_then_fuse(extract, weighted):
@@ -16,7 +30,7 @@ def test_project_then_fuse(extract, weighted):
     with XtX.design_fuse() as f:
         G = d.crossprod(weights=weights)
         a = extract(G)
-        z = dict(diag=a, rhs=d.T @ y, cols=d.sum(), direct=XtX.gram_diagonal(d, weights=weights))
+        z = dict(diag=a, rhs=d.T @ y, cols=d.sum(), direct=XtX._diagonals.gram_diagonal(d, weights=weights))
         stages, steps = f._plan(f._state(z))
         assert stages[G.number] == -1
         assert [s for s, _ in steps] == ["panel", "copy", "collect"]

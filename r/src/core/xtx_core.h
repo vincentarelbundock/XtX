@@ -430,14 +430,14 @@ double xtx_core_min_nonzero(const sctx *S);
    given number on any host.
    ------------------------------------------------------------------------ */
 
-/* G = [X Y]' diag(w) [X Y], (p + K) x (p + K), column-major; w (n) and Y
-   (n x K) may be NULL (K = 0). */
-void xtx_core_struct_gram(const sctx *S, const double *w, const double *Y, int K,
-			  int nthreads, double *G);
-/* Separate X'WX and X'WY outputs. Returns zero before writing either
-   output if the response workspace requires separate evaluation. */
-int xtx_core_struct_pair(const sctx *S, const double *w, const double *Y, int K,
-                         int nthreads, double *G, double *rhs);
+/* G = X' diag(w) X (p x p), column-major. Weights may be NULL. */
+void xtx_core_struct_gram(const sctx *S, const double *w, int nthreads, double *G);
+/* Separate X'WX and X'WY outputs, optionally also Y_i' W Y_i for
+   sorted disjoint ranges of Y (zero-based first, width x width output).
+   Returns zero before writing if the response workspace is too large. */
+typedef struct { int first, width; double *out; } xtx_square;
+int xtx_core_struct_multi(const sctx *S, const double *w, const double *Y, int K,
+                          int nthreads, double *G, double *rhs, const xtx_square *sq, int count);
 /* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
    weights computed on the way: one block or more per call, w[0] the weight of
    row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
@@ -467,18 +467,23 @@ void xtx_row_pass_end(xtx_row_pass *q, double *g);
    L_t * ns_t * K doubles, [L, ns, K], the sums of N[u] Y[, k] by level. */
 void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, double **mom);
 
-/* o = X B (n x K) from per-term tables P[t] = C_t B_t, [L_t, ns_t, K]. */
-void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
+/* Two factor terms s < t. A mapped pair stores only the levels of t
+   absent from s. right maps t's combined level to that extra index for
+   partial overlaps. Disjoint or nested factors need no lookup. */
+typedef struct {
+    int s, t, extra;
+    const int *right;
+    const double *table; /* [L_s, extra, ns_s, ns_t] */
+} xtx_qpair;
 
 /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
    Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
    A[t] [qd, L_t, ns_t], Mself[t]
-   [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
-   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
-   (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
+   [L_t, ns_t, ns_t], and np pair tables as described above. With coef
+   (the tables P of xtx_mult_tables() for one column), also xb = X b. */
 void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *const *A,
-			  const double *const *Mself, int np, const int *pairs,
-			  const double *const *Mpair, int nthreads, double *o,
+			  const double *const *Mself, int np, const xtx_qpair *pairs,
+                          int nthreads, double *o,
                           const double *const *coef, double *xb);
 
 /* The columns of the dense part (terms with one level), in the order the
@@ -486,7 +491,10 @@ void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *con
    columns to cols (p ints) when not NULL. */
 int xtx_core_dense_columns(const sctx *S, int *cols);
 
-/* A tile plan borrows a term context or a column-major matrix. Callback
+/* Contiguous read-only storage in either host layout. */
+typedef struct { const double *data; int row_major; } xtx_dense_input;
+
+/* A tile plan borrows a term context or a contiguous matrix. Callback
    input starts at row first. Write each requested derivative (non-NULL
    output) and return the tile sum. A NULL callback requests prediction.
    Use one worker when calling a host language from the callback. */
@@ -495,10 +503,10 @@ typedef struct xtx_tiles xtx_tiles;
    that uses the forms immediately. Callbacks receive NULL when V is absent. */
 typedef double (*xtx_tile_callback)(const void *, xtx_len, int, const double *,
                                     const double *, double *, double *);
-void xtx_tiles_quadratic(xtx_tiles *, const double *V, double *out);
+void xtx_tiles_quadratic(xtx_tiles *, xtx_dense_input V, double *out);
 /* structured: the design passes xtx_core_struct_ok(), so that its products can be
    regrouped. NULL for a layout that the tiles do not have. */
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured);
+xtx_tiles *xtx_tiles_new(const sctx *S, xtx_dense_input matrix, xtx_len n, int p, int order, int structured);
 /* A structured design that only the pass over blocks of rows takes: the value, the
    derivatives and the outputs by row of a loss (not V, nor the other reductions). */
 int xtx_tiles_general(const xtx_tiles *);
@@ -571,7 +579,7 @@ xtx_len xtx_panel_length(int kind, xtx_len n, int p);
    Check borrowed inputs now and mark computed multipliers for checks in the worker.
    Keep the same inputs and output specifications through xtx_panel_run. */
 int xtx_panel_inputs(xtx_expr_program *prog, int count, const int *kind, const int *root);
-int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+int xtx_panel_run(const sctx *S, xtx_dense_input matrix, xtx_len n, int p,
                   const double *beta, const xtx_expr_program *prog, int count,
                   const int *kind, const int *root, double **out, int threads);
 
@@ -653,7 +661,7 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
    and xb = X b unless b is NULL.
    Returns 0 when V is out of the bounds of the structured kernels or a result is
    not finite (the host then computes the products as written). */
-int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+int xtx_core_dense_quad(xtx_dense_input X, xtx_len n, int p, xtx_dense_input V, int nthreads, double *o,
                         const double *b, double *xb);
 
 /* Is the design wide with few non-zeros per row, so that a row kernel
@@ -662,6 +670,7 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
 int xtx_core_quad_sparse_rows(const sctx *S);
 
 /* diag(X'WX) (w NULL: 1), in out (p). */
+void xtx_gram_diag_term(const sterm *term, const double *moments, int p, double *out);
 void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out);
 
 /* o = the G x p sums of the design's columns within groups, from the
@@ -790,12 +799,15 @@ void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
 void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out,
                           const double *b, double *xb);
-/* Selected pairs of zero-based columns of one design. The result has
-   count entries, including duplicates, in the order supplied. */
-/* Structured projection requires a design eligible for the structured
-   Gram kernel. Returns zero when the row kernel should handle it. */
-int xtx_core_struct_pairs(const sctx *S, const int *ia, const int *ib, int count,
-                          int nthreads, double *out);
+/* Compact count validated, zero-based column pairs in private arrays a
+   and b to sorted unique pairs with a <= b. Return their count and write
+   each original pair's slot to gather, also of length count. */
+int xtx_gram_coordinates(int *a, int *b, int count, int *gather);
+/* Unweighted Gram of a validated structured design. Write sorted unique
+   upper-triangle pairs to out[count] and optionally the diagonal to a
+   separate buffer of p doubles. Zero means use the ordinary kernels. */
+int xtx_core_struct_projection(const sctx *S, const int *ia, const int *ib, int count,
+                               int nthreads, double *out, double *diagonal);
 void xtx_dense_gram_pairs(const double *X, xtx_len n, int p, xtx_len rs, xtx_len cs,
                           const int *ia, const int *ib, int count, int nthreads, double *out);
 void xtx_rows_gram_pairs(const xtx_jrows *A, const int *ia, const int *ib, int count,
@@ -1142,8 +1154,8 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
-/* The rows of B (p x K) of term T by level: its table for xtx_core_struct_mult(). */
-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p);
+/* The per-term tables P[t] = C_t B_t, [L_t, ns_t, K], for o = X B. */
+const double **xtx_mult_tables(const sctx *S, const double *B, int K);
 /* Temporary dense blocks, in doubles. Allow one row even when it
    alone exceeds the target. A subset repair can need several buffers
    concurrently; a BLAS panel must fit in cache. */
@@ -1322,11 +1334,11 @@ enum {
     XTX_STEP_CALL,		/* run this operation */
     XTX_STEP_SCORES,		/* operation, S: S'S of the next step, where the caller gets S anyway */
     XTX_STEP_TOGETHER,		/* run these operations, in one query where possible */
-    XTX_STEP_COPY,		/* operation, the one with the same Gram matrix */
+    XTX_STEP_COPY,		/* operation, source Gram or equivalent projected diagonal */
     XTX_STEP_DROP,		/* nothing reads these values any more */
     XTX_STEP_PANEL,             /* design, beta, inputs, outputs, then arrays of output ids, kinds,
                                    expression roots (-1 for ones), dimensions, input ids, code triples */
-    XTX_STEP_SELECTION,         /* design, then readers of the same unweighted Gram */
+    XTX_STEP_SELECTION,         /* design, selections, optional trailing diagonal of the same unweighted Gram */
     XTX_STEP_DIAGONAL,          /* diagonal result, design, weights or NONE */
     XTX_STEP_COLLECT,		/* turn the values of these requested operations into what the caller gets */
     XTX_STEP_SOLVE,             /* adjacent default solves on the same producer, in call order */

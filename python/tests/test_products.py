@@ -9,7 +9,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import _plan
+from XtX import _ops, _plan
 
 
 @pytest.fixture(scope="module")
@@ -55,8 +55,8 @@ def _products(D, b, y, w, V, off, multiple):
         xb = D @ b
         out.output(xb=xb, eta=xb + off, xtx=D.crossprod(), xty=D.T @ y, yty=y.T @ y,
                    xtwx=D.crossprod(weights=w), xtwy=D.T @ wy, ytwy=y.T @ wy,
-                   diag_xtx=XtX.gram_diagonal(D), diag_xtwx=XtX.gram_diagonal(D, weights=w),
-                   diag_xvxt=XtX.quadratic_diagonal(D, V))
+                   diag_xtx=XtX._diagonals.gram_diagonal(D), diag_xtwx=XtX._diagonals.gram_diagonal(D, weights=w),
+                   diag_xvxt=XtX._design.quadratic_diagonal(D, V))
     return out
 
 
@@ -89,14 +89,14 @@ def test_paired_graph_execution(data, weighted):
     X, y, Y = np.asarray(D), data.y.to_numpy(), data[["y", "y2"]].to_numpy()
     b, V = np.arange(D.p, dtype=float)[:, None], np.eye(D.p)
     w = data["w"].to_numpy() if weighted else np.ones(D.n)
-    with (patch.object(_plan, "_normal_equations", wraps=_plan._normal_equations) as normal,
+    with (patch.object(_ops, "gram", wraps=_ops.gram) as normal,
           patch.object(_plan, "_predict", wraps=_plan._predict) as predict):
         with XtX.design_fuse() as out:
             weights = out.input(w) if weighted else None
             out.output(gram=D.crossprod(weights=weights),
                        rhs=D.T @ (weights[:, None] * Y if weighted else Y),
                        single=D.T @ (weights * y if weighted else y),
-                       fit=D @ b, variance=XtX.quadratic_diagonal(D, V))
+                       fit=D @ b, variance=XtX._design.quadratic_diagonal(D, V))
         normal.assert_called_once()
         predict.assert_called_once()
     np.testing.assert_allclose(out["gram"], X.T @ (w[:, None] * X), atol=1e-12)
@@ -116,22 +116,120 @@ def test_response_gram_requested(data, n, width, weighted):
         B = B[:, 0]
     Y = X @ B
     w = data.w.to_numpy()[:n] if weighted else np.ones(n)
-    with XtX.design_fuse() as out:
-        z = D @ B
-        a = out.input(w) if weighted else None
-        az = (a * z if width == 1 else a[:, None] * z) if weighted else z
-        out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+    with patch.object(_ops, "gram", wraps=_ops.gram) as kernel:
+        with XtX.design_fuse() as out:
+            z = D @ B
+            a = out.input(w) if weighted else None
+            az = (a * z if width == 1 else a[:, None] * z) if weighted else z
+            out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+        kernel.assert_called_once()
+        assert kernel.call_args.args[3] == ((0, width),)
     WY = w * Y if width == 1 else w[:, None] * Y
     for k, ref in dict(gram=X.T @ (w[:, None] * X), rhs=X.T @ WY, own=Y.T @ WY).items():
         np.testing.assert_allclose(out[k], ref, atol=1e-10)
         assert np.shape(out[k]) == np.shape(ref)
 
 
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("n", [16, 400])
+def test_response_square_ranges(data, weighted, n):
+    # The packed response is wider than X, and the middle operand needs
+    # no square. Only the first and last ranges should reach the kernel.
+    D = design_matrix("~ f * x", data.iloc[:n])
+    X = np.asarray(D)
+    rng = np.random.default_rng(715)
+    betas = [rng.normal(size=(D.p, k)) for k in (1, 31, 3)]
+    w = data.w.to_numpy()[:n] if weighted else np.ones(n)
+    with patch.object(_ops, "gram", wraps=_ops.gram) as kernel:
+        with XtX.design_fuse() as out:
+            a = out.input(w) if weighted else None
+            y, z, v = [D @ b for b in betas]
+            if n == 400:
+                out.compute([y, z, v])
+            ay, az, av = [a[:, None] * t if weighted else t for t in (y, z, v)]
+            out.output(g=D.crossprod(weights=a), cy=D.T @ ay, cz=D.T @ az, cv=D.T @ av,
+                       gy=y.T @ ay, gv=v.T @ av)
+        kernel.assert_called_once()
+        assert kernel.call_args.args[3] == ((0, 1), (32, 3))
+    np.testing.assert_allclose(out["g"], X.T @ (w[:, None] * X), atol=1e-10)
+    for name, B in zip("yzv", betas):
+        Y = X @ B
+        WY = w[:, None] * Y
+        np.testing.assert_allclose(out["c" + name], X.T @ WY, atol=1e-10)
+        if name != "z":
+            G = out["g" + name]
+            assert G.shape == (B.shape[1],) * 2
+            assert G.flags.f_contiguous and not np.shares_memory(G, out["g"])
+            np.testing.assert_allclose(G, Y.T @ WY, atol=1e-10)
+
+
+def test_response_square_reuse_and_decline(data):
+    D = design_matrix("~ f * x", data)
+    y = np.arange(D.n) % 17
+    Y = np.column_stack((y, y + 1)).astype(float)
+    w = data.w.to_numpy()
+    inputs = {-1: D, -2: w, 0: y, 1: Y}
+    ids = [10, -1, -2, 20, 0, 0, 21, 1, 0, 22, 1, 0, 30, 0, 1, 31, 1, 1, 32, 1, 1]
+    out = _plan.gram(ids, inputs.get)
+    assert type(out[30]) is np.float64
+    np.testing.assert_allclose(out[30], y @ (w * y), atol=1e-10)
+    np.testing.assert_allclose(out[31], Y.T @ (w[:, None] * Y), atol=1e-10)
+    for i in (21, 31):
+        np.testing.assert_array_equal(out[i], out[i + 1])
+        assert not np.shares_memory(out[i], out[i + 1])
+    with np.errstate(under="raise"):
+        assert _plan.gram(ids, inputs.get) is None
+    Y[-1, 0] = np.inf
+    assert _plan.gram(ids, inputs.get) is None
+
+
+def test_response_square_validation(data):
+    D = design_matrix("~ f * x", data.iloc[:16])
+    Y = np.ones((D.n, 4), order="F")
+    for ranges in (((-1, 1),), ((0, 0),), ((3, 2),), ((0, 3), (2, 1)), ((1, 1), (0, 1))):
+        with pytest.raises(ValueError):
+            _ops.gram(D, Y=Y, ranges=ranges)
+    with pytest.raises(TypeError):
+        _ops.gram(D, Y=Y, ranges=(1,))
+    with pytest.raises(OverflowError):
+        _ops.gram(D, Y=Y, ranges=((0, 2**40),))
+    # Two individually admissible squares exceed the accumulator budget.
+    Y = np.ones((D.n, 10_000), order="F")
+    assert _ops.gram(D, Y=Y, ranges=((0, 5000), (5000, 5000))) is None
+    with pytest.raises(ValueError):
+        _ops.gram(D, Y=Y, ranges=((0, 9000), (8000, 1)))
+
+
+def test_declined_response_pass_replans_all_readers(data):
+    D = design_matrix("~ f * x", data)
+    X = np.asarray(D)
+    w = data.w.to_numpy()
+    B = np.random.default_rng(148).normal(size=(D.p, 15))
+    original = _ops.gram
+
+    def decline(d, weights=None, Y=None, ranges=()):
+        return None if ranges else original(d, weights, Y)
+
+    with patch.object(_ops, "gram", side_effect=decline) as kernel:
+        with XtX.design_fuse() as out:
+            y = D @ B
+            a = out.input(w)
+            ay = a[:, None] * y
+            out.output(g=D.crossprod(weights=a), cross=D.T @ ay, square=y.T @ ay)
+        assert kernel.call_args_list[0].args[3] == ((0, 15),)
+        assert kernel.call_count == 2
+    Y = X @ B
+    np.testing.assert_allclose(out["g"], X.T @ (w[:, None] * X), atol=1e-10)
+    np.testing.assert_allclose(out["cross"], X.T @ (w[:, None] * Y), atol=1e-10)
+    np.testing.assert_allclose(out["square"], Y.T @ (w[:, None] * Y), atol=1e-10)
+
+
 def test_oversized_response_workspace_falls_back(data):
     D = design_matrix("~ f + x", data.iloc[:16])
     X = np.asarray(D)
     Y = np.ones((D.n, 20_000), order="F")
-    assert _plan._normal_equations(D, Y, None, False) is None
+    assert _ops.gram(D, Y=Y) is None
+    assert _ops.gram(D, Y=Y, ranges=((0, 1),)) is None
     with XtX.design_fuse() as out:
         out.output(gram=D.crossprod(), rhs=D.T @ Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
@@ -142,11 +240,11 @@ def test_wide_normal_equations(data):
     D = design_matrix("~ f + x", data)
     X = np.asarray(D)
     Y = np.asfortranarray(np.random.default_rng(7).normal(size=(D.n, 64)))
-    with patch.object(_plan, "_normal_equations", wraps=_plan._normal_equations) as normal:
+    with patch.object(_ops, "gram", wraps=_ops.gram) as normal:
         with XtX.design_fuse() as out:
             out.output(gram=D.crossprod(), rhs=D.T @ Y)
         normal.assert_called_once()
-        assert np.shares_memory(normal.call_args.args[1], Y)
+        assert np.shares_memory(normal.call_args.args[2], Y)
     np.testing.assert_allclose(out["gram"], X.T @ X, atol=1e-12)
     np.testing.assert_allclose(out["rhs"], X.T @ Y, atol=1e-12)
     assert out["rhs"].flags.f_contiguous
@@ -171,7 +269,7 @@ def _loss_graph(D, b, kind, y, w, off, by):
         eta = D @ b + off
         value, d1, d2 = _scalar_loss(kind, y, w, eta)
         out.output(value=value.sum(), gradient=D.T @ d1, hessian=D.crossprod(weights=d2),
-                   curvature=d2, diag_hessian=XtX.gram_diagonal(D, weights=d2), eta=eta,
+                   curvature=d2, diag_hessian=XtX._diagonals.gram_diagonal(D, weights=d2), eta=eta,
                    scores=XtX.design_statistic(D, "sum", by=by, weights=d1))
     return out
 
@@ -262,7 +360,7 @@ def test_loss_and_products_together(data):
     X, y = np.asarray(D), data["y"].to_numpy()
     b, V = np.arange(5.0) / 10, np.eye(5)
     with XtX.design_fuse() as out:
-        out.output(gradient=D.T @ (D @ b - y), xty=D.T @ y, diag_xvxt=XtX.quadratic_diagonal(D, V),
+        out.output(gradient=D.T @ (D @ b - y), xty=D.T @ y, diag_xvxt=XtX._design.quadratic_diagonal(D, V),
                    xb=D @ b, xtx=D.crossprod())
     np.testing.assert_allclose(out["xb"], X @ b)
     np.testing.assert_allclose(out["gradient"], X.T @ (X @ b - y))
@@ -276,7 +374,7 @@ def test_function_with_the_variance_of_the_predictor(data):
     X, V = np.asarray(D), np.diag(np.arange(1.0, 6))
     q = np.diag(X @ V @ X.T)
     with XtX.design_fuse() as out:
-        v = XtX.quadratic_diagonal(D, V)
+        v = XtX._design.quadratic_diagonal(D, V)
         out.output(value=v.sum(), gradient=D.T @ v)
     np.testing.assert_allclose(out["value"], q.sum())
     np.testing.assert_allclose(out["gradient"], X.T @ q)
@@ -287,14 +385,14 @@ def test_rows_that_are_not_finite():
     D, V, b = design_matrix("~ x + z", d), np.eye(3), np.ones(3)
     with np.errstate(invalid="ignore"):
         with XtX.design_fuse() as out:
-            out.output(xb=D @ b, diag_xvxt=XtX.quadratic_diagonal(D, V), diag_xtx=XtX.gram_diagonal(D))
+            out.output(xb=D @ b, diag_xvxt=XtX._design.quadratic_diagonal(D, V), diag_xtx=XtX._diagonals.gram_diagonal(D))
     np.testing.assert_allclose(out["xb"], [3, np.inf, 8])
     np.testing.assert_allclose(out["diag_xvxt"][[0, 2]], [3, 26])
     assert not np.isfinite(out["diag_xvxt"][1])
     np.testing.assert_allclose(out["diag_xtx"], [3, np.inf, 21])
     E = D[np.zeros(0, dtype=int)]
     with XtX.design_fuse() as out:
-        out.output(xb=E @ b, diag_xvxt=XtX.quadratic_diagonal(E, V), diag_xtx=XtX.gram_diagonal(E))
+        out.output(xb=E @ b, diag_xvxt=XtX._design.quadratic_diagonal(E, V), diag_xtx=XtX._diagonals.gram_diagonal(E))
     assert out["xb"].shape == out["diag_xvxt"].shape == (0,)
     np.testing.assert_array_equal(out["diag_xtx"], np.zeros(3))
 
@@ -335,11 +433,11 @@ def test_graph_reuses_gram_without_aliasing(data, weighted, with_rhs):
           patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal):
         with XtX.design_fuse() as out:
             weight = out.input(w) if weighted else None
-            out.output(diag=XtX.gram_diagonal(D, weights=weight),
+            out.output(diag=XtX._diagonals.gram_diagonal(D, weights=weight),
                        a=D.crossprod(weights=weight),
                        b=D.T @ (weight * D) if weighted else D.T @ D,
                        c=D.crossprod(weights=weight),
-                       diag2=XtX.gram_diagonal(D, weights=weight))
+                       diag2=XtX._diagonals.gram_diagonal(D, weights=weight))
             if with_rhs:
                 out.output(rhs=D.T @ (weight[:, None] * Y if weighted else Y))
         gram.assert_called_once()
@@ -363,7 +461,7 @@ def test_graph_reuses_only_fresh_tiled_gram(data):
         with (patch.object(_ops, "gram", wraps=_ops.gram) as gram,
               patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal):
             out.output(a=D.crossprod(weights=w), b=D.crossprod(weights=w),
-                       rhs=D.T @ (w * y), diag=XtX.gram_diagonal(D, weights=w))
+                       rhs=D.T @ (w * y), diag=XtX._diagonals.gram_diagonal(D, weights=w))
             report = out.explain(out.outputs, analyze=True)
             assert "tiled row expressions" in report["optimizations"]
             gram.assert_not_called()
@@ -382,11 +480,11 @@ def test_diagonal_reuse_observes_weights_and_range(data):
     D = design_matrix("~ x", data)
     w, other = data.w.to_numpy(), data.y.to_numpy()
     for weights in (other, w * 1e130):
-        expected = XtX.gram_diagonal(D, weights=weights)
+        expected = XtX._diagonals.gram_diagonal(D, weights=weights)
         with patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal:
             with XtX.design_fuse() as out:
                 out.output(a=D.crossprod(weights=w if weights is other else weights),
-                           diag=XtX.gram_diagonal(D, weights=weights))
+                           diag=XtX._diagonals.gram_diagonal(D, weights=weights))
             if weights is other:
                 diagonal.assert_called_once()
         np.testing.assert_allclose(out["diag"], expected)
@@ -418,7 +516,7 @@ def test_graph_keeps_different_operations_apart(data):
 def test_number_is_not_a_vector_of_weights(data):
     D = design_matrix("~ f + x", data)
     products = dict(scaled=lambda: D.T @ (D * 2), weights=lambda: D.crossprod(weights=2),
-                    diagonal=lambda: XtX.gram_diagonal(D, weights=2))
+                    diagonal=lambda: XtX._diagonals.gram_diagonal(D, weights=2))
     for order in (("scaled", "weights"), ("weights", "scaled"), ("scaled", "diagonal"), ("diagonal", "scaled")):
         with pytest.raises(ValueError, match="one value per row"):
             with XtX.design_fuse() as out:

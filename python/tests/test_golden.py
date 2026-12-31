@@ -23,7 +23,7 @@ from formulaic import model_matrix
 
 import XtX
 from _frames import design_matrix, moments
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
 FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv")

@@ -52,7 +52,7 @@ def test_narrow_interaction_panel(n):
     cols = [design.p - 1, 1, 0]
     x = np.asarray(design)[:, cols]
     v = np.diag([0.5, 2., 3.])
-    same(XtX.quadratic_diagonal(design[:, cols], v), ((x @ v) * x).sum(1))
+    same(XtX._design.quadratic_diagonal(design[:, cols], v), ((x @ v) * x).sum(1))
 
 
 # selected_row() finds every request of a column, and the panel of products is checked
@@ -65,14 +65,14 @@ def test_quadratic_form_of_many_selected_products():
     cols = np.r_[rng.permutation(D.p)[:40]]  # 32 columns and more, not all of them variables
     A = rng.normal(size=(40, 40))
     V = A @ A.T / 40
-    same(XtX.quadratic_diagonal(D[:, cols], V), ((X[:, cols] @ V) * X[:, cols]).sum(1))
+    same(XtX._design.quadratic_diagonal(D[:, cols], V), ((X[:, cols] @ V) * X[:, cols]).sum(1))
     # a row whose fourth-order products overflow, next to rows that do not
     d.loc[[3, 40], ["a", "b", "c"]] = 1e70
     D = design_matrix("~ (a + b + c + d + e + f + g)**3", d)
     X = np.asarray(D)
     with np.errstate(over="ignore", invalid="ignore"):
         want = ((X[:, cols] @ V) * X[:, cols]).sum(1)
-        got = XtX.quadratic_diagonal(D[:, cols], V)
+        got = XtX._design.quadratic_diagonal(D[:, cols], V)
     ok = np.isfinite(want)
     assert ok.sum() == n - 2
     same(got[ok], want[ok])
@@ -133,7 +133,7 @@ def test_extreme_values_anywhere_in_a_long_variable(row):
         want = (X * w[:, None]).T @ X
         assert np.isfinite(want).all() and want[3, 3] > 0
         same(D.crossprod(weights=w), want)
-        same(XtX.gram_diagonal(D, weights=w), np.diag(want))
+        same(XtX._diagonals.gram_diagonal(D, weights=w), np.diag(want))
 
 
 # exceptional_entry(): w x alone is too small for a double, w x z is not

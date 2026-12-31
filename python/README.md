@@ -42,18 +42,18 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 D.to_sparse()   # a SciPy CSC matrix, without forming the dense one
 ```
 
-A comparison and its standard error, without forming either design:
+A comparison and its standard error for a small data set.
 `D1 - D0` is a combination whose rows are differences, so that the
-quadratic form has its cross terms, and `J[:, keep]` selects columns.
+quadratic form has its cross terms. The row sums below use a dense copy
+of the difference and avoid a square matrix of observation pairs.
 
 ```python
 D1 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1))
 D0 = D.model_spec.get_model_matrix(d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
-with XtX.design_fuse() as z:
-    z.output(estimate=J @ beta, se=np.sqrt(XtX.quadratic_diagonal(J, V)))
-estimate, se = z["estimate"], z["se"]
+estimate = J @ beta
+se = np.sqrt(((J @ V) * np.asarray(J)).sum(axis=1))
 J.mean() @ beta                  # the average comparison
 
 keep = ["x", "group[T.b]"]

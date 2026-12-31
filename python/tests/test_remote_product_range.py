@@ -6,7 +6,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix
-from XtX import gram_diagonal
+from XtX._diagonals import gram_diagonal
 
 duckdb = pytest.importorskip("duckdb")
 

@@ -81,7 +81,7 @@ def random_block(seed):
         elif op == 8:
             result(f"{a}.sum()")
         elif op == 9:
-            result(f"XtX.gram_diagonal({D}, weights={a})")
+            result(f"XtX._diagonals.gram_diagonal({D}, weights={a})")
             result(f"{D}.crossprod()")
         elif op == 10:
             for stat in 1., 2.:

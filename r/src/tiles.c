@@ -109,7 +109,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (order < 0 || order > 2 || (objective && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
         (!isNull(offset) && (!isReal(offset) || XLENGTH(offset)!=a.n)))
         error("Invalid tile arguments");
-    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
+    xtx_tiles *tiles = xtx_tiles_new(design,(xtx_dense_input){a.matrix,0},a.n,a.p,order,structured);
     if (!tiles || (xtx_tiles_general(tiles) &&
                    (diagonal || !isNull(by) || !isNull(rhs) || !isNull(V)))) {
         UNPROTECT(np);
@@ -162,7 +162,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (z.rhs) z.transpose = REAL(SET_VECTOR_ELT(out,next++,allocMatrix(REALSXP,a.p,z.nrhs)));
     if (!isNull(V)) {
         double *q = keep_q ? REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n))) : NULL;
-        xtx_tiles_quadratic(tiles,REAL_RO(V),q);
+        xtx_tiles_quadratic(tiles,(xtx_dense_input){REAL_RO(V),0},q);
     }
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
     double value = xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
@@ -248,7 +248,7 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
             if (!size) { UNPROTECT(np); return R_NilValue; }
             dest[i] = REAL(SET_VECTOR_ELT(out,i,allocVector(REALSXP,size)));
         }
-        int ok = xtx_panel_run(matrix ? NULL : &S,matrix,n,p,isNull(beta) ? NULL : REAL_RO(beta),
+        int ok = xtx_panel_run(matrix ? NULL : &S,(xtx_dense_input){matrix,0},n,p,isNull(beta) ? NULL : REAL_RO(beta),
                                &program,outputs,r,r+outputs,dest,asInteger(threads));
         UNPROTECT(np);
         return ok ? out : R_NilValue;
@@ -304,7 +304,8 @@ SEXP xtx_dense_predict(SEXP X, SEXP b, SEXP V, SEXP threads)
     SEXP out = PROTECT(Rf_mkNamed(VECSXP, labels));
     double *xb = REAL(SET_VECTOR_ELT(out, 0, allocVector(REALSXP, nrows(X))));
     double *q = REAL(SET_VECTOR_ELT(out, 1, allocVector(REALSXP, nrows(X))));
-    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), q, REAL_RO(b), xb);
+    int ok = xtx_core_dense_quad((xtx_dense_input){REAL_RO(X), 0}, nrows(X), ncols(X),
+                                 (xtx_dense_input){REAL_RO(V), 0}, asInteger(threads), q, REAL_RO(b), xb);
     UNPROTECT(1);
     return ok ? out : R_NilValue;
 }

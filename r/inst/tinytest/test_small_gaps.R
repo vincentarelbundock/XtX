@@ -1,3 +1,4 @@
+gram_diagonal <- XtX:::gram_diagonal
 if (!at_home()) { exit_file("at home only: not run on CRAN") }
 
 ## Products take logical values as 0 and 1, as base R does.

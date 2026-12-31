@@ -8,7 +8,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from XtX import _core
 from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _core_design, _jspec
 

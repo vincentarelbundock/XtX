@@ -13,18 +13,6 @@
 ## column. A row scale multiplies the weights by s^2. w x^2 is formed
 ## without an intermediate overflow or underflow where it is representable,
 ## with the NA, NaN and Inf of the dense computation.
-#' Diagonal of a Gram matrix
-#'
-#' Compute the weighted or unweighted sum of squares for each column
-#' without allocating the full Gram matrix.
-#' @param x A design or numeric matrix.
-#' @param weights Optional row weights. For remote data use a column,
-#'   column name or SQL expression.
-#' @return A numeric vector with one entry per column.
-#' @examples
-#' X <- design_matrix(~ wt, mtcars)
-#' gram_diagonal(X)
-#' @export
 gram_diagonal <- function(x, weights = NULL) {
     if (!is.null(xtx_graph_context$current)) return(xtx_defer("gram_diagonal", list(x, weights), TRUE))
     if (xtx_is_sub(x)) {
@@ -47,7 +35,13 @@ gram_diagonal <- function(x, weights = NULL) {
         }
         weights <- as.double(weights)
     }
-    out <- if (is.matrix(x)) {
+    ## A single ordinary Gram diagonal is also a panel with one output.
+    ## Read the array directly, without materializing a design or x * x.
+    out <- if (inherits(x, "xtx_matrix") && isTRUE(x$plain) && is.null(weights)) {
+        roots <- matrix(c(the$plan$kind[["gram_diagonal"]], -1L), 1L)
+        z <- xtx_graph_tile_eval(x$dense, NULL, matrix(integer(), 0L, 3L), list(), roots)
+        if (is.null(z)) colSums(x$dense * x$dense) else z[[1L]]
+    } else if (is.matrix(x)) {
         if (!is.double(x)) {
             storage.mode(x) <- "double"
         }

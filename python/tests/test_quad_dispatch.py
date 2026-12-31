@@ -6,7 +6,7 @@ from _frames import design_matrix
 import pandas as pd
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from XtX import _ops, _rows
 
 

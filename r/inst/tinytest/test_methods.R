@@ -13,8 +13,6 @@ expect_equal(
     sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
     sort(c(
         "design_finite",
-        "gram_diagonal",
-        "quadratic_diagonal",
         "design_fuse",
         "design_compute",
         "design_explain",

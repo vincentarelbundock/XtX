@@ -63,6 +63,70 @@ for (D in list(design_matrix(~ x * i, dat),
     for (enabled in c(TRUE, FALSE)) {
         options(xtx.structured = enabled)
         expect_equal(design_fuse({crossprod(D)[ij]}), ref)
+        G <- crossprod(D)
+        expect_equal(design_fuse({
+            g <- crossprod(D)
+            list(diag(g), g[ij], sum(diag(g)))
+        }), list(diag(G), G[ij], sum(diag(G))))
     }
 }
 options(old)
+
+## A factor design can serve both readers from one set of moments, in
+## either request order. A full or weighted reader has different needs.
+if (at_home()) {
+    D <- design_matrix(~ x * g * h + i * h, dat)
+    G <- crossprod(D)
+    p <- ncol(D)
+    ij <- cbind(c(1L, 1L, 3L, p, p), c(1L, 3L, 1L, p, 2L))
+    w <- rep_len(c(1, -1), nrow(D))
+    expect_identical(design_fuse({
+        g <- crossprod(D)
+        z <- list(diag(g), g[ij])
+        steps(z)
+    }), c("selection", "collect"))
+    if (XtX:::xtx_struct_ok(D)) {
+        both <- XtX:::xtx_selection_pairs(D, ij[, 1L], ij[, 2L], TRUE)
+        expect_equal(both, list(G[ij], unname(diag(G))))
+    }
+    expect_equal(design_fuse({
+        g <- crossprod(D)
+        list(g[ij], diag(t(g)), g[, 1L, drop = FALSE], diag(crossprod(D, weights = w)))
+    }), list(G[ij], diag(G), G[, 1L, drop = FALSE], diag(crossprod(D, weights = w))))
+    expect_equal(design_fuse({
+        g <- crossprod(D)
+        list(g[ij], diag(g), g)
+    }), list(G[ij], diag(G), G))
+    expect_equal(design_fuse({
+        g <- crossprod(D)
+        list(g[, 1L], diag(g))
+    }), list(G[, 1L], diag(G)))
+    expect_equal(design_fuse({
+        g <- crossprod(D)
+        list(g[1:2, 2:3, drop = FALSE], diag(g))
+    }), list(G[1:2, 2:3, drop = FALSE], diag(G)))
+    expect_error(design_fuse({
+        g <- crossprod(D)
+        list(g[p + 1L, 1L], diag(g))
+    }))
+    bad <- dat
+    bad$x[2L] <- Inf
+    D <- design_matrix(~ x * g * h + i * h, bad)
+    G <- crossprod(D)
+    expect_equal(design_fuse({
+        g <- crossprod(D)
+        list(g[ij], diag(g))
+    }), list(G[ij], diag(G)))
+}
+
+## Exercise both bytes of the selector and gather interleaved duplicates.
+X <- matrix(rnorm(19L * 513L), 19L)
+ij <- matrix(sample.int(513L, 2048L, TRUE), ncol = 2L)
+for (pair in list(ij, rbind(ij, ij[, 2:1]), ij[rep(1L, 70L), ], ij[integer(), ])) {
+    i <- pair[, 1L]
+    j <- pair[, 2L]
+    got <- .Call(XtX:::C_xtx_gram_pairs, X, i, j, FALSE, 3L, FALSE)
+    expect_identical(i, pair[, 1L])
+    expect_identical(j, pair[, 2L])
+    expect_equal(got, crossprod(X)[pair])
+}

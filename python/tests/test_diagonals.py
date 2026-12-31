@@ -8,7 +8,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import gram_diagonal
+from XtX._diagonals import gram_diagonal
 
 
 def mm(A, B):
@@ -169,7 +169,7 @@ def test_contrast_of_one_level(formula, values):
     X = np.asarray(D)
     V = rng.normal(size=(X.shape[1],) * 2)
     V = V @ V.T
-    np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-12)
+    np.testing.assert_allclose(XtX._design.quadratic_diagonal(D, V), np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-12)
 
 
 def test_gram_diagonal_does_not_copy_the_columns():
@@ -197,7 +197,7 @@ def test_quadratic_diagonal_dense(n, p):
     for V in (A @ A.T, A):  # (also not symmetric)
         for x, z in ((X, X), (np.asfortranarray(X), X), (XtX.from_array(X), X), (s * XtX.from_array(X), s[:, None] * X)):
             scale = np.sum((np.abs(z) @ np.abs(V)) * np.abs(z), axis=1) + 1e-300
-            assert np.max(np.abs(XtX.quadratic_diagonal(x, V) - np.sum((z @ V) * z, axis=1)) / scale) < 1e-14
+            assert np.max(np.abs(XtX._design.quadratic_diagonal(x, V) - np.sum((z @ V) * z, axis=1)) / scale) < 1e-14
 
 
 def test_quadratic_diagonal_dense_out_of_bounds():
@@ -210,6 +210,6 @@ def test_quadratic_diagonal_dense_out_of_bounds():
     with np.errstate(invalid="ignore"):
         want = np.sum((X @ V) * X, axis=1)
         for x in (X, XtX.from_array(X)):
-            np.testing.assert_allclose(XtX.quadratic_diagonal(x, V), want, rtol=1e-13)
+            np.testing.assert_allclose(XtX._design.quadratic_diagonal(x, V), want, rtol=1e-13)
     Z = 1e200 * X[4:]
-    np.testing.assert_allclose(XtX.quadratic_diagonal(Z, 1e-300 * V), np.sum((Z @ (1e-300 * V)) * Z, axis=1), rtol=1e-13)
+    np.testing.assert_allclose(XtX._design.quadratic_diagonal(Z, 1e-300 * V), np.sum((Z @ (1e-300 * V)) * Z, axis=1), rtol=1e-13)

@@ -511,26 +511,6 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 ## rounding, with NA and NaN in the same places. A row's last bits can
 ## depend on its place in a block, and on the threads of the BLAS. For a
 ## remote design, a lazy column.
-#' Diagonal of a row-wise quadratic form
-#'
-#' Compute the diagonal of X V X' without constructing the square result.
-#' Use this with `x %*% b` inside [design_fuse()] to share prediction work.
-#' @param x A design or numeric matrix.
-#' @param V A finite square numeric matrix with one row per column of `x`.
-#' @param factor In memory, supply a finite nonsingular upper triangular R
-#'   instead of `V`. Compute squared row norms of `x[, pivot] %*% solve(R)`
-#'   by blocked triangular solves. Use `chol(A)` for the inverse of a positive
-#'   definite A, or `qr.R(q)` with `pivot = q$pivot` after checking full rank.
-#'   No numerical rank test is applied. Designs with repeated factor levels
-#'   can be faster with `V`.
-#' @param pivot Optional one-based column permutation. Defaults to the pivot
-#'   attribute of `factor` if present, otherwise the original order.
-#' @return A numeric vector, or a lazy column for a remote design.
-#' @examples
-#' X <- design_matrix(~ wt, mtcars)
-#' quadratic_diagonal(X, diag(2))
-#' quadratic_diagonal(X, factor = chol(crossprod(X)))
-#' @export
 quadratic_diagonal <- function(x, V = NULL, factor = NULL, pivot = NULL) {
     if (!is.null(factor)) {
         if (!is.null(V)) stop("Supply only one of V and factor.")
@@ -1612,7 +1592,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## Share the design moments for X'WX and X'Wz. Dense products and
 ## per-cell sums may round differently in the last bits. On decline keep
 ## the original order since (w * X)'z and X'(w * z) may overflow differently.
-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
+xtx_gram_xty <- function(x, z, w = NULL, squares = NULL) {
     n <- nrow(x)
     if (xtx_is_comb(x) || !xtx_struct_ok(x) || !is.double(z) ||
         (if (is.matrix(z)) nrow(z) != n else length(z) != n) ||
@@ -1623,22 +1603,10 @@ xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
     cn <- colnames(x)
     yn <- colnames(z)
     if (!is.matrix(z) && !is.null(attributes(z))) z <- as.vector(z)
-    if (!response_gram) {
-        dn <- list(list(cn, cn), list(cn, yn))
-        out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn)
-        if (!is.null(out)) names(out) <- c("xtx", "xty")
-        return(out)
-    }
-    G <- xtx_struct_gram(x, w, z)
-    ix <- seq_len(ncol(x))
-    iy <- ncol(x) + seq_len(NCOL(z))
-    xx <- G[ix, ix, drop = FALSE]
-    xy <- G[ix, iy, drop = FALSE]
-    yy <- G[iy, iy, drop = FALSE]
-    dimnames(xx) <- list(cn, cn)
-    dimnames(xy) <- list(cn, yn)
-    if (!is.null(yn)) dimnames(yy) <- list(yn, yn)
-    list(xtx = xx, xty = xy, yty = yy)
+    dn <- list(list(cn, cn), list(cn, yn))
+    out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn, squares)
+    if (!is.null(out)) names(out) <- c("xtx", "xty", if (length(squares)) "squares")
+    out
 }
 
 ## A plain design with row scales that the structured kernels can handle

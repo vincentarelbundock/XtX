@@ -1,6 +1,8 @@
 ## An expression in a design_fuse() block has the value that it has outside of a block.
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
+quadratic_diagonal <- XtX:::quadratic_diagonal
 attached <- "package:Matrix" %in% search()
 suppressMessages(library(Matrix))
 

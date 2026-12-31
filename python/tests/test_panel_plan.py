@@ -35,7 +35,7 @@ def test_shared_panel(threads, structured, column):
             fit = d @ b
             e = y - fit
             z = dict(fit=fit, score=d.T @ (e * (w[:, None] if column else w)), loss=np.sum(e*e),
-                     diag=XtX.gram_diagonal(d, weights=w), cols=d.sum(axis=0), second=d.T @ y)
+                     diag=XtX._diagonals.gram_diagonal(d, weights=w), cols=d.sum(axis=0), second=d.T @ y)
             assert LABEL in out.explain(z, analyze=True)["optimizations"]
             out.output(**z)
     finally:
@@ -53,7 +53,7 @@ def test_panel_no_expressions_or_declined(scale):
     X = np.asfortranarray(np.arange(202.).reshape(101, 2)*scale)
     d = XtX.from_array(X)
     with XtX.design_fuse() as out:
-        z = dict(a=d.sum(), b=XtX.gram_diagonal(d))
+        z = dict(a=d.sum(), b=XtX._diagonals.gram_diagonal(d))
         assert (LABEL in out.explain(z, analyze=True)["optimizations"]) == (scale == 1.)
         out.output(**z)
     np.testing.assert_allclose(out["a"], X.sum(axis=0))
@@ -96,7 +96,7 @@ def test_missing_derived_response_does_not_discard_other_results():
     y, b = np.arange(33.), np.ones(2)
     y[-1] = np.nan
     with XtX.design_fuse() as f:
-        z = [d.T @ (y - d @ b), d.sum(), XtX.gram_diagonal(d, weights=np.ones(len(y)))]
+        z = [d.T @ (y - d @ b), d.sum(), XtX._diagonals.gram_diagonal(d, weights=np.ones(len(y)))]
         assert "panel" in dict(f._plan(f._state(z))[1])
         got = f.compute(z)
     for a, expected in zip(got, [X.T @ (y - X @ b), X.sum(0), (X*X).sum(0)]):
@@ -112,7 +112,7 @@ def test_shared_multiplier_retains_product_bounds(scale):
         e = y - d @ b
         # Multiplying by zero can hide a large finite value. Both
         # reductions still require product bounds on their shared input.
-        z = [d.T @ e, XtX.gram_diagonal(d, weights=e), d.sum(), np.sum(e*0.)]
+        z = [d.T @ e, XtX._diagonals.gram_diagonal(d, weights=e), d.sum(), np.sum(e*0.)]
         assert LABEL in f.explain(z, details=True)["optimizations"]
         assert (LABEL in f.explain(z, analyze=True)["optimizations"]) == (scale == 1.)
         got = f.compute(z)

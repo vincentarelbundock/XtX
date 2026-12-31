@@ -1,4 +1,5 @@
 library(XtX)
+quadratic_diagonal <- XtX:::quadratic_diagonal
 set.seed(15)
 n <- 35017L
 D <- design_matrix(~ x * g, data.frame(x = rnorm(n), g = factor(sample(letters[1:4], n, TRUE))))
@@ -8,6 +9,8 @@ pivot <- sample.int(p)
 q <- qr(X[, pivot])
 R <- qr.R(q)
 h <- unname(rowSums(qr.Q(q)^2))
+solved <- backsolve(R, t(as.matrix(D)[, pivot, drop = FALSE]), transpose = TRUE)
+expect_equal(unname(colSums(solved^2)), h)
 old <- options(xtx.threads = 1L)
 for (threads in c(1L, 4L)) {
     options(xtx.threads = threads)

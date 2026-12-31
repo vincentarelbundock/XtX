@@ -323,12 +323,13 @@ SEXP xtx_graph_names(void)
    number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled design. */
 SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
 {
-    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || !isReal(value) || LENGTH(outside) % 6 ||
-	XLENGTH(value) != 6 * XLENGTH(state)) error("Invalid graph");
+    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || LENGTH(outside) % 6 ||
+	(!isNull(value) && (!isReal(value) || XLENGTH(value) != 6 * XLENGTH(state)))) error("Invalid graph");
     int n = LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
     xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
     read_values(outside, k, v);
-    read_values(value, n, v + k);
+    if (isNull(value)) memset(v + k, 0, (size_t) n * sizeof(*v));
+    else read_values(value, n, v + k);
     SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
     SET_VECTOR_ELT(out, 0, stage);
     int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
@@ -338,11 +339,15 @@ SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
     free(plan);
     for (int i = 1; i < size; i += copy[i] + 1) count++;
     SET_VECTOR_ELT(out, 1, steps = allocVector(VECSXP, count));
+    SEXP labels = PROTECT(allocVector(STRSXP, count));
     for (int i = 1, j = 0; i < size; i += copy[i] + 1, j++) {
-	SEXP one = allocVector(INTSXP, copy[i]);
+	int len = copy[i] - 1;
+	SET_STRING_ELT(labels, j, mkChar(xtx_plan_name(2, copy[i + 1])));
+	SEXP one = allocVector(INTSXP, len);
 	SET_VECTOR_ELT(steps, j, one);
-	memcpy(INTEGER(one), copy + i + 1, (size_t) copy[i] * sizeof(int));
+	memcpy(INTEGER(one), copy + i + 2, (size_t) len * sizeof(int));
     }
-    UNPROTECT(1);
+    setAttrib(steps, R_NamesSymbol, labels);
+    UNPROTECT(2);
     return out;
 }

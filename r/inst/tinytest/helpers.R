@@ -1,3 +1,5 @@
+gram_diagonal <- XtX:::gram_diagonal
+quadratic_diagonal <- XtX:::quadratic_diagonal
 # Shared helpers for the tests (sourced by each test file).
 #
 # Test tiers. On CRAN only test_cran.R runs (every exported function once,

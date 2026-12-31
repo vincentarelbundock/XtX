@@ -1,5 +1,6 @@
 ## Run by test_wide_designs.R in a process of its own, whose memory it limits.
 library(XtX)
+gram_diagonal <- XtX:::gram_diagonal
 
 ## Designs whose dense matrix takes several times the memory that R may use here: an operation that builds it is an
 ## error, not only slower. The data are integers, so that every sum is exact, and the answers are identities that need

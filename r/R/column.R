@@ -42,7 +42,7 @@
 #'   its data, so any other name is an error: use the vector itself. A
 #'   `DBI::SQL()` expression is an error in memory (there is no database to
 #'   evaluate it).
-#' * `D %*% b`, `rowSums(D)`, `rowMeans(D)` and [quadratic_diagonal()]
+#' * `D %*% b`, `rowSums(D)` and `rowMeans(D)`
 #'   of a remote design return a column (`b` with `k` columns gives a column
 #'   with `k` columns).
 #' * Arithmetic: `+`, `-`, `*`, `/`, `^` with numbers and other columns of
@@ -112,8 +112,7 @@
 #' Parquet source, a private in-memory connection, so read them with
 #' `as.data.frame()` instead), or read them with `as.data.frame()` and
 #' write them where they belong. Columns of one design combine with each other,
-#' including the results of separate products (`D %*% b1 + D %*% b2`, or
-#' `(D %*% b) / sqrt(quadratic_diagonal(D, V))`): a product is a SQL
+#' including the results of separate products (`D %*% b1 + D %*% b2`): a product is a SQL
 #' expression over the rows of the design, which each query that reads it
 #' computes with the other columns of that query, over the same rows.
 #' Reading a column (with `as.vector()`, `as.data.frame()`, a sum, ...)

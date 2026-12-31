@@ -60,8 +60,7 @@ class RemoteScaled(_RemoteRows):
     * ``T @ y``: X' diag(s) y (the transposed product uses the scale once);
     * ``sum(weights=w)``: X' (s w); ``mean(weights=w)``: that over n (or the sum of ``w``); ``sum(axis=1)``,
       ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;
-    * ``@ b``: the column ``s * (D @ b)``; :func:`quadratic_diagonal`: diag(S X V X' S), from the
-      products ``s * (X u)``, scaled before they are squared;
+    * ``@ b``: the column ``s * (D @ b)``;
     * :func:`design_statistic`: also by group, and ``g.T @ S`` for a grouping ``g``, as in the sums of the scores
       ``e * D`` by cluster.
 

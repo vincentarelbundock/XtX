@@ -43,7 +43,7 @@ same = np.testing.assert_allclose
 same(D.crossprod(weights=w), X.T @ (w[:, None] * X))
 same(D[[1, 5]] @ np.ones(4), X[[1, 5]].sum(1))
 J = design(x + 1) - D
-same(XtX.quadratic_diagonal(J, np.eye(4)), np.ones(8))
+same(XtX._design.quadratic_diagonal(J, np.eye(4)), np.ones(8))
 valid = x > 2
 same(design(x + 1, valid=valid) - design(x, valid=valid), np.asarray(J)[valid])
 s = XtX.design_statistic(D, "sum", by=labels)

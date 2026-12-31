@@ -9,7 +9,9 @@ struct xtx_tiles {
     xtx_len n;
     int p, order, rows, indexed, active;
     xtx_len scratch;
-    const double *matrix;
+    xtx_dense_input matrix;
+    int borrow; /* X is read directly, without a private writable panel */
+    int v_row_major;
     xtx_tile_buffer buffer;
     void *owner;
     const sctx *design;
@@ -118,18 +120,19 @@ static void size_panel(plan *a)
     a->scratch = width * a->rows;
 }
 
-void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
+void xtx_tiles_quadratic(xtx_tiles *a, xtx_dense_input V, double *out)
 {
-    a->V = V;
+    a->V = V.data;
+    a->v_row_major = V.row_major;
     a->quadratic = out;
     if (a->group || a->indexed)
         a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
 }
 
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured)
+xtx_tiles *xtx_tiles_new(const sctx *S, xtx_dense_input matrix, xtx_len n, int p, int order, int structured)
 {
-    if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix)) return NULL;
+    if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix.data)) return NULL;
     plan init = {0};
     init.n = n;
     init.p = p;
@@ -215,20 +218,43 @@ static int extra_h(const plan *a)
         (a->extra->diagonal || a->extra->curvature);
 }
 
+/* A C-order m by p row interval is a column-major p by m matrix.
+   A Fortran interval retains the parent leading dimension. */
+static int can_borrow(xtx_dense_input X, xtx_len n)
+{
+    return X.data && (X.row_major || n <= INT_MAX);
+}
+
+static int row_major(const plan *a) { return a->borrow && a->matrix.row_major; }
+static int leading_dim(const plan *a, int m)
+{
+    return !a->borrow ? m : a->matrix.row_major ? a->p : (int)a->n;
+}
+
+static void panel_mv(const plan *a, int m, const double *X, int transpose,
+                     const double *v, double *out)
+{
+    int c = row_major(a);
+    xtx_dgemv(c != transpose ? "T" : "N",c ? a->p : m,c ? m : a->p,1,
+              X,leading_dim(a,m),v,1,transpose ? 1 : 0,out,1);
+}
+
 /* Scratch follows the ordinary tile. Dense X is still unweighted.
    Sparse layouts reuse the compressed row kernel without forming XV. */
 static double *quadratic_tile(const plan *a, xtx_len first, int m, double *e,
                               const double *X)
 {
     int p = a->p;
-    double *q = e + (1+a->order+extra_h(a)+(X ? (xtx_len)p : 0))*m;
+    double *q = e + (1+a->order+extra_h(a)+(X && !a->borrow ? (xtx_len)p : 0))*m;
     double *tmp = q + m;
     if (X) {
-        xtx_dgemm("N","N",m,p,p,1,X,m,a->V,p,0,tmp,m);
+        int c = row_major(a), ld = leading_dim(a,m);
+        xtx_dgemm(c ? "T" : "N",a->v_row_major ? "T" : "N",m,p,p,1,X,ld,a->V,p,0,tmp,m);
         xtx_zero(q,m);
         for (int j = 0; j < p; j++) {
-            xtx_len k = (xtx_len)j*m;
-            for (int i = 0; i < m; i++) q[i] += X[k+i]*tmp[k+i];
+            const double *y = tmp + (xtx_len)j*m;
+            const double *x = X + (c ? j : (xtx_len)j*ld);
+            for (int i = 0; i < m; i++) q[i] += x[(xtx_len)i*(c ? ld : 1)]*y[i];
         }
     } else {
         xtx_rows_quad_block(a->sparse,first,m,a->V,a->cols,tmp,q);
@@ -275,34 +301,39 @@ static double evaluate(const plan *a, xtx_len first, int m, double *e, double *g
     return value;
 }
 
-static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
+static const double *numeric_block(const plan *a, xtx_len first, int m, double *X)
 {
+    if (a->borrow) return a->matrix.data + first*(a->matrix.row_major ? a->p : 1);
     if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
-    else for (int j = 0; j < a->p; j++)
-        memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
+    else if (a->matrix.row_major) {
+        for (int i = 0; i < m; i++)
+            for (int j = 0; j < a->p; j++)
+                X[(xtx_len)j*m+i] = a->matrix.data[(first+i)*a->p+j];
+    } else for (int j = 0; j < a->p; j++)
+        memcpy(X+(xtx_len)j*m, a->matrix.data+(xtx_len)j*a->n+first,m*sizeof(double));
+    return X;
 }
 
-/* The only BLAS operands are private packed panels and the read-only
-   coefficient vector. No n by p copy is required. */
+/* A Hessian scales columns in place, so it keeps a private panel. */
 static double numeric_tile(const plan *a, xtx_len first, int m, double *buf,
                            double *grad, double *H)
 {
     int p = a->p;
     double *e = buf, *g = a->order ? e+m : NULL;
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
-    double *X = e + (1+a->order+extra_h(a))*m;
-    pack_numeric(a,first,m,X);
-    if (a->beta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,e,1);
+    double *packed = e + (1+a->order+extra_h(a))*m;
+    const double *X = numeric_block(a,first,m,packed);
+    if (a->beta) panel_mv(a,m,X,0,a->beta,e);
     double value = evaluate(a,first,m,e,g,h,X);
     if (!isfinite(value)) return value;
-    if (g && a->beta) xtx_dgemv("T",m,p,1,X,m,g,1,1,grad,1);
+    if (g && a->beta) panel_mv(a,m,X,1,g,grad);
     if (H) {
         int positive = 1;
         for (int i = 0; i < m; i++) if (h[i] < 0) { positive = 0; break; }
         if (positive) {
             for (int i = 0; i < m; i++) h[i] = sqrt(h[i]);
             for (int j = 0; j < p; j++) {
-                double *col = X + (xtx_len)j*m;
+                double *col = packed + (xtx_len)j*m;
                 for (int i = 0; i < m; i++) col[i] *= h[i];
             }
             xtx_dsyrk("U","T",p,m,1,X,m,1,H,p);
@@ -615,6 +646,8 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     }
     xtx_len p = a.p;
     xtx_len size = a.indexed || a.pass ? (1+order)*(xtx_len)a.rows : a.scratch;
+    a.borrow = !H && by_row && can_borrow(a.matrix,a.n);
+    if (a.borrow) size -= p*a.rows;
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
@@ -694,7 +727,7 @@ double xtx_tile_weighted(const void *ctx, xtx_len first, int m, const double *et
 int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
                       int threads, double *prediction, double *product)
 {
-    xtx_tiles *a = xtx_tiles_new(S,NULL,S->n,S->p,product != NULL,0);
+    xtx_tiles *a = xtx_tiles_new(S,(xtx_dense_input){0},S->n,S->p,product != NULL,0);
     if (!a) return 0;
     double v = xtx_tiles_run(a,beta,NULL,threads,product ? xtx_tile_weighted : NULL,
                              w,prediction,product,NULL);
@@ -708,7 +741,7 @@ int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
 int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
                    const double *beta, const double *w, int nrhs, double *out)
 {
-    plan *a = xtx_tiles_new(S,matrix,n,p,1,0);
+    plan *a = xtx_tiles_new(S,(xtx_dense_input){matrix,0},n,p,1,0);
     if (!a || a->group || a->indexed) return 0;
     xtx_len width = (xtx_len)p + nrhs;
     int rows = xtx_block_rows(width,XTX_BLAS_PANEL);
@@ -718,7 +751,7 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     for (xtx_len i=0; i<n; i+=rows) {
         if (xtx_check_interrupt) xtx_check_interrupt();
         int m = n-i < rows ? (int)(n-i) : rows;
-        pack_numeric(a,i,m,X);
+        numeric_block(a,i,m,X);
         xtx_dgemm("N","N",m,nrhs,p,1,X,m,beta,p,0,Y,m);
         if (w) for (int j=0; j<nrhs; j++)
             for (int r=0; r<m; r++) Y[(xtx_len)j*m+r] *= w[i+r];
@@ -914,13 +947,31 @@ typedef struct {
     double **buf;
 } panel_job;
 
+/* Preserve the four independent chains and tail of xtx_block_dot. */
+static inline double column_sum(const double *x, xtx_len stride, int m, const double *v, int linear)
+{
+    if (!v && stride == 1) return xtx_block_dot(linear ? NULL : x,x,m);
+    double z[4] = {0};
+    int r = 0;
+    for (; r+4 <= m; r += 4)
+        for (int u = 0; u < 4; u++) {
+            double a = x[(r+u)*stride];
+            z[u] += v ? (a*v[r+u])*a : linear ? a : a*a;
+        }
+    for (; r < m; r++) {
+        double a = x[r*stride];
+        z[0] += v ? (a*v[r])*a : linear ? a : a*a;
+    }
+    return (z[0]+z[1]) + (z[2]+z[3]);
+}
+
 static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
     panel_job *job = ctx;
     const plan *a = &job->layout;
     const xtx_expr_program *prog = job->prog;
     int p = a->p, B = a->rows;
-    double *X = job->buf[t], *eta = X + (xtx_len) p*B;
+    double *packed = job->buf[t], *eta = packed + (a->borrow ? 0 : (xtx_len)p*B);
     double *scratch = eta + (prog->uses_eta ? B : 0);
     double *save[XTX_EXPR_MAX];
     for (int j = 0; j < prog->nodes; j++)
@@ -933,8 +984,8 @@ static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
     for (xtx_len i = start; i < end && !job->bad[t]; ) {
         int m = end-i < B ? (int)(end-i) : B;
         m = (int)xtx_sums_room(job->sums+t,m);
-        pack_numeric(a,i,m,X);
-        if (prog->uses_eta) xtx_dgemv("N",m,p,1,X,m,a->beta,1,0,eta,1);
+        const double *X = numeric_block(a,i,m,packed);
+        if (prog->uses_eta) panel_mv(a,m,X,0,a->beta,eta);
         if (prog->nodes && !isfinite(eval_expr(prog,i,m,eta,NULL,NULL,save))) {
             job->bad[t] = 1;
             return;
@@ -950,18 +1001,15 @@ static void panel_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
                 c->total[t] = xtx_accumulate(c->total[t],v,m);
             } else {
                 double *o = c->acc[t];
-                if (c->kind == XTX_OP_CROSS) xtx_dgemv("T",m,p,1,X,m,v,1,1,o,1);
-                else for (int h = 0; h < p; h++) {
-                    const double *x = X + (xtx_len)h*m;
-                    if (!v) o[h] += xtx_block_dot(c->kind == XTX_OP_COLSUM ? NULL : x,x,m);
-                    else {
-                        /* Independent chains as in xtx_block_dot. */
-                        double z[4] = {0};
-                        int r = 0;
-                        for (; r+4 <= m; r += 4)
-                            for (int u = 0; u < 4; u++) z[u] += (x[r+u]*v[r+u])*x[r+u];
-                        for (; r < m; r++) z[0] += (x[r]*v[r])*x[r];
-                        o[h] += (z[0]+z[1]) + (z[2]+z[3]);
+                if (c->kind == XTX_OP_CROSS) panel_mv(a,m,X,1,v,o);
+                else {
+                    int ld = leading_dim(a,m), linear = c->kind == XTX_OP_COLSUM;
+                    /* Keep unit stride visible to the vectorizer for both
+                       packed designs and borrowed column-major inputs. */
+                    if (row_major(a)) {
+                        for (int h = 0; h < p; h++) o[h] += column_sum(X+h,ld,m,v,linear);
+                    } else {
+                        for (int h = 0; h < p; h++) o[h] += column_sum(X+(xtx_len)h*ld,1,m,v,linear);
                     }
                 }
             }
@@ -1001,7 +1049,7 @@ int xtx_panel_inputs(xtx_expr_program *prog, int count, const int *kind, const i
     return 1;
 }
 
-int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
+int xtx_panel_run(const sctx *S, xtx_dense_input matrix, xtx_len n, int p,
                   const double *beta, const xtx_expr_program *prog, int count,
                   const int *kind, const int *root, double **out, int threads)
 {
@@ -1010,7 +1058,7 @@ int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
     if (S) {
         if (S->n != n || S->p != p) return 0;
         for (int i = 0; i < S->nt; i++) if (S->t[i].nf) return 0;
-    } else if (!matrix) return 0;
+    } else if (!matrix.data) return 0;
     int slot[XTX_EXPR_MAX], slots = 0, reductions = 0;
     for (int j = 0; j < prog->nodes; j++) slot[j] = -1;
     consumer *ops = xtx_alloc(count,sizeof(consumer));
@@ -1027,24 +1075,27 @@ int xtx_panel_run(const sctx *S, const double *matrix, xtx_len n, int p,
         reductions += op != XTX_OP_PRODUCT && op != XTX_OP_SUM;
         ops[k] = (consumer){.kind=op,.root=j,.out=out[k]};
     }
-    if (!S && !xtx_core_safe_product(matrix,n*p)) return 0;
+    if (!S && !xtx_core_safe_product(matrix.data,n*p)) return 0;
     xtx_len width = (xtx_len)p + slots + prog->uses_eta;
     int B = xtx_block_rows(width,XTX_BLAS_PANEL);
     if (n < B) B = (int)n;
     double work = (double)p*(1+reductions+prog->uses_eta) + prog->nodes;
     double acc = (double)p*reductions;
     int T = xtx_reduce_threads(threads,n,n*work,acc);
+    /* Keep the same reduction partitions when borrowing a dense input. */
+    int borrow = can_borrow(matrix,n);
+    if (borrow) width -= p;
     /* Include packed rows and worst-case secondary totals. */
     double bytes = (width*B + 2*acc)*sizeof(double);
     if (bytes > XTX_RED_MAX_BYTES) return 0;
     if (T*bytes > XTX_RED_MAX_BYTES) T = (int)(XTX_RED_MAX_BYTES/bytes);
-    panel_job job = {.layout={.design=S,.matrix=matrix,.n=n,.p=p,.rows=B,.beta=beta},
+    panel_job job = {.layout={.design=S,.matrix=matrix,.borrow=borrow,.n=n,.p=p,.rows=B,.beta=beta},
                      .prog=prog,.count=count,.slot=slot,.ops=ops};
     job.bad = xtx_alloc(T,sizeof(int));
     job.buf = xtx_alloc(T,sizeof(double *));
     for (int t = 0; t < T; t++) {
         job.bad[t] = 0;
-        job.buf[t] = xtx_alloc(width*B,sizeof(double));
+        job.buf[t] = xtx_alloc(at_least_one(width*B),sizeof(double));
     }
     for (int k = 0; k < count; k++) {
         consumer *c = ops+k;

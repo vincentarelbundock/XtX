@@ -40,7 +40,7 @@ Accelerate (since macOS 15) are kept to one thread, then given back
 their threads. With one thread of XtX, they still use their own
 threads for the numeric columns in products such as \code{crossprod()} and
 in \code{qr()}, which helps wide designs, but not in the variances of
-predictions (\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}). To run everything on one thread, also set the
+predictions. To run everything on one thread, also set the
 environment variable \code{OMP_NUM_THREADS=1} or \code{OPENBLAS_NUM_THREADS=1}.
 \item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
 group of rows whose inputs are identical: \code{"auto"} when the work saved
@@ -59,9 +59,9 @@ memory without \code{force = TRUE}.
 \code{design_fuse(compress = TRUE)} and \code{design_reduce(compress = TRUE)} may have.
 }
 
-The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do
+The dense fill and the row-wise kernels such as \code{\%*\%} compute each row independently, so their results do
 not depend on the number of threads. One exception: the dense columns of
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}} go through the BLAS, and a BLAS that runs on
+quadratic forms go through the BLAS, and a BLAS that runs on
 several threads of its own (OpenBLAS built with OpenMP, for example) can
 change the last digits between one thread and several. Sums over rows
 (\code{crossprod()}, \code{colSums()} and \code{colMeans()}, with or without groups)

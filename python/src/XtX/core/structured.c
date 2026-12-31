@@ -300,13 +300,55 @@ static void product_tile(const packed_product *p, int ld, int i, int j, int m, i
     }
 }
 
+/* Private accumulators for requested response squares follow the dense
+   X'W[X Y] rectangle. They share its packed input and weighted columns. */
+typedef struct {
+    const xtx_square *sq;
+    int count;
+    xtx_len area;
+} response_squares;
+
+static packed_product subproduct(packed_product p, int col, xtx_len off)
+{
+    p.a += (size_t) col * p.lda;
+    if (p.b) p.b += (size_t) col * p.ldb;
+    p.out += off;
+    return p;
+}
+
+static void tiled_update(const packed_product *p, int T, int m, int n, int upper,
+                         int col, xtx_len off)
+{
+    const int tile = PRODUCT_TILE;
+    int t;
+    for (int j = 0; j < n;) {
+        int nj = n - j < tile ? n - j : tile;
+        for (int i = 0; i < m && (!upper || i <= j);) {
+            int mi = m - i < tile ? m - i : tile;
+            int blas = T > 1 ? xtx_blas_begin() : 0;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+            for (t = 0; t < T; t++)
+                if (p[t].k) {
+                    packed_product b = subproduct(p[t], col, off);
+                    product_tile(&b, m, i, j, mi, nj);
+                }
+            if (T > 1) xtx_blas_end(blas);
+            xtx_check_interrupt();
+            i += mi;
+        }
+        j += nj;
+    }
+}
+
 static void reduce_products(xtx_len rows, int T, double work, int m, int n, int upper, double scalar,
-                            xtx_batch_fn run, void *ctx, packed_product **packed)
+                            xtx_batch_fn run, void *ctx, packed_product **packed, const response_squares *squares)
 {
     int nr = rows < BLOCK ? (int) rows : BLOCK;
     const int tile = PRODUCT_TILE;
     if (!xtx_check_interrupt || (scalar * nr <= MOMENT_BUDGET &&
-        (double) m * n * nr <= (double) tile * tile * BLOCK)) {
+        ((double) m * n + (squares ? squares->area : 0)) * nr <= (double) tile * tile * BLOCK)) {
         xtx_reduce_batches(rows, T, BLOCK, BLOCK, work, run, ctx);
         return;
     }
@@ -336,21 +378,14 @@ static void reduce_products(xtx_len rows, int T, double work, int m, int n, int 
             }
             if (step < nr) xtx_check_interrupt();
         }
-        for (int j = 0; j < n;) {
-            int nj = n - j < tile ? n - j : tile;
-            for (int i = 0; i < m && (!upper || i <= j);) {
-                int mi = m - i < tile ? m - i : tile;
-                int blas = T > 1 ? xtx_blas_begin() : 0;
-#ifdef _OPENMP
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
-#endif
-                for (t = 0; t < T; t++)
-                    if (p[t].k) product_tile(&p[t], m, i, j, mi, nj);
-                if (T > 1) xtx_blas_end(blas);
-                xtx_check_interrupt();
-                i += mi;
+        tiled_update(p, T, m, n, upper, 0, 0);
+        if (squares) {
+            xtx_len off = (xtx_len) m * n;
+            for (int a = 0; a < squares->count; a++) {
+                const xtx_square *y = &squares->sq[a];
+                tiled_update(p, T, y->width, y->width, 1, m + y->first, off);
+                off += (xtx_len) y->width * y->width;
             }
-            j += nj;
         }
     }
 }
@@ -383,9 +418,14 @@ static int dense_count(const sctx *S, const int *skip)
     return q;
 }
 
+static double *dense_buffer(int q, int ld)
+{
+    return q ? xtx_alloc((size_t) ld * q, sizeof(double)) : NULL;
+}
+
 /* off[t]: the term's first column in the buffer; -1 for a term with
    several levels; -2 for a term left out by `skip`, which has no block. */
-static dpart dense_part(const sctx *S, const int *skip)
+static dpart dense_layout(const sctx *S, const int *skip)
 {
     dpart P;
     P.off = (int *) xtx_alloc(S->nt > 0 ? S->nt : 1, sizeof(int));
@@ -395,7 +435,14 @@ static dpart dense_part(const sctx *S, const int *skip)
 	else if (S->t[t].L == 1) { P.off[t] = P.q; P.q += S->t[t].ns; }
 	else P.off[t] = -1;
     }
-    P.buf = P.q > 0 ? (double *) xtx_alloc((size_t) BLOCK * P.q, sizeof(double)) : NULL;
+    P.buf = NULL;
+    return P;
+}
+
+static dpart dense_part(const sctx *S, const int *skip)
+{
+    dpart P = dense_layout(S, skip);
+    P.buf = dense_buffer(P.q, BLOCK);
     return P;
 }
 
@@ -838,9 +885,13 @@ int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, 
 /* A sparse destination for the same moments as a full symmetric Gram.
    Keep one orientation of diagonal term blocks (which emit both) and
    accept either orientation of an off-diagonal block (emitted once). */
-typedef struct { int count; const int *row, *col; } gram_projection;
+typedef struct {
+    int count;
+    const int *row, *col;
+    double *out, *diagonal;
+} gram_projection;
 
-static void add_cell(const gram_projection *dest, double *out, int mirror, int r, int c, double value)
+static void add_cell(const gram_projection *dest, int mirror, int r, int c, double value)
 {
     if (r > c) {
         if (!mirror) return;
@@ -848,13 +899,17 @@ static void add_cell(const gram_projection *dest, double *out, int mirror, int r
         r = c;
         c = tmp;
     }
+    if (r == c && dest->diagonal) {
+        dest->diagonal[r] += value;
+        return;
+    }
     int lo = 0, hi = dest->count;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
         if (dest->row[mid] < r || (dest->row[mid] == r && dest->col[mid] < c)) lo = mid + 1;
         else hi = mid;
     }
-    if (lo < dest->count && dest->row[lo] == r && dest->col[lo] == c) out[lo] += value;
+    if (lo < dest->count && dest->row[lo] == r && dest->col[lo] == c) dest->out[lo] += value;
 }
 
 /* The block of X'WX for terms s <= t from their moments M (layout of
@@ -868,24 +923,27 @@ static void add_cell(const gram_projection *dest, double *out, int mirror, int r
    non-zero entries; the last such contraction adds straight into G.  For
    s < t the block is added both above and below the diagonal, by the
    same operations in the same order (so G is exactly symmetric). */
-static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M,
+static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M, int dense_ld,
 		       int nx, const int *xpos, double *G, int p, double *work, const gram_projection *dest)
 {
     int ns = A->ns, nt = B->ns;
     xtx_contraction_work(work, 64.0 + (double) ns * nt);
-    /* Without factors the numeric columns are already in term order.
-       There are no contrasts to contract or offsets to look up. */
+    /* A packed self block stores only its upper triangle. A caller
+       supplying ordinary moments provides every entry in term order. */
     if (!A->nf && !B->nf) {
-	for (int v = 0; v < nt; v++)
-	    for (int u = 0; u < ns; u++) {
-		double x = M[u + (xtx_len) ns * v];
-		if (x == 0.0) continue;
-		xtx_len row = A->off + u, col = B->off + v;
-		if (dest) { add_cell(dest, G, mirror, row, col, x); continue; }
-		G[row + p * col] += x;
-		if (mirror) G[col + p * row] += x;
-	    }
-	return;
+        int upper = dense_ld && same;
+        int ld = dense_ld ? dense_ld : ns;
+        for (int v = 0; v < nt; v++) {
+            int rows = upper ? v + 1 : ns;
+            for (int u = 0; u < rows; u++) {
+                double x = M[u + (xtx_len) ld * v];
+                if (x == 0.0) continue;
+                xtx_len row = A->off + u, col = B->off + v;
+                G[row + p * col] += x;
+                if (mirror || (upper && u != v)) G[col + p * row] += x;
+            }
+        }
+        return;
     }
     void *vmax = xtx_mark();
     /* modes: their contrasts, and where their columns go: the first
@@ -982,7 +1040,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, int mirror, con
 		    if (c == 0.0 || v == 0.0) continue;
 		    v *= c;
 		    xtx_len row = rb + sr0[a], col = cbs + sc0c[a];
-		    if (dest) { add_cell(dest, G, mirror, row, col, v); continue; }
+		    if (dest) { add_cell(dest, mirror, row, col, v); continue; }
 		    G[row + p * col] += v;
 		    if (mirror) G[col + p * row] += v;
 		}
@@ -1144,7 +1202,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, int mirror, con
 		    ci = cj + (ma[m] ? (xtx_len) sa[m] * i : 0);
 		if (dest) {
                     for (xtx_len r = 0; r < R; r++)
-                        add_cell(dest, G, mirror, ri + ro[r], ci + co[r], x[r] * c);
+                        add_cell(dest, mirror, ri + ro[r], ci + co[r], x[r] * c);
                     continue;
                 }
                 double *g = G + ri + p * ci, *gt = mirror ? G + ci + p * ri : NULL;
@@ -1265,9 +1323,16 @@ typedef struct {
 } gcol;
 
 typedef struct { int cell, a, b; xtx_len off; } gmoment;
+typedef struct { int s, t, diagonal; } gram_block_id;
+typedef struct { int a, b; double *out; } gram_dot;
 
 typedef struct {
     int nm, ncell, ncol, nbuf;
+    int nt, nblocks, ndots;
+    int ld;                 /* rows in a scratch column */
+    const double *source;   /* existing column-major dense panel, if available */
+    gram_block_id *blocks;  /* NULL for implicit squares and rectangles */
+    gram_dot *dots;         /* projected entries in the dense part */
     gmoment *m;
     int *order;
     gcell *cell;
@@ -1277,10 +1342,104 @@ typedef struct {
     double scalar;     /* factor work per row */
     int left, rhs;     /* terms of X and width of a separate response, or 0 */
     int split, qa;     /* two designs: the terms (and dense columns) of the first, or 0 */
+    const response_squares *squares;
 } gplan;
 
-/* Is the pair of terms s <= t asked for? */
-static inline int in_plan(int split, int s, int t) { return !split || (s < split && t >= split); }
+/* A design's term intervals are contiguous and in model-matrix order. */
+static int column_term(const sctx *S, dpart *P, int col)
+{
+    int lo = 0, hi = S->nt;
+    while (lo < hi) {
+        int m = lo + (hi - lo) / 2;
+        if (S->t[m].off + S->t[m].count <= col) lo = m + 1;
+        else hi = m;
+    }
+    /* Assign space once, when a request first touches this term. */
+    if (P->off[lo] == -2) {
+        P->off[lo] = -1;
+        if (S->t[lo].L == 1) {
+            P->off[lo] = P->q;
+            P->q += S->t[lo].ns;
+        }
+    }
+    return lo;
+}
+
+/* Compile only the touched term pairs. The upper triangle and the number
+   of requests both bound the workspace. Dense dots bypass factor tables. */
+static xtx_len projection_bound(int width, int count, int diagonal)
+{
+    xtx_len n = (xtx_len) count + (diagonal ? width : 0);
+    double triangle = 0.5 * width * (width + 1.0);
+    return triangle < n ? (xtx_len) triangle : n;
+}
+
+static void project_blocks(gplan *G, const sctx *S, dpart *P, const gram_projection *dest)
+{
+    xtx_len blocks = projection_bound(S->nt, dest->count, dest->diagonal != NULL);
+    xtx_len dots = projection_bound(P->q, dest->count, dest->diagonal != NULL);
+    G->blocks = xtx_alloc(at_least_one(blocks), sizeof(gram_block_id));
+    G->dots = xtx_alloc(at_least_one(dots), sizeof(gram_dot));
+    void *mark = xtx_mark();
+    keyset seen = keyset_new(blocks, 2 * blocks);
+    /* A diagonal needs every term. Otherwise compact the layout while
+       mapping the requested coordinates, before allocating any panels. */
+    if (!dest->diagonal) {
+        P->q = 0;
+        for (int t = 0; t < S->nt; t++) P->off[t] = -2;
+    } else for (int t = 0; t < S->nt; t++) {
+        if (P->off[t] >= 0) {
+            for (int u = 0; u < S->t[t].ns; u++) {
+                int a = P->off[t] + u;
+                G->dots[G->ndots++] = (gram_dot){a, a, dest->diagonal + S->t[t].off + u};
+            }
+        } else {
+            uintptr_t key[2] = {t, t};
+            G->blocks[keyset_id(&seen, key, 2)] = (gram_block_id){t, t, 1};
+        }
+    }
+    for (int i = 0; i < dest->count; i++) {
+        int r = dest->row[i], c = dest->col[i];
+        if (r == c && dest->diagonal) continue; /* gather after contraction */
+        int s = column_term(S, P, r);
+        int t = column_term(S, P, c);
+        if (P->off[s] >= 0 && P->off[t] >= 0) {
+            int a = P->off[s] + (r - S->t[s].off), b = P->off[t] + (c - S->t[t].off);
+            G->dots[G->ndots++] = (gram_dot){a, b, dest->out + i};
+        } else {
+            /* A requested off-diagonal within one term upgrades its
+               diagonal contraction to a single ordinary block. */
+            uintptr_t key[2] = {s, t};
+            G->blocks[keyset_id(&seen, key, 2)] = (gram_block_id){s, t, 0};
+        }
+    }
+    G->nblocks = seen.n;
+    xtx_release(mark);
+}
+
+/* Sizing, moment interning and assembly must visit identical term pairs
+   in the same order. A complete square or rectangle needs no list. */
+typedef struct { int s, t, i; } gram_cursor;
+
+static inline int next_block(const gplan *G, gram_cursor *pos, gram_block_id *block)
+{
+    if (G->blocks) {
+        if (pos->i == G->nblocks) return 0;
+        *block = G->blocks[pos->i++];
+        return 1;
+    }
+    if (pos->t < G->split) pos->t = G->split;
+    int stop = G->split ? G->split : G->left;
+    while (pos->t < G->nt) {
+        if (pos->s <= pos->t && pos->s < stop) {
+            *block = (gram_block_id){pos->s++, pos->t, 0};
+            return 1;
+        }
+        pos->t++;
+        pos->s = 0;
+    }
+    return 0;
+}
 
 /* The numeric columns that product u of term T multiplies, as a key. */
 static int product_key(const sterm *T, xtx_len n, int u, uintptr_t *key)
@@ -1321,9 +1480,13 @@ static gcell union_cell(const sterm *A, const sterm *B)
     return C;
 }
 
-static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, int rhs)
+static gplan gram_plan(const sctx *S, dpart *P, int weighted, int split, int rhs,
+                       const gram_projection *dest)
 {
-    gplan G;
+    gplan G = {0};
+    G.ld = S->n > 0 && S->n < BLOCK ? (int) S->n : BLOCK;
+    G.nt = S->nt;
+    if (dest) project_blocks(&G, S, P, dest);
     G.split = split;
     G.rhs = rhs;
     G.left = S->nt - (rhs != 0);
@@ -1333,27 +1496,38 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, i
     xtx_len count = 0, klen = 0, ncols = 0, clen = 0, pairs = 0, flen = 0;
     for (int t = 0; t < nt; t++) {
 	const sterm *B = &S->t[t];
+        if (P->off[t] == -2) continue;
+        /* A single raw numeric term can supply the entire dense panel.
+           Separate arrays cannot be joined by pointer arithmetic. */
+        if (!split && P->off[t] == 0 && B->ns == P->q && B->nn == 1 && !B->dummy &&
+            S->n > 0 && S->n <= INT_MAX) G.source = B->num[0];
 	ncols += B->ns;
 	clen += (xtx_len) B->ns * B->nn;
-	for (int s = 0; s <= t && s < G.left; s++) {
-	    const sterm *A = &S->t[s];
-	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
-	    xtx_len c = (xtx_len) A->ns * B->ns;
-	    count += c;
-	    klen += c * (4 + A->nn + B->nn);
-	    pairs++;
-	    flen += A->nf + B->nf;
-	}
     }
+    gram_cursor walk = {0};
+    gram_block_id block;
+    while (next_block(&G, &walk, &block)) {
+        int s = block.s, t = block.t;
+        const sterm *A = S->t + s, *B = S->t + t;
+        if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+        xtx_len c = (xtx_len) A->ns * (block.diagonal ? 1 : B->ns);
+        count += c;
+        klen += c * (4 + A->nn + B->nn);
+        pairs++;
+        flen += A->nf + B->nf;
+    }
+    /* Dense blocks and projected numeric dots need no moment tables. */
+    if (!pairs) return G;
     keyset km = keyset_new(count, klen), kc = keyset_new(ncols, clen), kf = keyset_new(pairs, flen);
     G.m = (gmoment *) xtx_alloc(count > 0 ? (size_t) count : 1, sizeof(gmoment));
-    G.cell = (gcell *) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(gcell));
+    G.cell = xtx_alloc(pairs, sizeof(gcell));
     G.col = (gcol *) xtx_alloc(ncols > 0 ? (size_t) ncols : 1, sizeof(gcol));
     /* the distinct numeric products; one that is in the dense part is read there */
     int **cid = (int **) xtx_alloc(nt > 0 ? nt : 1, sizeof(int *));
     uintptr_t key[2 * SMAXC + 4];
     for (int t = 0; t < nt; t++) {
 	const sterm *T = &S->t[t];
+        if (P->off[t] == -2) continue;
 	cid[t] = (int *) xtx_alloc(T->ns, sizeof(int));
 	for (int u = 0; u < T->ns; u++) {
 	    int k = product_key(T, S->n, u, key), seen = kc.n, id = keyset_id(&kc, key, k);
@@ -1371,49 +1545,50 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, i
     }
     G.len = 0;
     /* Assembly consumes ids only for the pairs outside the dense product. */
-    G.id = (int **) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(int *));
+    G.id = xtx_alloc(pairs, sizeof(int *));
     xtx_len q = 0;
-    for (int t = 0; t < nt; t++)
-	for (int s = 0; s <= t && s < G.left; s++) {
-	    const sterm *A = &S->t[s], *B = &S->t[t];
-	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
-	    gcell C = union_cell(A, B);
-	    uintptr_t fk[2 * SMAXC];
-	    for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
-	    int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
-	    if (cell == seen) G.cell[cell] = C;
-	    int ns = A->ns;
-	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
-	    for (int v = 0; v < B->ns; v++)
-		for (int u = 0; u < ns; u++) {
-		    if (s == t && u > v) continue;
-		    key[0] = (uintptr_t) cell;
-		    int ka = product_key(A, S->n, u, key + 1), kb = product_key(B, S->n, v, key + 1 + ka), k = 1 + ka + kb;
-		    if (ka && kb) {
-			if (!weighted && k == 3) sort_pair(key + 1);
-			else {
-			    /* the two sides apart, in the order they are multiplied */
-			    uintptr_t e[2] = { (uintptr_t) cid[s][u], (uintptr_t) cid[t][v] };
-			    if (!weighted) sort_pair(e);
-			    key[1] = 0; key[2] = e[0]; key[3] = e[1];
-			    k = 4;
-			}
-		    }
-		    int had = km.n, id = keyset_id(&km, key, k);
-		    if (id == had) {
-			gmoment *m = &G.m[id];
-			int a = cid[s][u], b = cid[t][v];
-			if (!G.col[a].np) { int z = a; a = b; b = z; }
-			m->cell = cell;
-			m->a = G.col[a].np ? a : -1;
-			m->b = G.col[b].np ? b : -1;
-			m->off = G.len;
-			G.len += C.len;
-		    }
-		    ids[u + ns * v] = id;
-		    if (s == t) ids[v + ns * u] = id;
-		}
-	}
+    walk = (gram_cursor){0};
+    while (next_block(&G, &walk, &block)) {
+        int s = block.s, t = block.t;
+        const sterm *A = &S->t[s], *B = &S->t[t];
+        if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+        gcell C = union_cell(A, B);
+        uintptr_t fk[2 * SMAXC];
+        for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
+        int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
+        if (cell == seen) G.cell[cell] = C;
+        int ns = A->ns;
+        int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * (block.diagonal ? 1 : B->ns), sizeof(int));
+        for (int v = 0; v < B->ns; v++)
+            for (int u = block.diagonal ? v : 0; u < (s == t ? v + 1 : ns); u++) {
+                key[0] = (uintptr_t) cell;
+                int ka = product_key(A, S->n, u, key + 1), kb = product_key(B, S->n, v, key + 1 + ka), k = 1 + ka + kb;
+                if (ka && kb) {
+                    if (!weighted && k == 3) sort_pair(key + 1);
+                    else {
+                        /* the two sides apart, in the order they are multiplied */
+                        uintptr_t e[2] = { (uintptr_t) cid[s][u], (uintptr_t) cid[t][v] };
+                        if (!weighted) sort_pair(e);
+                        key[1] = 0; key[2] = e[0]; key[3] = e[1];
+                        k = 4;
+                    }
+                }
+                int had = km.n, id = keyset_id(&km, key, k);
+                if (id == had) {
+                    gmoment *m = &G.m[id];
+                    int a = cid[s][u], b = cid[t][v];
+                    if (!G.col[a].np) { int z = a; a = b; b = z; }
+                    m->cell = cell;
+                    m->a = G.col[a].np ? a : -1;
+                    m->b = G.col[b].np ? b : -1;
+                    m->off = G.len;
+                    G.len += C.len;
+                }
+                if (block.diagonal) { ids[v] = id; continue; }
+                ids[u + ns * v] = id;
+                if (s == t) ids[v + ns * u] = id;
+            }
+    }
     G.nm = km.n;
     G.ncell = kf.n;
     G.ncol = kc.n;
@@ -1447,10 +1622,11 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split, i
 }
 
 /* The moments of the pair of terms q as gram_block() reads them,
-   [A's factors, B's other factors, ns, nt]: in place for a single moment
+   [A's factors, B's other factors, ns, nt] or [A's factors, ns] for
+   diagonal-only tasks: in place for a single moment
    in the same order, else copied to scratch allocated only for that pair. */
 static const double *pair_moments(const gplan *G, const double *own, const sterm *A, const sterm *B,
-				  xtx_len q, int nx, const int *xpos)
+				  xtx_len q, int nx, const int *xpos, int diagonal)
 {
     int nd = 0, nrc[2 * SMAXC], stride[2 * SMAXC], idx[2 * SMAXC], ordered = 1;
     const gcell *C = &G->cell[G->m[G->id[q][0]].cell];
@@ -1466,8 +1642,14 @@ static const double *pair_moments(const gplan *G, const double *own, const sterm
 	len *= nrc[nd];
 	idx[nd++] = 0;
     }
-    int nn = A->ns * B->ns;
-    if (ordered && nn == 1) return own + G->m[G->id[q][0]].off;
+    int nn = diagonal ? A->ns : A->ns * B->ns;
+    /* Consecutive moments already have the contraction's layout. */
+    if (ordered) {
+        xtx_len first = G->m[G->id[q][0]].off;
+        int e = 1;
+        while (e < nn && G->m[G->id[q][e]].off == first + len * e) e++;
+        if (e == nn) return own + first;
+    }
     double *out = (double *) xtx_alloc((size_t) len * nn, sizeof(double));
     for (int e = 0; e < nn; e++, out += len) {
 	const double *M = own + G->m[G->id[q][e]].off;
@@ -1494,6 +1676,7 @@ static void sgram_rows(const sctx *S, const gplan *G, const double *w,
 		       xtx_len i0s, xtx_len i1, mws *ws, packed_product *packed)
 {
     const dpart *P = &ws->P;
+    int ld = G->ld, lda = G->source ? (int) S->n : ld, ldb = w ? ld : lda;
     int qd = P->q, *Fx = ws->Fx;
     double *own = ws->acc[0], *WB = ws->WB;
     for (xtx_len i0 = i0s; i0 < i1; i0 += BLOCK) {
@@ -1501,33 +1684,52 @@ static void sgram_rows(const sctx *S, const gplan *G, const double *w,
 	int lo = packed ? packed->from : 0;
 	int hi = packed && packed->to < nb ? packed->to : nb;
 	const double *wb = w ? w + (i0 - i0s) : NULL;
+        const double *base = G->source ? G->source + i0 : P->buf;
 	if (!lo && qd > 0) {
-	    for (int t = 0; t < S->nt; t++) {
-		int c = P->off[t];
-		if (c < 0) continue;
-		const sterm *T = &S->t[t];
-		double *N = P->buf + (size_t) BLOCK * c;
-		numeric_products(T, S->n, i0, nb, BLOCK, N);
-	    }
+            if (!G->source) {
+                for (int t = 0; t < S->nt; t++) {
+                    int c = P->off[t];
+                    if (c < 0) continue;
+                    numeric_products(&S->t[t], S->n, i0, nb, ld, P->buf + (size_t) ld * c);
+                }
+            }
 	    if (w)
 		for (int c = 0; c < qd; c++) {
-		    const double *x = P->buf + (size_t) BLOCK * c;
-		    double *o = WB + (size_t) BLOCK * c;
+		    const double *x = base + (size_t) lda * c;
+		    double *o = WB + (size_t) ld * c;
 		    for (int r = 0; r < nb; r++) o[r] = wb[r] * x[r];
 		}
-	    const double *right = (w ? WB : P->buf) + (size_t) BLOCK * G->qa;
-	    packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
+	    const double *right = (w ? WB : base) + (size_t) ldb * G->qa;
+	    packed_product p = { base, w || G->split ? right : NULL, ws->Gd, lda, ldb, nb, lo, hi };
 	    int m = G->split ? G->qa : qd - G->rhs;
-	    if (packed) *packed = p;
-	    else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
+            if (packed) *packed = p;
+            else if (!G->blocks) {
+                if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
+                if (G->squares) {
+                    xtx_len off = (xtx_len) m * qd;
+                    for (int a = 0; a < G->squares->count; a++) {
+                        const xtx_square *y = &G->squares->sq[a];
+                        packed_product b = subproduct(p, m + y->first, off);
+                        product_tile(&b, y->width, 0, 0, y->width, y->width);
+                        off += (xtx_len) y->width * y->width;
+                    }
+                }
+            }
 	}
+        /* Sparse destinations need only the requested numeric dots. Respect
+           the same interrupt boundaries as the factor moments below. */
+        for (int j = 0; j < G->ndots; j++) {
+            const gram_dot *d = G->dots + j;
+            ws->Gd[j] += xtx_block_dot(base + (size_t) lda * d->a + lo,
+                                       base + (size_t) lda * d->b + lo, hi - lo);
+        }
 	if (!G->nm) continue;
 	for (int j = 0; j < G->ncol; j++) {
 	    const gcol *C = &G->col[j];
-	    const double *x = C->dense >= 0 ? P->buf + (size_t) BLOCK * C->dense :
+	    const double *x = C->dense >= 0 ? base + (size_t) lda * C->dense :
 		C->np == 1 ? C->x[0] + i0 : NULL;
 	    if (C->buf >= 0) {
-		double *o = ws->wN + (size_t) BLOCK * C->buf;
+		double *o = ws->wN + (size_t) ld * C->buf;
 		if (!lo) {
 		    const double *a = C->x[0] + i0, *b = C->x[1] + i0;
 		    for (int r = 0; r < nb; r++) o[r] = a[r] * b[r];
@@ -1539,10 +1741,10 @@ static void sgram_rows(const sctx *S, const gplan *G, const double *w,
 		x = o;
 	    }
 	    ws->x[j] = x;
-	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) BLOCK * C->dense :
-		C->wbuf >= 0 ? ws->wN + (size_t) BLOCK * C->wbuf : NULL;
+	    ws->wx[j] = !w ? x : C->dense >= 0 ? WB + (size_t) ld * C->dense :
+		C->wbuf >= 0 ? ws->wN + (size_t) ld * C->wbuf : NULL;
 	    if (C->wbuf >= 0 && !lo) {
-		double *o = ws->wN + (size_t) BLOCK * C->wbuf;
+		double *o = ws->wN + (size_t) ld * C->wbuf;
 		for (int r = 0; r < nb; r++) o[r] = wb[r] * x[r];
 	    }
 	}
@@ -1679,30 +1881,28 @@ static void moment_reduce(const sctx *S, const gplan *pairs, const double *value
     int split = pairs ? pairs->split : 0;
     int m = split ? pairs->qa : pairs ? q - pairs->rhs : q;
     int n = split ? q - pairs->qa : pairs ? q : K;
+    if (pairs && pairs->blocks) {
+        m = n = 0; /* projected dots are accumulated by sgram_rows */
+        scalar += pairs->ndots;
+    }
     reduce_products(S->n, T, work, m, n,
-                    pairs != NULL && !split, scalar, moment_batch, &job, &job.packed);
+                    pairs != NULL && !split, scalar, moment_batch, &job, &job.packed,
+                    pairs ? pairs->squares : NULL);
     moment_combine(ws, T, nacc, len, lg);
 }
 
-/* One matrix term for X'WY, with offsets relative to its own output.
-   For the augmented square keep separate terms so assembly of Y'WY
-   needs only scalar scratch. */
-static void add_columns(sctx *S, const double *y, int K, int separate)
+/* Pack all response columns as one numeric term. Its output has its
+   own origin, independent of the columns of the design. */
+static void add_response(sctx *S, const double *y, int K)
 {
-    int nt = separate ? 1 : K, width = separate ? K : 1;
-    sterm *t = (sterm *) xtx_alloc(S->nt + nt, sizeof(sterm));
+    sterm *t = xtx_alloc(S->nt + 1, sizeof(sterm));
     if (S->nt > 0) memcpy(t, S->t, sizeof(sterm) * (size_t) S->nt);
-    size_t sz = xtx_core_term_store(1);
-    char *store = (char *) xtx_alloc(nt, sz);
-    for (int k = 0; k < nt; k++) {
-        sterm *T = &t[S->nt + k];
-        xtx_core_term_begin(T, separate ? 0 : S->p + k, width, 1, store + (size_t) k * sz);
-        xtx_core_term_numeric(T, 0, y + (xtx_len) k * S->n, width);
-        xtx_core_term_end(T);
-    }
+    sterm *T = t + S->nt;
+    xtx_core_term_begin(T, 0, K, 1, xtx_alloc(1, xtx_core_term_store(1)));
+    xtx_core_term_numeric(T, 0, y, K);
+    xtx_core_term_end(T);
     S->t = t;
-    S->nt += nt;
-    if (!separate) S->p += K;
+    S->nt++;
 }
 
 /* Terms with factors and a single column (two levels, a logical) as numeric
@@ -1745,15 +1945,16 @@ struct xtx_gram_sum {
     xtx_len lg;        /* doubles of the dense part's product */
 };
 
-static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs)
+static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split, int rhs,
+                          const gram_projection *dest)
 {
     q->S = *S;
     if (!split) add_dummies(&q->S);
     S = &q->S;
-    q->P = dense_part(S, NULL);
-    q->G = gram_plan(S, &q->P, weighted, split, rhs);
+    q->P = dense_layout(S, NULL);
+    q->G = gram_plan(S, &q->P, weighted, split, rhs, dest);
     q->weighted = weighted;
-    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
+    q->lg = dest ? q->G.ndots : split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) (q->P.q - rhs) * q->P.q;
     q->ws = NULL;
     q->buf = NULL;
 }
@@ -1766,7 +1967,7 @@ double xtx_gram_sum_work(const xtx_gram_sum *q, double *acc)
     return q->G.scalar + (double) q->lg + q->P.q + q->S.nt + 1.0;
 }
 
-static void gram_sum_workers(xtx_gram_sum *q, int T)
+static void gram_sum_workers(xtx_gram_sum *q, int T, double *direct)
 {
     const gplan *G = &q->G;
     int qd = q->P.q;
@@ -1775,21 +1976,22 @@ static void gram_sum_workers(xtx_gram_sum *q, int T)
     for (int t = 0; t < T; t++) {
 	mws *W = &ws[t];
 	memset(W, 0, sizeof(mws));
-	W->P = t ? dense_part(&q->S, NULL) : q->P;
+	W->P = q->P; /* Shared layout, private packed values. */
+	if (!G->source) W->P.buf = dense_buffer(qd, G->ld);
 	W->acc = (double **) xtx_alloc(1, sizeof(double *));
-	W->x = (const double **) xtx_alloc(2 * ncol, sizeof(double *));
-	W->wx = W->x + ncol;
-	W->Fx = (int *) xtx_alloc(BLOCK, sizeof(int));
-	if (G->nbuf) W->wN = (double *) xtx_alloc((size_t) BLOCK * G->nbuf, sizeof(double));
-	if (q->weighted && qd > 0) {
-	    W->WB = (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double));
+	if (G->nm) {
+	    W->x = xtx_alloc(2 * ncol, sizeof(double *));
+	    W->wx = W->x + ncol;
+	    W->Fx = xtx_alloc(G->ld, sizeof(int));
 	}
+	W->wN = dense_buffer(G->nbuf, G->ld);
+	if (q->weighted) W->WB = dense_buffer(qd, G->ld);
     }
     double *own = (double *) xtx_alloc(G->len > 0 ? (size_t) G->len : 1, sizeof(double));
     xtx_clear_output(own, G->len);
     ws[0].acc[0] = own;
     if (q->lg > 0) {
-	ws[0].Gd = (double *) xtx_alloc((size_t) q->lg, sizeof(double));
+	ws[0].Gd = direct ? direct : xtx_alloc((size_t) q->lg, sizeof(double));
 	memset(ws[0].Gd, 0, sizeof(double) * (size_t) q->lg);
     }
     q->ws = ws;
@@ -1810,41 +2012,93 @@ static void gram_sum_assemble(const xtx_gram_sum *q, xtx_len pa, xtx_len pb, dou
     xtx_clear_output(Gout, dest ? dest->count : pa * pb);
     double cwork = 0;
     xtx_len i = 0;
-    for (int t = 0; t < S->nt; t++)
-	for (int s = 0; s <= t && s < left; s++) {
-	    if (!in_plan(split, s, t)) continue;
-	    void *mark = xtx_mark();
-	    const sterm *A = &S->t[s], *B = &S->t[t];
-	    int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
-	    if (s < t) xtx_core_extra_factors(A, B, &nx, xpos, xstr);
-	    const double *M;
-	    if (P->off[s] >= 0 && P->off[t] >= 0) {
-		double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
-		M = buf;
-		for (int u = 0; u < ns; u++)
-		    for (int v = 0; v < B->ns; v++) {
-			int j = P->off[s] + u, k = P->off[t] + v - qa;
-			buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
-		    }
-	    } else {
-		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
-	    }
-	    gram_block(A, B, s == t, !split && t < left && s != t, M, nx, xpos,
-                       t < left ? Gout : rhs, (int) pa, &cwork, dest);
-	    xtx_release(mark);
-	}
+    if (dest && dest->diagonal) xtx_clear_output(dest->diagonal, pa);
+    for (int k = 0; k < q->G.ndots; k++) *q->G.dots[k].out = Gd[k];
+    gram_cursor walk = {0};
+    gram_block_id block;
+    while (next_block(&q->G, &walk, &block)) {
+        int s = block.s, t = block.t;
+        void *mark = xtx_mark();
+        const sterm *A = &S->t[s], *B = &S->t[t];
+        int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
+        if (s < t) xtx_core_extra_factors(A, B, &nx, xpos, xstr);
+        const double *M;
+        int dense_ld = 0;
+        if (!A->nf && !B->nf) {
+            /* Read a strided block directly. No temporary or transpose. */
+            M = Gd + (xtx_len) ldd * (P->off[t] - qa) + P->off[s];
+            dense_ld = ldd;
+        } else if (P->off[s] >= 0 && P->off[t] >= 0) {
+            double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
+            M = buf;
+            for (int u = 0; u < ns; u++)
+                for (int v = 0; v < B->ns; v++) {
+                    int j = P->off[s] + u, k = P->off[t] + v - qa;
+                    buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
+                }
+        } else {
+            M = pair_moments(&q->G, own, A, B, i++, nx, xpos, block.diagonal);
+            if (block.diagonal) {
+                xtx_gram_diag_term(A, M, S->p, dest->diagonal);
+                xtx_release(mark);
+                continue;
+            }
+        }
+        gram_block(A, B, s == t, !split && t < left && s != t, M, dense_ld, nx, xpos,
+                   t < left ? Gout : rhs, (int) pa, &cwork, dest);
+        xtx_release(mark);
+    }
 }
 
 static void run_gram(const sctx *S, const double *w, int split, int K, int nthreads,
-                     int pa, int pb, double *out, double *rhs, const gram_projection *dest)
+                     int pa, int pb, double *out, double *rhs, const gram_projection *dest,
+                     const response_squares *squares)
 {
     xtx_gram_sum q;
-    gram_sum_init(&q, S, w != NULL, split, K);
+    gram_sum_init(&q, S, w != NULL, split, K, dest);
+    xtx_len off = q.lg;
+    if (squares) {
+        q.G.squares = squares;
+        q.lg += squares->area;
+    }
     double acc, work = xtx_gram_sum_work(&q, &acc);
     int T = nthreads > 1 ? xtx_reduce_threads(nthreads, xtx_block_count(S->n, BLOCK), (double) S->n * work, acc) : 1;
-    gram_sum_workers(&q, T);
+    /* Worker zero can own the result when the packed and final layouts
+       coincide. A stand-alone full square has no appended destinations. */
+    int direct = !K && !split && !dest && q.P.q == pa && pa == pb;
+    for (int t = 0; direct && t < q.S.nt; t++) {
+        const sterm *term = q.S.t + t;
+        direct = !term->nf && term->off == q.P.off[t] && term->ns == term->count;
+    }
+    gram_sum_workers(&q, T, direct ? out : NULL);
     moment_reduce(&q.S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
-    gram_sum_assemble(&q, pa, pb, out, rhs, dest);
+    if (direct) {
+        double cost = 0;
+        for (int j = 0; j < pa; j++) {
+            double *col = out + (xtx_len) j * pa;
+            /* Normal assembly skips signed zeros in a cleared output. */
+            for (int i = 0; i <= j; i++) {
+                if (col[i] == 0.0) col[i] = 0.0;
+                out[j + (xtx_len) i * pa] = col[i];
+            }
+            xtx_contraction_work(&cost, 2.0 * (j + 1));
+        }
+    } else gram_sum_assemble(&q, pa, pb, out, rhs, dest);
+    if (squares) {
+        double cost = 0;
+        for (int a = 0; a < squares->count; a++) {
+            int n = squares->sq[a].width;
+            const double *buf = q.ws[0].Gd + off;
+            double *z = squares->sq[a].out;
+            for (int j = 0; j < n; j++) {
+                for (int i = 0; i < j; i++)
+                    z[i + (xtx_len) j * n] = z[j + (xtx_len) i * n] = buf[i + (xtx_len) j * n];
+                z[j + (xtx_len) j * n] = buf[j + (xtx_len) j * n];
+                xtx_contraction_work(&cost, 2.0 * (j + 1));
+            }
+            off += (xtx_len) n * n;
+        }
+    }
 }
 
 /* X'WX (p x p), from its distinct moments (gram_plan()), read by pair of
@@ -1854,37 +2108,42 @@ static void run_gram(const sctx *S, const double *w, int split, int K, int nthre
    does not have (xtx_core_extra_factors(); the levels of the factors they share
    agree within a row, so only these cells can be non-zero); s == t:
    [Ls, ns, ns].  On several threads, fixed chunks of rows (whole blocks)
-   with their own moments, added in order (see xtx_reduce_threads()).  With
-   Y (or NULL), that of [X Y] (add_columns()). */
-void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int K,
-                          int nthreads, double *Gout)
+   with their own moments, added in order (see xtx_reduce_threads()). */
+void xtx_core_struct_gram(const sctx *S, const double *w, int nthreads, double *Gout)
 {
-    sctx S = *S0;
-    if (Y && K > 0) add_columns(&S, Y, K, 0);
-    run_gram(&S, w, 0, 0, nthreads, S.p, S.p, Gout, NULL, NULL);
+    run_gram(S, w, 0, 0, nthreads, S->p, S->p, Gout, NULL, NULL, NULL);
 }
 
-int xtx_core_struct_pairs(const sctx *S, const int *ia, const int *ib, int count,
-                          int nthreads, double *out)
+int xtx_core_struct_projection(const sctx *S, const int *ia, const int *ib, int count,
+                               int nthreads, double *out, double *diagonal)
 {
-    if (count <= 0) return count == 0;
-    /* Pure numeric columns have a direct dot product. */
-    int factors = 0;
-    for (int t = 0; t < S->nt; t++) factors |= S->t[t].nf != 0;
-    if (!factors) return 0;
-    /* The hosts already sort and de-duplicate symmetric requests for
-       gathering. Other input orders can use the general row kernel. */
-    gram_projection dest = {count, ia, ib};
+    if (count <= 0 || count > INT_MAX - S->p || count > INT_MAX - S->nt ||
+        (size_t) count + S->nt > SIZE_MAX / (2 * sizeof(uintptr_t))) return 0;
+    /* column_term requires contiguous intervals. Pure numeric columns
+       already have a direct dot product, without packing. */
+    int factors = 0, end = 0;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *term = S->t + t;
+        if (term->off != end || term->count < 1 || term->count > S->p - end) return 0;
+        end += term->count;
+        factors |= term->nf != 0;
+    }
+    if (!factors || end != S->p) return 0;
+    /* xtx_gram_coordinates prepares sorted unique upper-triangle pairs.
+       Other input orders can use the general row kernel. */
+    gram_projection dest = {count, ia, ib, out, diagonal};
     for (int i = 0; i < count; i++) {
         if (ia[i] < 0 || ib[i] < ia[i] || ib[i] >= S->p) return 0;
         if (i && (ia[i] < ia[i-1] || (ia[i] == ia[i-1] && ib[i] <= ib[i-1]))) return 0;
     }
-    run_gram(S, NULL, 0, 0, nthreads, S->p, S->p, out, NULL, &dest);
+    run_gram(S, NULL, 0, 0, nthreads, S->p, S->p, out, NULL, &dest, NULL);
+    if (diagonal)
+        for (int i = 0; i < count; i++) if (ia[i] == ib[i]) out[i] = diagonal[ia[i]];
     return 1;
 }
 
-int xtx_core_struct_pair(const sctx *S0, const double *w, const double *Y, int K,
-                         int nthreads, double *G, double *rhs)
+int xtx_core_struct_multi(const sctx *S0, const double *w, const double *Y, int K,
+                          int nthreads, double *G, double *rhs, const xtx_square *sq, int count)
 {
     sctx S = *S0;
     if (!Y || K < 1 || S.p > INT_MAX - K || S.nt == INT_MAX) return 0;
@@ -1901,12 +2160,22 @@ int xtx_core_struct_pair(const sctx *S0, const double *w, const double *Y, int K
             shared += (double) a->ns * (sizeof(gmoment) + 6 * sizeof(int) +
                                         sizeof(xtx_len) + (5 + a->nn) * sizeof(uintptr_t));
     }
-    double bytes = extra * K * sizeof(double);
+    if (count < 0 || count > K || (count && !sq)) return 0;
+    response_squares squares = {sq, count, 0};
+    int end = 0;
+    for (int a = 0; a < count; a++) {
+        int n = sq[a].width;
+        if (n < 1 || !sq[a].out || sq[a].first < end || sq[a].first > K - n) return 0;
+        end = sq[a].first + n;
+        if ((double) n * n + squares.area > XTX_RED_MAX_BYTES / sizeof(double)) return 0;
+        squares.area += (xtx_len) n * n;
+    }
+    double bytes = (extra * K + squares.area) * sizeof(double);
     double available = XTX_RED_MAX_BYTES - shared * K;
     if (bytes > available) return 0;
     if (nthreads * bytes > available) nthreads = (int) (available / bytes);
-    add_columns(&S, Y, K, 1);
-    run_gram(&S, w, 0, K, nthreads, S.p, S.p, G, rhs, NULL);
+    add_response(&S, Y, K);
+    run_gram(&S, w, 0, K, nthreads, S.p, S.p, G, rhs, NULL, count ? &squares : NULL);
     return 1;
 }
 
@@ -1931,7 +2200,7 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
 {
     if (A->n != B->n) xtx_error("non-conformable arguments");
     if (w && !xtx_core_safe_product(w, A->n)) return 0;
-    if (same_design(A, B)) { xtx_core_struct_gram(A, w, NULL, 0, nthreads, out); return 1; }
+    if (same_design(A, B)) { xtx_core_struct_gram(A, w, nthreads, out); return 1; }
     int na = A->nt, nt = na + B->nt, next = 0;
     if (!na || !B->nt || !A->n) { xtx_zero(out, (xtx_len) A->p * B->p); return 1; }
     /* the terms of A, then those of B: a factor is the same on both sides
@@ -1989,7 +2258,7 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
 	    size += cells * S.t[s].ns * S.t[t].ns;
 	    if (size > cap) return 0;
 	}
-    run_gram(&S, w, na, 0, nthreads, A->p, B->p, out, NULL, NULL);
+    run_gram(&S, w, na, 0, nthreads, A->p, B->p, out, NULL, NULL, NULL);
     return 1;
 }
 
@@ -1998,13 +2267,13 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
 xtx_gram_sum *xtx_gram_sum_new(const sctx *S)
 {
     xtx_gram_sum *q = (xtx_gram_sum *) xtx_alloc(1, sizeof(xtx_gram_sum));
-    gram_sum_init(q, S, 1, 0, 0);
+    gram_sum_init(q, S, 1, 0, 0, NULL);
     return q;
 }
 
 void xtx_gram_sum_begin(xtx_gram_sum *q, int T)
 {
-    gram_sum_workers(q, T);
+    gram_sum_workers(q, T, NULL);
     q->buf = moment_buffers(q->ws, T, 1, &q->G.len, q->lg);
     moment_sums(q->S.n, q->ws, T, q->G.scalar, 1, &q->G.len, 0);
 }
@@ -2033,7 +2302,7 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p)
 {
     double work = 0;
-    gram_block(A, B, same, !same, M, nx, xpos, G, p, &work, NULL);
+    gram_block(A, B, same, !same, M, 0, nx, xpos, G, p, &work, NULL);
     if (xtx_check_interrupt) xtx_check_interrupt();
 }
 
@@ -2400,9 +2669,14 @@ static int mult_blocks(const sctx *Sp, const double *const *ptab, int K, int nth
     return ok;
 }
 
-void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o)
+void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
 {
-    mult_blocks(S, P, K, nthreads, o, NULL);
+    void *mark = xtx_mark();
+    /* A single prediction must add terms in design order, just as
+       derivatives and the row fallback do, including under cancellation. */
+    if (K != 1 || !xtx_tiles_product(S, B, NULL, nthreads, o, NULL))
+        mult_blocks(S, xtx_mult_tables(S, B, K), K, nthreads, o, NULL);
+    xtx_release(mark);
 }
 
 int xtx_core_stream(const sctx *S, const double *V, int order, int nthreads, double *o)
@@ -2410,15 +2684,14 @@ int xtx_core_stream(const sctx *S, const double *V, int order, int nthreads, dou
     if (!xtx_core_safe_product(V, (xtx_len) S->p * S->p)) return 0;
     void *mark = xtx_mark();
     const xtx_rows *rows = xtx_rows_new(S, order, NAN);
-    const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
-    for (int t = 0; t < S->nt; t++) P[t] = xtx_core_mult_term(&S->t[t], V, S->p, S->p);
+    const double **P = xtx_mult_tables(S, V, S->p);
     int ok = mult_blocks(S, P, S->p, nthreads, o, rows);
     xtx_release(mark);
     return ok;
 }
 
 /* X b and X'g for blocks of rows that the caller visits (tiles.c): the
-   kernels of xtx_core_struct_mult() and xtx_core_struct_xty(). */
+   kernels of mult_blocks() and xtx_core_struct_xty(). */
 struct xtx_row_pass {
     const sctx *S;
     const double **P;     /* the coefficients by term and level */
@@ -2438,12 +2711,11 @@ xtx_row_pass *xtx_row_pass_new(const sctx *S, const double *b)
     xtx_row_pass *q = (xtx_row_pass *) xtx_alloc(1, sizeof(xtx_row_pass));
     memset(q, 0, sizeof(xtx_row_pass));
     q->S = S;
-    q->P = (const double **) xtx_alloc(nta, sizeof(double *));
+    q->P = xtx_mult_tables(S, b, 1);
     q->inplace = (int *) xtx_alloc(nta, sizeof(int));
     q->len = (xtx_len *) xtx_alloc(nta, sizeof(xtx_len));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
-	q->P[t] = xtx_core_mult_term(T, b, 1, S->p);
 	q->len[t] = (xtx_len) T->L * T->ns;
 	/* all the columns of a numeric variable: with one vector on the other
 	   side, the BLAS does not make up for the copy of their block */
@@ -2526,15 +2798,15 @@ void xtx_row_pass_end(xtx_row_pass *q, double *g)
    other two read tables built by the host from S and the contrasts:
      A[[t]]     [qd, L_t, ns_t]: S_dt contracted with C_t,
      Mself[[t]] [L_t, ns_t, ns_t]: C_t[F, ] S_tt C_t[F, ]' for each level F,
-     Mpair[[j]] [L_s, L_t, ns_s, ns_t] for the pair pairs[, j] = (s, t),
+     pair table [L_s, extra, ns_s, ns_t] for the pair pr[j] = (s, t),
                 s < t (0-based terms): C_s S_st C_t'.
    Entries of the lists for terms of the dense part are ignored.  Rows are
    computed in blocks of BLOCK rows, each the same on any number of
    threads.  Sdd is qd x qd in the order of dense_part(), upper triangle
    with the off-diagonal entries doubled. */
 void xtx_core_struct_predict(const sctx *Sp, const double *U, const double *const *atab_in,
-			  const double *const *stab_in, int np, const int *pr,
-			  const double *const *ptab, int nthreads_req, double *o,
+			  const double *const *stab_in, int np, const xtx_qpair *pr,
+                          int nthreads_req, double *o,
                           const double *const *coef, double *xb)
 {
     const sctx S = *Sp;
@@ -2644,20 +2916,29 @@ void xtx_core_struct_predict(const sctx *Sp, const double *U, const double *cons
 	}
 	/* 2 x_s' S_st x_t, s < t */
 	for (int j = 0; j < np; j++) {
-	    int s = pr[2 * j], t = pr[2 * j + 1];
+	    int s = pr[j].s, t = pr[j].t;
 	    const sterm *Ts = &S.t[s], *Tt = &S.t[t];
 	    const int *Fs = Bt[s].F, *Ft = Bt[t].F;
 	    const double *Ns = Bt[s].N, *Nt = Bt[t].N;
-	    size_t Ls = (size_t) Ts->L, Lt = (size_t) Tt->L;
+	    size_t Ls = (size_t) Ts->L, Lt = (size_t) pr[j].extra;
 	    int nss = Ts->ns, nst = Tt->ns;
-	    const double *M = ptab[j];
+	    const double *M = pr[j].table;
 	    for (int u = 0; u < nss; u++) {
 		const double *Nu = Ns + (size_t) u * BLOCK;
 		for (int v = 0; v < nst; v++) {
 		    const double *Nv = Nt + (size_t) v * BLOCK;
 		    const double *m = M + Ls * Lt * (u + (size_t) nss * v);
-		    for (int r = 0; r < nb; r++)
-			ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]];
+		    if (Lt == 1) {
+			for (int r = 0; r < nb; r++)
+			    ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r]];
+		    } else if (pr[j].right) {
+			const int *right = pr[j].right;
+			for (int r = 0; r < nb; r++)
+			    ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * right[Ft[r]]];
+		    } else {
+			for (int r = 0; r < nb; r++)
+			    ob[r] += 2.0 * Nu[r] * Nv[r] * m[Fs[r] + Ls * Ft[r]];
+		    }
 		}
 	    }
 	}

@@ -44,7 +44,8 @@ from scipy import sparse
 
 import XtX
 from _frames import design_matrix, moments
-from XtX import gram_diagonal, quadratic_diagonal
+from XtX._diagonals import gram_diagonal
+from XtX._design import quadratic_diagonal
 
 EPS = np.finfo(float).eps
 

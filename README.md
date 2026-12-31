@@ -29,7 +29,8 @@ identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat))
 mod <- lm(mpg ~ cyl * hp + gear, dat)
 X <- design_matrix(mod, newdata = head(dat))
 yhat <- drop(X %*% coef(mod))
-se <- sqrt(quadratic_diagonal(X, vcov(mod)))
+V <- vcov(mod)
+se <- sqrt(design_fuse({ diag(X %*% V %*% t(X)) }))
 cbind(fit = yhat, se = se)
 
 # Column means by group
@@ -77,7 +78,9 @@ sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
 D_new = D.model_spec.get_model_matrix(df.head())
 yhat = D_new @ beta
-se = np.sqrt(XtX.quadratic_diagonal(D_new, V))
+with XtX.design_fuse() as out:
+    out.output(variance=np.diag(D_new @ V @ D_new.T))
+se = np.sqrt(out["variance"])
 
 # Column sums by group
 XtX.design_statistic(D, "sum", by="g")

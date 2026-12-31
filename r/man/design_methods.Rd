@@ -383,9 +383,9 @@ error that gives its size. Pass \code{weights}, \code{by}, \code{groups} and
 the call). \code{by} is not for remote designs.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
-groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}. The diagonals of
-\verb{X V X'} and of \code{crossprod(x, weights = w)} are \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}
-and \code{\link[=gram_diagonal]{gram_diagonal()}}.
+groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}. For in-memory diagonals use
+\code{design_fuse({diag(x \%*\% V \%*\% t(x))})} or
+\code{design_fuse({diag(crossprod(x, weights = w))})}.
 \item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
 on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
 \code{group} can also be a grouping made by \code{\link[=design_groups]{design_groups()}} or, remotely,
@@ -459,8 +459,7 @@ formed without the other columns, and \code{as.vector(x[, "v"])} the values of
 one column. The other operations compute with \code{x}: results column by
 column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}}) are those of \code{x} at the columns \code{j}, and cost what
 they cost on \code{x} (except blocks of \code{crossprod()} of a wide design,
-computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()},
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a
+computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()}) take zeros for the other columns, and in memory a
 row where another column is not finite comes from its dense row, so
 that \code{NA}, \code{NaN} and \code{Inf} are where \code{as.matrix(x)[, j]} puts them. So
 the columns of a fit that are not aliased, \code{D[, !is.na(coef(fit))]}, stay
@@ -651,8 +650,8 @@ order.
 \item \code{colSums(D)} and \code{colMeans(D)}; within groups, or weighted,
 \code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
 \code{DBI::SQL()} expression: the groups in the order of
-\code{\link[=design_groups]{design_groups()}}); the weighted sums of squares of the columns, \code{\link[=gram_diagonal]{gram_diagonal()}}.
-\item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}: a remote column (see \link{design_methods}),
+\code{\link[=design_groups]{design_groups()}}).
+\item \code{D \%*\% beta}, \code{rowSums(D)} and \code{rowMeans(D)}: a remote column (see \link{design_methods}),
 a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;
 \code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}

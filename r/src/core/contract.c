@@ -77,7 +77,7 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
    each factor's mode is expanded to its levels (by a lookup when every
    level has at most one non-zero contrast entry), then the levels are
    moved first. */
-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
+static double *mult_term(const sterm *T, const double *B, int K, int p)
 {
     int ns = T->ns, kc = T->kc;
     xtx_len len = (xtx_len) ns * kc * K;
@@ -117,19 +117,11 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
     return P;
 }
 
-void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
+const double **xtx_mult_tables(const sctx *S, const double *B, int K)
 {
-    void *mark = xtx_mark();
-    /* A single prediction must add terms in design order, just as
-       derivatives and the row fallback do, including under cancellation. */
-    if (K == 1 && xtx_tiles_product(S,B,NULL,nthreads,o,NULL)) {
-        xtx_release(mark);
-        return;
-    }
-    const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
-    for (int t = 0; t < S->nt; t++) P[t] = xtx_core_mult_term(&S->t[t], B, K, S->p);
-    xtx_core_struct_mult(S, P, K, nthreads, o);
-    xtx_release(mark);
+    const double **P = xtx_alloc(at_least_one(S->nt), sizeof(double *));
+    for (int t = 0; t < S->nt; t++) P[t] = mult_term(&S->t[t], B, K, S->p);
+    return P;
 }
 
 /* ------------------------------------------------------------------------
@@ -223,6 +215,72 @@ static void matprod(int m, int n, int k, const double *A, int lda, const double 
     else xtx_dgemm("N", "N", m, n, k, one, A, lda, B, ldb, zero, C, m);
 }
 
+/* Build a joint level table only for valid (x,y) pairs. Distinct levels of
+   shared variables can never occur in the same row. Keep the admission test
+   unchanged so an explicit contrast and its map see the same workspace cap. */
+static double *mapped_pair(const sterm *A, const sterm *B, const int *ca, const int *cb,
+                           const double *V, int p, xtx_qpair *pair)
+{
+    int nx, pos[SMAXC], stride[SMAXC];
+    int Lx = xtx_core_extra_factors(A, B, &nx, pos, stride);
+    /* Only trust sharing when both terms read exactly the same codes. */
+    int ns = 0, left[SMAXC], right_stride[SMAXC];
+    if (Lx < B->L) for (int g = 0; g < B->nf; g++) {
+        for (int f = 0; f < A->nf; f++) if (A->fvar[f] == B->fvar[g]) {
+            if (A->code[f] != B->code[g] || A->nrc[f] != B->nrc[g] || A->adj[f] != B->adj[g])
+                Lx = B->L;
+            left[ns] = f;
+            right_stride[ns++] = B->lstride[g];
+            break;
+        }
+    }
+    pair->extra = Lx;
+    double *M = xtx_alloc((size_t) A->L * Lx * A->ns * B->ns, sizeof(double));
+    if (Lx == B->L) {
+        double *m = M;
+        for (int v = 0; v < B->ns; v++)
+            for (int u = 0; u < A->ns; u++)
+                for (int y = 0; y < B->L; y++)
+                    for (int x = 0; x < A->L; x++)
+                        *m++ = symmetric_entry(V, p, ca[u + (xtx_len) A->ns * x],
+                                               cb[v + (xtx_len) B->ns * y]);
+        return M;
+    }
+    if (Lx > 1) {
+        int *right = xtx_alloc(B->L, sizeof(int));
+        for (int y = 0; y < B->L; y++) {
+            int z = 0;
+            for (int k = 0; k < nx; k++) {
+                int g = pos[k];
+                z += y / B->lstride[g] % B->nrc[g] * stride[k];
+            }
+            right[y] = z;
+        }
+        pair->right = right;
+    }
+    /* A contributes the shared digits of y. The extra coordinates fill
+       the remaining digits. Keep numeric and term accumulation order. */
+    for (int x = 0; x < A->L; x++) {
+        int shared = 0;
+        for (int k = 0; k < ns; k++) {
+            int f = left[k];
+            shared += x / A->lstride[f] % A->nrc[f] * right_stride[k];
+        }
+        for (int z = 0; z < Lx; z++) {
+            int y = shared;
+            for (int k = 0; k < nx; k++) {
+                int g = pos[k];
+                y += z / stride[k] % B->nrc[g] * B->lstride[g];
+            }
+            for (int v = 0; v < B->ns; v++)
+                for (int u = 0; u < A->ns; u++)
+                    M[x + (size_t) A->L * (z + (size_t) Lx * (u + (size_t) A->ns * v))] =
+                        symmetric_entry(V, p, ca[u + (xtx_len) A->ns * x], cb[v + (xtx_len) B->ns * y]);
+        }
+    }
+    return M;
+}
+
 int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
                      const double *beta, double *xb)
 {
@@ -239,7 +297,7 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
     int *fac = (int *) xtx_alloc(at_least_one(nt), sizeof(int));
     int nfac = 0;
     for (int t = 0; t < nt; t++) if (S->t[t].L > 1) fac[nfac++] = t;
-    /* The pair list uses two int-indexed slots per pair. */
+    /* Form the number of term pairs without overflowing int. */
     if (nfac > 1 && nfac > INT_MAX / (nfac - 1)) return 0;
     int np = nfac * (nfac - 1) / 2;
     /* With index maps every block, including a pair of interactions,
@@ -336,27 +394,20 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
 	}
 	xtx_release(scratch);
     }
-    int *pairs = (int *) xtx_alloc(at_least_one(2 * (xtx_len) np), sizeof(int));
-    const double **ptab = (const double **) xtx_alloc(at_least_one(np), sizeof(double *));
+    xtx_qpair *pairs = xtx_alloc(at_least_one(np), sizeof(xtx_qpair));
     int j = 0;
     for (int a = 0; a < nfac; a++)
 	for (int b = a + 1; b < nfac; b++, j++) {
 	    int s = fac[a], t = fac[b];
 	    const sterm *Ts = &S->t[s], *Tt = &S->t[t];
 	    int Ls = Ts->L, Lt = Tt->L, kcs = Ts->kc, kct = Tt->kc;
-	    pairs[2 * j] = s;
-	    pairs[2 * j + 1] = t;
-	    double *M = (double *) xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
-	    ptab[j] = M;
+	    pairs[j] = (xtx_qpair){s, t, Lt, NULL, NULL};
 	    if (mapped) {
-		for (int v = 0; v < Tt->ns; v++)
-		    for (int u = 0; u < Ts->ns; u++)
-			for (int y = 0; y < Lt; y++)
-			    for (int x = 0; x < Ls; x++)
-				*M++ = symmetric_entry(V, p, cols[s][u + (xtx_len) Ts->ns * x],
-						       cols[t][v + (xtx_len) Tt->ns * y]);
+		pairs[j].table = mapped_pair(Ts, Tt, cols[s], cols[t], V, p, &pairs[j]);
 		continue;
 	    }
+	    double *M = xtx_alloc((size_t) Ls * Lt * Ts->ns * Tt->ns, sizeof(double));
+	    pairs[j].table = M;
 	    void *scratch = xtx_mark();
 	    double *sub = (double *) xtx_alloc((size_t) kcs * kct, sizeof(double));
 	    double *CS = (double *) xtx_alloc((size_t) Ls * kct, sizeof(double));
@@ -372,12 +423,8 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
 	    }
 	    xtx_release(scratch);
 	}
-    const double **coef = NULL;
-    if (beta) {
-        coef = xtx_alloc(nta,sizeof(double *));
-        for (int t = 0; t < nt; t++) coef[t] = xtx_core_mult_term(&S->t[t],beta,1,p);
-    }
-    xtx_core_struct_predict(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o, coef, xb);
+    const double **coef = beta ? xtx_mult_tables(S, beta, 1) : NULL;
+    xtx_core_struct_predict(S, Sdd, atab, stab, np, pairs, nthreads, o, coef, xb);
     xtx_release(mark);
     return 1;
 }
@@ -632,6 +679,26 @@ static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, 
     if (last) xtx_sums_end(&J->sums[t]);
 }
 
+/* A self block that supplies only the diagonal contracts one moment per
+   numeric product with squared contrasts. Index maps are already binary. */
+void xtx_gram_diag_term(const sterm *term, const double *moments, int p, double *out)
+{
+    void *mark = xtx_mark();
+    sterm Q = *term;
+    const double **cm = xtx_alloc(at_least_one(Q.nf), sizeof(double *));
+    for (int f = 0; f < Q.nf; f++) {
+        cm[f] = Q.cm[f];
+        if (!cm[f]) continue;
+        xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
+        double *sq = xtx_alloc(at_least_one(m), sizeof(double));
+        for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
+        cm[f] = sq;
+    }
+    Q.cm = cm;
+    xtx_core_xty_term(&Q, moments, 1, p, out);
+    xtx_release(mark);
+}
+
 void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out)
 {
     void *mark = xtx_mark();
@@ -659,27 +726,15 @@ void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *ou
     xtx_combine(J.acc, T, len);
     xtx_release(scratch);
     xtx_zero(out, S->p);
-    for (int t = 0; t < S->nt; t++) {
-	sterm Q = S->t[t];
-	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
-	for (int f = 0; f < Q.nf; f++) {
-	    cm[f] = Q.cm[f];
-	    if (!cm[f]) continue;
-	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
-	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
-	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
-	    cm[f] = sq;
-	}
-	Q.cm = cm;
-	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
-    }
+    for (int t = 0; t < S->nt; t++)
+        xtx_gram_diag_term(&S->t[t], buf + at[t], S->p, out);
     xtx_release(mark);
 }
 
-int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o,
+int xtx_core_dense_quad(xtx_dense_input X, xtx_len n, int p, xtx_dense_input V, int nthreads, double *o,
 			const double *b, double *xb)
 {
-    if (n < 1 || p < 1 || !xtx_core_safe_product(V, (xtx_len) p * p)) return 0;
+    if (n < 1 || p < 1 || !xtx_core_safe_product(V.data, (xtx_len) p * p)) return 0;
     void *mark = xtx_mark();
     xtx_tiles *a = xtx_tiles_new(NULL, X, n, p, 0, 0);
     xtx_tiles_quadratic(a, V, o);

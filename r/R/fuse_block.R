@@ -277,6 +277,24 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
     }
     ## A call of a function known to be of this kind.
     known <- function(e, kind, nm, given = NULL) {
+        ## Matrix primitives also receive ordinary arrays, which cannot
+        ## record through S3 dispatch. Keep extended calls (weights, dots,
+        ## missing or reordered arguments) on the original method path.
+        if (kind == "itself" && nm %in% c("crossprod", "%*%") && length(e) %in% 2:3 &&
+            is.null(names(e)) && !any(vapply(as.list(e)[-1L], identical, NA, quote(...))) &&
+            length(xtx_block_parts(e)) == length(e)) {
+            if (nm == "crossprod") return(as.call(c(list(xtx_block_cross), as.list(each(e, rest(e))))))
+            if (length(e) == 3L) {
+                y <- e[[3L]]
+                if (is.call(y) && length(y) == 2L && is.null(names(y)) && !identical(y[[2L]], quote(...)) &&
+                    !identical(y[[2L]], quote(expr = )) &&
+                    (identical(y[[1L]], quote(base::t)) || (identical(y[[1L]], quote(t)) &&
+                        !"t" %in% local && isTRUE(kinds["t"] == "first")))) {
+                    return(as.call(list(xtx_block_product, e[[1L]], go(e[[2L]]), go(y[[2L]]), y[[1L]])))
+                }
+                return(as.call(c(list(xtx_block_product), as.list(each(e, rest(e))))))
+            }
+        }
         if (kind == "itself" || kind == "helper") return(each(e, rest(e)))
         if (kind == "plogis") {
             e[[1L]] <- xtx_plogis

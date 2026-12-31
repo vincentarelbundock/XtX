@@ -11,7 +11,7 @@ from _frames import design_matrix
 import scipy
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from XtX import _core
 
 N = 40_000

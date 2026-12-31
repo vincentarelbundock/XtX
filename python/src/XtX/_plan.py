@@ -99,6 +99,25 @@ class Values:
 
     def __init__(self):
         self.values, self.about, self._numbers = [], [], {}
+        self.plain = {}
+
+    def matrix(self, x):
+        """Give a plain input a second role as a dense reader, keeping its ordinary value."""
+        if id(x) not in self.plain:
+            # No conversion, labels or persistent value cache. A matrix used as a
+            # response or a solve operand still has its original ndarray number.
+            self.plain[id(x)] = self.number(Design(dense=x, names=[]))
+        return self.plain[id(x)]
+
+    def check_plain(self):
+        # A changed layout or warning mode can invalidate an earlier lowering.
+        # Decline the reader for the rest of this block. Full products require
+        # no range scans and always use the original NumPy operands.
+        under = np.geterr()["under"] != "ignore"
+        for i in self.plain.values():
+            d = self.values[-1-i]
+            if under or not _matrix(d._dense) or d.shape != d._dense.shape:
+                self.about[-1-i] = None
 
     def number(self, x):
         if isinstance(x, _Node):
@@ -119,15 +138,9 @@ class Values:
         return found
 
     def describe(self, x, outside=True):
-        """Type, number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled
-        design, or None for a value that the planner cannot use."""
+        """The current array header (read by the C planner), a fixed description, or None."""
         if type(x) is np.ndarray:
-            if x.ndim > 2:
-                return None
-            k = x.dtype.kind
-            t = "double" if x.dtype == np.float64 else "integer" if k in "iu" else "logical" if k == "b" else "other"
-            shape = (*x.shape, 1, 1)
-            return TYPE[t], x.ndim, shape[0], shape[1], 0, 0
+            return x
         if type(x) in (float, np.float64):
             return TYPE["double"], 0, 1, 1, 0, 0
         if type(x) is int:
@@ -147,10 +160,52 @@ class Values:
         return TYPE["combined"], 2, *x.shape, 0, 0
 
 
+def _matrix(x):
+    return (type(x) is np.ndarray and x.ndim == 2 and x.dtype == np.float64 and all(x.shape)
+            and x.flags.aligned and (x.flags.c_contiguous or x.flags.f_contiguous))
+
+
+def _input(node):
+    if type(node) is _Node and node.fun is _same and node.name == "input":
+        return node.args[0]
+
+
+def _transposed_input(node):
+    if (isinstance(node, _Node) and node.fun in (_transpose, np.transpose)
+            and len(node.args) == 1 and not node.kw):
+        return _input(node.args[0])
+
+
+def _array_product(values, a, b, scan):
+    """Transparent input and transpose edges can be read directly during execution."""
+    if not isinstance(a, _Node) or a.graph.compress:
+        return None
+    y = _input(b) if isinstance(b, _Node) else b
+    x = _transposed_input(a)
+    if _matrix(x):
+        if y is x:
+            return [KIND["gram"], 1, 1, values.matrix(x)]
+        if type(y) is np.ndarray and y.dtype == np.float64:
+            return [KIND["cross"], 1, 2, values.matrix(x), values.number(y)]
+    x = _input(a)
+    if _matrix(x) and type(y) is np.ndarray and y.dtype == np.float64:
+        return [KIND["product"], int(scan), 2, values.matrix(x), values.number(y)]
+    x = _transposed_input(b)
+    if _matrix(x) and a.fun is operator.matmul and _input(a.args[0]) is x:
+        v = a.args[1]
+        if _matrix(_input(v) if isinstance(v, _Node) else v):
+            return [KIND["right_transpose"], 0, 2, a.number, values.matrix(x)]
+    return None
+
+
 def record(values, name, fun, args, kw, scan, refs):
     """The numbers of an operation: its kind, whether it sums over rows, and its inputs. Then the key that it shares
     with every operation that has the same result: one of a known kind on results and numbers, or the lookup of a
     result by group. Arrays from outside are not compared: they can change."""
+    if fun is operator.matmul:
+        row = _array_product(values, *args, scan)
+        if row is not None:
+            return row, None
     kind = _KINDS.get(fun)
     if kind is not None and not kw and len(args) == (2 if kind <= KIND["power"] or kind == KIND["less"] else 1):
         operands = args
@@ -160,14 +215,18 @@ def record(values, name, fun, args, kw, scan, refs):
             return [KIND["host"], int(scan), len(refs), *refs], None
         kind, operands = KIND[found[0]], found[1]
     inputs = [values.number(x) for x in operands]
-    inputs += [i for i in refs if i not in inputs]
+    for i in refs:
+        if i not in inputs:
+            inputs.append(i)
     row = [kind, int(scan), len(inputs), *inputs]
-    if kind == KIND["selection"]:
-        return row, None  # selectors remain in the host node
-    outside = [values.about[-1 - i] for i in inputs if i < 0]
-    if kind == KIND["solve"] or len(outside) == len(inputs) or (kind != KIND["lookup"] and
-                                       not all(v and v[0] in _NUMBERS and not v[1] for v in outside)):
+    if not refs or kind in (KIND["selection"], KIND["solve"]):
         return row, None
+    if kind != KIND["lookup"]:
+        for i in inputs:
+            if i < 0:
+                v = values.about[-1 - i]
+                if type(v) is not tuple or v[0] not in _NUMBERS or v[1]:
+                    return row, None
     # (functions of one kind can differ: x.sum() is np.sum(x) for an array, but not for a design)
     return row, (fun, *row)
 
@@ -257,11 +316,6 @@ def rows(ids, get):
     return out
 
 
-def _normal_equations(x: Design, Y: np.ndarray, w: np.ndarray | None, response_gram: bool):
-    """Compute the response square only when requested."""
-    return _ops.gram(x, w, Y, pair=not response_gram)
-
-
 def gram(ids, get):
     """Share design moments for X'WX, X'WY and any requested Y'WY."""
     gram, x, w, *rest = ids
@@ -271,10 +325,16 @@ def gram(ids, get):
         return None
     parts = list(zip(rest[::3], rest[1::3], rest[2::3]))
     ys = {y: get(y) for _, y, _ in parts}
+    wanted = {y for _, y, own in parts if own}
+    if wanted and np.geterr()["under"] != "ignore":
+        return None  # Preserve NumPy's response product warnings and errors.
+    ranges = {}
     at, start = {}, 0
     for y, v in ys.items():
         stop = start + (1 if v.ndim == 1 else v.shape[1])
         at[y] = start if v.ndim == 1 else slice(start, stop)
+        if y in wanted:
+            ranges[y] = start, stop - start
         start = stop
     if len(ys) == 1:
         Y = np.asfortranarray(next(iter(ys.values())), dtype=np.float64)
@@ -284,23 +344,27 @@ def gram(ids, get):
             Y[:, at[y]] = v
     if not _core.safe_product(Y):
         return None
-    own_gram = any(own for _, _, own in parts)
-    result = _normal_equations(d, Y, w, own_gram)
+    result = _ops.gram(d, w, Y, tuple(ranges.values()))
     if result is None:
         return None
-    if own_gram:
-        p = d.p
-        G = result[:p, :p].copy(order="F")
-        rhs, square = result[:p, p:], result[p:, p:]
-    else:
-        G, rhs = result
+    G, rhs = result[:2]
+    rhs_count = len(parts)
+    if ranges:
+        squares = dict(zip(ranges, result[2]))
+        rhs_count -= sum(own for _, _, own in parts)
     out = {gram: G}
     for i, y, own in parts:
-        block = square[at[y], at[y]] if own else rhs[:, at[y]]
-        # Release the augmented matrix and keep repeated results independent.
-        if (own_gram or len(parts) > 1) and isinstance(block, np.ndarray):
-            block = block.copy(order="F")
-        out[i] = block
+        if own:
+            # Each square owns its storage. Only repeated readers need a copy.
+            z = squares[y]
+            if ys[y].ndim == 1:
+                out[i] = z[0, 0]
+            else:
+                out[i] = z if y in wanted else z.copy(order="F")
+                wanted.discard(y)
+        else:
+            block = rhs[:, at[y]]
+            out[i] = block.copy(order="F") if rhs_count > 1 else block
     return out
 
 
@@ -369,19 +433,19 @@ def stream(ids, get):
     D, V = get(d), get(v)
     if type(V) is not np.ndarray or V.shape != (D.p, D.p) or V.dtype.kind not in "fiu":
         return None
-    # Ordinary constructors use aligned Fortran storage. Avoid copying an
-    # entire manually constructed dense design into the native binding.
     x = D._dense
-    if x is not None and not (x.flags.f_contiguous and x.flags.aligned and x.dtype == np.float64):
+    if x is not None and not _matrix(x):
         return None
     # Streaming needs the term tables for a product, never the tables
     # for all pairs of terms required by a full structured Gram.
     if not (_bounded(D) if x is not None else D._verdict()):
         return None
-    V = np.asfortranarray(V, dtype=np.float64)
     if x is not None:
+        if not _matrix(V):
+            V = np.asfortranarray(V, dtype=np.float64)
         result = _core.dense_quad(x, V, D._threads())
     else:
+        V = np.asfortranarray(V, dtype=np.float64)
         result = _core.contract_mult(D._core_design(), V, D._threads(), True)
     return None if result is None else {i: result}
 
@@ -429,7 +493,7 @@ def _gram_key(key, record=False):
 
 
 def selection(ids, get, nodes):
-    """Share symmetric columns and evaluate only the remaining distinct cell pairs."""
+    """Share columns, distinct cell pairs and any diagonal supplied by their moments."""
     from ._algebra import _core_design, _gram_sel
 
     x = get(ids[0])
@@ -438,7 +502,8 @@ def selection(ids, get, nodes):
     p = x.p
     axes, pairs, answers = {}, {}, {}
     positions = np.arange(p)
-    for i in ids[1:]:
+    diagonal = ids[-1] if nodes[ids[-1]].fun in (np.diag, np.diagonal, gram_diagonal.__wrapped__) else None
+    for i in (ids[1:] if diagonal is None else ids[1:-1]):
         key = _gram_key(nodes[i].args[1])
         if key is None:
             return None
@@ -488,7 +553,8 @@ def selection(ids, get, nodes):
             answers[i] = c.T[slot[k]] if row else c[:, slot[k]]
     if pairs:
         a, b = (np.concatenate([np.ravel(z[k]) for z in pairs.values()]) for k in (0, 1))
-        values = np.empty(len(a))
+        if axes or not a.size:
+            values = np.empty(len(a))
         if axes:
             left = slot[a] >= 0
             right = ~left & (slot[b] >= 0)
@@ -496,23 +562,35 @@ def selection(ids, get, nodes):
             values[right] = c[a[right], slot[b[right]]]
             missing = ~(left | right)
             a, b = a[missing], b[missing]
-        else:
-            missing = slice(None)
         if a.size:
-            # Both positions fit in a signed 32-bit index in the C kernel.
-            codes = np.minimum(a, b).astype(np.int64) * p + np.maximum(a, b)
-            unique, gather = np.unique(codes, return_inverse=True)
-            coords = np.asarray(divmod(unique, p), dtype=np.int32)
+            # NumPy resolved the selectors against positions in [0, p).
+            # The native call compacts symmetric pairs and restores order.
+            if max(p, a.size) > np.iinfo(np.int32).max:
+                return None
+            coords = np.asarray((a, b), dtype=np.int32)
             # When pairwise moment tables exceed the existing workspace
             # budget, the row kernel can still gather sparse pairs directly.
             if x._structure is None:
                 design = np.require(x._dense, dtype=np.float64, requirements="A")
                 selected = _core.gram_pairs(design, coords, n_threads())
+            elif diagonal is not None and x.structured:
+                selected, diag = _core.gram_pairs(_core_design(x), coords, n_threads(), True, True)
+                if diag is not None:
+                    if not _core.all_finite(diag):
+                        return None  # A selected entry can also read this diagonal.
+                    answers[diagonal] = diag
             else:
                 selected = _core.gram_pairs(_core_design(x), coords, n_threads(), x.structured)
-            values[missing] = selected[gather]
+            if axes:
+                values[missing] = selected
+            else:
+                values = selected
         start = 0
         for i, (a, _) in pairs.items():
             answers[i] = values[start:start+a.size].reshape(a.shape)[()]
             start += a.size
+    # Dense and sparse pair paths, empty requests and fully cached axes
+    # leave the original single-design diagonal computation available.
+    if diagonal is not None and diagonal not in answers:
+        answers[diagonal] = gram_diagonal(x)
     return answers

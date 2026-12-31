@@ -45,7 +45,8 @@ returns its last expression, often a list. While the block runs, XtX
 records operations on designs, groupings, remote columns and their
 results, including calls inside your helper functions. Only the
 operations required for the returned values run. Assignments are local
-to the block. Operations on plain R values run as usual.
+to the block. The block also recognizes products of ordinary double
+matrices. Other operations on plain R values run as usual.
 }
 \details{
 In the named form, give operations as named arguments. On a remote
@@ -199,6 +200,23 @@ queries and runs the second alone. Write \verb{m = mean(y), tss = sum((y - m)^2)
 to share both. Operations that write a temporary table do so alone.
 }
 
+\section{Diagonals in memory}{
+
+For an ordinary double matrix \code{X}, a vector \code{y} and a square double
+matrix \code{V}, the block can compute
+\code{design_fuse({list(diag(crossprod(X)), crossprod(X, y), diag(X \%*\% V \%*\% t(X)))})}
+without storing either square product. Asking for the full Gram uses
+the original matrix with \code{base::crossprod()}. Use the default
+\code{matprod} option and positional arguments for these optimizations.
+
+Use \code{design_fuse({diag(crossprod(D, weights = w))})} for weighted column
+sums of squares and \code{design_fuse({diag(D \%*\% V \%*\% t(D))})} for prediction
+variances. Unsupported expressions can allocate the full matrix.
+For a nonsingular upper triangular factor \code{R} and a column permutation
+\code{pivot}, use \code{colSums(backsolve(R, t(as.matrix(D)[, pivot, drop = FALSE]), transpose = TRUE)^2)}.
+This dense solve materializes the design and solution. Check numerical rank first.
+}
+
 \examples{
 D <- design_matrix(~ wt + factor(cyl), mtcars)
 coefficients <- function(D, y) solve(crossprod(D), crossprod(D, y))
@@ -241,5 +259,5 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 }
 }
 \seealso{
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}, \code{\link[=gram_diagonal]{gram_diagonal()}}, \code{\link[=design_reduce]{design_reduce()}}
+\code{\link[=design_reduce]{design_reduce()}}
 }

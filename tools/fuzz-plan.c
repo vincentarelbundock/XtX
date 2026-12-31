@@ -136,8 +136,14 @@ static int follow(const int *p, int size, xtx_value *first, int *computed, int i
             case XTX_STEP_AGAIN: return 1;
             case XTX_STEP_SELECTION:
                 NEED(a[0], "missing selection design");
-                for (int j = 1; j < len; j++) set[sets++] = a[j];
-                own = sets;
+                for (int j = 1; j < len; j++) {
+                    int op = kind(a[j]);
+                    if (op != XTX_OP_SELECTION && (j == 1 || j != len - 1 ||
+                        (op != XTX_OP_DIAGONAL && op != XTX_OP_GRAM_DIAGONAL)))
+                        fail("invalid selection reader", a[j], p, size);
+                    set[sets++] = a[j];
+                }
+                own = sets - (kind(a[len - 1]) != XTX_OP_SELECTION);
                 break;
             case XTX_STEP_STREAM:
             case XTX_STEP_CONTRACTION:
@@ -261,6 +267,18 @@ int main(int argc, char **argv)
                 state[i] |= XTX_OP_REQUESTED | XTX_OP_DONE;
                 first[i] = value[i] = outside[-1 - PICK(D, X_VECTOR, NUMBER, WHOLE, MATRIX)];
             }
+        }
+        /* Exercise both reader orders and refusal of a shared traversal. */
+        if (n >= 3 && !draw(32)) {
+            m = at[n-3];
+            int first_diag = draw(2);
+            operation(n-3, XTX_OP_GRAM, 1, D, 0);
+            operation(n-2, first_diag ? XTX_OP_DIAGONAL : XTX_OP_SELECTION, 1, n-3, 0);
+            operation(n-1, first_diag ? XTX_OP_SELECTION : XTX_OP_DIAGONAL, 1, n-3, 0);
+            state[n-3] = 0;
+            state[n-2] = state[n-1] = XTX_OP_REQUESTED;
+            memset(value + n-3, 0, 3 * sizeof(*value));
+            memset(first + n-3, 0, 3 * sizeof(*first));
         }
         for (plans = 0; again;) {
             int *p = xtx_plan(n, m, graph, state, OUTSIDE, outside, value, recycle, stage, &size);

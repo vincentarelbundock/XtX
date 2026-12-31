@@ -440,14 +440,22 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
 typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
 static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
 
-typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; } gram_job;
+typedef struct {
+    const sctx *S;
+    const double *w, *Y;
+    int K, T;
+    double *G, *rhs;
+    int ok;
+    const xtx_square *squares;
+    int count;
+} gram_job;
 static void do_gram(void *v)
 {
     gram_job *a = v;
     if (a->rhs)
-	a->ok = xtx_core_struct_pair(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs);
+	a->ok = xtx_core_struct_multi(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs, a->squares, a->count);
     else
-	xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G);
+	xtx_core_struct_gram(a->S, a->w, a->T, a->G);
 }
 
 typedef struct { const sctx *S; int G, Q; } rows_job;
@@ -888,11 +896,14 @@ fail:
 
 static PyObject *py_gram(PyObject *self, PyObject *args)
 {
-    int nthreads, K, pair = 0;
+    int nthreads, K, count = 0;
+    PyObject *ranges = NULL, *squares = NULL;
+    xtx_square *sq = NULL;
     PyObject *w_o, *Y_o, *out = NULL, *rhs = NULL;
     PyArrayObject *w = NULL, *Y = NULL;
     const design *D;
-    if (!PyArg_ParseTuple(args, "O&OOi|p", a_design, &D, &w_o, &Y_o, &nthreads, &pair)) return NULL;
+    if (!PyArg_ParseTuple(args, "O&OOi|O!", a_design, &D, &w_o, &Y_o, &nthreads,
+                          &PyTuple_Type, &ranges)) return NULL;
     Py_ssize_t n = D->S.n;
     int p = D->S.p;
     if (w_o != Py_None) {
@@ -901,15 +912,56 @@ static PyObject *py_gram(PyObject *self, PyObject *args)
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
     if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!pair && (K > INT_MAX - p || K > INT_MAX - D->S.nt)) {
-	PyErr_SetString(PyExc_OverflowError, "too many response columns");
-	goto fail;
+    if (ranges && PyTuple_GET_SIZE(ranges)) {
+        /* Only the requested disjoint response blocks have destinations.
+           Validate without adding the offsets until each range fits. */
+        Py_ssize_t m = PyTuple_GET_SIZE(ranges);
+        if (m > K) {
+            PyErr_SetString(PyExc_ValueError, "invalid response square request");
+            goto fail;
+        }
+        count = (int) m;
+        sq = PyMem_Calloc(count, sizeof(*sq));
+        if (!sq) { PyErr_NoMemory(); goto fail; }
+        int end = 0;
+        double area = 0;
+        for (int i = 0; i < count; i++) {
+            PyObject *range = PyTuple_GET_ITEM(ranges, i);
+            int first, q;
+            if (!PyTuple_Check(range)) {
+                PyErr_SetString(PyExc_TypeError, "expected (first, width) for each response square");
+                goto fail;
+            }
+            if (!PyArg_ParseTuple(range, "ii", &first, &q)) goto fail;
+            if (first < end || first >= K || q < 1 || q > K - first) {
+                PyErr_SetString(PyExc_ValueError, "invalid response square range");
+                goto fail;
+            }
+            end = first + q;
+            area += (double) q * q;
+            sq[i].first = first;
+            sq[i].width = q;
+        }
+        /* The core needs at least one accumulator covering every square.
+           Decline before allocating any output when that cannot fit. */
+        if (area * sizeof(double) > XTX_RED_MAX_BYTES) {
+            out = Py_NewRef(Py_None);
+            goto done;
+        }
+        squares = PyTuple_New(count);
+        if (!squares) goto fail;
+        for (int i = 0; i < count; i++) {
+            npy_intp shape[2] = {sq[i].width, sq[i].width};
+            PyObject *z = PyArray_EMPTY(2, shape, NPY_FLOAT64, 1);
+            if (!z) goto fail;
+            PyTuple_SET_ITEM(squares, i, z);
+            sq[i].out = PyArray_DATA((PyArrayObject *) z);
+        }
     }
-    int width = pair ? p : p + K;
-    npy_intp dims[2] = {width, width};
+    npy_intp dims[2] = {p, p};
     out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!out) goto fail;
-    if (pair) {
+    if (Y) {
 	dims[1] = K;
 	rhs = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
 	if (!rhs) goto fail;
@@ -919,17 +971,23 @@ static PyObject *py_gram(PyObject *self, PyObject *args)
 	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
 	double *G = (double *) PyArray_DATA((PyArrayObject *) out);
 	double *B = rhs ? (double *) PyArray_DATA((PyArrayObject *) rhs) : NULL;
-	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1};
+	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1, sq, count};
 	if (run_core(do_gram, &job) < 0) goto fail;
 	if (!job.ok) {
 	    Py_CLEAR(rhs);
+	    Py_CLEAR(squares);
 	    Py_SETREF(out, Py_NewRef(Py_None));
 	}
     }
+done:
     Py_XDECREF(w);
     Py_XDECREF(Y);
+    PyMem_Free(sq);
+    if (squares) return Py_BuildValue("NNN", out, rhs, squares);
     return rhs ? Py_BuildValue("NN", out, rhs) : out;
 fail:
+    PyMem_Free(sq);
+    Py_XDECREF(squares);
     Py_XDECREF(w);
     Py_XDECREF(Y);
     Py_XDECREF(rhs);
@@ -1422,33 +1480,38 @@ typedef struct {
     const sctx *S;
     const double *X;
     xtx_len n, rs, cs;
-    const int *pairs;
+    int *pairs;
     int count, threads, p, moments;
-    double *out;
+    double *out, *diagonal;
 } gram_pairs_job;
 
 static void do_gram_pairs(void *v)
 {
     gram_pairs_job *a = v;
+    int *left = a->pairs, *right = left + a->count;
+    int *gather = xtx_alloc(a->count, sizeof(int));
+    int k = xtx_gram_coordinates(left, right, a->count, gather);
+    double *values = xtx_alloc(k, sizeof(double));
     if (a->X) {
-        xtx_dense_gram_pairs(a->X, a->n, a->p, a->rs, a->cs, a->pairs,
-            a->pairs + a->count, a->count, a->threads, a->out);
-        return;
+        xtx_dense_gram_pairs(a->X, a->n, a->p, a->rs, a->cs, left, right, k, a->threads, values);
+    } else if (!a->moments ||
+               !xtx_core_struct_projection(a->S, left, right, k, a->threads, values, a->diagonal)) {
+        /* Numeric dots and sparse rows only populate the selected pairs. */
+        a->diagonal = NULL;
+        xtx_rows *rows = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
+        xtx_jrows J;
+        xtx_jrows_init(&J, rows, NULL, a->S->n, NULL, NULL, a->S->n);
+        xtx_rows_gram_pairs(&J, left, right, k, a->threads, values);
     }
-    /* Like gram(), the Python caller has checked structured eligibility. */
-    if (a->moments && xtx_core_struct_pairs(a->S, a->pairs, a->pairs + a->count,
-                                             a->count, a->threads, a->out)) return;
-    xtx_rows *rows = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
-    xtx_jrows J;
-    xtx_jrows_init(&J, rows, NULL, a->S->n, NULL, NULL, a->S->n);
-    xtx_rows_gram_pairs(&J, a->pairs, a->pairs + a->count, a->count, a->threads, a->out);
+    for (int i = 0; i < a->count; i++) a->out[i] = values[gather[i]];
 }
 
 static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
 {
     gram_pairs_job job = {0};
-    PyObject *x, *indices, *out = NULL;
-    if (!PyArg_ParseTuple(args, "OOi|p", &x, &indices, &job.threads, &job.moments)) return NULL;
+    int diagonal = 0;
+    PyObject *x, *indices, *out = NULL, *diag = NULL;
+    if (!PyArg_ParseTuple(args, "OOi|pp", &x, &indices, &job.threads, &job.moments, &diagonal)) return NULL;
     if (PyArray_Check(x)) {
         PyArrayObject *X = (PyArrayObject *)x;
         if (PyArray_NDIM(X) != 2 || PyArray_DIM(X, 1) > INT_MAX || PyArray_TYPE(X) != NPY_DOUBLE ||
@@ -1468,7 +1531,7 @@ static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
         job.p = job.S->p;
     }
     PyArrayObject *pairs = (PyArrayObject *)PyArray_FromAny(indices, PyArray_DescrFromType(NPY_INT32),
-        2, 2, NPY_ARRAY_CARRAY_RO | NPY_ARRAY_ENSURECOPY, NULL);
+        2, 2, NPY_ARRAY_CARRAY | NPY_ARRAY_ENSURECOPY, NULL);
     if (!pairs) return NULL;
     npy_intp count = PyArray_DIM(pairs, 1);
     if (PyArray_DIM(pairs, 0) != 2 || count > INT_MAX) {
@@ -1484,6 +1547,12 @@ static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(1, &count, NPY_FLOAT64, 0);
     if (out && count) {
+        if (diagonal && job.S && job.moments) {
+            npy_intp p = job.p;
+            diag = PyArray_EMPTY(1, &p, NPY_FLOAT64, 0);
+            if (!diag) { Py_CLEAR(out); goto done; }
+            job.diagonal = PyArray_DATA((PyArrayObject *)diag);
+        }
         job.count = (int)count;
         job.threads = threads_of(job.threads);
         job.out = PyArray_DATA((PyArrayObject *)out);
@@ -1491,6 +1560,8 @@ static PyObject *py_gram_pairs(PyObject *self, PyObject *args)
     }
 done:
     Py_DECREF(pairs);
+    if (!job.diagonal || !out) Py_CLEAR(diag);
+    if (out && diagonal) return Py_BuildValue("NN", out, diag ? diag : Py_NewRef(Py_None));
     return out;
 }
 
@@ -3589,13 +3660,25 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
     return out;
 }
 
-/* values: a list of None or (type, ndim, rows, cols, design, scale) */
+/* Re-read array headers on each plan. Shape and dtype can change after
+   recording, and no data scan or coercion is needed for scheduling. */
 static int plan_values(PyObject *list, xtx_value *v)
 {
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(list); i++) {
 	PyObject *t = PyList_GET_ITEM(list, i);
 	v[i] = (xtx_value) {0};
 	if (t == Py_None) continue;
+	if (PyArray_CheckExact(t)) {
+	    PyArrayObject *a = (PyArrayObject *)t;
+	    int n = PyArray_NDIM(a), k = PyArray_TYPE(a);
+	    if (n > 2) continue;
+	    v[i].type = k == NPY_DOUBLE && PyArray_ISNOTSWAPPED(a) ? XTX_VALUE_DOUBLE :
+		PyTypeNum_ISINTEGER(k) ? XTX_VALUE_INTEGER : k == NPY_BOOL ? XTX_VALUE_LOGICAL : XTX_VALUE_OTHER;
+	    v[i].ndim = n;
+	    v[i].rows = n ? PyArray_DIM(a, 0) : 1;
+	    v[i].cols = n == 2 ? PyArray_DIM(a, 1) : 1;
+	    continue;
+	}
 	if (!PyTuple_Check(t) || !PyArg_ParseTuple(t, "iinnii", &v[i].type, &v[i].ndim, &v[i].rows, &v[i].cols, &v[i].design, &v[i].scale))
 	    return -1;
     }
@@ -3826,11 +3909,19 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
     return 0;
 }
 
+/* fold_array pins an aligned contiguous double array in either order.
+   A singleton dimension can use either convention. */
+static xtx_dense_input dense_input(PyArrayObject *x)
+{
+    return (xtx_dense_input){PyArray_DATA(x), !PyArray_IS_F_CONTIGUOUS(x)};
+}
+
 /* A compiled row expression borrows only buffers pinned by the caller.
    No Python operation occurs on the worker threads. */
 typedef struct {
     const sctx *S;
-    const double *matrix, *b;
+    xtx_dense_input matrix;
+    const double *b;
     xtx_len n;
     int p, order, threads, ok;
     xtx_expr_program program;
@@ -3849,7 +3940,7 @@ static void do_expr(void *v)
                               a->outputs, a->kind, a->kind + a->outputs, a->dest, a->threads);
         return;
     }
-    if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
+    if ((a->matrix.data && !xtx_core_safe_product(a->matrix.data, a->n * a->p)) ||
         (a->b && !xtx_core_safe_product(a->b, a->p))) return;
     xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
     if (!tiles) return;
@@ -3868,7 +3959,7 @@ static void do_expr(void *v)
 
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
-    int p, g, h, sum, threads, width;
+    int p, g, h, sum, threads;
     PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
     PyArrayObject *ops, *panel = NULL;
     PyObject *stored = NULL;
@@ -3902,7 +3993,10 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
                        (int) count, values, NULL, lengths, g, h, sum)) goto done;
     if (job.program.uses_eta && b == Py_None) goto done;
     if (!D) {
-        if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
+        PyArrayObject *a = fold_array(x);
+        if (!a || hold(&refs,a) < 0) goto done;
+        if (PyArray_NDIM(a) != 2 || PyArray_DIM(a,0) != n || PyArray_DIM(a,1) != p) goto done;
+        job.matrix = dense_input(a);
     } else job.S = &D->S;
     if (doubles(&refs, b, p, NULL, "beta", &job.b) < 0) goto done;
     job.n = n;
@@ -3965,7 +4059,7 @@ done:
     return out;
 }
 
-typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
+typedef struct { xtx_dense_input X, V; const double *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
 typedef struct {
     const sctx *S;
     const double *X, *R;
@@ -4049,8 +4143,8 @@ static PyObject *py_dense_quad(PyObject *self, PyObject *args)
     const double *b;
     int nthreads;
     if (!PyArg_ParseTuple(args, "OOi|O", &X_o, &V_o, &nthreads, &b_o)) return NULL;
-    X = as_array(X_o, NPY_FLOAT64, 1, 1);
-    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
+    X = fold_array(X_o);
+    V = X ? fold_array(V_o) : NULL;
     if (!V) goto done;
     if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
 	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
@@ -4060,7 +4154,7 @@ static PyObject *py_dense_quad(PyObject *self, PyObject *args)
     if (doubles(&h, b_o, PyArray_DIM(X, 1), NULL, "b", &b) < 0) goto done;
     npy_intp n = PyArray_DIM(X, 0);
     if (!(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)) || (b && !(xb = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)))) goto done;
-    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), b, n, (int) PyArray_DIM(X, 1),
+    dquad_job job = {dense_input(X), dense_input(V), b, n, (int) PyArray_DIM(X, 1),
 		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) q),
 		     b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL};
     if (run_core(do_dense_quad, &job) < 0) goto done;
@@ -4446,7 +4540,7 @@ static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
-    {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
+    {"gram", py_gram, METH_VARARGS, "X'WX, optional X'WY and requested response squares."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},

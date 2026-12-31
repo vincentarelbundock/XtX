@@ -6,7 +6,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import quadratic_diagonal
+from XtX._design import quadratic_diagonal
 from test_remote import FORMULAS, _frame, _load, _same
 
 duckdb = pytest.importorskip("duckdb")
@@ -299,7 +299,7 @@ def test_new_level_in_the_rows_of_a_column(formula):
         E = np.asarray(design_matrix(formula, d))
         b = np.arange(1., D.p + 1)
         uses = [lambda D: D @ b, lambda D: D @ np.eye(D.p)[:, -1:], lambda D: D.sum(axis=1),
-                lambda D: XtX.quadratic_diagonal(D, np.eye(D.p))]
+                lambda D: XtX._design.quadratic_diagonal(D, np.eye(D.p))]
         # not in the rows of the design: `x` is missing, or the filter leaves the row out
         con.execute("UPDATE d SET f = 'new', g = 'new', k = 99, x = NULL WHERE id = 7")
         np.testing.assert_allclose((D @ b).to_frame("id").sort_values("id")[".fitted"], np.delete(E @ b, 7))

@@ -66,9 +66,9 @@
 #'   the call). `by` is not for remote designs.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
-#'   groups of rows, or weighted, are [design_statistic()]. The diagonals of
-#'   `X V X'` and of `crossprod(x, weights = w)` are [quadratic_diagonal()]
-#'   and [gram_diagonal()].
+#'   groups of rows, or weighted, are [design_statistic()]. For in-memory diagonals use
+#'   `design_fuse({diag(x %*% V %*% t(x))})` or
+#'   `design_fuse({diag(crossprod(x, weights = w))})`.
 #' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
 #'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
 #'   `group` can also be a grouping made by [design_groups()] or, remotely,
@@ -135,8 +135,7 @@
 #' one column. The other operations compute with `x`: results column by
 #' column (`crossprod()`, `colSums()`, [design_statistic()]) are those of `x` at the columns `j`, and cost what
 #' they cost on `x` (except blocks of `crossprod()` of a wide design,
-#' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
-#' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
+#' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`) take zeros for the other columns, and in memory a
 #' row where another column is not finite comes from its dense row, so
 #' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
 #' the columns of a fit that are not aliased, `D[, !is.na(coef(fit))]`, stay
@@ -317,8 +316,8 @@
 #' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
 #'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
 #'   `DBI::SQL()` expression: the groups in the order of
-#'   [design_groups()]); the weighted sums of squares of the columns, [gram_diagonal()].
-#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and [quadratic_diagonal()]: a remote column (see [design_methods]),
+#'   [design_groups()]).
+#' * `D %*% beta`, `rowSums(D)` and `rowMeans(D)`: a remote column (see [design_methods]),
 #'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;
 #'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`

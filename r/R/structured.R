@@ -74,11 +74,8 @@ xtx_struct_info <- function(d) {
 ## t(X) %*% diag(w) %*% X, w NULL or finite. The moments are by cell of
 ## the union of each pair of terms' factors and are contracted with the
 ## factors' contrasts one at a time, in C (gram_block() in src/structured.c).
-## With Y (a finite double vector or n x K matrix within the bounds of the
-## design's numeric inputs, see xtx_struct_ok()), that of [X Y], in the
-## same pass: X'WX, X'WY and Y'WY.
-xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
-    .Call(C_xtx_struct_gram, d, w, Y, design_threads())
+xtx_struct_gram <- function(d, w = NULL) {
+    .Call(C_xtx_struct_gram, d, w, design_threads())
 }
 
 ## The products below are finished in the C core (src/contract.c): the

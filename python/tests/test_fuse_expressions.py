@@ -24,8 +24,8 @@ model_matrix = pytest.importorskip("formulaic").model_matrix
 # result, isinstance(x, np.ndarray), x.__class__, np.isscalar(x), and the identity of a truth value, x is True.
 EXPRESSIONS = """
 M.T @ M; M.T @ y; M.crossprod(weights=w); (w * M).T @ y; M @ beta; M.sum(axis=0); M.mean(axis=0); M.sum(axis=1);
-M.mean(axis=1); M.T @ np.asarray(M); qr(M).rank; qr(M).coef(y); qr(M).fitted(y); quadratic_diagonal(M, V);
-gram_diagonal(M); gram_operator(M).mult(beta); design_finite(M); g.T @ M; design_statistic(M, "mean", by=g);
+M.mean(axis=1); M.T @ np.asarray(M); qr(M).rank; qr(M).coef(y); qr(M).fitted(y); np.diag(M @ V @ M.T);
+np.diag(M.crossprod(weights=w)); gram_operator(M).mult(beta); design_finite(M); g.T @ M; design_statistic(M, "mean", by=g);
 design_statistic(y, "nobs", by=g); g @ design_statistic(M, "mean", by=g).values; g.T @ np.asarray(M);
 design_reduce(M, lambda X, y: dict(a=X.T @ X, b=X.T @ y), y); design_reduce(M, lambda X: X.T @ X);
 design_reduce(M, lambda X: X.crossprod()); np.asarray(M); M[:10, :]; M[:, [1, 2]].T @ M[:, [1, 2]];
