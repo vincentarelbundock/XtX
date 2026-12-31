@@ -19,3 +19,7 @@ Reproduction with focused Python tests extracted into .dispatch (pytest -k 'unce
 QR port uses only the reviewed QR hunks of ae577925, e520a60d and f54abf52, including host registration. Sampled values choose shifts, terms prove the transform. Removed internal prototype checks with their retired C entry points. Preserved the actual transform, rank and variance assertions and added weighted and unweighted large-offset predictions against LAPACK. No planner changes.
 
 R install flagged a stale QR caller. Updated primitives_lookup.R in the QR commit. Renamed arguments pass through the primitive's original call in grouped crossprod and both tcrossprod methods. Bound numeric columns retain design dispatch. A dense subset with another design uses ordinary column arithmetic to avoid extra model attributes. Initial overlapping library reinstalls interfered with subprocess checks. Isolated make test 27500 results without failures and make py-test 3281 passed, 349 skipped. Focused remote QR 509, centering 169, weights 214 passed.
+
+## 2. Contracts before dispatch changes
+
+New tinytest file 256 checks and pytest file 21 tests green with explicit known failures. Exclude QR's extra moments attribute only. Python row scaling already works on the database when followed by a reduction. Its audit attempted np.asarray of an uncollected relation. Retain existing route tests while G1 is unresolved. More contrast, two-way and new-data cases to add.
