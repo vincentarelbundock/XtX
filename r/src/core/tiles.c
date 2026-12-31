@@ -957,6 +957,9 @@ static double evaluate_expr(const xtx_expr_program *p, xtx_len first, int n,
                 EXPR_OP(EXPM1, expm1(x[i]));
                 EXPR_OP(SQRT, sqrt(x[i]));
                 EXPR_OP(ABS, fabs(x[i]));
+                /* A captured reciprocal can round to zero before log()
+                   or division. Its host warning must remain observable.
+                   EXPIT instead preserves representable negative tails. */
                 EXPR_OP(PLOGIS, 1.0 / (1.0 + exp(-x[i])));
                 EXPR_OP(SIGN, (x[i] > 0) - (x[i] < 0));
                 EXPR_OP(LT, x[i] < y[i]);
@@ -1014,10 +1017,10 @@ static double expr_pass(const xtx_tiles *tiles, const double *beta, int threads,
     return value;
 }
 
-/* Ordinary blocks have a host fallback. Prepared functions can retry
-   a failed step in bounded bands. Domain and overflow errors still fail. */
+/* Every row program uses the same projection and range policy. The
+   host decides whether to fall back or report a failed calculation. */
 double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
-                    const xtx_expr_program *program, double *g, double *H, int prepared)
+                    const xtx_expr_program *program, double *g, double *H)
 {
     if (!tiles || !program || !program->nodes || program->n != tiles->n ||
         (program->uses_eta && !beta) || (program->g >= 0 && !g) || (program->h >= 0 && !H))
@@ -1034,15 +1037,15 @@ double xtx_expr_run(const xtx_tiles *tiles, const double *beta, int threads,
     }
     plan layout = *tiles;
     layout.expr = program;
-    /* For prepared numeric terms, keep projection order and panel height
+    /* For numeric terms, keep projection order and panel height
        fixed when selecting outputs, even under cancellation. */
-    if (prepared && !layout.general && !layout.group && !layout.indexed) {
+    if (!layout.general && !layout.group && !layout.indexed) {
         layout.structured = 0;
         int rows = xtx_block_rows(p+3,XTX_BLAS_PANEL);
         if (layout.rows > rows) layout.rows = rows;
     }
     double value = expr_pass(&layout,beta,threads,-1,g,H);
-    if (!isfinite(value) && prepared && g) {
+    if (!isfinite(value) && g) {
         value = expr_pass(&layout,beta,threads,0,g,H);
         if (!isfinite(value)) return NAN;
         double *dg = xtx_alloc(p,sizeof(double));

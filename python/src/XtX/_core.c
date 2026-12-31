@@ -3864,7 +3864,7 @@ typedef struct {
     xtx_len n;
     int p, order, threads, ok;
     xtx_expr_program program;
-    int prepared, validated_dense;
+    int validated_dense;
     double *gram, *rhs, value;
 } expr_job;
 
@@ -3874,7 +3874,7 @@ static void do_expr(void *v)
     xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order,
                                     a->S != NULL || a->validated_dense);
     if (!tiles) return;
-    a->value = xtx_expr_run(tiles, a->b, a->threads, &a->program, a->rhs, a->gram, a->prepared);
+    a->value = xtx_expr_run(tiles, a->b, a->threads, &a->program, a->rhs, a->gram);
     a->ok = isfinite(a->value);
 }
 
@@ -3889,8 +3889,8 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     held refs = {0};
     expr_job job = {0};
     (void) self;
-    if (!PyArg_ParseTuple(args, "OOO!O!iiii|p", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads, &job.prepared)) return NULL;
+    if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
+                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
     /* args pins the capsule, which owns the validated array. */
     if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
         x = PyCapsule_GetPointer(x, dense_snapshot_name);

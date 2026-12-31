@@ -610,9 +610,9 @@ int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
                   int inputs, const double *const *values, const int *const *integers,
                   const xtx_len *lengths, int g, int h, int sum);
 /* Run a checked row program. Return NaN for invalid operands or results.
-   Only prepared functions retry tiny derivative multipliers in bands. */
+   Retry tiny derivative multipliers in bands for all programs. */
 double xtx_expr_run(const xtx_tiles *, const double *beta, int threads,
-                    const xtx_expr_program *, double *g, double *H, int prepared);
+                    const xtx_expr_program *, double *g, double *H);
 
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,

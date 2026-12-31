@@ -56,3 +56,53 @@ expect_equal(pair(D, TRUE, wi), pair(D, rep(1, n), wi))
 expect_null(pair(D, wi, replace(yi, n, NA)))
 expect_null(pair(D, replace(wi, n, NA_integer_), yi))
 expect_null(pair(D, wi, factor(wi)))
+
+local({
+    old <- options(xtx.threads = 1L, xtx.graph_tiles = TRUE)
+    on.exit(options(old))
+
+    ## A subnormal shared by all three roots needs scaled products but
+    ## must enter the sum unchanged. A sum alone needs no product storage.
+    M <- matrix(1, 2L, 1L)
+    tiny <- 2^-1050
+    selected <- function(roots) {
+        .Call(XtX:::C_xtx_graph_tiles, M, NULL, c(2L, 0L, -1L),
+              list(c(tiny, tiny)), roots, nrow(M), 1L)
+    }
+    expect_identical(selected(c(-1L, -1L, 0L)), list(value = 2 * tiny))
+    expect_identical(selected(c(0L, 0L, 0L)),
+                     list(value = 2 * tiny, gradient = 2 * tiny, info = matrix(2 * tiny)))
+    expect_identical(selected(c(-1L, 0L, -1L))$info, matrix(2 * tiny))
+
+    ## Compare with the host on both sides of exp(-eta) overflow. A
+    ## tolerance on the unscaled values would silently accept zero.
+    for (eta in c(-709, -710, -720)) {
+        z <- run(M, eta, c(1L, -1L, -1L, 15L, 0L, -1L), list(), c(1L, 1L, 1L))
+        ref <- 2 * stats::plogis(eta)
+        expect_identical(z$value, ref)
+        expect_identical(z$rhs, matrix(ref))
+        expect_identical(z$gram, matrix(ref))
+    }
+
+    ## A numeric formula used to switch projection order when the Gram
+    ## matrix was requested. Confirm both blocks actually ran the tile.
+    d <- data.frame(x1 = rep(1, 30), x2 = 1, x3 = 1, x4 = 1)
+    X <- design_matrix(~ x1 + x2 + x3 + x4, d)
+    b <- c(1, 1e16, -1e16, 0, 0)
+    w <- rep(1, nrow(X))
+    both <- function(gram) design_fuse({
+        u <- exp(X %*% b)
+        rhs <- crossprod(X, u)
+        value <- sum(u)
+        ans <- if (gram) list(rhs = rhs, value = value, G = crossprod(X, X * w)) else list(rhs = rhs, value = value)
+        plan <- design_explain(ans, analyze = TRUE)
+        stopifnot("tiled row expressions" %in% plan$optimizations)
+        ans
+    })
+    expect_identical(both(FALSE), both(TRUE)[c("rhs", "value")])
+
+    ## Invalid arithmetic still falls back to ordinary R, with its warning.
+    b <- c(-1, 0, 0, 0, 0)
+    expect_warning(bad <- design_fuse({ crossprod(X, sqrt(X %*% b)) }), "NaNs produced")
+    expect_true(all(is.nan(bad)))
+})

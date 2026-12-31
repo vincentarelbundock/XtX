@@ -96,16 +96,14 @@ local({
     ## A constant weight with no active projection still needs a safe
     ## design on every worker, including the final partial panel.
     M <- matrix(1, 65539L, 3L)
-    run <- function(prepared) {
+    run <- function() {
         .Call(XtX:::C_xtx_graph_tiles, M, NULL, c(2L, 0L, -1L),
-              list(1), c(-1L, 0L, -1L), nrow(M), 4L, prepared)
+              list(1), c(-1L, 0L, -1L), nrow(M), 4L)
     }
-    for (prepared in c(FALSE, TRUE)) {
-        for (x in c(NaN, 1e-300, 1e300)) {
-            M[nrow(M), 3L] <- x
-            expect_null(run(prepared))
-        }
-        M[nrow(M), 3L] <- 1
-        expect_equal(run(prepared)$info, matrix(nrow(M), 3L, 3L))
+    for (x in c(NaN, 1e-300, 1e300)) {
+        M[nrow(M), 3L] <- x
+        expect_null(run())
     }
+    M[nrow(M), 3L] <- 1
+    expect_equal(run()$info, matrix(nrow(M), 3L, 3L))
 })

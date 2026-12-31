@@ -47,7 +47,7 @@ for shift in (0., 2.):
         for j in ((0, 1) if i % 2 else (1, 0)):
             code = (old, ops)[j]
             start = perf_counter()
-            result = _core.tile_expr(X, beta, code, inputs, g, h, total, 1, True)
+            result = _core.tile_expr(X, beta, code, inputs, g, h, total, 1)
             elapsed = 1000 * (perf_counter() - start)
             assert result is not None
             if i:

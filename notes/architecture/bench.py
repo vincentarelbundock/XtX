@@ -89,7 +89,7 @@ if "native" in methods:
         mask = 3 if output == "full" else 1
         ops, active, uses_beta, g, h, total = variants[mask - 1]
         args = tuple(inputs[j] for j in active)
-        bound[output] = (matrix, b if uses_beta else None, ops, args, g, h, total, threads, True)
+        bound[output] = (matrix, b if uses_beta else None, ops, args, g, h, total, threads)
 
 
 calls = dict(dispatch=dispatch, block=block, prepared=prepared)

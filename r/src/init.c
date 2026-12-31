@@ -20,7 +20,7 @@ SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_compile_recipe(SEXP, SEXP, SEXP);
 SEXP xtx_snapshot(SEXP);
 SEXP xtx_dense_snapshot(SEXP);
-SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
 
 /* The process that loaded the package (0 when it was itself forked, see
@@ -88,7 +88,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_compile_recipe", (DL_FUNC) &xtx_compile_recipe, 3},
     {"xtx_snapshot", (DL_FUNC) &xtx_snapshot, 1},
     {"xtx_dense_snapshot", (DL_FUNC) &xtx_dense_snapshot, 1},
-    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 8},
+    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
     {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},

@@ -67,7 +67,7 @@ xtx_own_rows <- function(X, fixed = list()) {
             inputs <- c(fixed, values[rows], plan$constants)
             b <- if (code$uses_beta) as.double(beta)
             ans <- .Call(C_xtx_graph_tiles, X, b, code$ops, inputs[code$slots],
-                         code$roots, n, design_threads(), TRUE)
+                         code$roots, n, design_threads())
             if (is.null(ans)) {
                 stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
             }

@@ -357,7 +357,7 @@ def _own_rows(X, fixed=None):
             b = _column(values[beta], p, beta)
             inputs = frozen + tuple(_column(values[k], n, k) for k in rows) + literals
             args = tuple(_bind(inputs[i]) for i in active)
-            result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads(), True)
+            result = _core.tile_expr(matrix, _bind(b) if uses_beta else None, ops, args, g, h, total, n_threads())
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

@@ -79,7 +79,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
                       SEXP rhs, SEXP weights, SEXP V, int keep_q,
-                      const xtx_expr_program *program, int prepared)
+                      const xtx_expr_program *program)
 {
     int objective = program || !isNull(beta), structured = 0;
     struct { int n, p; const double *matrix; } a = {0};
@@ -88,7 +88,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     int np = 0;
     panel_cache cache = {R_NilValue,&np};
     int verified_dense = 0;
-    if (program && prepared && TYPEOF(x) == EXTPTRSXP) {
+    if (program && TYPEOF(x) == EXTPTRSXP) {
         /* Serialization drops the address. A restored payload is usable,
            but must pass the same tile checks as any borrowed matrix. */
         void *addr = R_ExternalPtrAddr(x);
@@ -198,7 +198,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
     const double *b = isNull(beta) ? NULL : REAL_RO(beta);
     double value = program
-        ? xtx_expr_run(tiles,b,threads,program,g,H,prepared)
+        ? xtx_expr_run(tiles,b,threads,program,g,H)
         : xtx_tiles_collect(tiles,b,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
         diagonal || curvature || z.by || !objective ? &z : NULL);
@@ -218,13 +218,13 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!fn) error("Missing tile callback");
     if (!threads) threads = namespace_int("design_threads",NULL);
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,NULL,0);
+                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,NULL);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,NULL,0);
+                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,NULL);
 }
 
 /* Copy numeric payloads into ordinary storage. An ALTREP duplicate can
@@ -357,7 +357,7 @@ SEXP xtx_compile_recipe(SEXP code, SEXP outputs_in, SEXP count)
 /* Both producers supply flat triples and roots (gradient, Gram, sum).
    An absent root is -1. The core checks all instruction references. */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
-                     SEXP rows, SEXP threads, SEXP recipe)
+                     SEXP rows, SEXP threads)
 {
     if (!isInteger(ops) || isArray(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX ||
         XLENGTH(ops)%3 || TYPEOF(inputs)!=VECSXP || XLENGTH(inputs)>XTX_EXPR_MAX ||
@@ -384,11 +384,10 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
         return R_NilValue;
     /* Order zero needs no gradient or Gram storage. At order two the
        engine also uses a scratch gradient, zero when the RHS is absent. */
-    int prepared = asLogical(recipe) == TRUE;
-    int order = program.h >= 0 ? 2 : (program.g >= 0 || !prepared ? 1 : 0);
+    int order = program.h >= 0 ? 2 : program.g >= 0;
     return tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
                      NULL,NULL,0,0,R_NilValue,0,R_NilValue,R_NilValue,R_NilValue,0,
-                     &program,prepared);
+                     &program);
 }
 
 SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
