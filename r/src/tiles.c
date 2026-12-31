@@ -277,29 +277,13 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         by = INTEGER_RO(codes);
     }
     const int *r = INTEGER_RO(results);
-    R_xlen_t width[XTX_EXPR_MAX];
-    for (int i = 0; i < nr; i++) {
-        int left = r[6*i+1], right = r[6*i+2], root = r[6*i+3];
-        if (root < 0 || root >= nodes) goto decline;
-        if (left == XTX_ROW_OUTPUT) {
-            if (by || right != -1) goto decline;
-            width[i] = d[0].n;
-            continue;
-        }
-        if (left < -1 || left >= nd || right < -1 || right >= nd ||
-            (left < 0 && right >= 0)) goto decline;
-        width[i] = left < 0 ? 1 : d[left].p;
-        if (right >= 0) {
-            if (width[i] > R_XLEN_T_MAX / d[right].p) goto decline;
-            width[i] *= d[right].p;
-        }
-        if (by && (width[i] > INT_MAX || width[i] > R_XLEN_T_MAX / G)) goto decline;
-    }
     SEXP out = PROTECT(allocVector(VECSXP,nr)); np++;
     for (int i = 0; i < nr; i++) {
-        int left = r[6*i+1], right = r[6*i+2];
-        SEXP value = by ? allocMatrix(REALSXP,G,(int)width[i]) :
-            right >= 0 ? allocMatrix(REALSXP,d[left].p,d[right].p) : allocVector(REALSXP,width[i]);
+        xtx_row_shape shape;
+        if (!xtx_result_shape(&shape,r+6*i,nd,d,nodes,by ? G : 0) ||
+            shape.width > R_XLEN_T_MAX / G || shape.cols > INT_MAX) goto decline;
+        SEXP value = shape.rank == 2 ? allocMatrix(REALSXP,(int)shape.rows,(int)shape.cols)
+                                     : allocVector(REALSXP,shape.rows);
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
     if (!xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G))
@@ -307,12 +291,13 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     /* The core stores each group contiguously. In R each row of the
        returned matrix is one group, with products flattened by column. */
     if (by && G > 1) for (int i = 0; i < nr; i++) {
-        if (width[i] == 1) continue;
-        SEXP value = PROTECT(allocMatrix(REALSXP,G,(int)width[i]));
+        int width = ncols(VECTOR_ELT(out,i));
+        if (width == 1) continue;
+        SEXP value = PROTECT(allocMatrix(REALSXP,G,width));
         double *dst = REAL(value);
         for (int g = 0; g < G; g++)
-            for (R_xlen_t j = 0; j < width[i]; j++)
-                dst[j*G + g] = buffers[i][g*width[i] + j];
+            for (R_xlen_t j = 0; j < width; j++)
+                dst[j*G + g] = buffers[i][(R_xlen_t)g*width + j];
         SET_VECTOR_ELT(out,i,value);
         UNPROTECT(1);
     }

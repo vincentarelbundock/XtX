@@ -538,6 +538,29 @@ typedef struct {
 } xtx_row_input;
 
 enum { XTX_ROW_OUTPUT = -2 }; /* emit each row instead of summing */
+/* Validate the axes before either binding indexes its design array.
+   A grouped result has one flattened product per group. */
+static inline int xtx_row_axes(const int *r, int nd, int nodes)
+{
+    int a = r[1], b = r[2];
+    return a >= XTX_ROW_OUTPUT && a < nd && b >= -1 && b < nd &&
+           (a >= 0 || b < 0) && r[3] >= 0 && r[3] < nodes;
+}
+
+typedef struct { xtx_len rows, cols, width; int rank; } xtx_row_shape;
+
+static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
+                                   const xtx_row_design *d, int nodes, int groups)
+{
+    if (!xtx_row_axes(r,nd,nodes) || (groups && r[1] == XTX_ROW_OUTPUT)) return 0;
+    xtx_len m = r[1] >= 0 ? d[r[1]].p : r[1] == XTX_ROW_OUTPUT ? d[0].n : 1;
+    xtx_len n = r[2] >= 0 ? d[r[2]].p : 1;
+    if (m <= 0 || n <= 0 || groups < 0 || m > PTRDIFF_MAX / n / (groups ? groups : 1)) return 0;
+    int rank = groups || r[2] >= 0 ? 2 : r[1] != -1;
+    *shape = (xtx_row_shape){groups ? groups : m, groups ? m*n : n, m*n, rank};
+    return 1;
+}
+
 /* A result is (node,left,right,root,rank,logical). Accumulate the root
    over rows, optionally multiplying by the left and right design rows.
    Grouped results contain G consecutive column-major blocks.
@@ -563,8 +586,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
     *use = (xtx_row_selection){0};
     for (int j = 0; j < nr; j++) {
         int a = results[6*j+1], b = results[6*j+2], root = results[6*j+3];
-        if (a < XTX_ROW_OUTPUT || a >= nd || b < -1 || b >= nd || (a < 0 && b >= 0) ||
-            root < 0 || root >= nodes) return 0;
+        if (!xtx_row_axes(results+6*j,nd,nodes)) return 0;
         if (a >= 0) use->design[a] = 1;
         if (b >= 0) use->design[b] = 1;
         use->live[root] = 1;

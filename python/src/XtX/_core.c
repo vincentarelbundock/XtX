@@ -3812,21 +3812,13 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     if (!results) goto done;
     for (int i = 0; i < job.nr; i++) {
         const int *r = job.results + 6*i;
-        int left = r[1], right = r[2];
-        if (left < XTX_ROW_OUTPUT || (left == XTX_ROW_OUTPUT && codes) ||
-            left >= job.nd || right < -1 || right >= job.nd ||
-            r[3] < 0 || r[3] >= job.nodes || (left < 0 && right >= 0)) goto done;
-        if (left == -1 && !codes) {
+        xtx_row_shape shape;
+        if (!xtx_result_shape(&shape,r,job.nd,job.designs,job.nodes,codes ? job.G : 0)) goto done;
+        if (!shape.rank) {
             job.out[i] = sums + i;
         } else {
-            npy_intp dims[] = {left < 0 ? 1 : job.designs[left].p, right < 0 ? 1 : job.designs[right].p};
-            if (left == XTX_ROW_OUTPUT) dims[0] = job.designs[0].n;
-            if (codes) {
-                if (dims[0] > NPY_MAX_INTP / dims[1]) goto done;
-                dims[1] *= dims[0];
-                dims[0] = job.G;
-            }
-            PyObject *a = PyArray_EMPTY(codes || right >= 0 ? 2 : 1, dims, NPY_FLOAT64, !codes);
+            npy_intp dims[] = {shape.rows, shape.cols};
+            PyObject *a = PyArray_EMPTY(shape.rank, dims, NPY_FLOAT64, !codes);
             if (!a) goto done;
             PyTuple_SET_ITEM(results, i, a);
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
