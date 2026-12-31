@@ -48,10 +48,7 @@ gram_diagonal <- function(x, weights = NULL) {
         weights <- as.double(weights)
     }
     out <- if (is.matrix(x)) {
-        if (!is.double(x)) {
-            storage.mode(x) <- "double"
-        }
-        if (is.null(weights)) colSums(x * x) else colSums(x * (weights * x))
+        xtx_dense_gram_diagonal(x, weights)
     } else {
         J <- as_jac(x)
         st <- xtx_struct_single(J, weights)
@@ -60,13 +57,20 @@ gram_diagonal <- function(x, weights = NULL) {
             if (jac_kernel_ok(J)) {
                 .Call(C_xtx_jac_gram_diag, J, weights, NULL, design_threads())
             } else {
-                X <- as.matrix(J)
-                if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
+                xtx_dense_gram_diagonal(as.matrix(J), weights)
             }
     }
     out <- as.vector(out)
     names(out) <- colnames(x)
     out
+}
+
+## Keep matrix-free callers bounded to one column of temporary products.
+xtx_dense_gram_diagonal <- function(x, weights) {
+    vapply(seq_len(ncol(x)), function(j) {
+        v <- as.double(x[, j])
+        sum(v * (if (is.null(weights)) v else weights * v))
+    }, 0)
 }
 
 ## A plain design with a safe row scale (xtx_struct_single()) and weights

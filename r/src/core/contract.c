@@ -677,8 +677,7 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
     xtx_tiles *a = xtx_tiles_new(NULL, X, n, p, 0, 0);
     xtx_tiles_quadratic(a, V, o);
     /* Without coefficients request only the quadratic, skipping X times a zero vector. */
-    const xtx_reductions none = {0};
-    xtx_tiles_collect(a, NULL, NULL, nthreads, NULL, NULL, NULL, NULL, NULL, &none);
+    xtx_tiles_collect(a, NULL, NULL, nthreads, NULL, NULL, NULL, NULL, NULL, NULL);
     xtx_release(mark);
     return xtx_core_all_finite(o, n);
 }

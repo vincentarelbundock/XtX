@@ -166,13 +166,9 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     if (!design_finite(x)) stop("Supply a nonempty finite design.")
     plan <- xtx_gram_plan(x, moments)
     rows <- plan[1L] == 0L
-    d <- z <- NULL
+    d <- NULL
     if (rows) {
-        if (is.matrix(x) && !is.double(x)) storage.mode(x) <- "double"
-        if (is.matrix(x) || !is.null(rhs))
-            z <- .Call(C_xtx_products, x, rhs, if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE)
-        if (!is.null(z) && !is.finite(z$value)) stop("Invalid design rows.")
-        d <- as.double(if (is.null(z)) gram_diagonal(x, weights) else z$diagonal)
+        d <- as.double(gram_diagonal(x, weights))
         if (!all(is.finite(d))) stop("Non-finite Gram diagonal.")
     }
     ridge <- rep_len(as.double(ridge), ncol(x))
@@ -180,7 +176,7 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     s <- .Call(C_xtx_gop_build, plan, if (!rows) x, solver, weights, ridge, rhs, d)
     if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L))
     if (!is.null(rhs)) {
-        product <- z$transpose %||% s[[3L]] %||% crossprod(x, rhs)
+        product <- s[[3L]] %||% crossprod(x, rhs)
         product <- xtx_rhs_result(product, rhs, colnames(x))
     }
     list(plan = plan, numbers = s[[1L]], diagonal = stats::setNames(s[[2L]] + ridge, colnames(x)),

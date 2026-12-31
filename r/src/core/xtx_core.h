@@ -502,18 +502,13 @@ int xtx_tiles_general(const xtx_tiles *);
    before dispatch. Supply contiguous doubles valid until return. */
 typedef double *(*xtx_tile_buffer)(void *, xtx_len);
 void xtx_tiles_workspace(xtx_tiles *, xtx_tile_buffer, void *);
-double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
-                     int threads, xtx_tile_callback fn, const void *context,
-                     double *eta, double *gradient, double *info);
-/* Extra reductions share the packed panel. A NULL beta selects supplied
-   columns (n x nrhs) and weights instead of a projection and callback.
+/* Extra reductions share the packed panel.
    Groups are one-based. Output buffers are owned by the caller.
    Only row curvatures can be collected on multiple threads. */
 typedef struct {
-    const double *rhs, *weights;
     const int *by;
-    int nrhs, groups;
-    double *transpose, *scores, *diagonal, *curvature;
+    int groups;
+    double *scores, *diagonal, *curvature;
 } xtx_reductions;
 double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
