@@ -115,7 +115,7 @@ class RowProgram(NamedTuple):
             return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records, groups, finish)
         inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *groups[:2])
-        if values is None or not groups:
+        if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
             return finish.execute(values, None, threads)
@@ -123,17 +123,17 @@ class RowProgram(NamedTuple):
         return unpack(records, widths, levels.copy(), values)
 
 
-def primitive_matrices(matrices, op, value, threads):
+def primitive_matrices(matrices, op, value, threads, groups=()):
     """A single instruction on already bound matrices."""
     if op == "quadratic":
         value = value.ravel(order="F")
-    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads)
+    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups)
     return None if ans is None else ans[0]
 
 
-def primitive(X, op, value, Y=None):
+def primitive(X, op, value, Y=None, *, groups=()):
     matrices = _borrow((X,) if Y is None else (X, Y))
-    return None if matrices is None else primitive_matrices(matrices, op, value, n_threads())
+    return None if matrices is None else primitive_matrices(matrices, op, value, n_threads(), groups)
 
 
 def decode_rows(ids):

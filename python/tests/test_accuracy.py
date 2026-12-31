@@ -23,6 +23,10 @@ def test_mixed_accumulation(n, threads):
         plan = XtX.design_compile(products, designs=("X", "Z"), rows="u", coefficients=None)
         data = dict(X=X, Z=np.ones((n, 1)))
         step, grouped = plan.bind(data), plan.bind(data, by=by)
+        def weighted(X, u):
+            return dict(g=X.T @ u, H=X.T @ (u[:, None] * X))
+
+        pair = XtX.design_prepare(weighted, X, coefficients=None, rows="u")
         for large in (1e16, 1e20):
             u = np.zeros(n)
             u[[0, 1, n // 2 - 1, n - 1]] = [large, 1, -large, -3]
@@ -31,8 +35,7 @@ def test_mixed_accumulation(n, threads):
                 scales = np.r_[np.ones(128), -1.]
                 np.testing.assert_array_equal(X.T @ np.outer(u, scales), np.outer([1, -3], scales))
             np.testing.assert_array_equal(X.T @ (u[:, None] * X), np.diag([1, -3]))
-            with XtX.design_fuse() as result:
-                result.output(g=X.T @ u, H=X.T @ (u[:, None] * X))
+            result = pair(u=u)
             np.testing.assert_array_equal(result["g"], [1, -3])
             np.testing.assert_array_equal(result["H"], np.diag([1, -3]))
             for names in (["g"], ["xz"], ["zx"], ["g", "xz", "zx"], ["zx", "g", "xz"]):
@@ -40,6 +43,8 @@ def test_mixed_accumulation(n, threads):
                 assert list(got) == names
                 for key in names:
                     np.testing.assert_array_equal(got[key].ravel(), [1, -3])
+            direct = XtX.design_statistic(X, "sum", by=by, weights=u)
+            np.testing.assert_array_equal(direct.values, np.diag([1, -3]))
             result = grouped(u=u)
             for key in ("g", "xz", "zx"):
                 np.testing.assert_array_equal(result[key].ravel(), [1, 0, 0, -3])

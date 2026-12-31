@@ -1447,6 +1447,13 @@ xtx_p_colsums_groups <- function(x, groups) {
 xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
+    ## A weighted sum within a grouping is a grouped transpose product.
+    ## Use the same compensated accumulator as a prepared score.
+    if (!is.null(w) && length(G) == 1L && G > 0L) {
+        by <- list(codes = codes[[1L]] - 1L, keys = seq_len(G), widths = ncol(D))
+        z <- xtx_run_rows(the$plan$primitive$transpose, list(D), list(w), by = by)
+        if (!is.null(z)) return(z[-1L])
+    }
     if (xtx_colsums_struct_ok(D, G)) {
         return(.Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads()))
     }

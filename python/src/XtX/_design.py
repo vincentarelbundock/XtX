@@ -1105,7 +1105,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     if isinstance(x, RemoteColumn):
         from ._statistics import _remote
 
-        return _remote(x, stat, by, weights, False)
+        return _remote(x, stat, by, weights)
     if isinstance(x, (RemoteDesign, RemoteScaled)):
         if by is not None and not isinstance(by, (str, RemoteColumn, RemoteGroups)):
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
@@ -1147,6 +1147,13 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
     if x._scale is not None and x._can_fold_scale(wv):
         wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
         x = x._unscaled()
+    if wv is not None and x._scale is None and G:
+        # Same grouped transpose product as a prepared score.
+        from ._plan import primitive
+
+        S = primitive(x, "transpose", wv, groups=(np.ascontiguousarray(codes - 1, dtype=np.intc), int(G)))
+        if S is not None:
+            return S
     if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
         S = _ops.gsum(x, codes, G, wv)
         if S is not None:
