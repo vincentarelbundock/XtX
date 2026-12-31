@@ -25,7 +25,7 @@ def test_generated_scans_check_the_base_for_volatility():
 def test_fusion_counts_every_key_in_both_groups():
     def sql(keys):
         fields = ", ".join(f"s.x{i} AS __xtx_c{i}" for i in keys)
-        return f"SELECT {fields}, COUNT(*) AS n FROM (SELECT * FROM t) AS s WHERE TRUE GROUP BY ALL"
+        return f"SELECT {fields}, MIN(CAST(s.y AS DOUBLE)) AS lo FROM (SELECT * FROM t) AS s WHERE TRUE GROUP BY ALL"
 
     def grouped(keys, levels):
         _, parts = _core.sql_fuse([sql(key) for key in keys], [levels] * len(keys))
@@ -84,7 +84,7 @@ def test_dense_enum_offsets_are_wide_enough():
 
 
 def test_table_cap_after_a_merge_across_keys():
-    # 8192 rows including the possible missing key. 1024 sums reach the cap.
+    # 8192 rows including the possible missing key. Sums never change grouping.
     source = " FROM (SELECT * FROM t) AS s WHERE TRUE"
     groups = "SELECT s.f AS __xtx_c1, COUNT(*) AS n" + source + " GROUP BY ALL"
     for n in (1023, 1024):
@@ -92,8 +92,19 @@ def test_table_cap_after_a_merge_across_keys():
         for queries in ([sums, groups, groups], [groups, groups, sums]):
             shared, parts = _core.sql_fuse(queries, [[8191]] * 3)
             assert sum(q is not None for q in shared) == 1
-            assert parts.count(None) == (n == 1024)
-    # Folding bare sums requires one NULL flag per distinct sum.
+            assert parts[queries.index(sums)] is None
+            assert parts.count(None) == 1
+
+    # Folded minima need one NULL flag each. A grouped maximum and 511
+    # minima fit in 1024 columns. A 512th minimum no longer fits.
+    extrema = groups.replace("COUNT(*)", "MAX(CAST(s.y AS DOUBLE))")
+    for n in (511, 512):
+        minima = "SELECT " + ", ".join(f"MIN(CAST(s.x{i} AS DOUBLE)) AS a{i}" for i in range(n)) + source
+        for queries in ([minima, extrema, extrema], [extrema, extrema, minima]):
+            shared, parts = _core.sql_fuse(queries, [[8191]] * 3)
+            assert sum(q is not None for q in shared) == 1
+            assert parts.count(None) == (n == 512)
+    # Bare sums also retain their original keys.
     bare = ", ".join(f"SUM(s.x{i}) AS a{i}" for i in range(512))
     _, parts = _core.sql_fuse(["SELECT " + bare + source, groups], [[8191], [8191]])
     assert parts == [None, None]

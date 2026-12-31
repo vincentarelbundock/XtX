@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3046,6 +3050,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3213,7 +3221,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.GroupStatistics">One row of values per group, from <code>design_statistic</code> with <code>by=</code>.</h2><h3 id="description">Description</h3><p><code>np.asarray(s)</code> is the <code>G x p</code> matrix of values, and <code>s[column]</code> one of its columns. <code>pandas.DataFrame(s.values, columns=s.columns, index=s.index)</code> is a labeled table.</p><h3 id="attributes">Attributes</h3><p><code>values</code></p><p><code>columns</code></p><p><code>levels</code></p><p><code>index</code></p>
+            <h2 id="XtX.GroupStatistics">One row of values per group, from <code>design_statistic</code> with <code>by=</code>.</h2><h3 id="description">Description</h3><p><code>np.asarray(s)</code> is the <code>G x p</code> matrix of values, and <code>s[column]</code> one of its columns. <code>pandas.DataFrame(s.values, columns=s.columns, index=s.index)</code> is a labeled table.</p><h3 id="attributes">Attributes</h3><p><code>values</code></p><p><code>columns</code></p><p><code>levels</code></p><p><code>index</code></p><h2 id="XtX.GroupStatistics.index">The group of each row: its label, or the tuple of its labels for several key variables.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">index</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.GroupStatistics.levels">The group of each row: one array per key variable (<code>"by"</code> for an unnamed one).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">levels</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3227,6 +3235,10 @@ html:not([data-theme]) {
                     
                     <li class="level-3"><a href="#attributes">Attributes</a></li>
                     
+                    <li class="level-2"><a href="#XtX.GroupStatistics.index">The group of each row: its label, or the tuple of its labels for several key variables.</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.GroupStatistics.levels">The group of each row: one array per key variable (&quot;by&quot; for an unnamed one).</a></li>
+                    
                 </ul>
             </nav>
         </aside>
@@ -3234,6 +3246,20 @@ html:not([data-theme]) {
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

@@ -208,10 +208,10 @@ This form is for databases: in memory, the operations run one after the other. A
 
 Operations share a query only if they read the same rows of the same table. A design leaves out its rows with missing values, so designs with other missing values have other rows. Among them, these share a query:
 
-- Sums by the factors of the designs, when their levels have at most 10,000 combinations.
+- Sums by the same factors. Adding partial sums after grouping on extra columns can lose digits.
 - Sums by the same groups, such as weighted and unweighted sums of one design.
 
-Otherwise a shared query would compute sums that nobody reads, so `design_fuse()` sends separate ones. For a design of three factors with 100 levels each, $X^top X$ and $X^top y$ are two queries, because $X^top X$ needs the pairs of factors and $X^top y$ needs each factor. In a block, `design_explain(x, details = TRUE)` or `out.explain(x, details=True)` shows the queries.
+For different grouping keys, `design_fuse()` sends separate ones. For a design of three factors with 100 levels each, $X^top X$ and $X^top y$ are two queries, because $X^top X$ needs the pairs of factors and $X^top y$ needs each factor. In a block, `design_explain(x, details = TRUE)` or `out.explain(x, details=True)` shows the queries.
 
 = Compressing the rows
 

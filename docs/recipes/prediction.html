@@ -2914,27 +2914,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2947,13 +2935,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3036,6 +3040,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3203,7 +3211,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="predictions">Predictions</h1><p>A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model’s own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. See <a href="standard_errors.html#predictions">Standard errors</a> for prediction variances or <a href="../fused-operations.html">Fused operations</a> to compute fitted means and standard errors together in R.</p><p>The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model <code>y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2</code> (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the <a href="../performance.html">Performance</a> page.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
+            <h1 id="predictions">Predictions</h1><p>A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model’s own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. See <a href="standard_errors.html#predictions">Standard errors</a> for their standard errors.</p><p>The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model <code>y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2</code> (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the <a href="../performance.html">Performance</a> page.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
 
         let syncingTabGroup = false;
         document.addEventListener('wa-tab-show', event => {
@@ -3286,7 +3294,7 @@ nd <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax
 Xn <span class="calepin-syntax-scope-27">=</span> Dp.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(nd).<span class="calepin-syntax-scope-22">to_formulaic</span>()
 Xn.shape</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(2, 16)</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">Xn.iloc[<span class="calepin-syntax-scope-26">:</span>, <span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">6</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>   Intercept  poly(x1, 2)[1]  poly(x1, 2)[2]  f1[T.a02]  f1[T.a03]  f1[T.a04]
 0        1.0        0.000007       -0.001575          0          0          0
-1        1.0        0.002249        0.000025          0          0          0</code></pre></div></wa-tab-panel></wa-tab-group><p>A fitted model works too, and gives the same result (in R only: Python has no designs of fitted models):</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">poly</span>(x1<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>) <span class="calepin-syntax-scope-24">+</span> f1 <span class="calepin-syntax-scope-24">+</span> f2<span class="calepin-syntax-scope-26">,</span> d)
+1        1.0        0.002249        0.000025          0          0          0</code></pre></div></wa-tab-panel></wa-tab-group><p>A fitted model works too, and gives the same result, when its class is listed in <a href="../reference/r/design_parts.html"><code>design_parts()</code></a>, such as <code>lm</code> or <code>glm</code> (in R only: Python has no designs of fitted models):</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">poly</span>(x1<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>) <span class="calepin-syntax-scope-24">+</span> f1 <span class="calepin-syntax-scope-24">+</span> f2<span class="calepin-syntax-scope-26">,</span> d)
 <span class="calepin-syntax-scope-21">identical</span>(<span class="calepin-syntax-scope-21">as.matrix</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(Dp<span class="calepin-syntax-scope-26">,</span> nd))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">as.matrix</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(fit<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">newdata</span> <span class="calepin-syntax-scope-27">=</span> nd))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">num.eq</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>When you have many batches, prepare once with <code>spec &lt;- design_matrix(fit, output = "plan")</code>, then call <code>design_matrix(spec, batch)</code> for each batch. In Python, the model spec of a design is prepared once: <code>D.model_spec.get_model_matrix(batch)</code>. The benchmark below does this for a 100-row batch.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">tt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">delete.response</span>(<span class="calepin-syntax-scope-21">terms</span>(fit_big))
 batch <span class="calepin-syntax-scope-27">&lt;-</span> big[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">100</span><span class="calepin-syntax-scope-26">,</span> ]
 <span class="calepin-syntax-scope-20">base_model_matrix</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">batch</span>) {
@@ -3427,6 +3435,13 @@ D0 <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="cale
     
         
         
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3437,6 +3452,13 @@ D0 <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="cale
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

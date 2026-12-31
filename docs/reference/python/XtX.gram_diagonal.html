@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3046,6 +3050,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3213,7 +3221,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.gram_diagonal">diag(X’ diag(weights) X): the weighted sums of squares of the columns, <code>(w[:, None] * X**2).sum(0)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">gram_diagonal</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>p values in the order of the columns, computed without forming X or the p x p Gram matrix: memory of order p (per thread) instead of p², and work of order the number of non-zero entries. For column norms, the scaling of columns, diagonal (Jacobi) preconditioners, ridge penalties and coordinate descent, and to find the columns with no weight.</p><p>Each row’s entries are listed (for an indicator, its one; for a numeric variable times an indicator, the variable at the level; for other contrasts, their values), and the row’s weight times each entry squared is added to its column. A design with scaled rows, <code>s * D</code>, gives the squares of the scaled entries (weights <code>s**2 w</code>); a <code>DesignCombination</code>, <code>D1 - D0</code>, those of its rows, added before they are squared; a <code>DesignColumns</code>, its parent’s values at the columns; a numeric matrix, the dense computation. Weights can be negative or zero, and a result is then not necessarily positive. <code>w x**2</code> is formed without an intermediate overflow or underflow where it is representable, as in <code>crossprod(weights=)</code>; NaN and Inf give those of the dense computation (a non-finite weight meets the zeros of its row).</p><p>Remote designs: one scan, the sums by cell of the factors of each term of <code>w</code> times the squared product of its numeric variables, then the squared contrasts; <code>weights</code> is a column or SQL expression of the table, or a column of the design, and the scale of a <code>RemoteScaled</code> multiplies it by <code>s**2</code>.</p>
+            <h2 id="XtX.gram_diagonal">diag(X’ diag(weights) X): the weighted sums of squares of the columns, <code>(w[:, None] * X**2).sum(0)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">gram_diagonal</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>p values in the order of the columns, computed without forming X or the p x p Gram matrix: memory of order p (per thread) instead of p², and work of order the number of non-zero entries. For column norms, the scaling of columns, diagonal (Jacobi) preconditioners, ridge penalties and coordinate descent, and to find the columns with no weight.</p><p>Each row’s entries are listed (for an indicator, its one; for a numeric variable times an indicator, the variable at the level; for other contrasts, their values), and the row’s weight times each entry squared is added to its column. A design with scaled rows, <code>s * D</code>, gives the squares of the scaled entries (weights <code>s**2 w</code>); a <code>DesignCombination</code>, <code>D1 - D0</code>, those of its rows, added before they are squared; a <code>DesignColumns</code>, its parent’s values at the columns; a numeric matrix, the dense computation. Weights can be negative or zero, and a result is then not necessarily positive. <code>w x**2</code> is formed without an intermediate overflow or underflow where it is representable, as in <code>X.T @ (w[:, None] * X)</code>; NaN and Inf give those of the dense computation (a non-finite weight meets the zeros of its row).</p><p>Remote designs: one scan, the sums by cell of the factors of each term of <code>w</code> times the squared product of its numeric variables, then the squared contrasts; <code>weights</code> is a column or SQL expression of the table, or a column of the design, and the scale of a <code>RemoteScaled</code> multiplies it by <code>s**2</code>.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3232,6 +3240,20 @@ html:not([data-theme]) {
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

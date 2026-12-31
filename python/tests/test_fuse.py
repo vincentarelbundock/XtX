@@ -114,12 +114,15 @@ def test_results(ops):
 
 def test_queries(ops):
     D, _, f = ops
-    for names in (["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"], ["p"], ["p", "xtx"],
-                  ["ss", "zz", "m"]):
+    # Factor cells and scalar totals each get a query. Equal keys still share one.
+    for names, count in ((["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"], 2),
+                         (["p"], 2), (["p", "xtx"], 2), (["ss", "zz", "m"], 1)):
         q = run(D, f, names)[1]
-        assert len(q) == 1, names
-        sums = re.split(r" AS __xtx_a\d+(?:, )?", q[0].split(") SELECT ")[-1].split(" FROM b")[0])
-        assert len(sums) == len(set(sums))
+        assert len(q) == count, names
+        assert sum(" GROUP BY " in sql for sql in q) == count - 1
+        for sql in q:
+            sums = re.split(r" AS __xtx_a\d+(?:, )?", sql.split(") SELECT ")[-1].split(" FROM b")[0])
+            assert len(sums) == len(set(sums))
     assert len(run(D, f, ["s1", "xtx", "xty"])[1]) == 2
 
 
@@ -164,7 +167,7 @@ def test_variables_in_another_order(data):
 
 
 def test_regression(ops, data):
-    """A query for each round of results."""
+    """Each round needs one grouped scan and one global scan."""
     D, y, _ = ops
     n = len(D._log)
     z = XtX.design_fuse(
@@ -177,7 +180,8 @@ def test_regression(ops, data):
         tss=lambda m: ((y - m) ** 2).sum(),
         r2=lambda rss, tss: 1 - rss / tss,
     )
-    assert len(D._log) == n + 2
+    assert len(D._log) == n + 4
+    assert sum(" GROUP BY " in sql for sql in D._log[n:]) == 2
     k = data.dropna(subset=["x"])
     X = np.asarray(model_matrix("~ x + C(yr) + f", k), dtype=float)
     b = np.linalg.lstsq(X, k["y"], rcond=None)[0]
@@ -202,7 +206,7 @@ def test_errors_and_nesting(ops):
     same(XtX.design_fuse(a=f["xtx"], b=caught, c=f["ss"]), {"a": f["xtx"](), "b": -1.0, "c": f["ss"]()})
     n = len(D._log)
     z = XtX.design_fuse(a=lambda: XtX.design_fuse(p=f["xtx"], q=f["ss"]), b=f["xty"])
-    assert len(D._log) == n + 1
+    assert len(D._log) == n + 2
     same(z, {"a": {"p": f["xtx"](), "q": f["ss"]()}, "b": f["xty"]()})
     many = XtX.design_fuse(**{f"v{i}": lambda i=i: (y * i).sum() for i in range(1, 121)})
     np.testing.assert_allclose(list(many.values()), y.sum() * np.arange(1, 121))
@@ -226,6 +230,18 @@ def test_null_and_nan_sums():
         one = f"SELECT COUNT(*) AS n, {items} {src} WHERE {where}"
         two = cells.replace("TRUE", where)
         sql, parts = _core.sql_fuse([one, two], [[2], [2]])
+        assert sql == parts == [None, None]
+        # With the same keys the shared sums still retain NULL and NaN.
+        sql, parts = _core.sql_fuse([one, one], [[2], [2]])
+        assert len([q for q in sql if q]) == 1
+        k, folds, columns, sets = parts[0]
+        assert not folds and not sets
+        res = duckdb.sql(sql[k]).df()
+        pd.testing.assert_frame_equal(_fuse._part(res, folds, columns, sets), duckdb.sql(one).df(), check_dtype=False)
+        # Minima and maxima can still be folded over different keys.
+        extrema = ", ".join(f"{fn}(CAST(s.{c} AS DOUBLE)) AS {fn}{c}" for fn in ("MIN", "MAX") for c in "ab")
+        one = f"SELECT {extrema} {src} WHERE {where}"
+        sql, parts = _core.sql_fuse([one, two.replace("SUM(", "MIN(")], [[2], [2]])
         assert len([q for q in sql if q]) == 1
         k, folds, columns, sets = parts[0]
         assert folds and not sets
@@ -372,3 +388,18 @@ def test_a_name_in_an_error_does_not_stop_a_query():
     assert not _stopped(wrap("SELECT connection_id FROM timeout", None, sqlite3.OperationalError("no such column")))
     assert _stopped(wrap("SELECT 1", None, sqlite3.OperationalError("interrupted")))
     assert _stopped(duckdb.InterruptException("INTERRUPT Error: Interrupted!"))
+
+
+def test_sum_keeps_its_own_keys():
+    """Folding a scalar sum by f would turn 1 into 0."""
+    with duckdb.connect(config={"threads": 1}) as con:
+        con.execute("""CREATE TABLE d AS SELECT * FROM (VALUES ('a', 1e17), ('b', -1e17), ('a', 1.))
+                       AS t(f,y)""")
+        X = model_matrix("~ f", con, materializer=XtX.FormulaicMaterializer,
+                         materializer_params={"table": "d"})
+        y = X.column("y")
+        assert y.sum() == 1
+        with XtX.design_fuse() as out:
+            out.output(total=y.sum(), score=X.T @ y)
+        assert out["total"] == 1
+        np.testing.assert_array_equal(out["score"], X.T @ y)

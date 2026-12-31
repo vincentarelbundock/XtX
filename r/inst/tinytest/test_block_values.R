@@ -658,13 +658,15 @@ queries <- function(expr) {
     force(expr)
     length(log$sql)
 }
+## Scalar sums need their own statement. Regrouping by the design's
+## factors before adding would change the summation order.
 wls <- function(D, y) list(A = crossprod(D), b = crossprod(D, y))
-expect_identical(queries(design_fuse({ list(crossprod(D), drop(crossprod(D, y)), c(yy = sum(y^2))) })), 1L)
+expect_identical(queries(design_fuse({ list(crossprod(D), drop(crossprod(D, y)), c(yy = sum(y^2))) })), 2L)
 expect_identical(queries(design_fuse({ drop(solve(crossprod(D), crossprod(D, y))) })), 1L)
 expect_identical(queries(design_fuse({ m <- wls(D, y); solve(m$A, m$b) })), 1L)
 expect_identical(queries(design_fuse({ out <- list(A = crossprod(D)); out$b <- crossprod(D, y); out })), 1L)
 expect_identical(queries(design_fuse({ lapply(1:3, function(k) sum(y^k)) })), 1L)
-expect_identical(queries(design_fuse({ f <- function(k) sum(y^k); list(f(1), f(2), colSums(D)) })), 1L)
+expect_identical(queries(design_fuse({ f <- function(k) sum(y^k); list(f(1), f(2), colSums(D)) })), 2L)
 expect_identical(queries(design_fuse({ a <- colSums(D); is.numeric(a); is.na(a); a })), 1L)
 options(old)
 DBI::dbDisconnect(con)

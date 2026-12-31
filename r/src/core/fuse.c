@@ -1128,7 +1128,12 @@ static void join_group(fusion *f, group *g, request *r)
 	g->cell = grow(f, g->cell, m, sizeof *g->cell);
 	if (!f->bad) { g->raw[m] = r->raw[i]; g->cell[m] = r->cells[i]; }
     }
-    for (i = 0; i < r->nitem; i++) if (r->fn[i] == XTX_FUSE_VALUE) g->fixed = 1;
+    /* Folding sums over extra keys changes the order of addition and
+       can erase an entire result (1e17, -1e17, 1). SUM0 includes sums
+       with COALESCE. Keep their original grouping even on small tables. */
+    for (i = 0; i < r->nitem; i++)
+        if (r->fn[i] == XTX_FUSE_VALUE || r->fn[i] == XTX_FUSE_SUM || r->fn[i] == XTX_FUSE_SUM0)
+            g->fixed = 1;
     g->members++;
     g->items += r->nitem;
 }

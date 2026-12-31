@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3046,6 +3050,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3213,7 +3221,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.RemoteDesign">A model matrix whose rows are in a DuckDB table.</h2><h3 id="description">Description</h3><p>Built from a formula with <code>materializer=XtX.FormulaicMaterializer</code> when the data are a DuckDB connection (with <code>materializer_params={"table": name}</code>) or paths of Parquet files. The matrix is never formed: the database sums, by cell of the factors’ levels, the products that are needed, and the C core assembles them into</p><p>* <code>D.crossprod(weights=None)</code>: X’WX (p x p); * <code>D.T @ y</code>: X’y, with <code>y</code> a column or a SQL expression of the table (a string), a column of the design (<code>D @ b</code>, <code>D.column("y") - D @ b</code>: a <code>RemoteColumn</code>), or a list of them (p x K); * <code>D.sum(weights=None)</code>, <code>D.mean(weights=None)</code> and <code>design_statistic(D, "sum" | "mean", by=..., weights=...)</code>: column sums, also within the values of a column (or SQL expression) <code>by</code>. * <code>XtX.design_fuse</code> can combine <code>D.crossprod(weights=w)</code>, <code>D.T @ (w * y)</code> and <code>(w * y * y).sum()</code> in one scan when w and y are remote columns. * <code>XtX.design_reduce(D, FUN, ...)</code>: a function of the design and columns in memory, a batch of rows at a time. * <code>XtX.design_groups(D, "g")</code>: a reusable grouping by a column (a <code>RemoteGroups</code>), for <code>design_statistic(D, by=g)</code>, <code>g.T @ D</code>, <code>g.T @ y</code>, <code>g @ values</code> and <code>g1.T @ g2</code>. * <code>D - Z</code> and <code>D + Z</code>, Z a <code>RemoteColumn</code> with p columns (or one): the columns of the design minus or plus Z, a lazy column; <code>XtX.column_stack</code> puts the design and columns side by side.</p><p><code>weights</code> is, like <code>y</code>, a column or SQL expression of the table, or a column of the design (one value per row, for instance weights computed from residuals: <code>w = 1 / (1 + abs(D.column("y") - D @ b))</code>). A column of another design raises an error. Every product is one scan of the table. Rows with a missing value in a variable of the formula are left out (<code>na = "omit"</code>); a missing <code>y</code> or weight gives NaN, as in R. Rows are selected by a condition, <code>D.filter(D.column("x") > 0)</code>, and scaled by a number or a column of the design, <code>s * D</code> (see <code>~XtX._remote_scaled.RemoteScaled</code>). Not supported, unlike the in-memory <code>Design</code> (each raises <code>NotImplementedError</code>): row and column selection by position, QR, <code>design_finite()</code>, arithmetic between designs, and anything that needs the rows themselves, such as <code>np.asarray(D)</code> and <code>to_sparse()</code> (R’s remote designs have most of these).</p><p>Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever characters it holds; any other string (<code>y</code>, <code>weights</code>, <code>by</code>, <code>z</code>, and <code>D.column()</code> when it has no translation) is SQL, run as given with the rights of the connection. Pass SQL only from sources you trust.</p><h3 id="attributes">Attributes</h3><p><code>n, p</code></p><p><code>columns</code></p><p><code>model_spec</code></p><h2 id="XtX.RemoteDesign.T">The transposed design: <code>D.T @ y</code> is X’y.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">T</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteDesign.__matmul__"><code>D @ b</code>: a lazy <code>~XtX._remote_columns.RemoteColumn</code> (b a vector of p coefficients, or a p x K matrix for K columns).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteDesign.__mul__"><code>D * s</code> (and <code>s * D</code>): the design with row i scaled by <code>s[i]</code>, <code>s</code> a number or a one-column <code>~XtX._remote_columns.RemoteColumn</code> of this design: a <code>~XtX._remote_scaled.RemoteScaled</code>, whose products are those of the scaled matrix (nothing is read here).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__mul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">s</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteDesign.__truediv__"><code>D / s</code>: rows scaled by <code>1 / s</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__truediv__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">s</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteDesign.column">A column of the remote data, or an expression of its columns, as a lazy column over the rows of the design (R’s <code>with(D, expr)</code>; for <code>y - D @ b</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">column</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h3 id="description-2">Description</h3><p>A column name gives that column as a double (numeric and boolean columns). Any other string is translated as a formula term is (numeric columns, <code>+ - * / **</code>, <code>log</code>, <code>exp</code>, <code>sqrt</code>, <code>abs</code>, <code>np.&lt;fn></code>, <code>I()</code> and numbers); <code>log</code> is the natural log, as in Python and R. A string that has no such translation is used as SQL text, where <code>log()</code> is DuckDB’s base-10 logarithm: write <code>ln()</code> there. SQL text is cast to DOUBLE: a SQL comparison (<code>"x > 0"</code>) is 0 or 1 in arithmetic, NULL where an operand is NULL.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np
+            <h2 id="XtX.RemoteDesign">A model matrix whose rows are in a database or in Parquet files.</h2><h3 id="description">Description</h3><p>Built from a formula with <code>materializer=XtX.FormulaicMaterializer</code> when the data are a DuckDB relation (<code>con.table("d")</code>), a connection to DuckDB or another database (with <code>materializer_params={"table": name}</code>) or paths of Parquet files. The matrix is never formed: the database sums, by cell of the factors’ levels, the products that are needed, and the C core assembles them into</p><ul><li><p><code>D.T @ (w[:, None] * D)</code>: X’WX (p x p);</p></li><li><p><code>D.T @ y</code>: X’y, with <code>y</code> a column or a SQL expression of the table (a string), a column of the design (<code>D @ b</code>, <code>D.column("y") - D @ b</code>: a <code>RemoteColumn</code>), or a list of them (p x K);</p></li><li><p><code>D.sum(weights=None)</code>, <code>D.mean(weights=None)</code> and <code>design_statistic(D, "sum" | "mean", by=..., weights=...)</code>: column sums, also within the values of a column (or SQL expression) <code>by</code>.</p></li><li><p><code>XtX.design_fuse</code> can combine <code>D.T @ (w[:, None] * D)</code>, <code>D.T @ (w * y)</code> and <code>(w * y * y).sum()</code> in one scan when w and y are remote columns.</p></li><li><p><code>XtX.design_reduce(D, FUN, ...)</code>: a function of the design and columns in memory, a batch of rows at a time.</p></li><li><p><code>XtX.design_groups(D, "g")</code>: a reusable grouping by a column (a <code>RemoteGroups</code>), for <code>design_statistic(D, by=g)</code>, <code>g.T @ D</code>, <code>g.T @ y</code>, <code>g @ values</code> and <code>g1.T @ g2</code>.</p></li><li><p><code>XtX.qr</code>: least squares with the pivoting of <code>lm()</code>; fitted values and residuals are lazy columns.</p></li><li><p><code>D - Z</code> and <code>D + Z</code>, Z a <code>RemoteColumn</code> with p columns (or one): the columns of the design minus or plus Z, a lazy column; <code>XtX.column_stack</code> puts the design and columns side by side.</p></li></ul><p><code>weights</code> is, like <code>y</code>, a column or SQL expression of the table, or a column of the design (one value per row, for instance weights computed from residuals: <code>w = 1 / (1 + abs(D.column("y") - D @ b))</code>). A column of another design raises an error. Every product reads the table again. Rows with a missing value in a variable of the formula are left out (<code>na = "omit"</code>); a missing <code>y</code> or weight gives NaN, as in R. Rows are selected by a condition, <code>D.filter(D.column("x") > 0)</code>, and scaled by a number or a column of the design, <code>s * D</code> (see <code>~XtX._remote_scaled.RemoteScaled</code>). Not supported, unlike the in-memory <code>Design</code> (each raises <code>NotImplementedError</code>): row and column selection by position, <code>design_finite()</code>, arithmetic between designs, and anything that needs the rows themselves, such as <code>np.asarray(D)</code> and <code>to_sparse()</code>.</p><p>Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever characters it holds. A single name that is not a column is an error, also when only the case differs. Any other string (<code>y</code>, <code>weights</code>, <code>by</code>, <code>z</code>, and <code>D.column()</code> when it has no translation) is SQL, run as given with the rights of the connection. Pass SQL only from sources you trust.</p><h3 id="attributes">Attributes</h3><p><code>n, p</code></p><p><code>columns</code></p><p><code>model_spec</code></p><h2 id="XtX.RemoteDesign.__matmul__"><code>D @ b</code>: a lazy <code>~XtX._remote_columns.RemoteColumn</code> (b a vector of p coefficients, or a p x K matrix for K columns).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteDesign.column">A column of the remote data, or an expression of its columns, as a lazy column over the rows of the design (R’s <code>with(D, expr)</code>; for <code>y - D @ b</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">column</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h3 id="description-2">Description</h3><p>A column name gives that column as a double (numeric and boolean columns). Any other string is translated as a formula term is (numeric columns, <code>+ - * / **</code>, <code>log</code>, <code>exp</code>, <code>sqrt</code>, <code>abs</code>, <code>np.&lt;fn></code>, <code>I()</code> and numbers); <code>log</code> is the natural log, as in Python and R. A string that has no such translation is used as SQL text, where <code>log()</code> is DuckDB’s base-10 logarithm: write <code>ln()</code> there. SQL text is cast to DOUBLE: a SQL comparison (<code>"x > 0"</code>) is 0 or 1 in arithmetic, NULL where an operand is NULL.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np
 <span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
@@ -3222,13 +3230,7 @@ d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer<span class="calepin-syntax-scope-26">,</span>
                 <span class="calepin-syntax-scope-28">materializer_params</span><span class="calepin-syntax-scope-27">=</span>{<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">table</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>})
 z <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">log(y) + 2 * x</span><span class="calepin-syntax-scope-4">"</span>)
-<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(np.<span class="calepin-syntax-scope-22">sort</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(z))<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sort</span>(np.<span class="calepin-syntax-scope-22">log</span>(d.y) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> d.x)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.RemoteDesign.crossprod">X’X, or X’ diag(weights) X with <code>weights</code> a column or SQL expression of the table (or a column of the design): p x p.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
-  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
-  <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="description-3">Description</h3><p>R’s <code>crossprod(D, w)</code> (X’w, p values) is <code>D.T @ w</code> here; R’s <code>crossprod(D, weights = "w")</code> is <code>D.crossprod(weights=w)</code>. The cross-Gram of two remote designs (<code>other</code>) and the Gram matrices per group (<code>by</code>) are available for designs in memory only: they raise <code>NotImplementedError</code>.</p><h2 id="XtX.RemoteDesign.filter">The rows where <code>predicate</code> holds: a new remote design, with the same columns.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">filter</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">predicate</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h3 id="description-4">Description</h3><p><code>predicate</code> is a Boolean <code>~XtX._remote_columns.RemoteColumn</code> of this design: a comparison, or comparisons combined with <code>&amp;</code>, <code>|</code> and <code>~</code> (<code>D.filter((D.column("age") > 18) &amp; (D @ b &lt; 0))</code>). A comparison with a missing value is False, so those rows are left out. Rows are selected by a condition only: remote rows have no order, so there is no selection by position.</p><p>The filtered design keeps the columns, levels and contrasts of this one (a level with no row left gives a column of zeros: the columns of a design do not depend on its rows) and its <code>compress</code> mode. Its row count <code>n</code> is deferred until needed. It is another design: columns of this one do not combine with it (make them again on the filtered design), and it can be filtered or scaled again. A predicate that no row satisfies gives a design of 0 rows, whose products are zeros.</p><h3 id="examples-2">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
+<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(np.<span class="calepin-syntax-scope-22">sort</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(z))<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sort</span>(np.<span class="calepin-syntax-scope-22">log</span>(d.y) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> d.x)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.RemoteDesign.filter">The rows where <code>predicate</code> holds: a new remote design, with the same columns.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">filter</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">predicate</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h3 id="description-3">Description</h3><p><code>predicate</code> is a Boolean <code>~XtX._remote_columns.RemoteColumn</code> of this design: a comparison, or comparisons combined with <code>&amp;</code>, <code>|</code> and <code>~</code> (<code>D.filter((D.column("age") > 18) &amp; (D @ b &lt; 0))</code>). A comparison with a missing value is False, so those rows are left out. Rows are selected by a condition only: remote rows have no order, so there is no selection by position.</p><p>The filtered design keeps the columns, levels and contrasts of this one (a level with no row left gives a column of zeros: the columns of a design do not depend on its rows). Its row count <code>n</code> is deferred until needed. It is another design: columns of this one do not combine with it (make them again on the filtered design), and it can be filtered or scaled again. A predicate that no row satisfies gives a design of 0 rows, whose products are zeros.</p><h3 id="examples-2">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">g</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>]})
@@ -3245,19 +3247,13 @@ F.n, F.columns <span class="calepin-syntax-scope-24">==</span> D.columns</code><
             <nav aria-label="On this page">
                 <ul>
                     
-                    <li class="level-2"><a href="#XtX.RemoteDesign">A model matrix whose rows are in a DuckDB table.</a></li>
+                    <li class="level-2"><a href="#XtX.RemoteDesign">A model matrix whose rows are in a database or in Parquet files.</a></li>
                     
                     <li class="level-3"><a href="#description">Description</a></li>
                     
                     <li class="level-3"><a href="#attributes">Attributes</a></li>
                     
-                    <li class="level-2"><a href="#XtX.RemoteDesign.T">The transposed design: D.T @ y is X’y.</a></li>
-                    
                     <li class="level-2"><a href="#XtX.RemoteDesign.__matmul__">D @ b: a lazy ~XtX._remote_columns.RemoteColumn (b a vector of p coefficients, or a p x K matrix for K columns).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.RemoteDesign.__mul__">D * s (and s * D): the design with row i scaled by s[i], s a number or a one-column ~XtX._remote_columns.RemoteColumn of this design: a ~XtX._remote_scaled.RemoteScaled, whose products are those of the scaled matrix (nothing is read here).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.RemoteDesign.__truediv__">D / s: rows scaled by 1 / s.</a></li>
                     
                     <li class="level-2"><a href="#XtX.RemoteDesign.column">A column of the remote data, or an expression of its columns, as a lazy column over the rows of the design (R’s with(D, expr); for y - D @ b).</a></li>
                     
@@ -3265,13 +3261,9 @@ F.n, F.columns <span class="calepin-syntax-scope-24">==</span> D.columns</code><
                     
                     <li class="level-3"><a href="#examples">Examples</a></li>
                     
-                    <li class="level-2"><a href="#XtX.RemoteDesign.crossprod">X’X, or X’ diag(weights) X with weights a column or SQL expression of the table (or a column of the design): p x p.</a></li>
-                    
-                    <li class="level-3"><a href="#description-3">Description</a></li>
-                    
                     <li class="level-2"><a href="#XtX.RemoteDesign.filter">The rows where predicate holds: a new remote design, with the same columns.</a></li>
                     
-                    <li class="level-3"><a href="#description-4">Description</a></li>
+                    <li class="level-3"><a href="#description-3">Description</a></li>
                     
                     <li class="level-3"><a href="#examples-2">Examples</a></li>
                     
@@ -3286,6 +3278,20 @@ F.n, F.columns <span class="calepin-syntax-scope-24">==</span> D.columns</code><
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

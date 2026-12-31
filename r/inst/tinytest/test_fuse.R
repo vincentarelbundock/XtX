@@ -121,26 +121,29 @@ for (k in 1:25) {
 }
 expect_null(XtX:::xtx_fusing$todo)
 
-## one statement for the operations on the same rows, and each sum once
-one <- function(names) {
+## One statement per grouping on the same rows, and each sum once per statement.
+statements <- function(names, n) {
     q <- queries(fuse(names))
-    expect_identical(length(q), 1L, info = paste(names, collapse = " "))
-    q[1L]
+    expect_identical(length(q), n, info = paste(names, collapse = " "))
+    q
 }
-sql <- one(c("xtx", "xty", "ss", "cs", "xtwx", "xtwy", "m"))
-sums <- strsplit(sub(" FROM b.*", "", sub(".*\\) SELECT ((cast\\()?__xtx_r[0-9]+( AS VARCHAR\\))?, )*", "", sql)), " AS __xtx_a[0-9]+(, )?")[[1L]]
-expect_identical(anyDuplicated(sums), 0L)
-expect_identical(sum(sums == "count(*)"), 1L)
-one(c("r", "m", "ss", "zz", "nas"))
-one(c("xtx", "ss", "xtwy", "ytwy"))
-one(c("ytwy", "xtx", "xty"))
+sql <- statements(c("xtx", "xty", "ss", "cs", "xtwx", "xtwy", "m"), 2L)
+expect_identical(sum(grepl("GROUP BY", sql, fixed = TRUE)), 1L)
+for (q in sql) {
+    sums <- strsplit(sub(" FROM b.*", "", sub(".*\\) SELECT ((cast\\()?__xtx_r[0-9]+( AS VARCHAR\\))?, )*", "", q)), " AS __xtx_a[0-9]+(, )?")[[1L]]
+    expect_identical(anyDuplicated(sums), 0L)
+    expect_identical(sum(sums == "count(*)"), 1L)
+}
+statements(c("r", "m", "ss", "zz", "nas"), 1L)
+statements(c("xtx", "ss", "xtwy", "ytwy"), 2L)
+statements(c("ytwy", "xtx", "xty"), 2L)
 ## the same variables in another order: the same rows
 same <- lapply(list(~ x + z, ~ z + x), design_matrix, data = con, table = "d", na.action = na.omit)
 q <- queries(res <- design_fuse(a = crossprod(same[[1L]]), b = crossprod(same[[2L]])))
 expect_identical(length(q), 1L)
 expect_equal(res$a, res$b[c(1L, 3L, 2L), c(1L, 3L, 2L)])
 expect_equal(res$a, crossprod(same[[1L]]))
-## a regression with robust and clustered errors: a query for each round
+## Each regression round has a scalar query and a query grouped by the design factors.
 fit <- function() {
     design_fuse(
         xtx = crossprod(D),
@@ -155,7 +158,7 @@ fit <- function() {
         r2 = 1 - rss / tss
     )
 }
-expect_identical(length(queries(z <- fit())), 2L)
+expect_identical(length(queries(z <- fit())), 4L)
 k <- d[complete.cases(d[c("x", "yr", "f")]), ]
 ols <- lm(y ~ x + factor(yr) + f, k)
 X <- model.matrix(ols)
@@ -187,7 +190,7 @@ expect_equal(v, list(a = alone$xtx, b = "caught", c = sum(y)))
 ## one inside of another, more than the depth, two connections
 v <- design_fuse(a = design_fuse(p = crossprod(D), q = sum(y)), b = crossprod(D, y))
 expect_equal(v, list(a = list(p = alone$xtx, q = sum(y)), b = alone$xty))
-expect_identical(length(queries(design_fuse(a = design_fuse(p = crossprod(D), q = sum(y)), b = crossprod(D, y)))), 1L)
+expect_identical(length(queries(design_fuse(a = design_fuse(p = crossprod(D), q = sum(y)), b = crossprod(D, y)))), 2L)
 many <- lapply(1:120, function(i) bquote(sum(y * .(i))))
 names(many) <- paste0("v", 1:120)
 expect_equal(unlist(do.call(design_fuse, many), use.names = FALSE), sum(y) * 1:120)
@@ -224,11 +227,18 @@ for (q in c(
     expect_false(fusible(q), info = q)
 }
 plan <- function(...) .Call(XtX:::C_xtx_c_sql_fuse, c(...), rep(list(integer()), ...length()), NULL)
-## text is not numbers: its smallest value is not taken again by the host, whose order may differ
-q <- c(paste("SELECT MIN(s.f) AS a", from), paste("SELECT s.yr AS __xtx_c1, SUM(s.x) AS a", from, "GROUP BY ALL"))
-expect_true(all(is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2), NULL)[[1L]])))
+## A numeric minimum can fold over grouped numeric maxima. A text
+## minimum cannot, since the database and host may use different orders.
+q <- c(paste("SELECT MIN(s.f) AS a", from),
+       paste("SELECT s.yr AS __xtx_c1, MAX(CAST(s.x AS DOUBLE)) AS a", from, "GROUP BY ALL"))
+merged <- function(q) .Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2), NULL)[[1L]]
+expect_true(all(is.na(merged(q))))
 q[1L] <- paste("SELECT MIN(CAST(s.x AS DOUBLE)) AS a", from)
-expect_identical(sum(!is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2), NULL)[[1L]])), 1L)
+expect_identical(sum(!is.na(merged(q))), 1L)
+## A sum must keep its own keys, whichever way the requests arrive.
+q[2L] <- paste("SELECT s.yr AS __xtx_c1, SUM(s.x) AS a", from, "GROUP BY ALL")
+expect_true(all(is.na(merged(q))))
+expect_true(all(is.na(merged(rev(q)))))
 ## a lookup table is joined only where it is used
 join <- "FROM (SELECT s.*, l.v AS __xtx_lk FROM (SELECT * FROM d) AS s LEFT JOIN t AS l ON (s.id) = l.k) AS s"
 join <- paste(join, "WHERE TRUE")
@@ -402,4 +412,17 @@ local({
     expect_true(stopped(simpleError("server closed the connection unexpectedly")))
     expect_true(stopped(simpleError("reached elapsed time limit")))
     expect_true(stopped(structure(class = c("duckdb_error", "error", "condition"), list(message = "Interrupted!", error_type = "INTERRUPT"))))
+})
+
+## Do not regroup a scalar sum by the keys of a different request.
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE), config = list(threads = "1"))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    DBI::dbWriteTable(con, "cancellation", data.frame(f = c("a", "b", "a"), y = c(1e17, -1e17, 1)))
+    X <- design_matrix(~f, con, table = "cancellation")
+    y <- with(X, y)
+    expect_equal(sum(y), 1)
+    out <- design_fuse({list(sum(y), crossprod(X, y))})
+    expect_equal(out[[1]], 1)
+    expect_equal(out[[2]], crossprod(X, y))
 })

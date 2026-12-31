@@ -256,7 +256,7 @@ An expression that pairs several values of R with the rows works in memory, and 
   columns: (1fr, 1fr),
   align: (left, left),
   [*Call*], [*Result*],
-  [`as.vector(e)`], [the values, in the order in which the database sends them],
+  [`as.vector(as.matrix(e))`], [the values, in the order in which the database sends them],
   [`as.data.frame(e, keep = "id")`], [the values, with columns that identify the rows],
   [`with(R, wage^2, compute = TRUE)`], [a column stored in a temporary table, or in a permanent one with `compute = "name"`. If that table exists, it is an error, unless `overwrite = TRUE` (see #link("out-of-core.html#what-to-know-about-remote-rows")[Stored columns])],
   [`R[with(R, hours > 40), ]`], [a design of the rows that satisfy a condition],

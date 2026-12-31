@@ -366,7 +366,7 @@ if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietl
     beta <- solve(crossprod(D), crossprod(D, "y"))
     p <- D \%*\% beta
     p
-    head(as.vector(p))
+    head(as.vector(as.matrix(p)))
     r <- with(D, y - p)
     head(as.data.frame(r, nm = "resid"))
     summary(D)

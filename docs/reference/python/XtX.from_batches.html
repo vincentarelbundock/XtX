@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3046,6 +3050,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3219,7 +3227,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">n_chunks</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">context</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">dict</span> <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>design</code></td><td>A design made from a formula and a data frame, such as a few rows of the data, with the variables and every level of the factors; or its <code>model_spec</code>. It gives the columns, the levels, and the state of transformations such as <code>poly()</code>.</td></tr><tr><td><code>data</code></td><td>A function of the number of a batch, from 0, that returns a data frame; or a pyarrow Table, RecordBatch or Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs.</td></tr><tr><td><code>n_chunks</code></td><td>When <code>data</code> is a function: the number of batches that it reads. Each pass over the data calls it with 0, 1, ..., <code>n_chunks - 1</code>, and must get the same rows.</td></tr><tr><td><code>context</code></td><td>Extra names for the formula’s expressions, by default those of <code>design</code>.</td></tr></table><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>design</code></td><td>A design made from a formula and a data frame, such as a few rows of the data, with the variables and every level of the factors (a new level in a batch is an error); or its <code>model_spec</code>. It gives the columns, the levels, and the state of transformations such as <code>poly()</code>.</td></tr><tr><td><code>data</code></td><td>A function of the number of a batch, from 0, that returns a data frame; or a pyarrow Table, RecordBatch or Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs: a missing number is <code>nan</code>, and a missing value of a factor is an error.</td></tr><tr><td><code>n_chunks</code></td><td>When <code>data</code> is a function: the number of batches that it reads. Each pass over the data calls it with 0, 1, ..., <code>n_chunks - 1</code>, and must get the same rows.</td></tr><tr><td><code>context</code></td><td>Extra names for the formula’s expressions, by default those of <code>design</code>.</td></tr></table><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> np.<span class="calepin-syntax-scope-22">arange</span>(<span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">list</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">ababab</span><span class="calepin-syntax-scope-4">"</span>)})
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
@@ -3245,6 +3253,20 @@ XtX.<span class="calepin-syntax-scope-22">design_reduce</span>(s<span class="cal
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

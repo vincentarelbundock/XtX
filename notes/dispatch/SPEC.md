@@ -160,7 +160,7 @@ Report the full step first alongside both blocks. Attribute the gap to host arit
 - First find where the 18 ms go. Suspects: validation passes, range scans, copies between row and column order, tile dispatch, serial mirroring, BLAS threads competing with XtX workers. PR #37 has relevant work in `3e57c24d`, `ad293812` and the tile engine: take the kernel, not the scheduling.
 - The numerical rules, thresholds and routes stay in `c/`. No tuned constant for one machine.
 
-**If G1 fails after a serious attempt, do not remove the planner (phase 6).** Finish the phases that do not depend on it, and report the remaining gap and its cause.
+**Vincent’s follow-up after 527b6188.** Once database work has a clean commit, give the single weighted Gram the joint route’s row-tiled kernel directly. Preserve range and cancellation safeguards, measure the kernel beside the joint calls and repeat the full isolated gate with more repetitions for small cells. If any of the 20 cells exceeds 1.25, keep the planner, report which and why, then stop for Vincent. Only a full pass unlocks phase 6.
 
 ## 6. On a database: numbers fetched on first read
 
@@ -168,7 +168,7 @@ Report the full step first alongside both blocks. Attribute the gap to host arit
 
 - `crossprod(X)`, `crossprod(X, y)`, weighted forms, `colSums()`, `colMeans()` and scalar reductions of remote columns return a result whose dimensions and names are known at once and whose numbers are not fetched yet. `crossprod()` of a grouped sum is one too. Grouped tables, remote columns and scaled designs stay the lazy SQL relations they are today.
 - The first read of any number of a waiting result sends the waiting requests of that connection, merged where the rows and keys agree, using the existing rules of `xtx_sql_fuse()`. Nothing runs before a read. A waiting result that has been garbage collected is dropped and never sent.
-- Order therefore affects the number of queries, never the answer. Ask first, read later: `G <- crossprod(X); r <- crossprod(X, y); solve(G, r)` is one query, `solve(crossprod(X))` followed by `crossprod(X, y)` is two. Document this in one short paragraph.
+- Vincent requires keeping requests separate when regrouping changes a cancellation-sensitive sum from 1 to 0. Order therefore affects the number of queries, never the answer. Ask first, read later: `G <- crossprod(X); r <- crossprod(X, y); solve(G, r)` is one query, `solve(crossprod(X))` followed by `crossprod(X, y)` is two. Document this in one short paragraph.
 - **Reads may happen later than the line that asks for them.** Document from this release on that a table must not change between the two, and that a package must read its results before it writes to the table or disconnects. Combined requests see one version of the table, while separate statements never promised that.
 - Dependent work needs no plan: `solve()` reads, so the next requests are a second round.
 - `qr()` of a remote design runs at once with its own queries, as today. Waiting requests need not be sent first.

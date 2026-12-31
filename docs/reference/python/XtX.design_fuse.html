@@ -2924,27 +2924,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
 
     
 </ul>
@@ -2957,13 +2945,29 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
 
     
 </ul>
@@ -3046,6 +3050,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
     
     
@@ -3213,7 +3221,24 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.design_fuse">Compute several operations with fewer scans.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_fuse</span>(<span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">compress</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">bool</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">False</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">**</span><span class="calepin-syntax-scope-28">expressions</span><span class="calepin-syntax-scope-26">:</span> Callable[<span class="calepin-syntax-scope-11">...</span>, Any])</code></pre></div><h3 id="description">Description</h3><p>Use a context manager or give operations as functions by keyword. On a remote design, operations that sum over the same rows are computed by one query, in which each sum appears once. The results are those of the operations called one by one.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>compress</code></td><td><code>bool</code><br>Explicitly group repeated DuckDB design rows for the whole context. Only polynomial reductions over one design are supported. Unsupported row operations raise an error. Default False.</td></tr><tr><td><code>**expressions</code></td><td>Functions such as <code>xtx=lambda: D.crossprod()</code>. The arguments of a function are the results of those before it with these names: <code>b=lambda xtx, xty: np.linalg.solve(xtx, xty)</code>. An argument with a default value keeps it. The functions may use several designs, columns and groupings of the same data.</td></tr></table><h3 id="value">Value</h3><p><code>dict</code>: With keywords, the value of each function, in order. If some fail, the error of the first is raised. Without arguments, a dictionary that is also a context manager. Request results with <code>out.output(name=value, ...)</code> inside <code>with design_fuse() as out:</code> and read them from <code>out</code> afterwards.</p><h3 id="notes">Notes</h3><p>Inside the context, operations on XtX designs, groupings, remote columns and their results build a graph, including calls through ordinary helper functions. Only dependencies of requested outputs run. Use <code>out.input(array)</code> to include an ordinary array before its first operation. Other operations on ordinary arrays run as usual. Keep the inputs unchanged until the block finishes. Use <code>out.compute(x)</code> to evaluate and cache a value for control flow or a function that requires concrete values. Printing or converting to an array also evaluates a result. A deferred variable belongs to its block only. Use a separate block per iteration and do not nest contexts.</p><p><code>out.explain(x)</code> returns triples of node number, operation and stage. A negative stage is unused, odd stages are independent reductions and even stages contain the intervening algebra. A local block can share a Gram and response product or compute a demeaned Gram in bounded blocks. Use <code>out.explain(x, details=True)</code> to preview ready SQL without querying, or <code>out.explain(x, analyze=True)</code> to execute and cache the result and measure returned frames. The report contains <code>operations</code>, <code>statements</code>, <code>optimizations</code> and <code>pending</code> node numbers. Source references and CTEs are textual counts. Host bytes estimate the memory of returned data frames, including their indexes. Unavailable measurements are <code>None</code>. Preview covers independent reductions on known layouts. Operations needing data or further planning stay pending.</p><p>Use <code>out.input(w)</code> to make a local weight vector visible to the graph. For several responses, keep the column dimension in the multiplication::</p><p>with XtX.design_fuse() as out: weights = out.input(w) out.output(gram=D.crossprod(weights=weights), rhs=D.T @ (weights[:, None] * Y))</p><p>For a single vector response use <code>D.T @ (weights * y)</code>. On eligible designs the products share an augmented Gram matrix. Likewise, requesting <code>D @ b</code> together with <code>XtX.quadratic_diagonal(D, V)</code> lets prediction and its variance share the work of looking up each row’s entries.</p><p>Local weighted products can share a predictor and evaluate row expressions in bounded blocks. For example, one logistic regression update uses::</p><p>from scipy.special import expit</p><p>with XtX.design_fuse() as out: eta = D @ beta mu = expit(eta) w = mu * (1 - mu) out.output(gram=D.crossprod(weights=w), rhs=D.T @ (w * eta + (y - mu)))</p><p>The same optimization accepts <code>D.T @ (w * D)</code> and a related scalar sum. A gradient such as <code>D.T @ (mu - y)</code> can also share a pass with the sum of a loss without building a Gram matrix. Supported operations on contiguous float64 vectors or single columns include <code>np.log1p</code>, <code>np.expm1</code>, <code>np.sign</code> and comparisons such as <code>1.0 - 2.0 * (eta &lt; 0)</code>. Asking for an intermediate such as <code>mu</code> also returns its full array and uses ordinary evaluation. Look for <code>tiled row expressions</code> in the analyzed report to confirm execution.</p><p>Grouped statistics can stay in SQL. Repeated demeaning can share rows through common table expressions. One statement can still scan the source more than once. A product can also supply a remote design’s row count. Inside a context, use <code>out.compute(d.n)</code> when control flow needs the count immediately. If both grouped scores and their Gram matrix are outputs, the Gram matrix can be computed locally from the returned scores. Requesting only the Gram matrix keeps the grouped reduction in SQL.</p><p>When every row of D is identical within each group g and D starts with an intercept, you can explicitly compress the regression into grouped sums. The first column of S gives cell counts. Keep a column axis when dividing, so each row is scaled by its own square root of the count::</p><p>with XtX.design_fuse() as out: S = g.T @ XtX.column_stack([D, y, y * y]) A = S[:, :−1] / np.sqrt(S[:, :1]) out.output(gram=A.T @ A, n=S[:, 0].sum(), yy=S[:, −1].sum()) out[“gram”][−1, −1] = out[“yy”]</p><p>The final assignment restores the sum of squared responses because y may vary within groups. On a remote design the normalized Gram and totals can share one SQL query. A nonpositive or nonfinite denominator falls back to array division. XtX does not check that D is constant within groups or choose groups for you.</p><p>For unweighted group means M and sample standard deviations S of the same design X, <code>(X - g @ M) / (g @ S)</code> can share one grouped subquery and join. Choose columns with positive group standard deviations before dividing. Omit the intercept. A lookup <code>g @ M</code> stays constant within g through scalar arithmetic, allowing a subsequent <code>design_statistic(..., "varying", by=g)</code> to skip regrouping while checking for missing values.</p><p>On DuckDB, use the same weight column w for a weighted sparse crosstab, its row totals and the weighted sums of X. Use an explicit column axis for the divisor so that division scales rows::</p><p>with XtX.design_fuse() as out: N = g.T @ (w * h) d = g.T @ w b = g.T @ (w * X) out.output(S=N.T @ (N / d[:, None]), B=N.T @ (b / d[:, None]))</p><p>These products can share one query when g and h group X. Only occupied pairs of h levels and the rows of B need to come back. S is a SciPy sparse matrix. Group weight totals must be finite and nonzero. Pairing the h levels within a g level can be expensive for large groups. To multiply locally instead, request N, d and b as outputs and perform the products after the block. Other databases use local sparse products.</p><p>With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed together:</p><p>- operations on the same rows (the same table and the same filter, which leaves out the rows with missing values of a design) share a scan; - a sum that several operations need, such as the number of rows or an entry of X’X, is computed once; - sums by the factors of the designs share a query if there are at most 10,000 combinations of their levels; - sums by a grouping (<code>by</code>) share a query with other sums by the same grouping and the same factors. The others are separate queries.</p><p>A function that needs the result of another waits for it, and the sums that are ready at the same time are computed together. A step inside of a function is not seen: <code>((y - y.mean()) ** 2).sum()</code> needs two queries and runs the second alone. Write <code>m=lambda: y.mean(), tss=lambda m: ((y - m) ** 2).sum()</code> to share both. Operations that write a temporary table do so alone. With data in memory, the operations are computed one after the other.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.design_fuse">Compute several operations with fewer scans.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_fuse</span>(<span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">compress</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">bool</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">False</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">**</span><span class="calepin-syntax-scope-28">expressions</span><span class="calepin-syntax-scope-26">:</span> Callable[<span class="calepin-syntax-scope-11">...</span>, Any])</code></pre></div><h3 id="description">Description</h3><p>Use a context manager or give operations as functions by keyword. On a remote design, operations that sum over the same rows share queries. The results are those of the operations called one by one.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>compress</code></td><td><code>bool</code><br>Explicitly group repeated DuckDB design rows for the whole context. Only polynomial reductions over one design are supported. Unsupported row operations raise an error. Default False.</td></tr><tr><td><code>**expressions</code></td><td>Functions such as <code>xtx=lambda: D.crossprod()</code>. The arguments of a function are the results of those before it with these names: <code>b=lambda xtx, xty: np.linalg.solve(xtx, xty)</code>. An argument with a default value keeps it. The functions may use several designs, columns and groupings of the same data.</td></tr></table><h3 id="value">Value</h3><p><code>dict</code>: With keywords, the value of each function, in order. If some fail, the error of the first is raised. Without arguments, a dictionary that is also a context manager. Request results with <code>out.output(name=value, ...)</code> inside <code>with design_fuse() as out:</code> and read them from <code>out</code> afterwards.</p><h3 id="notes">Notes</h3><p>Inside the context, operations on XtX designs, groupings, remote columns and their results build a graph, including calls through ordinary helper functions. Only dependencies of requested outputs run. Use <code>out.input(array)</code> to include an ordinary array before its first operation. Other operations on ordinary arrays run as usual. Keep the inputs unchanged until the block finishes. Use <code>out.compute(x)</code> to evaluate and cache a value for control flow or a function that requires concrete values. Printing, converting to an array, and methods and attributes of an array such as <code>x.std()</code> or <code>x.dtype</code> also evaluate a result. Only questions about its type have another answer than outside of a block: <code>isinstance(x, np.ndarray)</code> is False. A deferred variable belongs to its block only. Use a separate block per iteration and do not nest contexts.</p><p><code>out.explain(x)</code> returns triples of node number, operation and stage. A negative stage is unused, odd stages are independent reductions and even stages contain the intervening algebra. A local block can share a Gram and response product or compute a demeaned Gram in bounded blocks. Use <code>out.explain(x, details=True)</code> to preview ready SQL without querying, or <code>out.explain(x, analyze=True)</code> to execute and cache the result and measure returned frames. The report contains <code>operations</code>, <code>statements</code>, <code>optimizations</code> and <code>pending</code> node numbers. Source references and CTEs are textual counts. Host bytes estimate the memory of returned data frames, including their indexes. Unavailable measurements are <code>None</code>. Preview covers independent reductions on known layouts. Operations needing data or further planning stay pending.</p><p>Use <code>out.input(w)</code> to make a local weight vector visible to the graph. For several responses, keep the column dimension in the multiplication:</p><div class="sourceCode" data-lang><pre><code>with XtX.design_fuse() as out:
+    weights = out.input(w)
+    out.output(gram=D.T @ (weights[:, None] * D),
+               rhs=D.T @ (weights[:, None] * Y))</code></pre></div><p>For a single vector response use <code>D.T @ (weights * y)</code>. On eligible designs the products share an augmented Gram matrix. Likewise, requesting <code>D @ b</code> together with <code>XtX.quadratic_diagonal(D, V)</code> lets prediction and its variance share the work of looking up each row’s entries.</p><p>Local weighted products can share a predictor and evaluate row expressions in bounded blocks. For example, one logistic regression update uses:</p><div class="sourceCode" data-lang><pre><code>from scipy.special import expit
+
+with XtX.design_fuse() as out:
+    eta = D @ beta
+    mu = expit(eta)
+    w = mu * (1 - mu)
+    out.output(gram=D.T @ (w[:, None] * D), rhs=D.T @ (w * eta + (y - mu)))</code></pre></div><p>The same optimization accepts <code>D.T @ (w * D)</code> and a related scalar sum. A gradient such as <code>D.T @ (mu - y)</code> can also share a pass with the sum of a loss without building a Gram matrix. Supported operations on contiguous float64 vectors or single columns include <code>np.log1p</code>, <code>np.expm1</code>, <code>np.sign</code> and comparisons such as <code>1.0 - 2.0 * (eta &lt; 0)</code>. Asking for an intermediate such as <code>mu</code> also returns its full array and uses ordinary evaluation. Look for <code>tiled row expressions</code> in the analyzed report to confirm execution.</p><p>Grouped statistics can stay in SQL. Repeated demeaning can share rows through common table expressions. One statement can still scan the source more than once. A product can also supply a remote design’s row count. Inside a context, use <code>out.compute(d.n)</code> when control flow needs the count immediately. If both grouped scores and their Gram matrix are outputs, the Gram matrix can be computed locally from the returned scores. Requesting only the Gram matrix keeps the grouped reduction in SQL.</p><p>When every row of D is identical within each group g and D starts with an intercept, you can explicitly compress the regression into grouped sums. The first column of S gives cell counts. Keep a column axis when dividing, so each row is scaled by its own square root of the count:</p><div class="sourceCode" data-lang><pre><code>with XtX.design_fuse() as out:
+    S = g.T @ XtX.column_stack([D, y, y * y])
+    A = S[:, :-1] / np.sqrt(S[:, :1])
+    out.output(gram=A.T @ A, n=S[:, 0].sum(), yy=S[:, -1].sum())
+out["gram"][-1, -1] = out["yy"]</code></pre></div><p>The final assignment restores the sum of squared responses because y may vary within groups. On a remote design the normalized Gram and totals can share one SQL query. A nonpositive or nonfinite denominator falls back to array division. XtX does not check that D is constant within groups or choose groups for you.</p><p>For unweighted group means M and sample standard deviations S of the same design X, <code>(X - g @ M) / (g @ S)</code> can share one grouped subquery and join. Choose columns with positive group standard deviations before dividing. Omit the intercept. A design can also be divided by another statistic of each of its columns, as in <code>X / (g @ XtX.design_statistic(X, "max", by=g))</code>. A lookup <code>g @ M</code> stays constant within g through scalar arithmetic, allowing a subsequent <code>design_statistic(..., "varying", by=g)</code> to skip regrouping while checking for missing values.</p><p>A weighted crosstab of two groupings is a SciPy sparse matrix, and its products run locally. Use an explicit column axis for the divisor so that division scales rows:</p><div class="sourceCode" data-lang><pre><code>with XtX.design_fuse() as out:
+    N = g.T @ (w * h)
+    d = g.T @ w
+    b = g.T @ (w * X)
+    out.output(S=N.T @ (N / d[:, None]), B=N.T @ (b / d[:, None]))</code></pre></div><p>Group weight totals must be finite and nonzero.</p><p>With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed together:</p><ul><li><p>only operations on the same rows (the same table and the same filter, which leaves out the rows with missing values of a design) can share a query;</p></li><li><p>a sum that several operations of a query need, such as the number of rows or an entry of X’X, is computed once;</p></li><li><p>sums keep their original grouping keys. Adding partial sums after grouping on extra columns can change the result through cancellation.</p></li><li><p>sums by a grouping (<code>by</code>) share a query with other sums by the same grouping and the same factors. The others are separate queries.</p></li></ul><p>A function that needs the result of another waits for it, and the sums that are ready at the same time are computed together. A step inside of a function is not seen: <code>((y - y.mean()) ** 2).sum()</code> needs two queries and runs the second alone. Write <code>m=lambda: y.mean(), tss=lambda m: ((y - m) ** 2).sum()</code> to share both. Operations that write a temporary table do so alone. With data in memory, the operations are computed one after the other.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> (</span><span class="calepin-syntax-scope-6">VALUES</span><span class="calepin-syntax-scope-3"> (</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-3">), (</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-3">), (</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-23">7</span><span class="calepin-syntax-scope-3">)) t(x, y)</span><span class="calepin-syntax-scope-4">"</span>)
@@ -3259,6 +3284,20 @@ z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

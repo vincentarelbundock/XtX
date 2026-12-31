@@ -63,11 +63,8 @@ database. When all of them have, the sums are computed together:
 leaves out the rows with missing values of a design) can share a query;
 \item a sum that several operations of a query need, such as the number of rows
 or an entry of \verb{X'X}, is computed once;
-\item sums by the factors of the designs share a query if there are at most
-10,000 combinations of their levels. With more, those by the same factors
-share one, and the others are separate, since one query would compute sums
-that no operation reads: \verb{X'X} of a design with several factors needs their
-pairs, and \verb{X'y} each factor;
+\item sums keep their original grouping keys. Combining partial sums after
+grouping on additional columns can change the result through cancellation.
 \item sums by a grouping (\code{by}) share a query with other sums by the same
 grouping and the same factors. The others are separate queries.
 }

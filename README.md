@@ -95,3 +95,10 @@ The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) cov
 ## More
 
 The website has a [table of equivalents](https://vincentarelbundock.github.io/XtX/operations.html) between the two languages, recipes for whole estimators, and the reference pages. To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+### Reading database results
+
+Outside a block, reductions fetch their results immediately. A block can
+read several results together when their rows and grouping keys agree.
+Keep the table unchanged between requesting and reading a result. Read
+all results before writing to the table or closing its connection.

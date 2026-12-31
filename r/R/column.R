@@ -154,7 +154,7 @@
 #' D <- design_matrix(y ~ x * f, d)
 #' b <- solve(crossprod(D), crossprod(D, d$y))
 #' r <- design_column(D, "y") - D %*% b
-#' head(as.vector(r))
+#' head(as.vector(as.matrix(r)))
 #'
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())

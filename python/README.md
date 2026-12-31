@@ -99,3 +99,10 @@ See [`CONTRIBUTING.md`](../CONTRIBUTING.md) at the root of the repository for th
 make py-install   # an editable install in python/.venv (with uv)
 make py-test      # checks the core copies, then runs pytest
 ```
+
+### Reading database results
+
+Outside a block, reductions fetch their results immediately. A block can
+read several results together when their rows and grouping keys agree.
+Keep the table unchanged between requesting and reading a result. Read
+all results before writing to the table or closing its connection.

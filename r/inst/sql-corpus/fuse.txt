@@ -10,14 +10,14 @@ SELECT SUM(s.z * s.x) AS a, SUM(s.y) AS b FROM (SELECT * FROM d) AS s WHERE s.x 
 SELECT SUM(s.x) AS a, COALESCE(SUM(s.x), 0) AS b, COUNT(s.x) AS c, MIN(CAST(s.x AS DOUBLE)) AS d FROM (SELECT * FROM d) AS s WHERE s.id < 0
 SELECT SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE s.id < 0
 
-= 1 | sums by a key and in total: a group without values is NULL
+= 0 | sums by a key and in total: a group without values is NULL
 levels 4
 SELECT s.f AS __xtx_c1, SUM(CASE WHEN s.f = 'a' THEN s.z END) AS a, COUNT(*) AS n FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT SUM(CASE WHEN s.f = 'zz' THEN s.z END) AS a, COUNT(*) - COUNT(s.z) AS m FROM (SELECT * FROM d) AS s WHERE TRUE
 
 = 1 | the smallest and the largest value, folded, with missing values and NaN
 levels 4
-SELECT s.f AS __xtx_c1, COUNT(*) AS n FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
+SELECT s.f AS __xtx_c1, MIN(CAST(s.y AS DOUBLE)) AS n FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT MIN(CAST(s.x AS DOUBLE)) AS lo, MAX(CAST(s.z AS DOUBLE)) AS hi, MAX(CAST(s.x AS DOUBLE)) AS nan FROM (SELECT * FROM d) AS s WHERE TRUE
 
 = 0 | the smallest text is not a number to fold
@@ -49,12 +49,12 @@ SELECT SUM(1 * s.y) AS a, SUM(CAST(1 AS DOUBLE) * s.y) AS b FROM (SELECT * FROM 
 SELECT SUM(CASE WHEN CAST(s.x AS DOUBLE) * CAST(s.z AS DOUBLE) IS NULL THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN isnan(CAST(s.z AS DOUBLE) * CAST(s.x AS DOUBLE)) THEN 1 ELSE 0 END) AS b FROM (SELECT * FROM d) AS s WHERE TRUE
 SELECT SUM(CASE WHEN CAST(s.x AS DOUBLE) IS NULL THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN isnan(CAST(s.z AS DOUBLE)) THEN 1 ELSE 0 END) AS b FROM (SELECT * FROM d) AS s WHERE TRUE
 
-= 1 | keys of two statements
+= 0 | keys of two statements
 levels 4 3
 SELECT s.f AS __xtx_c1, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT CAST(s.g AS VARCHAR) AS __xtx_c2, SUM(s.z) AS a, SUM(s.y) AS b FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 
-= 1 | keys of few levels, with their missing level, still fit
+= 0 | keys of few levels, with their missing level, stay separate for sums
 levels 60 80
 SELECT s.f AS __xtx_c1, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT CAST(s.g AS VARCHAR) AS __xtx_c2, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
@@ -94,12 +94,12 @@ SELECT s.id AS h, SUM(s.x) AS a, COUNT(*) AS n FROM (SELECT * FROM d) AS s WHERE
 SELECT s.id AS k, s.y AS l, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT s.id AS k, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 
-= 1 | grouping sets, and a total
+= 0 | grouping sets, and a total
 levels 4 3
 WITH b AS (SELECT s.f AS __xtx_c1, CAST(s.g AS VARCHAR) AS __xtx_c2, s.z AS v FROM (SELECT * FROM d) AS s WHERE TRUE) SELECT CAST(GROUPING(__xtx_c1, __xtx_c2) AS INTEGER) AS __xtx_g, __xtx_c1, __xtx_c2, SUM(v) AS a, COUNT(*) AS n FROM b GROUP BY GROUPING SETS ((__xtx_c1), (__xtx_c2))
 SELECT SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE
 
-= 1 | the same keys in other grouping sets
+= 0 | the same keys in other grouping sets
 levels 4 3
 WITH b AS (SELECT s.f AS __xtx_c1, CAST(s.g AS VARCHAR) AS __xtx_c2, s.z AS v FROM (SELECT * FROM d) AS s WHERE TRUE) SELECT CAST(GROUPING(__xtx_c1, __xtx_c2) AS INTEGER) AS __xtx_g, __xtx_c1, __xtx_c2, SUM(v) AS a FROM b GROUP BY GROUPING SETS ((__xtx_c1), (__xtx_c2))
 WITH b AS (SELECT s.f AS __xtx_c1, CAST(s.g AS VARCHAR) AS __xtx_c2, s.x AS v FROM (SELECT * FROM d) AS s WHERE TRUE) SELECT CAST(GROUPING(__xtx_c1, __xtx_c2) AS INTEGER) AS __xtx_g, __xtx_c1, __xtx_c2, SUM(v) AS a FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c2), (__xtx_c1))
@@ -141,7 +141,7 @@ SELECT SUM(s.__xtx_b) AS a, SUM(s.z) AS b FROM (SELECT s.*, xtx_p1.v AS __xtx_b 
 SELECT SUM(s.__xtx_a) AS a FROM (SELECT s.*, xtx_p1.v AS __xtx_a FROM (SELECT * FROM d) AS s LEFT JOIN (VALUES (0, 1.5), (1, 2.5)) AS xtx_p1(k, v) ON s.g = xtx_p1.k) AS s WHERE TRUE
 SELECT SUM(s.__xtx_b) AS a, SUM(s.z) AS b FROM (SELECT s.*, xtx_p1.v AS __xtx_b FROM (SELECT * FROM d) AS s LEFT JOIN (VALUES (0, 1.5), (1, 2.5)) AS xtx_p1(k, v) ON s.g = xtx_p1.k) AS s WHERE TRUE
 
-= 2 | no statement has more cells than the limit, whatever the order: keys of 30, 30 and 30 levels
+= 0 | no statement has more cells than the limit, whatever the order: keys of 30, 30 and 30 levels
 levels 30 30 30
 SELECT s.f AS __xtx_c1, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL
 SELECT CAST(s.g AS VARCHAR) AS __xtx_c2, SUM(s.z) AS a FROM (SELECT * FROM d) AS s WHERE TRUE GROUP BY ALL

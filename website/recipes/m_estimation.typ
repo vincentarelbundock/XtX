@@ -81,7 +81,7 @@ huber <- function(D, k = 1.345, tol = 1e-8, maxit = 50) {
     b <- drop(solve(z$xtx, z$xty))                        # least squares start
     for (it in seq_len(maxit)) {
         e <- with(D, y - drop(D %*% b), compute = TRUE)
-        s <- median(abs(as.vector(e))) / 0.6745           # MAD scale
+        s <- median(abs(as.vector(as.matrix(e)))) / 0.6745           # MAD scale
         w <- with(D, pmin(1, k * s / abs(e)))             # Huber weights
         z <- design_fuse({ list(xtwx = crossprod(D, D * w), xtwy = crossprod(w * D, y)) })
         b1 <- drop(solve(z$xtwx, z$xtwy))
