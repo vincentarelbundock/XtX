@@ -52,7 +52,7 @@ static int product_range(SEXP x)
 static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
-                      SEXP rhs, SEXP weights, SEXP V, int keep_q)
+                      SEXP rhs, SEXP weights, SEXP V, int keep_q, int prepared)
 {
     int objective = !isNull(beta), structured = 0;
     struct { int n, p; const double *matrix; } a = {0};
@@ -165,7 +165,9 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         xtx_tiles_quadratic(tiles,REAL_RO(V),q);
     }
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
-    double value = xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
+    double value = prepared
+        ? xtx_recipe_run(tiles,REAL_RO(beta),threads,context,g,H)
+        : xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
         diagonal || curvature || z.by || !objective ? &z : NULL);
     SET_VECTOR_ELT(out,0,ScalarReal(value));
@@ -180,20 +182,134 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!fn) error("Missing tile callback");
     if (!threads) threads = namespace_int("design_threads",NULL);
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q);
+                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,0);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0);
+                     asLogical(diagonal),0,R_NilValue,0,rhs,weights,R_NilValue,0,0);
+}
+
+/* Copy numeric payloads into ordinary storage. An ALTREP duplicate can
+   share mutable external backing. The setup contains one nested list per
+   contrast set. The kernels need only names, dimensions and index maps. */
+static SEXP snapshot_value(SEXP x, int depth)
+{
+    int type = TYPEOF(x);
+    if (type == VECSXP && depth) {
+        SEXP out = PROTECT(allocVector(VECSXP, XLENGTH(x)));
+        for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+            SEXP v = PROTECT(VECTOR_ELT(x, i));
+            SET_VECTOR_ELT(out, i, snapshot_value(v, depth - 1));
+            UNPROTECT(1);
+        }
+        SEXP names = PROTECT(duplicate(getAttrib(x, R_NamesSymbol)));
+        setAttrib(out, R_NamesSymbol, names);
+        UNPROTECT(2);
+        return out;
+    }
+    if (type != REALSXP && type != INTSXP && type != LGLSXP) return duplicate(x);
+    R_xlen_t n = XLENGTH(x);
+    SEXP out = PROTECT(allocVector(type, n));
+    size_t width = type == REALSXP ? sizeof(double) : sizeof(int);
+    void *dst = type == REALSXP ? (void *) REAL(out) :
+        type == INTSXP ? (void *) INTEGER(out) : (void *) LOGICAL(out);
+    if (n) memcpy(dst, DATAPTR_RO(x), (size_t) n * width);
+    if (xtx_is_cmap(x)) DUPLICATE_ATTRIB(out, x);
+    else if (isMatrix(x)) {
+        SEXP dims = PROTECT(duplicate(getAttrib(x, R_DimSymbol)));
+        setAttrib(out, R_DimSymbol, dims);
+        UNPROTECT(1);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_snapshot(SEXP x)
+{
+    return snapshot_value(x, 2);
+}
+
+/* Keep the graph's instruction format. Remap input slots once per output
+   set, so inactive columns need not even materialize in the R process. */
+static SEXP recipe_code(const xtx_recipe_variant *v)
+{
+    const char *labels[] = {"ops", "roots", "slots", "uses_beta", ""};
+    SEXP code = PROTECT(Rf_mkNamed(VECSXP, labels));
+    SEXP ops = PROTECT(allocMatrix(INTSXP, v->nodes, 3));
+    SEXP roots = PROTECT(allocVector(INTSXP, 3));
+    INTEGER(roots)[0] = v->h + 1;
+    INTEGER(roots)[1] = v->g + 1;
+    INTEGER(roots)[2] = v->sum + 1;
+    SEXP slots = PROTECT(allocVector(INTSXP, v->inputs));
+    for (int j = 0; j < v->inputs; j++) INTEGER(slots)[j] = v->slots[j] + 1;
+    for (int i = 0; i < v->nodes; i++) {
+        const int *op = v->ops + 3*i;
+        INTEGER(ops)[i] = op[0];
+        INTEGER(ops)[i + v->nodes] = op[1] + 1;
+        INTEGER(ops)[i + 2*v->nodes] = op[2] + 1;
+    }
+    SET_VECTOR_ELT(code, 0, ops);
+    SET_VECTOR_ELT(code, 1, roots);
+    SET_VECTOR_ELT(code, 2, slots);
+    SET_VECTOR_ELT(code, 3, ScalarLogical(v->uses_eta));
+    UNPROTECT(4);
+    return code;
+}
+
+SEXP xtx_compile_recipe(SEXP spec, SEXP coefficient, SEXP inputs)
+{
+    if (!isString(spec) || XLENGTH(spec) != 1 ||
+        !isString(coefficient) || XLENGTH(coefficient) != 1 ||
+        !isString(inputs) || XLENGTH(inputs) > XTX_EXPR_MAX)
+        error("Invalid specification or input declarations");
+    /* An ALTREP string vector can produce elements on demand. Keep each
+       CHARSXP alive until the compiler has finished reading its bytes. */
+    SEXP text = PROTECT(STRING_ELT(spec, 0));
+    SEXP beta = PROTECT(STRING_ELT(coefficient, 0));
+    if (text == NA_STRING || beta == NA_STRING) error("Missing specification or coefficient name");
+    int n = length(inputs);
+    const char *columns[XTX_EXPR_MAX];
+    for (int i = 0; i < n; i++) {
+        SEXP name = PROTECT(STRING_ELT(inputs, i));
+        if (name == NA_STRING) error("Missing input name");
+        columns[i] = CHAR(name);
+    }
+    xtx_recipe *r = (xtx_recipe *) R_alloc(1, sizeof(xtx_recipe));
+    char msg[256];
+    if (!xtx_recipe_compile(r, CHAR(text), CHAR(beta), n, columns, msg)) error("%s", msg);
+    UNPROTECT(n + 2);
+
+    const char *fields[] = {"outputs", "constants", "variants", ""};
+    const char *results[] = {"value", "gradient", "info"};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP, fields));
+    SEXP outputs = PROTECT(allocVector(STRSXP, r->outputs));
+    SEXP names = PROTECT(allocVector(STRSXP, r->outputs));
+    for (int i = 0; i < r->outputs; i++) {
+        SET_STRING_ELT(outputs, i, mkChar(results[r->kinds[i]]));
+        SET_STRING_ELT(names, i, mkChar(r->names[i]));
+    }
+    setAttrib(outputs, R_NamesSymbol, names);
+    SEXP constants = PROTECT(allocVector(VECSXP, r->constants));
+    for (int i = 0; i < r->constants; i++)
+        SET_VECTOR_ELT(constants, i, ScalarReal(r->values[i]));
+    int masks = (1 << r->outputs) - 1;
+    SEXP variants = PROTECT(allocVector(VECSXP, masks));
+    for (int mask = 1; mask <= masks; mask++)
+        SET_VECTOR_ELT(variants, mask-1, recipe_code(&r->variants[mask]));
+    SET_VECTOR_ELT(out, 0, outputs);
+    SET_VECTOR_ELT(out, 1, constants);
+    SET_VECTOR_ELT(out, 2, variants);
+    UNPROTECT(5);
+    return out;
 }
 
 /* The graph uses one-based instruction and input indices (zero for
-   absent operands), and orders the roots as optional Gram, RHS, optional sum.
+   absent operands), and orders the roots as Gram, RHS, sum (each optional).
    The core callback writes the RHS first, then the Gram weights. */
 SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
-                     SEXP rows, SEXP threads)
+                     SEXP rows, SEXP threads, SEXP recipe)
 {
     if (!isInteger(ops) || !isMatrix(ops) || ncols(ops)!=3 ||
         nrows(ops)<1 || nrows(ops)>XTX_EXPR_MAX || TYPEOF(inputs)!=VECSXP ||
@@ -201,7 +317,7 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
         (!isNull(beta) && !product_range(beta))) return R_NilValue;
     int n = asInteger(rows), nodes = nrows(ops), count = length(inputs);
     const int *op = INTEGER_RO(ops), *r = INTEGER_RO(roots);
-    if (n<1 || r[0]<0 || r[1]<1 || r[2]<0) return R_NilValue;
+    if (n<1 || r[0]<0 || r[1]<0 || r[2]<0 || !(r[0] || r[1] || r[2])) return R_NilValue;
     int code[3*XTX_EXPR_MAX];
     const double *values[XTX_EXPR_MAX] = {0};
     const int *integers[XTX_EXPR_MAX] = {0};
@@ -225,9 +341,22 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
     if (!xtx_expr_init(&program,n,nodes,code,count,values,integers,lengths,
                        r[1]-1,r[0]-1,r[2]-1))
         return R_NilValue;
-    SEXP out = PROTECT(xtx_eval_v4(x,beta,R_NilValue,r[0] ? 2 : 1,0,asInteger(threads),
-                                   xtx_tile_expr,&program,0,0,R_NilValue,0,R_NilValue,0));
-    if (!isNull(out) && !R_FINITE(asReal(VECTOR_ELT(out,0)))) out = R_NilValue;
+    /* Order zero needs no gradient or Gram storage. At order two the
+       engine also uses a scratch gradient, zero when the RHS is absent. */
+    int prepared = asLogical(recipe) == TRUE;
+    int order = r[0] ? 2 : r[1] || !prepared ? 1 : 0;
+    SEXP out = PROTECT(tile_call(x,beta,R_NilValue,order,0,asInteger(threads),
+                                xtx_tile_expr,&program,0,0,R_NilValue,0,
+                                R_NilValue,R_NilValue,R_NilValue,0,prepared));
+    if (!isNull(out)) {
+        for (int k = 0; k < length(out); k++) {
+            SEXP result = VECTOR_ELT(out, k);
+            if (!xtx_core_all_finite(REAL_RO(result), XLENGTH(result))) {
+                out = R_NilValue;
+                break;
+            }
+        }
+    }
     UNPROTECT(1);
     return out;
 }
