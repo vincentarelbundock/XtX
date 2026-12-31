@@ -1,6 +1,6 @@
 # Prepare ordinary estimator functions
 
-**Unverified private draft.** Write an ordinary function and call it on
+**Private draft with [focused checks and timings](PIPELINE.md).** Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
 to local designs or DuckDB. At binding, choose whether to reduce over
 all rows or separately by group. At each call, choose which answers to
@@ -329,13 +329,17 @@ expressions are active. The same plan can therefore serve a full iteration,
 a likelihood-only trial and a separate grouped score calculation.
 
 Local prepared functions and captured row programs use one general
-executor for the collection of reductions. Ordinary calls retain the
-callback kernels. For a DuckDB binding, `xtx_rows_sql` renders a query
+executor for the collection of reductions. Ordinary structured vector
+products, eligible weighted products and sparse symmetric quadratic
+diagonals use single-instruction programs. Dense vector products and
+table-based quadratic forms retain specialized paths. For a DuckDB binding, `xtx_rows_sql` renders a query
 over the common source with the projections and selected reductions.
 The two backends consume the same compiled instructions. For grouped
 calls the local executor takes integer group codes. The SQL renderer
 groups by a quoted source column and can aggregate the resulting scores
-again for `meat`.
+again for `meat`. **Do not rely on DuckDB scores under severe cancellation.**
+For example, summing 1e16, 1 and −1e16 in a single group can lose the
+unit residual. This also changes the outer cross-product.
 
 ## Earlier experiments
 

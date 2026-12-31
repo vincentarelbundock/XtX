@@ -1,6 +1,6 @@
 # One compiler for blocks and prepared functions
 
-**Unverified draft.** A prepared function compiles before it has data.
+**Private draft.** A prepared function compiles before it has data.
 Its argument names and reductions describe the calculation. Binding
 supplies the designs and fixed columns and selects local execution or
 DuckDB. A call supplies coefficient vectors, any varying row inputs and
@@ -53,13 +53,23 @@ alone needs both projections and none of the matrix accumulators.
 For local designs, one general executor evaluates the active instructions
 and updates the selected reductions together. Prepared functions and
 captured row programs use it even for a single design. The callback
-kernels in [tiles.c](../../c/src/tiles.c) remain for ordinary calls.
-Workers take contiguous chunks and gather the needed designs in panels.
+kernels in [tiles.c](../../c/src/tiles.c) remain available. A direct
+operation can supply a one-instruction program. A left index of −2
+emits a row vector, while −1 sums it. A nonnegative index identifies
+a design. Group codes select a contiguous result block per group.
+Workers take contiguous chunks. Projection reads dense columns directly
+and gathers structured entries in panels.
 Each worker owns an accumulator for each selected result. The final
 combination follows chunk order. This version uses extended precision
 where the platform provides it. It no longer uses the previous callback
 path's scaled retries for extreme products. Numerical behavior and
-performance require fresh evaluation.
+performance are covered by [focused checks](PIPELINE.md).
+
+A dense symmetric reduction can pass supplied weights directly to
+`xtx_dense_weighted`. Computed weights use the same kernel after the
+row pass, with a shared 256 MiB budget for retained vectors. The general
+accumulator handles grouped products, vectors exceeding the budget and
+exceptional dense results.
 
 For a DuckDB binding, C's `xtx_rows_sql` renders the projections, row
 expressions and selected reductions in one query against the common
@@ -68,8 +78,10 @@ the returned aggregates. Binding several designs requires the same
 connection, source and included rows. A single SQL statement describes
 the requested work. DuckDB chooses its physical plan. SQL uses its own
 aggregate arithmetic. This renderer applies to prepared reductions.
-Named calls, grouping and broader remote blocks still use existing query
-machinery.
+A grouped binding adds a GROUP BY and optionally a second aggregate
+over the score columns. Only the resulting matrix cells cross the
+database boundary in that case. Named calls and broader remote blocks
+still use existing query machinery.
 
 ## Scheduling blocks
 
@@ -175,10 +187,8 @@ The [fuller measurements and suite counts](CONSOLIDATION.md) predate
 this compiler change. We did not repeat the full suites or the large
 fit timing grid on this revision.
 
-## What remains to verify
+## Verification of the current pipeline
 
-The historical results above predate independent compilation and binding.
-Compare selected outputs against the dense function with the same data
-locally and in DuckDB. Check the two scores and all three Hessian blocks
-against finite differences, including the orientation of the rectangular
-mixed block. Inspect the generated query when only a sum is selected.
+See the [focused checks and limitations](PIPELINE.md). In particular,
+the Gaussian location and log-scale checks cover both scores and all
+three Hessian blocks using independent finite differences.
