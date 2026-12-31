@@ -1329,6 +1329,30 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
     return status;
 }
 
+/* The same range scan that certifies a column for BLAS also gives
+   ||x||_2 <= sqrt(n) max |x|. For a rectangular product this avoids
+   a second traversal just to decide which entries need wide replay.
+   A Gram supplies tighter bounds through its own diagonal. */
+static int product_bounds(const xtx_row_design *d, int threads, long double *bounds)
+{
+    if (!bounds && d->validated) return 1;
+    int j, ok = 1;
+    long double root = sqrtl(d->n);
+#ifdef _OPENMP
+    int T = xtx_reduce_threads(threads,d->p,(double)d->n*d->p,0);
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
+#else
+    (void) threads;
+#endif
+    for (j = 0; j < d->p; j++) {
+        double lo, hi;
+        if (!xtx_core_range_scan(d->matrix+j*d->n,d->n,&lo,&hi) ||
+            lo < XTX_PRODUCT_LO || hi > XTX_PRODUCT_HI) ok = 0;
+        else if (bounds) bounds[j] = root*hi;
+    }
+    return ok;
+}
+
 /* BLAS rounds a scaled column before it adds the products. When
    cancellation can erase the entire result, redo just that entry.
    Cauchy-Schwarz bounds the sum of absolute terms by the product
@@ -1339,6 +1363,10 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
 static long double *column_norms(const xtx_row_design *d, const double *w, const double *gram)
 {
     xtx_len n = d->n, p = d->p;
+    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
+        gram = NULL;
+        break;
+    }
     long double *norm = xtx_alloc(p,sizeof(*norm));
     for (xtx_len j = 0; j < p; j++) {
         const double *x = d->matrix+j*n;
@@ -1351,16 +1379,11 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
     return norm;
 }
 
-static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out)
+static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out,
+                          const long double *left, const long double *right)
 {
     xtx_len n = a->n;
-    const double *gram = a == b ? out : NULL;
-    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
-        gram = NULL;
-        break;
-    }
-    const long double *left = column_norms(a,w,gram);
-    const long double *right = a == b ? left : column_norms(b,w,NULL);
+    if (a == b) left = right = column_norms(a,w,out);
     long double tol = ((long double)n+2)*DBL_EPSILON;
     /* A sum of n individually underflowing products may be representable.
        Check that absolute range as well as the relative cancellation bound. */
@@ -1377,6 +1400,29 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
     }
 }
 
+static int plain_product(const xtx_row_design *a, const xtx_row_design *b, int threads, double *out)
+{
+    void *mark = xtx_mark();
+    long double *left = NULL, *right = NULL;
+    int n = (int)a->n;
+    if (a != b) {
+        left = xtx_alloc(a->p,sizeof(*left));
+        right = xtx_alloc(b->p,sizeof(*right));
+    }
+    int ok = product_bounds(a,threads,left) && (a == b || product_bounds(b,threads,right));
+    if (ok) {
+        if (a == b) {
+            xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
+            mirror_upper(out,a->p);
+        } else {
+            xtx_dgemm("T","N",a->p,b->p,n,1,a->matrix,n,b->matrix,n,0,out,a->p);
+        }
+        check_product(a,b,NULL,out,left,right);
+    }
+    xtx_release(mark);
+    return ok;
+}
+
 /* Prepared results must be finite even if the weighted kernel itself
    completed. Ordinary algebra can fall back to host overflow semantics. */
 static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
@@ -1385,7 +1431,7 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
     xtx_tiles *tiles = xtx_tiles_new(NULL,d->matrix,d->n,d->p,2,d->validated);
     tiles->weights = w;
     int done = isfinite(xtx_tiles_collect(tiles,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,NULL));
-    if (done) check_product(d,d,w,out);
+    if (done) check_product(d,d,w,out,NULL,NULL);
     xtx_release(mark);
     return done && xtx_core_all_finite(out,(xtx_len)d->p*d->p);
 }
@@ -1469,16 +1515,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         p.route[k] = GENERAL;
         if (!codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
             d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
-            (d[a].validated || xtx_core_safe_product(d[a].matrix,n*d[a].p)) &&
-            (a == b || d[b].validated || xtx_core_safe_product(d[b].matrix,n*d[b].p))) {
-            if (a == b) {
-                xtx_dsyrk("U","T",d[a].p,(int)n,1,d[a].matrix,(int)n,0,out[k],d[a].p);
-                mirror_upper(out[k],d[a].p);
-            } else {
-                xtx_dgemm("T","N",d[a].p,d[b].p,(int)n,1,d[a].matrix,(int)n,d[b].matrix,
-                           (int)n,0,out[k],d[a].p);
-            }
-            check_product(d+a,d+b,NULL,out[k]);
+            plain_product(d+a,d+b,threads,out[k])) {
             if (!xtx_core_all_finite(out[k],(xtx_len)d[a].p*d[b].p)) return 0;
             p.route[k] = COMPLETE;
         } else if (use_dense && !codes && a >= 0 && a == b && d[a].matrix) {

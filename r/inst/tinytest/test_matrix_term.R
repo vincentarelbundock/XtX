@@ -130,3 +130,27 @@ local({
         expect_equal(unname(diag(ans$gram)) / tail, 1 / (1 + tail)^2, tolerance = 1e-12)
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 8193L
+    Z <- matrix(1, n, 13L)
+    Z[, 13L] <- 0
+    d <- data.frame(row = seq_len(n))
+    d$Z <- Z
+    Y <- matrix(0, n, 3L)
+    Y[1:3, 1] <- c(1e20, 1, -1e20)
+    Y[n, 2] <- 3
+    expected <- cbind(rep(1, 13), 3, 0)
+    expected[13L, ] <- 0
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        for (X in list(design_matrix(~ 0 + Z, d), design_matrix(Z))) {
+            expect_identical(unname(crossprod(X, Y)), expected)
+            Y[n, 3] <- NA_real_
+            expect_true(all(is.na(crossprod(X, Y)[, 3])))
+            Y[n, 3] <- 0
+        }
+    }
+})

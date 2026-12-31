@@ -115,3 +115,21 @@ def test_underflowed_diagonal_does_not_mask_cancellation():
     weights = np.full(4, 2.**-596)
     for A in (matrix_term(tiny), XtX.from_array(tiny)):
         check_products(A, weights, np.zeros(4), np.array([[2.**-1074]]), np.zeros(1), exact=True)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_rectangular_product_replays_cancellation_and_checks_last_column(threads):
+    XtX.options(threads=threads)
+    n = 8193
+    Z = np.ones((n, 13), order="F")
+    Z[:, -1] = 0
+    Y = np.zeros((n, 3), order="F")
+    Y[:3, 0] = [1e20, 1., -1e20]
+    Y[-1, 1] = 3.
+    expected = np.tile([1., 3., 0.], (13, 1))
+    expected[-1] = 0
+    for X in (matrix_term(Z), XtX.from_array(Z)):
+        np.testing.assert_array_equal(X.T @ Y, expected)
+        Y[-1, -1] = np.nan
+        assert np.isnan((X.T @ Y)[:, -1]).all()
+        Y[-1, -1] = 0.
