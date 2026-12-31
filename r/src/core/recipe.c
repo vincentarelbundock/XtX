@@ -10,7 +10,24 @@ static int emit(xtx_row_builder *builder, int op, int a, int b,
                 int type, int ndim, xtx_row_term *out)
 {
     xtx_row_program *p = &builder->code;
+    /* Row instructions are pure. Share exact ordered operations once
+       types and shapes have been checked, without algebraic rewrites.
+       Compare external slots before assigning compact input numbers. */
+    for (int j = 0; j < p->nodes; j++) {
+        const int *old = p->ops + 3*j;
+        if (old[0] != op || old[2] != b) continue;
+        if ((op == XTX_EXPR_INPUT ? p->slots[old[1]] : old[1]) != a) continue;
+        if (builder->terms[j].type == type && builder->terms[j].ndim == ndim) {
+            *out = builder->terms[j];
+            return 1;
+        }
+    }
     if (p->nodes == XTX_EXPR_MAX) return 0;
+    if (op == XTX_EXPR_ETA) p->uses_eta = 1;
+    if (op == XTX_EXPR_INPUT) {
+        p->slots[p->inputs] = a;
+        a = p->inputs++;
+    }
     int j = p->nodes++;
     p->ops[3*j] = op;
     p->ops[3*j+1] = a;
@@ -21,18 +38,8 @@ static int emit(xtx_row_builder *builder, int op, int a, int b,
 
 int xtx_row_load(xtx_row_builder *builder, int op, int slot, int type, int ndim, xtx_row_term *out)
 {
-    xtx_row_program *p = &builder->code;
     if (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT) return 0;
-    for (int j = 0; j < p->nodes; j++) {
-        if (p->ops[3*j] == op && (op == XTX_EXPR_ETA || p->slots[p->ops[3*j+1]] == slot)) {
-            *out = builder->terms[j];
-            return 1;
-        }
-    }
-    if (!emit(builder,op,op == XTX_EXPR_ETA ? -1 : p->inputs,-1,type,ndim,out)) return 0;
-    if (op == XTX_EXPR_ETA) p->uses_eta = 1;
-    else p->slots[p->inputs++] = slot;
-    return 1;
+    return emit(builder,op,op == XTX_EXPR_ETA ? -1 : slot,-1,type,ndim,out);
 }
 
 int xtx_row_apply(xtx_row_builder *builder, int mode, int op,
@@ -133,12 +140,15 @@ int xtx_recipe_compile(xtx_recipe *out, const xtx_recipe_source *src, char *erro
         int op = opcode(name);
         if (!strcmp(name,"constant")) {
             if (!isfinite(a) || b != -1) return 0;
-            if (out->constants + src->inputs >= XTX_EXPR_MAX) {
+            /* Identical finite literals may share a slot. Preserve -0. */
+            int k = 0;
+            while (k < out->constants && memcmp(&a,out->values+k,sizeof a)) k++;
+            int slot = src->inputs + k;
+            if (slot >= XTX_EXPR_MAX) {
                 strcpy(error,"More than 128 input columns and constants");
                 return 0;
             }
-            int slot = src->inputs + out->constants;
-            out->values[out->constants++] = a;
+            if (k == out->constants) out->values[out->constants++] = a;
             if (!xtx_row_load(&builder,XTX_EXPR_INPUT,slot,XTX_VALUE_DOUBLE,0,&terms[j])) return 0;
         } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_INPUT) {
             if (b != -1 || (op == XTX_EXPR_ETA ? a != -1 : !index_in(a,src->inputs))) return 0;

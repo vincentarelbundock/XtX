@@ -366,3 +366,49 @@ local({
     owner$X <- matrix(1e300, 4L, 2L)
     expect_error(restored(b = b, outputs = "value"), "range|non-finite")
 })
+
+## Repeating the same row expression in three outputs should cost the
+## same number of instructions as naming it once, for every output mask.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    named <- function(X, b, y) {
+        eta <- as.vector(X %*% b)
+        mu <- exp(eta - 0.5 * y)
+        list(value = sum(mu), gradient = crossprod(X, mu), hessian = crossprod(X, X * mu))
+    }
+    repeated <- function(X, b, y) {
+        eta <- as.vector(X %*% b)
+        list(
+            value = sum(exp(eta - 0.5 * y)),
+            gradient = crossprod(X, exp(eta - 0.5 * y)),
+            hessian = crossprod(X, X * exp(eta - 0.5 * y))
+        )
+    }
+    sizes <- function(fun) {
+        recipe <- XtX:::xtx_recipe_function(fun, "b", "y")
+        vapply(recipe$variants, function(v) length(v$ops) %/% 3L, integer(1))
+    }
+    expect_identical(sizes(repeated), sizes(named))
+
+    M <- cbind(1, c(-2, 0, 1, 3))
+    X <- design_matrix(M)
+    b <- c(0.2, -0.3)
+    y <- c(1, 2, 0, -1)
+    ref <- named(M, b, y)
+    expect_equal(repeated(M, b, y), ref)
+    for (fun in list(named, repeated)) {
+        fused <- design_fuse({ fun(X, b, y) })
+        expect_equal(fused, ref, check.attributes = FALSE, tolerance = 1e-12)
+    }
+    ref$gradient <- as.vector(ref$gradient)
+    ref$hessian <- unname(ref$hessian)
+    for (fun in list(named, repeated)) {
+        step <- XtX:::xtx_prepare_rows(fun, X, fixed = list(y = y))
+        for (out in list(names(ref), "gradient", c("hessian", "value"))) {
+            got <- step(b = b, outputs = out)
+            expect_identical(names(got), out)
+            expect_equal(got, ref[out], tolerance = 1e-12)
+        }
+    }
+})

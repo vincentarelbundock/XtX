@@ -525,3 +525,42 @@ def test_owned_rows_validate_fixed_shape_and_binding_names():
     compile_step = _own_rows(X, fixed={"y": np.zeros(3)})
     with pytest.raises(ValueError):
         compile_step(logit, rows=["offset", "a", "y"])
+
+
+def test_repeated_estimand_shares_work_across_selected_outputs():
+    from XtX._prepared import _compile
+
+    def named(X, b):
+        eta = X @ b
+        p = expit(eta + .25)
+        w = p * (1 - p)
+        return dict(total=np.sum(p), score=X.T @ p, gram=X.T @ (w[:, None] * X))
+
+    def repeated(X, b):
+        eta = X @ b
+        w = expit(eta + .25) * (1 - expit(eta + .25))
+        return dict(total=np.sum(expit(eta + .25)), score=X.T @ expit(eta + .25),
+                    gram=X.T @ (w[:, None] * X))
+
+    def sizes(fun):
+        _, _, variants = _compile(fun, "b", ())
+        return [len(ops) for ops, *_ in variants]
+
+    assert sizes(repeated) == sizes(named)
+    X = np.column_stack([np.ones(17), np.linspace(-4, 4, 17)])
+    D, b = XtX.from_array(X), np.array([.3, -.8])
+    expected = named(X, b)
+    for fun in (named, repeated):
+        dense = fun(X, b)
+        with XtX.design_fuse() as fused:
+            fused.output(**fun(D, b))
+        for key, value in expected.items():
+            np.testing.assert_allclose(dense[key], value)
+            np.testing.assert_allclose(fused[key], value, rtol=1e-12, atol=1e-14)
+        step = prepare(fun, D)
+        for count in (1, 2, 3):
+            for keys in combinations(reversed(expected), count):
+                actual = step(b=b, outputs=keys)
+                assert tuple(actual) == keys
+                for key in keys:
+                    np.testing.assert_allclose(actual[key], expected[key], rtol=1e-12, atol=1e-14)

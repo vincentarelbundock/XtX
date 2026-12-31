@@ -67,6 +67,12 @@ static void builder_checks(void)
     assert(!xtx_row_apply(&b,XTX_ROWS_NUMPY,XTX_EXPR_SUB,a,x,&z));
     assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_SUB,a,x,&z));
     assert(z.ndim == 2 && z.type == XTX_VALUE_DOUBLE);
+    xtx_row_term repeat, reverse;
+    assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_SUB,a,x,&repeat));
+    assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_SUB,x,a,&reverse));
+    assert(repeat.step == z.step && reverse.step != z.step);
+    /* Sharing does not bypass the NumPy broadcast check. */
+    assert(!xtx_row_apply(&b,XTX_ROWS_NUMPY,XTX_EXPR_SUB,a,x,&repeat));
     assert(xtx_row_apply(&b,XTX_ROWS_R,XTX_EXPR_LT,a,x,&z));
     assert(z.type == XTX_VALUE_LOGICAL);
     assert(xtx_row_load(&b,XTX_EXPR_INPUT,7,XTX_VALUE_DOUBLE,0,&a));
@@ -75,9 +81,28 @@ static void builder_checks(void)
     assert(z.ndim == 0);
 }
 
+static void repeated_checks(void)
+{
+    const xtx_recipe_source source = {
+        .nodes = 7, .outputs = 3,
+        .op = {"project","constant","add","constant","add","constant","add"},
+        .a = {-1,0.,0,0.,0,-0.,0}, .b = {-1,-1,1,-1,3,-1,5},
+        .names = {"f","g","H"}, .kinds = {"sum","transpose","contract"},
+        .roots = {2,4,6}
+    };
+    xtx_recipe r;
+    char error[256];
+    assert(xtx_recipe_compile(&r,&source,error));
+    assert(r.constants == 2 && !signbit(r.values[0]) && signbit(r.values[1]));
+    const xtx_row_program *v = r.variants+7;
+    assert(v->sum == v->g && v->sum != v->h && v->nodes == 5);
+    assert(r.variants[3].nodes == 3 && r.variants[4].slots[0] == 1);
+}
+
 int main(void)
 {
     builder_checks();
+    repeated_checks();
     const xtx_recipe_source source = {
         .nodes = 7, .inputs = 2, .outputs = 3,
         .op = {"project","column","log","column","sub","constant","mul"},
