@@ -1,62 +1,62 @@
 
 
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
-    
-    
-    
-    
+
+
+
+
+
+
+
     <title>gram_operator | XtX: fast operations on design matrices in R and Python</title>
-    
-    
-    
-    
-    
+
+
+
+
+
     <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    
-    
-    
+
+
+
     <meta property="og:site_name" content="XtX: fast operations on design matrices in R and Python">
-    
-    
-    
-    
-    
-    
+
+
+
+
+
+
     <meta property="og:title" content="gram_operator | XtX: fast operations on design matrices in R and Python">
     <meta name="twitter:title" content="gram_operator | XtX: fast operations on design matrices in R and Python">
-    
-    
+
+
     <meta property="og:type" content="website">
-    
+
     <meta name="twitter:card" content="summary">
-    
-    
+
+
     <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html">
     <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html">
-    
-    
+
+
     <link rel="icon" href="../../.calepin/favicon.svg">
-    
-    
+
+
     <meta name="color-scheme" content="light dark">
-    
-    
-      
-    
-      
-    
-      
-    
-      
-    
-      
-    
-      
+
+
+
+
+
+
+
+
+
+
+
+
+
     <script
       data-calepin-theme-storage-key="calepin-website-theme"
       data-calepin-theme-param="theme">
@@ -95,10 +95,10 @@
 })();
 
     </script>
-      
-    
-      
-    
+
+
+
+
 
     <style>
 @charset "UTF-8";/*!
@@ -2852,31 +2852,31 @@ html:not([data-theme]) {
     <header class="calepin-website-topbar calepin-site-topbar">
         <nav class="calepin-site-nav">
             <ul>
-                
+
                 <li>
                     <button class="calepin-website-nav-toggle calepin-nav-toggle outline secondary" type="button" aria-expanded="false" aria-controls="calepin-website-sidebar" aria-label="Toggle navigation menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg></button>
                 </li>
-                
+
                 <li>
                                 <a class="calepin-site-brand contrast" href="../../index.html" aria-label="XtX: fast operations on design matrices in R and Python home">
-                
+
                 <span class="calepin-site-brand-text">XtX: fast operations on design matrices in R and Python</span>
-                
+
             </a>
                 </li>
             </ul>
             <ul>
-                
-                
+
+
                                 <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-                
+
                 <li class="calepin-website-theme-item">
-                    
-                    
+
+
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                 </li>
-                
-                
+
+
                 <li class="calepin-website-search-item">
                     <form class="calepin-website-search" role="search" data-calepin-search-form>
                         <input class="calepin-website-search-input" type="search" placeholder="Search" aria-label="Search documentation" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" spellcheck="false" data-calepin-search-input>
@@ -2886,8 +2886,8 @@ html:not([data-theme]) {
                 <li class="calepin-website-mobile-search-item">
                     <button class="calepin-website-mobile-search-button outline secondary" type="button" aria-label="Search documentation" title="Search" data-calepin-mobile-search-trigger><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
                 </li>
-                
-                
+
+
             </ul>
         </nav>
     </header>
@@ -2897,75 +2897,79 @@ html:not([data-theme]) {
             <nav class="calepin-website-mobile-drawer-nav" aria-label="Site navigation">
                 <p><strong>Site</strong></p>
                 <ul>
-                    
-                    
+
+
                                     <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-                    
+
                 </ul>
                 <div class="calepin-website-mobile-drawer-actions" aria-label="Site controls">
-                    
-                    
+
+
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
-                    
-                    
+
+
                 </div>
             </nav>
             <nav aria-label="Documentation">
-                
-                    
-                    
+
+
+
 
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../index.html" aria-label="Introduction">Introduction</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
-    
+
+
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+
+
 </ul>
 
 
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
 
-    
+
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+
+
 </ul>
 
 
@@ -2973,8 +2977,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -2982,31 +2986,31 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/least_squares.html" aria-label="Least squares">Least squares</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/prediction.html" aria-label="Predictions">Predictions</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/m_estimation.html" aria-label="M-estimation">M-estimation</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/demeaning.html" aria-label="Demeaning">Demeaning</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/algebra.html" aria-label="Algebra">Algebra</a></li>
 
-    
+
 </ul>
 
 
@@ -3014,8 +3018,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0" open>
@@ -3023,55 +3027,51 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_methods.html" aria-label="Base R methods">Base R methods</a></li>
 
-    
-    
+
+
+<li class="calepin-website-sidebar-link"><a href="design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="gram_operator.html" aria-label="gram_operator" class="active" aria-current="page">gram_operator</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-    
 </ul>
 
 
@@ -3079,8 +3079,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3088,119 +3088,111 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.Design.html" aria-label="Design">Design</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.Groups.html" aria-label="Groups">Groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.RemoteColumn.html" aria-label="RemoteColumn">RemoteColumn</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.RemoteDesign.html" aria-label="RemoteDesign">RemoteDesign</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.column_stack.html" aria-label="column_stack">column_stack</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.options.html" aria-label="options">options</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.qr.html" aria-label="qr">qr</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.where.html" aria-label="where">where</a></li>
 
-    
+
 </ul>
 
 
@@ -3208,8 +3200,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                
+
+
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
@@ -3220,7 +3212,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">blocks</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">rhs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">cells</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>
-)</code></pre></div><h3 id="description">Description</h3><p>The operator represents X’WX plus a diagonal penalty. No dense Gram is constructed. For a single product use <code>gram_operator(X, w)$mult(v)</code>. With a raw design and no <code>rhs</code>, products use the row kernel directly. Requesting the diagonal, preconditioner or layout information builds the full state once. Later products reuse that state. Supplying <code>rhs</code> builds the state immediately. Reusing the design across calls reuses its layout, even when weights change.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>An in-memory design or numeric matrix.</td></tr><tr><td><code>weights</code></td><td>Optional finite weights, one per row. Signed weights are supported for products and diagonals. With negative weights <code>precondition()</code> raises an error.</td></tr><tr><td><code>ridge</code></td><td>Nonnegative scalar or vector of diagonal additions.</td></tr><tr><td><code>blocks</code></td><td>Use indicator blocks to improve the diagonal preconditioner by eliminating the base column of each indicator block. Degenerate blocks revert to diagonal scaling. Zero diagonal entries use unit scaling for preconditioning only.</td></tr><tr><td><code>rhs</code></td><td>Optional finite vector or matrix with one row per observation. Returns <code>transpose</code>, the unweighted design transpose times <code>rhs</code>. Supply <code>weights * Y</code> explicitly for weighted response products.</td></tr><tr><td><code>cells</code></td><td>Allow caching of cross-factor summaries for repeated products.</td></tr></table><h3 id="details">Details</h3><p>For treatment-coded factors with an intercept and main effects, the plan groups observations by their factor levels. Each numeric term needs a main effect. Numeric predictors, products and matrix-valued terms such as polynomial or spline bases can vary by group or be shared. Rebuild the operator when weights change. The prepared plan reuses the row map and basis across weight updates. For a pairwise Gram the plan also caches the sparse pattern and the group map for each pair, using the smaller of one integer per possible pair of levels and one per row. Only weighted sums are recomputed. Earlier operators retain their own numerical values. With q basis columns including the intercept and m observed groups, the operator stores m weighted q by q moment matrices. Subsequent products use these matrices and the term map without reading rows. The planner compares the number of terms touched by rows and grouped products. If joint grouping does not save work, additive designs can use a sparse triangle of pairwise crossproducts when the number of possible pairs is small enough to reduce term visits. Otherwise products use the original rows. Set <code>cells = FALSE</code> to disable cross-factor summaries. For a full factorial with the same varying basis for every group, local Cholesky solves and a Schur complement for shared coefficients give an exact preconditioner when the blocks are well conditioned. Additive factors use separate marginal corrections. Empty groups, rank loss, partial interactions or penalties that couple transformed coefficients can require simpler preconditioning. The Gram product always includes all terms and the original diagonal penalty.</p><h3 id="value">Value</h3><p>An environment with <code>diagonal</code>, functions <code>mult(v)</code> and <code>precondition(v)</code> for finite vectors or matrices with one row per design column. Matrix inputs retain their shape and column names, including a single column. <code>compact</code> indicates whether products use only stored moments or pair tables. <code>cells</code> gives the number of observed combinations in the moment table or NULL otherwise. Preconditioning approximates an inverse and is not a general linear solve.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-21">factor</span>(cyl)<span class="calepin-syntax-scope-26">,</span> mtcars)
+)</code></pre></div><h3 id="description">Description</h3><p>The operator represents X’WX plus a diagonal penalty. No dense Gram is constructed. For a single product use <code>gram_operator(X, w)$mult(v)</code>. With a raw design and no <code>rhs</code>, products use the row kernel directly. Requesting the diagonal, preconditioner or layout information builds the full state once. Later products reuse that state. Supplying <code>rhs</code> builds the state immediately. Reusing the design across calls reuses its layout, even when weights change.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>An in-memory design or numeric matrix.</td></tr><tr><td><code>weights</code></td><td>Optional finite weights, one per row. Signed weights are supported for products and diagonals. With negative weights <code>precondition()</code> raises an error.</td></tr><tr><td><code>ridge</code></td><td>Nonnegative scalar or vector of diagonal additions.</td></tr><tr><td><code>blocks</code></td><td>Use indicator blocks to improve the diagonal preconditioner by eliminating the base column of each indicator block. Degenerate blocks revert to diagonal scaling. Zero diagonal entries use unit scaling for preconditioning only.</td></tr><tr><td><code>rhs</code></td><td>Optional finite vector or matrix with one row per observation. Returns <code>transpose</code>, the unweighted design transpose times <code>rhs</code>. Supply <code>weights * Y</code> explicitly for weighted response products.</td></tr><tr><td><code>cells</code></td><td>Allow caching of cross-factor summaries for repeated products.</td></tr></table><h3 id="details">Details</h3><p>For treatment-coded factors with an intercept and main effects, the plan groups observations by their factor levels. Each numeric term needs a main effect. Numeric predictors, products and matrix-valued terms such as polynomial or spline bases can vary by group or be shared. Rebuild the operator when weights change. The prepared plan reuses the row map and basis across weight updates. For a pairwise Gram the plan also caches the sparse pattern and the group map for each pair, using the smaller of one integer per possible pair of levels and one per row. Only weighted sums are recomputed. Earlier operators retain their own numerical values. With q basis columns including the intercept and m observed groups, the operator stores m weighted q by q moment matrices. Subsequent products use these matrices and the term map without reading rows. The planner bounds the number of cells by comparing coefficient and moment visits per product with the work of reading the original rows. For additive designs it also considers a sparse triangle of pairwise crossproducts. When both representations fit, pairs must save at least one row pass in estimated work and fit within the cell storage budget. Otherwise products use the original rows. Set <code>cells = FALSE</code> to disable cross-factor summaries. For a full factorial with the same varying basis for every group, local Cholesky solves and a Schur complement for shared coefficients give an exact preconditioner when the blocks are well conditioned. Additive cell plans use separate marginal corrections. Empty groups, rank loss, partial interactions or penalties that couple transformed coefficients can require simpler preconditioning. The Gram product always includes all terms and the original diagonal penalty.</p><h3 id="value">Value</h3><p>An environment with <code>diagonal</code>, functions <code>mult(v)</code> and <code>precondition(v)</code> for finite vectors or matrices with one row per design column. Matrix inputs retain their shape and column names, including a single column. <code>compact</code> indicates whether products use only stored moments or pair tables. <code>cells</code> gives the number of observed combinations in the moment table or NULL otherwise. Preconditioning approximates an inverse and is not a general linear solve.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-21">factor</span>(cyl)<span class="calepin-syntax-scope-26">,</span> mtcars)
 v <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D))
 <span class="calepin-syntax-scope-22">gram_operator</span>(D)<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">left</span> <span class="calepin-syntax-scope-27">=</span> v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">right</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-24">-</span>v))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                    left     right
 (Intercept)     233.7610 -233.7610
@@ -3229,491 +3221,477 @@ factor(cyl)6     57.6400  -57.6400
 factor(cyl)8    139.9780 -139.9780
 wt:factor(cyl)6 181.1959 -181.1959
 wt:factor(cyl)8 574.7961 -574.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">A <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span>)
-A<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)              wt    factor(cyl)6    factor(cyl)8 wt:factor(cyl)6 
-       234.7610        842.8491         58.6400        140.9780        182.1959 
-wt:factor(cyl)8 
+A<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)              wt    factor(cyl)6    factor(cyl)8 wt:factor(cyl)6
+       234.7610        842.8491         58.6400        140.9780        182.1959
+wt:factor(cyl)8
        575.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">P <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">factor</span>(gear)<span class="calepin-syntax-scope-26">,</span> mtcars)
 B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(P<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span>)
-B<span class="calepin-syntax-scope-6">$</span>cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 8</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">*</span> (wt <span class="calepin-syntax-scope-24">+</span> hp) <span class="calepin-syntax-scope-24">+</span> disp<span class="calepin-syntax-scope-26">,</span> mtcars)
-<span class="calepin-syntax-scope-22">gram_operator</span>(X)<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(X)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)    factor(cyl)6    factor(cyl)8              wt              hp 
-      16095.861        3052.840       10941.378       58780.037     2919747.099 
-           disp factor(cyl)6:wt factor(cyl)8:wt factor(cyl)6:hp factor(cyl)8:hp 
+B<span class="calepin-syntax-scope-6">$</span>cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>NULL</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">*</span> (wt <span class="calepin-syntax-scope-24">+</span> hp) <span class="calepin-syntax-scope-24">+</span> disp<span class="calepin-syntax-scope-26">,</span> mtcars)
+<span class="calepin-syntax-scope-22">gram_operator</span>(X)<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(X)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)    factor(cyl)6    factor(cyl)8              wt              hp
+      16095.861        3052.840       10941.378       58780.037     2919747.099
+           disp factor(cyl)6:wt factor(cyl)8:wt factor(cyl)6:hp factor(cyl)8:hp
     4729360.611        9527.884       44294.970      377242.380     2361986.130</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">Y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">mpg</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>mpg<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">wt</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>wt)
 op <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rhs</span> <span class="calepin-syntax-scope-27">=</span> Y)
 B <span class="calepin-syntax-scope-27">&lt;-</span> op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">precondition</span>(op<span class="calepin-syntax-scope-6">$</span>transpose)
-op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(B) <span class="calepin-syntax-scope-24">-</span> op<span class="calepin-syntax-scope-6">$</span>transpose</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                          mpg            wt
-(Intercept)      2.273737e-13 -4.263256e-14
-wt               2.273737e-13  0.000000e+00
-factor(cyl)6     0.000000e+00  0.000000e+00
-factor(cyl)8    -2.842171e-14  0.000000e+00
-wt:factor(cyl)6 -1.136868e-13  0.000000e+00
-wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
+op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(B) <span class="calepin-syntax-scope-24">-</span> op<span class="calepin-syntax-scope-6">$</span>transpose</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                          mpg wt
+(Intercept)     -1.136868e-13  0
+wt               2.273737e-13  0
+factor(cyl)6     0.000000e+00  0
+factor(cyl)8    -2.842171e-14  0
+wt:factor(cyl)6 -5.684342e-14  0
+wt:factor(cyl)8  0.000000e+00  0</code></pre></div>
         </main>
-                
+
         <aside class="calepin-website-toc is-floating">
             <p class="calepin-website-toc-title">On this page</p>
             <nav aria-label="On this page">
                 <ul>
-                    
+
                     <li class="level-2"><a href="#gram_operator">Multiply a weighted Gram matrix or prepare it for repeated use</a></li>
-                    
+
                     <li class="level-3"><a href="#description">Description</a></li>
-                    
+
                     <li class="level-3"><a href="#arguments">Arguments</a></li>
-                    
+
                     <li class="level-3"><a href="#details">Details</a></li>
-                    
+
                     <li class="level-3"><a href="#value">Value</a></li>
-                    
+
                     <li class="level-3"><a href="#examples">Examples</a></li>
-                    
+
                 </ul>
             </nav>
         </aside>
-        
-    </div>
-    
-    
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-            
-            
-        
-        
-        
-    
-        
-        
-            
-            
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
 
-    
+    </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
-        
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="gram_diagonal.html" role="button">
+
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_sweep.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">gram_diagonal</span>
+            <span class="calepin-website-page-nav-title">design_sweep</span>
           </span>
         </a>
-        
 
-        
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="quadratic_diagonal.html" role="button">
+
+
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="../python/XtX.Design.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">quadratic_diagonal</span>
+            <span class="calepin-website-page-nav-title">Design</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
-        
+
       </div>
     </footer>
-    
-    
 
 
 
-  
+
+
+
   <footer class="calepin-site-footer" aria-label="Site footer">
     <div class="calepin-site-footer-inner">
       <ul class="calepin-site-footer-links" aria-label="Footer links">
-  
+
 
   <li>
-      
+
       <span>© 2026 Vincent Arel-Bundock</span>
-      
+
   </li>
 
-  
 
-  
+
+
 
   <li>
-      
+
       <a href="https://vincentarelbundock.github.io/calepin" aria-label="Made with Calepin.">Made with Calepin.</a>
-      
+
   </li>
 
-  
+
       </ul>
     </div>
   </footer>
-  
+
 
 
     <pagefind-modal></pagefind-modal>
@@ -3839,7 +3817,7 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -3924,7 +3902,7 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -4003,7 +3981,7 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -4375,7 +4353,7 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -4443,7 +4421,7 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
     <script>
 /* Calepin website behaviour, consolidated.
  *
@@ -4868,5 +4846,5 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
 })();
 
     </script>
-    
+
 </body></html>

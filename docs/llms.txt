@@ -5,18 +5,19 @@
 ## Pages
 
 - [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository: the R package is in r/, the Python package in python/, and the C kernels they share in c/.
-- [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): A prediction and its standard error use the same design. Compute the fitted means with ordinary multiplication and the variances with quadratic_diagonal(). Use design_fuse() to combine operations such as the weighted products below.
+- [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): design_fuse() computes the results of a block of code together. The code is ordinary R or Python, and the results are those of the operations one by one, up to rounding. In memory, products that share a prediction or weights are computed in small blocks of rows, without storing…
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
-- [Operations](https://vincentarelbundock.github.io/XtX/operations.html): This page lists what works on a design matrix D, in R and in Python code in tabs. The last section compares the two packages in one table: what each has, and what only one of them has.
-- [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here d is a data frame and "d.parquet" a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and…
+- [R and Python side by side](https://vincentarelbundock.github.io/XtX/operations.html): This page gives the call for each operation in both languages. The guides for R and Python explain them, with examples.
+- [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a database. Only the data argument of the design changes. The rows stay where they are, the database computes the products, and small results come back. The guides for R and Python show the operations. This…
 - [Performance](https://vincentarelbundock.github.io/XtX/performance.html): The usual way to compute anything from a regression model is to build the model matrix X from a formula and a data frame, then do some algebra on it. XtX replaces the first step: design_matrix() builds a design D that never materializes X, and the same algebra runs on D.
-- [formulaic](https://vincentarelbundock.github.io/XtX/python/formulaic.html): In Python, designs are built from formulas by formulaic. XtX adds an output to it: pass materializer=XtX.FormulaicMaterializer to formulaic's model_matrix(), and the result is a design of XtX instead of a dense matrix. The formula language, the options and the column names are…
-- [Algebra](https://vincentarelbundock.github.io/XtX/recipes/algebra.html): A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how XtX handles repeated rows. It goes with…
+- [Guide for Python](https://vincentarelbundock.github.io/XtX/python.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the Python package…
+- [Guide for R](https://vincentarelbundock.github.io/XtX/r.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…
+- [Algebra](https://vincentarelbundock.github.io/XtX/recipes/algebra.html): A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how XtX handles repeated rows. The guides for…
 - [Demeaning](https://vincentarelbundock.github.io/XtX/recipes/demeaning.html): Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the groupings of XtX, the group…
 - [Least squares](https://vincentarelbundock.github.io/XtX/recipes/least_squares.html): Least squares coefficients need only $X^top X$ and $X^top y$, and XtX computes both from the factor codes and the numeric variables, without forming the dense matrix. This page starts with a complete least squares fit, lmXtX(), checks it against lm(), and compares it with other…
 - [M-estimation](https://vincentarelbundock.github.io/XtX/recipes/m_estimation.html): An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the…
 - [Predictions](https://vincentarelbundock.github.io/XtX/recipes/prediction.html): A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions and counterfactual predictions, without forming…
-- [Standard errors](https://vincentarelbundock.github.io/XtX/recipes/standard_errors.html): Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors (heteroskedasticity-consistent and clustered), products of the design scaled by the residuals and sums of its rows within clusters. XtX…
+- [Standard errors](https://vincentarelbundock.github.io/XtX/recipes/standard_errors.html): The diagonal of $X V X^top$ gives prediction variances or leverage, depending on $V$. Robust standard errors use products of the design scaled by the residuals and sums of its rows within clusters. The examples below compute both quantities in memory and show HC1 and clustered…
 - [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html)
 - [DesignBatches](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignBatches.html)
 - [DesignColumns](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignColumns.html)
@@ -39,11 +40,9 @@
 - [from_array](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_array.html)
 - [from_batches](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_batches.html)
 - [from_blocks](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_blocks.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html)
 - [gram_operator](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_operator.html)
 - [options](https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html)
 - [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html)
 - [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html)
 - [design_fuse](https://vincentarelbundock.github.io/XtX/reference/r/design_fuse.html)
@@ -51,10 +50,9 @@
 - [design_matrices](https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html)
 - [Base R methods](https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html)
+- [design_parts](https://vincentarelbundock.github.io/XtX/reference/r/design_parts.html)
 - [design_reduce](https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html)
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html)
 - [design_sweep](https://vincentarelbundock.github.io/XtX/reference/r/design_sweep.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html)
 - [gram_operator](https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html)
 - [Terminology](https://vincentarelbundock.github.io/XtX/terminology.html): This page explains the notation and terms used in XtX, from formula coding to matrix operations and estimation.

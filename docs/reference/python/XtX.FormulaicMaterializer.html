@@ -1,62 +1,62 @@
 
 
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    
-    
-    
-    
-    
-    
-    
+
+
+
+
+
+
+
     <title>FormulaicMaterializer | XtX: fast operations on design matrices in R and Python</title>
-    
-    
-    
-    
-    
+
+
+
+
+
     <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    
-    
-    
+
+
+
     <meta property="og:site_name" content="XtX: fast operations on design matrices in R and Python">
-    
-    
-    
-    
-    
-    
+
+
+
+
+
+
     <meta property="og:title" content="FormulaicMaterializer | XtX: fast operations on design matrices in R and Python">
     <meta name="twitter:title" content="FormulaicMaterializer | XtX: fast operations on design matrices in R and Python">
-    
-    
+
+
     <meta property="og:type" content="website">
-    
+
     <meta name="twitter:card" content="summary">
-    
-    
+
+
     <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/reference/python/XtX.FormulaicMaterializer.html">
     <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/reference/python/XtX.FormulaicMaterializer.html">
-    
-    
+
+
     <link rel="icon" href="../../.calepin/favicon.svg">
-    
-    
+
+
     <meta name="color-scheme" content="light dark">
-    
-    
-      
-    
-      
-    
-      
-    
-      
-    
-      
-    
-      
+
+
+
+
+
+
+
+
+
+
+
+
+
     <script
       data-calepin-theme-storage-key="calepin-website-theme"
       data-calepin-theme-param="theme">
@@ -95,10 +95,10 @@
 })();
 
     </script>
-      
-    
-      
-    
+
+
+
+
 
     <style>
 @charset "UTF-8";/*!
@@ -2852,31 +2852,31 @@ html:not([data-theme]) {
     <header class="calepin-website-topbar calepin-site-topbar">
         <nav class="calepin-site-nav">
             <ul>
-                
+
                 <li>
                     <button class="calepin-website-nav-toggle calepin-nav-toggle outline secondary" type="button" aria-expanded="false" aria-controls="calepin-website-sidebar" aria-label="Toggle navigation menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg></button>
                 </li>
-                
+
                 <li>
                                 <a class="calepin-site-brand contrast" href="../../index.html" aria-label="XtX: fast operations on design matrices in R and Python home">
-                
+
                 <span class="calepin-site-brand-text">XtX: fast operations on design matrices in R and Python</span>
-                
+
             </a>
                 </li>
             </ul>
             <ul>
-                
-                
+
+
                                 <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-                
+
                 <li class="calepin-website-theme-item">
-                    
-                    
+
+
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                 </li>
-                
-                
+
+
                 <li class="calepin-website-search-item">
                     <form class="calepin-website-search" role="search" data-calepin-search-form>
                         <input class="calepin-website-search-input" type="search" placeholder="Search" aria-label="Search documentation" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" spellcheck="false" data-calepin-search-input>
@@ -2886,8 +2886,8 @@ html:not([data-theme]) {
                 <li class="calepin-website-mobile-search-item">
                     <button class="calepin-website-mobile-search-button outline secondary" type="button" aria-label="Search documentation" title="Search" data-calepin-mobile-search-trigger><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
                 </li>
-                
-                
+
+
             </ul>
         </nav>
     </header>
@@ -2897,75 +2897,79 @@ html:not([data-theme]) {
             <nav class="calepin-website-mobile-drawer-nav" aria-label="Site navigation">
                 <p><strong>Site</strong></p>
                 <ul>
-                    
-                    
+
+
                                     <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-                    
+
                 </ul>
                 <div class="calepin-website-mobile-drawer-actions" aria-label="Site controls">
-                    
-                    
+
+
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
-                    
-                    
+
+
                 </div>
             </nav>
             <nav aria-label="Documentation">
-                
-                    
-                    
+
+
+
 
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../index.html" aria-label="Introduction">Introduction</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../r.html" aria-label="Guide for R">Guide for R</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+<li class="calepin-website-sidebar-link"><a href="../../python.html" aria-label="Guide for Python">Guide for Python</a></li>
 
-    
+
+
+<li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+
+
 </ul>
 
 
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Python</summary>
+    <summary>Topics</summary>
 
 
 <ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
 
-    
+
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../performance.html" aria-label="Performance">Performance</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
+
+
+
+<li class="calepin-website-sidebar-link"><a href="../../architecture.html" aria-label="Architecture">Architecture</a></li>
+
+
 </ul>
 
 
@@ -2973,8 +2977,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -2982,31 +2986,31 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/least_squares.html" aria-label="Least squares">Least squares</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/prediction.html" aria-label="Predictions">Predictions</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/m_estimation.html" aria-label="M-estimation">M-estimation</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/demeaning.html" aria-label="Demeaning">Demeaning</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../../recipes/algebra.html" aria-label="Algebra">Algebra</a></li>
 
-    
+
 </ul>
 
 
@@ -3014,8 +3018,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3023,55 +3027,51 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
 
-    
-    
+
+
+<li class="calepin-website-sidebar-link"><a href="../r/design_parts.html" aria-label="design_parts">design_parts</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="../r/design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="../r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-    
 </ul>
 
 
@@ -3079,8 +3079,8 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                    
+
+
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0" open>
@@ -3088,119 +3088,111 @@ html:not([data-theme]) {
 
 
 <ul>
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.Design.html" aria-label="Design">Design</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer" class="active" aria-current="page">FormulaicMaterializer</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.Groups.html" aria-label="Groups">Groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.RemoteColumn.html" aria-label="RemoteColumn">RemoteColumn</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.RemoteDesign.html" aria-label="RemoteDesign">RemoteDesign</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.column_stack.html" aria-label="column_stack">column_stack</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.options.html" aria-label="options">options</a></li>
 
-    
-    
+
+
 <li class="calepin-website-sidebar-link"><a href="XtX.qr.html" aria-label="qr">qr</a></li>
 
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-    
-    
+
 <li class="calepin-website-sidebar-link"><a href="XtX.where.html" aria-label="where">where</a></li>
 
-    
+
 </ul>
 
 
@@ -3208,427 +3200,415 @@ html:not([data-theme]) {
 </details>
 
 
-                    
-                
+
+
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.FormulaicMaterializer">Build XtX designs from formulas with formulaic.</h2><h3 id="description">Description</h3><p>Pass <code>materializer=XtX.FormulaicMaterializer</code> to <code>model_matrix()</code> or formulaic’s other functions.</p><p>The kind of design depends on the data.</p><p>With a data frame of pandas, polars or pyarrow, or anything else that formulaic accepts, formulaic evaluates the formula, and the result is a <code>Design</code>.</p><p>With a <code>LazyFrame</code> of polars or a data frame of dask, the columns of the formula are loaded in memory, and the result is a <code>Design</code>. <code>materializer_params={"columns": ["w"]}</code> loads others, for <code>Design.column</code>. The other lazy frames that narwhals knows (PySpark, Ibis, SQLFrame, ...) can be larger than memory: they are loaded in the same way with <code>materializer_params={"collect": True}</code>, and are an error without it.</p><p>With a DuckDB relation, such as <code>con.table("d")</code> or <code>con.sql("SELECT ...")</code>, with a DuckDB connection and the name of a table or view in <code>materializer_params={"table": name}</code>, or with paths of Parquet files (a string, globs allowed, or a list of them), the rows stay in the database, which evaluates the formula, and the result is a <code>RemoteDesign</code>. <code>materializer_params={"compress": ...}</code> sets for this design the option <code>remote_compress</code> of <code>options</code>. With <code>materializer_params={"include": ["w", "firm"]}</code>, rows missing either extra column are dropped without adding regressors. A one-sided formula string, such as <code>"~ w + firm"</code>, works too. A numeric design can have zero complete rows. Factor levels are read on the first request for a product, column layout or model spec.</p><p>A connection to another database works in the same way, with the name of a table or view in <code>materializer_params={"table": name}</code>: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena or BigQuery, as a DB-API connection, an engine or connection of SQLAlchemy, or a session of PySpark. The SQL for SQL Server and BigQuery is only checked for its syntax.</p><p>The result is formulaic’s <code>ModelMatrix</code> around the design, or one for each part of the formula (<code>m.lhs</code>, <code>m.rhs</code>). Its <code>model_spec</code> makes the same design of new data in a data frame, with the levels, contrasts and transform state of the first data: <code>m.model_spec.get_model_matrix(new)</code>.</p><p>The matrix is formulaic’s, bit for bit, but for one deliberate difference: XtX converts numeric variables to float64 before it multiplies them in an interaction (<code>a:b</code>), where formulaic multiplies in their own dtypes: <code>int8</code> 100 times 100 is 10000 here, and 16 in formulaic.</p><p>Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.FormulaicMaterializer">Build XtX designs from formulas with formulaic.</h2><h3 id="description">Description</h3><p>Pass <code>materializer=XtX.FormulaicMaterializer</code> to <code>model_matrix()</code> or formulaic’s other functions.</p><p>The kind of design depends on the data.</p><p>With a data frame of pandas, polars or pyarrow, or anything else that formulaic accepts, formulaic evaluates the formula, and the result is a <code>Design</code>.</p><p>With a <code>LazyFrame</code> of polars or a data frame of dask, the columns of the formula are loaded in memory, and the result is a <code>Design</code>. <code>materializer_params={"columns": ["w"]}</code> loads others, for <code>Design.column</code>. The other lazy frames that narwhals knows (PySpark, Ibis, SQLFrame, ...) can be larger than memory: they are loaded in the same way with <code>materializer_params={"collect": True}</code>, and are an error without it.</p><p>With a DuckDB relation, such as <code>con.table("d")</code> or <code>con.sql("SELECT ...")</code>, with a DuckDB connection and the name of a table or view in <code>materializer_params={"table": name}</code>, or with paths of Parquet files (a string, globs allowed, or a list of them), the rows stay in the database, which evaluates the formula, and the result is a <code>RemoteDesign</code>. The path of a file that exists is that file, also when its name has <code>[</code>, <code>*</code> or <code>?</code>. With <code>materializer_params={"include": ["w", "firm"]}</code>, rows missing either extra column are dropped without adding regressors. A one-sided formula string, such as <code>"~ w + firm"</code>, works too. A numeric design can have zero complete rows. Factor levels are read on the first request for a product, column layout or model spec. Each product reads the rows again, so that they must stay the same. A DuckDB relation or view that draws a sample or calls a random function is an error: store its rows in a table first. A product whose scan counts another number of rows than an earlier one is an error too, and so is a new level of a factor. Other changes are not seen: rows modified in place, or a random view of another database.</p><p>A connection to another database works in the same way, with the name of a table or view in <code>materializer_params={"table": name}</code>, or <code>"schema.name"</code>: PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena or BigQuery, as a DB-API connection, an engine or connection of SQLAlchemy, or a session of PySpark. The SQL for BigQuery is only checked for its syntax. SQL Server is not supported. An engine lends a connection for each statement, so that a design can live long and serve several threads at a time. XtX does not close a connection that you made.</p><p>The result is formulaic’s <code>ModelMatrix</code> around the design, or one for each part of the formula (<code>m.lhs</code>, <code>m.rhs</code>). Its <code>model_spec</code> makes the same design of new data in a data frame, with the levels, contrasts and transform state of the first data: <code>m.model_spec.get_model_matrix(new)</code>.</p><p>The matrix is formulaic’s, bit for bit, but for two deliberate differences. XtX converts numeric variables to float64 before it multiplies them in an interaction (<code>a:b</code>), where formulaic multiplies in their own dtypes: <code>int8</code> 100 times 100 is 10000 here, and 16 in formulaic. And a new level of a factor, which the first data or <code>C(v, levels=...)</code> do not have, is an error, as in R: formulaic warns, and gives the row the zeros of the reference level. A category that no row has is not a new level. A missing value of a factor is an error too with <code>na_action="ignore"</code>, for the same reason; those of numeric variables are <code>nan</code> in the design.</p><p>Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">list</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">abab</span><span class="calepin-syntax-scope-4">"</span>)})
 m <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
 m.rhs.columns</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>['Intercept', 'x', 'f[T.b]']</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d</span><span class="calepin-syntax-scope-4">"</span>)
 r <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con.<span class="calepin-syntax-scope-22">table</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
-np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="calepin-syntax-scope-24">@</span> r.lhs<span class="calepin-syntax-scope-26">,</span> m.rhs.T <span class="calepin-syntax-scope-24">@</span> m.lhs)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div>
+np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="calepin-syntax-scope-24">@</span> r.lhs<span class="calepin-syntax-scope-26">,</span> m.rhs.T <span class="calepin-syntax-scope-24">@</span> m.lhs)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.FormulaicMaterializer.kept">The positions of the rows that are not in <code>drop_rows</code>, or None for all the rows (found once for the parts of a formula and their factors).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">kept</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">drop_rows</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">list</span>[<span class="calepin-syntax-scope-17">int</span>])</code></pre></div>
         </main>
-                
+
         <aside class="calepin-website-toc is-floating">
             <p class="calepin-website-toc-title">On this page</p>
             <nav aria-label="On this page">
                 <ul>
-                    
+
                     <li class="level-2"><a href="#XtX.FormulaicMaterializer">Build XtX designs from formulas with formulaic.</a></li>
-                    
+
                     <li class="level-3"><a href="#description">Description</a></li>
-                    
+
                     <li class="level-3"><a href="#examples">Examples</a></li>
-                    
+
+                    <li class="level-2"><a href="#XtX.FormulaicMaterializer.kept">The positions of the rows that are not in drop_rows, or None for all the rows (found once for the parts of a formula and their factors).</a></li>
+
                 </ul>
             </nav>
         </aside>
-        
-    </div>
-    
-    
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-            
-            
-        
-        
-        
-    
-        
-        
-            
-            
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
 
-    
+    </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
-        
+
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.DesignQR.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
@@ -3636,9 +3616,9 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
             <span class="calepin-website-page-nav-title">DesignQR</span>
           </span>
         </a>
-        
 
-        
+
+
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.GroupStatistics.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
@@ -3646,41 +3626,41 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
-        
+
       </div>
     </footer>
-    
-    
 
 
 
-  
+
+
+
   <footer class="calepin-site-footer" aria-label="Site footer">
     <div class="calepin-site-footer-inner">
       <ul class="calepin-site-footer-links" aria-label="Footer links">
-  
+
 
   <li>
-      
+
       <span>© 2026 Vincent Arel-Bundock</span>
-      
+
   </li>
 
-  
 
-  
+
+
 
   <li>
-      
+
       <a href="https://vincentarelbundock.github.io/calepin" aria-label="Made with Calepin.">Made with Calepin.</a>
-      
+
   </li>
 
-  
+
       </ul>
     </div>
   </footer>
-  
+
 
 
     <pagefind-modal></pagefind-modal>
@@ -3806,7 +3786,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -3891,7 +3871,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -3970,7 +3950,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -4342,7 +4322,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
     <script>
 (() => {
   "use strict";
@@ -4410,7 +4390,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
     <script>
 /* Calepin website behaviour, consolidated.
  *
@@ -4835,5 +4815,5 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(r.rhs.T <span class="ca
 })();
 
     </script>
-    
+
 </body></html>
