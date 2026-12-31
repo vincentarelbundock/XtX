@@ -1,0 +1,5 @@
+formula,p,workers,previous_ms,closed_ms
+~0 + g + g:x + g:y,300,1,99,5
+~0 + g + g:x + g:y,300,4,74,4
+~(x + y) * g,300,1,74,86
+~(x + y) * g,300,4,51,58

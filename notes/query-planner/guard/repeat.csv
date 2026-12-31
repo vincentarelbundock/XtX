@@ -1,0 +1,5 @@
+host,threads,n,p,case,rounds,base_ms,new_ms,base_plan_us,new_plan_us,base_record_us,new_record_us,base_peak_mb,new_peak_mb,base_rise_mb,new_rise_mb,base_passes,new_passes,delta_ms,ratio,min_ratio,max_ratio,base_steps,new_steps
+r,4,30003,64,outside,4,1.16805,1.17583,0.0,0.0,0.0,0.0,238.92188,238.79492,0.65234,0.65625,0.0,0.0,0.00778,1.0067,0.9734,1.159,,
+r,4,30003,64,partial,4,11.51186,11.5332,37.315,38.988,251.836,260.6285,275.11328,275.08594,30.05469,30.0625,1.0,1.0,0.02134,1.0019,0.9687,1.0297,together+collect,together+collect
+r,4,30003,64,quadratic,4,4.18352,4.16838,33.558,34.379,203.461,204.2325,249.77344,249.74805,3.01953,3.02734,1.0,1.0,-0.01514,0.9964,0.9797,1.0075,predict+together+collect,predict+together+collect
+r,4,30003,64,complex,4,64.59092,65.22167,188.884,182.472,8902.047,8922.9235,283.8125,283.76758,36.81641,36.81055,1.0,1.0,0.63075,1.0098,1.0014,1.063,call+drop+together+collect,call+drop+together+collect

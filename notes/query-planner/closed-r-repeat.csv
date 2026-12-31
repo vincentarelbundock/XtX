@@ -1,0 +1,17 @@
+build,formula,p,workers,ms,trace
+previous,~0 + g + g:x + g:y,300,1,109,300
+previous,~0 + g + g:x + g:y,300,4,58,300
+previous,~(x + y) * g,300,1,65,300
+previous,~(x + y) * g,300,4,62,300
+closed,~0 + g + g:x + g:y,300,1,5,300
+closed,~0 + g + g:x + g:y,300,4,4,300
+closed,~(x + y) * g,300,1,107,300
+closed,~(x + y) * g,300,4,55,300
+closed,~0 + g + g:x + g:y,300,1,5,300
+closed,~0 + g + g:x + g:y,300,4,4,300
+closed,~(x + y) * g,300,1,88,300
+closed,~(x + y) * g,300,4,46,300
+previous,~0 + g + g:x + g:y,300,1,67,300
+previous,~0 + g + g:x + g:y,300,4,47,300
+previous,~(x + y) * g,300,1,96,300
+previous,~(x + y) * g,300,4,56,300

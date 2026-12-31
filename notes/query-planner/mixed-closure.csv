@@ -1,0 +1,5 @@
+formula,method,p,groups,closed,max_abs
+~g * (x + y),chol,96,32,0,NA
+~g * (x + y),qr,96,32,0,NA
+~0 + g + g:x + g:y,chol,96,32,32,0
+~0 + g + g:x + g:y,qr,96,32,0,NA

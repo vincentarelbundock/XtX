@@ -1,0 +1,9 @@
+host,threads,n,p,case,rounds,base_ms,new_ms,base_plan_us,new_plan_us,base_record_us,new_record_us,base_peak_mb,new_peak_mb,base_rise_mb,new_rise_mb,base_passes,new_passes,delta_ms,ratio,min_ratio,max_ratio,base_steps,new_steps
+py,1,73,1024,wide,2,6.94163,0.08717,15.2485,5.4105,36.129,17.984,164.3125,147.7832,16.20312,0.21094,1.0,1.0,-6.85446,0.0126,0.0123,0.0128,together+call+drop+collect,selection+diagonal+collect
+py,1,1800,16,prediction,2,6.10837,0.08201,12.428,4.288,42.085,16.286,189.97852,140.12109,49.6543,0.45117,1.0,1.0,-6.02636,0.0134,0.0133,0.0135,call+drop+collect,call+contraction+drop+collect
+py,1,1000,512,solve,2,13.69048,8.7346,13.0145,17.684,31.7395,48.8175,151.82812,151.97852,4.04297,4.08789,1.0,1.0,-4.95588,0.638,0.6201,0.6568,together+call+drop+collect,together+solve+drop+collect
+py,1,100003,8,logistic,2,2.78803,2.54187,16.887,15.9905,62.919,67.4475,156.96875,152.07422,8.0918,2.87695,1.0,1.0,-0.24616,0.9117,0.7771,1.0281,call+drop+together+collect,rows+collect
+py,4,73,1024,wide,2,6.65912,0.08315,15.8705,4.9095,35.687,16.426,164.29883,147.78516,16.20312,0.21094,1.0,1.0,-6.57597,0.0125,0.0119,0.0132,together+call+drop+collect,selection+diagonal+collect
+py,4,1800,16,prediction,2,6.37645,0.07791,11.4015,2.6605,36.905,12.539,189.97461,140.13086,49.66016,0.45508,1.0,1.0,-6.29854,0.0122,0.0114,0.0131,call+drop+collect,call+contraction+drop+collect
+py,4,1000,512,solve,2,12.82381,7.89551,11.978,12.423,25.464,35.993,151.81641,151.94336,4.04492,4.08203,1.0,1.0,-4.9283,0.6157,0.6098,0.6217,together+call+drop+collect,together+solve+drop+collect
+py,4,100003,8,logistic,2,2.61935,1.54679,15.0235,12.9345,59.1415,53.336,157.65625,152.98828,8.82227,3.54688,1.0,1.0,-1.07256,0.5905,0.4557,0.7204,call+drop+together+collect,rows+collect
