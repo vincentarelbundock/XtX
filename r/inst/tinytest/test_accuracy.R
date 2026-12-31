@@ -1,0 +1,33 @@
+library(XtX)
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    products <- function(X, Z, u) {
+        list(g = crossprod(X, u), xz = crossprod(X, Z * u), zx = crossprod(Z, X * u))
+    }
+    bind <- design_compile(products, designs = c("X", "Z"), rows = "u", coefficients = NULL)
+    for (n in c(6L, 131072L)) {
+        design <- list(X = design_matrix(~ 0 + f, data.frame(f = gl(2, n / 2))),
+                       Z = matrix(1, n, 1))
+        step <- bind(design)
+        grouped <- bind(design, by = rep(1:2, each = n / 2))
+        for (threads in c(1L, 4L)) {
+            options(xtx.threads = threads)
+            for (large in c(1e16, 1e20)) {
+                u <- numeric(n)
+                u[c(1, 2, n / 2, n)] <- c(large, 1, -large, -3)
+                want <- c(1, -3)
+                for (keys in list("g", "xz", "zx", c("g", "xz", "zx"), c("zx", "g", "xz"))) {
+                    got <- step(u = u, outputs = keys)
+                    expect_identical(names(got), keys)
+                    for (key in keys)
+                        expect_identical(as.numeric(got[[key]]), want)
+                }
+                by_group <- grouped(u = u)
+                for (key in c("g", "xz", "zx"))
+                    expect_identical(as.numeric(by_group[[key]]), c(1, 0, 0, -3))
+            }
+        }
+    }
+})

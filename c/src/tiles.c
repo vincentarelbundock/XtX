@@ -784,6 +784,7 @@ typedef struct {
     double **out;
     xtx_row_selection use;
     unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX];
+    enum { COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
 } row_pass;
@@ -850,20 +851,14 @@ static inline xtx_len pair_size(const row_column *a, const row_column *b, int in
     return (xtx_len)cell_width(a)*cell_width(b);
 }
 
-/* Indexed additions of unmodified row weights need no rounded
-   multiply. Keep their TwoSum residuals in the same workspace until
-   the last panel. Numeric products use the wider exponent throughout. */
-typedef struct { double sum, correction; } weight_sum;
-
-static inline void add_weight(long double *dst, double w)
+/* Mapped and general products share a compensated accumulator.
+   Keep the addition residual even when the larger term exceeds the
+   mantissa of long double. Products retain the extended exponent. */
+static inline void add_term(long double *total, long double *error, long double v)
 {
-    weight_sum cell;
-    memcpy(&cell,dst,sizeof(cell));
-    double x = cell.sum;
-    double sum = x+w, z = sum-x;
-    cell.sum = sum;
-    cell.correction += (x-(sum-z))+(w-z);
-    memcpy(dst,&cell,sizeof(cell));
+    long double x = *total, sum = x+v, z = sum-x;
+    *error += (x-(sum-z))+(v-z);
+    *total = sum;
 }
 
 /* Size and scatter in the same order. The worker buffers never contain
@@ -892,9 +887,9 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
     return pos;
 }
 
-static int column_product(const row_panel *x, const row_panel *y,
+static void column_product(const row_panel *x, const row_panel *y,
                           const double *w, long double *dst, xtx_len first, int m,
-                          int compensate, int last)
+                          long double *error)
 {
     for (int j = 0; j < y->active; j++) {
         const row_column *b = y->columns+j;
@@ -924,12 +919,11 @@ static int column_product(const row_panel *x, const row_panel *y,
                     sum += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                 *dst = sum;
             } else {
-                int simple = compensate && !u && !v && sizeof(weight_sum) <= sizeof(*dst) &&
-                             LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
+                int simple = !u && !v;
                 if (a == b || !a->index || !b->index) {
                     const int *idx = a->index ? a->index : b->index;
                     if (simple) {
-                        for (int i = 0; i < m; i++) if (idx[i] >= 0) add_weight(dst+idx[i],w[i]);
+                        for (int i = 0; i < m; i++) if (idx[i] >= 0) add_term(dst+idx[i],error+idx[i],w[i]);
                     } else for (int i = 0; i < m; i++) if (idx[i] >= 0)
                         dst[idx[i]] += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                 } else {
@@ -938,21 +932,15 @@ static int column_product(const row_panel *x, const row_panel *y,
                         int l = a->index[i], r = b->index[i];
                         if (l < 0 || r < 0) continue;
                         long double *cell = dst+l+rows*r;
-                        if (simple) add_weight(cell,w[i]);
+                        if (simple) add_term(cell,error+(cell-dst),w[i]);
                         else *cell += (long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1);
                     }
                 }
-                if (simple && last) for (xtx_len i = 0; i < size; i++) {
-                    weight_sum cell;
-                    memcpy(&cell,dst+i,sizeof(cell));
-                    if (!isfinite(cell.sum) || !isfinite(cell.correction)) return 0;
-                    dst[i] = (long double)cell.sum + cell.correction;
-                }
             }
             dst += size;
+            error += size;
         }
     }
-    return 1;
 }
 
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
@@ -1067,9 +1055,8 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 /* A missing design contributes the scalar one. Sums, transpose products,
    symmetric and rectangular products therefore share the same loop. */
 static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
-                    xtx_len first, xtx_len end, int block, unsigned char *retry, int replay)
+                    xtx_len first, xtx_len end, int block)
 {
-    int status = 1;
     int unit_count = 1, unit_index = 0;
     double unit_value = 1, tmp[XTX_EXPR_MAX][EXPR_ROWS];
     const double *v[XTX_EXPR_MAX];
@@ -1120,15 +1107,14 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
         }
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
-            if (replay && !retry[k]) continue;
             const int *r = p->results + 6*k;
             int a = r[1], b = r[2];
-            if (a == XTX_ROW_OUTPUT || p->weights[k]) {
+            if (p->route[k] == COPY_ROWS) {
                 double *target = p->weights[k] ? p->weights[k] : p->out[k];
                 memcpy(target+at,v[r[3]],m*sizeof(double));
                 continue;
             }
-            if (a >= 0 && b < 0 && p->design[a].matrix && !p->codes) {
+            if (p->route[k] == DENSE_SCORE) {
                 const xtx_row_design *d = p->design+a;
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
@@ -1141,14 +1127,9 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             const row_panel *x = a < 0 ? &unit : panels+a;
             const row_panel *y = b < 0 ? &unit : panels+b;
             xtx_len width = a < 0 ? 1 : p->design[a].p;
-            if (x->columns && y->columns && !p->codes) {
-                if (!column_product(x,y,v[r[3]],acc+p->offset[k],at,m,!replay,at+m == end)) {
-                    /* Detected at the last panel. Leave other results alone:
-                       requesting an extra output must not change their sums. */
-                    memset(acc+p->offset[k],0,(p->offset[k+1]-p->offset[k])*sizeof(*acc));
-                    retry[k] = 1;
-                    status = -1;
-                }
+            if (p->route[k] == MAPPED) {
+                long double *dst = acc+p->offset[k];
+                column_product(x,y,v[r[3]],dst,at,m,dst+(p->offset[k+1]-p->offset[k])/2);
                 continue;
             }
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
@@ -1162,14 +1143,15 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                     xtx_len col = width*y->index[yi+j];
                     for (int t = 0; t < x->count[a < 0 ? 0 : i]; t++) {
                         if (a == b && t > j) break;
-                        dst[col+x->index[xi+t]] += w*x->value[xi+t]*y->value[yi+j];
+                        long double *cell = dst+col+x->index[xi+t];
+                        add_term(cell,cell+stride*p->groups,w*x->value[xi+t]*y->value[yi+j]);
                     }
                 }
             }
         }
         at += m;
     }
-    return status;
+    return 1;
 }
 
 /* Prepared results must be finite even if the weighted kernel itself
@@ -1280,15 +1262,23 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
         }
         xtx_len size = rows*cols*G;
-        if (a == XTX_ROW_OUTPUT || p.weights[k]) size = 0;
-        else if (b >= 0) {
-            if (base[a].columns && base[b].columns)
-                size = column_cells(base+a,base+b,d[a].p,NULL,NULL);
-            else {
-                p.gather[a] = p.gather[b] = 1;
-                p.unpack[a] = p.unpack[b] = 1;
-            }
-        } else if (codes && a >= 0) p.gather[a] = 1;
+        if (a == XTX_ROW_OUTPUT || p.weights[k]) {
+            p.route[k] = COPY_ROWS;
+            size = 0;
+        } else if (!codes && a >= 0 && b < 0 && d[a].matrix) {
+            p.route[k] = DENSE_SCORE;
+        } else if (!codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
+            p.route[k] = MAPPED;
+            if (b >= 0) size = column_cells(base+a,base+b,d[a].p,NULL,NULL);
+        } else {
+            p.route[k] = GENERAL;
+            if (a >= 0) p.gather[a] = p.unpack[a] = 1;
+            if (b >= 0) p.gather[b] = p.unpack[b] = 1;
+        }
+        if (p.route[k] == GENERAL || p.route[k] == MAPPED) {
+            if (size > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p.offset[k])/2) return 0;
+            size *= 2; /* sums followed by corrections, charged to the worker budget */
+        }
         p.offset[k+1] = p.offset[k] + size;
     }
     xtx_len len = p.offset[nr];
@@ -1326,14 +1316,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         int t = worker;
         xtx_len first = xtx_chunk_start(n,T,t,block), end = xtx_chunk_start(n,T,t+1,block);
         row_panel *local = panels+(size_t)t*nd;
-        unsigned char retry[XTX_EXPR_MAX] = {0};
-        int rc = run_rows(&p,local,part[t],first,end,block,retry,0);
-        if (rc < 0) rc = run_rows(&p,local,part[t],first,end,block,retry,1);
-        ok &= rc;
+        ok &= run_rows(&p,local,part[t],first,end,block);
     }
     if (!ok) return 0;
-    for (int t = 1; t < T; t++)
-        for (xtx_len j = 0; j < len; j++) part[0][j] += part[t][j];
     for (int k = 0; k < nr; k++) {
         int a = results[6*k+1], b = results[6*k+2];
         if (p.weights[k]) {
@@ -1346,11 +1331,24 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             continue;
         }
         xtx_len size = p.offset[k+1]-p.offset[k];
-        if (b >= 0 && base[a].columns && base[b].columns) {
+        long double *total = part[0]+p.offset[k];
+        if (p.route[k] == GENERAL || p.route[k] == MAPPED) {
+            size /= 2;
+            for (int t = 1; t < T; t++) {
+                long double *other = part[t]+p.offset[k];
+                for (xtx_len j = 0; j < size; j++) {
+                    add_term(total+j,total+size+j,other[j]);
+                    total[size+j] += other[size+j];
+                }
+            }
+            for (xtx_len j = 0; j < size; j++) total[j] += total[size+j];
+        } else for (int t = 1; t < T; t++)
+            for (xtx_len j = 0; j < size; j++) total[j] += part[t][p.offset[k]+j];
+        if (b >= 0 && p.route[k] == MAPPED) {
             size = (xtx_len)d[a].p*d[b].p;
             xtx_zero(out[k],size);
-            column_cells(panels+a,panels+b,d[a].p,part[0]+p.offset[k],out[k]);
-        } else for (xtx_len j = 0; j < size; j++) out[k][j] = (double)part[0][p.offset[k]+j];
+            column_cells(panels+a,panels+b,d[a].p,total,out[k]);
+        } else for (xtx_len j = 0; j < size; j++) out[k][j] = (double)total[j];
         if (a >= 0 && a == b) {
             xtx_len cols = d[a].p;
             if (panels[a].columns && panels[a].intercept >= 0) {
