@@ -36,13 +36,9 @@
 #include <psapi.h>
 #else
 #include <dlfcn.h>
-#include <unistd.h>
 #endif
 #include "core/xtx_core.h"
 #include "core/xtx_accelerate.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 #if defined(_MSC_VER)
 # define XTX_TLS __declspec(thread)
@@ -1464,20 +1460,7 @@ fail:
     return NULL;
 }
 
-/* The process that loaded the module. A process forked from it (a worker of
-   multiprocessing with the start method "fork") inherits the state of GCC's
-   OpenMP runtime without its threads: a parallel region would wait for them
-   forever. */
-static long load_pid = 0;
-
-static long current_pid(void)
-{
-#ifdef _WIN32
-    return 1; /* no fork() */
-#else
-    return (long) getpid();
-#endif
-}
+static long load_pid;
 
 /* threads(n, most): the threads to use of the `most` available, n as in
    xtx_threads() of the core (NaN: by default). */
@@ -1500,16 +1483,7 @@ static PyObject *py_cpu_quota(PyObject *self, PyObject *args)
 /* Every kernel's number of threads is at most this (_options.py). */
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
-#ifdef _OPENMP
-    if (current_pid() != load_pid) {
-	/* also for a BLAS with OpenMP threads, which the kernels call */
-	omp_set_num_threads(1);
-	return PyLong_FromLong(1);
-    }
-    return PyLong_FromLong(xtx_max_threads());
-#else
-    return PyLong_FromLong(1);
-#endif
+    return PyLong_FromLong(xtx_max_threads(load_pid));
 }
 
 /* min_chunk_rows([rows]): the core's scheduling scale in rows
@@ -4307,7 +4281,7 @@ static struct PyModuleDef module = {
 
 PyMODINIT_FUNC PyInit__core(void)
 {
-    load_pid = current_pid();
+    load_pid = xtx_process_id();
     PyObject *threading = PyImport_ImportModule("threading");
     PyObject *thread = threading ? PyObject_CallMethod(threading, "main_thread", NULL) : NULL;
     PyObject *ident = thread ? PyObject_GetAttrString(thread, "ident") : NULL;

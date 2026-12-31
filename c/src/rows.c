@@ -40,6 +40,9 @@
 #include "xtx_core.h"
 #ifdef _OPENMP
 #include <omp.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #endif
 
 #define SAFE_BOUND (DBL_MAX / 16)
@@ -65,13 +68,29 @@ int xtx_thread_id(void)
 #endif
 }
 
+long xtx_process_id(void)
+{
+#if defined(_OPENMP) && !defined(_WIN32)
+    return (long)getpid();
+#else
+    return 1;
+#endif
+}
+
 /* Not OpenMP's present maximum alone: a package that sets it to one for the
    whole process (mgcv::gam() does) must not undo a number that the user gave.
    The default of xtx_threads() follows it. */
-int xtx_max_threads(void)
+int xtx_max_threads(long owner)
 {
+    (void)owner;
     int most = 1;
 #ifdef _OPENMP
+    /* A fork inherits the OpenMP runtime without its workers. Also
+       constrain any BLAS using that runtime before querying its limits. */
+    if (owner != xtx_process_id()) {
+        omp_set_num_threads(1);
+        return 1;
+    }
     const char *set = getenv("OMP_NUM_THREADS");
     long given = set ? strtol(set, NULL, 10) : 0; /* (the first of a list: the outer level) */
     if (given < 1 || given > INT_MAX) given = omp_get_num_procs();

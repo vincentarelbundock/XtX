@@ -1,13 +1,6 @@
-#ifdef _OPENMP
-/* Rinternals.h defines match, which breaks LLVM's OpenMP pragmas. */
-#include <omp.h>
-#endif
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
-#ifndef _WIN32
-#include <unistd.h>
-#endif
 #include "xtx.h"
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
@@ -21,20 +14,7 @@ SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_rows_sql(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
 
-/* The process that loaded the package (0 when it was itself forked, see
-   .onLoad()). A process forked from it, such as a worker of
-   parallel::mclapply(), inherits the state of GCC's OpenMP runtime without
-   its threads: a parallel region would wait for them forever. */
-static long load_pid = 0;
-
-static long current_pid(void)
-{
-#ifdef _WIN32
-    return 1; /* no fork() */
-#else
-    return (long) getpid();
-#endif
-}
+static long load_pid;
 
 /* Called when the package is loaded in a forked process. */
 SEXP xtx_loaded_in_fork(void)
@@ -54,16 +34,7 @@ SEXP xtx_threads_of(SEXP n, SEXP most)
    (xtx_max_threads() in R/threads.R). One in a forked process. */
 SEXP xtx_omp_max_threads(void)
 {
-#ifdef _OPENMP
-    if (current_pid() != load_pid) {
-        /* also for a BLAS with OpenMP threads, which the kernels call */
-        omp_set_num_threads(1);
-        return ScalarInteger(1);
-    }
-    return ScalarInteger(xtx_max_threads());
-#else
-    return ScalarInteger(1);
-#endif
+    return ScalarInteger(xtx_max_threads(load_pid));
 }
 
 /* The core's minimum rows of a reduction's chunk (for the tests):
@@ -191,7 +162,7 @@ static const R_CallMethodDef CallEntries[] = {
 
 void R_init_XtX(DllInfo *dll)
 {
-    load_pid = current_pid();
+    load_pid = xtx_process_id();
     xtx_find_blas_threads();
     R_RegisterCCallable("XtX", "xtx_eval_v4", (DL_FUNC) &xtx_eval_v4);
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);

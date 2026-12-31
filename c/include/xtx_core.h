@@ -99,10 +99,12 @@ static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)
 /* The number of the calling thread in its team (0 without OpenMP). */
 int xtx_thread_id(void);
 
+/* Capture once per host at load. Pass zero for a known fork. */
+long xtx_process_id(void);
 /* The threads available: the processors, or OpenMP's maximum when that is larger or
    OMP_NUM_THREADS is set, capped by OMP_THREAD_LIMIT (1
-   without OpenMP).  The hosts give one in a forked process. */
-int xtx_max_threads(void);
+   without OpenMP or in a forked process). */
+int xtx_max_threads(long owner);
 /* The threads to use of the `most` available: n of them (capped), all when n
    is 0, a fraction rounded up when 0 < n < 1, and by default, n NaN, half of
    them rounded up, or fewer when the CPU quota of the container is smaller and
