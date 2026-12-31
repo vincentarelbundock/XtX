@@ -8,11 +8,13 @@ from statistics import median
 from time import perf_counter_ns
 
 here = Path(__file__).parent
-validation = os.environ.get("PANEL_VALIDATION") == "1"
+checks = os.environ.get("EXPR_CHECKS")
+validation = os.environ.get("PANEL_VALIDATION") == "1" or bool(checks)
 if len(sys.argv) > 2:
     sys.path.insert(0, str(here / 'guard'))
     import workloads as w
     w.cases.update(selected="(D.T@D)[:, 2],(D.T@D)[2,1]",
+                   many_reads="D.T@e,xt.gram_diagonal(D,weights=e),D.sum(),np.sum(e*0.)",
                    derived_finite="D.T@(y-D@b),D.sum(),xt.gram_diagonal(D,weights=w)",
                    mixed_selected="(F.T@F)[:, 2],(F.T@F)[2,1]",
                    derived_nan="D.T@(bad-D@b),D.sum(),xt.gram_diagonal(D,weights=w)",
@@ -34,7 +36,8 @@ if len(sys.argv) > 2:
         if shape != (n,p):
             shape = n,p
             env = w.setup(int(n),int(p))
-        f = logistic if case == "logistic" else w.make(case,w.cases[case],env)
+        key = "row_program" if case == "many_reads" else case
+        f = logistic if case == "logistic" else w.make(key,w.cases[case],env)
         f()
         start = perf_counter_ns()
         for _ in range(3):
@@ -46,6 +49,17 @@ cases = 'outside unsupported partial quadratic factor_pair designs coefficients 
 if validation:
     cases = "derived_nan panel partial weighted_pair nan_tail derived_finite".split()
 filename = "audit-panel-validation.csv" if validation else "audit-python-paired.csv"
+shapes = [(100003,8),(100003,16),(30003,64)]
+pairs = 10 if validation else 8
+if checks == "sweep":
+    cases = "panel keep derived_finite derived_nan row_program numeric integer many_reads".split()
+    shapes.insert(1,(503,9))
+    filename = "simplification.csv"
+elif checks == "repeat":
+    cases = "many_reads row_program panel".split()
+    shapes = shapes[1:]
+    filename = "simplification-repeat.csv"
+    pairs = 24
 with (here/filename).open('w') as fd:
     out = csv.writer(fd,lineterminator='\n')
     out.writerow('threads n p case pairs base_ms combined_ms median_ratio faster'.split())
@@ -53,12 +67,12 @@ with (here/filename).open('w') as fd:
         env = dict(os.environ,OMP_NUM_THREADS=t,OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS='1',OMP_WAIT_POLICY='PASSIVE')
         procs = [subprocess.Popen(['taskset','-c','4' if validation and t == '1' else '4-7',sys.executable,__file__,sys.argv[1],b,t,'unused'],
                                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env) for b in ('base','combined')]
-        for n,p in [(100003,8),(100003,16),(30003,64)]:
+        for n,p in shapes:
             for case in (["logistic"] if p == 8 else cases):
                 if case == "many_partial" and n != 30003:
                     continue
                 a,b = [],[]
-                for i in range(10 if validation else 8):
+                for i in range(pairs):
                     for j in ((0,1) if i%2==0 else (1,0)):
                         pr = procs[j]
                         print(n,p,case,file=pr.stdin,flush=True)

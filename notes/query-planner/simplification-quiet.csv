@@ -1,0 +1,4 @@
+threads,n,p,case,pairs,base_ms,combined_ms,median_ratio,faster
+1,30003,64,row_program,50,1.39018,1.33267,0.9557,45
+1,30003,64,many_reads,50,1.97477,1.95634,0.9947,26
+1,30003,64,panel,50,1.95567,1.89951,0.9698,43
