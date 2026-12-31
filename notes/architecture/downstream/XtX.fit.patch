@@ -322,8 +322,7 @@
           curvature = mu, scores = crossprod(g, error * D))
  })
  A <- XtX::gram_operator(D, as.vector(s$curvature), ridge = 0.1)
-@@ -253,6 +255,6 @@
- ```r
+@@ -254,5 +256,5 @@
  XtX::design_fuse({
      list(transpose = crossprod(D, cbind(1 - d$k, d$y)),
 -         diagonal = XtX::gram_diagonal(D, weights = s$curvature))
