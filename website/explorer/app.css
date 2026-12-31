@@ -9,7 +9,7 @@
   line-height: 1.4;
 }
 
-#xtx-explorer :is(form, fieldset, legend, label, button, select, figure, figcaption) {
+#xtx-explorer :is(form, fieldset, legend, label, figure, figcaption) {
   margin: 0;
   padding: 0;
   min-width: 0;
@@ -17,21 +17,16 @@
   color: inherit;
 }
 
-#xtx-explorer :is(.switches, .filters) {
+#xtx-explorer .switches {
   display: grid;
   gap: .65em;
   align-items: end;
   grid-template-columns: 1fr 1.5fr 1.15fr;
 }
 
-#xtx-explorer .filters {
-  grid-template-columns: 1.35fr .75fr 1.12fr 1.7fr auto;
-  margin-top: .55em;
-}
-
 #xtx-explorer fieldset { border: 0; }
-#xtx-explorer :is(legend, .filters label) { display: block; color: var(--muted); }
-#xtx-explorer :is(.tabs, select, button) {
+#xtx-explorer legend { display: block; color: var(--muted); }
+#xtx-explorer .tabs {
   display: flex;
   height: 2.25em;
   border: 1px solid var(--rule);
@@ -42,16 +37,6 @@
   align-items: center;
   background-color: var(--calepin-color-background);
 }
-#xtx-explorer select {
-  display: block;
-  width: 100%;
-  padding: 0 1.65em 0 .45em;
-  background-position: right .35em center;
-  background-size: .95em;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-#xtx-explorer button { width: auto; padding-inline: .65em; cursor: pointer; }
 #xtx-explorer .tabs label { position: relative; flex: 1; height: 100%; }
 #xtx-explorer .tabs label + label { border-left: 1px solid var(--rule); }
 #xtx-explorer .tabs span {
@@ -61,20 +46,20 @@
   cursor: pointer;
   white-space: nowrap;
 }
-#xtx-explorer :is(.tabs input, #summary) {
+#xtx-explorer :is(input, #summary) {
   position: absolute;
   clip-path: inset(50%);
   width: 1px;
   height: 1px;
   margin: 0;
 }
-#xtx-explorer :is(.tabs span, button):hover { background: var(--calepin-surface-muted); }
+#xtx-explorer .tabs span:hover { background: var(--calepin-surface-muted); }
 #xtx-explorer .tabs input:checked + span {
   color: var(--accent);
   background: var(--calepin-color-accent-soft);
   font-weight: 600;
 }
-#xtx-explorer :is(input:focus-visible + span, button:focus-visible, select:focus-visible) {
+#xtx-explorer input:focus-visible + span {
   outline: 2px solid var(--calepin-color-focus);
   outline-offset: 1px;
 }
@@ -85,35 +70,67 @@
   flex-wrap: wrap;
   gap: .3em 1em;
 }
-#xtx-explorer .key {
-  padding: .8em 0 .6em;
+#xtx-explorer .topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .1em 1.35em;
+  margin-top: .65em;
   border-bottom: 1px solid var(--rule);
-  font-size: .95em;
 }
-#xtx-explorer #formula { font-size: 1em; padding: 0; background: none; color: inherit; }
+#xtx-explorer .topics span {
+  display: block;
+  padding: .5em 0;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+#xtx-explorer .topics span:hover { color: var(--accent); }
+#xtx-explorer .topics input:checked + span {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+#xtx-explorer .chart-head {
+  background: var(--calepin-color-background);
+  position: sticky;
+  top: var(--calepin-topbar-height);
+  z-index: 2;
+  border-bottom: 1px solid var(--rule);
+}
+#xtx-explorer .key { padding: .55em 0; font-size: .94em; }
 #xtx-explorer #guide { margin-left: auto; color: var(--muted); }
 #xtx-explorer .method { gap: .35em; }
-#xtx-explorer .base-r { color: var(--muted); }
-#xtx-explorer .numpy { color: var(--calepin-color-warning); }
+#xtx-explorer :is(.base-r, .numpy) { color: var(--muted); }
 #xtx-explorer :is(.xtx-r, .xtx-python) { color: var(--accent); }
-
-#xtx-explorer #grid {
+#xtx-explorer .facets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
-  gap: 1.1em .6em;
-  margin: 1em 0 1.6em;
+  grid-template-columns: 7em 2.5em repeat(3, minmax(0, 1fr));
+  gap: .5em .45em;
+  align-items: center;
 }
-#xtx-explorer #grid.single { grid-template-columns: min(100%, 345px); justify-content: center; }
-#xtx-explorer figure { break-inside: avoid; }
-#xtx-explorer figcaption {
-  display: grid;
-  place-content: center;
-  height: 2.4em;
-  line-height: 1.2;
+#xtx-explorer #head {
   text-align: center;
-  white-space: pre-line;
   font-weight: 500;
+  padding: .3em 0 .55em;
 }
+#xtx-explorer #head span:first-child { text-align: left; }
+#xtx-explorer #head span:nth-child(n+3) { padding-left: 1.6em; }
+#xtx-explorer #head code {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: .9em;
+}
+#xtx-explorer #grid .facets {
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  padding: .7em 0;
+  break-inside: avoid;
+}
+#xtx-explorer #grid .facets + .facets { border-top: 1px solid var(--rule); }
+#xtx-explorer .width { text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+#xtx-explorer .operation { grid-row: 1 / 3; white-space: pre-line; font-weight: 500; }
+#xtx-explorer figcaption { display: none; }
 #xtx-explorer .plot { display: block; width: 100%; height: auto; }
 #xtx-explorer .plot text { fill: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 #xtx-explorer .gridline { stroke: var(--rule); }
@@ -130,9 +147,16 @@
 #xtx-explorer summary { color: var(--accent); }
 #xtx-explorer #notes p { font: inherit; margin: .7em 0; }
 
-@container (max-width: 570px) {
-  #xtx-explorer .filters { grid-template-columns: 1fr 1fr; }
-  #xtx-explorer button { justify-self: start; }
+@container (max-width: 715px) {
+  #xtx-explorer #head, #xtx-explorer .width { display: none; }
+  #xtx-explorer #grid .facets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+    grid-auto-flow: row;
+  }
+  #xtx-explorer .operation { grid-area: auto / 1 / auto / -1; text-align: center; font-weight: 600; }
+  #xtx-explorer figcaption { display: block; text-align: center; font-size: .9em; color: var(--muted); }
+  #xtx-explorer .topics { column-gap: 1em; }
   #xtx-explorer #guide { margin: 0; }
 }
 @container (max-width: 450px) {
@@ -140,5 +164,5 @@
   #xtx-explorer fieldset:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
 }
 @container (max-width: 295px) {
-  #xtx-explorer :is(.switches, .filters) { grid-template-columns: 1fr; }
+  #xtx-explorer .switches, #xtx-explorer #grid .facets { grid-template-columns: 1fr; }
 }
