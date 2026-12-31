@@ -399,6 +399,11 @@ class Design(_LocalMatrix):
         """Is the unscaled matrix independent of caller-supplied arrays?"""
         return not (self._shared if self._dense is not None else self._structure.borrowed)
 
+    def _same_base(self, other: Design) -> bool:
+        """Do these views share the same data and caches before row scaling?"""
+        return (self._cache is other._cache and self._structure is other._structure
+                and self._dense is other._dense)
+
     def _matrix_view(self) -> np.ndarray | None:
         """Borrow a complete unscaled numeric block, preserving formula metadata."""
         if self._scale is not None:

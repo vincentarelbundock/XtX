@@ -49,8 +49,7 @@ def contraction(X, w, Y=None):
         w, Y = Y._scale, Y._unscaled()
     # A single row scale of the same design is a weighted Gram. Keep both
     # spellings on the same path, including range checks and fallback.
-    if (Y is not None and X._cache is Y._cache and X._structure is Y._structure
-            and X._dense is Y._dense and (w is None or w.size == X.n)):
+    if Y is not None and X._same_base(Y) and (w is None or w.size == X.n):
         return X.crossprod(weights=w)
     from ._plan import primitive
 

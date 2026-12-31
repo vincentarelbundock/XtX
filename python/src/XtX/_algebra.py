@@ -679,6 +679,14 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
                 return z, z._outer
             return z._distributed(), None
         return z, None
+    # The selected kernel scales its left columns. Compute (wY)'X and
+    # transpose the result so X'(wY) keeps its original multiplication order.
+    transpose = (w is None and (cx is not None or cy is not None)
+                 and isinstance(x, Design) and isinstance(y, Design)
+                 and x._scale is None and y._scale is not None and x._same_base(y))
+    if transpose:
+        w, y = y._scale, None
+        cx, cy = cy, cx if cx is not None else np.arange(x.p, dtype=np.int32)
     # (y and cy None: the symmetric product X[:, cx]' W X[:, cx])
     sym = y is None and (cy is None or (cx is not None and np.array_equal(cx, cy)))
     x, ox = fold(x)
@@ -699,7 +707,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
     out = _core.gram_sel(a, b, wv, grp, int(G), n_threads(), cb)
-    return out.transpose(0, 2, 1) if grp is not None else out.T
+    return out if transpose else out.swapaxes(-2, -1)
 
 
 def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
@@ -760,14 +768,6 @@ def crossprod(x, other, weights, by, groups, max_size):
     w = _as_weights(weights, x.n)
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
-    # A selection of a scaled sibling still refers to the same parent.
-    # Pass its scale once as weights so the kernel can pack just the
-    # selected columns. Never reassociate two scales or a combination.
-    if (w is None and (cx is not None or cy is not None)
-            and isinstance(X, Design) and isinstance(Y, Design)
-            and X._scale is None and Y._scale is not None
-            and X._cache is Y._cache and X._structure is Y._structure and X._dense is Y._dense):
-        w, Y = Y._scale, X
     if Y is X:
         Y = None
         if cy is None and cx is not None:  # (all the columns of the same design: not the symmetric product)

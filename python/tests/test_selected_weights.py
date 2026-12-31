@@ -61,3 +61,16 @@ def test_selected_scale_preserves_range_and_cancellation():
     w = np.array([2.**1000, -2.**999])
     out = X[:, [0]].T @ (w[:, None] * X[:, [1]])
     np.testing.assert_array_equal(out, [[2.**999]])
+
+
+def test_selected_scale_keeps_right_operand_order_at_overflow():
+    # (w * x) * y rounds to infinity, x * (w * y) rounds to DBL_MAX.
+    h = 2.**-53
+    x, y = 2 * (1 + 10 * h), np.ldexp(2 / 3 - 7 * h, 1023)
+    X = XtX.from_array(np.array([[x, y], [x, y]]))
+    w = np.array([1.5, 0.])
+    a, b = X[:, [0]], w[:, None] * X[:, [1]]
+    top = np.finfo(float).max
+    np.testing.assert_array_equal(a.T @ b, [[top]])
+    np.testing.assert_array_equal(a.crossprod(b, by=np.array([0, 1])), [[[top]], [[0.]]])
+    np.testing.assert_array_equal((X.T @ b)[0], [top])
