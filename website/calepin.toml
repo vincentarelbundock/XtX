@@ -46,6 +46,9 @@ fold = true
 title = "Topics"
 
   [[sidebar.section.item]]
+  target = "saving-work.typ"
+
+  [[sidebar.section.item]]
   target = "fused-operations.typ"
 
   [[sidebar.section.item]]

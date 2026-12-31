@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Cross-product reuse</title>
+<meta name="claude:search" content="A minimalist matrix algebra animation in Okabe-Ito colours. One pass over the rows of X and y fills two cross-products at once, then the diagonal is copied from the finished matrix. Play, pause or drag the slider to step through it.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#111,#eee)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;padding:28px 16px;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{width:100%;max-width:680px}
+nav{display:flex;flex-wrap:wrap;gap:8px 36px}
+button{min-height:44px;padding:0;border:0;background:none;color:inherit;font:16px ui-monospace,Menlo,Consolas,monospace;text-align:left;cursor:pointer;opacity:.4}
+button[aria-pressed=true],#play{opacity:1}
+button span{display:block;font:14px system-ui,sans-serif}
+#say{min-height:3em;margin:14px 0 18px;max-width:60ch}
+svg{display:block;width:100%;height:auto}
+footer{display:flex;gap:16px;align-items:center;margin-top:20px}
+#play{width:56px}
+input{flex:1;height:44px;accent-color:var(--ink);cursor:pointer}
+:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+</style></head><body><main>
+<nav>
+<button id="both">crossprod(X), crossprod(X, y)<span id="nboth"></span></button>
+<button id="diag">diag(crossprod(X))<span>0 new sums</span></button>
+</nav>
+<p id="say"></p>
+<svg id="fig" viewBox="-2 0 602 366" role="img" aria-label="Each row of X and y is read once and adds its products to both X transpose X and X transpose y. The diagonal is then copied from X transpose X without new sums."></svg>
+<footer><button id="play">Pause</button><input id="scrub" type="range" min="0" step="0.05" aria-label="Position in the animation"></footer>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i);
+const C=['#E69F00','#56B4E9','#009E73','#CC79A7'];
+const X=[[1,2,2],[2,1,0],[0,3,1],[3,1,1]], n=4, p=3;
+const s=48, P=52, top=34;          // cell size, pitch, top of X
+const Y=[1,3,2,1], rows=[7.5,4,3,3], copy=5, L2=rows.reduce((a,b)=>a+b,0), total=L2+copy+4;
+
+const clamp=x=>Math.max(0,Math.min(1,x));
+const ease=(u,a,b)=>{const x=clamp((u-a)/(b-a));return x*x*(3-2*x)};
+const mix=(a,b,e)=>a+(b-a)*e;
+const txt=(x,y,t,z=22,o=1,a='middle')=>`<text x="${x}" y="${y}" font-size="${z}" text-anchor="${a}" fill="currentColor" opacity="${o}" font-family="system-ui,sans-serif">${t}</text>`;
+function tile(x,y,w,a,b,t,o=1){
+  const f=a===b?`<rect x="${x}" y="${y}" width="${w}" height="${w}" fill="${C[a]}"/>`
+   :`<path d="M${x} ${y}V${y+w}H${x+w}Z" fill="${C[a]}"/><path d="M${x} ${y}H${x+w}V${y+w}Z" fill="${C[b]}"/>`;
+  return `<g opacity="${o}">${f}<text x="${x+w/2}" y="${y+w*.65}" font-size="${w*.46}" text-anchor="middle" fill="#000" font-family="system-ui,sans-serif">${t}</text></g>`;
+}
+const cell=(i,j)=>X.reduce((z,r)=>z+r[i]*r[j],0);
+
+// Each row of X and y is read once and updates both results.
+function draw(t){
+  const Z=X.map((x,r)=>[...x,Y[r]]), gx=b=>b<3?330+b*P:510, gy=a=>top+26+a*P, zx=c=>c<3?c*P:176;
+  const w=40, y1=290, hx=c=>40+c*50;
+  let u=t, k=0;
+  while(k<n&&u>=rows[k])u-=rows[k++];
+  const live=k<n, c=live?0:u/copy;
+  u=live?u/rows[k]:0;
+  const add=ease(u,.72,.78);
+  let h=txt(76,top-14,'X',20)+txt(200,top-14,'y',20)+txt(406,top+8,'XᵀX',20)+txt(534,top+8,'Xᵀy',20)+txt(277,top+112,'→',28);
+  for(let r=0;r<n;r++)for(let j=0;j<4;j++)
+    h+=tile(zx(j),top+r*P,s,j,j,Z[r][j],live&&r!==k?mix(k?.18:1,.18,ease(u,0,.05)):1);
+  const m=k+(add>.5?1:0);
+  for(let a=0;a<p;a++)for(let b=0;b<4;b++){
+    const x=gx(b), y=gy(a), v=Z.slice(0,m).reduce((q,r)=>q+r[a]*r[b],0);
+    h+=m?tile(x,y,s,a,b,v):`<rect x="${x+.5}" y="${y+.5}" width="${s-1}" height="${s-1}" fill="none" stroke="currentColor" opacity=".25"/>`;
+  }
+  if(live){
+    const e=ease(u,.06,.26), f=ease(u,.36,.7), o=ease(u,.32,.38)*(1-add);
+    if(e>0){
+      for(let j=0;j<4;j++)h+=tile(mix(zx(j),hx(j),e),mix(top+k*P,y1,e),mix(s,w,e),j,j,Z[k][j],1-ease(u,.9,1));
+      h+=txt(135,y1+64,`row ${k+1}, read once`,17,e*(1-ease(u,.9,1)));
+    }
+    if(o>0)for(let a=0;a<p;a++)for(let b=0;b<4;b++)
+      h+=tile(mix((hx(a)+hx(b))/2+13,gx(b)+5,f),mix(y1+13,gy(a)+5,f),mix(14,38,f),a,b,'+'+Z[k][a]*Z[k][b],o);
+  }else{
+    const e=ease(c,.15,.5);
+    h+=txt(310,y1+31,'diag(XᵀX) =',20,ease(c,.05,.15),'end');
+    for(let a=0;a<p;a++)if(e>0)h+=tile(mix(gx(a),330+a*P,e),mix(gy(a),y1,e),s,a,a,cell(a,a));
+  }
+  $('fig').innerHTML=h;
+  $('say').textContent=!live?'The sums of squares are already on the diagonal of XᵀX. Reuse them: no new sums.':
+    k<1?'Xᵀy has its own sums, but they use the same rows of X. Read each row once and update both results.':
+    'Each row adds its products to every cell. Two separate calls would read X twice.';
+  $('nboth').textContent=m+(m===1?' row read':' rows read');
+  $('both').setAttribute('aria-pressed',live); $('diag').setAttribute('aria-pressed',!live);
+}
+
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let t=still?4.6:0, on=!still, last=0;
+$('scrub').max=Math.floor((total-.05)*20)/20;
+const show=()=>{draw(t);$('scrub').value=t;$('play').textContent=on?'Pause':'Play'};
+function tick(now){
+  if(on&&seen){t=(t+Math.min(.1,(now-last)/1000))%total;show()}
+  last=now;requestAnimationFrame(tick);
+}
+$('play').onclick=()=>{on=!on;show()};
+$('scrub').oninput=e=>{on=false;t=+e.target.value;show()};
+$('both').onclick=()=>{t=0;show()};
+$('diag').onclick=()=>{t=L2;show()};
+// In a page of the website: its colours, the height of the content, and no motion out of sight.
+const frame=self.frameElement;
+let seen=true;
+if(frame){
+  const root=parent.document.documentElement, me=document.documentElement;
+  const look=()=>{
+    if(root.dataset.theme)me.dataset.theme=root.dataset.theme;else delete me.dataset.theme;
+    const c=parent.getComputedStyle(parent.document.body);
+    me.style.setProperty('--ink',c.color);
+    let e=frame,b='';
+    while(e&&/^$|transparent|rgba\(.*, 0\)/.test(b)){b=parent.getComputedStyle(e).backgroundColor;e=e.parentElement}
+    if(e||!/^$|transparent|rgba\(.*, 0\)/.test(b))me.style.setProperty('--bg',b);
+  };
+  look();
+  new MutationObserver(()=>setTimeout(look,50)).observe(root,{attributes:true});
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>setTimeout(look,50));
+  document.body.style.cssText='min-height:0;padding:4px 2px';
+  new ResizeObserver(()=>{frame.style.height=Math.ceil(document.querySelector('main').getBoundingClientRect().height)+8+'px'}).observe(document.querySelector('main'));
+  new IntersectionObserver(e=>{seen=e[e.length-1].isIntersecting},{threshold:.3}).observe($('fig'));
+}
+show();requestAnimationFrame(tick);
+}
+</script></body></html>
