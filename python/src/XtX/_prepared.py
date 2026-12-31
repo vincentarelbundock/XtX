@@ -37,6 +37,14 @@ def _bind(a):
     return a if a.ndim == 1 else a[:, 0]
 
 
+def _freeze(a):
+    # A subclass can override copy(). Own both the payload and any mask.
+    data = np.array(a, copy=True, subok=False)
+    if np.ma.isMaskedArray(a):
+        return np.ma.array(data, mask=np.array(np.ma.getmask(a), copy=True), copy=False)
+    return data
+
+
 def _snapshot(X):
     x = unwrap(X)
     if isinstance(x, Design) and x._scale is None and x._dense is not None:
@@ -86,7 +94,7 @@ def prepare(spec, X, fixed=None, coefficients="b", rows=()):
         raise ValueError("The name 'outputs' is reserved for output selection.")
     outputs, literals, variants = _core.recipe_compile(spec, beta, fixed_names + rows)
     matrix, n, p = _snapshot(X)
-    frozen = tuple(_column(fixed[k], n, k).copy() for k in fixed_names)
+    frozen = tuple(_freeze(_column(fixed[k], n, k)) for k in fixed_names)
     # tile_expr returns (Gram, transpose, sum), in reverse kind order.
     slots = {name: 2 - kind for name, kind in outputs}
     bits = {name: 1 << i for i, name in enumerate(slots)}

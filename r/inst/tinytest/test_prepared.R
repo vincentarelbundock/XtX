@@ -175,3 +175,15 @@ local({
     }
     expect_false(called)
 })
+
+## Choosing the Hessian must not change the projection arithmetic.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    d <- data.frame(x1 = rep(1, 30), x2 = 1, x3 = 1, x4 = 1)
+    X <- design_matrix(~ x1 + x2 + x3 + x4, d)
+    b <- c(1, 1e16, -1e16, 0, 0)
+    step <- XtX:::xtx_prepare_rows(
+        "z = project(X,b)\noutput v = sum(exp(z))\noutput H = contract(X,1,X)", X)
+    expect_identical(step(b = b, outputs = "v")$v, step(b = b)$v)
+})

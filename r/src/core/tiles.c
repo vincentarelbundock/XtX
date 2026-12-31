@@ -921,22 +921,41 @@ static double tile_part(const void *context, xtx_len first, int n,
     return evaluate_expr(part->program,first,n,eta,g,h,part->band);
 }
 
+static double recipe_pass(const xtx_tiles *tiles, const double *beta, int threads,
+                          xtx_tile_callback fn, const void *context, double *g, double *H)
+{
+    void *mark = xtx_mark();
+    double value = xtx_tiles_run(tiles,beta,NULL,threads,fn,context,NULL,g,H);
+    xtx_release(mark);
+    return value;
+}
+
 /* Private recipes have no host evaluator to fall back to. Retry a
    failed step in bounded bands. Domain and overflow errors still fail.
    Never retry an ordinary block, or allocate a Gram for lower orders. */
 double xtx_recipe_run(const xtx_tiles *tiles, const double *beta, int threads,
                       const xtx_expr_program *program, double *g, double *H)
 {
-    double value = xtx_tiles_run(tiles,beta,NULL,threads,xtx_tile_expr,program,NULL,g,H);
+    /* For numeric terms, using row_pass for orders 0/1 and a packed
+       BLAS projection for order 2 changes the predictor under cancellation.
+       Hold both the addition order and the panel height fixed. */
+    plan layout = *tiles;
+    if (!layout.general && !layout.group && !layout.indexed) {
+        layout.structured = 0;
+        int rows = xtx_block_rows((xtx_len)layout.p + 3,XTX_BLAS_PANEL);
+        if (layout.rows > rows) layout.rows = rows;
+    }
+    tiles = &layout;
+    double value = recipe_pass(tiles,beta,threads,xtx_tile_expr,program,g,H);
     if (isfinite(value) || !g) return value;
     recipe_part part = {program, 0};
-    value = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,g,H);
+    value = recipe_pass(tiles,beta,threads,tile_part,&part,g,H);
     if (!isfinite(value)) return NAN;
     xtx_len p = tiles->p, nh = H ? p*p : 0;
     double *dg = xtx_alloc(p,sizeof(double));
     double *dH = H ? xtx_alloc(nh,sizeof(double)) : NULL;
     for (part.band = 1; part.band <= 2; part.band++) {
-        double v = xtx_tiles_run(tiles,beta,NULL,threads,tile_part,&part,NULL,dg,dH);
+        double v = recipe_pass(tiles,beta,threads,tile_part,&part,dg,dH);
         if (!isfinite(v)) return NAN;
         int shift = -shifts[part.band];
         for (xtx_len i = 0; i < p; i++) g[i] += scalbn(dg[i],shift);

@@ -287,3 +287,22 @@ output H = contract(X, v, X)"""
         with pytest.raises(ValueError):
             step(b=np.zeros(5), y=np.full(5, np.inf))
         np.testing.assert_array_equal(step(b=np.zeros(5), y=-y, outputs="g")["g"], -y)
+
+
+def test_snapshot_owns_subclass_payload():
+    class ViewCopy(np.ndarray):
+        def copy(self):
+            return self
+
+    a = np.array([1., 2.]).view(ViewCopy)
+    step = prepare("z = project(X,b)\noutput f = sum(z+a)", np.ones((2, 1)), fixed={"a": a})
+    a[:] = 0
+    assert step(b=[1])["f"] == 5.
+
+
+def test_output_selection_preserves_cancelling_predictor():
+    data = pd.DataFrame(np.ones((30, 4)), columns=["x1", "x2", "x3", "x4"])
+    X = design_matrix("~ x1 + x2 + x3 + x4", data)
+    b = np.array([1., 1e16, -1e16, 0., 0.])
+    step = prepare("z = project(X,b)\noutput v = sum(exp(z))\noutput H = contract(X,1,X)", X)
+    assert step(b=b, outputs="v")["v"] == step(b=b)["v"]
