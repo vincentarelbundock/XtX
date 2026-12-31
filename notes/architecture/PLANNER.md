@@ -1,8 +1,11 @@
 # One compiler for blocks and prepared functions
 
-**Both interfaces now give the planner the same kind of graph.** The
-separate recipe compiler is gone. A change to how a reduction consumes
-a row expression now applies to both interfaces.
+**Unverified draft.** A prepared function compiles before it has data.
+Its argument names and reductions describe the calculation. Binding
+supplies the designs and fixed columns and selects local execution or
+DuckDB. A call supplies coefficient vectors, any varying row inputs and
+the requested output names. The [examples](README.md) reuse the same
+compiled function across both backends.
 
 ## Where to look
 
@@ -11,7 +14,7 @@ a row expression now applies to both interfaces.
    vocabulary. Both callers use the same graph builder in each host.
    [R](../../r/R/graph_plan.R) and [Python](../../python/src/XtX/_plan.py)
    each own input numbering, operation reuse, and submission to C. They
-   retain the user's output names and data.
+   map user names to input slots and result nodes.
 2. Both call `xtx_plan` in [plan.c](../../c/src/plan.c) with the same
    input descriptors. A null state means all declared reductions must fit
    in a single step. `read_graph` checks that operands point
@@ -23,14 +26,12 @@ a row expression now applies to both interfaces.
    between two designs. The compiler walks the dependencies and assigns
    instruction slots. An `ETA` instruction names both the design and the
    coefficient vector for a projection.
-4. Each host has one entry to the executor, `xtx_run_rows` in R and
-   `RowProgram.execute` in Python. The host maps output labels to records
-   using the result node. A call selects the records it needs.
+4. The host maps each selected output to its reduction record. Local
+   execution and SQL rendering consume the same instructions and records.
 
 ## Collections of reductions
 
-**Unverified draft.** There are no measurements for this change. A step
-holds a collection of reductions. Each record contains six fields in order.
+A step holds a collection of reductions. Each record contains six fields in order.
 
 | Field | Meaning |
 |---|---|
@@ -47,10 +48,34 @@ two projections feed six reductions. The signed mixed block uses the
 first design on the left and the second on the right. The log likelihood
 alone needs both projections and none of the matrix accumulators.
 
-The single-threaded general reference executor walks the rows once and updates the
-selected reductions together. Eligible single-design steps use the
-existing tile kernel. The planner can therefore describe a collection
-without requiring a specialized kernel for every combination of outputs.
+## Execution
+
+For local designs, one general executor evaluates the active instructions
+and updates the selected reductions together. Prepared functions and
+captured row programs use it even for a single design. The callback
+kernels in [tiles.c](../../c/src/tiles.c) remain for ordinary calls.
+Workers take contiguous chunks and gather the needed designs in panels.
+Each worker owns an accumulator for each selected result. The final
+combination follows chunk order. This version uses extended precision
+where the platform provides it. It no longer uses the previous callback
+path's scaled retries for extreme products. Numerical behavior and
+performance require fresh evaluation.
+
+For a DuckDB binding, C's `xtx_rows_sql` renders the projections, row
+expressions and selected reductions in one query against the common
+source. The host supplies the source and column expressions and shapes
+the returned aggregates. Binding several designs requires the same
+connection, source and included rows. A single SQL statement describes
+the requested work. DuckDB chooses its physical plan. SQL uses its own
+aggregate arithmetic. This renderer applies to prepared reductions.
+Named calls, grouping and broader remote blocks still use existing query
+machinery.
+
+## Scheduling blocks
+
+A compiled function declares all its reductions at once. Only a live
+block needs scheduling. The scheduler has retired the separate `gram`,
+`predict`, `copy`, `drop`, `again` and `collect` actions.
 
 For a live block, the scheduler groups eligible reductions that share a
 design, numeric column or intermediate expression. It follows dependencies
@@ -59,7 +84,6 @@ An intermediate requested separately must stay available to its caller.
 A component that cannot preserve that boundary stays with the ordinary
 block scheduler.
 
-Only blocks need scheduling. A function declares its results up front.
 The compiler checks graph references throughout and lowers only expressions
 reachable from those results. Unused assignments no longer get a separate
 operand validation pass.
@@ -80,7 +104,7 @@ still reads function source for preparation and captures live operations
 inside a scope. These inputs differ in how they arrive at the builder.
 Neither source reader schedules operations or selects a numerical kernel.
 
-## Earlier prototype through `59eff3f1`
+## Historical results through `59eff3f1`
 
 The measurements below predate the single selectable step. The original
 [C parity harness](../../tools/test-recipe.c) expected separately compiled
@@ -96,7 +120,7 @@ maintained production lines relative to `9ac8a120`. Across the whole
 draft the net increase from `bcdb4323` is 1,307 lines. Counts include
 the bindings and build changes, with the shared core counted once.
 
-## What users gain
+### What users gained in that prototype
 
 A prepared function can compute weighted products, scores and sums from
 supplied columns alone. It no longer needs a dummy coefficient argument.
@@ -107,7 +131,7 @@ also requesting a score. This matters for an optimizer asking only for a
 trial objective. The planner still leaves intermediates visible to other
 consumers intact. The host can evaluate supported algebra that does not fit a tile pass.
 
-## What the change costs
+### What the change cost
 
 We timed existing blocks computing either the sum of `exp(Xb)` or a
 weighted Gram with those same weights. The design has an intercept, one
@@ -137,7 +161,7 @@ and does not isolate the cause. The experimental branch still selects
 the tiled path for these cases. A decision to use it by default needs
 further evidence.
 
-## Scope of verification
+### Scope of verification for that prototype
 
 The focused checks covered 1,035 R results and 135 Python tests. Both
 languages verified the exact requested outputs on dense and factor
@@ -153,9 +177,8 @@ fit timing grid on this revision.
 
 ## What remains to verify
 
-The measurements above concern the earlier single-design prototype.
-For collections, compare each output and subsets against the same
-function on dense matrices. Check the two scores and all Hessian
-blocks against finite differences, including the orientation of a
-rectangular mixed block. Where both executors apply, compare their
-results and costs with the same inputs and selected outputs.
+The historical results above predate independent compilation and binding.
+Compare selected outputs against the dense function with the same data
+locally and in DuckDB. Check the two scores and all three Hessian blocks
+against finite differences, including the orientation of the rectangular
+mixed block. Inspect the generated query when only a sum is selected.

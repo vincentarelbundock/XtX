@@ -1,26 +1,14 @@
 # Prepare ordinary estimator functions
 
-This private experiment targets repeated evaluations on in-memory designs
-that share the same observations. Write the estimator's mathematics in
-R or Python, run it on dense matrices, then prepare the **same function**
-for local XtX designs. Choose the required outputs at each call.
+**Unverified private draft.** Write an ordinary function and call it on
+dense matrices. Compile it once without data. Bind the same calculation
+to local designs or DuckDB and choose outputs at each call. The examples
+below illustrate the intended contract.
 
-**Breaking change in the draft**. R braced blocks now accept straight-line
-algebra. Put helper calls and control flow outside the block. The named
-form of `design_fuse()` and SQL scheduling remain separate. The current
-capture and execution changes are untested. Measurements below describe
-earlier revisions.
-Preparation takes a function. It accepts no text specification.
-[The common planner](PLANNER.md) covers the removal of the separate
-recipe compiler and the measured tradeoff for single-output blocks.
-[Earlier consolidation](CONSOLIDATION.md) covers the executor and
-grouped sums.
-[Comparison with main](COMPARISON.md) covers complete fits, ordinary
-products and the effect of reusing validated data and repeated expressions.
-[First results](RESULTS.md) include one-time costs, warm
-performance and the comparison with downstream optimization.
-[Shared dense product results](WEIGHTED.md) cover ordinary and prepared
-weighted cross-products and the first complete dense fits in both languages.
+R braced blocks now accept straight-line algebra. Put helper calls and
+control flow outside the block. The named form of `design_fuse()` and
+SQL scheduling remain separate. [The common planner](PLANNER.md) explains
+how blocks and prepared functions share row instructions.
 
 ## R
 
@@ -36,16 +24,23 @@ logistic <- function(X, b, y) {
          hessian = crossprod(X, X * (p * q)))
 }
 
-M <- model.matrix(~ wt + factor(cyl), mtcars)
-X <- design_matrix(~ wt + factor(cyl), mtcars)
-b <- rep(0, ncol(M))
-y <- mtcars$am
+bind <- XtX:::xtx_compile_rows(logistic, fixed = "y")
+d <- data.frame(x = mtcars$wt, y = as.double(mtcars$am))
+M <- model.matrix(~ x, d)
+X <- design_matrix(~ x, d)
+b <- c(0.1, -0.2)
+y <- d$y
 reference <- logistic(M, b, y)
-step <- XtX:::xtx_prepare_rows(logistic, X, fixed = list(y = y))
-both <- step(b = b)
-only_score <- step(b = b, outputs = "gradient")
-stopifnot(isTRUE(all.equal(both$gradient, as.vector(reference$gradient))),
-          isTRUE(all.equal(both$hessian, unname(reference$hessian))))
+local_step <- bind(X, fixed = list(y = y))
+both <- local_step(b = b)
+only_score <- local_step(b = b, outputs = "gradient")
+
+con <- DBI::dbConnect(duckdb::duckdb())
+DBI::dbWriteTable(con, "cars", d)
+D <- design_matrix(~ x, con, table = "cars")
+remote_step <- bind(D, fixed = list(y = "y"))
+remote_score <- remote_step(b = b, outputs = "gradient")
+DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 
 ## Python
@@ -56,7 +51,7 @@ Save the function in a source file so Python can inspect it.
 import numpy as np
 from scipy.special import expit
 import XtX
-from XtX._prepared import prepare
+from XtX._prepared import compile_rows
 
 XtX.options(threads=1)
 
@@ -67,21 +62,27 @@ def logistic(X, b, y):
     return dict(gradient=X.T @ ((1 - y) * p - y * q),
                 hessian=X.T @ ((p * q)[:, None] * X))
 
+plan = compile_rows(logistic, fixed=("y",))
 M = np.column_stack([np.ones(20), np.linspace(-1, 1, 20)])
 X = XtX.from_array(M)
-b = np.zeros(M.shape[1])
+b = np.array([0.1, -0.2])
 y = np.arange(20, dtype=float) % 2
 reference = logistic(M, b, y)
-step = prepare(logistic, X, fixed={"y": y})
-both = step(b=b)
-only_score = step(b=b, outputs="gradient")
-for name in reference:
-    np.testing.assert_allclose(both[name], reference[name], atol=1e-12)
-```
+local_step = plan.bind(X, fixed={"y": y})
+both = local_step(b=b)
+only_score = local_step(b=b, outputs="gradient")
 
-[compare.py](compare.py) includes both languages with a likelihood,
-case weights and offsets. [fit.R](fit.R) also shows Poisson, a line
-search and a comparison with `XtX.fit`'s `xo_products()`.
+import duckdb
+import pandas as pd
+from formulaic import model_matrix
+
+d = pd.DataFrame({"x": M[:, 1], "y": y})
+with duckdb.connect() as con:
+    con.execute("CREATE TABLE observations AS SELECT * FROM d")
+    D = model_matrix("~ x", con.table("observations"), materializer=XtX.FormulaicMaterializer)
+    remote_step = plan.bind(D, fixed={"y": "y"})
+    remote_score = remote_step(b=b, outputs="gradient")
+```
 
 ## Products without a predictor
 
@@ -92,7 +93,8 @@ product and a sum without projecting a coefficient vector. The executor follows 
 products <- function(X, w, y) {
     list(gram = crossprod(X, X * w), score = crossprod(X, y), total = sum(y))
 }
-step <- XtX:::xtx_prepare_rows(products, X, coefficients = NULL, rows = c("w", "y"))
+bind_products <- XtX:::xtx_compile_rows(products, coefficients = NULL, rows = c("w", "y"))
+step <- bind_products(X)
 step(w = rep(1, nrow(X)), y = y, outputs = "gram")
 ```
 
@@ -100,14 +102,14 @@ step(w = rep(1, nrow(X)), y = y, outputs = "gram")
 def products(X, w, y):
     return dict(gram=X.T @ (w[:, None] * X), score=X.T @ y, total=np.sum(y))
 
-step = prepare(products, X, coefficients=None, rows=("w", "y"))
+products_plan = compile_rows(products, coefficients=None, rows=("w", "y"))
+step = products_plan.bind(X)
 step(w=np.ones(len(y)), y=y, outputs="gram")
 ```
 
 ## Gaussian location and log scale
 
-**Unverified draft.** These examples illustrate the collection interface.
-We have no measurements for it. Both designs describe the same rows in
+Both designs describe the same rows in
 the same order. The first predicts the mean and the second predicts the
 log standard deviation. The functions return the log likelihood including
 the normalizing constant, both scores and the three distinct blocks of
@@ -142,11 +144,19 @@ b1 <- c(0, 0.5, 0)
 b2 <- c(0, 0.1)
 dense <- location_scale(M1, M2, b1, b2, response)
 designs <- list(X1 = design_matrix(M1), X2 = design_matrix(M2))
-evaluate <- XtX:::xtx_prepare_rows(location_scale, designs,
-                                    fixed = list(y = response),
-                                    coefficients = c("b1", "b2"))
+bind_pair <- XtX:::xtx_compile_rows(location_scale, designs = c("X1", "X2"),
+                                     coefficients = c("b1", "b2"), fixed = "y")
+evaluate <- bind_pair(designs, fixed = list(y = response))
 all_results <- evaluate(b1 = b1, b2 = b2)
 trial <- evaluate(b1 = b1, b2 = b2, outputs = "value")
+
+con <- DBI::dbConnect(duckdb::duckdb())
+DBI::dbWriteTable(con, "observations", data.frame(x = x, xx = x * x, y = response))
+D1 <- design_matrix(~ x + xx, con, table = "observations")
+D2 <- design_matrix(~ x, con, table = "observations")
+evaluate_db <- bind_pair(list(X1 = D1, X2 = D2), fixed = list(y = "y"))
+trial_db <- evaluate_db(b1 = b1, b2 = b2, outputs = "value")
+DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 
 Save the Python example in a source file.
@@ -154,7 +164,7 @@ Save the Python example in a source file.
 ```python
 import numpy as np
 import XtX
-from XtX._prepared import prepare
+from XtX._prepared import compile_rows
 
 XtX.options(threads=1)
 
@@ -181,26 +191,43 @@ b1 = np.array([0., 0.5, 0.])
 b2 = np.array([0., 0.1])
 dense = location_scale(M1, M2, b1, b2, response)
 designs = dict(X1=XtX.from_array(M1), X2=XtX.from_array(M2))
-evaluate = prepare(location_scale, designs, fixed={"y": response},
-                   coefficients=("b1", "b2"))
+pair = compile_rows(location_scale, designs=("X1", "X2"),
+                    coefficients=("b1", "b2"), fixed=("y",))
+evaluate = pair.bind(designs, fixed={"y": response})
 all_results = evaluate(b1=b1, b2=b2)
 trial = evaluate(b1=b1, b2=b2, outputs="value")
+
+import duckdb
+import pandas as pd
+from formulaic import model_matrix
+
+d = pd.DataFrame({"x": x, "xx": x * x, "y": response})
+with duckdb.connect() as con:
+    con.execute("CREATE TABLE observations AS SELECT * FROM d")
+    table = con.table("observations")
+    D1 = model_matrix("~ x + xx", table, materializer=XtX.FormulaicMaterializer)
+    D2 = model_matrix("~ x", table, materializer=XtX.FormulaicMaterializer)
+    evaluate_db = pair.bind({"X1": D1, "X2": D2}, fixed={"y": "y"})
+    trial_db = evaluate_db(b1=b1, b2=b2, outputs="value")
 ```
 
 ## Contract
 
-- A single design defaults to `X` and one coefficient vector named `b`.
-  One design can take several coefficient vectors. For several designs,
-  pass a named list in R or a mapping in Python. Use each declared
-  coefficient in a projection. The projection determines its width. The hosts check row counts. The caller
-  must ensure the row order matches.
-- Pass fixed columns once in `fixed`. Declare other row vectors by name
-  with `rows`. Supply all dynamic inputs by name on every prepared call.
-- Use ordinary vectors of length `p` for coefficients and `n` for rows.
-  A column matrix can change broadcasting in NumPy or fail in R and is
-  rejected. Use double precision for dense comparisons. XtX converts
-  numeric inputs to doubles for arithmetic, including integers, without
-  emulating host integer overflow, narrow dtypes or array subclasses.
+- At compilation, declare argument names. The defaults are one design
+  `X` and one coefficient vector `b`. Declare several designs by name
+  in `designs`. Each coefficient vector must appear in a projection.
+  Give fixed column names in `fixed` and varying column names in `rows`.
+- Bind designs and fixed columns once per dataset. For multiple designs
+  use a named list in R or a mapping in Python. All designs in a binding
+  must use the same observations in the same order.
+- Local bindings snapshot designs and fixed vectors. Supply one value per
+  observation for each row input. On DuckDB, use the same connection,
+  source and included rows. Supply numeric column names or simple column
+  references such as `design_column(D, "y")` or `D.column("y")`. Keep
+  the connection open and the source unchanged while using the binding.
+- At each call, supply all coefficient vectors and varying inputs by name.
+  A coefficient vector has one entry per column of its design. Use plain
+  vectors, since a column matrix changes broadcasting in NumPy.
 - By default the step returns every output in declaration order. Select
   any nonempty subset by name. A sum is a scalar. A score has one entry
   per column of its design. A weighted product has one row per column of
@@ -208,40 +235,6 @@ trial = evaluate(b1=b1, b2=b2, outputs="value")
   same-design product is necessarily symmetric. R's single-column score is
   returned as a vector and array labels are omitted. Results are owned
   independently of subsequent calls.
-- The design and fixed data are snapshotted. Changing the originals
-  cannot change a prepared result. All dynamic shapes are checked.
-  Numerical checks and arithmetic for unrequested outputs are skipped.
-  Every invocation has its own scratch and publishes only complete results.
-
-## Reusing owned inputs
-
-If several functions use the same design and fixed columns, take a single
-private snapshot. This moves the cost of copying and validating inputs to
-an explicit point. The steps below use the same examples as above.
-
-```r
-bind <- XtX:::xtx_own_rows(X, fixed = list(y = y))
-step <- bind(logistic)
-```
-
-```python
-from XtX._prepared import _own_rows
-bind = _own_rows(X, fixed={"y": y})
-step = bind(logistic)
-```
-
-Each call to `bind` checks and compiles the supplied function and returns
-a separate callable. It accepts `coefficients` and `rows` as above. It
-never reads the caller's original data again. For a dense matrix, each host
-holds the validated copy in a private handle. Editing the original or
-replacing a closure variable cannot give a raw matrix the handle's
-validation status. A serialized and restored R closure loses the live
-marker and checks its matrix at execution. Prepare Python callables in
-the process that will use them.
-
-The simpler one-shot form
-takes a new snapshot every time. Both forms take ownership before checking
-function syntax, so even an unsupported function can incur a copy.
 
 ## Which functions work
 
@@ -272,54 +265,25 @@ source. It checks the parsed syntax against the loaded code. Interactive,
 generated or edited definitions may be rejected. Neither host attempts
 a fallback that silently runs an unsupported function.
 
-## Execution and numerical behavior
+## Execution
 
-The R and Python translators emit the same numbered operation records as
-captured blocks. Both go through the [C planner](../../c/src/plan.c).
-Blocks discover eligible reductions while scheduling. A prepared function
-declares them explicitly. Both emit one row step through the same binding.
-The same compiler walks the dependencies of the requested reductions.
-It shares repeated calculations with identical operands in the same order
-and with the same type and shape. For example, writing `exp(eta)` in the
-loss, score and weights produces one exponential instruction. It never
-reorders a product or a sum. Each result names its final instruction. At call time the executor
-walks backwards from those instructions and skips unused arithmetic.
-The instruction numbers and input slots stay fixed across calls. The limits are 128
-row instructions and 128 inputs and constants combined. No model name
-or distribution family enters the compiler.
+The host readers emit numbered operations for the [C planner](../../c/src/plan.c).
+Each projection names a design and a coefficient vector. Each reduction
+identifies its row expression and the designs needed to form its result.
+The selected results determine which expressions are active.
 
-Each projection identifies a design and a coefficient vector. A reduction
-identifies its row expression and the designs used for its output. The
-general reference executor evaluates active expressions for each row
-and accumulates the selected reductions in one pass. Eligible single-design
-steps use the existing [tile kernel](../../c/src/tiles.c). These paths
-share a plan. Their numerical behavior and speed have yet to be compared.
+Local prepared functions and captured row programs use one general
+executor for the collection of reductions. Ordinary calls retain the
+callback kernels. For a DuckDB binding, `xtx_rows_sql` renders a query
+over the common source with the projections and selected reductions.
+The two backends consume the same compiled instructions.
 
-The following numerical details describe the earlier single-design tile
-path. Dense weighted reductions share the ordinary same-design update.
-A value-only call has no derivative buffers. A gradient needs no Gram
-buffer. Hessian-only requests still use a scratch gradient in the
-second-order tile interface.
+## Earlier experiments
 
-The estimator author chooses the loss, signs and statistical domain.
-For example, explicitly mask a zero-weight predictor before an exponential
-can overflow. Active domain errors, nonfinite values and unsupported
-product ranges fail the call. Tiny derivative multipliers can trigger a
-retry. The executor measures the largest score and weight separately,
-then scales each by an exact power of two to keep as many rows together
-as possible. A very wide range can require up to three scaled passes
-after the initial attempt and measurement. The scalar sum counts once.
-Severe cancellation across different passes can still lose precision.
-
-Evaluating both logistic tails preserves representable derivatives even
-when the probability on the other side rounds to one. The prepared
-sigmoid can preserve a negative tail beyond the range of a host's
-reciprocal formula. A literal `p * (1 - p)` still produces zero when
-`p` rounds to one. The implementation preserves the predictor's addition
-order across output choices. Reductions can still round differently with
-other BLAS libraries, worker counts or design layouts.
-
-## Reproduction
+[Consolidation](CONSOLIDATION.md), [comparison with main](COMPARISON.md),
+[first results](RESULTS.md) and [dense products](WEIGHTED.md) document
+earlier revisions. The commands below describe those experiments.
+They predate the current binding interface and executor.
 
 Use a Linux checkout with the package build dependencies. The shell
 commands below start from the repository root. The two benchmark hosts
