@@ -608,3 +608,19 @@ if (requireNamespace("duckdb", quietly = TRUE)) local({
     step <- bind(D, fixed = list(y = "y"), by = "g", then = products)
     expect_identical(step()$meat, matrix(1.0625))
 })
+
+local({
+    products <- function(X, w) list(score = crossprod(X, w), gram = crossprod(X, X * w))
+    i <- 0:4098
+    d <- data.frame(x = i %% 5 - 2, f = factor(i %% 11), g = factor(i %% 7))
+    w <- i %% 9 - 4
+    for (form in list(~ x + f + g, ~ 0 + f + x + g, ~ x * f + g)) {
+        X <- design_matrix(form, d)
+        M <- model.matrix(form, d)
+        step <- XtX:::xtx_prepare_rows(products, X, rows = "w", coefficients = NULL)
+        out <- step(w = w)
+        expect_identical(out$score, as.vector(crossprod(M, w)))
+        expect_identical(out$gram, unname(crossprod(M, M * w)))
+        expect_identical(out$gram, step(w = w, outputs = "gram")$gram)
+    }
+})

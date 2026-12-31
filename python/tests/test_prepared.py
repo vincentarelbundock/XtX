@@ -817,3 +817,20 @@ def test_duckdb_group_cancellation():
         assert len(D._log) == start + 1
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("formula", ["~ x + f + g", "~ 0 + f + x + g", "~ x * f + g"])
+def test_mapped_columns_signed_products(formula):
+    def products(X, w):
+        return dict(score=X.T @ w, gram=X.T @ (w[:, None] * X))
+
+    i = np.arange(4099)
+    data = pd.DataFrame(dict(x=i % 5 - 2., f=(i % 11).astype(str), g=(i % 7).astype(str)))
+    X = design_matrix(formula, data)
+    M = np.asarray(X)
+    w = (i % 9 - 4.).astype(float)
+    step = prepare(products, X, rows=("w",), coefficients=None)
+    out = step(w=w)
+    np.testing.assert_array_equal(out["score"], M.T @ w)
+    np.testing.assert_array_equal(out["gram"], M.T @ (w[:, None] * M))
+    np.testing.assert_array_equal(out["gram"], step(w=w, outputs="gram")["gram"])
