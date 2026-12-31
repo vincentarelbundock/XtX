@@ -387,26 +387,9 @@ SEXP xtx_call_selection_strategy(SEXP n, SEXP p, SEXP nr, SEXP nc, SEXP axes, SE
                                             asLogical(axes), asLogical(dense), asLogical(structured)));
 }
 
-SEXP xtx_call_center_rows(SEXP p)
-{
-    return ScalarInteger(xtx_center_rows(asInteger(p)));
-}
-
 SEXP xtx_call_center_shift(SEXP x)
 {
     return ScalarReal(xtx_center_shift(XLENGTH(x), REAL_RO(x)));
-}
-
-SEXP xtx_call_center_check(SEXP product, SEXP target, SEXP T)
-{
-    int p = ncols(T), m = nrows(target);
-    if (!isMatrix(product) || !isMatrix(target) || !isMatrix(T) || nrows(T) != p ||
-        nrows(product) != m || ncols(product) != p || ncols(target) != p)
-        error("inconsistent QR prototype dimensions");
-    SEXP out = PROTECT(allocMatrix(REALSXP, p, p));
-    int ok = xtx_center_check(m, p, REAL_RO(product), REAL_RO(target), REAL_RO(T), REAL(out));
-    UNPROTECT(1);
-    return ok ? out : R_NilValue;
 }
 
 SEXP xtx_call_center_terms(SEXP x, SEXP vars)
@@ -426,16 +409,15 @@ SEXP xtx_call_center_terms(SEXP x, SEXP vars)
     return ok ? out : R_NilValue;
 }
 
-SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift, SEXP T)
+SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift)
 {
     int p = ncols(K);
     if (!isMatrix(K) || nrows(K) != p || !isMatrix(member) || ncols(member) != p ||
-        nrows(member) != XLENGTH(shift) ||
-        (!isNull(T) && (!isMatrix(T) || nrows(T) != p || ncols(T) != p)))
+        nrows(member) != XLENGTH(shift))
         error("inconsistent QR transform dimensions");
     SEXP out = PROTECT(allocMatrix(REALSXP, p, p));
     int ok = xtx_center_closed(p, XLENGTH(shift), REAL_RO(K), INTEGER_RO(member),
-                               REAL_RO(shift), isNull(T) ? NULL : REAL_RO(T), REAL(out));
+                               REAL_RO(shift), REAL(out));
     UNPROTECT(1);
     return ok ? out : R_NilValue;
 }

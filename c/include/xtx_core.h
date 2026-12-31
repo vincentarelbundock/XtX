@@ -1030,12 +1030,7 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
    qr() of a design (chol.c) (w0a0).
    ------------------------------------------------------------------------ */
 /* begin w0a0 */
-/* QR centering. All matrices are column major. The prototype has m rows
-   (zero when too wide). Check the p x p transform T against the m x p
-   prototype product and target. Return 1 and write its cleaned form on
-   success. The closed form uses K at unit shifts, and membership[v,j]
-   tells whether column j contains shifted variable v. Pass NULL for T to
-   reuse a previously checked K with new shifts. */
+/* QR centering. All matrices are column major. */
 void xtx_core_col_norms(xtx_len n, xtx_len p, const double *x, double *out);
 /* The constant to subtract from a variable with these n values, all of them
    or a sample: their mean, when it is finite and farther from zero than
@@ -1044,14 +1039,12 @@ void xtx_core_col_norms(xtx_len n, xtx_len p, const double *x, double *out);
    fraction f of the rows, whose variance s^2 it bounds from below, so that
    1 + ((mean - shift) / s)^2 is at most about 2 / f over all of them. */
 double xtx_center_shift(xtx_len n, const double *x);
-int xtx_center_rows(xtx_len p);
-int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
-                     const double *T, double *out);
-/* Derive K and membership directly when every shifted scalar has the
-   matching lower-order terms. Otherwise return zero for the prototype. */
+/* K is the transform at unit shifts. membership[v,j] records the shifted
+   variables of column j. Return zero unless the terms establish the
+   transform for all rows, including unobserved factor levels. */
 int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member);
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
-                      const double *shift, const double *T, double *out);
+                      const double *shift, double *out);
 
 /* What the core asks of the host, which alone can compute with the design X (p
    columns) and with the shifted design X~ = X T (its numeric variables less a

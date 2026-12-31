@@ -86,64 +86,8 @@ def _shifted_variables(base: Design) -> dict:
     return shift
 
 
-def _shift_matrix(base: Design, shift: dict):
-    """Remote prototype. T with X(shifted) = X T, T unit upper triangular, for the shift of
-    numeric variables of a structured design, or None. As R does
-    (xtx_center_shift()): T is found on prototype rows, whose numeric
-    variables are drawn near zero (which keeps the prototype design well
-    conditioned) and factors at random, and then rebuilt in closed form
-    (xtx_center_exact()): the column of a term with shifted variables A is
-    the product of (v_a - s_a) over A, so its entry on a column of a term
-    with variables B is a constant (-1, 0 or 1: T at unit shifts, rounded)
-    times the product of the s_a, a in A but not in B. Closed form
-    matters when shifts are large (x and z near 1e7: an entry of the column
-    of x:z is near 1e14, and the least squares solve finds the entries
-    of a column to 1e-16 of its largest only)."""
-    p = base.p
-    n = base.n
-    m = _core.center_rows(p)
-    if not m or n == 0:
-        return None
-    rng = np.random.default_rng(20261209)
-    P = base._rows(rng.integers(0, n, m))
-    codes: dict = {}
-    nums: dict = {}
-    for t in P._structure.terms:
-        for c in t.components:
-            if c.kind == "f" and c.var not in codes:
-                codes[c.var] = rng.integers(1, c.nrc + 1, m).astype(np.int32)
-            elif c.kind == "n" and c.values.shape[1] == 1 and c.var not in nums:
-                nums[c.var] = rng.standard_normal(m)
-
-    def build(sh):
-        def rep(c):
-            if c.kind == "f":
-                return replace(c, codes=codes[c.var])
-            if c.values.shape[1] == 1:
-                return replace(c, values=np.asfortranarray((nums[c.var] - sh.get(c.var, 0.0)).reshape(-1, 1)))
-            return c
-        return _map_components(P, rep).to_numpy()
-
-    X0 = build({})
-    X1 = build(shift)
-    if np.linalg.matrix_rank(X0) < p:
-        return None
-    Tm = np.linalg.lstsq(X0, X1, rcond=None)[0]
-    Tm = _core.center_check(np.matmul(X0, Tm, order="F"), X1, Tm)
-    del X1
-    if Tm is None:
-        return None
-    # Each column inherits the shifted variables of its term.
-    member = np.zeros((len(shift), p), dtype=np.int32, order="F")
-    ids = {name: i for i, name in enumerate(shift)}
-    for t in base._structure.terms:
-        for c in t.components:
-            if c.var in ids:
-                member[ids[c.var], t.off:t.off + t.count] = 1
-    X1u = build({v: 1.0 for v in shift})
-    K = np.round(np.linalg.lstsq(X0, X1u, rcond=None)[0])
-    Tx = _core.center_closed(K, member, np.array(list(shift.values())), Tm)
-    return Tm if Tx is None else Tx
+def _term_shift(base: Design, shift: dict):
+    return _core.center_terms(base._core_design(), list(shift), list(shift.values()))
 
 
 def _centering(x: Design):
@@ -158,7 +102,7 @@ def _centering(x: Design):
         shift = _shifted_variables(base)
         if not shift:
             return None
-        T = _core.center_terms(base._core_design(), list(shift), list(shift.values()))
+        T = _term_shift(base, shift)
         if T is None:
             return None
         xs = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))
@@ -458,7 +402,8 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     its columns scaled by powers of two.
 
     The rows of a remote design stay in the database. ``qr()`` reads a sample of 2000 rows of the numeric
-    variables, which chooses the constants subtracted from those far from zero, and sums X'X in one scan. Two
+    variables to choose shifts. The terms must establish an exact change of basis for all rows. When a
+    required lower-order term is missing, QR uses the original columns. It sums X'X in one scan. Two
     more scans check columns too close to collinear to be judged from X'X. The coefficients are refined from
     the moments, without another scan. For a badly conditioned design (columns nearly collinear, or far from
     zero and not centered) one or two more scans correct the factor, and the coefficients are refined from the

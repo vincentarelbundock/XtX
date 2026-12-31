@@ -26,10 +26,11 @@
 
 ## Numerical changes
 
-* In memory, `qr()` uses the terms of a design to center eligible columns.
-  When centering is incomplete, it retains corrective passes over the rows.
-  Very large offsets in remote interactions can still cause inaccurate fits.
-  Check such fits against a direct QR decomposition of the data.
+* Remote and in-memory `qr()` now derive centering from the terms of the
+  design. Remote interactions such as `~ age + age:ts` with timestamps in
+  epoch seconds could silently give wrong coefficients and fitted values.
+  When the terms cannot establish a valid shift, QR works with the original
+  columns and can use extra passes over the rows.
 
 # XtX 0.0.1.8
 

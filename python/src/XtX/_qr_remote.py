@@ -103,11 +103,11 @@ def centering(x: Any):
 
 
 def _center(D: RemoteDesign):
-    from ._qr import _shift_matrix
+    from ._qr import _term_shift
 
     structure, variables, ids = D._layout
     numeric = sorted({ids[c.var]: c.var for t in structure.terms for c in t.components if c.kind == "n"}.items())
-    if not numeric or not _core.center_rows(D.p):
+    if not numeric:
         return None
     rows = D._query(_core.sql_text("rows", D._source, D._filter, [variables[i - 1].sql for i, _ in numeric],
                                    [f"v{i}" for i, _ in numeric], _SAMPLE)).to_numpy(dtype=np.float64)
@@ -115,7 +115,7 @@ def _center(D: RemoteDesign):
     shift = {i: a for i, a in shift.items() if a}
     if not shift:
         return None
-    T = _shift_matrix(Design(structure=structure), {var: shift[i] for i, var in numeric if i in shift})
+    T = _term_shift(Design(structure=structure), {var: shift[i] for i, var in numeric if i in shift})
     if T is None:
         return None
     moved = [replace(v, sql=_core.sql_text("shift", v.sql, shift[i])) if i in shift else v

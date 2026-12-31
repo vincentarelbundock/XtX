@@ -63,50 +63,6 @@ double xtx_center_shift(xtx_len n, const double *x)
     return isfinite(mean) && fabs(mean) > sd ? mean : 0.0;
 }
 
-int xtx_center_rows(xtx_len p)
-{
-    /* Remote only. The prototype and shifted copy each hold up to 16 million doubles.
-       Keep the oversampling and minimum for rare levels in narrow designs. */
-    if (p <= 0 || p > 2000) return 0;
-    int rows = 4 * (int) p;
-    return rows < 200 ? 200 : rows;
-}
-
-/* The column of an interaction can contain both unit entries and a
-   product of shifts near 1e14. Compare relative to that column's scale. */
-static double center_scale(const double *x, xtx_len p)
-{
-    double scale = 1.;
-    for (xtx_len i = 0; i < p; i++) {
-        if (!isfinite(x[i])) return 0.;
-        if (fabs(x[i]) > scale) scale = fabs(x[i]);
-    }
-    return scale;
-}
-
-int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
-                     const double *T, double *out)
-{
-    double scale = 1., residual = 0.;
-    for (xtx_len i = 0; i < m * p; i++) {
-        double d = fabs(product[i] - target[i]);
-        if (!isfinite(d)) return 0;
-        if (d > residual) residual = d;
-        if (fabs(target[i]) > scale) scale = fabs(target[i]);
-    }
-    if (residual > 1e-8 * scale) return 0;
-    for (xtx_len j = 0; j < p; j++) {
-        double s = center_scale(T + j * p, p);
-        if (!s) return 0;
-        for (xtx_len i = 0; i < p; i++) {
-            xtx_len k = i + j * p;
-            if (i >= j && fabs(T[k] - (i == j)) > 1e-8 * s) return 0;
-            out[k] = i >= j ? (i == j) : (fabs(T[k]) < 1e-10 * s ? 0. : T[k]);
-        }
-    }
-    return 1;
-}
-
 /* Does b have the columns of a with numeric component d removed?
    Dropping a scalar leaves every column stride unchanged. A factor can
    have different contrasts in different terms, even at the same width. */
@@ -193,7 +149,7 @@ static int factor_shift(const sctx *S, int t, double *K)
 /* Build the unit-shift transform for xtx_center_closed, one variable at
    a time. Replacing x by x-1 subtracts the earlier term without x, with
    all previous substitutions already applied to both terms. Thus x:z
-   becomes x:z - z - (x - 1). Otherwise leave the transform to the host. */
+   becomes x:z - z - (x - 1). If a term is missing, decline the entire shift. */
 int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member)
 {
     size_t p = S->p;
@@ -230,11 +186,9 @@ int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *mem
 /* Each off-diagonal coefficient is K[i,j] times the product of shifts
    present in j but absent from i. Skip zeros before forming products. */
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
-                      const double *shift, const double *T, double *out)
+                      const double *shift, double *out)
 {
     for (xtx_len j = 0; j < p; j++) {
-        double s = T ? center_scale(T + j * p, p) : 1.;
-        if (!s) return 0;
         for (xtx_len i = 0; i < p; i++) {
             xtx_len k = i + j * p;
             double x = i == j;
@@ -244,7 +198,7 @@ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *members
                     if (membership[j * nv + v] && !membership[i * nv + v]) prod *= shift[v];
                 x = K[k] * (double) prod;
             }
-            if (!isfinite(x) || (T && fabs(x - T[k]) > 1e-6 * s)) return 0;
+            if (!isfinite(x)) return 0;
             out[k] = x;
         }
     }
