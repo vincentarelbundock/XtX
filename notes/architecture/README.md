@@ -92,6 +92,29 @@ search and a comparison with `XtX.fit`'s `xo_products()`.
   Numerical checks and arithmetic for unrequested outputs are skipped.
   Every invocation has its own scratch and publishes only complete results.
 
+## Reusing owned inputs
+
+If several functions use the same design and fixed columns, take a single
+private snapshot. This moves the cost of copying and validating inputs to
+an explicit point. The steps below use the same examples as above.
+
+```r
+bind <- XtX:::xtx_own_rows(X, fixed = list(y = y))
+step <- bind(logistic)
+```
+
+```python
+from XtX._prepared import _own_rows
+bind = _own_rows(X, fixed={"y": y})
+step = bind(logistic)
+```
+
+Each call to `bind` checks and compiles the supplied function and returns
+a separate callable. It accepts `coefficients` and `rows` as above. It
+never reads the caller's original data again. The simpler one-shot form
+takes a new snapshot every time. Both forms take ownership before checking
+function syntax, so even an unsupported function can incur a copy.
+
 ## Which functions work
 
 The front ends read a restricted, straight-line subset of ordinary host
@@ -104,6 +127,7 @@ Output labels are ASCII identifiers up to 63 bytes.
 |---|---|---|
 | Project | `as.vector(X %*% b)` or `drop(X %*% b)` | `X @ b` |
 | Arithmetic | `+ - * /`, unary minus, parentheses | Same |
+| Numeric mask | `eta < 0` used in arithmetic, e.g. `1 - (eta < 0)` | Same, no chained comparisons |
 | Unary math | `exp log log1p expm1 sqrt abs` | NumPy equivalents |
 | Sigmoid | `plogis(z)` | `expit(z)` from SciPy |
 | Pairwise maximum | `pmax(x, y)` | `np.maximum(x, y)` |
@@ -121,7 +145,8 @@ a fallback that silently runs an unsupported function.
 
 ## Execution and numerical behavior
 
-The two translators produce the same typed operations. The
+The two translators produce the same operations. The block planner and
+prepared functions share the C builder for typed row instructions. The
 [C compiler](../../c/src/recipe.c) validates row and scalar dependencies
 and traces each of at most seven output subsets backwards. It stores
 compact instruction arrays with active input slots. The limits are 128
@@ -169,12 +194,17 @@ PYTEST_XDIST_AUTO_NUM_WORKERS=2 make py-test
 cc -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
     -Ic/include tools/test-recipe.c c/src/recipe.c -o .arch/check
 ASAN_OPTIONS=detect_leaks=0 .arch/check
+FUZZ_GRAPHS=150000 make fuzz-plan
 python/.venv/bin/python notes/architecture/compare.py
 bash notes/architecture/memory.sh
 python/.venv/bin/python notes/architecture/profile.py
+Rscript notes/architecture/preparation.R > .arch/preparation.tsv
+Rscript notes/architecture/binding.R > .arch/bindingR.tsv
+python/.venv/bin/python notes/architecture/binding.py > .arch/bindingPython.tsv
 METHODS="dispatch block prepared native" bash notes/architecture/bench.sh --smoke
 METHODS="dispatch block prepared native" SKIP_SLOW=1 \
     bash notes/architecture/bench.sh > .arch/grid.tsv
+METHODS="block prepared" OUTPUTS=full bash notes/architecture/bench.sh f fg f5 fg5 > .arch/shared.tsv
 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2 \
     Rscript notes/architecture/series.R > .arch/series.tsv
 ```
@@ -182,7 +212,17 @@ OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2 \
 For the downstream comparison also run
 `Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R`. The file
 argument points at a local downstream checkout. The script reads it and
-uses its objective functions in a separate environment.
+uses its objective functions in a separate environment. To include
+setup, backtracking and linear solves in the timings, run
+
+```sh
+ulimit -c 0
+export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 MALLOC_ARENA_MAX=2
+for n in 200000 5000000; do
+    Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R --time "$n" > ".arch/fit$n.tsv"
+    Rscript notes/architecture/fit.R ../XtX.fit/R/objective.R --time "$n" matched > ".arch/matched$n.tsv"
+done
+```
 
 See [measurements and limits](RESULTS.md) for comparator definitions,
 raw data and which parts of the larger proposal remain untested.
