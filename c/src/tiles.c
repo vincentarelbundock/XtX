@@ -43,7 +43,7 @@ typedef struct xtx_tiles plan;
 /* One classifier for dense panels, per-group moments and sparse
    products. A general index-coded layout can accumulate derivatives
    without ever materializing indicator columns. */
-static int layout(plan *a, const sctx *s)
+static int layout(plan *a, const sctx *s, int reductions)
 {
     a->design = s;
     sctx *mapped = NULL;
@@ -61,19 +61,24 @@ static int layout(plan *a, const sctx *s)
                 int levels = t->nrc[0];
                 int *col = xtx_alloc(levels, sizeof(int));
                 double *val = xtx_alloc(levels, sizeof(double));
-                if (!xtx_core_selection(t->cm[0],NULL,levels,t->fnc[0],col,val)) return 0;
-                for (int k = 0; k < levels; k++)
-                    if (col[k] >= 0 && val[k] != 1) return 0;
-                if (!mapped) {
+                int units = xtx_core_selection(t->cm[0],NULL,levels,t->fnc[0],col,val);
+                for (int k = 0; units && k < levels; k++)
+                    if (col[k] >= 0 && val[k] != 1) units = 0;
+                /* The reducer can check signed tables separately.
+                   Callback and variance layouts require indicators. */
+                if (!units && !reductions) return 0;
+                if (units && !mapped) {
                     mapped = xtx_alloc(1,sizeof(sctx));
                     *mapped = *s;
                     mapped->t = xtx_alloc(s->nt,sizeof(sterm));
                     memcpy(mapped->t,s->t,s->nt*sizeof(sterm));
                     a->design = mapped;
                 }
-                mapped->t[j].cmap = xtx_alloc(1,sizeof(int *));
-                mapped->t[j].cmap[0] = col;
-                t = mapped->t+j;
+                if (units) {
+                    mapped->t[j].cmap = xtx_alloc(1,sizeof(int *));
+                    mapped->t[j].cmap[0] = col;
+                    t = mapped->t+j;
+                }
             }
             if (t->nn) {
                 if (t->nnc[0] != 1) return 0;
@@ -93,9 +98,10 @@ static int layout(plan *a, const sctx *s)
             first |= !t->off;
         }
     }
-    /* One nonzero at most per mapped factor or interaction. */
+    /* One active level per mapped factor or interaction. Row reductions
+       may expand that level into several signed entries. */
     a->active = intercept + numeric + factors + slopes;
-    if (!factors && !slopes) return 1;
+    if (reductions || (!factors && !slopes)) return 1;
     const sterm *f = a->group, *i = a->interaction;
     /* group_tile() and expand() read the coefficient of one intercept, in the first column. */
     if (intercept == 1 && first && factors == 1 && numeric == slopes && slopes <= 1 &&
@@ -170,7 +176,7 @@ int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads,
     /* Counts are supplied as double frequencies and must be exact. */
     if ((op != XTX_STAT_VAR && op != XTX_STAT_SD) || G < 1 ||
         (!codes && G != 1) || s->n <= 0 || s->n > (INT64_C(1)<<DBL_MANT_DIG) ||
-        !layout(&q,s) || (!q.group && !q.indexed)) return 0;
+        !layout(&q,s,0) || (!q.group && !q.indexed)) return 0;
     if (codes && !xtx_codes_in_range(codes,s->n,G,0)) xtx_error("Invalid group index.");
     s = q.design;
     /* The cell key must fit an int and the scratch must fit the shared
@@ -238,7 +244,7 @@ xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, 
     init.matrix = matrix;
     init.structured = S && validated;
     init.dense_validated = !S && validated;
-    if (S && !layout(&init,S)) {
+    if (S && !layout(&init,S,0)) {
         if (!validated) return NULL;
         init.design = S;
         init.general = 1;
@@ -850,7 +856,7 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
 const sctx *xtx_mapped_terms(const sctx *s, int *active)
 {
     plan q = {0};
-    if (!layout(&q,s)) return NULL;
+    if (!layout(&q,s,1)) return NULL;
     *active = q.active;
     return q.design;
 }

@@ -187,6 +187,23 @@ charge is subnormal or zero by monotonicity. Then all low additions
 are exact and no nonzero triple was charged. Only the final rounding
 of z needs an allowance.
 
+### Signed contrasts
+
+With coefficients in {−1, 0, 1}, a contrast changes the sign of an
+entry exactly or contributes zero. The mapped path requires finite
+inputs. It can store one unrounded cell per level or pair of levels.
+Each output gathers only its supporting cells. A negative sign changes
+both H and L and preserves Q. For two columns with the same membership,
+only levels in both supports contribute. Independent memberships use
+the Cartesian product. In either case each observation contributes at
+most once per output, so the same bound applies. Exact replay reads
+the original columns. A general nonunit multiplier must round with its
+entry before reduction and stays on the ordinary row path.
+
+Prediction visits the nonzero coefficients of a level in column order
+and uses the full column count in the bound below. Summing a level's
+coefficients first can erase a small residual before scaling.
+
 ### Projections and dense products
 
 For dense and mapped projections the column loop tracks the absolute

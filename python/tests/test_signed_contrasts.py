@@ -66,8 +66,10 @@ def test_signed_prediction_and_rectangular_products(table):
     assert_array_equal(np.asarray(X), A)
     assert_array_equal(X @ b, A @ b)
     main, slope = X._structure.schema.blocks[-2:]
-    assert main.inputs[-1][0] is slope.inputs[-1][0]
-    assert np.shares_memory(X._structure.buffers[main.inputs[-1][0].var].array, g.codes)
+    factor = main.inputs[-1][0]
+    assert factor is slope.inputs[-1][0]
+    membership = X._structure.buffers[factor.var].array
+    assert np.shares_memory(membership, g.codes)
 
     def reference(a, z, v, weight):
         return _products(a, z, b, v, weight)
@@ -76,6 +78,8 @@ def test_signed_prediction_and_rectangular_products(table):
     for partition, codes in [(g, f), (XtX.design_groups(x[:, None], h), h)]:
         Z = _treatment(partition)
         B = np.eye(7)[codes, 1:]
+        assert_array_equal(np.asarray(Z), B)
+        assert np.shares_memory(membership, Z._structure.buffers[0].array) == (partition is g)
         # Rebind the same program across shared and independent memberships.
         for by, group, labels in [(None, None, None), (g, f, range(7)), (shuffled, key, [2, 4, 0, 1, 3])]:
             step = plan.bind({"X": X, "Z": Z}, by=by)
