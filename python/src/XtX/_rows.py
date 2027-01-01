@@ -5,15 +5,32 @@ from __future__ import annotations
 import numpy as np
 
 from . import _core
+from ._numpy import floats
 from ._options import n_threads
 
 _MULT, _CROSSPROD, _QUAD, _FINITE, _DENSE = 0, 1, 3, 4, 5
 
 
+def numeric(a, what="The operand"):
+    """Delay casting plain numeric arrays. Subclasses may carry masks or conversion rules."""
+    return a if type(a) is np.ndarray and a.dtype.kind in "biuf" else floats(a, what)
+
+
+def _ready(a):
+    return a.dtype == np.float64 and a.flags.f_contiguous and a.flags.aligned
+
+
+def column_major(a):
+    """Meet the native type, alignment and order in a single conversion."""
+    if type(a) is np.ndarray and _ready(a):
+        return a
+    return np.require(numeric(a), dtype=np.float64, requirements=("F", "A"))
+
+
 def dense_core(X):
     """A matrix as the kernels read a design: one numeric term."""
     n, p = X.shape
-    return _core.Design(n, p, [(0, p, [("n", 0, np.asfortranarray(X, dtype=np.float64))])] if p else [])
+    return _core.Design(n, p, [(0, p, [("n", 0, column_major(X))])] if p else [])
 
 
 def call(D, op, a=None, grp=None, G=1):
@@ -25,12 +42,12 @@ def call(D, op, a=None, grp=None, G=1):
 
 def mult(x, B):
     """X B with a separate coefficient for every selected column, including repeats."""
-    return _product(x, _MULT, B)
+    return _product(x, _MULT, column_major(B))
 
 
 def crossprod(x, W, codes=None, G=1):
     """X' W. A unit response is implicit. Each group occupies successive columns."""
-    return _product(x, _CROSSPROD, W, codes, G)
+    return _product(x, _CROSSPROD, None if W is None else column_major(W), codes, G)
 
 
 def conversion(parent):
@@ -45,7 +62,7 @@ def conversion(parent):
         if a is not None:
             if a.shape != d.shape:
                 raise ValueError("The stored matrix no longer matches the design dimensions.")
-            convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
+            convert |= not _ready(a)
         matrices.append(a)
     return (parts, matrices) if convert else None
 
@@ -53,10 +70,7 @@ def conversion(parent):
 def _product(x, op, W, codes=None, G=1):
     from ._algebra import DesignCombination, _unsub
     from ._design import Design, _take_scales
-    from ._numpy import floats
 
-    if W is not None:
-        W = np.asfortranarray(W, dtype=np.float64)
     parent, cols = _unsub(x)
     sources = conversion(parent)
     if sources is None:
@@ -86,7 +100,7 @@ def _product(x, op, W, codes=None, G=1):
                 data = parts[i][0]._fill_rows(rows.start, rows.stop)[:, columns]
             else:
                 data = np.asarray(parts[i][0][:, columns])
-            return Design(dense=np.require(floats(data), requirements=("F", "A")))
+            return Design(dense=column_major(data))
 
         left = block(0)
         if len(parts) == 1:
@@ -144,6 +158,13 @@ def mean(x, *, rows=False, codes=None, counts=None):
 
 def quad(D, V):
     """diag(X V X') for a finite p x p matrix V."""
+    V = numeric(V, "`V`")
+    if V.shape != (D.p, D.p):
+        raise ValueError(f"`V` must be {D.p} x {D.p}.")
+    V = column_major(V)
+    # The native scan takes a C-contiguous array. This transpose is a view.
+    if not _core.all_finite(V.T):
+        raise ValueError("`V` must be finite.")
     if not D.n or not D.p:
         return np.zeros(D.n)
     return _product(D, _QUAD, V)

@@ -27,16 +27,16 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     """y as an n x K float64 Fortran matrix, and whether it was a vector."""
-    a = floats(y, f"`{what}`")
+    a = _rows.numeric(y, f"`{what}`")
     if a.ndim not in (1, 2) or a.shape[0] != n:
         raise length_error(f"`{what}` must have one row", n, a)
     vec = a.ndim == 1
-    return np.asfortranarray(a[:, None] if vec else a), vec
+    return _rows.column_major(a[:, None] if vec else a), vec
 
 
 def _as_coefficients(B: Any, p: int) -> tuple[np.ndarray, bool]:
-    """B as a p x K float64 matrix, and whether it was a vector."""
-    b = floats(B)
+    """B as a p x K real matrix, and whether it was a vector."""
+    b = _rows.numeric(B)
     if b.ndim not in (1, 2) or b.shape[0] != p:
         raise ValueError(f"matmul: the design has {p} columns, and the operand has shape {b.shape}.")
     return b[:, None] if b.ndim == 1 else b, b.ndim == 1
@@ -1047,22 +1047,16 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     >>> np.sqrt(XtX.quadratic_diagonal(D, V)).round(3)  # the standard errors of the fitted values
     array([0.794, 0.52 , 0.52 , 0.794])
     """
-    x, V = unwrap(x), floats(V, "`V`")
+    x = unwrap(x)
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
-        return x._remote_quad(V)
+        return x._remote_quad(floats(V, "`V`"))
     if not isinstance(x, _LocalMatrix):
         # Borrow ordinary numeric arrays. The row reader converts only
         # the current panel if the type, alignment or strides require it.
-        a = np.asanyarray(x)
-        if a.dtype.kind not in "biuf" or np.ma.isMaskedArray(a):
-            a = floats(a, "`x`")
+        a = _rows.numeric(np.asanyarray(x), "`x`")
         if a.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
-        x = Design(dense=np.asarray(a))
-    if V.shape != (x.p, x.p):
-        raise ValueError(f"`V` must be {x.p} x {x.p}.")
-    if not np.all(np.isfinite(V)):
-        raise ValueError("`V` must be finite.")
+        x = Design(dense=a)
     return _rows.quad(x, V)
 
 

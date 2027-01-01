@@ -97,7 +97,7 @@ def test_round_elementwise_product_before_sum():
         assert_array_equal(XtX.quadratic_diagonal(x, V), np.zeros(5))
 
 
-@pytest.mark.parametrize("dtype, order", [(np.float64, "C"), (np.int64, "F")])
+@pytest.mark.parametrize("dtype, order", [(np.float64, "C"), (np.int64, "C"), (np.int64, "F")])
 def test_convert_complete_row_panels(monkeypatch, dtype, order):
     from XtX import _core, _rows
 
@@ -124,6 +124,31 @@ def test_convert_complete_row_panels(monkeypatch, dtype, order):
     assert_array_equal(XtX.quadratic_diagonal(D, V), ((ref @ V) * ref).sum(1))
 
 
+def test_one_aligned_covariance_for_all_panels(monkeypatch):
+    from XtX import _core
+
+    x = np.arange(28).reshape(7, 4)
+    ref = np.arange(16.).reshape(4, 4)
+    V = np.ndarray(ref.shape, dtype=float, order="F", buffer=bytearray(ref.nbytes + 1), offset=1)
+    V[:] = ref
+    seen = []
+    rows = _core.rows
+
+    def track(op, spec, operand, *args):
+        # An unaligned operand would be recopied inside each native call.
+        assert operand.dtype == np.float64 and operand.flags.f_contiguous and operand.flags.aligned
+        seen.append(operand)
+        return rows(op, spec, operand, *args)
+
+    monkeypatch.setattr(_core, "block_rows", lambda width: 2)
+    monkeypatch.setattr(_core, "rows", track)
+    assert_array_equal(XtX.quadratic_diagonal(x, V), ((x @ ref) * x).sum(1))
+    assert len(seen) > 1 and all(np.shares_memory(a, seen[0]) for a in seen)
+    V[0, 1] = np.inf
+    with pytest.raises(ValueError, match="finite"):
+        XtX.quadratic_diagonal(x, V)
+
+
 @pytest.mark.parametrize("n, p", [(0, 3), (7, 0), (0, 0)])
 def test_empty_quadratic(n, p):
     a = np.empty((n, p), dtype=int)
@@ -133,6 +158,10 @@ def test_empty_quadratic(n, p):
 def test_raw_matrix_coercion_preserves_masks_and_rejects_nonreal_entries():
     a = np.ma.array([[1, 2], [3, 4]], mask=[[False, True], [False, False]])
     assert_array_equal(XtX.quadratic_diagonal(a, np.eye(2)), [np.nan, 25.])
+    # The masked payload must become NaN before the covariance check.
+    V = np.ma.array([[1, "hidden"], [0, 1]], dtype=object, mask=[[False, True], [False, False]])
+    with pytest.raises(ValueError, match="finite"):
+        XtX.quadratic_diagonal(a, V)
     for bad in (np.array([["1"]]), np.array([[1j]])):
         with pytest.raises(ValueError, match="real numbers"):
             XtX.quadratic_diagonal(bad, np.eye(1))
