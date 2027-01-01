@@ -18,30 +18,38 @@ An overflowing cell is rounded at the binary64 boundary.
 
 This is a design target under the assumptions below. It still needs
 independent runtime checks across compilers, BLAS libraries and platforms.
-It is **not a package-wide accuracy guarantee**.
+Its scope is limited to the checked paths below.
 
 ## Scope
 
 - [The local executor](../../c/src/reduce.c) treats the actual design
   entries and row expressions as inputs. Rounding in an interaction,
   a link function or a previous operation has already happened.
-- A sufficient bound certifies a fast answer. A doubtful BLAS result gets
-  a compensated dot product. A result still too close to zero, the normal
-  range boundary or overflow goes to exact arithmetic.
-  A structural zero can bypass replay when all operands are finite and
-  support proves that no term contributes.
-- Ordinary products with a missing or infinite operand can replay
-  exceptional cells in operand order. R also uses host arithmetic to
-  distinguish `NA` from `NaN`. Final rounding can produce infinity in one
-  cell alongside accurate finite results in others. Prepared calls
-  require finite active inputs, intermediates and outputs.
-  Unrequested expressions are inactive.
+- A sufficient bound certifies a fast answer. Doubtful dense products
+  get a compensated dot, then exact replay if needed. Screened projections
+  go directly to exact replay on failure. Finite operands and disjoint
+  support can establish a structural zero without replay.
+- Ordinary products can replay exceptional cells in operand order,
+  including implicit zeros. Final rounding can produce infinity alongside
+  accurate finite cells. Prepared calls require finite active inputs,
+  intermediates and outputs. Unrequested expressions are inactive.
 - Full and selected local products can use this reducer, including with
   group codes. Variance and standard deviation, sparse crosstabs,
   table-based quadratic forms, host fallbacks, SQL, QR and user
   callbacks need separate checks.
   A well-conditioned dot product also says little about the conditioning
   of an entire regression.
+
+### Host arithmetic
+
+For ordinary products [R](../../r/R/algebra.R) can revisit missing
+projection rows with `%*%` in bounded blocks and missing reductions with
+`base::crossprod` on the relevant rows. [Sums](../../r/R/primitives.R)
+can likewise replay through `sum`, `colSums` or `rowsum`. This preserves
+host handling of `NA` and `NaN`. The result can depend on `matprod`.
+[Python](../../python/src/XtX/_rows.py) leaves exceptional products to
+the native reader. It converts designs in whole rows for `X B` or whole
+columns for `Xᵀ W`, keeping each dot within a single block.
 
 ### Row scales and weights
 
@@ -116,7 +124,7 @@ including the distinction between `NA` and `NaN` in R.
 
 ### Scores and Gram diagonals
 
-[Transpose products](../../c/src/contract.c) can bind a response as a
+[Transpose products](../../c/src/rows.c) can bind a response as a
 score `X' u`. The reducer keeps each response aligned with its original
 row. For a constant column of ones and responses `2⁶⁰, 1, −2⁶⁰`, a
 plain sum of the responses before multiplication can lose the entire
@@ -146,6 +154,18 @@ space for the full parent. In [R](../../r/src/kernels.c), the native
 path for plain integer and logical matrices reuses one double column
 and converts missing values before reduction.
 
+### Row quadratic diagonals
+
+For `diag(X V Xᵀ)` the [row evaluator](../../c/src/rows.c) checks each
+projection of row x against a column of V. Each selected position,
+including a repeat, retains its own column. The evaluator multiplies
+each binary64 projection by its matching entry of x, rounds again and
+checks the sum of those rounded terms. Exact replay of that sum preserves
+both earlier rounding steps. Nonfinite terms use ordinary addition.
+This argument covers `xtx_quad_row`. Table contractions, dense block
+quadratics, the selected dense BLAS path and R or NumPy expressions
+have their own arithmetic. Range checks alone cannot certify cancellation.
+
 ## The common decision
 
 For a fast result `z` and an upper estimate `B` for `|z − t|`,
@@ -161,13 +181,13 @@ error against the true answer is at most δ/(1 − δ). This leaves
 room for rounding in the comparison. The other checks protect the
 classification of results at both ends of the normal range.
 
-A size-independent example is `2^60 + 1 − 2^60 + 4096`. The answer
-4096 is much larger than zero but still wrong by one. A check designed
+A size-independent example is `2^60 + 1 − 2^60 + 4096`. The exact
+answer is 4097. Returning 4096 loses one unit. A check designed
 only to detect complete cancellation can miss it.
 
 ## Where the estimates come from
 
-Assume round-to-nearest arithmetic, gradual underflow, and no unsafe
+Assume binary64 rounding to nearest with ties to even, gradual underflow, and no unsafe
 reassociation or contraction of the compensation steps. Write
 `u = DBL_EPSILON/2` for the unit roundoff of the accumulator, and
 `γ(k) = k u / (1 − k u)` when k u < 1. The usual product of k rounding
@@ -200,10 +220,12 @@ a contribution. An explicit one can still enter the longer formula.
   Each rounding error is at most u times the rounded magnitude, so
   |v − w x y| ≤ u |v| + u |a w| ≤ (2 + u) u |v|.
 
-[Compensated blocks and mapped column products](../../c/src/reduce.c)
-request FMA and baseline versions on x86-64 with glibc and GCC 8 or
-later. A capable CPU can use hardware FMA for the explicit residual.
-Both versions use the same four-lane block order and acceptance test.
+[Contiguous blocks](../../c/src/reduce.c) select the number of operands
+before the SIMD loop. Separate four-element arrays hold H, L and Q.
+Lane k receives terms k, k + 4, … including any tail term. Lanes merge
+in order 0 through 3. Indexed and grouped updates use the same arithmetic
+on their destination cells. On x86-64 with glibc and GCC 8 or later the
+code requests FMA and baseline versions of the block and column loops.
 The [R](../../r/configure) and [Python](../../python/meson.build) builds
 disable automatic contraction when supported. Otherwise
 `xtx_rounded_product` stores the product as a volatile double before
@@ -226,9 +248,10 @@ directly. Neither shortcut increases the depth of the risk sum.
 An addition of binary64 values that rounds to zero or a subnormal is
 exact because both operands are multiples of 2⁻¹⁰⁷⁴.
 
-Let S be the real sum of the initial risks and all |T| + |L| charges
-at merges of two nonempty children. Empty children leave H and L
-unchanged and can only increase Q. Each row contributes to at most
+Let S be the real sum of the initial risks and the charges at merges
+of two nonempty children, omitting |T| for the single-term update.
+Empty children leave H and L unchanged and can only increase Q.
+Each row contributes to at most
 one level of a given margin. In the tree with empty children removed,
 each charge passes through at most 2n nonnegative additions. Hence
 
@@ -265,46 +288,60 @@ Prediction visits the nonzero coefficients of a level in column order
 and uses the full column count in the bound below. Summing a level's
 coefficients first can erase a small residual before scaling.
 
-### Projections and dense products
+### Projections
 
-For dense and mapped projections the column loop tracks the absolute
-contributions in a sum M alongside each answer. A general row of explicit
-entries uses the compensated reduction above, with the number of entries
-as n. A local projection of selected columns reads each requested position
-separately. With three copies of a column and coefficients 2⁶⁰, 1, −2⁶⁰,
-rounding a sum of coefficients before prediction could lose the entire
-column. The row reader also restores the selected order for ordinary
-arithmetic with nonfinite operands.
+The [column loop and dense BLAS projection](../../c/src/reduce.c) use
+the same acceptance test and replay doubtful cells from the original
+row and coefficient vector with `exact_projection`.
 
-For a dense or mapped row with k terms the estimate is
-`(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers the possible
-sum of individually underflowing products. A conventional binary64 dot
-has at most k + 2 rounding steps on each contribution. In the region
-where this check can accept an answer the factor of two between epsilon
-and unit roundoff covers the rounding of the scale and the denominator
-in γ. A zero estimate from unknown inputs cannot certify a zero result.
+- For dense or mapped rows the loop sums absolute rounded contributions
+  M alongside each answer. With k terms it allows
+  `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers underflow
+  in individual products. Signed contrasts use the full column count.
+- For several dense directions, the BLAS eligibility scan gives each
+  column maximum. One long-double estimate per direction b,
+  `M = Σⱼ maxᵢ |Xᵢⱼ| |bⱼ|`, covers every row. The allowance is
+  `(p + 2) DBL_EPSILON M` for p columns. The input range checks keep
+  nonzero products normal, so M = 0 proves every term is zero.
+  Ineligible directions can run through the ordinary row executor in
+  bounded batches.
 
-For a dense contraction the scale comes from Cauchy–Schwarz,
+A conventional binary64 dot has at most k + 2 rounding steps per
+contribution. Where this screen can accept, the factor of two between
+epsilon and unit roundoff covers rounding of M and the denominator in γ.
+The BLAS assumptions below apply here as well.
 
-    Σ |wᵢ xᵢ yᵢ| ≤ √(Σ |wᵢ| xᵢ²) √(Σ |wᵢ| yᵢ²).
+An explicit list of row entries uses compensated pairs with exact
+replay. Selection retains every requested position. With three copies
+of a column and coefficients 2⁶⁰, 1, −2⁶⁰, summing coefficients first
+could lose the entire column. Ordinary exceptional replay also preserves
+the selected order.
 
-An unweighted rectangle can use √n max |xᵢ| for each column. A positive
-weighted diagonal can supply the squared norm. Signed weights require
-absolute weights in the norm computation. Recompute a tiny diagonal
-before treating it as proof of zero. A scaled column that would overflow
-or enter the subnormal range during packing cannot use the ordinary
-binary64 scaling shortcut.
+### Dense contractions
+
+An unweighted rectangle uses `M = n max |xᵢ| max |yᵢ|` from the range
+scans. For a Gram, Cauchy–Schwarz gives a tighter scale
+
+    Σ |wᵢ xᵢ yᵢ| ≤ M = √(Σ |wᵢ| xᵢ²) √(Σ |wᵢ| yᵢ²).
+
+With all weights nonnegative or all nonpositive the absolute diagonal
+estimates each squared norm. For mixed signs or a weighted diagonal
+below `n DBL_MIN` in magnitude, reconstruct the norm from absolute
+weights and original entries in long double. A nonzero contribution
+that falls below `LDBL_MIN` during reconstruction invalidates the
+estimate. This prevents a false zero from skipping replay.
 
 The estimate uses the maximum number of rounding steps along any
 contribution's path. For a single dense product allow n + 2. In a
 weighted Gram or a row-tiled rectangular product each partial sum
 starts from zero (`beta = 0` in DGEMM). Even a column that loses range
-during packing is recomputed from its original operands into a fresh tile sum. For m rows per tile
+during packing is recomputed from its original operands into a fresh
+tile sum. For m rows per tile
 and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
 more for combining them. This counts both worker-local and final merges,
 since adding a first tile to zero is exact. Updating the same accumulator
-with `beta = 1` would not establish that bound. The weighted path allows
-n times the smallest normal value for possible underflow. Unweighted
+with `beta = 1` would not establish that bound. Multiply the depth by
+`DBL_EPSILON M`. Weighted products add `n DBL_MIN` for possible underflow. Unweighted
 BLAS products rely on range checks before multiplication.
 
 For a weighted Gram with 20,000 rows and 128 columns, m = 500 and b = 40.
@@ -322,8 +359,8 @@ reduces precision, flushes subnormals or uses a different algorithm
 needs a separate argument.
 
 For five million rows a single untiled BLAS call needs
-`|z| / (L R) > (n + 2) / 2^25 ≈ 0.149`, with L and R the column norm
-bounds. Many pairs of independent centered columns fail this check.
+`|z| / M > (n + 2) / 2^25 ≈ 0.149` for an unweighted product.
+Many pairs of independent centered columns fail this check.
 Such pairs are recomputed with compensation. For two factors the new
 check depends on the accumulated low parts. It can certify a small
 score near a stationary point even when the individual terms are large.
