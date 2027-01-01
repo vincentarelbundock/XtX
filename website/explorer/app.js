@@ -338,7 +338,7 @@
       Individual operations may use fewer threads.
       These measurements describe one machine. Results can differ on other systems.
       ${run ? '<br><small>' + escape(run) + '</small>' : ""}</p>
-    <p>See <a href="../performance-why.html">how XtX saves work</a> and <a href="https://github.com/vincentarelbundock/XtX/blob/experiment/architecture/notes/architecture/study/continuous.md">when base R wins on continuous designs</a>
+    <p>See <a href="../architecture.html#why-it-is-fast">how XtX saves work</a> and <a href="https://github.com/vincentarelbundock/XtX/blob/experiment/architecture/notes/architecture/study/continuous.md">when base R wins on continuous designs</a>
       for paired measurements and the effect of matrix construction.</p>
     <p><strong>Accuracy.</strong> The runner compared each timing warm-up result with pre-built base R on identical inputs with the same thread budget.
       Across all entries, the largest value of <code>|result − reference| / (1 + |reference|)</code> was ${number(meta.maxError)}.
