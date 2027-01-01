@@ -27,7 +27,7 @@
    while the kernels use the coerced variables. */
 typedef struct {
     sctx S[2];
-    SEXP base[2];
+    SEXP x, cols, base[2];
     xtx_jrows J;
 } rjac;
 
@@ -51,10 +51,10 @@ xtx_scales xtx_scale_operands(SEXP s, xtx_len n)
 
 /* A dense operand is one numeric term. This view borrows the
    checked matrix for this call, including when selecting columns. */
-static SEXP jac_part(sctx *S, SEXP x)
+static SEXP jac_part(sctx *S, SEXP x, SEXP cols, SEXP extra)
 {
     SEXP m = TYPEOF(x) == VECSXP ? xtx_field(x, "dense") : R_NilValue;
-    if (isNull(m)) return build_sctx(S, x);
+    if (isNull(m)) return xtx_view_sctx(S, x, cols, extra);
     /* A checked sum can wrap a plain column without attaching dimensions
        and copying it. A dense design itself must still contain a matrix. */
     if (!isReal(m) || isObject(m) || (!isMatrix(m) && (isArray(m) || isObject(x))))
@@ -72,13 +72,21 @@ static SEXP jac_part(sctx *S, SEXP x)
     return m;
 }
 
-/* A product can use the underlying terms directly. Share a base between
-   operands only by identity, while both lists of inputs stay protected. */
-static SEXP bind_jac(rjac *R, SEXP x, int product, const rjac *previous)
+/* Resolve both sides before binding a product. A shared base needs the
+   union of its two selectors, or the full design if either side uses it. */
+static void jac_input(rjac *R, SEXP x, SEXP cols)
 {
     SEXP first = TYPEOF(x) == VECSXP ? xtx_field(x, "design") : R_NilValue;
+    R->x = x;
+    R->cols = cols;
     R->base[0] = isNull(first) ? x : first;
     R->base[1] = isNull(first) ? R_NilValue : xtx_field(x, "design2");
+}
+
+/* Share a base only by identity, with both inputs protected. */
+static SEXP bind_jac(rjac *R, int product, const rjac *previous, const rjac *next)
+{
+    SEXP x = R->x;
     SEXP keep = PROTECT(allocVector(VECSXP, 2));
     const xtx_rows *rows[2] = {NULL, NULL};
     int nd = isNull(R->base[1]) ? 1 : 2;
@@ -95,14 +103,19 @@ static SEXP bind_jac(rjac *R, SEXP x, int product, const rjac *previous)
             }
         }
         if (!rows[i]) {
-            SET_VECTOR_ELT(keep, i, jac_part(&R->S[i], R->base[i]));
+            SEXP cols = R->cols, extra = R_NilValue;
+            if (next && (R->base[i] == next->base[0] || R->base[i] == next->base[1])) {
+                if (isNull(next->cols)) cols = R_NilValue;
+                else extra = next->cols;
+            }
+            SET_VECTOR_ELT(keep, i, jac_part(&R->S[i], R->base[i], cols, extra));
             rows[i] = product ? xtx_rows_for_product(&R->S[i], XTX_ROWS_SEQUENTIAL, NA_REAL)
                               : xtx_rows_new(&R->S[i], XTX_ROWS_SEQUENTIAL, NA_REAL);
         }
     }
     xtx_len n = R->S[0].n;
     xtx_scales a = {0}, b = {0}, outer = {0};
-    if (!isNull(first)) a = xtx_scale_operands(xtx_field(x, "scale"), n);
+    if (R->base[0] != x) a = xtx_scale_operands(xtx_field(x, "scale"), n);
     if (nd == 2) {
         b = xtx_scale_operands(xtx_field(x, "scale2"), n);
         outer = xtx_scale_operands(xtx_field(x, "outer"), n);
@@ -112,9 +125,10 @@ static SEXP bind_jac(rjac *R, SEXP x, int product, const rjac *previous)
     return keep;
 }
 
-static SEXP build_jac(rjac *R, SEXP x)
+static SEXP build_jac(rjac *R, SEXP x, SEXP cols, int product)
 {
-    return bind_jac(R, x, 0, NULL);
+    jac_input(R, x, cols);
+    return bind_jac(R, product, NULL, NULL);
 }
 
 static const int *rows_ptr(SEXP rows)
@@ -155,7 +169,7 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
     int gather = !isNull(rows);
     if (gather && (TYPEOF(rows) != INTSXP || !isNull(cols))) error("Invalid projection rows.");
     rjac R;
-    PROTECT(bind_jac(&R, x, !gather, NULL));
+    PROTECT(build_jac(&R, x, cols, !gather));
     if (!gather && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
         R.J.validated = product_layout_ok(&R);
     int k = isNull(cols) ? R.J.p : LENGTH(cols);
@@ -179,7 +193,7 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
 SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(bind_jac(&R, x, 1, NULL));
+    PROTECT(build_jac(&R, x, cols, 1));
     if (isNull(rows) && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
         R.J.validated = product_layout_ok(&R);
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
@@ -244,7 +258,7 @@ SEXP xtx_jac_gram_diag(SEXP x, SEXP cols, SEXP W, SEXP nthreads_)
 {
     rjac R;
     int dense = isMatrix(x) && (isReal(x) || isInteger(x) || isLogical(x));
-    PROTECT(dense ? x : build_jac(&R, x));
+    PROTECT(dense ? x : build_jac(&R, x, cols, 1));
     xtx_len n = dense ? nrows(x) : R.J.n;
     int p = dense ? ncols(x) : R.J.p;
     if (dense && (!isNull(cols) || n < 0 || p < 0 || XLENGTH(x) != (R_xlen_t)n * p))
@@ -264,7 +278,7 @@ SEXP xtx_jac_gram_diag(SEXP x, SEXP cols, SEXP W, SEXP nthreads_)
 SEXP xtx_jac_gram_mult(SEXP x, SEXP W, SEXP beta, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, R_NilValue, 0));
     int nrhs = ncols(beta);
     if (nrhs < 1 || nrows(beta) != R.J.p || (!isNull(W) && XLENGTH(W) != R.J.n))
         error("incompatible dimensions for gram_mult");
@@ -283,7 +297,7 @@ SEXP xtx_jac_gram_mult(SEXP x, SEXP W, SEXP beta, SEXP nthreads_)
 SEXP xtx_jac_sparse(SEXP x, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, R_NilValue, 0));
     int p = R.J.p;
     if (R.J.n > INT_MAX) error("the sparse matrix would have more than %d rows", INT_MAX);
     int64_t *cp64 = (int64_t *) R_alloc((size_t) p + 1, sizeof(int64_t));
@@ -314,7 +328,7 @@ SEXP xtx_jac_sparse(SEXP x, SEXP nthreads_)
 SEXP xtx_jac_dense(SEXP x, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, R_NilValue, 0));
     SEXP out = PROTECT(allocMatrix(REALSXP, R.J.n, R.J.p));
     int nan = xtx_rows_dense(&R.J, asInteger(nthreads_), REAL(out));
     /* Which NaN payload (NA or NaN, and its sign) survives an operation on
@@ -329,7 +343,7 @@ SEXP xtx_jac_dense(SEXP x, SEXP nthreads_)
 SEXP xtx_jac_entries_mean(SEXP x, SEXP k_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, R_NilValue, 0));
     double m = xtx_rows_entries_mean(&R.J, (R_xlen_t) asInteger(k_));
     UNPROTECT(1);
     return ScalarReal(m);
@@ -341,7 +355,7 @@ SEXP xtx_jac_entries_mean(SEXP x, SEXP k_)
 SEXP xtx_jac_finite(SEXP x, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, R_NilValue, 0));
     SEXP out = PROTECT(allocVector(LGLSXP, R.J.n));
     xtx_rows_finite(&R.J, asInteger(nthreads_), LOGICAL(out));
     UNPROTECT(2);
@@ -354,7 +368,7 @@ SEXP xtx_jac_finite(SEXP x, SEXP nthreads_)
 SEXP xtx_jac_quad(SEXP x, SEXP cols, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(build_jac(&R, x, cols, 0));
     int p = isNull(cols) ? R.J.p : LENGTH(cols);
     if ((!isNull(cols) && !isNull(rows_)) || !isReal(V) || !isMatrix(V) || nrows(V) != p || ncols(V) != p)
         error("Invalid quadratic form arguments");
@@ -386,9 +400,11 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
 SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP grp_, SEXP G_, SEXP nthreads_)
 {
     rjac A, B;
-    PROTECT(bind_jac(&A, a, 1, NULL));
     int same = isNull(b) || a == b;
-    PROTECT(same ? R_NilValue : bind_jac(&B, b, 1, &A));
+    jac_input(&A, a, ca_);
+    jac_input(&B, isNull(b) ? a : b, isNull(b) && isNull(cb_) ? ca_ : cb_);
+    PROTECT(bind_jac(&A, 1, NULL, &B));
+    PROTECT(same ? R_NilValue : bind_jac(&B, 1, &A, NULL));
     if (!same && B.J.n != A.J.n) error("non-conformable arguments");
     if (isNull(ca_) && isNull(cb_)) {
         A.J.validated = product_layout_ok(&A);

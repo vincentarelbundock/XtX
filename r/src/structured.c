@@ -24,7 +24,8 @@ void xtx_bind_terms(sctx *S, const xtx_design *D, SEXP variable)
 {
     S->n = D->n;
     S->t = (sterm *) R_alloc(D->nterms, sizeof(sterm));
-    S->nt = S->p = 0;
+    S->nt = 0;
+    S->p = D->p;  /* active terms retain their original column positions */
     size_t nr = (size_t) D->nrefs;
     void **ptr = (void **) R_alloc(3 * nr + 1, sizeof(void *));
     int *adj = (int *) R_alloc(nr + 1, sizeof(int));
@@ -32,8 +33,6 @@ void xtx_bind_terms(sctx *S, const xtx_design *D, SEXP variable)
         if (!D->block[t].count || (D->terms && !D->terms[t])) continue;
         sterm *T = &S->t[S->nt++];
         *T = D->block[t];
-        T->off = S->p;
-        S->p += T->count;
         T->code = (const int **) ptr;    ptr += T->nf;
         T->cm = (const double **) ptr;   ptr += T->nf;
         T->cmap = (const int **) ptr;    ptr += T->nf;
@@ -65,8 +64,15 @@ static void read_kernel_design(xtx_design *D, SEXP x)
 
 SEXP build_sctx(sctx *S, SEXP x)
 {
+    return xtx_view_sctx(S, x, R_NilValue, R_NilValue);
+}
+
+SEXP xtx_view_sctx(sctx *S, SEXP x, SEXP cols, SEXP extra)
+{
     xtx_design D;
     read_kernel_design(&D, x);
+    /* Check frame shapes before pruning, convert only active inputs. */
+    if (!isNull(cols)) xtx_select_terms(&D, cols, extra);
     SEXP variable = PROTECT(xtx_design_vars(&D));
     xtx_bind_terms(S, &D, variable);
     UNPROTECT(1);

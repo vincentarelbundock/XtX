@@ -664,37 +664,36 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
     return s;
 }
 
-/* A selection keeps its original column order, including repetitions,
-   but never binds the buffers of terms that contribute no columns. */
-static void select_terms(xtx_design *D, const int *cols, int k, int *at)
+/* Bind only the terms a view can read. Keep their original offsets so
+   a shared parent can serve two different selectors, in any order. */
+void xtx_select_terms(xtx_design *D, SEXP cols, SEXP extra)
 {
     const int *assign = setup_ints(D->setup, XTX_SETUP_ASSIGN, D->p);
     char *terms = R_alloc(D->nterms, 1), *used = R_alloc((size_t) D->nvar + 1, 1);
     memset(terms, 0, D->nterms);
     memset(used, 0, D->nvar);
     D->terms = terms; D->used = used;
-    int *shift = (int *) R_alloc(D->nterms, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        int c = cols[j];
-        if (c < 1 || c > D->p) error("column index out of bounds");
-        int t = assign[c - 1];
-        if ((unsigned)t >= (unsigned)D->nterms) bad_design("the terms of its columns");
-        const sterm *T = &D->block[t];
-        if (c <= T->off || c > T->off + T->count) bad_design("the terms of its columns");
-        terms[t] = 1;
-        at[j] = t;
-    }
     D->nrefs = 0;
-    for (int t = 0, off = 0; t < D->nterms; t++) {
-        if (!terms[t]) continue;
-        const sterm *T = &D->block[t];
-        shift[t] = T->off - off;
-        off += T->count;
-        D->nrefs += T->nf + T->nn;
-        for (int f = 0; f < T->nf; f++) used[T->fvar[f]] |= (char) T->fsel[f];
-        for (int j = 0; j < T->nn; j++) used[T->nvar[j]] = 1;
+    int count = isNull(extra) || cols == extra ? 1 : 2;
+    for (int side = 0; side < count; side++) {
+        SEXP view = side ? extra : cols;
+        if (TYPEOF(view) != INTSXP) error("Expected integer column indices.");
+        const int *index = INTEGER_RO(view);
+        int k = LENGTH(view);
+        for (int j = 0; j < k; j++) {
+            int c = index[j];
+            if (c < 1 || c > D->p) error("column index out of bounds");
+            int t = assign[c - 1];
+            if ((unsigned)t >= (unsigned)D->nterms) bad_design("the terms of its columns");
+            const sterm *T = &D->block[t];
+            if (c <= T->off || c > T->off + T->count) bad_design("the terms of its columns");
+            if (terms[t]) continue;
+            terms[t] = 1;
+            D->nrefs += T->nf + T->nn;
+            for (int f = 0; f < T->nf; f++) used[T->fvar[f]] |= (char) T->fsel[f];
+            for (int h = 0; h < T->nn; h++) used[T->nvar[h]] = 1;
+        }
     }
-    for (int j = 0; j < k; j++) at[j] = cols[j] - shift[at[j]];
 }
 
 static const xtx_schema *read_schema(xtx_design *D, SEXP owner)
@@ -731,12 +730,12 @@ SEXP xtx_kernel_ok(SEXP owner)
 }
 
 /* Factor codes outside their levels still give NA in xtx_core_fill(). */
-static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
+static void read_design(xtx_design *D, SEXP x, SEXP cols)
 {
     SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
     const xtx_schema *s = read_schema(D, owner);
     int nv = D->nvar;
-    if (cols) select_terms(D, cols, k, at);
+    if (!isNull(cols)) xtx_select_terms(D, cols, R_NilValue);
     SEXP frame = xtx_field(x, "vars");
     SEXP vars = D->vars = xtx_frame_vars(frame);
     D->slots = xtx_frame_slots(frame);
@@ -766,7 +765,7 @@ static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
     }
 }
 
-void xtx_read_design(xtx_design *D, SEXP x) { read_design(D, x, NULL, 0, NULL); }
+void xtx_read_design(xtx_design *D, SEXP x) { read_design(D, x, R_NilValue); }
 
 /* Captured frames retain active buffers, never an unused response or the
    original model frame. A zero-column matrix preserves the row count. */
@@ -828,13 +827,14 @@ SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads)
 {
     xtx_design D;
     sctx S;
-    int all = isNull(cols), k = all ? 0 : LENGTH(cols), *at = all ? NULL : (int *) R_alloc((size_t) k + 1, sizeof(int));
+    int all = isNull(cols);
     if (!all && TYPEOF(cols) != INTSXP) error("column index out of bounds");
-    read_design(&D, x, all ? NULL : INTEGER_RO(cols), k, at);
+    read_design(&D, x, cols);
     xtx_bind_terms(&S, &D, D.vars);
-    if (all) k = S.p;
+    int k = all ? S.p : LENGTH(cols);
     SEXP out = PROTECT(allocMatrix(REALSXP, S.n, k));
-    xtx_core_fill(&S, XTX_ROWS_SEQUENTIAL, NA_REAL, at, k, asInteger(nthreads), REAL(out));
+    xtx_core_fill(&S, XTX_ROWS_SEQUENTIAL, NA_REAL, all ? NULL : INTEGER_RO(cols),
+                  k, asInteger(nthreads), REAL(out));
     if (all) {
 	SEXP names = PROTECT(allocVector(VECSXP, 2));
 	SET_VECTOR_ELT(names, 0, getAttrib(D.vars, R_RowNamesSymbol));

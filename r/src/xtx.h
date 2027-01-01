@@ -37,9 +37,11 @@ typedef struct {
     SEXP slots;                    /* private per-buffer derived values */
     SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
     const char *used;               /* 0 for a variable of no term that is read */
-    const char *terms;              /* 0 for a term that is not read, or NULL (xtx_fill()) */
+    const char *terms;              /* active terms, or NULL for the full design */
 } xtx_design;
 void xtx_read_design(xtx_design *D, SEXP x);
+void xtx_select_terms(xtx_design *D, SEXP cols, SEXP extra);
+SEXP xtx_view_sctx(sctx *S, SEXP x, SEXP cols, SEXP extra);
 /* The variables, numbers as doubles: protect them while they are in use. */
 SEXP xtx_design_vars(const xtx_design *D);
 SEXP xtx_field(SEXP x, const char *name);
