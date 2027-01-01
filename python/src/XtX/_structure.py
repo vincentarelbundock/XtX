@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field, replace
 from math import prod
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -115,14 +115,112 @@ class Term:
             for p in itertools.product(*(c.column_dtypes(output) for c in reversed(self.components)))
         ]
 
-    def core(self) -> tuple:
-        comps = []
-        for c in self.components:
-            if c.kind == "f":
-                comps.append(("f", c.var, c.codes, c.core_contrast()))
+
+class _Slot(NamedTuple):
+    var: int
+    kind: str
+    width: int  # numeric columns, or the partition's code domain
+
+
+class _Encoding(NamedTuple):
+    width: int
+    mapped: bool
+    data: bytes  # immutable column-major table, or level-to-column map
+
+    def array(self, domain):
+        if self.mapped:
+            return np.ndarray(domain, dtype=np.int32, buffer=self.data)
+        return np.ndarray((domain, self.width), dtype=np.float64, buffer=self.data, order="F")
+
+    @classmethod
+    def bind(cls, c, previous=None):
+        mapped = c.cmap is not None
+        table = c.cmap if mapped else c.contrast
+        data = table.base if _byte_backed(table) else table.tobytes(order="F")
+        if (previous is not None and previous.mapped == mapped and previous.width == len(c.names)
+                and previous.data == data):
+            encoding = previous
+        else:
+            encoding = cls(len(c.names), mapped, data)
+        # Let the formula adapter and the core share the immutable table.
+        if table.base is not encoding.data:
+            if mapped:
+                c.cmap = encoding.array(c.nrc)
             else:
-                comps.append(("n", c.var, c.values))
-        return (self.off, self.count, comps)
+                c.contrast = encoding.array(c.nrc)
+        return encoding
+
+
+class _Block(NamedTuple):
+    off: int
+    width: int
+    inputs: tuple[tuple[_Slot, _Encoding | None], ...]  # ordered row product, empty for a constant
+
+
+class _Buffer(NamedTuple):
+    array: np.ndarray
+    borrowed: bool
+
+
+class Schema(NamedTuple):
+    """The numerical description, independent of rows, labels and formula state."""
+
+    slots: tuple[_Slot, ...]
+    blocks: tuple[_Block, ...]
+
+    @classmethod
+    def compile(cls, terms, previous):
+        """Verify the old layout while binding. Compile only changed blocks."""
+        slots, encodings, blocks = {}, {}, []
+        old = previous.blocks if previous else ()
+
+        def part(c, prior):
+            v = c.var
+            width = c.nrc if c.kind == "f" else len(c.names)
+            if v not in slots:
+                if prior and prior[0] == (v, c.kind, width):
+                    slots[v] = prior[0]
+                else:
+                    slots[v] = _Slot(v, c.kind, width)
+            slot = slots[v]
+            if slot.kind != c.kind or slot.width != width:
+                raise ValueError("Inconsistent slot type or code domain.")
+            if c.kind == "n":
+                return slot, None
+            if id(c) not in encodings:
+                encodings[id(c)] = _Encoding.bind(c, prior[1] if prior else None)
+            return slot, encodings[id(c)]
+
+        for i, term in enumerate(terms):
+            block = old[i] if i < len(old) else None
+            prior = block.inputs if block else ()
+            inputs = tuple(part(c, prior[j] if j < len(prior) else None) for j, c in enumerate(term.components))
+            if block != (term.off, term.count, inputs):
+                block = _Block(term.off, term.count, inputs)
+            blocks.append(block)
+        blocks = tuple(blocks)
+        return previous if previous is not None and old == blocks else cls(tuple(slots.values()), blocks)
+
+    def core(self, buffers, rows=None):
+        """Resolve each slot once against this binding for the native descriptor."""
+        args = {}
+        for slot in self.slots:
+            a = buffers[slot.var].array
+            if rows is not None:
+                a = np.asfortranarray(a[rows])
+            args[slot.var] = (slot.kind, slot.var, a)
+
+        encodings = {}
+
+        def operand(slot, encoding):
+            if encoding is None:
+                return args[slot.var]
+            if id(encoding) not in encodings:
+                table = encoding.array(slot.width)
+                encodings[id(encoding)] = (table, encoding.width) if encoding.mapped else table
+            return (*args[slot.var], encodings[id(encoding)])
+
+        return [(b.off, b.width, [operand(*part) for part in b.inputs]) for b in self.blocks]
 
 
 @dataclass
@@ -138,24 +236,53 @@ class Structure:
     kept: Any = None  # positions in `data` of the rows the design kept (na_action drops others), or None for all
     context: Any = None  # the extra names of the formula, which D.column() expressions see
 
+    schema: Schema | None = field(default=None, repr=False)
+    buffers: dict[int, _Buffer] = field(init=False, repr=False)
     borrowed: bool = field(init=False)
 
     def __post_init__(self):
-        # Seal each private buffer once, even for terms sharing only some
-        # of their components. Row gathers and stacked batches enter here too.
-        copies = {}
-        self.borrowed = False
+        # A variable occupies one slot even when several blocks encode it
+        # differently. Only the frontend can establish that shared identity.
+        if isinstance(self.index, np.ndarray) and self.index.dtype.kind in "iu":
+            self.index = _immutable(self.index)
+        if self.kept is not None and not _byte_backed(self.kept):
+            self.kept = _immutable(self.kept)
+        self.buffers = {}
+        sources = {}
         for t in self.terms:
             for c in t.components:
-                if c.borrowed:
-                    self.borrowed = True
-                    continue
-                for name in ("values", "codes", "cmap", "contrast"):
-                    a = getattr(c, name)
-                    if a is not None and not _byte_backed(a):
-                        if id(a) not in copies:
-                            copies[id(a)] = _immutable(a)
-                        setattr(c, name, copies[id(a)])
+                v = c.var
+                a = c.codes if c.kind == "f" else c.values
+                if v not in self.buffers:
+                    if a.shape != ((self.n,) if c.kind == "f" else (self.n, len(c.names))):
+                        raise ValueError("Input dimensions do not match the design.")
+                    sources[v] = a
+                    if not c.borrowed and not _byte_backed(a):
+                        a = _immutable(a)
+                    self.buffers[v] = _Buffer(a, c.borrowed)
+                buf = self.buffers[v]
+                if a is not sources[v] and a is not buf.array:
+                    raise ValueError("One variable cannot bind different input buffers.")
+                if c.kind == "f":
+                    c.codes = buf.array
+                else:
+                    c.values = buf.array
+        self.schema = Schema.compile(self.terms, self.schema)
+        self.borrowed = any(b.borrowed for b in self.buffers.values())
+
+    def core(self, rows=None):
+        return self.schema.core(self.buffers, rows)
+
+    def map_buffers(self, transform, **metadata):
+        """Gather or capture each input once. The result owns its buffers."""
+        arrays = {v: transform(b) for v, b in self.buffers.items()}
+
+        def mapped(c):
+            if c.kind == "f":
+                return replace(c, codes=arrays[c.var], borrowed=False)
+            return replace(c, values=arrays[c.var], borrowed=False)
+
+        return self.map_components(mapped, **metadata)
 
     def __setstate__(self, state):
         # Pickling an array need not preserve its immutable backing.
@@ -167,16 +294,17 @@ class Structure:
         memo = {}
 
         def mapped(c):
-            if id(c) not in memo:
-                memo[id(c)] = transform(c)
-            return memo[id(c)]
+            key = (c.var, id(c) if c.kind == "f" else None)
+            if key not in memo:
+                memo[key] = transform(c)
+            return memo[key]
 
         terms = [replace(t, components=[mapped(c) for c in t.components]) for t in self.terms]
         return replace(self, terms=terms, **metadata)
 
     @property
     def numeric_only(self) -> bool:
-        return all(c.kind == "n" for t in self.terms for c in t.components)
+        return all(s.kind == "n" for s in self.schema.slots)
 
     def column_dtypes(self, output: str) -> list[np.dtype]:
         return [dt for t in self.terms for dt in t.column_dtypes(output)]
@@ -202,7 +330,10 @@ class Builder:
         return self._components.get((key, variant))
 
     def _register(self, key, variant, kind, names, expr, dtypes, **arrays):
-        var = self._variables.setdefault(key, len(self._variables))
+        # Numeric variants can have different columns. Encodings of one
+        # categorical variable instead refer to a single partition.
+        slot = (kind, key, variant if kind == "n" else None)
+        var = self._variables.setdefault(slot, len(self._variables))
         if dtypes is None:
             dtypes = [np.dtype(float)] * len(names)
         c = Component(kind, var, str(var) if expr is None else expr, names, dtypes=dtypes, **arrays)
@@ -215,7 +346,9 @@ class Builder:
         if len(columns) != len(names) or any(a.shape != (self.n,) for a in columns):
             raise ValueError("Expected one numeric vector per component column.")
         borrowed = False
-        if len(columns) == 1 and not owned:
+        if len(columns) == 1 and columns[0].dtype == np.float64 and _byte_backed(columns[0]):
+            values = np.ndarray((self.n, 1), dtype=np.float64, buffer=columns[0].base, order="F")
+        elif len(columns) == 1 and not owned:
             # Match the native descriptor's alignment requirement. Otherwise
             # its cached aligned copy could disagree with the borrowed values.
             values = np.require(columns[0][:, None], dtype=np.float64, requirements=["F", "A"])

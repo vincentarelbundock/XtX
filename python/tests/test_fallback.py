@@ -125,13 +125,16 @@ def test_moments_and_statistics(design):
 def test_missing_factor_code_is_nan():
     D = design_matrix("y ~ g * x + h", make())
     assert D.structured
-    # a missing code (below every level) makes the term's columns NaN
-    for t in D._structure.terms:
-        for c in t.components:
-            if c.kind == "f":
-                c.codes[2] = 0
-                break
-    D._cache.clear()
+    # A missing code (below every level) makes the term's columns NaN.
+    # Bind replacement codes so the original design stays immutable.
+    def missing(buffer):
+        if buffer.array.ndim == 2:
+            return buffer.array
+        codes = buffer.array.copy()
+        codes[2] = 0
+        return codes
+
+    D = XtX.Design(structure=D._structure.map_buffers(missing))
     X = np.asarray(D)
     assert np.isnan(X).any()
     assert not D.structured

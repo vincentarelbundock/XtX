@@ -459,16 +459,34 @@ static void do_gsum(void *v)
    take the object. It keeps the arrays that the terms point to.
    ------------------------------------------------------------------------ */
 
+/* The lifetime of an input is independent of its encoding. An array
+   with a WRITEABLE sibling is borrowed even if this view is read-only. */
+static int immutable_array(PyArrayObject *a)
+{
+    PyObject *owner = PyArray_BASE(a);
+    return PyArray_CheckExact(a) && owner && PyBytes_CheckExact(owner) &&
+        !PyArray_ISWRITEABLE(a) && PyArray_ISNOTSWAPPED(a) &&
+        PyArray_BYTES(a) == PyBytes_AS_STRING(owner) && PyArray_NBYTES(a) == PyBytes_GET_SIZE(owner);
+}
+
+typedef struct {
+    PyArrayObject *array;  /* held in the native terms */
+    xtx_scan scan;
+    int owned;
+} input_buffer;
+
 typedef struct {
     sctx S;
     char *store;      /* the terms' component arrays (xtx_core_term_store()) */
     PyObject *keep;   /* list of the arrays the terms point to */
     PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
+    input_buffer *buffers;
     int nvar;         /* the variables are 0 .. nvar - 1 */
 } design;
 
 static void design_free(design *D)
 {
+    PyMem_Free(D->buffers);
     PyMem_Free(D->S.t);
     D->S.t = NULL;
     PyMem_Free(D->store);
@@ -656,9 +674,33 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    return -1;
 	}
     }
-    if (next == p) return 0;
-    PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
-    return -1;
+    if (next != p) {
+        PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
+        return -1;
+    }
+    if (!D->nvar) return 0;
+    D->buffers = PyMem_Calloc(D->nvar, sizeof(input_buffer));
+    if (!D->buffers) { PyErr_NoMemory(); return -1; }
+    /* Each slot must identify exactly one view before any scan can
+       be reused, including within a single call. */
+    for (int k = 0; k < D->S.nt; k++) {
+        if (!D->S.t[k].count) continue;
+        PyObject *comps = PyTuple_GET_ITEM(PyTuple_GET_ITEM(D->terms, k), 2);
+        for (Py_ssize_t j = 0; j < PyTuple_GET_SIZE(comps); j++) {
+            PyObject *c = PyTuple_GET_ITEM(comps, j);
+            input_buffer *slot = D->buffers + PyLong_AsLong(PyTuple_GET_ITEM(c, 1));
+            PyArrayObject *a = (PyArrayObject *) PyTuple_GET_ITEM(c, 2);
+            PyArrayObject *b = slot->array;
+            if (b && (PyArray_DATA(a) != PyArray_DATA(b) || PyArray_TYPE(a) != PyArray_TYPE(b) ||
+                      PyArray_SIZE(a) != PyArray_SIZE(b))) {
+                PyErr_SetString(PyExc_ValueError, "One variable must refer to one input buffer");
+                return -1;
+            }
+            slot->array = a;
+            slot->owned = (!b || slot->owned) && immutable_array(a);
+        }
+    }
+    return 0;
 }
 
 typedef struct {
@@ -864,8 +906,13 @@ static PyObject *py_struct_ok(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
     scans = (xtx_scan *) PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
     if (!scans) { PyErr_NoMemory(); goto fail; }
+    /* Keep the shared cache under the GIL. The kernel only writes to
+       call-local scans while other threads can use the same design. */
+    for (int i = 0; i < D->nvar; i++) scans[i] = D->buffers[i].scan;
     ok_job job = {&D->S, cap, scans, 0};
     if (run_core(do_ok, &job) < 0) goto fail;
+    for (int i = 0; i < D->nvar; i++)
+        if (D->buffers[i].owned && scans[i].state) D->buffers[i].scan = scans[i];
     ok = job.ok;
     PyMem_Free(scans);
     return PyLong_FromLong(ok);
@@ -3520,9 +3567,7 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
        so replacing the caller's shape or strides cannot affect a bind. */
     PyObject *base = PyArray_BASE(a);
     PyArrayObject *matrix;
-    if (base && PyBytes_CheckExact(base) && PyArray_TYPE(a) == NPY_DOUBLE &&
-        PyArray_ISFARRAY_RO(a) && PyArray_ISNOTSWAPPED(a) && !PyArray_ISWRITEABLE(a) &&
-        PyArray_BYTES(a) == PyBytes_AS_STRING(base) && PyArray_NBYTES(a) == PyBytes_GET_SIZE(base)) {
+    if (PyArray_TYPE(a) == NPY_DOUBLE && PyArray_ISFARRAY_RO(a) && immutable_array(a)) {
         matrix = (PyArrayObject *) PyArray_New(&PyArray_Type, 2, PyArray_DIMS(a), NPY_DOUBLE,
             NULL, PyBytes_AS_STRING(base), 0, NPY_ARRAY_F_CONTIGUOUS, NULL);
         if (!matrix) return NULL;

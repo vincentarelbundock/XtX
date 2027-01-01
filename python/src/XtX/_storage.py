@@ -1,7 +1,5 @@
 """Local buffers borrowed for a call or owned for repeated use."""
 
-from dataclasses import replace
-
 import numpy as np
 
 from . import _core
@@ -42,12 +40,6 @@ def freeze_design(x, *, copies=None):
             copies[key] = _immutable(a)
         return copies[key]
 
-    def component(c):
-        if not c.borrowed:
-            return c
-        return replace(c, values=capture(c.values), codes=capture(c.codes),
-                       cmap=capture(c.cmap), contrast=capture(c.contrast), borrowed=False)
-
     if isinstance(x, DesignColumns):
         return DesignColumns(freeze_design(x._parent, copies=copies), x._cols)
     if isinstance(x, DesignCombination):
@@ -59,7 +51,10 @@ def freeze_design(x, *, copies=None):
             return x
         out = x._unscaled()
     elif x._structure is not None:
-        out = Design(structure=x._structure.map_components(component, data=None, kept=None, context=None))
+        out = Design(structure=x._structure.map_buffers(
+            lambda b: capture(b.array) if b.borrowed else b.array, data=None, kept=None, context=None))
+        out._row_origin = x._row_origin
+        out._row_selection = x._row_selection
     else:
         out = x._unscaled()
         out._dense = capture(x._dense)

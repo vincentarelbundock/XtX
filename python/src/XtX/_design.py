@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -377,6 +375,10 @@ class Design(_LocalMatrix):
             self.columns = list(names) if names is not None else [f"x{j}" for j in range(self.p)]
             self.model_spec = spec
             self.index = index
+        # Row order is distinct from a layout or a partition. Gathers keep
+        # the same token, without retaining an entire parent matrix.
+        self._row_origin = object()
+        self._row_selection = structure.kept if structure is not None else None
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
         # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
@@ -409,6 +411,13 @@ class Design(_LocalMatrix):
         self.__dict__.update(state)
         if self._dense is not None and not self._shared:
             self._dense = _immutable(self._dense)
+        if self._structure is not None:
+            self.index = self._structure.index
+        if self._row_selection is not None:
+            kept = self._structure.kept if self._structure is not None else None
+            self._row_selection = kept if kept is not None else _immutable(self._row_selection)
+            if self._src is not None:
+                self._src = (self._src[0], self._row_selection, self._src[2])
 
     def _owns_storage(self) -> bool:
         """Is the unscaled matrix independent of caller-supplied arrays?"""
@@ -433,16 +442,18 @@ class Design(_LocalMatrix):
             return None
         if self._dense is not None:
             return self._dense
-        terms = self._structure.terms
-        if len(terms) == 1 and len(terms[0].components) == 1:
-            return terms[0].components[0].values
+        blocks = self._structure.schema.blocks
+        if len(blocks) == 1 and len(blocks[0].inputs) == 1:
+            slot, _ = blocks[0].inputs[0]
+            if slot.kind == "n":
+                return self._structure.buffers[slot.var].array
         return None
 
     def _core_design(self) -> Any:
         """The design as the kernels read it, checked when it is made."""
         core = self._cache.get("core")
         if core is None:
-            core = _core.Design(self.n, self.p, [t.core() for t in self._structure.terms])
+            core = _core.Design(self.n, self.p, self._structure.core())
             self._cache["core"] = core
         return core
 
@@ -475,16 +486,7 @@ class Design(_LocalMatrix):
             return np.array(rows, dtype=np.float64, copy=True) if copy else rows
         if i0 == 0 and i1 == self.n:
             return _core.fill(self._core_design(), self._threads())
-        terms = []
-        for t in self._structure.terms:
-            off, count, comps = t.core()
-            sub = []
-            for c in comps:
-                if c[0] == "f":
-                    sub.append(("f", c[1], np.ascontiguousarray(c[2][i0:i1]), c[3]))
-                else:
-                    sub.append(("n", c[1], np.asfortranarray(c[2][i0:i1])))
-            terms.append((off, count, sub))
+        terms = self._structure.core(slice(i0, i1))
         return _core.fill(_core.Design(i1 - i0, self.p, terms), self._threads())
 
     # ------------------------------------------------------------------
@@ -757,30 +759,18 @@ class Design(_LocalMatrix):
             index = index.take(rows)
         elif index is not None:
             index = None
-        src = base._src
-        if src is not None:
-            src = (src[0], rows if src[1] is None else src[1][rows], src[2])
+        source = base._row_selection
+        selected = _immutable(rows if source is None else source[rows])
         if base._structure is None:
             out = Design._owned_dense(base._dense.T.take(rows, axis=1).T, names=base.columns, spec=base.model_spec,
                                       index=index, dtypes=base._dtypes, backend=base._backend)
-            out._src = src
-            return out
-        S = base._structure
-        # Formulaic can encode the same variable separately in several terms.
-        codes, values = {}, {}
-
-        def gather(c):
-            if c.kind == "f":
-                if c.var not in codes:
-                    codes[c.var] = np.ascontiguousarray(c.codes[rows])
-                return replace(c, codes=codes[c.var])
-            key = (c.var, tuple(c.names))
-            if key not in values:
-                values[key] = c.values[rows]
-            return replace(c, values=values[key], borrowed=False)
-
-        out = Design(structure=S.map_components(gather, n=len(rows), index=index))
-        out._src = src
+        else:
+            out = Design(structure=base._structure.map_buffers(lambda b: b.array[rows], n=len(rows), index=index,
+                                                              kept=selected))
+        out._row_origin = base._row_origin
+        out._row_selection = selected
+        if base._src is not None:
+            out._src = (base._src[0], selected, base._src[2])
         return out
 
     def _scaled(self, s: Any) -> "Design":
@@ -923,12 +913,15 @@ def from_array(X: Any, *, names: Any = None) -> Any:
         names = [str(nm) for nm in names]
         if len(names) != A.shape[1]:
             raise ValueError(f"`names` must have one name per column: {A.shape[1]}, not {len(names)}.")
+    index = getattr(X, "index", None) if hasattr(X, "columns") else None
+    if callable(index):
+        index = None
     # Immutable arrays can share their bytes with private shape metadata.
     # Borrow other compatible inputs for the duration of each operation.
     if not _byte_backed(A) and A.flags.f_contiguous and A.flags.aligned and not isinstance(X, (list, tuple)) and (
             not isinstance(X, np.ndarray) or np.may_share_memory(A, X)):
-        return Design(dense=A.view(), names=names)
-    return Design._owned_dense(A, names=names)
+        return Design(dense=A.view(), names=names, index=index)
+    return Design._owned_dense(A, names=names, index=index)
 
 
 def _is_symmetric(V: np.ndarray) -> bool:
@@ -1141,7 +1134,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         levels = {"by": labels}
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":
-        tot = np.bincount(codes - 1, weights=wv, minlength=G)
+        tot = np.bincount(codes, weights=wv, minlength=G + 1)[1:]
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
     return GroupStatistics(S, x.columns, levels)
@@ -1164,7 +1157,7 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
         # Same grouped transpose product as a prepared score.
         from ._plan import primitive
 
-        S = primitive(x, "transpose", wv, groups=(np.ascontiguousarray(codes - 1, dtype=np.intc), int(G)))
+        S = primitive(x, "transpose", wv, groups=(codes, int(G)))
         if S is not None:
             return S
     if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):

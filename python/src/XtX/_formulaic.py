@@ -71,7 +71,7 @@ from ._remote import is_connection, remote_design
 from ._remote_dialects import is_database
 from ._remote_source import (column_names, database_design, is_parquet_source, is_relation, parquet_design,
                              relation_design)
-from ._structure import Builder, Structure
+from ._structure import Builder, Structure, _immutable
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
 # Treatment and SAS contrasts as index maps (False: dense tables, for tests)
@@ -144,7 +144,7 @@ def _codes(expr: str, codes: np.ndarray, values: Any, levels: Any) -> np.ndarray
     return out
 
 
-def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None, partition=None):
     """The codes and the levels of a categorical factor, formulaic's encoding of no rows and its contrasts; None for
     an encoder other than formulaic's contrasts."""
     encoder = ev.metadata.encoder
@@ -163,10 +163,13 @@ def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray
             if "categories" in state.get(key, {}):
                 _codes(f"{ev.expr}[{key}]", *distinct(column), state[key]["categories"])
         return None
-    codes, values = distinct(raw)
+    if partition is None:
+        codes, values = distinct(raw)
     # formulaic's encoder on no rows of a categorical, in a fresh materializer (nothing is taken from the caches of
     # the real one): it finds the levels, records its state and names the columns
-    if "categories" in state:
+    if partition is not None:
+        levels = partition.levels
+    elif "categories" in state:
         levels = state["categories"]
     else:
         levels = values if isinstance(getattr(raw, "dtype", None), pd.CategoricalDtype) else pd.Series(
@@ -181,13 +184,19 @@ def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray
         del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
         return None
     levels = list(state["categories"])
-    return _codes(ev.expr, codes, values, levels), levels, encoded, state["contrasts"].contrasts
+    if partition is None:
+        ids = _codes(ev.expr, codes, values, levels)
+    elif levels == partition.levels:
+        ids = partition.codes
+    else:
+        raise FactorEncodingError(f"Factor `{ev.expr}` has inconsistent level orders.")
+    return ids, levels, encoded, state["contrasts"].contrasts
 
 
-def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None, partition=None):
     """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
     factor; None for an encoder other than formulaic's contrasts."""
-    coded = _coded(spec, ev, reduced, kept)
+    coded = _coded(spec, ev, reduced, kept, partition)
     if coded is None:
         return None
     codes, levels, encoded, contrasts = coded
@@ -232,6 +241,14 @@ def _dtypes(m: Any) -> list[np.dtype]:
     return [_dtype(m[c]) for c in m.columns]
 
 
+class _Terms(list):
+    """Formulaic preserves its term list across ModelSpec.update and prediction."""
+
+    def __init__(self, terms, schema):
+        super().__init__(terms)
+        self.schema = schema
+
+
 def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]) -> Structure | None:
     """The structure of formulaic's model matrix, from its materializer (which has evaluated the factors), the spec
     and the rows to drop, or None when it has a term this module does not describe."""
@@ -262,7 +279,9 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
                 if kind is Factor.Kind.CATEGORICAL:
                     component = builder.get(ev.expr, sf.reduced)
                     if component is None:
-                        encoding = _categorical(spec, ev, sf.reduced, mat.kept(drop_rows))
+                        # Both contrasts encode the same evaluated variable on these rows.
+                        partition = builder.get(ev.expr, not sf.reduced)
+                        encoding = _categorical(spec, ev, sf.reduced, mat.kept(drop_rows), partition)
                         if encoding is None:
                             return None
                         codes, levels, table, names, dtypes, cmap = encoding
@@ -308,8 +327,13 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
             ]
         )
 
-    return builder.finish(spec=mat._own(spec), index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
-                          kept=mat.kept(drop_rows), context=mat.kept_context())
+    schema = getattr(spec.structure, "schema", None)
+    result = builder.finish(index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
+                            kept=mat.kept(drop_rows), context=mat.kept_context(), schema=schema)
+    if result.schema is not schema:
+        spec = spec.update(structure=_Terms(spec.structure, result.schema))
+    result.spec = mat._own(spec)
+    return result
 
 
 class FormulaicMaterializer(FormulaMaterializer):
@@ -411,6 +435,7 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        self._row_origin = object()
         try:
             return super().get_model_matrix(spec, drop_rows, **spec_overrides)
         finally:  # (formulaic keeps the materializer in a reference cycle: its columns would wait for the collector)
@@ -426,7 +451,7 @@ class FormulaicMaterializer(FormulaMaterializer):
             if len(drop_rows):
                 mask = np.ones(self.nrows, dtype=bool)
                 mask[np.asarray(drop_rows, dtype=np.intp)] = False
-                keep = np.flatnonzero(mask)
+                keep = _immutable(np.flatnonzero(mask))
             self._kept = (drop_rows, keep)
         return self._kept[1]
 
@@ -458,6 +483,8 @@ class FormulaicMaterializer(FormulaMaterializer):
         native = spec.update(materializer=self.NATIVE.REGISTER_NAME, output=self.NATIVE.REGISTER_OUTPUTS[0])
         S = _structure(self, native, drop_rows)
         D = self._dense(native, drop_rows) if S is None else Design(structure=S)
+        D._row_origin = self._row_origin
+        D._row_selection = self.kept(drop_rows)
         return DesignMatrix(D, spec=D.model_spec)
 
     def _own(self, spec: ModelSpec) -> ModelSpec:
