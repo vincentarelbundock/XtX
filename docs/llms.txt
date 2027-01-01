@@ -10,7 +10,7 @@
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
 - [R vs. Python](https://vincentarelbundock.github.io/XtX/operations.html): This page gives the call for each operation in both languages. The guides for R and Python explain them, with examples.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a database. Only the data argument of the design changes. The rows stay where they are, the database computes the products, and small results come back. The guides for R and Python show the operations. This…
-- [Performance (why?)](https://vincentarelbundock.github.io/XtX/performance-why.html): Imagine 100,000 students at 100 schools. A matrix $X$ with one column per school has 10 million entries. Each row has a single 1 and 99 zeros. XtX can store just one school code per student.
+- [Performance (why?)](https://vincentarelbundock.github.io/XtX/performance-why.html): XtX is fast because it avoids work: zeros it never multiplies, columns it never builds, results it never computes twice. This page lists the optimizations by category.
 - [Benchmark details](https://vincentarelbundock.github.io/XtX/performance.html): The usual way to compute anything from a regression model is to build the model matrix X from a formula and a data frame, then do some algebra on it. XtX replaces the first step: design_matrix() builds a design D that never materializes X, and the same algebra runs on D.
 - [Python](https://vincentarelbundock.github.io/XtX/python.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the Python package…
 - [R](https://vincentarelbundock.github.io/XtX/r.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…
@@ -38,6 +38,7 @@
 - [design_explain](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_explain.html)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html)
+- [design_own](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_own.html)
 - [design_prepare](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_prepare.html)
 - [design_reduce](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html)
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html)

@@ -40,6 +40,7 @@
 #xtx-explorer select {
   margin: 0;
   appearance: auto;
+  background-image: none;
   font-family: inherit;
   color: var(--accent);
   font-weight: 600;
