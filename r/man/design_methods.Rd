@@ -335,7 +335,9 @@ columns and factor codes directly, without forming the dense matrix \code{X}.
 \item \code{crossprod(w, x)}: \code{t(w) \%*\% X}, as for a Jacobian pulled back through
 a contrast matrix. \code{w} can be a sparse matrix of the Matrix package
 (rows of the design that feed several results, with weights): the
-result is a base matrix, computed from grouped sums.
+result is a base matrix. Each column of a sparse \code{w} defines one
+group of stored entries. An absent entry omits the row. A stored
+zero still multiplies the design entry, including any missing value.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
 with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}. The result can go
 to \code{\link[=chol]{chol()}}, \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares,

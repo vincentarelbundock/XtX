@@ -18,8 +18,11 @@ name of a model or a caller gives no such guarantee.
   computing interactions. Sparse output can omit either sign of zero.
 * Preserve missingness and nonfinite arithmetic, including R's distinction
   between `NA` and `NaN`, and the sign of infinity. NaN payload bits are
-  immaterial. An implicit zero still participates in operations such as
-  `0 * Inf`. Prepared calls reject invalid active inputs and intermediates.
+  immaterial. An implicit zero **in a design** still participates in
+  operations such as `0 * Inf`. In R's sparse contrast product
+  `crossprod(W, X)`, a stored weight selects a design row even if the
+  weight is zero. An absent entry omits that row from the sum.
+  Prepared calls reject invalid active inputs and intermediates.
   An unrequested expression cannot cause a failure.
 * Keep the rounding boundaries of the expression. A completed scale rounds
   before the next scale. See [weights and row scales](ARITHMETIC.md#row-scales-and-weights)

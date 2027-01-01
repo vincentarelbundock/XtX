@@ -66,6 +66,11 @@ are read into R. Products across columns go through \code{\%*\%} (see
 \code{"max"} give the extremes, or \code{NA} without rows. \code{"nobs"} counts
 nonmissing values, excluding both \code{NA} and \code{NaN}.
 
+In memory, sums use the same arithmetic checks with or without groups.
+An unweighted mean can remain finite even when the sum overflows.
+For example, averaging two copies of \code{.Machine$double.xmax} gives that
+same value.
+
 \code{"var"} and \code{"sd"} give the sample variance and standard deviation.
 Both use centered differences and divide the sum of squared deviations
 by the sample size minus one. A sample with fewer than two observations

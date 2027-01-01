@@ -17,6 +17,11 @@
 #' `"max"` give the extremes, or `NA` without rows. `"nobs"` counts
 #' nonmissing values, excluding both `NA` and `NaN`.
 #'
+#' In memory, sums use the same arithmetic checks with or without groups.
+#' An unweighted mean can remain finite even when the sum overflows.
+#' For example, averaging two copies of `.Machine$double.xmax` gives that
+#' same value.
+#'
 #' `"var"` and `"sd"` give the sample variance and standard deviation.
 #' Both use centered differences and divide the sum of squared deviations
 #' by the sample size minus one. A sample with fewer than two observations

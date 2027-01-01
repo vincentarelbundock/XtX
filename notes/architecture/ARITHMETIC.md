@@ -90,6 +90,13 @@ scale. The extra division can round. This rule also leaves genuine
 infinities in place. It does not extend to signed weighted means, whose
 divisor can vanish.
 
+In R, each column of a sparse left operand `W` in `crossprod(W, X)`
+is one group of stored entries. Each selects a row of `X` and supplies
+its weight. Several groups may use the same row. All contributions
+to a cell enter one checked reduction. Rounding partial products before
+adding them can lose a residual, even when the final sum fits.
+Absent entries skip the row. A stored zero is a multiplier.
+
 Supplying `weights = w` to a local statistic asks for a dot product of
 the completed column with `w`. Explicitly scaling a column first rounds
 each multiplication. For `d = 2^-27`, `x = (1 + d, -1)` and

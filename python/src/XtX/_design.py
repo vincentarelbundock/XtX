@@ -1166,6 +1166,11 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         per column indicating whether it varies within any group. A known variation
         takes precedence over missing results in other groups.
 
+        Local sums use the same arithmetic checks with or without groups.
+        An unweighted mean can remain finite even when its sum overflows.
+        For example, averaging two copies of the largest finite float64
+        gives that same value.
+
         For a grouping g, ``"counts"`` gives
         the number of rows per level. ``"nested"`` tests whether each observed
         level of g belongs to a single level of the grouping in ``by``.
