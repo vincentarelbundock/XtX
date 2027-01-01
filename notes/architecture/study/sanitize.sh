@@ -27,7 +27,8 @@ tests = src.parent / "tests"
 cases = {
     "group*", "prepared", "binding_lifetime", "blocks", "block_positions",
     "partition_orders", "ordered_scales", "signed_contrasts", "shift_blocks",
-    "selected_*", "stat_panels", "statistics_storage", "mixed_support",
+    "selected_*", "score_workspace", "quad_selection_accuracy", "operator_grid",
+    "stat_panels", "statistics_storage", "mixed_support",
 }
 paths = sorted({str(path) for name in cases for path in tests.glob("test_" + name + ".py")})
 raise SystemExit(pytest.main(["-q", "-k", "not remote and not duckdb", *paths]))

@@ -14,7 +14,9 @@ ROOT=Path('.arch/study').absolute()
 HERE=Path(__file__).resolve().parent
 PY=str(Path('python/.venv/bin/python').absolute())
 
-def run(build, cmd, threads, blas=1, cpus='0,2,4,6', extra=None):
+def run(build, cmd, threads, blas=1, cpus=None, extra=None):
+    if cpus is None:
+        cpus = os.environ.get('XTX_BENCH_CPUS', '0,2,4,6')
     home = ROOT/build
     env = dict(PYTHONPATH=str(home/'src/python/src'), R_LIBS=str(home/'lib'),
                XTX_EXPECT=str(home), MALLOC_ARENA_MAX="2", OMP_NUM_THREADS=str(threads),
