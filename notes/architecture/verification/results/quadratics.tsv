@@ -1,0 +1,9 @@
+revision	adapter	host	threads	probes	cells	exact_checks	max_scaled_projection	max_scaled_product	max_scaled_sum
+ccaad2db	native	R	1	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	native	Python	1	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	native	R	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	native	Python	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	gsl	R	1	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	gsl	Python	1	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	gsl	R	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+ccaad2db	gsl	Python	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16

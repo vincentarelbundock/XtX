@@ -1,5 +1,7 @@
 # Prepare ordinary estimator functions
 
+The [freeze assessment and validation command](verification/README.md) cover the final candidate, outstanding checks and known performance losses.
+
 Start with the [operation contracts](CONTRACTS.md), [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)
 and [arithmetic target](ARITHMETIC.md). The [matrix and grouping results](metadata/RESULTS.md)
 collect the performance and accuracy checks. The [deletion audit](audit/DELETION.md)
