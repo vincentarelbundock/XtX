@@ -76,9 +76,16 @@ corresponding indicator product reduce the same members under the
 finite-cell target above. This includes `rowsum()` on a design in R,
 `design_statistic()` in both languages, `crossprod(g, X)` and `g.T @ X`.
 A mean divides the checked sum by the group count. A weighted mean
-uses the checked sum of weighted entries and the checked sum of weights.
-The target applies to each sum before division. Explicit row products
-retain their rounding before summation. For 2⁶⁰, 1 and −2⁶⁰ in one group,
+uses a checked dot product for its numerator and a checked sum of weights
+for its divisor. The target applies to each sum before division.
+
+Supplying `weights = w` to a local statistic asks for a dot product of
+the completed column with `w`. Explicitly scaling a column first rounds
+each multiplication. For `d = 2^-27`, `x = (1 + d, -1)` and
+`w = (1 - d, 1)`, the dot product is `-2^-54`. The first entry in
+the explicitly scaled column rounds to 1 and the column sums to 0.
+
+For 2⁶⁰, 1 and −2⁶⁰ in one group,
 the sum is 1 and the mean rounds to the binary64 value of ⅓.
 
 The grouping fixes row membership, labels and group order. A column
@@ -101,6 +108,17 @@ Dense scores use compensated column sums, with a separate accumulator
 per group when grouped. Indicator columns can add a response directly
 to its level. A dense matrix of responses can instead use a checked
 rectangular product. Uncertain cells can replay the original terms.
+
+For a grouped dense transpose with direct inputs, a worker can own
+whole columns and reuse one table of G cells. This avoids merging
+copies of the full table. With few columns the row split can leave
+less work on the busiest worker. For n rows, p columns and R row
+workers, count `ceil(n/R) p` updates and `(R - 1) G p` merges. For
+C column workers count `ceil(p/C) n` updates. Use the row split when
+its table fits and its count is lower. Computed weights stay in the
+row program. Both schedules use the same accumulator. A failed
+screen in the column pass hands the reduction to the general row
+program for the usual checks and replay.
 
 `gram_diagonal(X, weights = w)` reduces `Σᵢ wᵢ xᵢⱼ xᵢⱼ` for each requested
 column `j`, using the same completed entry twice. A selected design
@@ -183,6 +201,10 @@ The remaining steps are
     Q = fl(fl(Q₁ + Q₂) + fl(|T| + |L|))
 
 The two low additions cost at most u (|T| + |L|) in absolute error.
+For a single binary64 term, L₂ and Q₂ are zero. Adding zero to L₁ is
+exact and needs no charge. The update can use L = fl(L₁ + h) and
+Q = fl(Q₁ + |L|). A single worker's finished cell can be checked
+directly. Neither shortcut increases the depth of the risk sum.
 An addition of binary64 values that rounds to zero or a subnormal is
 exact because both operands are multiples of 2⁻¹⁰⁷⁴.
 

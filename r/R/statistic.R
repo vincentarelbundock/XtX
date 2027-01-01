@@ -2,8 +2,8 @@
 ## generic for (within groups, weighted). Without groups it gives the values
 ## of colSums()/colMeans() for a design and of sum()/mean() for columns;
 ## within groups it is the grouped sums of xtx_group_sums() (groups_public.R),
-## divided by the counts for "mean". Weights scale the rows (w * x) for the
-## numerator and are summed with the same groups for the denominator.
+## divided by the counts for "mean". A weighted mean divides the dot
+## product with the weights by their sum over the same rows.
 
 #' Column statistics of a design and grouping diagnostics
 #'
@@ -28,9 +28,11 @@
 #' contains missing values, or if there are no observations.
 #'
 #' @section Weights versus scaling:
-#' For `"sum"` and `"mean"`, weights may have either sign. Scaling the design
-#' by `w` and using `weights = w` both give the total `sum(w * x)`, up to
-#' rounding. The means use different divisors within each group.
+#' For `"sum"` and `"mean"`, weights may have either sign. In memory,
+#' `weights = w` computes a dot product of each column with `w`. Writing
+#' `w * D` rounds each product before summation. The totals can differ
+#' when large terms cancel or a product overflows. The means also use
+#' different divisors within each group.
 #'
 #' * `design_statistic(w * D, "mean", by = g)` divides by the group size.
 #' * `design_statistic(D, "mean", by = g, weights = w)` divides by `sum(w)`.
@@ -322,9 +324,7 @@ xtx_stat_names <- function(S, cn) {
     S
 }
 
-## With weights: the sums of the rows scaled by w, and for "mean" the sums
-## of w within the same groups (same `by`, so the same rows in the same
-## order).
+## Both totals use the same groups and row order.
 xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
     if (xtx_is_any_design(x)) {

@@ -957,7 +957,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   (a numeric vector in memory, a remote column remotely), for
 #'   `crossprod()`: `crossprod(w * g, x)` is the weighted sums
 #'   `design_statistic(x, "sum", by = g, weights = w)` and `crossprod(g1, w * g2)`
-#'   the sums of the weights in each pair of groups.
+#'   the sums of the weights in each pair of groups. In memory,
+#'   `crossprod(w * g, x)` takes dot products with `w`, while
+#'   `crossprod(g, w * x)` rounds each scaled entry before summation.
 #'
 #' @section Sparse row scaling:
 #' Use `d <- as.numeric(as.matrix(crossprod(g, w)))` for group totals.

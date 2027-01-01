@@ -1254,9 +1254,7 @@ xtx_crossprod_sparse <- function(W, X) {
             codes[i[k]] <- j[k]
             w <- numeric(n)
             w[i[k]] <- W@x[k]
-            ## Apply the layer's scales before grouping the completed rows.
-            Xw <- xtx_scale(X, w)
-            S <- S + xtx_p_checked_sums(Xw, xtx_c_codes(codes, G + 1L))[seq_len(G), , drop = FALSE]
+            S <- S + xtx_p_checked_sums(X, xtx_c_codes(codes, G + 1L), w)[seq_len(G), , drop = FALSE]
         }
     }
     dimnames(S) <- list(colnames(W), colnames(X))

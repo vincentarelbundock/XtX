@@ -51,21 +51,55 @@ local({
         expect_identical(crossprod(g, D[, c(2, 1, 2)]), want[, c(2, 1, 2)])
     }
 
-    ## (1 + e) * (1 - e) rounds to one before summation. The other
-    ## group needs compensation to recover the unit between a and -a.
+    ## A dot product retains the residual of (1 + e) * (1 - e).
+    ## Explicit scaling rounds this entry to one before summation.
     e <- 2^-27
     w <- c(1 - e, 1, 1, 1, 1)
     key <- c(20L, 20L, 10L, 10L, 10L)
     M <- cbind(x = c(1 + e, -1, a, 1, -a), y = c(NaN, 1, 1, 2, 3), z = c(0, 1, NA_real_, 2, 3))
     g <- design_groups(M, data.frame(key), levels = data.frame(key = c(20L, 30L, 10L)))
-    total <- rbind(c(0, NaN, 1), c(0, 0, 0), c(1, 6, NA_real_))
+    total <- rbind(c(-2^-54, NaN, 1), c(0, 0, 0), c(1, 6, NA_real_))
     dimnames(total) <- list(c("20", "30", "10"), colnames(M))
+    scaled <- total
+    scaled[1L, 1L] <- 0
     avg <- total / c(2 - e, 0, 3)
-    expect_identical(design_statistic(M, "sum", by = g, weights = w), total)
-    got <- design_statistic(M, "mean", by = g, weights = w)
-    expect_identical(got, avg)
-    expect_identical(is.nan(got), is.nan(avg))
-    expect_identical(design_statistic(M, "mean", by = key, weights = w), avg[c(3L, 1L), ])
+    j <- c(3L, 1L, 2L, 1L)
+    for (D in list(M, design_matrix(M))) {
+        expect_identical(design_statistic(D, by = g, weights = w), total)
+        expect_identical(crossprod(w * g, D), total)
+        expect_identical(crossprod(g, w * D), scaled)
+        expect_identical(design_statistic((D * 2)[, j], by = g, weights = w), 2 * total[, j])
+        got <- design_statistic(D, "mean", by = g, weights = w)
+        expect_identical(got, avg)
+        expect_identical(is.nan(got), is.nan(avg))
+        expect_identical(design_statistic(D, "mean", by = key, weights = w), avg[c(3L, 1L), ])
+    }
+    x <- M[1:2, 1L]
+    w <- w[1:2]
+    X <- design_matrix(~ 0 + x, data.frame(x))
+    for (D in list(x, matrix(x), X, X * 1)) {
+        expect_identical(as.vector(design_statistic(D, weights = w)), -2^-54)
+        expect_identical(as.vector(design_statistic(D * w)), 0)
+    }
+    W <- Matrix::sparseMatrix(i = 1:2, j = c(1L, 1L), x = w)
+    expect_identical(as.vector(crossprod(W, X)), -2^-54)
+
+    ## A missing weight affects only its own group. Host replay must
+    ## include the weight and leave other groups' checked results intact.
+    v <- c(x, 1, 1, 1, 1)
+    got <- design_statistic(v, by = rep(1:3, each = 2), weights = c(w, NA_real_, 1, NaN, 1))
+    expect_identical(as.vector(got), c(-2^-54, NA_real_, NaN))
+
+    ## Only the explicit products overflow or underflow before reduction.
+    m <- .Machine$double.xmax
+    u <- 2^-1074
+    v <- c(2, 2, 1, .5, .5)
+    w <- c(m, -m, 1, u, u)
+    key <- c(1, 1, 1, 2, 2)
+    for (D in list(v, design_matrix(matrix(v)) * 1)) {
+        expect_identical(as.vector(design_statistic(D, by = key, weights = w)), c(1, u))
+        expect_identical(as.vector(design_statistic(D * w, by = key)), c(NaN, 0))
+    }
 })
 
 local({

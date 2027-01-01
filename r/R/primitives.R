@@ -1368,7 +1368,8 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## Sum completed entries as a checked transpose against a constant one.
+## Dot completed entries with the weights or a constant one. An explicit
+## row scale has already rounded each entry before this product.
 ## The native selection and the ordinary primitive both return p entries
 ## per group. R exposes groups as rows and an ungrouped total as a vector.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
@@ -1376,33 +1377,27 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
     p <- NCOL(x)
     G <- group$G %||% 1L
     design <- xtx_is_any_design(x)
-    if (!is.null(weights) && (design || p == 1L)) {
-        x <- if (design) xtx_p_scale(x, weights) else x * weights
-        weights <- NULL
-    }
     S <- NULL
     if (!n || !p) {
         S <- matrix(0, p, G)
-    } else if (is.null(weights) && (!design || (!xtx_is_sub(x) && !xtx_is_comb(x)))) {
+    } else if (!design || (!xtx_is_sub(x) && !xtx_is_comb(x))) {
         if (!design) {
             if (is.object(x)) x <- unclass(x)
             if (!is.double(x)) storage.mode(x) <- "double"
         }
         if (!is.null(group)) group$keys <- seq_len(G)
-        S <- xtx_primitive(x, "transpose", 1, by = group)
+        S <- xtx_primitive(x, "transpose", weights %||% 1, by = group)
     }
     ## Selections and scales use the row reader for the same operation.
     if (is.null(S) && design && jac_kernel_ok(as_jac(xtx_unsub(x)), dense = TRUE)) {
-        S <- xtx_crossprod_kernel(x, NULL, group$codes, G)
+        S <- xtx_crossprod_kernel(x, weights, group$codes, G)
     }
     if (is.null(S)) {
-        if (!design && is.null(weights)) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
-        ## An unsupported design or a weighted raw matrix needs only
-        ## one temporary column. Each multiplication rounds before summing.
+        if (!design) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
+        ## For unsupported designs materialize only one column at a time.
         S <- matrix(0, G, p)
         for (j in seq_len(p)) {
-            column <- if (design) xtx_p_columns(x, j) else x[, j]
-            S[, j] <- xtx_p_checked_sums(column, group, weights)
+            S[, j] <- xtx_p_checked_sums(xtx_p_columns(x, j), group, weights)
         }
         if (!is.null(group)) return(S)
         return(stats::setNames(S[1L, ], colnames(x)))
@@ -1424,6 +1419,7 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
             bad <- is.na(S[, j])
             if (!any(bad)) next
             column <- if (design) xtx_p_columns(x, j) else if (is.matrix(x)) x[, j, drop = FALSE] else x
+            if (!is.null(weights)) column <- column * weights
             if (is.null(group)) {
                 S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
             } else {
