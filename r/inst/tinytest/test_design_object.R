@@ -13,6 +13,13 @@ V <- diag(p)
 codes <- rep(1:2, 6)
 plan <- .Call(ns$C_xtx_gop_plan, D, p, 0L)
 
+## The reducer always produces exactly one block without a grouping.
+score <- function(g, G) .Call(ns$C_xtx_jac_crossprod, D, matrix(w), g, G, 1L)
+expect_identical(score(NULL, 0L), score(NULL, 1L))
+expect_error(score(codes, NA_integer_), "width")
+expect_error(score(replace(codes, 1L, 0L), 2L), "group code")
+expect_error(.Call(ns$C_xtx_jac_crossprod, D, cbind(w, w), codes, .Machine$integer.max, 1L), "width")
+
 kernels <- list(
     fill = function(x) .Call(ns$C_xtx_fill, x, NULL, 1L),
     fill_columns = function(x) .Call(ns$C_xtx_fill, x, seq_len(p), 1L),

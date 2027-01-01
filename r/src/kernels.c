@@ -98,11 +98,13 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP W, SEXP group, SEXP G_, SEXP nthreads_)
     rjac R;
     PROTECT(build_jac(&R, x));
     R_xlen_t n = R.J.n;
-    int p = R.J.p, K = ncols(W), G = asInteger(G_);
-    if (nrows(W) != n) error("non-conformable arguments");
+    if (!isMatrix(W) || !isReal(W) || nrows(W) != n) error("non-conformable arguments");
+    if (!isNull(group) && (TYPEOF(group) != INTSXP || XLENGTH(group) != n))
+        error("'group' must have one integer per row");
     const int *grp = isNull(group) ? NULL : INTEGER_RO(group);
-    if (grp && XLENGTH(group) != n) error("'group' must have one value per row");
-    SEXP out = PROTECT(allocMatrix(REALSXP, p, (R_xlen_t) K * G));
+    int p = R.J.p, K = ncols(W), G = grp ? asInteger(G_) : 1;
+    if (G < 0 || K < 0 || (K && G > INT_MAX / K)) error("invalid grouped output width");
+    SEXP out = PROTECT(allocMatrix(REALSXP, p, K * G));
     xtx_rows_crossprod(&R.J, REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
     UNPROTECT(2);

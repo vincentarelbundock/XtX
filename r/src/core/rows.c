@@ -1763,7 +1763,7 @@ static xtx_partition product_groups(const int *codes, xtx_len n, int G, int scor
     int *normalized = NULL;
     if (codes) for (xtx_len i = 0; i < n; i++) {
         int code = codes[i];
-        if (code >= 0 && code <= G) continue;
+        if (code >= (score ? 1 : 0) && code <= G) continue;
         if (score && code != INT_MIN) xtx_error("group code out of range");
         if (!normalized) {
             normalized = xtx_alloc(n,sizeof(int));
