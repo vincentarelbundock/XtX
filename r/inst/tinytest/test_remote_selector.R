@@ -46,7 +46,7 @@ local({
 
     ## A genuine zero contrast still reads its factor, and its interaction
     ## must distinguish a missing multiplier from an infinite one.
-    z <- data.frame(id = 1:4, f = c("A", "B", NA, "A"), x = c(2, NA, 3, Inf))
+    z <- data.frame(id = 1:5, f = c("A", "B", NA, "A", "B"), x = c(2, NA, 3, Inf, 4))
     DBI::dbWriteTable(con, "zeros", z)
     ctr <- list(f = matrix(0, 2L, 1L))
     Z <- design_matrix(~ x * f, con, table = "zeros", contrasts.arg = ctr, na.action = stats::na.pass)
