@@ -1,10 +1,10 @@
 # Cost of prediction and validation checks
 
-Comparisons use XtX at `b191643f` (the explorer build) and `d6d69dda`
+Comparisons use XtX at `b191643f` (an earlier explorer build) and `d6d69dda`
 (the [numerical checks](../audit/NUMERICS.md#single-vector-predictions)).
 Each pair shows **earlier → revised** median milliseconds per call.
-This experiment measures changes within XtX. The explorer compares
-the earlier version with base R and NumPy.
+This experiment measures changes within XtX. The [follow-up](branch-comparison.md)
+reports the later prediction, ownership and explorer measurements.
 
 ## Pre-built designs
 
