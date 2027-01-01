@@ -1,50 +1,37 @@
-# Golden fixtures
+# Shared numerical fixtures
 
-Data and expected results shared by the R and Python test suites
-(`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Both
-recompute the results with XtX at one thread and compare them under the
-contract below, and report every mismatching quantity of a case.
+The R and Python suites read the same data, model matrices and reference
+results. The generator uses base R. It never loads either XtX binding.
+Both suites run these small comparisons at one thread. Separate tests
+exercise repeated calls and different thread settings.
 
 ## Contract
 
-The shared C core calls BLAS (`dsyrk`, `dgemm`, `dgemv`, `dtrmm`, through
-`r/src/host.c` in R and SciPy's `cython_blas` in `python/src/XtX/_core.c`)
-for the dense part of some products. R and Python may load different BLAS
-libraries, and one OpenBLAS picks its kernel, hence its summation order, by
-CPU (`OPENBLAS_CORETYPE`), so those quantities can differ in the last bits.
+The input `X` must match `model.matrix()` exactly, including signed zeros.
+The Python test also checks that Formulaic constructs the same inputs.
+Keep the signs of infinities and distinguish missing values from ordinary
+numbers. R also distinguishes `NA` from `NaN`. NaN payload bits and the
+order in which R attributes were inserted do not affect this comparison.
 
-- Both bindings compare `X` and `gsum` bit for bit. In R the response
-  moments (`*yty`, `*tss`) are summed in `long double`, as R's `sum()`
-  does; the fixtures have x87's 64-bit significand, and where `long double`
-  is another type (arm64 macOS, MSVC, Linux arm64) the R tests hold them to
-  the bound below, with `M` from `|z|` and `|z| + |zbar|`.
-- Python computes `mo_yty` and `w_mo_yty` with NumPy matrix multiplication
-  and uses the summation error bound for both on every platform.
-- Within an error bound: `xtx`, the weighted crossprod (`w_mo_xtx`), `xty`,
-  `xb`, `quad`, `colsums`, `mo_xtx`, `mo_xty`, `w_mo_xtx`, `w_mo_xty`. The
-  Gram matrices and `quad` (`dtrmm` and small `dgemm`/`dgemv` on the tables)
-  go through BLAS in every case; `xty`, `xb` and `colsums` only in some
-  (`num_x_num` at present), but the whole key is held to the bound, since
-  which cases take the BLAS path is the kernels' choice.
+A reduction can use any summation order. For each output, calculate the
+corresponding sum of absolute contributions `M` from the inputs. For
+example, a weighted Gram uses `|X|′ |W| |X|` and a grouped sum uses the
+column sums of `|X|` within that group. Allow at most `m` summands per
+cell, using the largest group size for a grouped sum, the number of rows
+for a column sum, `p` for a projection and `p²` for a quadratic form.
 
-The bound is that of a sum in any order (Higham, *Accuracy and Stability of
-Numerical Algorithms*, 2nd ed., section 3.1): each entry must be within
-`2 * gamma(m + 4) * M` of the fixture, `gamma(k) = k u / (1 - k u)`,
-`u = 2^-53`, with `M` the same product on the absolute values of the exact
-inputs (`|X|'|W||X|`, `|X|'|y|`, `rowSums((|X| |V|) * |X|)`, ...) and `m`
-the number of summands of the entry (`n` for products over the rows, `p` for
-`xb`, `p^2` for `quad`); the `+ 4` covers products of up to five factors
-(weights, interactions, `V`). Each implementation is within
-`gamma(m + 4) * M` of the exact value, so two of them within twice that. Being relative to `M`, not to the entry, the bound is
-meaningful under cancellation, and a structural zero (`M = 0`) must be
-exactly zero. NaN and infinite entries must match exactly, and an entry
-larger than its bound must keep its sign. On this data the differences seen
-across OpenBLAS kernels are below a fifth of the bound (`quad`) and below 1%
-of it for the other keys; a real error (a dropped or doubled row) is many
-orders of magnitude larger.
+For these ordinary-range fixtures let `u = 2^-53` and
+`g = (m + 4) u / (1 − (m + 4) u)`. The four extra operations allow for
+products of up to five factors. A standard forward bound for each of two
+summation orders is `g M` (Higham, *Accuracy and Stability of Numerical
+Algorithms*, 2nd ed., section 3.1). Since the estimate of `M` itself can
+round down, the comparison uses `2 g / (1 − g)` times that estimate.
+An entry with zero absolute contributions must be zero.
 
-`XTX_GOLDEN_BITWISE=1` holds every quantity to bit-for-bit equality, for an
-environment whose BLAS is the one that wrote the fixtures.
+This compares two rounded calculations on ordinary input. For severe
+cancellation, underflow and overflow, use analytical answers or independent
+higher precision. In particular, a grouped sum of `2^60, 1, -2^60` must
+give 1 even if a naive sum in the reference language gives 0.
 
 Without the fixtures, as in a standalone checkout of the Python package,
 `python/tests/test_golden.py` skips itself; in the repository layout
@@ -65,14 +52,13 @@ extra dependency.
   `y'y` computed together, without and with weights; `w_mo_xtx` is also the
   weighted crossprod).
 
-Regenerate, from `r/`, with XtX installed (it asserts R's own matrix equals
-`model.matrix()`):
+Regenerate from `r/` when the inputs or reference calculation change.
 
-    Rscript inst/golden/make.R
+    Rscript --vanilla inst/golden/make.R
 
-Then run both test suites. Regenerate only when the cases change, or
-deliberately when the R results change; the diff of `results.txt` is the
-review.
+Review the diff, especially any change to `X`, `b` or `V`, then run both
+test suites. A new XtX summation order needs no new expected values.
+
 - `groups.txt` holds the groups of the rows by the values of a key, and new data
   matched to known groups: hand-written, and read by `test_group_keys` in both
   suites. Its first lines give the format.

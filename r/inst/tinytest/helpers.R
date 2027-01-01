@@ -90,8 +90,39 @@ test_con_done <- function(con) {
     invisible()
 }
 
+# Exact values, including the sign of zero. The defaults of identical()
+# distinguish NA from NaN but ignore their payloads and attribute storage
+# order. Attribute names and values, including ordered dimnames, still count.
 strict_identical <- function(a, b) {
-    identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+    identical(a, b, num.eq = FALSE)
+}
+
+# Compare independently accumulated sums for ordinary-range fixtures.
+# Each path has error at most gamma(k) M, where M sums absolute terms,
+# gamma(k) = ku/(1-ku) and u is unit roundoff. Allow four more operations
+# per term for products and a final division. M is itself rounded, so use
+# 2 gamma(k) / (1 - gamma(k)) times its estimate. A structural zero still
+# requires zero. Severe cancellation and range limits need known answers.
+within_roundoff <- function(got, ref) {
+    if (!identical(dim(got), dim(ref$value)) || length(got) != length(ref$value)) return(FALSE)
+    a <- as.vector(got)
+    b <- as.vector(ref$value)
+    bad <- !is.finite(a) | !is.finite(b)
+    if (any(bad) && !identical(a[bad], b[bad])) return(FALSE)
+    M <- as.vector(ref$absolute)
+    t <- (ref$terms + 4) * (.Machine$double.eps / 2)
+    length(t) == 1L && ref$terms >= 0 && t < 0.5 &&
+        length(M) == length(b) && all(is.finite(M[!bad]) & M[!bad] >= 0) &&
+        all(abs(a[!bad] - b[!bad]) <= (2 * t / (1 - 2 * t)) * M[!bad])
+}
+
+product_reference <- function(X, B) {
+    list(value = X %*% B, absolute = abs(X) %*% abs(B), terms = ncol(X))
+}
+
+quad_reference <- function(X, V) {
+    list(value = rowSums((X %*% V) * X),
+         absolute = rowSums((abs(X) %*% abs(V)) * abs(X)), terms = ncol(X)^2)
 }
 
 # Which values of `got` are those of `want`: within `tol` times the larger of |want| and `least` for the finite ones, and
@@ -117,6 +148,14 @@ same_numbers <- function(got, want, tol = 1e-10) {
     identical(dim(got), dim(want)) &&
         identical(is.nan(as.numeric(got)), is.nan(as.numeric(want))) &&
         all(near_each(got, want, tol, least = 1))
+}
+
+# For observed keys in sorted order. Entries already include row scales.
+group_reference <- function(X, key, mean = FALSE) {
+    counts <- as.vector(table(key))
+    divisor <- if (mean) counts else 1
+    list(value = rowsum(X, key) / divisor, absolute = rowsum(abs(X), key) / divisor,
+         terms = max(counts))
 }
 
 # Run f(), collecting warnings and the error message, if any.

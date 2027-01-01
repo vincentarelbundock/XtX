@@ -1,13 +1,31 @@
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
+source("helpers.R")
 library(XtX)
+
+# Changing attribute storage order or the payload of a quiet NaN must
+# leave the value intact. Ordered dimensions and attribute values matter.
+local({
+    nan <- function(i) readBin(as.raw(c(0x7f, 0xf8, 0, 0, 0, 0, 0, i)), "double", endian = "big")
+    a <- structure(matrix(c(-0, NA_real_, nan(1)), 1L), assign = 0:2, tag = "x")
+    b <- structure(matrix(c(-0, NA_real_, nan(2)), 1L), tag = "x", assign = 0:2)
+    expect_true(is.nan(a[3]) && is.nan(b[3]))
+    expect_true(strict_identical(a, b))
+    expect_false(strict_identical(a, structure(b, assign = 2:0)))
+    expect_false(strict_identical(a, structure(b, tag = NULL)))
+    expect_false(strict_identical(a, replace(b, 1L, 0)))
+    expect_false(strict_identical(a, replace(b, 2L, NaN)))
+    expect_false(strict_identical(a, replace(b, 3L, NA_real_)))
+    expect_false(strict_identical(a, replace(b, 1L, .Machine$double.xmin)))
+    x <- matrix(1, 1, 2, dimnames = list(NULL, c("a", "b")))
+    expect_false(strict_identical(x, x[, 2:1, drop = FALSE]))
+})
 
 # model.matrix.default() of R is run up to its C routine, whatever its text
 make <- XtX:::xtx_make_prep
 the <- get("the", asNamespace("XtX"))
 stats_f <- stats::model.matrix.default
-same <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
 c_call <- quote(ans <- .External2(C_modelmatrix, t, data))
 at <- which(vapply(as.list(body(stats_f)), identical, NA, c_call))
 variant <- function(edit) {
@@ -64,7 +82,7 @@ for (name in names(variants)) {
     for (args in calls) {
         D <- do.call(design_matrix, args)
         expect_true(is.null(D$dense), info = name)
-        expect_true(same(as.matrix(D), do.call(model.matrix, args)), info = name)
+        expect_true(strict_identical(as.matrix(D), do.call(model.matrix, args)), info = name)
     }
 }
 
