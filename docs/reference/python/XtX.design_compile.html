@@ -2959,6 +2959,10 @@ html:not([data-theme]) {
 <ul>
 
 
+<li class="calepin-website-sidebar-link"><a href="../../saving-work.html" aria-label="Computing less">Computing less</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
 
@@ -3035,6 +3039,10 @@ html:not([data-theme]) {
 
 
 <ul>
+
+
+<li class="calepin-website-sidebar-link"><a href="../r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
+
 
 
 <li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
@@ -3259,7 +3267,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">coefficients</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span>()<span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">rows</span><span class="calepin-syntax-scope-27">=</span>()
-)</code></pre></div><h3 id="description">Description</h3><p>Save an ordinary undecorated Python function in a source file. XtX inspects its source without calling it. Use required arguments, simple assignments and a final dictionary of named reductions. Keep loops, branching, helper calls and solves in the caller. Captured data and source strings are unsupported.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>fun</code></td><td><code>function</code><br>Return sums (<code>np.sum(u)</code>), scores (<code>X.T @ u</code>) or products (<code>X.T @ Z</code> or <code>X.T @ (w[:, None] * Z)</code>). Form row vectors with <code>X @ b</code>, arithmetic, <code>&lt;</code>, NumPy exp, log, expm1, log1p, sqrt, abs, maximum or directly imported <code>scipy.special.expit</code>.</td></tr><tr><td><code>designs</code></td><td><code>str or sequence of str</code><br>Design arguments. All designs must have the same rows.</td></tr><tr><td><code>coefficients</code></td><td><code>str, sequence of str or None</code><br>Coefficient arguments, each used in a projection. Pass None for a function without projections.</td></tr><tr><td><code>fixed, rows</code></td><td><code>str or sequence of str</code><br>Row inputs supplied at binding and at each evaluation, respectively. Together the declarations must name every function argument once.</td></tr></table><h3 id="value">Value</h3><p><code>plan</code>: Call <code>plan.bind(X, fixed=None, by=None, then=None)</code> to get an evaluator. See <code>design_prepare</code> for binding and output selection.</p><h3 id="notes">Notes</h3><p>Save this example in a Python file:</p><div class="sourceCode" data-lang><pre><code>import numpy as np
+)</code></pre></div><h3 id="description">Description</h3><p>Save an ordinary undecorated Python function in a source file. XtX inspects its source without calling it. Use required arguments, simple assignments and a final dictionary of named reductions. Keep loops, branching, helper calls and solves in the caller. Captured data and source strings are unsupported.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>fun</code></td><td><code>function</code><br>Return sums (<code>np.sum(u)</code>), scores (<code>X.T @ u</code>) or products (<code>X.T @ Z</code> or <code>X.T @ (w[:, None] * Z)</code>). Form row vectors with <code>X @ b</code>, arithmetic, <code>&lt;</code>, NumPy exp, log, expm1, log1p, sqrt, abs, maximum or directly imported <code>scipy.special.expit</code>.</td></tr><tr><td><code>designs</code></td><td><code>str or sequence of str</code><br>Design arguments. All designs must have the same rows.</td></tr><tr><td><code>coefficients</code></td><td><code>str, sequence of str or None</code><br>Coefficient arguments, each used in a projection. Pass None for a function without projections.</td></tr><tr><td><code>fixed, rows</code></td><td><code>str or sequence of str</code><br>Row inputs supplied at binding and at each evaluation, respectively. Together the declarations must name every function argument once.</td></tr></table><h3 id="value">Value</h3><p><code>plan</code>: Call <code>plan.bind(X, fixed=None, by=None, then=None)</code> to get an evaluator. See <code>design_prepare</code> for binding and output selection. You can pickle the plan. Binding it after loading rebuilds any native layouts on demand.</p><h3 id="notes">Notes</h3><p>Save this example in a Python file:</p><div class="sourceCode" data-lang><pre><code>import numpy as np
 import XtX
 
 def objective(X, b, y):
@@ -3291,6 +3299,20 @@ loss = step(b=[0., 0.], outputs="loss")["loss"]</code></pre></div>
         </aside>
 
     </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -3023,6 +3023,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="saving-work.html" aria-label="Computing less">Computing less</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="fused-operations.html" aria-label="Fused operations" class="active" aria-current="page">Fused operations</a></li>
 
 
@@ -3101,6 +3105,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_cells.html" aria-label="design_cells">design_cells</a></li>
 
 
@@ -3423,7 +3431,8 @@ $score
 [1] 163.0824</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 bind <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_compile</span>(objective<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 owned <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_own</span>(A<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span> <span class="calepin-syntax-scope-27">=</span> data)
-by_cyl <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>cyl)
+cyl <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(A<span class="calepin-syntax-scope-26">,</span> mtcars<span class="calepin-syntax-scope-6">$</span>cyl)
+by_cyl <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> cyl)
 <span class="calepin-syntax-scope-22">by_cyl</span>(<span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">35</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">score</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$keys
 [1] 4 6 8
 
@@ -3433,7 +3442,7 @@ $score
 [2,]  -2.300  -8.86075
 [3,]  -1.345 -26.42735</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-20">finish</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">score</span>) <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">G</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(score))
-clustered <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>cyl<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">then</span> <span class="calepin-syntax-scope-27">=</span> finish)
+clustered <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> cyl<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">then</span> <span class="calepin-syntax-scope-27">=</span> finish)
 <span class="calepin-syntax-scope-22">design_explain</span>(clustered)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$backend
 [1] "memory"
 
@@ -3466,15 +3475,16 @@ run <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-synt
 
 plan <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_compile</span>(objective<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 owned <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_own</span>(A<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span>data)
-by_cyl <span class="calepin-syntax-scope-27">=</span> plan.<span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span>]))
+cyl <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_groups</span>(A<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span>]))
+by_cyl <span class="calepin-syntax-scope-27">=</span> plan.<span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>cyl)
 <span class="calepin-syntax-scope-22">by_cyl</span>(<span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-23">35</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">score</span><span class="calepin-syntax-scope-4">"</span>)
 
 <span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">finish</span>(<span class="calepin-syntax-scope-28">score</span>):
     <span class="calepin-syntax-scope-10">return</span> <span class="calepin-syntax-scope-17">dict</span>(<span class="calepin-syntax-scope-28">G</span><span class="calepin-syntax-scope-27">=</span>score.T <span class="calepin-syntax-scope-24">@</span> score)
 
-clustered <span class="calepin-syntax-scope-27">=</span> plan.<span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span>])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">then</span><span class="calepin-syntax-scope-27">=</span>finish)
+clustered <span class="calepin-syntax-scope-27">=</span> plan.<span class="calepin-syntax-scope-22">bind</span>(owned<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>cyl<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">then</span><span class="calepin-syntax-scope-27">=</span>finish)
 XtX.<span class="calepin-syntax-scope-22">design_explain</span>(clustered)
-<span class="calepin-syntax-scope-22">clustered</span>(<span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-23">35</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span>])[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">G</span><span class="calepin-syntax-scope-4">"</span>]</code></pre></div></wa-tab-panel></wa-tab-group><p><code>design_compile()</code> takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. A local binding takes a snapshot. If your design borrows a matrix that can change, each new binding must copy it again.</p><p>When several functions use the same local data, call <code>design_own()</code> once. Pass the saved snapshot to <code>design_prepare()</code> or a compiled function. It keeps its own values even if you change the original matrix. Each function must use the saved input names. You can add other fixed inputs at binding time and choose different groups.</p><p>For a DuckDB design, supply a column name such as <code>"mpg"</code> and keep the source available. Pass changing row inputs by declaring their names in <code>rows</code> and supplying their values at each call.</p><p>With <code>by</code>, the result includes sorted <code>keys</code> and one row per group. With <code>then</code>, the argument names identify the grouped sums or scores needed for the final cross-products. Here <code>G</code> is the sum of the outer products of the group scores. The result contains just <code>G</code>.</p><p>To inspect a calculation without executing a query, use <code>design_explain(run, outputs = "loss")</code> or <code>XtX.design_explain(run, outputs="loss")</code>. Omit <code>outputs</code> to inspect all results. The description reports the backend, grouping, number of stages, result names and final reductions. The clustered calculation has two stages.</p><h2 id="a-regression-in-a-database">A regression in a database</h2><p>The next example computes least squares coefficients, their robust covariance matrix and the residual sum of squares. Products that use the residuals must wait for the coefficients. A design with factors may need an additional query to read the levels.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">robust</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>) {
+<span class="calepin-syntax-scope-22">clustered</span>(<span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-23">35</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span>])[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">G</span><span class="calepin-syntax-scope-4">"</span>]</code></pre></div></wa-tab-panel></wa-tab-group><p><code>design_compile()</code> takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. For local data, bind a numeric matrix or a plain, unscaled design. The binding takes a snapshot. It can share immutable columns and copies borrowed values it needs.</p><p>When several functions use the same local data, call <code>design_own()</code> once. Pass the saved snapshot to <code>design_prepare()</code> or a compiled function. It keeps its own values even if you change the original matrix. Each function must use the saved input names. You can add other fixed inputs at binding time and choose different groups.</p><p>Declare changing row inputs in <code>rows</code> and supply them at each call. With DuckDB, use source columns for fixed and changing inputs and keep the source available.</p><p>With <code>by</code>, the result includes <code>keys</code> and one row per group. In memory, pass one key per row or reuse a grouping as above. A grouping preserves its level order, including empty groups. For several keys, Python returns tuples and R returns a data frame. In Python, use <code>by=XtX.design_groups(D, "firm")</code> for a local design with a firm variable. Use <code>by="firm"</code> for a DuckDB design.</p><p>With <code>then</code>, the argument names identify the grouped sums or scores needed for the final cross-products. Here <code>G</code> is the sum of the outer products of the group scores. The result contains just <code>G</code>.</p><p>To inspect a calculation without executing a query, use <code>design_explain(run, outputs = "loss")</code> or <code>XtX.design_explain(run, outputs="loss")</code>. Omit <code>outputs</code> to inspect all results. The description reports the backend, grouping, number of stages, result names and final reductions. The clustered calculation has two stages.</p><h2 id="a-regression-in-a-database">A regression in a database</h2><p>The next example computes least squares coefficients, their robust covariance matrix and the residual sum of squares. Products that use the residuals must wait for the coefficients. A design with factors may need an additional query to read the levels.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">robust</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>) {
     A <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
     b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(A<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y)))
     e <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">%*%</span> b
@@ -3558,13 +3568,6 @@ total <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-sy
         </aside>
         
     </div>
-
-
-
-
-
-
-
     
     
     
@@ -3598,6 +3601,27 @@ total <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-sy
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             
             
         
@@ -3608,34 +3632,6 @@ total <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-sy
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3964,43 +3960,71 @@ total <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-sy
         
         
     
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        
+        
+        
+            
+        
+        
     
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -4018,11 +4042,11 @@ total <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-sy
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="performance-why.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="saving-work.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Performance (why?)</span>
+            <span class="calepin-website-page-nav-title">Computing less</span>
           </span>
         </a>
         

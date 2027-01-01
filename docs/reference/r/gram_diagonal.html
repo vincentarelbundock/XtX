@@ -2959,6 +2959,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../../saving-work.html" aria-label="Computing less">Computing less</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
 
@@ -3037,6 +3041,10 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="design_cells.html" aria-label="design_cells">design_cells</a></li>
 
 
@@ -3253,7 +3261,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="gram_diagonal">Diagonal of a Gram matrix</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">gram_diagonal</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)</code></pre></div><h3 id="description">Description</h3><p>Compute the weighted or unweighted sum of squares for each column without allocating the full Gram matrix.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design or numeric matrix.</td></tr><tr><td><code>weights</code></td><td>Optional row weights. For remote data use a column, column name or SQL expression.</td></tr></table><h3 id="value">Value</h3><p>A numeric vector with one entry per column.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt<span class="calepin-syntax-scope-26">,</span> mtcars)
+            <h2 id="gram_diagonal">Diagonal of a Gram matrix</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">gram_diagonal</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)</code></pre></div><h3 id="description">Description</h3><p>Compute one weighted or unweighted sum of squares per column without forming the full Gram matrix. The local C reducer checks rounding and overflow as it does for a weighted cross-product. Remote designs sum the squared terms in SQL.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design or a numeric or logical matrix.</td></tr><tr><td><code>weights</code></td><td>Optional weights, one per row, of either sign. For remote data use a column, column name or SQL expression.</td></tr></table><h3 id="value">Value</h3><p>A numeric vector with one entry per column.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt<span class="calepin-syntax-scope-26">,</span> mtcars)
 <span class="calepin-syntax-scope-22">gram_diagonal</span>(X)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(Intercept)          wt 
     32.0000    360.9011</code></pre></div>
         </main>
@@ -3278,27 +3286,6 @@ html:not([data-theme]) {
         </aside>
         
     </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     
     
     
@@ -3489,14 +3476,49 @@ html:not([data-theme]) {
 
 
 
-        
-    
-        
-        
+
+
+
+
+
             
-            
         
         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -4,7 +4,7 @@
 
 ## Pages
 
-- [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository: the R package is in r/, the Python package in python/, and the C kernels they share in c/.
+- [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. In the repository, the R package is in r/, the Python package in python/, and the C kernels they share in c/.
 - [Performance](https://vincentarelbundock.github.io/XtX/explorer/)
 - [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): Use design_prepare() to evaluate an ordinary function repeatedly with different coefficients. Use design_compile() to bind the same function to different datasets. For a single calculation, write ordinary matrix operations. For data that arrive in pieces, design_reduce() calls a…
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
@@ -52,6 +52,7 @@
 - [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html)
 - [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html)
+- [design_blocks](https://vincentarelbundock.github.io/XtX/reference/r/design_blocks.html)
 - [design_cells](https://vincentarelbundock.github.io/XtX/reference/r/design_cells.html)
 - [design_compile](https://vincentarelbundock.github.io/XtX/reference/r/design_compile.html)
 - [design_explain](https://vincentarelbundock.github.io/XtX/reference/r/design_explain.html)
@@ -67,4 +68,5 @@
 - [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html)
 - [gram_operator](https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html)
+- [Computing less](https://vincentarelbundock.github.io/XtX/saving-work.html): Each cell of a cross-product is a sum over the rows of the data. Two savings follow: leave out the cells that nobody reads, and compute the others in one pass over the rows.
 - [Terminology](https://vincentarelbundock.github.io/XtX/terminology.html): This page explains the notation and terms used in XtX, from formula coding to matrix operations and estimation.

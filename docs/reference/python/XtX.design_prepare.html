@@ -2959,6 +2959,10 @@ html:not([data-theme]) {
 <ul>
 
 
+<li class="calepin-website-sidebar-link"><a href="../../saving-work.html" aria-label="Computing less">Computing less</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
 
@@ -3035,6 +3039,10 @@ html:not([data-theme]) {
 
 
 <ul>
+
+
+<li class="calepin-website-sidebar-link"><a href="../r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
+
 
 
 <li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
@@ -3262,7 +3270,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">then</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="description">Description</h3><p>Supply the ordinary function described in <code>design_compile</code>. For a single design name its argument <code>X</code>. For multiple designs supply a mapping from the function’s argument names to designs.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>fun</code></td><td><code>function</code><br>A source-defined function returning named reductions.</td></tr><tr><td><code>X</code></td><td><code>ndarray, Design, RemoteDesign or mapping</code><br>Plain numeric matrices or unscaled local designs, or DuckDB designs with the same connection, source and rows. A design_own snapshot can be reused across bindings.</td></tr><tr><td><code>fixed</code></td><td><code>mapping</code><br>Argument names mapped to numeric row vectors. Local designs and fixed inputs are snapshotted. For DuckDB, use numeric column names or direct column references and keep the source available.</td></tr><tr><td><code>coefficients, rows</code></td><td><code>str or sequence of str</code><br>Dynamic coefficient and row arguments. Supply one-dimensional vectors by name. Use coefficients=None without projections. Remote row inputs follow the same rules as fixed inputs.</td></tr><tr><td><code>by</code></td><td><code>array-like or str</code><br>One nonmissing grouping key per row, or a DuckDB column name.</td></tr><tr><td><code>then</code></td><td><code>function</code><br>With by, return named unweighted crossproducts of grouped sums or scores. For example, a function taking a grouped score matrix can return <code>dict(meat=score.T @ score)</code>.</td></tr></table><h3 id="value">Value</h3><p><code>callable</code>: Call with all dynamic inputs as keywords. The result is a dictionary of scalars, vectors or matrices. Pass <code>outputs=</code> with a name or sequence of names to select final results in that order. With by alone, <code>keys</code> comes first and each result has a leading group axis.</p><h3 id="notes">Notes</h3><p>With the function in <code>design_compile</code>:</p><div class="sourceCode" data-lang><pre><code>step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})
+)</code></pre></div><h3 id="description">Description</h3><p>Supply the ordinary function described in <code>design_compile</code>. For a single design name its argument <code>X</code>. For multiple designs supply a mapping from the function’s argument names to designs.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>fun</code></td><td><code>function</code><br>A source-defined function returning named reductions.</td></tr><tr><td><code>X</code></td><td><code>ndarray, Design, RemoteDesign or mapping</code><br>Two-dimensional numeric arrays, plain unscaled local designs, or DuckDB designs with the same connection, source and rows. A design_own snapshot can be reused across bindings.</td></tr><tr><td><code>fixed</code></td><td><code>mapping</code><br>Argument names mapped to numeric row vectors. Snapshot local fixed inputs and designs used by any selectable result. All supplied designs must align. For DuckDB, use numeric column names or direct column references and keep the source available.</td></tr><tr><td><code>coefficients, rows</code></td><td><code>str or sequence of str</code><br>Dynamic coefficient and row arguments. Supply one-dimensional vectors by name. Use coefficients=None without projections. Remote row inputs follow the same rules as fixed inputs.</td></tr><tr><td><code>by</code></td><td><code>Groups, array-like or str</code><br>In memory, a <code>design_groups</code> result or one nonmissing key per row. A grouping reuses its codes, key order and declared empty groups. Multiple keys give tuples. Known row selections and indexes must agree. Unlabeled rows align by position. For DuckDB, supply a column name.</td></tr><tr><td><code>then</code></td><td><code>function</code><br>With by, return named unweighted crossproducts of grouped sums or scores. For example, a function taking a grouped score matrix can return <code>dict(meat=score.T @ score)</code>.</td></tr></table><h3 id="value">Value</h3><p><code>callable</code>: Call with all dynamic inputs as keywords. The result is a dictionary of scalars, vectors or matrices. Pass <code>outputs=</code> with a name or sequence of names to select final results in that order. With by alone, <code>keys</code> comes first and each result has a leading group axis. A bound evaluator holds a local snapshot or a live database connection and cannot be pickled. To reuse the computation in another process, save a <code>design_compile</code> plan and bind it there.</p><h3 id="notes">Notes</h3><p>With the function in <code>design_compile</code>:</p><div class="sourceCode" data-lang><pre><code>step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})
 result = step(b=[0., 0.])</code></pre></div>
         </main>
 
@@ -3286,6 +3294,20 @@ result = step(b=[0., 0.])</code></pre></div>
         </aside>
 
     </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -2959,6 +2959,10 @@ html:not([data-theme]) {
 <ul>
 
 
+<li class="calepin-website-sidebar-link"><a href="../../saving-work.html" aria-label="Computing less">Computing less</a></li>
+
+
+
 <li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
 
@@ -3035,6 +3039,10 @@ html:not([data-theme]) {
 
 
 <ul>
+
+
+<li class="calepin-website-sidebar-link"><a href="../r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
+
 
 
 <li class="calepin-website-sidebar-link"><a href="../r/design_cells.html" aria-label="design_cells">design_cells</a></li>
@@ -3253,7 +3261,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.design_own">Snapshot local designs and fixed columns once for several evaluators.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_own</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>Supply a numeric matrix, a local design or a mapping of names to them. Optional fixed inputs map names to numeric vectors of the same length. Pass the result as <code>X</code> to <code>design_prepare</code> or a compiled plan’s <code>bind</code> method. Each binding uses all saved inputs and may supply additional fixed columns with distinct names. Grouping is set at bind time.</p><p>For example, with the function in <code>design_compile</code>:</p><div class="sourceCode" data-lang><pre><code>owned = XtX.design_own(np.eye(2), fixed={"y": [1., 3.]})
+            <h2 id="XtX.design_own">Snapshot local designs and fixed columns once for several evaluators.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_own</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="description">Description</h3><p>Supply a two-dimensional NumPy array, a plain, unscaled local design or a mapping of names to them. For a column selection or a combination of designs, use <code>np.asarray</code> to supply its dense matrix. Optional fixed inputs map names to numeric vectors of the same length. Immutable design columns are shared. Borrowed arrays are copied once per input. Pass the result as <code>X</code> to <code>design_prepare</code> or a compiled plan’s <code>bind</code> method. Each binding uses all saved inputs and may supply additional fixed columns with distinct names. Grouping is set at bind time.</p><p>A snapshot holds validated native buffers and cannot be pickled. Save the design and fixed inputs separately and call <code>design_own</code> again after loading them.</p><p>For example, with the function in <code>design_compile</code>:</p><div class="sourceCode" data-lang><pre><code>owned = XtX.design_own(np.eye(2), fixed={"y": [1., 3.]})
 step = XtX.design_prepare(objective, owned)
 grouped = XtX.design_compile(objective, fixed="y").bind(owned, by=[0, 1])</code></pre></div>
         </main>
@@ -3272,6 +3280,20 @@ grouped = XtX.design_compile(objective, fixed="y").bind(owned, by=[0, 1])</code>
         </aside>
 
     </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
