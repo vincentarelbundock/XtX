@@ -28,7 +28,7 @@ def _dense_snapshot(x):
     return _core.prepare_dense(matrix), *matrix.shape
 
 
-def _snapshot(X):
+def _snapshot(X, *, private=False):
     x = unwrap(X)
     if isinstance(x, np.ndarray):
         return _dense_snapshot(x)
@@ -39,7 +39,9 @@ def _snapshot(X):
 
     # A read-only view of borrowed storage is not immutable. Take a fresh
     # snapshot on each bind for designs that can alias the caller's arrays.
-    owned = x._owns_storage()
+    # Explicit ownership also detaches the source design's own arrays.
+    # All functions bound to the resulting handle share this one copy.
+    owned = not private and x._owns_storage()
     # The ordinary structured kernels already retain the private arrays
     # and validate their ranges. Reuse both without retaining the source frame.
     if owned and x._structure is not None and x.structured:

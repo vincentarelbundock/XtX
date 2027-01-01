@@ -426,7 +426,10 @@ def test_snapshot_only_when_shared():
     # a C-contiguous array is copied when the design is made: no other copy
     D = XtX.from_array(np.ascontiguousarray(A))
     assert XtX.qr(D)._x._dense is D._dense
-    assert not D.__array__(copy=False).flags.writeable
+    view = D.__array__(copy=False)
+    assert np.shares_memory(view, D._dense) and not view.flags.writeable
+    with pytest.raises(ValueError):
+        view.setflags(write=True)
     assert XtX.qr(D[[0, 1, 2]])._x._dense is not D._dense
     # rows selected by D[i] are a copy: no other copy
     S = D[[0, 2]]

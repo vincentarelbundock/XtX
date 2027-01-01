@@ -483,10 +483,11 @@ class Design(_LocalMatrix):
                 dtype is not None and np.dtype(dtype) != self._dense.dtype
             ):
                 raise ValueError("Cannot convert this design without a copy")
-            v = self._dense.view()
-            # storage the design owns is changed only through it
-            v.flags.writeable = self._shared and self._dense.flags.writeable
-            return v
+            if self._shared:
+                return self._dense.view()
+            # A NumPy view's writable flag can be turned back on when its
+            # base is writable. Export a read-only buffer for owned storage.
+            return np.asarray(memoryview(self._dense).toreadonly())
         return super().__array__(dtype, copy)
 
     def to_formulaic(self, output: str | None = None) -> Any:

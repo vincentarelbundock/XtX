@@ -569,6 +569,19 @@ def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
             np.testing.assert_allclose(result[name], reference[name], rtol=1e-12, atol=1e-14)
 
 
+def test_explicit_snapshot_detaches_the_source_design():
+    def total(X, b):
+        return dict(value=np.sum(X @ b))
+
+    X = XtX.from_blocks([dict(names=["a", "b"], values=[[1., 2.], [3., 4.]])], n=2)
+    assert X._owns_storage() and X.structured
+    owned = design_own(X)
+    # Even an in-place change to the original design's internal buffer
+    # must not reach the separate snapshot.
+    X._structure.terms[0].components[0].values[:] = 0.
+    assert design_prepare(total, owned)(b=[1., 1.])["value"] == 10.
+
+
 def test_owned_rows_validate_fixed_shape_and_binding_names():
     X = np.ones((3, 2))
     y = np.zeros(3)
