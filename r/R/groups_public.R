@@ -331,12 +331,17 @@ xtx_groups_counts <- function(x, g) {
 
 xtx_is_design <- function(x) inherits(x, "xtx_matrix") || inherits(x, "xtx_remote")
 
+## A linear combination can reference two designs with different sources.
+xtx_group_views <- function(x) {
+    if (!is.null(x)) list(xtx_row_alignment(x), xtx_row_alignment(x$design2))
+}
+
 ## Independent local inputs align by position. Distinct selections of
 ## one source cannot be assumed to preserve row identity or order.
 xtx_groups_aligned <- function(g, n, alignments) {
-    if (n != g$n) stop(sprintf("`by` groups %d rows, and `x` has %d.", g$n, n), call. = FALSE)
-    seen <- list(xtx_row_alignment(g$design))
-    for (a in alignments) if (!is.null(a)) {
+    if (!is.null(g) && n != g$n) stop(sprintf("`by` groups %d rows, and `x` has %d.", g$n, n), call. = FALSE)
+    seen <- list()
+    for (a in c(xtx_group_views(g$design), alignments)) if (!is.null(a)) {
         for (b in seen) if (identical(a$source, b$source) && !identical(a$view, b$view)) {
             stop("Different row selections of the same design. Group and bind the same selection, ",
                  "or supply the keys in row order by position.", call. = FALSE)
@@ -346,7 +351,7 @@ xtx_groups_aligned <- function(g, n, alignments) {
 }
 
 ## Remote groupings have no positional fallback.
-xtx_groups_design <- function(x, g) {
+xtx_groups_design <- function(x, g, y = NULL) {
     if (inherits(x, "xtx_remote") != inherits(g$design, "xtx_remote")) {
         stop("`x` and `by` must be on the same backend (both in memory, or both remote).", call. = FALSE)
     }
@@ -357,7 +362,7 @@ xtx_groups_design <- function(x, g) {
     } else if (!is.null(x)) {
         ## A standalone grouping has no parent. Group-to-group operations
         ## check row counts directly in xtx_groups_same().
-        xtx_groups_aligned(g, nrow(x), list(xtx_row_alignment(x), xtx_row_alignment(x$design2)))
+        xtx_groups_aligned(g, nrow(x), c(xtx_group_views(x), xtx_group_views(y)))
     }
     invisible(TRUE)
 }
@@ -443,9 +448,6 @@ group_nested <- function(g1, g2) {
     xtx_groups_check(g1, "g1")
     xtx_groups_check(g2, "g2")
     xtx_groups_same(g1, g2)
-    if (identical(g1, g2)) {
-        return(TRUE)
-    }
     ## (xtx_p_nested(a, b): is each level of b within one level of a?)
     xtx_p_nested(xtx_groups_codes(g2), xtx_groups_codes(g1))
 }

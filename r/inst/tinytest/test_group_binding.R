@@ -60,7 +60,7 @@ local({
     expect_equal(grouped(u = 2 * u)$s, 2 * expected)
     expect_equal(clustered(u = u, outputs = "again"), list(again = crossprod(expected)))
     missing <- design_groups(d, "id", levels = lv[-1L, , drop = FALSE])
-    expect_error(bind(M, by = missing), "lookups")
+    expect_error(bind(M, by = missing), "has rows with no level")
 
     ## Multiple key columns describe G rows, independent of design widths.
     joint <- design_groups(d, c("id", "year"))
@@ -85,6 +85,18 @@ local({
     expect_error(design_statistic(revX, "sum", by = gx), "row selections")
     expect_error(bind(own, by = gx), "row selections")
     expect_error(bind_pair(list(X = X, Z = revX), by = g), "row selections")
+    expect_error(crossprod(X, revX, by = g), "row selections")
+    expect_error(crossprod(revX[, 1:2], X[, 1:2], by = g), "row selections")
+    expect_error(crossprod(X, revX * u, by = g), "row selections")
+
+    ## Selecting the combination once preserves the common order. It
+    ## must not unify operands that already had distinct views.
+    both <- (X + X)[6:1, ]
+    gb <- design_groups(both, "firm")
+    expect_equal(design_statistic(both, "sum", by = gb),
+                 design_statistic(2 * as.matrix(revX), "sum", by = gb))
+    expect_equal(crossprod(both, by = gb), crossprod(both, both, by = gb))
+    expect_error(design_statistic((X + revX)[6:1, ], "sum", by = g), "row selections")
     same <- design_groups(revX, "firm")
     expect_equal(bind(own, by = same)(u = u), bind(as.matrix(revX), by = same)(u = u))
     expect_error(bind(X[6:1, ], by = same), "row selections")

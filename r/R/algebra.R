@@ -1039,8 +1039,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     w <- NULL
     if (inherits(by, "xtx_groups")) {
         xtx_groups_check(by, "by")
-        xtx_groups_design(xtx_unsub(x), by)
-        if (!is.null(y)) xtx_groups_design(xtx_unsub(y), by)
+        xtx_groups_design(xtx_unsub(x), by, xtx_unsub(y))
         codes <- by$codes
         G <- by$G
         w <- by$weights
@@ -1051,6 +1050,9 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
         }
         if (anyNA(by)) {
             stop(xtx_groups_na_msg("by"), call. = FALSE)
+        }
+        if (!is.null(y)) {
+            xtx_groups_aligned(NULL, n, c(xtx_group_views(xtx_unsub(x)), xtx_group_views(xtx_unsub(y))))
         }
         gc <- xtx_vector_codes(by)
         codes <- gc$codes

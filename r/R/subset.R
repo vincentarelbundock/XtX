@@ -121,6 +121,10 @@ xtx_rows <- function(x, rows, dup) {
         d2 <- NULL
         if (!is.null(x$design2)) {
             d2 <- xtx_rows(x$design2, rows, dup)
+            ## One selection of a shared view gives both operands the same order.
+            if (identical(xtx_row_alignment(x$design)$view, xtx_row_alignment(x$design2)$view)) {
+                d2$alignment <- d1$alignment
+            }
             xtx_carry_groups(x$design2, d2, rows)
         }
         return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2)))
