@@ -366,6 +366,17 @@ def _same_index(a, b):
                       and a.shape == b.shape and a.dtype == b.dtype)
 
 
+def _unique_index(order):
+    index = order.index
+    # Pandas caches is_unique. A live array alias or a mutable object
+    # label can change while that cache survives. Borrow the current
+    # values under a fresh Index only when uniqueness is required.
+    if (order.token is None and isinstance(getattr(index, "dtype", None), np.dtype)
+            and hasattr(index, "to_numpy") and isinstance(index, pd.Index) and not isinstance(index, pd.RangeIndex)):
+        index = pd.Index(index.to_numpy(copy=False), dtype=index.dtype, copy=False, tupleize_cols=False)
+    return getattr(index, "is_unique", True)
+
+
 def _check_order(a, b, n):
     # Compare only known row positions and indexes, never independent code
     # vectors. Matching row order does not prove shared factor membership.
@@ -381,7 +392,7 @@ def _check_order(a, b, n):
             if not same:
                 raise ValueError("The inputs have different row indexes or row order.")
         if (not positions and a.origin is not None and b.origin is not None
-                and not (getattr(a.index, "is_unique", True) and getattr(b.index, "is_unique", True))):
+                and not (_unique_index(a) and _unique_index(b))):
             raise ValueError("The row index has duplicate labels. Give the data a unique index.")
 
 
@@ -640,7 +651,7 @@ class GroupsT:
         return (self.groups.G, self.groups.n)
 
     def __matmul__(self, other: Any) -> Any:
-        from ._design import _LocalMatrix, _group_sums
+        from ._design import _LocalMatrix, _group_transpose
         from ._options import n_threads
 
         g, other = self.groups, unwrap(other)
@@ -660,7 +671,7 @@ class GroupsT:
         codes = g._sum_codes()
         if isinstance(other, _LocalMatrix):
             g._check_design(other)
-            return _group_sums(other, codes, g.G, None)
+            return _group_transpose(other, codes, g.G)
         if isinstance(other, GroupsT):
             raise TypeError("Use `g1.T @ g2`: the product of two transposed groupings is not defined.")
         from ._remote import RemoteDesign

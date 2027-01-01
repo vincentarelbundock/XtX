@@ -1376,34 +1376,63 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## Sum one column with the same checked reduction as a scaled design.
-## A plain column can be bound in place as an n x 1 matrix. Apply weights
-## before the reduction so each entry rounds as in x * w. Materialize at
-## most one weighted column, even for a wide matrix.
+## X'1 within each group. Ordinary results contain p consecutive
+## entries per group. Expose groups as rows even when G differs from p.
+xtx_checked_group_transpose <- function(x, group) {
+    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
+    if (!design || (!xtx_is_sub(x) && !xtx_is_comb(x))) {
+        by <- list(codes = group$codes, keys = seq_len(group$G))
+        S <- xtx_primitive(x, "transpose", 1, by = by)
+        if (!is.null(S)) {
+            if (nrow(S) == 1L || ncol(S) == 1L) return(S)
+            dim(S) <- rev(dim(S))
+            return(t(S))
+        }
+    }
+    ## The row reader finishes scales and combinations before the same
+    ## checked reduction. It also accepts designs outside the mapped range.
+    if (design && jac_kernel_ok(as_jac(xtx_unsub(x)), dense = TRUE)) {
+        return(t(xtx_crossprod_kernel(x, matrix(1, nrow(x), 1L), group$codes, group$G)))
+    }
+    NULL
+}
+
+## Apply weights before summation so each entry rounds as in x * w.
+## Weighted raw matrices need at most one temporary column at a time.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
-    design <- inherits(x, "xtx_matrix")
+    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
+    block <- design || (is.matrix(x) && ncol(x) != 1L)
     if (design) {
         x <- xtx_p_scale(x, weights)
-        if (!is.null(group)) return(xtx_p_colsums_groups(x, list(group))[[1L]])
-        if (jac_kernel_ok(as_jac(x))) return(xtx_col_sums(x))
+        if (is.null(group) && jac_kernel_ok(as_jac(xtx_unsub(x)))) return(xtx_col_sums(x))
+        weights <- NULL
+    } else if (!block) {
+        if (!is.null(weights)) x <- x * weights
+        if (!is.double(x)) storage.mode(x) <- "double"
         weights <- NULL
     }
-    if (design || (is.matrix(x) && ncol(x) != 1L)) {
-        out <- matrix(0, group$G %||% 1L, ncol(x))
+    S <- if (!is.null(group)) {
+        if (is.null(weights)) xtx_checked_group_transpose(x, group)
+    } else if (!block) xtx_primitive(x, "transpose", 1)
+    if (!is.null(S) && !anyNA(S)) return(S)
+
+    ## Preserve R's NA versus NaN payloads only where needed. Never
+    ## replace a checked finite neighbour with an ordered group sum.
+    if (block) {
+        out <- S %||% matrix(0, group$G %||% 1L, ncol(x))
         for (j in seq_len(ncol(x))) {
+            if (!is.null(S) && !anyNA(S[, j])) next
             column <- if (design) xtx_p_columns(x, j) else x[, j]
-            out[, j] <- xtx_p_checked_sums(column, group, weights)
+            if (is.null(S)) {
+                out[, j] <- xtx_p_checked_sums(column, group, weights)
+            } else {
+                bad <- is.na(S[, j])
+                out[bad, j] <- xtx_p_groupsum(column, group)[bad, 1L]
+            }
         }
         if (!is.null(group)) return(out)
         return(stats::setNames(out[1L, ], colnames(x)))
     }
-    if (!is.null(weights)) x <- x * weights
-    if (!is.double(x)) storage.mode(x) <- "double"
-    by <- if (!is.null(group)) list(codes = group$codes, keys = seq_len(group$G))
-    S <- xtx_primitive(x, "transpose", 1, by = by)
-    if (!is.null(S) && !anyNA(S)) return(S)
-    ## Preserve R's distinction between missing values and NaNs. Empty
-    ## shapes can also decline the native operation.
     host <- if (!is.null(group)) xtx_p_groupsum(x, group) else if (is.matrix(x)) colSums(x) else sum(x)
     if (is.null(S)) return(host)
     bad <- is.na(S)

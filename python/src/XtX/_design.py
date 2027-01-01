@@ -147,6 +147,16 @@ class _LocalMatrix(MatrixProtocol):
         # None (e.g. a plain matrix) and supplied labels shadow this default.
         return vars(self).setdefault("_positions", _immutable(np.arange(self.n)))
 
+    def __getstate__(self):
+        state = vars(self).copy()
+        # A displayed 0..n-1 index is reproducible. Keep actual gathers
+        # and any index the caller supplied, even if its values are 0..n-1.
+        if state.get("_row_selection") is None:
+            positions = state.pop("_positions", None)
+            if positions is not None and state.get("index") is positions:
+                del state["index"]
+        return state
+
     @property
     def shape(self) -> tuple[int, int]:
         return (self.n, self.p)
@@ -477,7 +487,9 @@ class Design(_LocalMatrix):
 
     def __getstate__(self):
         # Rebuild native descriptors and validation facts on the receiving side.
-        return dict(self.__dict__, _cache={})
+        state = super().__getstate__()
+        state["_cache"] = {}
+        return state
 
     def __setstate__(self, state):
         origin = state.get("_row_origin")
@@ -1269,12 +1281,16 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
             S = _ops.gsum(x, codes, G)
             if S is not None:
                 return S
-    elif G:
-        # Same grouped transpose product as a prepared score. If this
-        # declines, keep the weights in the checked row reduction below.
-        from ._plan import primitive
+        return _rows.group_sums(x, codes, G, None)
+    return _group_transpose(x, codes, G, wv)
 
-        S = primitive(x, "transpose", wv, groups=(codes, int(G)))
+
+def _group_transpose(x: _LocalMatrix, codes: np.ndarray, G: int, wv: np.ndarray | None = None) -> np.ndarray:
+    """Indicator products and weighted scores use the checked transpose."""
+    from ._plan import primitive
+
+    if G:
+        S = primitive(x, "transpose", 1.0 if wv is None else wv, groups=(codes, int(G)))
         if S is not None:
             return S
     return _rows.group_sums(x, codes, G, wv)

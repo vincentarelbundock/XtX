@@ -402,10 +402,9 @@ class DesignColumns(_LocalMatrix):
     The parent (a :class:`Design` or a :class:`DesignCombination`) and the
     positions of the selected columns, in the requested order, repeats
     allowed. The products are those of ``np.asarray(D)[:, j]``, computed
-    from the parent: results column by column (``x.T @ Y``,
-    ``x.crossprod()``, column sums and means, :func:`design_statistic`) are
-    the parent's at the selected columns; products that mix the columns of
-    a row (``x @ B``, row sums) are the parent's
+    from the parent. Transpose products and cross-products operate on
+    the requested columns. Products that mix the columns of a row
+    (``x @ B``, row sums) are the parent's
     with coefficients that are zero for the other columns (and summed over
     a repeated column), the rows where a column left out is not finite
     (where 0 * Inf would give NaN) computed from their dense rows, a block
@@ -497,7 +496,7 @@ class DesignColumns(_LocalMatrix):
         return out
 
     def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        return (self._parent.T @ y)[self._cols]
+        return _rows.crossprod(self, y)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""
@@ -532,7 +531,10 @@ class DesignColumns(_LocalMatrix):
     def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
         from ._design import _group_sums
 
-        return _group_sums(self._parent, codes, G, wv)[:, self._cols]
+        if wv is not None or isinstance(self._parent, DesignCombination) or self._parent._scale is not None:
+            return _rows.group_sums(self, codes, G, wv)
+        # Keep the parent's summation order for plain descriptive statistics.
+        return _group_sums(self._parent, codes, G, None)[:, self._cols]
 
     def _take_rows(self, rows: np.ndarray) -> "DesignColumns":
         return DesignColumns(self._parent[rows], self._cols)

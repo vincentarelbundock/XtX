@@ -343,7 +343,8 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
     } else {
         checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
-    out <- xtx_dense_product(x, w, TRUE)
+    selected <- xtx_is_sub(x)
+    out <- if (!selected) xtx_dense_product(x, w, TRUE)
     if (!is.null(out)) {
         if (anyNA(out)) {
             out <- xtx_missing_reductions(out, x, if (!sums) as.matrix(w), reverse = reverse)
@@ -356,16 +357,18 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
         storage.mode(W) <- "double"
     }
     ## A scaled design must round its own entries before the dot product.
-    st <- if (is.null(x$scale)) xtx_struct_single(x, W)
+    st <- if (!selected && is.null(x$scale)) xtx_struct_single(x, W)
     if (!is.null(st)) {
         if (!is.matrix(W) && (is.object(W) || !is.null(dim(W)))) dim(W) <- c(n, 1L)
         out <- xtx_struct_xty(st$design, W)
     }
     if (is.null(out)) {
-        J <- as_jac(x)
+        J <- as_jac(xtx_unsub(x))
         if (!is.matrix(W)) dim(W) <- c(n, 1L)
-        kernel <- jac_kernel_ok(J)
-        out <- if (kernel) xtx_crossprod_kernel(J, W) else crossprod(xtx_jac_matrix(J), W)
+        kernel <- jac_kernel_ok(J, dense = selected && identical(getOption("matprod"), "default"))
+        out <- if (kernel) xtx_crossprod_kernel(x, W) else {
+            crossprod(if (selected) as.matrix(x) else xtx_jac_matrix(J), W)
+        }
         if ((kernel || sums || reverse) && anyNA(out)) {
             out <- xtx_missing_reductions(out, x, if (!sums) W, reverse = reverse)
         }
@@ -374,10 +377,11 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
     out
 }
 
-## With group codes, accumulate each column of W separately for each group.
+## Keep the selection on the design so every group accumulates only
+## the requested columns. Each response multiplies a completed entry.
 xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
-    ## Summing responses before multiplication can erase a residual.
-    .Call(C_xtx_jac_crossprod, J, W, codes, G, design_threads())
+    cols <- if (xtx_is_sub(J)) xtx_sub_cols(J)
+    .Call(C_xtx_jac_crossprod, xtx_unsub(J), cols, W, codes, G, design_threads())
 }
 
 ## match() compares dates and times by their text, which loses the fraction
@@ -406,7 +410,7 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
 xtx_col_sums <- function(x) {
     ## Only an unscaled column can omit the vector of ones. A row scale
     ## belongs to the entry, including any overflow before the sum.
-    st <- if (is.null(x$scale)) xtx_struct_single(x)
+    st <- if (!xtx_is_sub(x) && is.null(x$scale)) xtx_struct_single(x)
     if (!is.null(st)) {
         out <- xtx_struct_xty(st$design, NULL)[, 1L]
         names(out) <- colnames(x)
@@ -448,10 +452,7 @@ xtx_summary_method <- function(op) {
     function(x, na.rm = FALSE, dims = 1, ...) {
         xtx_no_extra_args(op, ...)
         xtx_defaults_only(na.rm, dims)
-        if (columns) {
-            out <- xtx_stat_columns(xtx_unsub(x), if (average) "mean" else "sum")
-            return(if (xtx_is_sub(x)) out[xtx_sub_cols(x)] else out)
-        }
+        if (columns) return(xtx_stat_columns(x, if (average) "mean" else "sum"))
         if (xtx_is_column(x)) {
             out <- xtx_c_rowsums(x)
             return(if (average) out / xtx_ncols(x) else out)

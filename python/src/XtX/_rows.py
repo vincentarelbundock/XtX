@@ -23,9 +23,10 @@ def dense_core(X):
 
 
 def call(D, op, a=None, grp=None, G=1):
-    from ._algebra import _jspec
+    from ._algebra import _jspec, _unsub
 
-    return _core.rows(op, _jspec(D, None), a, grp, G, n_threads())
+    parent, cols = _unsub(D)
+    return _core.rows(op, _jspec(parent, cols), a, grp, G, n_threads())
 
 
 def mult(D, B):

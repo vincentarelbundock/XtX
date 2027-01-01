@@ -1774,23 +1774,6 @@ static void reduce_product(xtx_row_design d[2], int same, xtx_row_input w, int o
     if (!xtx_row_accepted(status,1)) xtx_error("invalid row product");
 }
 
-/* A response multiplies the completed design entries. Keeping it as
-   a second matrix also gives all right-hand sides the same group order. */
-void xtx_rows_crossprod(const xtx_jrows *J, const double *w, int K, const int *grp, int G,
-                       int threads, double *out)
-{
-    if (!grp) G = 1;
-    if (!J->n || !J->p || !K || !G) {
-        xtx_clear_output(out,(xtx_len)J->p*K*G);
-        return;
-    }
-    void *mark = xtx_mark();
-    xtx_partition by = product_groups(grp,J->n,G,1);
-    xtx_row_design d[] = {xtx_row_view(J),{.matrix=w,.n=J->n,.p=K}};
-    reduce_product(d,0,(xtx_row_input){0},XTX_ROW_ORDINARY,by,threads,out);
-    xtx_release(mark);
-}
-
 /* Narrow the input once. Drop entire unrequested terms, and point
    directly to the source columns when no row decoding is required. */
 static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k)
@@ -1802,6 +1785,27 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
         x->selection = selection;
     }
     return xtx_row_view(x);
+}
+
+/* A response multiplies the completed design entries. Keeping it as
+   a second matrix also gives all right-hand sides the same group order. */
+void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
+                       const double *w, int K, const int *grp, int G,
+                       int threads, double *out)
+{
+    if (!grp) G = 1;
+    if (!cols) k = J->p;
+    if (!J->n || !k || !K || !G) {
+        xtx_clear_output(out,(xtx_len)k*K*G);
+        return;
+    }
+    void *mark = xtx_mark();
+    xtx_partition by = product_groups(grp,J->n,G,1);
+    xtx_jrows x = *J;
+    colsel selection;
+    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=J->n,.p=K}};
+    reduce_product(d,0,(xtx_row_input){0},XTX_ROW_ORDINARY,by,threads,out);
+    xtx_release(mark);
 }
 
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *cols, int k, const double *w,

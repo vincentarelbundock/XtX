@@ -185,3 +185,87 @@ def test_generated_offsets_are_positional_but_replacement_labels_are_checked():
     X.index = np.array(list("cba"))
     with pytest.raises(ValueError, match="row indexes"):
         g.T @ X
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_indicator_product_keeps_small_terms_on_borrowed_and_mapped_designs(threads):
+    XtX.options(threads=threads)
+    large = 2.**60
+    raw = np.asfortranarray([[large, 1.], [1., 1.], [-large, 1.], [5., 0.]])
+    g = XtX.design_groups(raw, [1, 1, 1, 2], levels={"key": [2, 3, 1]})
+    dense = XtX.from_array(raw)
+    mapped = XtX.from_blocks([dict(names=["x"], values=[raw[:, 0]]),
+                              dict(names=["a"], codes=[0, 0, 0, 1], positions=[0])], n=4)
+    cols = [1, 0, 0]
+    for unit in (1., 3.):
+        raw[1, 0] = unit
+        expected = np.array([[5., 0.], [0., 0.], [unit, 3.]])
+        np.testing.assert_array_equal(g.T @ raw[:, 0], expected[:, 0])
+        for x in (raw, dense, mapped):
+            np.testing.assert_array_equal(g.T @ x, expected)
+            np.testing.assert_array_equal(g.T @ x[:, cols], expected[:, cols])
+        # Unweighted descriptive statistics retain their ordered dense sum.
+        assert XtX.design_statistic(dense, "sum", by=g).values[2, 0] == 0.
+
+    raw[3, 0] = np.inf
+    expected[0, 0] = np.inf
+    for x in (dense, mapped):
+        np.testing.assert_array_equal(g.T @ x, expected)
+        np.testing.assert_array_equal(g.T @ x[:, cols], expected[:, cols])
+
+
+def test_indicator_product_checked_fallback_with_scaled_implicit_zero(monkeypatch):
+    from XtX import _plan
+
+    d = XtX.from_blocks([dict(names=["x"], values=[[2.**60, 1., -2.**60, 2.]]),
+                         dict(names=["a"], codes=[0, 0, 0, 1], positions=[0])], n=4)
+    g = XtX.design_groups(d, [1, 1, 1, 2])
+    monkeypatch.setattr(_plan, "primitive", lambda *args, **kwargs: None)
+    np.testing.assert_array_equal(g.T @ d, [[1., 3.], [2., 0.]])
+    scaled = d * np.array([1., 1., 1., np.inf])
+    np.testing.assert_array_equal(g.T @ scaled, [[1., 3.], [np.inf, np.nan]])
+
+
+def test_selected_transposes_pass_only_requested_columns(monkeypatch):
+    from XtX import _core
+
+    x = np.asfortranarray([[np.nan, 2.**60, 4., 1.], [np.inf, 1., 5., 1.],
+                           [-np.inf, -2.**60, 6., 1.], [0., 3., 7., 0.]])
+    d = XtX.from_array(x)
+    cols = [3, 1, 1]
+    g = XtX.design_groups(d, [1, 1, 1, 2], levels={"key": [2, 3, 1]})
+    u = np.array([1., 1., 1., -1.])
+    calls = []
+    rows = _core.rows
+
+    def narrow(op, spec, *args):
+        assert op == 1
+        np.testing.assert_array_equal(spec[4], cols)
+        out = rows(op, spec, *args)
+        assert out.shape[0] == len(cols)
+        calls.append(out.shape)
+        return out
+
+    with monkeypatch.context() as guard:
+        guard.setattr(_core, "rows", narrow)
+        selected = d[:, cols]
+        np.testing.assert_array_equal(selected.T @ u, [3., -2., -2.])
+        np.testing.assert_array_equal(selected.T @ np.column_stack((u, -u)), [[3., -3.], [-2., 2.], [-2., 2.]])
+        np.testing.assert_array_equal(g.T @ selected, [[0., 3., 3.], [0., 0., 0.], [3., 1., 1.]])
+        expected = [[0., -3., -3.], [0., 0., 0.], [3., 1., 1.]]
+        np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g, weights=u).values, expected)
+        np.testing.assert_array_equal(g.T @ (selected * u), expected)
+    assert calls == [(3, 1), (3, 2), (3, 3), (3, 3), (3, 3)]
+    np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g).values[2], [3., 0., 0.])
+    assert (g.T @ d[:, []]).shape == (3, 0)
+    assert (d[:, []].T @ u).shape == (0,)
+
+
+def test_selected_scores_round_scales_before_the_response():
+    d = XtX.from_array(np.array([[2., 0., np.nan]]))
+    scaled = (d * np.finfo(float).max)[:, [1, 0, 1]]
+    g = XtX.design_groups(d, [1])
+    # Moving the row scale onto the quarter would avoid the original overflow.
+    np.testing.assert_array_equal(scaled.T @ np.array([.25]), [0., np.inf, 0.])
+    np.testing.assert_array_equal(XtX.design_statistic(scaled, "sum", by=g, weights=[.25]).values,
+                                  [[0., np.inf, 0.]])

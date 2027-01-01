@@ -165,7 +165,7 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
         by$lazy <- NULL
     }
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
-    if (xtx_is_sub(x)) {
+    if (xtx_is_sub(x) && (!is.null(by) || !is.null(weights))) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
     if (xtx_is_group_name(by)) {
@@ -237,10 +237,11 @@ xtx_is_group_name <- function(by) (is.character(by) && length(by) == 1L) || inhe
 ## design, of sum()/mean() for columns (remotely one query for all of them).
 xtx_stat_columns <- function(x, stat) {
     mean <- stat == "mean"
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_colsums(x, NULL, mean))
+    if (xtx_is_remote(x)) {
+        out <- xtx_remote_colsums(xtx_unsub(x), NULL, mean)
+        return(if (xtx_is_sub(x)) out[xtx_sub_cols(x)] else out)
     }
-    if (inherits(x, "xtx_matrix")) {
+    if (inherits(x, c("xtx_matrix", "xtx_sub"))) {
         s <- xtx_col_sums(x)
         return(if (mean) s / nrow(x) else s)
     }

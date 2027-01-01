@@ -880,8 +880,9 @@ int xtx_rows_needed(const xtx_jrows *J, double times, char *need);
 void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *B, int K,
 		   int nthreads, double *o);
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
-   1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
-void xtx_rows_crossprod(const xtx_jrows *J, const double *W, int K,
+   1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. Non-NULL
+   cols narrows p to k zero-based positions, including repetitions. */
+void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 double xtx_quad_row(const int *, const double *, int, const double *, int);

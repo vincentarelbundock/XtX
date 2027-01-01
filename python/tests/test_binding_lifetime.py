@@ -1,6 +1,8 @@
 """A prepared step keeps only inputs reachable by a selectable result."""
 import gc
+import pickle
 import weakref
+from dataclasses import dataclass
 
 import numpy as np
 import pytest
@@ -33,7 +35,7 @@ def test_second_stage_releases_orders_and_unreachable_inputs(monkeypatch, source
     d.index = np.array(["a", "b", "c", "d"], dtype=object)
     groups = XtX.design_groups(d, {"a": [0, 1, 0, 1], "b": [2, 1, 2, 1]})
     y, z = np.arange(4.), np.full(4, np.nan)
-    released = [weakref.ref(d), weakref.ref(groups)]
+    released = [weakref.ref(d), weakref.ref(groups), weakref.ref(d.index), weakref.ref(d._row_selection)]
     snapshot = _groups._RowOrder.snapshot
     freeze = _prepared._freeze
     dormant = []
@@ -95,3 +97,88 @@ def test_output_selection_can_use_other_fixed_inputs_later():
     np.testing.assert_array_equal(step(b=[0.], u=np.zeros(4), outputs="score")["keys"], ["a", "b"])
     with pytest.raises(ValueError, match="non-finite"):
         step(b=[0.], u=np.zeros(4), outputs="other")
+
+
+@dataclass(unsafe_hash=True)
+class _IndexKey:
+    number: int
+
+
+def _total(X):
+    return dict(G=X.T @ X)
+
+
+def test_direct_bind_rechecks_live_pandas_labels_without_retaining_them(monkeypatch):
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"x": [1., 2., 3.]}, index=[_IndexKey(i) for i in range(3)])
+    design = XtX.from_array(frame)
+    groups = XtX.design_groups(design, [1, 1, 2])
+    owner = XtX.design_own(design)
+    plan = XtX.design_compile(_total, coefficients=None)
+
+    def unexpected(*args):
+        pytest.fail("a direct binding copied its observation labels")
+
+    monkeypatch.setattr(_groups._RowOrder, "snapshot", unexpected)
+    plain = plan.bind(design)
+    step = plan.bind(design, by=groups)
+    assert groups._aligned is None
+    # Mutating an object inside an Index leaves the Index identity unchanged.
+    design.index[0].number = 10
+    with pytest.raises(ValueError, match="row"):
+        plan.bind(design, by=groups)
+    np.testing.assert_array_equal(plain()["G"], [[14.]])
+    np.testing.assert_array_equal(step()["G"][:, 0, 0], [5., 9.])
+    np.testing.assert_array_equal(plan.bind(owner, by=groups)()["G"], step()["G"])
+
+
+def _joint(X, Z):
+    return dict(G=X.T @ Z)
+
+
+def test_independent_live_indexes_recheck_duplicate_labels():
+    pd = pytest.importorskip("pandas")
+    index = pd.Index([_IndexKey(1), _IndexKey(2)])
+    left, right = (XtX.from_array(np.ones((2, 1))) for _ in range(2))
+    left.index = right.index = index
+    plan = XtX.design_compile(_joint, designs=("X", "Z"), coefficients=None)
+    sources = {"X": left, "Z": right}
+    assert index.is_unique  # populate the pandas cache before mutation
+    step = plan.bind(sources)
+    index[1].number = 1
+    with pytest.raises(ValueError, match="duplicate"):
+        plan.bind(sources)
+    np.testing.assert_array_equal(step()["G"], [[2.]])
+
+
+@pytest.mark.parametrize("view", ["design", "selection", "combination"])
+def test_pickle_omits_generated_display_positions(view):
+    d = XtX.from_blocks([dict(names=["one"])], n=12)
+    x = d if view == "design" else d[:, [0, 0]] if view == "selection" else d + d
+    before = pickle.dumps(x)
+    positions = x.index
+    payload = pickle.dumps(x)
+    assert payload == before
+    assert x.index is positions
+    restored = pickle.loads(payload)
+    assert "index" not in vars(restored)
+    np.testing.assert_array_equal(restored.index, np.arange(12))
+    assert not restored.index.flags.writeable
+
+
+def test_pickle_preserves_selected_positions_and_explicit_replacement():
+    d = XtX.from_blocks([dict(names=["one"])], n=5)
+    generated = d.index
+    gathered = pickle.loads(pickle.dumps(d[[4, 0, 4]]))
+    assert gathered._labels is None
+    np.testing.assert_array_equal(gathered.index, [4, 0, 4])
+    assert not gathered.index.flags.writeable
+
+    d.index = generated.copy()
+    restored = pickle.loads(pickle.dumps(d))
+    assert restored._labels is restored.index
+    np.testing.assert_array_equal(restored.index, generated)
+    other = XtX.from_array(np.ones((5, 1)))
+    other.index = np.arange(5)[::-1]
+    with pytest.raises(ValueError, match="row"):
+        XtX.column_stack([restored, other])

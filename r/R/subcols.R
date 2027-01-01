@@ -4,10 +4,8 @@
 ## that reads the fields of a design fails loudly on a subset instead of
 ## reading NULL. Every operation goes to the parent:
 ##
-## * results that are column by column (crossprod(), colSums(), the
-##   statistics within groups) are those of the parent at
-##   the selected columns: each entry depends on its own columns only, so
-##   they are exact;
+## * local cross-products and column sums select columns at the row
+##   reader, keeping the requested order and repetitions;
 ## * quadratic_diagonal() lists the selected row entries only, and can
 ##   aggregate repeated rows and columns of V before the product;
 ## * %*%, rowSums() and rowMeans() take coefficients that are zero for the other
@@ -289,8 +287,11 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @export
 crossprod.xtx_sub <- xtx_crossprod_method(function(x, y) {
     is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
-    if (is_mem(x) && (is.null(y) || is_mem(y))) {
-        return(xtx_gram_block(x, y))
+    if (is_mem(x)) {
+        if (is.null(y) || is_mem(y)) return(xtx_gram_block(x, y))
+        if (is.numeric(y) || is.logical(y)) return(xtx_crossprod(x, y))
+    } else if (is_mem(y) && (is.numeric(x) || is.logical(x))) {
+        return(t(xtx_crossprod(y, x, reverse = TRUE)))
     }
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)

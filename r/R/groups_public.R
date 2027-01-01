@@ -299,7 +299,7 @@ xtx_public_membership <- function(value) {
 ## The sums within the groups of g (see design_statistic()): a G x k matrix,
 ## or a list of them for a list of groupings. A weighted mean reuses the
 ## same partition for both totals.
-xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
+xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL, checked = !is.null(weights)) {
     ## A list of groupings gives one result per membership.
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) {
@@ -343,8 +343,8 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
             return(as.matrix(xtx_group_stat(g, "sum", xtx_groups_key(g), xtx_groups_col(x, g, "x"), NULL, xtx_groups_colnames(x))))
         }
         if (!remote) xtx_groups_check(g, "by")
-        if (xtx_is_design(x)) {
-            xtx_groups_design(x, g)
+        if (xtx_is_any_design(x)) {
+            xtx_groups_design(xtx_unsub(x), g)
             if (remote) return(xtx_remote_colsums(x, g, FALSE))
             cn <- colnames(x)
         } else {
@@ -368,7 +368,7 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
         gc <- xtx_vector_groups(x, g)
         group <- xtx_c_codes(gc$codes, length(gc$levels))
     }
-    S <- if (!is.null(weights)) {
+    S <- if (checked) {
         xtx_p_checked_sums(x, group, weights)
     } else if (xtx_is_design(x)) {
         xtx_p_colsums_groups(x, list(group))[[1L]]
@@ -952,8 +952,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   in code order. The within (demeaning) transformation of a column `y` is
 #'   `y - g %*% design_statistic(y, "mean", by = g)`.
 #' * `crossprod(g, x)`: the sums of the columns of `x` within each group, a
-#'   `G x k` matrix, as `design_statistic(x, "sum", by = g)` (`x` a design
-#'   or columns).
+#'   `G x k` matrix (`x` a design or columns). In memory the product checks
+#'   for cancellation and can recover small residuals lost by the ordered
+#'   sums in `design_statistic(x, "sum", by = g)`.
 #' * `crossprod(g1, g2)`: the number of rows in each pair of groups, a sparse
 #'   `G1 x G2` [Matrix::dgCMatrix-class] (pairs with no row are not
 #'   stored). `g1` is nested in `g2` (each group of `g1` lies within one
@@ -1017,6 +1018,11 @@ crossprod.xtx_groups <- xtx_crossprod_method(function(x, y) {
         return(group_crosstab(x, y, w))
     }
     x$weights <- NULL
+    ## An indicator product uses the checked transpose. Leave unweighted
+    ## grouped statistics and rowsum() on their ordered summation path.
+    if (is.null(w) && !inherits(x$design, "xtx_remote")) {
+        return(xtx_group_sums(y, x, checked = TRUE))
+    }
     design_statistic(y, "sum", by = x, weights = w)
 })
 

@@ -442,7 +442,7 @@ class _OwnedRows(_LiveBinding):
 
     __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor", "__orders")
 
-    def __init__(self, X, fixed, *, local=False, needed=None, needed_fixed=None):
+    def __init__(self, X, fixed, *, reusable=False, needed=None, needed_fixed=None):
         fixed = _fixed_inputs(fixed)
         keys = _names(tuple(fixed), "Fixed inputs")
         self.__unnamed = X.__unnamed if isinstance(X, _OwnedRows) else not isinstance(X, Mapping)
@@ -466,7 +466,7 @@ class _OwnedRows(_LiveBinding):
                 raise ValueError("Supply at least one design.")
             matrices = tuple(unwrap(sources[k]) for k in names)
             if any(isinstance(x, RemoteDesign) for x in matrices):
-                if local:
+                if reusable:
                     raise TypeError("design_own requires local designs or numeric matrices.")
                 from ._row_sql import validate
 
@@ -477,7 +477,11 @@ class _OwnedRows(_LiveBinding):
             else:
                 from ._groups import _row_orders
 
-                self.__orders = tuple(order.snapshot() for x in matrices for order in _row_orders(x))
+                # Only design_own can be rebound. A direct bind checks the
+                # live indexes once and retains neither indexes nor tokens
+                # that would certify a mutable index on the next call.
+                self.__orders = tuple(order.snapshot() if reusable else order
+                                      for x in matrices for order in _row_orders(x))
                 copies = {}
                 matrices, counts, widths = zip(*(
                     _snapshot(x, copies=copies, active=needed is None or name in needed)
@@ -488,7 +492,7 @@ class _OwnedRows(_LiveBinding):
                 self.__anchor, self.__n = None, counts[0]
             self.__designs = dict(zip(names, matrices))
             self.__fixed = {}
-        if local and self.__designs.keys() & fixed.keys():
+        if reusable and self.__designs.keys() & fixed.keys():
             raise ValueError("Designs and fixed inputs must have distinct names.")
         for k in keys:
             # Even a dormant declaration must have the right type and length.
@@ -612,7 +616,7 @@ def design_own(X, fixed=None):
     """
     if isinstance(X, _OwnedRows):
         raise TypeError("Expected a local design or numeric matrix to snapshot.")
-    return _OwnedRows(X, fixed, local=True)
+    return _OwnedRows(X, fixed, reusable=True)
 
 
 def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, then=None):

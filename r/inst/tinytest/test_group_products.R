@@ -1,0 +1,47 @@
+library(XtX)
+
+local({
+    old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
+    on.exit(options(old))
+    a <- 2^60
+    x <- c(a, 1, -a, a, -3, -a)
+    key <- rep(c(10L, 20L), each = 3L)
+    d <- data.frame(x, f = factor(rep(c("A", "B"), each = 3L)))
+    X <- design_matrix(~ x * f, d)
+    M <- model.matrix(~ x * f, d)
+    g <- design_groups(X, data.frame(key), levels = data.frame(key = c(20L, 30L, 10L)))
+    ref <- rbind(c(3, -3, 3, -3), c(0, 0, 0, 0), c(3, 1, 0, 0))
+    dimnames(ref) <- list(c("20", "30", "10"), colnames(M))
+    w <- rep(c(-2, 4), each = 3L)
+    scaled <- ref * c(4, 0, -2)
+    j <- c(4L, 2L, 4L, 1L)
+
+    ## A grouped product recovers the residual lost by ordered addition.
+    one <- design_groups(matrix(x[1:3]), rep(1L, 3L))
+    expect_identical(as.vector(crossprod(one, x[1:3])), 1)
+    expect_identical(as.vector(design_statistic(x[1:3], "sum", by = one)), 0)
+    expect_identical(rowsum(design_matrix(M), key), rowsum(M, key))
+    expect_identical(crossprod(g, "x"), ref[, "x", drop = FALSE])
+    expect_error(crossprod(g, X[6:1, ][, j]), "row selections")
+    for (D in list(M, design_matrix(M), X)) {
+        expect_identical(crossprod(g, D), ref)
+        expect_identical(crossprod(g, D[, j]), ref[, j])
+        expect_identical(crossprod(g, D * w), scaled)
+        expect_identical(crossprod(g, (D * w)[, j]), scaled[, j])
+        expect_identical(crossprod(g * w, D), scaled)
+        expect_identical(crossprod(g, D + D), ref * 2)
+    }
+
+    ## Resolve exceptional cells in their own groups. The same column
+    ## can have a missing value in one group and a finite residual in another.
+    B <- cbind(u = c(NA_real_, 1, 1, a, -3, -a), v = c(a, 1, -a, NaN, 1, 2),
+               h = c(Inf, -Inf, 0, 1, 2, Inf))
+    want <- rbind(c(-3, NaN, Inf), c(0, 0, 0), c(NA_real_, 1, NaN))
+    dimnames(want) <- list(rownames(ref), colnames(B))
+    for (D in list(B, design_matrix(B), design_matrix(B) * 1)) {
+        got <- crossprod(g, D)
+        expect_identical(got, want)
+        expect_identical(is.nan(got), is.nan(want))
+        expect_identical(crossprod(g, D[, c(2, 1, 2)]), want[, c(2, 1, 2)])
+    }
+})

@@ -14,11 +14,15 @@ codes <- rep(1:2, 6)
 plan <- .Call(ns$C_xtx_gop_plan, D, p, 0L)
 
 ## The reducer always produces exactly one block without a grouping.
-score <- function(g, G) .Call(ns$C_xtx_jac_crossprod, D, matrix(w), g, G, 1L)
+score <- function(g, G, cols = NULL) .Call(ns$C_xtx_jac_crossprod, D, cols, matrix(w), g, G, 1L)
 expect_identical(score(NULL, 0L), score(NULL, 1L))
 expect_error(score(codes, NA_integer_), "width")
 expect_error(score(replace(codes, 1L, 0L), 2L), "group code")
-expect_error(.Call(ns$C_xtx_jac_crossprod, D, cbind(w, w), codes, .Machine$integer.max, 1L), "width")
+expect_error(.Call(ns$C_xtx_jac_crossprod, D, NULL, cbind(w, w), codes, .Machine$integer.max, 1L), "width")
+expect_error(score(NULL, 1L, c(1L, NA_integer_)), "out of range")
+expect_error(score(NULL, 1L, p + 1L), "out of range")
+expect_error(score(NULL, 1L, 0L), "out of range")
+expect_identical(dim(score(codes, 2L, integer())), c(0L, 2L))
 
 kernels <- list(
     fill = function(x) .Call(ns$C_xtx_fill, x, NULL, 1L),
@@ -36,7 +40,7 @@ kernels <- list(
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
     jac_mult = function(x) .Call(ns$C_xtx_jac_mult, x, V, NULL, 1L),
-    jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, matrix(w), NULL, 1L, 1L),
+    jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, NULL, matrix(w), NULL, 1L, 1L),
     jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, NULL, w, 1L),
     gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, 1L, 1L),
     cross = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, NULL, NULL, w, NULL, 1L, 1L),
