@@ -311,8 +311,7 @@ static inline int next_moment(moment *m, const row_panel *x, const row_panel *y)
    unit multipliers but never permute numeric operands. The nonreference
    suffix of a complete partition is usable by a reduced operand. */
 typedef struct {
-    xtx_len offset;
-    int full;
+    xtx_len offset, width;
 } moment_slot;
 
 /* Cache only offsets for an ordered pair with demonstrable sharing.
@@ -435,13 +434,16 @@ static xtx_len moment_layout(const row_panel *base, int a, int b, const xtx_len 
         if (m.factor) {
             const double *u = m.a->value ? m.a->value : m.b->value;
             const double *v = m.a->value ? m.b->value : NULL;
-            uintptr_t key[] = {(uintptr_t)m.factor, (uintptr_t)u, (uintptr_t)v};
+            /* An axis is either one exact map, or a natural partition
+               and its nonreference suffix. The wider range contains
+               the narrower one. No other encoding shares this axis. */
+            uintptr_t key[] = {(uintptr_t)m.factor->axis, (uintptr_t)u, (uintptr_t)v};
             int seen = keys.n;
             int id = xtx_keyset_id(&keys,key,3);
             moment_slot *slot = table+id;
-            if (id < seen && slot->full >= m.full)
-                pos = -1-(slot->offset+slot->full-m.full);
-            else *slot = (moment_slot){used,m.full};
+            if (id < seen && slot->width >= m.size)
+                pos = -1-(slot->offset+slot->width-m.size);
+            else *slot = (moment_slot){used,m.size};
         }
         offsets[i++] = pos;
         if (pos >= 0) used += m.size;
@@ -584,13 +586,17 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
     moment m = first_moment(x,y,slots);
     while (next_moment(&m,x,y)) {
         const row_column *a = m.a, *b = m.b;
-        if (m.diagonal && a->levels == b->levels && !a->signs && !b->signs) {
+        if (m.diagonal && !a->signs && !b->signs) {
+            /* Only the same level can be active on both sides. Each
+               side omits at most the first bucket of this axis. */
             if (m.full) out[0] = merge_cells(totals,m.offset,m.size,1);
-            for (int i = 0; i < m.factor->width; i++) {
-                double z = merge_cells(totals,m.offset+m.full+i,1,1);
-                scatter(out,width,x == y,a->col+i,b->col+i,z);
-                if (a->full) scatter(out,width,x == y,0,b->col+i,z);
-                if (b->full && a != b) scatter(out,width,x == y,a->col+i,0,z);
+            for (int k = 0; k < m.size; k++) {
+                int i = k-(int)(m.size-a->levels->width);
+                int j = k-(int)(m.size-b->levels->width);
+                double z = merge_cells(totals,m.offset+k,1,1);
+                if (i >= 0 && j >= 0) scatter(out,width,x == y,a->col+i,b->col+j,z);
+                if (a->full && j >= 0) scatter(out,width,x == y,0,b->col+j,z);
+                if (b->full && i >= 0 && a != b) scatter(out,width,x == y,a->col+i,0,z);
             }
             continue;
         }
