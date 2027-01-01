@@ -830,6 +830,9 @@ typedef struct {
    missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
+/* Input for xtx_rows_gram_sel only. Defer building the row tables
+   until we know the selected columns and the remaining row scales. */
+xtx_rows *xtx_rows_for_product(const sctx *S, int order, double na);
 int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);
 
 /* Scales reference pinned scalar or row vectors in application order.
@@ -846,6 +849,7 @@ typedef struct xtx_jrows {
     const int *gather; /* reducer only: n zero-based positions in the physical designs */
     int nd, p;
     xtx_len n;
+    int validated; /* single base passed structured checks for this call */
 } xtx_jrows;
 void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
                     const xtx_rows *d2, xtx_scales s2, xtx_scales outer);
@@ -900,7 +904,6 @@ void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int
 typedef struct xtx_jwork xtx_jwork;
 xtx_jwork *xtx_jwork_new(const xtx_jrows *J);
 int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals);
-xtx_row_design xtx_row_view(const xtx_jrows *J);
 int xtx_jrows_width(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,

@@ -418,16 +418,16 @@ static const xtx_crows *build_crows_map(const int *map, int nrc)
     return cr;
 }
 
+xtx_rows *xtx_rows_for_product(const sctx *S, int order, double na)
+{
+    xtx_rows *K = xtx_alloc(1,sizeof(*K));
+    *K = (xtx_rows){.design=*S,.n=S->n,.p=S->p,.nterm=S->nt,.order=order,.na=na};
+    return K;
+}
+
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na)
 {
-    xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
-    K->design = *S;
-    K->n = S->n;
-    K->p = S->p;
-    K->order = order;
-    K->na = na;
-    K->nterm = S->nt;
-    K->scan_work = 0.0;
+    xtx_rows *K = xtx_rows_for_product(S,order,na);
     K->term = (rterm *) xtx_alloc(S->nt > 0 ? S->nt : 1, sizeof(rterm));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
@@ -805,14 +805,6 @@ static int select_entries(const colsel *, const int *, const double *, int, int 
 int xtx_jrows_width(const xtx_jrows *J)
 {
     return J->selection ? J->selection->width : J->p;
-}
-
-xtx_row_design xtx_row_view(const xtx_jrows *J)
-{
-    xtx_row_design d = {.n=J->n,.p=xtx_jrows_width(J)};
-    if (J->selection || J->nd != 1 || J->scale[0].count || J->outer.count) d.composite = J;
-    else if (!(d.matrix = xtx_matrix_view(&J->d[0]->design))) d.entries = J->d[0];
-    return d;
 }
 
 xtx_jwork *xtx_jwork_new(const xtx_jrows *J)
@@ -1736,9 +1728,12 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
 static xtx_partition product_groups(const int *codes, xtx_len n, int G, int score)
 {
     int *normalized = NULL;
+    int omitted = 0;
     if (codes) for (xtx_len i = 0; i < n; i++) {
         int code = codes[i];
-        if (code >= (score ? 1 : 0) && code <= G) continue;
+        if (code >= 1 && code <= G) continue;
+        omitted = 1;
+        if (!score && !code) continue;
         if (score && code != INT_MIN) xtx_error("group code out of range");
         if (!normalized) {
             normalized = xtx_alloc(n,sizeof(int));
@@ -1746,7 +1741,7 @@ static xtx_partition product_groups(const int *codes, xtx_len n, int G, int scor
         }
         normalized[i] = 0;
     }
-    return xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,1);
+    return xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,omitted);
 }
 
 static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
@@ -1755,8 +1750,17 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
     int weighted = w.real != NULL;
     int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
     int product[] = {0,0,right,0};
-    int status = xtx_reduce_rows(right == 1 ? 2 : 1,d,weighted,&w,1,input,1,product,&out,threads,
-                                 by,order,NULL);
+    int count = right == 1 ? 2 : 1;
+    void *mark = xtx_mark();
+    int status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
+    if (!xtx_row_accepted(status,1) && (d[0].S || (count == 2 && d[1].S))) {
+        /* Mapped terms omit structural zeros. If an ordinary operand
+           is nonfinite, replay with every entry and the original scale
+           side. A completed overflow needs no further work. */
+        xtx_release(mark);
+        for (int j = 0; j < count; j++) d[j].validated = 0;
+        status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
+    }
     if (!xtx_row_accepted(status,1)) xtx_error("invalid row product");
 }
 
@@ -1764,13 +1768,35 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
    directly to the source columns when no row decoding is required. */
 static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k)
 {
+    /* Full ordinary products can use exactly the same base as a
+       prepared program. Build sparse row tables only when we need a
+       reader. A validated base retains no proof through another scale. */
+    int plain = !cols && x->nd == 1 && !x->scale[0].count && !x->outer.count;
+    xtx_row_design d = {.n=x->n,.p=cols ? k : x->p};
+    if (plain) {
+        const xtx_rows *r = x->d[0];
+        d.matrix = xtx_matrix_view(&r->design);
+        if (d.matrix) return d;
+        if (x->validated) {
+            d.S = &r->design;
+            d.order = r->order;
+            d.validated = 1;
+            return d;
+        }
+    }
+    for (int j = 0; j < x->nd; j++) {
+        const xtx_rows *r = x->d[j];
+        if (!r->term) x->d[j] = xtx_rows_new(&r->design,r->order,r->na);
+    }
     if (cols) {
         *selection = make_colsel(x->p,cols,k);
         *x = *needed_terms(x,NULL,x->n,selection,INFINITY,1);
         selection->sources = numeric_sources(x,selection,k);
         x->selection = selection;
     }
-    return xtx_row_view(x);
+    if (plain) d.entries = x->d[0];
+    else d.composite = x;
+    return d;
 }
 
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
