@@ -82,7 +82,8 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
             dest[j] = out+(xtx_len)S->p*k;
         }
         void *mark = xtx_mark();
-        int ok = xtx_reduce_rows(1,&d,Y ? nr : 0,inputs,nr,ops,nr,results,dest,threads,NULL,1);
+        int ok = xtx_reduce_rows(1,&d,Y ? nr : 0,inputs,nr,ops,nr,results,dest,threads,
+                                 xtx_group_membership(NULL,S->n,1,0));
         xtx_release(mark);
         if (ok != XTX_ROW_OK) return 0;
         first += nr;

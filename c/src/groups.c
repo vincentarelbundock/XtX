@@ -24,7 +24,7 @@
    index by code. */
 int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
 {
-    xtx_partition p = {c,n,1,G};
+    xtx_partition p = xtx_group_membership(c,n,G,0);
     unsigned int g = G > 0 ? (unsigned int) G : 0u;
     int ok = 1;
     if (na_ok) {
@@ -49,7 +49,7 @@ void xtx_codes_check(const int *c, xtx_len n, int G)
 static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
 		      xtx_len i0, xtx_len i1, double *o)
 {
-    xtx_partition p = {codes,n,1,G};
+    xtx_partition p = xtx_group_membership(codes,n,G,0);
     /* Contiguous row-major inputs can be read in place. Partitions of
        columns retain the original row stride. */
     if (stride) {

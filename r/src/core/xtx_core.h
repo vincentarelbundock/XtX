@@ -331,17 +331,23 @@ typedef struct {
     const int *codes;
     xtx_len n;
     int origin, domain;
+    int omit_zero;  /* selected group batches only, never an encoded reference level */
 } xtx_partition;
+
+static inline xtx_partition xtx_group_membership(const int *codes, xtx_len n, int groups, int subset)
+{
+    return (xtx_partition){codes,n,1,groups,codes && subset};
+}
 
 static inline xtx_partition xtx_membership(const sterm *t, int f, xtx_len n)
 {
-    return (xtx_partition){t->code[f],n,1-t->adj[f],t->nrc[f]};
+    return (xtx_partition){t->code[f],n,1-t->adj[f],t->nrc[f],0};
 }
 
 static inline int xtx_same_partition(xtx_partition a, xtx_partition b)
 {
     return a.codes && a.codes == b.codes && a.n == b.n &&
-        a.origin == b.origin && a.domain == b.domain;
+        a.origin == b.origin && a.domain == b.domain && a.omit_zero == b.omit_zero;
 }
 
 /* Unsigned subtraction also handles INT_MIN. Reject invalid codes before
@@ -630,7 +636,8 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
 
 /* A result is (node,left,right,root). Accumulate the root
    over rows, optionally multiplying by the left and right design rows.
-   Group codes run from 1 to G. Grouped results contain G consecutive column-major blocks.
+   Group codes run from 1 to G. In a selected group batch zero means
+   an excluded observation. Grouped results contain G consecutive column-major blocks.
    Results follow request order. All arrays remain owned by the caller. */
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
@@ -642,7 +649,7 @@ static inline int xtx_row_accepted(int status, int ordinary)
 }
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    const int *codes, int G);
+                    xtx_partition by);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;

@@ -27,7 +27,7 @@ def test_row_kernels_apply_scales():
     X = design.to_numpy()
     np.testing.assert_array_equal(_rows.mult(design, np.ones((design.p, 1))), X.sum(1)[:, None])
     np.testing.assert_array_equal(_rows.crossprod(design, np.ones((design.n, 1))), X.sum(0)[:, None])
-    np.testing.assert_array_equal(_rows.gram(design), X.T @ X)
+    np.testing.assert_array_equal(design.crossprod(), X.T @ X)
     np.testing.assert_array_equal(_rows.quad(design, np.eye(design.p)), (X**2).sum(1))
     np.testing.assert_array_equal(_rows.finite(design * [1., np.nan, 2.]), [True, False, True])
 

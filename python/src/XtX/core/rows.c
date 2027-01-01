@@ -2123,7 +2123,8 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     int product[] = {0,0,!same,0};
     xtx_row_design d[] = {{.entries=a->d[0],.n=n,.p=a->p}, {.entries=b->d[0],.n=n,.p=b->p}};
     void *mark = xtx_mark();
-    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,groups,groups ? G : 1);
+    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,
+                                 xtx_group_membership(groups,n,groups ? G : 1,1));
     xtx_release(mark);
     return xtx_row_accepted(status,1);
 }

@@ -76,6 +76,11 @@ def _borrow(designs):
     return tuple(matrices)
 
 
+def grouped_product(values, rows, cols):
+    """Each row holds one group result flattened in column order."""
+    return values.reshape(len(values), cols, rows).swapaxes(1, 2)
+
+
 def unpack(records, widths, levels, values):
     """Grouped buffers and SQL frames both store Fortran-flat results per row."""
     out = [] if levels is None else [levels]
@@ -88,7 +93,7 @@ def unpack(records, widths, levels, values):
         if left < 0:
             x = x[:, 0]
         elif right >= 0:
-            x = x.reshape(len(x), q, p).swapaxes(1, 2)
+            x = grouped_product(x, p, q)
         out.append(x[0] if levels is None else x)
         start = stop
     return tuple(out)
@@ -128,8 +133,8 @@ class RowProgram(NamedTuple):
             inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        extra = (*(groups[:2] or (None, 1)), True) if ordinary else groups[:2]
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra)
+        extra = groups[:2] or (None, 1)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:

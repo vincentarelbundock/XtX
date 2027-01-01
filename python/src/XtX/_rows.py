@@ -15,7 +15,7 @@ import numpy as np
 
 from . import _core
 
-_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE = range(5)
+_MULT, _CROSSPROD, _QUAD, _FINITE = 0, 1, 3, 4
 
 
 def dense_core(X):
@@ -37,11 +37,6 @@ def crossprod(D, W, codes=None, G=1):
     """X' W for an n x K matrix W (any values); with `codes` (1-based, one
     per row), sums within the G groups: p x (K G), column k + K g."""
     return _call(D, _CROSSPROD, np.asfortranarray(W, dtype=np.float64), codes, G)
-
-
-def gram(D, w=None):
-    """X' diag(w) X (p x p)."""
-    return _call(D, _GRAM, None if w is None else np.ascontiguousarray(w, dtype=np.float64))
 
 
 def quad(D, V):

@@ -3646,7 +3646,7 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, status, G;
+    int nd, nc, nodes, nr, threads, status, G, ordinary;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
@@ -3658,7 +3658,8 @@ static void do_rows(void *v)
 {
     rows_job *a = v;
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
-                                a->nr, a->results, a->out, a->threads, a->codes, a->G);
+                                a->nr, a->results, a->out, a->threads,
+                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->ordinary));
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3776,14 +3777,14 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     PyObject *designs, *columns, *out = NULL, *results = NULL;
     PyArrayObject *ops, *records, *codes = NULL;
     PyObject *groups = Py_None;
-    int threads, ordinary = 0;
+    int threads;
     held refs = {0};
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
     if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oip", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &ordinary)) return NULL;
+                          &groups, &job.G, &job.ordinary)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3831,7 +3832,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
     if (codes) {
-        if (PyTuple_GET_SIZE(args) != 7 || job.G < 1 || PyArray_TYPE(codes) != NPY_INT ||
+        if (PyTuple_GET_SIZE(args) < 7 || job.G < 1 || PyArray_TYPE(codes) != NPY_INT ||
             !PyArray_ISCARRAY_RO(codes) || PyArray_NDIM(codes) != 1 ||
             PyArray_DIM(codes, 0) != job.designs[0].n) goto done;
         job.codes = PyArray_DATA(codes);
@@ -3852,7 +3853,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
         }
     }
-    if (run_core(do_rows, &job) < 0 || !xtx_row_accepted(job.status, ordinary)) goto done;
+    if (run_core(do_rows, &job) < 0 || !xtx_row_accepted(job.status, job.ordinary)) goto done;
     for (int i = 0; i < job.nr; i++)
         if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;

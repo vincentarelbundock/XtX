@@ -392,7 +392,7 @@ class Groups:
     @property
     def codes(self):
         """One-based group numbers, or zero for an unmatched row."""
-        return self._codes.view()
+        return _immutable(self._codes)
 
     def __repr__(self) -> str:
         return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(self.levels)}; "
@@ -433,7 +433,7 @@ class Groups:
     def _bind(self, n, orders):
         self._check_rows(n, orders)
         labels = _group_labels(self.levels)
-        return self._sum_codes(), self.G, _objects(labels) if isinstance(labels, list) else labels.copy()
+        return _immutable(self._sum_codes()), self.G, _objects(labels) if isinstance(labels, list) else labels.copy()
 
     def _sum_codes(self) -> np.ndarray:
         if self._complete is None:

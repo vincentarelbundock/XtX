@@ -717,7 +717,7 @@ def _full_product(x, y, w, groups=()):
             w, x = x._scale, x._unscaled()
 
     if x._scale is None and (y is None or y._scale is None):
-        from ._plan import primitive
+        from ._plan import grouped_product, primitive
 
         if y is not None and x._same_base(y):
             y = None
@@ -728,7 +728,7 @@ def _full_product(x, y, w, groups=()):
         out = primitive(x, op, w, y, groups=groups)
         if out is not None:
             if groups:
-                return out.reshape(groups[1], x.p if y is None else y.p, x.p).swapaxes(1, 2)
+                return grouped_product(out, x.p, x.p if y is None else y.p)
             return out
         # Unchecked inputs require the original scales and ordinary NaN semantics.
         x, y, w = original
@@ -816,7 +816,7 @@ def crossprod(x, other, weights, by, groups, max_size):
         # Widen before adding one at the upper limit of a narrow integer dtype.
         recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
-    if m and m == G and cx is None and cy is None:
+    if m and cx is None and cy is None:
         return _full_product(X, Y, w, (codes, m))
     out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
     return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out

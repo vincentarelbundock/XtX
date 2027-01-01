@@ -548,7 +548,10 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 #undef EXPR_OP
 #undef XTX_EXPR_SIMD
         }
-        if (!p->use.covered[j] && j != p->projection && !xtx_core_all_finite(v[j],m)) return 0;
+        if (!p->use.covered[j] && j != p->projection && !xtx_core_all_finite(v[j],m)) {
+            if (!p->by.omit_zero) return 0;
+            for (int i = 0; i < m; i++) if (p->by.codes[first+i] && !isfinite(v[j][i])) return 0;
+        }
     }
     return 1;
 }
@@ -571,6 +574,7 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
     const row_panel *x = a < 0 ? NULL : panels+a, *y = b < 0 ? NULL : panels+b;
     xtx_len width = x ? p->design[a].p : 1, cols = y ? p->design[b].p : 1;
     for (int i = 0; i < m; i++) {
+        if (p->by.omit_zero && !p->by.codes[at+i]) continue;
         xtx_len g = p->by.codes ? xtx_group_at(p->by,at+i) : 0;
         xtx_len start = width*cols*g;
         if (start >= strip.end || start+width*cols <= strip.first) continue;
@@ -620,6 +624,10 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
         row_panel *x = panels+j;
         if (!x->count) continue;
         for (int i = 0; i < m; i++) {
+            if (p->by.omit_zero && !p->by.codes[at+i]) {
+                x->count[i] = 0;
+                continue;
+            }
             xtx_len pos = (xtx_len)i*d->p;
             if (x->terms) x->count[i] = xtx_row_entries(x->terms,at+i,0,x->index+pos,x->value+pos);
             else {
@@ -633,7 +641,8 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
         }
     }
     if (p->by.codes) for (int i = 0; i < m; i++)
-        if (xtx_group_at(p->by,at+i) >= (unsigned)p->by.domain) return 0;
+        if (xtx_group_at(p->by,at+i) >= (unsigned)p->by.domain &&
+            !(p->by.omit_zero && p->by.codes[at+i] == 0)) return 0;
     return evaluate_chunk(p,panels,at,m,tmp,v);
 }
 
@@ -680,8 +689,10 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                     const double *col = d->matrix+at+j*d->n;
                     xtx_dot *cells = dst+(xtx_len)j*p->by.domain;
                     if (p->by.codes) {
-                        for (int i = 0; i < m; i++)
+                        for (int i = 0; i < m; i++) {
+                            if (p->by.omit_zero && !p->by.codes[at+i]) continue;
                             xtx_dot_add(cells+xtx_group_at(p->by,at+i),w[i],col[i],1);
+                        }
                     } else {
                         xtx_dot sum = *cells;
                         for (int i = 0; i < m; i++) xtx_dot_add(&sum,w[i],col[i],1);
@@ -1010,16 +1021,17 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    const int *codes, int G)
+                    xtx_partition by)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by={codes,0,1,G},.out=out,.threads=threads,.projection=-1};
+                  .results=results,.by=by,.out=out,.threads=threads,.projection=-1};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
+    const int *codes = by.codes;
+    int G = by.domain;
     if (!codes && nr == 1 && results[1] == XTX_ROW_OUTPUT && ops[3*results[3]] == XTX_EXPR_ETA)
         p.projection = results[3];
     xtx_len n = d[0].n, width = 0;
-    p.by.n = n;
-    if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
+    if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S && !d[j].entries) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
@@ -1175,7 +1187,7 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    const int *codes, int G)
+                    xtx_partition by)
 {
     /* A formula consisting of one untransformed real variable already
        contains the whole column-major matrix. Borrow it for this call.
@@ -1196,7 +1208,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G);
+    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by);
     /* Only a complete single output can be returned with infinite cells. */
     return nr > 1 && status == XTX_ROW_OVERFLOW ? XTX_ROW_DECLINED : status;
 }

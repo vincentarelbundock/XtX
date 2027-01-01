@@ -292,11 +292,13 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
                                      : allocVector(REALSXP,shape.rows);
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
-    int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G);
-    if (!xtx_row_accepted(status,asLogical(ordinary) == TRUE)) goto decline;
+    int direct = asLogical(ordinary) == TRUE;
+    xtx_partition partition = xtx_group_membership(by,d[0].n,G,direct);
+    int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),partition);
+    if (!xtx_row_accepted(status,direct)) goto decline;
     /* Ordinary grouped products use the native p x q x G layout.
        Prepared results present groups as rows of a G x (p*q) matrix. */
-    if (by && G > 1 && asLogical(ordinary) != TRUE) for (int i = 0; i < nr; i++) {
+    if (by && G > 1 && !direct) for (int i = 0; i < nr; i++) {
         int width = ncols(VECTOR_ELT(out,i));
         if (width == 1) continue;
         SEXP value = PROTECT(allocMatrix(REALSXP,G,width));

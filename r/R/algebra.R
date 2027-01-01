@@ -1049,9 +1049,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
         if (anyNA(by)) {
             stop(xtx_groups_na_msg("by"), call. = FALSE)
         }
-        if (!is.null(y)) {
-            xtx_groups_aligned(NULL, n, c(xtx_group_views(xtx_unsub(x)), xtx_group_views(xtx_unsub(y))))
-        }
+        xtx_groups_aligned(NULL, n, c(xtx_group_views(xtx_unsub(x)), xtx_group_views(xtx_unsub(y))))
         gc <- xtx_vector_codes(by)
         codes <- gc$codes
         G <- length(gc$levels)
@@ -1096,7 +1094,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
     s <- xtx_gram_sides(x, y)
     out <- NULL
-    if (m && m == G && is.null(s$cx) && is.null(s$cy)) {
+    if (m && is.null(s$cx) && is.null(s$cy)) {
         by <- list(codes = cg, keys = seq_len(m))
         out <- xtx_gram_matrix(s$X, s$Y, weights, n, by)
         if (!is.null(out)) dim(out) <- c(p, q, m)
@@ -1523,23 +1521,19 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
     ## parent for duplicates unless explicitly requested.
     direct <- is.null(B) && (!is.null(cx) || !is.null(cy)) && xtx_direct_numeric(x) &&
         !isTRUE(getOption("xtx.dedup"))
-    if (is.null(B) && !direct && xtx_safe_scale(w)) {
+    ## Summing signed weights before multiplying can lose a residual.
+    ## Full products keep the original inputs for the checked reducer.
+    if (is.null(B) && is.null(w) && !direct && (!is.null(cx) || !is.null(cy))) {
         cost <- xtx_row_cost(A)
-        work <- if (full) cost^2 else cost * cost * na * nb / max(1, ncol(x))^2 + cost
+        work <- cost * cost * na * nb / max(1, ncol(x))^2 + cost
         g <- xtx_dedup_groups(A, codes, cost = work)
         if (!is.null(g)) {
-            w <- as.vector(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
+            w <- as.double(tabulate(g$map, nbins = length(g$first)))
             rows <- g$first
             if (!is.null(codes)) codes <- codes[rows]
         }
     }
-    ## rows of no group (a batch of groups): left out of the pass
-    if (!is.null(codes) && any(codes == 0L)) {
-        keep <- which(codes != 0L)
-        rows <- if (is.null(rows)) keep else rows[keep]
-        codes <- codes[keep]
-        w <- w[keep]
-    }
+    ## Code zero denotes an excluded row in both native product paths.
     .Call(C_xtx_jac_gram_sel, A, B, if (is.null(cx)) NULL else as.integer(cx),
           if (sym || is.null(cy)) NULL else as.integer(cy), w, rows, codes, as.integer(G), design_threads())
 }
