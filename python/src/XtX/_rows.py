@@ -43,7 +43,7 @@ def crossprod(D, W, codes=None, G=1):
 
 def totals(x, codes=None, G=1, weights=None):
     """Column totals, indicator products and mean denominators share one checked transpose."""
-    from ._algebra import _unsub
+    from ._algebra import DesignCombination, _unsub
     from ._design import Design
     from ._plan import primitive
 
@@ -61,20 +61,40 @@ def totals(x, codes=None, G=1, weights=None):
         return result.reshape(G, d.p)
 
     parent, cols = _unsub(x)
-    a = parent._matrix_view() if isinstance(parent, Design) else None
-    if a is not None and a.shape != parent.shape:
-        raise ValueError("The stored matrix no longer matches the design dimensions.")
+    parts = parent._parts if isinstance(parent, DesignCombination) else ((parent, parent._scale),)
+    matrices = []
+    convert = False
+    for d, _ in parts:
+        a = d._matrix_view() if d._scale is None else d._unscaled()._matrix_view()
+        if a is not None:
+            if a.shape != d.shape:
+                raise ValueError("The stored matrix no longer matches the design dimensions.")
+            convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
+        matrices.append(a)
     if not x.n or not x.p:
         out = np.zeros((G, x.p))
-    elif a is None or (a.dtype == np.float64 and a.flags.f_contiguous and a.flags.aligned):
+    elif not convert:
         out = total(x)
     else:
-        # Convert at most one dense block or one whole column at a time.
+        # Convert one panel per distinct base. The row kernel still rounds
+        # each scale, the sum of the two entries and any outer scales in order.
         width = _core.block_rows(x.n)
 
+        def block(i, columns):
+            a = matrices[i]
+            # A structured partner in a mixed pair supplies only this panel.
+            data = a[:, columns] if a is not None else np.asarray(parts[i][0][:, columns])
+            return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
+
         def panel(j):
-            data = a[:, j if cols is None else cols[j]]
-            return total(Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A"))))
+            columns = j if cols is None else cols[j]
+            left = block(0, columns)
+            if len(parts) == 1:
+                left._scale = parent._scale
+                return total(left)
+            (_, s), (_, t) = parts
+            right = left if matrices[0] is matrices[1] else block(1, columns)
+            return total(DesignCombination([(left, s), (right, t)], parent._outer, _checked=True))
 
         if x.p <= width:
             out = panel(slice(None))

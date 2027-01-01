@@ -1124,13 +1124,22 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
 
 def _statistic_matrix(x):
     """Borrow numerical arrays for one reduction, converting only the active panel."""
+    names = None
     if type(x) in (list, tuple):
         x = np.asanyarray(x)
     if not isinstance(x, _LocalMatrix) and np.ndim(x) == 1:
-        x = x.to_frame() if hasattr(x, "to_frame") else np.asanyarray(x)[:, None]
+        # A Series has observation labels. Index.to_frame() would invent
+        # labels from the values themselves and could even add columns.
+        index = getattr(x, "index", None)
+        if index is not None and not callable(index) and hasattr(x, "to_frame"):
+            x = x.to_frame()
+        else:
+            if getattr(x, "name", None) is not None:
+                names = [str(x.name)]
+            x = np.asanyarray(x)[:, None]
     if type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "biuf" and np.can_cast(x.dtype, np.float64):
-        return Design(dense=x.view())
-    return from_array(x)
+        return Design(dense=x.view(), names=names)
+    return from_array(x, names=names)
 
 
 def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
