@@ -6,7 +6,6 @@ import pytest
 from _frames import design_matrix
 
 from XtX import _core
-from XtX._plan import primitive_matrices
 
 N = 600
 FORMULAS = ["~ x", "~ 0 + x", "~ x * f", "~ 0 + f:x", "~ z + h", "~ g * h", "~ x + I(x**2) + b", "~ 1", "~ f * h * x",
@@ -133,5 +132,5 @@ def test_factors_that_share_their_codes_and_order_of_components():
         for b, q in terms:
             C, D = _core.Design(N, p, a), _core.Design(N, q, b)
             A, B = _core.fill(C, 1), _core.fill(D, 1)
-            near(primitive_matrices((C, D), "cross", None, 1), A, B)
-            near(primitive_matrices((C, D), "mixed", w, 1), A, B, w)
+            near(_core.gram_sel(C, D, None, None, 1, 1).T, A, B)
+            near(_core.gram_sel(C, D, w, None, 1, 1).T, A, B, w)

@@ -58,27 +58,15 @@ def _row_operand(x):
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
 
 
-def _borrow(designs):
-    """Borrow local matrices for the duration of one call."""
-    matrices = []
-    for d in designs:
-        if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
-            return None
-        matrix = d._matrix_view()
-        if matrix is not None and matrix.flags.f_contiguous:
-            matrices.append(matrix)
-        elif d._verdict():
-            # Native term descriptors imply validated components. A borrowed
-            # column can change between calls, even through a read-only view.
-            matrices.append(d._core_design())
-        else:
-            return None
-    return tuple(matrices)
-
-
-def grouped_product(values, rows, cols):
-    """Each row holds one group result flattened in column order."""
-    return values.reshape(len(values), cols, rows).swapaxes(1, 2)
+def _borrow(d):
+    """Bind the local design of a single ordinary row instruction."""
+    if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
+        return None
+    matrix = d._matrix_view()
+    if matrix is not None and matrix.flags.f_contiguous:
+        return (matrix,)
+    # A borrowed column can change even through a read-only view.
+    return (d._core_design(),) if d._verdict() else None
 
 
 def unpack(records, widths, levels, values):
@@ -93,7 +81,7 @@ def unpack(records, widths, levels, values):
         if left < 0:
             x = x[:, 0]
         elif right >= 0:
-            x = grouped_product(x, p, q)
+            x = x.reshape(len(x), q, p).swapaxes(1, 2)
         out.append(x[0] if levels is None else x)
         start = stop
     return tuple(out)
@@ -120,8 +108,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), shapes=(), ordinary=False, omit_zero=False, scale_left=False,
-                layout_cache=None):
+                *, sources=(), shapes=(), ordinary=False, layout_cache=None):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -141,8 +128,7 @@ class RowProgram(NamedTuple):
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         extra = groups[:2] or (None, 1)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra,
-                                 ordinary, omit_zero, scale_left, layout_cache)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, layout_cache)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
@@ -153,20 +139,15 @@ class RowProgram(NamedTuple):
         return unpack(records, widths, _copy_labels(levels), values)
 
 
-def primitive_matrices(matrices, op, value, threads, groups=(), *, omit_zero=False, scale_left=False):
-    """A single instruction on already bound matrices."""
-    if op == "quadratic":
-        value = value.ravel(order="F")
-    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups,
-                                  ordinary=True, omit_zero=omit_zero, scale_left=scale_left)
-    return None if ans is None else ans[0]
-
-
-def primitive(X, op, value, Y=None, *, groups=(), omit_zero=False, scale_left=False):
-    matrices = _borrow((X,) if Y is None else (X, Y))
+def primitive(X, op, value):
+    """A single instruction on one ordinary local design."""
+    matrices = _borrow(X)
     if matrices is None:
         return None
-    return primitive_matrices(matrices, op, value, n_threads(), groups, omit_zero=omit_zero, scale_left=scale_left)
+    if op == "quadratic":
+        value = value.ravel(order="F")
+    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, n_threads(), ordinary=True)
+    return None if ans is None else ans[0]
 
 
 def decode_rows(ids):

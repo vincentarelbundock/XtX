@@ -18,8 +18,7 @@ check_cap <- function(D, levels, numeric_width, contrasts) {
     expect_false(scan(sums - 1)[[2L]])
     expect_true(scan(sums)[[2L]])
     expect_true(ok(Inf))
-    size <- XtX:::xtx_struct_info(D)
-    expect_equal(size$width, sum(numeric_width))
+    expect_equal(.Call(XtX:::C_xtx_struct_info, D), sum(numeric_width))
 }
 d <- data.frame(f = factor(rep(1:3, 2)), x = 1:6, z = 6:1)
 d$u <- I(cbind(d$x, d$z))

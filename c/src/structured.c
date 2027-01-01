@@ -149,12 +149,6 @@ void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
     T->ns = clamp_int(ns * nnc);
 }
 
-void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc)
-{
-    xtx_core_term_numeric(T, var, NULL, nnc);
-    T->inum[T->nn - 1] = x;
-}
-
 void xtx_core_term_end(sterm *T)
 {
     double L, kc, ns, stride;

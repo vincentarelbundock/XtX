@@ -1370,31 +1370,24 @@ xtx_ct_matrix <- function(ct, nr, nc) {
 
 ## Dot completed entries with the weights or a constant one. An explicit
 ## row scale has already rounded each entry before this product.
-## The native selection and the ordinary primitive both return p entries
-## per group. R exposes groups as rows and an ungrouped total as a vector.
+## R exposes groups as rows and an ungrouped total as a vector.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
     n <- NROW(x)
     p <- NCOL(x)
     G <- group$G %||% 1L
     design <- xtx_is_any_design(x)
-    direct <- if (design) !xtx_is_sub(x) && !xtx_is_comb(x) else is.double(x) || p == 1L
-    S <- NULL
+    direct <- if (design) jac_kernel_ok(xtx_unsub(x), dense = TRUE) else is.double(x) || p == 1L
     if (!n || !p) {
-        S <- matrix(0, p, G)
+        S <- matrix(0, G, p)
     } else if (direct) {
         if (!design) {
             if (is.object(x)) x <- unclass(x)
             if (!is.double(x)) storage.mode(x) <- "double"
         }
-        if (!is.null(group)) group$keys <- seq_len(G)
-        S <- xtx_primitive(x, "transpose", weights %||% 1, by = group)
-    }
-    ## Selections and scales use the row reader for the same operation.
-    if (is.null(S) && design && jac_kernel_ok(as_jac(xtx_unsub(x)), dense = TRUE)) {
-        S <- xtx_crossprod_kernel(x, weights, group$codes, G)
-    }
-    if (is.null(S)) {
-        if (!design && direct) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
+        S <- xtx_crossprod_kernel(if (design) x else list(dense = x), weights, group$codes, G)
+        if (p == 1L || G == 1L) dim(S) <- c(G, p) else S <- t(S)
+        S <- xtx_replay_sums(x, S, group$codes, weights)
+    } else {
         ## Convert integer and logical matrices or expand unsupported
         ## designs one column at a time, keeping matrix missing-value rules.
         S <- matrix(0, G, p)
@@ -1402,14 +1395,6 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
             column <- if (design) xtx_p_columns(x, j) else .subset(x, seq_len(n), j, drop = FALSE)
             S[, j] <- xtx_p_checked_sums(column, group, weights)
         }
-    } else {
-        if (p == 1L || G == 1L) {
-            dim(S) <- c(G, p)
-        } else {
-            dim(S) <- c(p, G)
-            S <- t(S)
-        }
-        S <- xtx_replay_sums(x, S, group$codes, weights)
     }
     if (!is.null(group)) return(S)
     stats::setNames(S[1L, ], colnames(x))

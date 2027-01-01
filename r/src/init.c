@@ -92,7 +92,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
     /* 3fya */
-    {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
     {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 4},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 1},

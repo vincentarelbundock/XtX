@@ -1,5 +1,4 @@
-## The contraction of the core's moments with the contrasts into finished
-## products (src/contract.c): X'Y, X B and diag(X V X'),
+## Transpose products, predictions and quadratic diagonals
 ## against the dense matrix, for several contrasts, weights and K > 1.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -41,9 +40,9 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         B <- matrix(rnorm(2 * p), p)
         V <- matrix(rnorm(p * p), p)
         ## X'Y: a vector, K = 3, and the column sums
-        expect_true(close_rel(XtX:::xtx_struct_xty(st, Y1), crossprod(X, Y1)))
-        expect_true(close_rel(XtX:::xtx_struct_xty(st, Y3), crossprod(X, Y3)))
-        expect_true(close_rel(XtX:::xtx_struct_xty(st, NULL), crossprod(X, rep(1, n))))
+        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, Y1), crossprod(X, Y1)))
+        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, Y3), crossprod(X, Y3)))
+        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, NULL), crossprod(X, rep(1, n))))
         ## X B, and with no column of B
         expect_true(close_rel(XtX:::xtx_struct_mult(st, B), X %*% B))
         expect_equal(dim(XtX:::xtx_struct_mult(st, B[, integer(), drop = FALSE])), c(n, 0L))
@@ -73,7 +72,7 @@ D <- design_matrix(f, d)
 st <- XtX:::xtx_struct_single(XtX:::as_jac(D))$design
 Y <- matrix(rnorm(2 * n), n)
 options(xtx.threads = 2L)
-a <- XtX:::xtx_struct_xty(st, Y)
-b <- XtX:::xtx_struct_xty(st, Y)
+a <- XtX:::xtx_crossprod_kernel(st, Y)
+b <- XtX:::xtx_crossprod_kernel(st, Y)
 expect_identical(a, b)
 options(op)

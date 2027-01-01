@@ -55,58 +55,6 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
     xtx_release(mark);
 }
 
-/* Bind each response as a score without copying its rows. An implicit
-   column of ones and a supplied vector of ones must use the same sum.
-   A contiguous response matrix can use the rectangular BLAS path. */
-static int row_scores(const sctx *S, const double *Y, int K, int order, int threads, double *out)
-{
-    xtx_row_design d = {.S=S, .n=S->n, .p=S->p, .order=order, .validated=1};
-    xtx_row_input inputs[XTX_EXPR_MAX];
-    int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
-    double *dest[XTX_EXPR_MAX];
-    for (int first = 0; first < K; ) {
-        int nr = K-first < XTX_EXPR_MAX ? K-first : XTX_EXPR_MAX;
-        for (int j = 0; j < nr; j++) {
-            int k = first+j;
-            if (Y) inputs[j] = (xtx_row_input){Y+S->n*k,NULL,S->n};
-            int op[] = {Y ? XTX_EXPR_INPUT : XTX_EXPR_ONE, Y ? j : -1, -1};
-            int score[] = {j,0,-1,j};
-            memcpy(ops+3*j,op,sizeof(op));
-            memcpy(results+XTX_RESULT_WORDS*j,score,sizeof(score));
-            dest[j] = out+(xtx_len)S->p*k;
-        }
-        void *mark = xtx_mark();
-        int ok = xtx_reduce_rows(1,&d,Y ? nr : 0,inputs,nr,ops,nr,results,dest,threads,
-                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY,NULL);
-        xtx_release(mark);
-        if (!xtx_row_accepted(ok,1)) return 0;
-        first += nr;
-        if (first < K && xtx_check_interrupt) xtx_check_interrupt();
-    }
-    return 1;
-}
-
-void xtx_core_xty(const sctx *S, const double *Y, int K, int order, int nthreads, double *out)
-{
-    if (!Y) K = 1;
-    if (!S->n || !S->p || !K) {
-        xtx_clear_output(out,(xtx_len)S->p*K);
-        return;
-    }
-    if (!(K > 1 && xtx_matrix_view(S)) && row_scores(S,Y,K,order,nthreads,out)) return;
-
-    /* A true matrix pair can use GEMM. On decline preserve complete
-       row entries rather than building a second set of factor tables. */
-    void *mark = xtx_mark();
-    xtx_row_design d[] = {{.S=S,.n=S->n,.p=S->p,.order=order},
-                          {.matrix=Y,.n=S->n,.p=K}};
-    int op[] = {XTX_EXPR_ONE,-1,-1}, result[] = {0,0,Y ? 1 : -1,0};
-    int status = xtx_reduce_rows(Y ? 2 : 1,d,0,NULL,1,op,1,result,&out,nthreads,
-                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY,NULL);
-    xtx_release(mark);
-    if (!xtx_row_accepted(status,1)) xtx_error("invalid transpose product");
-}
-
 /* ------------------------------------------------------------------------
    X B
    ------------------------------------------------------------------------ */

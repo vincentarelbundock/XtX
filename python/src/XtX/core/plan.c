@@ -206,20 +206,9 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
     return pos+3*p.nodes;
 }
 
-/* Ordinary calls are closed expressions with symbolic extents. Compile
-   their graphs once instead of encoding the executor layout in two hosts.
-   Outside slots are X, the numerical argument, and optionally Y. */
-static const struct {
-    const char *name;
-    int inputs, length, graph[6];
-} primitives[] = {
-    {"gram",      1, 3, {XTX_OP_CROSS,-1,-1}},
-    {"cross",     3, 3, {XTX_OP_CROSS,-1,-3}},
-    {"project",   2, 5, {XTX_OP_PRODUCT,-1,-2, XTX_OP_MAP,0}},
-    {"quadratic", 2, 5, {XTX_OP_QUADRATIC,-1,-2, XTX_OP_MAP,0}},
-    {"transpose", 2, 3, {XTX_OP_CROSS,-1,-2}},
-    {"weighted",  2, 6, {XTX_EXPR_MUL,-1,-2, XTX_OP_CROSS,-1,0}},
-    {"mixed",     3, 6, {XTX_EXPR_MUL,-3,-2, XTX_OP_CROSS,-1,0}}
+/* Ordinary row maps use the same two inputs as their compiled forms. */
+static const struct { const char *name; int op; } primitives[] = {
+    {"project", XTX_OP_PRODUCT}, {"quadratic", XTX_OP_QUADRATIC}
 };
 
 const char *xtx_primitive_name(int i)
@@ -230,6 +219,7 @@ const char *xtx_primitive_name(int i)
 int xtx_primitive_code(int i, int *out)
 {
     if (!xtx_primitive_name(i) || !out) return 0;
-    const int args[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_DESIGN};
-    return xtx_plan(primitives[i].length,primitives[i].graph,primitives[i].inputs,args,1,out,NULL);
+    const int args[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR};
+    const int graph[] = {primitives[i].op, -1, -2, XTX_OP_MAP, 0};
+    return xtx_plan(5,graph,2,args,1,out,NULL);
 }

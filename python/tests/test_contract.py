@@ -57,9 +57,9 @@ def test_contracted_products_match_dense(data, formula):
     V = rng.normal(size=(p, p))
     w = rng.uniform(0.5, 2, n)
     grp = rng.integers(1, 8, n).astype(np.int32)
-    assert close(_ops.xty(D, Y1), X.T @ Y1)
-    assert close(_ops.xty(D, Y3), X.T @ Y3)
-    assert close(_ops.xty(D, None), X.sum(axis=0)[:, None])
+    assert close(D.T @ Y1, X.T @ Y1)
+    assert close(D.T @ Y3, X.T @ Y3)
+    assert close(D.sum(), X.sum(axis=0))
     assert close(_ops.mult(D, B), X @ B)
     assert close(_ops.mult(D, B[:, :1]), X @ B[:, :1])
     assert close(_ops.quad(D, V), np.sum((X @ V) * X, axis=1))
@@ -82,8 +82,8 @@ def test_contracted_products_threads(data):
     old = XtX.options()["threads"]
     try:
         XtX.options(threads=2)
-        a = _ops.xty(D, Y)
-        b = _ops.xty(D, Y)
+        a = D.T @ Y
+        b = D.T @ Y
     finally:
         XtX.options(threads=old)
     assert np.array_equal(a.view(np.int64), b.view(np.int64))

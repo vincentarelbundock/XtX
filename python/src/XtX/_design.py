@@ -178,17 +178,7 @@ class _LocalMatrix(MatrixProtocol):
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
-        return self._product(b, vec, transpose=False)
-
-    def _product(self, b, vec, *, transpose):
-        """Kernels take matrices. A vector input alone drops the final axis."""
-        if isinstance(self, Design):
-            out = _ops.product(self, "transpose" if transpose else "project", b, vec)
-            if out is not None:
-                return out
-        else:
-            b = np.asfortranarray(b)
-        out = self._tmatmul(b) if transpose else self._matmul(b)
+        out = self._matmul(b)
         return out[:, 0] if vec else out
 
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
@@ -793,14 +783,13 @@ class Design(_LocalMatrix):
     # Products
     # ------------------------------------------------------------------
 
-    def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        if self._dense is not None and self._scale is None:
-            return self._dense.T @ y
-        if self._scale is None and self._verdict() and _core.all_finite(y):
-            return _ops.xty(self, y)
-        return _rows.crossprod(self, y)
-
     def _matmul(self, b: np.ndarray) -> np.ndarray:
+        if b.shape[1] == 1 and self._scale is None:
+            from ._plan import primitive
+
+            out = primitive(self, "project", b[:, 0])
+            if out is not None:
+                return out[:, None]
         if self._scale is None:
             if self._dense is not None:
                 return self._dense @ b
@@ -920,7 +909,8 @@ class Transposed(TransposedMatrix):
             return D.crossprod(Y)
         _check_labels(D, Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
-        return D._product(y, vec, transpose=True)
+        out = _rows.crossprod(D, y)
+        return out[:, 0] if vec else out
 
 
 # ----------------------------------------------------------------------

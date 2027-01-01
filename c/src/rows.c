@@ -1771,7 +1771,7 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
     /* Full ordinary products can use exactly the same base as a
        prepared program. Build sparse row tables only when we need a
        reader. A validated base retains no proof through another scale. */
-    int plain = !cols && x->nd == 1 && !x->scale[0].count && !x->outer.count;
+    int plain = !cols && !x->gather && x->nd == 1 && !x->scale[0].count && !x->outer.count;
     xtx_row_design d = {.n=x->n,.p=cols ? k : x->p};
     if (plain) {
         const xtx_rows *r = x->d[0];
@@ -1814,6 +1814,36 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     xtx_release(mark);
 }
 
+/* For a structured base, multiple scores can share the factor
+   decoder. Bind the original response columns in bounded batches.
+   A dense pair can instead use the rectangular matrix product. */
+static int row_scores(const xtx_row_design *d, const double *Y, int K, int threads, double *out)
+{
+    xtx_row_input inputs[XTX_EXPR_MAX];
+    int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
+    double *dest[XTX_EXPR_MAX];
+    for (int first = 0; first < K; ) {
+        int nr = K-first < XTX_EXPR_MAX ? K-first : XTX_EXPR_MAX;
+        for (int j = 0; j < nr; j++) {
+            int k = first+j;
+            inputs[j] = (xtx_row_input){Y+d->n*k,NULL,d->n};
+            int op[] = {XTX_EXPR_INPUT,j,-1};
+            int score[] = {j,0,-1,j};
+            memcpy(ops+3*j,op,sizeof(op));
+            memcpy(results+XTX_RESULT_WORDS*j,score,sizeof(score));
+            dest[j] = out+(xtx_len)d->p*k;
+        }
+        void *mark = xtx_mark();
+        int ok = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
+                                 xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
+        xtx_release(mark);
+        if (!xtx_row_accepted(ok,1)) return 0;
+        first += nr;
+        if (first < K && xtx_check_interrupt) xtx_check_interrupt();
+    }
+    return 1;
+}
+
 /* A column sum is a transpose product with the implicit unit column.
    An explicit response multiplies the completed design entries. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
@@ -1833,17 +1863,19 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     xtx_partition by = product_groups(grp,n,G,1);
     xtx_jrows x = *J;
     colsel selection;
-    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
     if (gather) {
         /* Select columns on the source. Apply row indices at the reader,
            including during replay. No copy of the gathered matrix. */
         x.gather = gather;
-        x.n = n;
-        d[0] = (xtx_row_design){.n=n,.p=k,.composite=&x};
     }
+    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
+    x.n = d[0].n = n;
     if (!w && K != 1) xtx_error("a unit response has one column");
-    /* A vector response is a score, including when it is implicit.
-       Keep a matrix of responses as the second design. */
+    if (!grp && K > 1 && d[0].S && row_scores(d,w,K,threads,out)) {
+        xtx_release(mark);
+        return;
+    }
+    /* Otherwise keep the response matrix as the second design. */
     xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
     reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
     xtx_release(mark);

@@ -23,27 +23,6 @@ QUAD_CAP = _core.TABLE_CAP
 CHUNK = _core.DENSE_CHUNK
 
 
-def product(D, op, B, vec):
-    """Use a rectangular contraction for multiple dense responses."""
-    if D._scale is not None or (D._dense is not None and not D._dense.flags.f_contiguous):
-        return None
-    from ._plan import primitive, primitive_matrices
-
-    if B.shape[1] != 1:
-        matrix = D._matrix_view()
-        if op == "transpose" and matrix is not None and D.n and D.p and B.shape[1]:
-            return primitive_matrices((matrix, B), "cross", None, D._threads())
-        return None
-
-    out = primitive(D, op, B[:, 0])
-    return out if out is None or vec else out[:, None]
-
-
-def xty(D, Y):
-    """X'Y (p x K); Y None: the column sums (p x 1)."""
-    return _core.contract_xty(D._core_design(), Y, D._threads())
-
-
 def mult(D, B):
     """X B (n x K), B p x K."""
     return _core.contract_mult(D._core_design(), B, D._threads())

@@ -208,8 +208,7 @@ SEXP xtx_struct_scans(SEXP x)
     return out;
 }
 
-/* The entries of a row, used for sparse crossproducts.
-   Structured eligibility has already checked the term dimensions. */
+/* Validate the shape of an unbound design without reading values. */
 SEXP xtx_struct_info(SEXP x)
 {
     /* Check borrowed shapes without converting or binding observations. */
@@ -314,24 +313,6 @@ SEXP xtx_response_restore(SEXP a, SEXP mask)
 }
 
 /* ---- finished products (the contraction is in core/contract.c) ---- */
-
-/* X'Y (p x K), Y an n x K double matrix or vector; NULL: the column sums. */
-SEXP xtx_contract_xty(SEXP x, SEXP Y_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    int K = 1;
-    const double *Y = NULL;
-    if (Y_ != R_NilValue) {
-	if (!isReal(Y_) || nrows(Y_) != S.n) error("non-conformable arguments");
-	K = ncols(Y_);
-	Y = REAL_RO(Y_);
-    }
-    SEXP out = PROTECT(allocMatrix(REALSXP, S.p, K));
-    xtx_core_xty(&S, Y, K, XTX_ROWS_SEQUENTIAL, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
-}
 
 /* X B (n x K), B a p x K double matrix. */
 SEXP xtx_contract_mult(SEXP x, SEXP B_, SEXP nthreads_)

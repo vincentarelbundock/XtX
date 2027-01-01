@@ -200,13 +200,12 @@ local({
     expect_identical(as.vector(crossprod(design_matrix(M), design_matrix(N) * w, by = c(1L, 1L))),
                      as.vector(base::crossprod(M, N * w)))
 
-    ## Ordinary execution alone cannot turn a zero code into an omission.
-    run <- function(control) {
-        .Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),
-              c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, control, NULL)
-    }
-    expect_null(run(TRUE))
-    expect_identical(as.vector(run(c(TRUE, TRUE))[[1L]]), 3)
+    ## A direct transpose requires complete membership. Only a selected
+    ## grouped product can omit a row by recoding it to zero.
+    expect_null(.Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),
+                      c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, TRUE, NULL))
+    g <- crossprod(design_matrix(matrix(1, 2, 1)), weights = c(3, 4), by = 1:2, groups = 1L)
+    expect_identical(as.vector(g), 3)
 })
 
 local({

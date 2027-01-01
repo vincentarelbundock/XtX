@@ -34,32 +34,13 @@ def mult(D, B):
     return call(D, _MULT, np.asfortranarray(B, dtype=np.float64))
 
 
-def crossprod(D, W, codes=None, G=1):
-    """X' W, with None for a column of ones. Groups occupy successive blocks of columns."""
-    if W is not None:
-        W = np.asfortranarray(W, dtype=np.float64)
-    return call(D, _CROSSPROD, W, codes, G)
-
-
-def totals(x, codes=None, G=1, weights=None):
-    """Column totals, indicator products and mean denominators share one checked transpose."""
+def crossprod(x, W, codes=None, G=1):
+    """X' W. A unit response is implicit. Each group occupies successive columns."""
     from ._algebra import DesignCombination, _unsub
     from ._design import Design
-    from ._plan import primitive
 
-    vector = isinstance(x, np.ndarray) and x.ndim == 1
-    if isinstance(x, np.ndarray):
-        x = Design(dense=x[:, None] if vector else x.view())
-    groups = () if codes is None else (codes, int(G))
-
-    def total(d):
-        result = primitive(d, "transpose", 1.0 if weights is None else weights, groups=groups)
-        if result is None:
-            # Selections, scales and sums of designs resolve their row entries
-            # before applying a separate weight. Unit weights need no array.
-            return crossprod(d, weights, codes, G).T
-        return result.reshape(G, d.p)
-
+    if W is not None:
+        W = np.asfortranarray(W, dtype=np.float64)
     parent, cols = _unsub(x)
     parts = parent._parts if isinstance(parent, DesignCombination) else ((parent, parent._scale),)
     matrices = []
@@ -71,37 +52,46 @@ def totals(x, codes=None, G=1, weights=None):
                 raise ValueError("The stored matrix no longer matches the design dimensions.")
             convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
         matrices.append(a)
-    if not x.n or not x.p:
-        out = np.zeros((G, x.p))
-    elif not convert:
-        out = total(x)
-    else:
-        # Convert one panel per distinct base. The row kernel still rounds
-        # each scale, the sum of the two entries and any outer scales in order.
-        width = _core.block_rows(x.n)
+    if not convert or not x.n or not x.p:
+        return call(x, _CROSSPROD, W, codes, G)
 
-        def block(i, columns):
-            a = matrices[i]
-            # A structured partner in a mixed pair supplies only this panel.
-            data = a[:, columns] if a is not None else np.asarray(parts[i][0][:, columns])
-            return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
+    # Convert a bounded panel of each distinct base, retaining every scale
+    # and addition in order. The native result uses column-major order.
+    width = _core.block_rows(x.n)
 
-        def panel(j):
-            columns = j if cols is None else cols[j]
-            left = block(0, columns)
-            if len(parts) == 1:
-                left._scale = parent._scale
-                return total(left)
-            (_, s), (_, t) = parts
-            right = left if matrices[0] is matrices[1] else block(1, columns)
-            return total(DesignCombination([(left, s), (right, t)], parent._outer, _checked=True))
+    def block(i, columns):
+        a = matrices[i]
+        data = a[:, columns] if a is not None else np.asarray(parts[i][0][:, columns])
+        return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
 
-        if x.p <= width:
-            out = panel(slice(None))
-        else:
-            out = np.empty((G, x.p))
-            for j in range(0, x.p, width):
-                out[:, j:j+width] = panel(slice(j, j+width))
+    def panel(j):
+        columns = j if cols is None else cols[j]
+        left = block(0, columns)
+        if len(parts) == 1:
+            left._scale = parent._scale
+            return call(left, _CROSSPROD, W, codes, G)
+        (_, s), (_, t) = parts
+        right = left if matrices[0] is matrices[1] else block(1, columns)
+        combo = DesignCombination([(left, s), (right, t)], parent._outer, _checked=True)
+        return call(combo, _CROSSPROD, W, codes, G)
+
+    if x.p <= width:
+        return panel(slice(None))
+    k = 1 if W is None or W.ndim == 1 else W.shape[1]
+    out = np.empty((x.p, G * k), order="F")
+    for j in range(0, x.p, width):
+        out[j:j + width] = panel(slice(j, j + width))
+    return out
+
+
+def totals(x, codes=None, G=1, weights=None):
+    """Column totals, indicator products and mean denominators share one checked transpose."""
+    from ._design import Design
+
+    vector = isinstance(x, np.ndarray) and x.ndim == 1
+    if isinstance(x, np.ndarray):
+        x = Design(dense=x[:, None] if vector else x.view())
+    out = crossprod(x, weights, codes, G).T
     if vector:
         out = out[:, 0]
     return out[0] if codes is None else out

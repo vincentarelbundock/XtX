@@ -389,8 +389,6 @@ void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int l
    dense algorithm). */
 const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
-/* The same with integers, INT_MIN for a missing one: xtx_core_fill() alone reads them. */
-void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
 void xtx_core_term_intercept(sterm *T, int off);
@@ -775,9 +773,6 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
    matrices (sterm.cm), one Kronecker mode at a time.  Scratch is
    xtx_alloc()ed.  A matrix is column-major. */
 
-/* out = X'Y (p x K); Y n x K, or NULL: the column sums of X (K = 1). */
-void xtx_core_xty(const sctx *S, const double *Y, int K, int order, int nthreads, double *out);
-
 /* o = X B (n x K), B p x K. */
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
 
@@ -830,7 +825,7 @@ typedef struct {
    missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
-/* Input for xtx_rows_gram_sel only. Defer building the row tables
+/* For xtx_rows_crossprod and xtx_rows_gram_sel. Defer building row tables
    until we know the selected columns and the remaining row scales. */
 xtx_rows *xtx_rows_for_product(const sctx *S, int order, double na);
 int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);

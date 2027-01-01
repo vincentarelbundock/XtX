@@ -924,29 +924,6 @@ static int threads_of(int requested)
     return requested > 0 ? requested : 1;
 }
 
-/* An optional float64 matrix with n rows (NULL for None): Fortran order. */
-static int optional_matrix(PyObject *o, Py_ssize_t n, PyArrayObject **out, int *K)
-{
-    *out = NULL;
-    *K = 0;
-    if (o == Py_None) return 0;
-    PyArrayObject *a = as_array(o, NPY_FLOAT64, 1, 1);
-    if (!a) return -1;
-    if (!PyArray_NDIM(a) || PyArray_DIM(a, 0) != n) {
-	Py_DECREF(a);
-	PyErr_SetString(PyExc_ValueError, "one row per row of the design");
-	return -1;
-    }
-    if (PyArray_NDIM(a) == 2 && PyArray_DIM(a, 1) > INT_MAX) {
-	Py_DECREF(a);
-	PyErr_SetString(PyExc_OverflowError, "too many response columns");
-	return -1;
-    }
-    *K = PyArray_NDIM(a) == 2 ? (int) PyArray_DIM(a, 1) : 1;
-    *out = a;
-    return 0;
-}
-
 /* ------------------------------------------------------------------------
    Kernels
    ------------------------------------------------------------------------ */
@@ -1009,29 +986,29 @@ fail_py:
     return NULL;
 }
 
-static PyObject *py_struct_ok(PyObject *self, PyObject *args)
+static int structural_verdict(const design *D, double cap)
 {
-    double cap;
-    const design *D;
-    xtx_scan *scans = NULL;
-    int ok = 0;
-    if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
-    scans = (xtx_scan *) PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
-    if (!scans) { PyErr_NoMemory(); goto fail; }
+    xtx_scan *scans = PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
+    if (!scans) { PyErr_NoMemory(); return -1; }
     /* Keep the shared cache under the GIL. The kernel only writes to
        call-local scans while other threads can use the same design. */
     for (int i = 0; i < D->nvar; i++)
         if (D->buffers[i].scan) scans[i] = D->buffers[i].scan->facts;
     ok_job job = {&D->S, cap, scans, 0};
-    if (run_core(do_ok, &job) < 0) goto fail;
-    for (int i = 0; i < D->nvar; i++)
+    int status = run_core(do_ok, &job);
+    if (status == 0) for (int i = 0; i < D->nvar; i++)
         if (D->buffers[i].scan && scans[i].state) D->buffers[i].scan->facts = scans[i];
-    ok = job.ok;
     PyMem_Free(scans);
-    return PyLong_FromLong(ok);
-fail:
-    PyMem_Free(scans);
-    return NULL;
+    return status < 0 ? -1 : job.ok;
+}
+
+static PyObject *py_struct_ok(PyObject *self, PyObject *args)
+{
+    double cap;
+    const design *D;
+    if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
+    int ok = structural_verdict(D, cap);
+    return ok < 0 ? NULL : PyLong_FromLong(ok);
 }
 
 static PyObject *py_all_finite(PyObject *self, PyObject *args)
@@ -1110,7 +1087,7 @@ static void scales_free(py_scales *s)
 typedef struct {
     const design *D, *D2;
     Py_ssize_t n;
-    int p;
+    int p, validated;
     PyArrayObject *cols;
     py_scales left, right, outer;
 } jspec;
@@ -1166,12 +1143,30 @@ static int jspec_build(jspec *J, PyObject *spec)
     return 0;
 }
 
-/* Build the row representation within the current core allocation arena. */
-static void jspec_rows(const jspec *A, xtx_jrows *J)
+/* A product may use the full unscaled base once its weight has been
+   resolved in C. Derive any proof from the actual buffers, never from
+   a caller's flag. The two sides may share one call-local verdict. */
+static int product_base(jspec *x, const jspec *other)
 {
-    xtx_rows *R = xtx_rows_new(&A->D->S, XTX_ROWS_FORMULAIC, NAN);
-    xtx_rows *R2 = A->D2 ? xtx_rows_new(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
+    if (!x->n || !x->p || x->D2 || x->cols || xtx_matrix_view(&x->D->S)) return 0;
+    if (other && !other->cols && !other->D2 && other->D == x->D)
+        x->validated = other->validated;
+    else {
+        int ok = structural_verdict(x->D, XTX_TABLE_CAP);
+        if (ok < 0) return -1;
+        x->validated = ok > 0;
+    }
+    return 0;
+}
+
+/* A product constructs full row entries only if its selected view needs them. */
+static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
+{
+    xtx_rows *(*make)(const sctx *, int, double) = product ? xtx_rows_for_product : xtx_rows_new;
+    xtx_rows *R = make(&A->D->S, XTX_ROWS_FORMULAIC, NAN);
+    xtx_rows *R2 = A->D2 ? make(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
     xtx_jrows_init(J, R, A->left.data, R2, A->right.data, A->outer.data);
+    J->validated = A->validated;
 }
 
 /* The row-entry kernels (xtx_rows_*), for designs the structured kernels
@@ -1233,7 +1228,7 @@ static void do_rows_op(void *v)
     rows_op_job *a = v;
     xtx_len n = a->X->n;
     xtx_jrows J;
-    jspec_rows(a->X, &J);
+    jspec_rows(a->X, &J, a->op == 1);
     const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
     int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
@@ -1317,6 +1312,8 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
+    if (op == 1 && K && G && !X.left.data.count && !X.outer.data.count &&
+        product_base(&X, NULL) < 0) goto fail;
     if (p || (op != 1 && op != 6)) {
 	rows_op_job job = {&X, op, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
@@ -1336,18 +1333,13 @@ fail:
     return NULL;
 }
 
-/* gram_sel(a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
-   row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b: joint
-   rows and the selected columns (jspec); b
-   None: B = A, symmetric when a's cols are also b's (cols_b None with b
-   None).  w, grp: None or one value per row (grp int32, 1 .. G; another
-   value leaves the row out).  Returns na x nb, or G x na x nb with grp
-   (C order, each group's block an F-ordered na x nb matrix). */
+/* X' diag(w) Y, optionally by group. A missing Y uses the same view
+   of X, including its scales and selected columns. */
 typedef struct {
     jspec *A, *B;
     int na, nb, G, T;
     const double *w;
-    const int *grp, *cb;  /* cb: other columns of A (B NULL), or NULL */
+    const int *grp;
     double *out;
 } gram_sel_job;
 
@@ -1359,7 +1351,7 @@ static void do_needed(void *v)
 {
     needed_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->J, &J);
+    jspec_rows(a->J, &J, 0);
     xtx_rows_needed(&J, a->times, a->need);
 }
 
@@ -1395,7 +1387,7 @@ static void do_subset(void *v)
     subset_job *a = v;
     if (a->design) {
         xtx_jrows J;
-        jspec_rows(a->design, &J);
+        jspec_rows(a->design, &J, 0);
         xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->threads, a->out);
     } else {
         double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
@@ -1453,9 +1445,9 @@ static void do_gram_sel(void *v)
     gram_sel_job *a = v;
     jspec *A = a->A, *B = a->B;
     xtx_jrows JA, JB;
-    jspec_rows(A, &JA);
-    if (B) jspec_rows(B, &JB);
-    const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
+    jspec_rows(A, &JA, 1);
+    if (B) jspec_rows(B, &JB, 1);
+    const int *cb = B && B->cols ? PyArray_DATA(B->cols) : NULL;
     xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
 		      B ? &JB : NULL, cb, a->nb,
 		      a->w, a->grp, a->G, a->T, a->out);
@@ -1464,11 +1456,11 @@ static void do_gram_sel(void *v)
 static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 {
     int G, nthreads;
-    PyObject *a_o, *b_o, *w_o, *grp_o, *cb_o = Py_None, *out = NULL;
+    PyObject *a_o, *b_o, *w_o, *grp_o, *out = NULL;
     jspec A, B;
     int hasB = 0;
-    PyArrayObject *w = NULL, *grp = NULL, *cb = NULL;
-    if (!PyArg_ParseTuple(args, "OOOOii|O", &a_o, &b_o, &w_o, &grp_o, &G, &nthreads, &cb_o)) return NULL;
+    PyArrayObject *w = NULL, *grp = NULL;
+    if (!PyArg_ParseTuple(args, "OOOOii", &a_o, &b_o, &w_o, &grp_o, &G, &nthreads)) return NULL;
     memset(&B, 0, sizeof(B));
     if (jspec_build(&A, a_o) < 0) { jspec_free(&A); return NULL; }
     Py_ssize_t n = A.n;
@@ -1477,43 +1469,39 @@ static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 	if (jspec_build(&B, b_o) < 0) goto fail;
 	if (B.n != n) { PyErr_SetString(PyExc_ValueError, "designs of different sizes"); goto fail; }
     }
-    /* b None with other columns of A (cb_o): the same rows, not symmetric */
-    if (!hasB && cb_o != Py_None) {
-        cb = column_selection(cb_o, A.p);
-        if (!cb) goto fail;
-    }
     if (w_o != Py_None) {
 	w = as_array(w_o, NPY_FLOAT64, 0, 1);
 	if (!w) goto fail;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
     if (grp_o != Py_None) {
-	grp = as_array(grp_o, NPY_INT32, 0, 1);
+	grp = index_buffer(grp_o, 1);
 	if (!grp) goto fail;
 	if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
 	if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
     } else G = 1;
     {
 	int na = A.cols ? (int) PyArray_SIZE(A.cols) : A.p;
-	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : (cb ? (int) PyArray_SIZE(cb) : na);
+	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : na;
 	npy_intp dims3[3] = {G, nb, na}, dims2[2] = {nb, na};
 	/* C order G x nb x na: each group's block is an F-ordered na x nb
 	   matrix; transposed back by the caller */
 	out = grp ? PyArray_EMPTY(3, dims3, NPY_FLOAT64, 0) : PyArray_EMPTY(2, dims2, NPY_FLOAT64, 0);
 	if (!out) goto fail;
-	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads),
+	if (na && nb && G && (product_base(&A, NULL) < 0 ||
+                               (hasB && product_base(&B, &A) < 0))) goto fail;
+        gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads),
 			    w ? (const double *) PyArray_DATA(w) : NULL,
 			    grp ? (const int *) PyArray_DATA(grp) : NULL,
-			    cb ? (const int *) PyArray_DATA(cb) : NULL,
 			    (double *) PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_gram_sel, &job) < 0) goto fail;
     }
-    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb);
+    Py_XDECREF(w); Py_XDECREF(grp);
     jspec_free(&A);
     if (hasB) jspec_free(&B);
     return out;
 fail:
-    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb); Py_XDECREF(out);
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(out);
     jspec_free(&A);
     if (hasB) jspec_free(&B);
     return NULL;
@@ -1561,38 +1549,8 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
    Finished products (the contraction is in core/contract.c)
    ------------------------------------------------------------------------ */
 
-typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job;
-static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, XTX_ROWS_FORMULAIC, a->T, a->o); }
 typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
-
-/* contract_xty(design, Y, threads): X'Y (p x K); Y None: the column sums. */
-static PyObject *py_contract_xty(PyObject *self, PyObject *args)
-{
-    int nthreads, K;
-    PyObject *Y_o, *out = NULL;
-    PyArrayObject *Y = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &Y_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!Y) K = 1;
-    npy_intp dims[2] = {p, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cxty_job job = {&D->S, Y ? (const double *) PyArray_DATA(Y) : NULL, K, threads_of(nthreads),
-			(double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cxty, &job) < 0) goto fail;
-    }
-    Py_XDECREF(Y);
-    return out;
-fail:
-    Py_XDECREF(Y);
-    Py_XDECREF(out);
-    return NULL;
-}
 
 /* contract_mult(design, B, threads): X B (n x K), B p x K. */
 static PyObject *py_contract_mult(PyObject *self, PyObject *args)
@@ -3550,7 +3508,7 @@ static PyObject *py_layout_cache(PyObject *self, PyObject *ignored)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, status, G, ordinary, omit_zero, scale_left;
+    int nd, nc, nodes, nr, threads, status, G, ordinary;
     xtx_layouts *layouts;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
@@ -3564,8 +3522,8 @@ static void do_rows(void *v)
     rows_job *a = v;
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
                                 a->nr, a->results, a->out, a->threads,
-                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->omit_zero),
-                                a->scale_left ? XTX_ROW_SCALE_LEFT : a->ordinary ? XTX_ROW_ORDINARY : XTX_ROW_STRICT,
+                                xtx_group_membership(a->codes,a->designs[0].n,a->G,0),
+                                a->ordinary ? XTX_ROW_ORDINARY : XTX_ROW_STRICT,
                                 a->layouts);
 }
 
@@ -3689,10 +3647,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|OipppO", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|OipO", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &job.ordinary, &job.omit_zero, &job.scale_left, &capsule)) return NULL;
-    if ((job.scale_left && !job.ordinary) || (job.omit_zero && groups == Py_None)) Py_RETURN_NONE;
+                          &groups, &job.G, &job.ordinary, &capsule)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3862,7 +3819,7 @@ static void do_many(void *v)
 {
     many_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->J, &J);
+    jspec_rows(a->J, &J, 0);
     xtx_rows_gram_many(&J, a->w, a->B, a->k, a->T, a->out);
 }
 
@@ -4314,7 +4271,7 @@ static PyMethodDef methods[] = {
     {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
-    {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
+
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},

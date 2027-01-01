@@ -61,27 +61,6 @@ xtx_contr_rows <- function(m, i) {
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
 
-## The cost estimate depends only on the setup, including the widths of
-## numeric matrix variables. Keep a distinct key from older serialized
-## designs that cached full contrast matrices and column maps.
-xtx_struct_info <- function(d) {
-    xtx_memo(attr(xtx_layout(d), "xtx_shared") %||% d$cache, "struct_cost", {
-        list(width = .Call(C_xtx_struct_info, d))
-    })
-}
-
-## The C core routes transpose products through its checked row reducer.
-## Coefficient tables are still useful for predictions with several responses.
-
-## t(X) %*% Y, Y an n x K finite matrix (a vector: one column).
-## Y NULL: a column of ones (column sums, without reading a vector of ones).
-xtx_struct_xty <- function(d, Y) {
-    if (!is.null(Y) && !is.double(Y)) {
-        storage.mode(Y) <- "double"
-    }
-    .Call(C_xtx_contract_xty, d, Y, design_threads())
-}
-
 ## X %*% B, B a p x K finite matrix.
 xtx_struct_mult <- function(d, B) {
     if (!is.double(B)) {

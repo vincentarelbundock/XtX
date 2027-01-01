@@ -82,7 +82,7 @@ def test_checked_raw_sums_agree_with_a_wrapped_matrix():
 
 
 def test_raw_indicator_products_use_checked_integer_sums_across_layouts(monkeypatch):
-    from XtX import _core, _plan
+    from XtX import _core, _rows
 
     # Each large pair surrounds a small integer that a left fold can lose.
     large = 2**54
@@ -92,15 +92,15 @@ def test_raw_indicator_products_use_checked_integer_sums_across_layouts(monkeypa
     levels = [1, 3, 2]
     groups = XtX.design_groups(x, key, levels={"key": levels})
     panels = []
-    original = _plan.primitive_matrices
+    original = _rows.dense_core
 
-    def track(matrices, *args, **kwargs):
-        panels.append(matrices[0])
-        return original(matrices, *args, **kwargs)
+    def track(matrix):
+        panels.append(matrix)
+        return original(matrix)
 
     # Exercise multiple strips without allocating a large test matrix.
     monkeypatch.setattr(_core, "block_rows", lambda _: 2)
-    monkeypatch.setattr(_plan, "primitive_matrices", track)
+    monkeypatch.setattr(_rows, "dense_core", track)
     for y in (x, np.asfortranarray(x), x[:, ::-1], np.asfortranarray(x, dtype=np.int64)):
         expected = np.array([[sum(map(int, col)) for col in y[key == k].T] for k in levels])
         panels.clear()
@@ -214,13 +214,10 @@ def test_indicator_product_keeps_small_terms_on_borrowed_and_mapped_designs(thre
         np.testing.assert_array_equal(g.T @ x[:, cols], expected[:, cols])
 
 
-def test_indicator_product_checked_fallback_with_scaled_implicit_zero(monkeypatch):
-    from XtX import _plan
-
+def test_indicator_product_with_scaled_implicit_zero():
     d = XtX.from_blocks([dict(names=["x"], values=[[2.**60, 1., -2.**60, 2.]]),
                          dict(names=["a"], codes=[0, 0, 0, 1], positions=[0])], n=4)
     g = XtX.design_groups(d, [1, 1, 1, 2])
-    monkeypatch.setattr(_plan, "primitive", lambda *args, **kwargs: None)
     np.testing.assert_array_equal(g.T @ d, [[1., 3.], [2., 0.]])
     scaled = d * np.array([1., 1., 1., np.inf])
     np.testing.assert_array_equal(g.T @ scaled, [[1., 3.], [np.inf, np.nan]])

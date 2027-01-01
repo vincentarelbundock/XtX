@@ -16,7 +16,7 @@ def run(d, columns, ops, *results):
     program = RowProgram((-1,), tuple(-2 - i for i in range(len(columns))),
                          np.array(results, dtype=np.intc), code)
     outside = (d, *columns)
-    matrices = _borrow((unwrap(d),))
+    matrices = _borrow(unwrap(d))
     if matrices is None:
         return None
     values = program.execute(matrices, lambda i: outside[-1 - i], XtX.options()["threads"])

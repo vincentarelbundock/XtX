@@ -336,12 +336,9 @@ def test_selected_stack_omits_unused_scaled_terms_and_rebases_repeats(monkeypatc
     np.testing.assert_array_equal(out.crossprod(), ref.T @ ref)
 
 
-def test_weighted_group_fallback_preserves_cancellation_and_implicit_zeros(monkeypatch):
-    from XtX import _plan
-
+def test_weighted_group_preserves_cancellation_and_implicit_zeros():
     d = XtX.from_blocks([dict(names=["x"], values=[[2.**54, 1., -2.**54]]),
                          dict(names=["b"], codes=[0, 1, 1], positions=[1])], n=3)
-    monkeypatch.setattr(_plan, "primitive", lambda *args, **kwargs: None)
     for weights, expected in ((np.ones(3), [[1., 2.]]), ([np.inf, 1., 1.], [[np.inf, np.nan]])):
         result = XtX.design_statistic(d, "sum", by=[0, 0, 0], weights=weights)
         np.testing.assert_array_equal(result.values, expected)

@@ -340,9 +340,6 @@ class DesignCombination(_LocalMatrix):
     def _matmul(self, b: np.ndarray) -> np.ndarray:
         return _rows.mult(self, b) if self.p else np.zeros((self.n, b.shape[1]))
 
-    def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        return _rows.crossprod(self, y)
-
     def to_numpy(self) -> np.ndarray:
         """The dense matrix with any outer scale applied to the joint rows."""
         if self.p == 0 or self.n == 0:
@@ -434,9 +431,6 @@ class DesignColumns(_LocalMatrix):
     def _matmul(self, b: np.ndarray) -> np.ndarray:
         return _rows.mult(self, b)
 
-    def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        return _rows.crossprod(self, y)
-
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""
         out = np.empty((self.n, self.p))
@@ -502,9 +496,7 @@ def _jspec(x: Any, cols: Any, bind=_core_design) -> tuple:
 
 def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
               G: int = 1) -> np.ndarray:
-    """X[:, cx]' diag(w) Y[:, cy] (y None: X; cx, cy None: all the columns) for designs or combinations in
-    memory, from the row entries of the selected columns only (core/rows.c, ``xtx_rows_gram_sel``); with
-    ``codes`` (int32, one per row, 1..G, 0 leaves a row out) the G blocks, a (G, nx, ny) array."""
+    """Pass both views intact. C resolves weights, symmetry and the product kernel."""
     # Preserve base identity for this call, including the borrowed parts
     # of a combination. The native symmetry check still compares scales
     # and column selections. No borrowed handle survives the product.
@@ -518,47 +510,12 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         bases.append((d, handle))
         return handle
 
+    if y is None and cy is not None:
+        y = x
     a = _jspec(x, cx, bind)
     b = None if y is None else _jspec(y, cy, bind)
-    # With one design the right side uses the same columns unless
-    # the caller selected a different block.
-    cb = None
-    if y is None and cy is not None and not np.array_equal(cx, cy):
-        cb = np.ascontiguousarray(cy, dtype=np.int32)
-    wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
-    grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
-    out = _core.gram_sel(a, b, wv, grp, int(G), n_threads(), cb)
+    out = _core.gram_sel(a, b, w, codes, int(G), n_threads())
     return out.swapaxes(-2, -1)
-
-
-def _full_product(x, y, w, groups=(), *, omit_zero=False):
-    """Translate complete products to the same operations as prepared functions."""
-    if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
-        return _gram_sel(x, None, y, None, w, *groups)
-
-    from ._plan import grouped_product, primitive
-
-    # Only one multiplier can be a primitive weight. The native row
-    # reader sees both ordered chains, so it can also recognize a single
-    # weight applied to another view of the same already-scaled design.
-    left, right = x._scale, (x if y is None else y)._scale
-    if isinstance(left, tuple) or isinstance(right, tuple) or sum(v is not None for v in (left, right, w)) > 1:
-        return _gram_sel(x, None, y, None, w, *groups)
-    same = y is None or x._same_base(y)
-    weight = left if left is not None else right if right is not None else w
-    a = x if left is None else x._unscaled()
-    b = None
-    if not same:
-        b = y if right is None else y._unscaled()
-    if weight is None:
-        op = "gram" if b is None else "cross"
-    else:
-        op = "weighted" if b is None else "mixed"
-    out = primitive(a, op, weight, b, groups=groups, omit_zero=omit_zero,
-                    scale_left=left is not None and right is None)
-    if out is None:
-        return _gram_sel(x, None, y, None, w, *groups)
-    return grouped_product(out, a.p, a.p if b is None else b.p) if groups else out
 
 
 def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
@@ -580,8 +537,6 @@ def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
 
 def crossprod(x, other, weights, by, groups, max_size):
     """Dispatch all local Gram, rectangular and grouped products."""
-    if other is None and by is None and groups is None and not isinstance(x, DesignColumns):
-        return _full_product(x, None, _as_weights(weights, x.n, x))
     from ._remote import _RemoteRows
 
     if isinstance(other, _RemoteRows):
@@ -602,16 +557,10 @@ def crossprod(x, other, weights, by, groups, max_size):
         codes, G = _group_codes(by, x, other, weights)
     w = _as_weights(weights, x.n, x if by is None else None)
     X, cx = _unsub(x)
-    Y, cy = (None, cx) if other is None else _unsub(other)
-    if Y is X:
-        Y = None
-        if cy is None and cx is not None:  # (all the columns of the same design: not the symmetric product)
-            cy = np.arange(X.p)
-    nx, ny = x.p, (x.p if other is None else other.p)
+    Y, cy = (None, None) if other is None else _unsub(other)
     if by is None:
-        if cx is None and cy is None:
-            return _full_product(X, Y, w)
         return _gram_sel(X, cx, Y, cy, w)
+    nx, ny = x.p, (x.p if other is None else other.p)
     if groups is None:
         m = G
     else:
@@ -633,6 +582,4 @@ def crossprod(x, other, weights, by, groups, max_size):
         # Widen before adding one at the upper limit of a narrow integer dtype.
         recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
-    if m and cx is None and cy is None:
-        return _full_product(X, Y, w, (codes, m), omit_zero=groups is not None)
     return _gram_sel(X, cx, Y, cy, w, codes, m)

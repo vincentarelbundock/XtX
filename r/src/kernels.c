@@ -27,7 +27,7 @@
    while the kernels use the coerced variables. */
 typedef struct {
     sctx S[2];
-    xtx_rows *rows[2];
+    SEXP base[2];
     xtx_jrows J;
 } rjac;
 
@@ -55,8 +55,12 @@ static SEXP jac_part(sctx *S, SEXP x)
 {
     SEXP m = TYPEOF(x) == VECSXP ? xtx_field(x, "dense") : R_NilValue;
     if (isNull(m)) return build_sctx(S, x);
-    if (!isMatrix(m) || !isReal(m) || isObject(m)) error("Invalid dense matrix.");
-    int n = nrows(m), p = ncols(m);
+    /* A checked sum can wrap a plain column without attaching dimensions
+       and copying it. A dense design itself must still contain a matrix. */
+    if (!isReal(m) || isObject(m) || (!isMatrix(m) && (isArray(m) || isObject(x))))
+        error("Invalid dense matrix.");
+    xtx_len n = isMatrix(m) ? nrows(m) : XLENGTH(m);
+    int p = isMatrix(m) ? ncols(m) : 1;
     if (n < 0 || p < 0 || XLENGTH(m) != (R_xlen_t) n * p) error("Invalid dense matrix.");
     S->n = n; S->p = p; S->nt = p != 0;
     S->t = (sterm *) R_alloc(1, sizeof(sterm));
@@ -68,28 +72,49 @@ static SEXP jac_part(sctx *S, SEXP x)
     return m;
 }
 
-static SEXP build_jac(rjac *R, SEXP x)
+/* A product can use the underlying terms directly. Share a base between
+   operands only by identity, while both lists of inputs stay protected. */
+static SEXP bind_jac(rjac *R, SEXP x, int product, const rjac *previous)
 {
     SEXP first = TYPEOF(x) == VECSXP ? xtx_field(x, "design") : R_NilValue;
-    SEXP second = isNull(first) ? R_NilValue : xtx_field(x, "design2");
+    R->base[0] = isNull(first) ? x : first;
+    R->base[1] = isNull(first) ? R_NilValue : xtx_field(x, "design2");
     SEXP keep = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(keep, 0, jac_part(&R->S[0], isNull(first) ? x : first));
+    const xtx_rows *rows[2] = {NULL, NULL};
+    int nd = isNull(R->base[1]) ? 1 : 2;
+    for (int i = 0; i < nd; i++) {
+        if (i && R->base[i] == R->base[0]) {
+            rows[i] = rows[0];
+            R->S[i] = R->S[0];
+        } else if (previous) {
+            for (int j = 0; j < previous->J.nd; j++) {
+                if (R->base[i] != previous->base[j]) continue;
+                rows[i] = previous->J.d[j];
+                R->S[i] = previous->S[j];
+                break;
+            }
+        }
+        if (!rows[i]) {
+            SET_VECTOR_ELT(keep, i, jac_part(&R->S[i], R->base[i]));
+            rows[i] = product ? xtx_rows_for_product(&R->S[i], XTX_ROWS_SEQUENTIAL, NA_REAL)
+                              : xtx_rows_new(&R->S[i], XTX_ROWS_SEQUENTIAL, NA_REAL);
+        }
+    }
     xtx_len n = R->S[0].n;
-    R->rows[0] = xtx_rows_new(&R->S[0], XTX_ROWS_SEQUENTIAL, NA_REAL);
-    R->rows[1] = NULL;
     xtx_scales a = {0}, b = {0}, outer = {0};
     if (!isNull(first)) a = xtx_scale_operands(xtx_field(x, "scale"), n);
-    if (!isNull(second)) {
-        SET_VECTOR_ELT(keep, 1, jac_part(&R->S[1], second));
-        if (R->S[1].n != n || R->S[1].p != R->S[0].p)
-            error("internal error: designs of different sizes");
-        R->rows[1] = xtx_rows_new(&R->S[1], XTX_ROWS_SEQUENTIAL, NA_REAL);
+    if (nd == 2) {
         b = xtx_scale_operands(xtx_field(x, "scale2"), n);
         outer = xtx_scale_operands(xtx_field(x, "outer"), n);
     }
-    xtx_jrows_init(&R->J, R->rows[0], a, R->rows[1], b, outer);
+    xtx_jrows_init(&R->J, rows[0], a, rows[1], b, outer);
     UNPROTECT(1);
     return keep;
+}
+
+static SEXP build_jac(rjac *R, SEXP x)
+{
+    return bind_jac(R, x, 0, NULL);
 }
 
 static const int *rows_ptr(SEXP rows)
@@ -144,13 +169,21 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP nthreads_)
     return out;
 }
 
+/* A validated base is eligible only if the core can use it as is
+   after resolving scales. Dense matrices need no structured checks. */
+static int product_layout_ok(const rjac *R)
+{
+    return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
+}
+
 /* t(J[rows,cols]) %*% W for a matrix, a vector or NULL (a column of ones).
    Within groups returns k x (K * G), with k = length(cols) or p for NULL.
    A non-finite weight lists every column (0 * NA is NA in the dense product). */
 SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
+    PROTECT(bind_jac(&R, x, isNull(rows), NULL));
+    if (isNull(cols) && isNull(rows)) R.J.validated = product_layout_ok(&R);
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
     R_xlen_t n = nrows_of(rows, R.J.n);
     int K = isMatrix(W) ? ncols(W) : 1;
@@ -355,29 +388,28 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
 SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP grp_, SEXP G_, SEXP nthreads_)
 {
     rjac A, B;
-    PROTECT(build_jac(&A, a));
-    int same = isNull(b);
-    PROTECT(same ? R_NilValue : build_jac(&B, b));
+    PROTECT(bind_jac(&A, a, 1, NULL));
+    int same = isNull(b) || a == b;
+    PROTECT(same ? R_NilValue : bind_jac(&B, b, 1, &A));
     if (!same && B.J.n != A.J.n) error("non-conformable arguments");
-    /* Two wrappers can share a pinned base despite different scales.
-       Pass that identity to the same symmetry test as the other binding. */
-    if (!same) {
-        SEXP ax = xtx_field(a,"design"), bx = xtx_field(b,"design");
-        if ((isNull(ax) ? a : ax) == (isNull(bx) ? b : bx)) B.J.d[0] = A.J.d[0];
-        if (A.J.nd == 2 && B.J.nd == 2 && xtx_field(a,"design2") == xtx_field(b,"design2"))
-            B.J.d[1] = A.J.d[1];
+    if (isNull(ca_) && isNull(cb_)) {
+        A.J.validated = product_layout_ok(&A);
+        if (!same) B.J.validated = A.J.nd == 1 && B.J.nd == 1 && B.base[0] == A.base[0]
+            ? A.J.validated : product_layout_ok(&B);
     }
     R_xlen_t n = A.J.n;
+    if (!isNull(W) && (!isReal(W) || XLENGTH(W) != n)) error("internal error: one weight per row");
+    if (!isNull(grp_) && (TYPEOF(grp_) != INTSXP || XLENGTH(grp_) != n))
+        error("internal error: one group per row");
     const double *w = isNull(W) ? NULL : REAL_RO(W);
-    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
     const int *grp = isNull(grp_) ? NULL : INTEGER_RO(grp_);
-    if (grp && XLENGTH(grp_) != n) error("internal error: one group per row");
     int G = grp ? asInteger(G_) : 1;
+    if (G < 0) error("Invalid group count.");
     int pb = same ? A.J.p : B.J.p;
     int na = isNull(ca_) ? A.J.p : LENGTH(ca_);
-    int nb = isNull(cb_) ? (same ? na : pb) : LENGTH(cb_);
+    int nb = isNull(cb_) ? (isNull(b) ? na : pb) : LENGTH(cb_);
     int *ca = isNull(ca_) ? NULL : selected_cols(ca_, A.J.p);
-    int *cb = isNull(cb_) ? NULL : selected_cols(cb_, pb);
+    int *cb = same && ca_ == cb_ ? ca : isNull(cb_) ? NULL : selected_cols(cb_, pb);
     SEXP dim = PROTECT(grp ? allocVector(INTSXP, 3) : R_NilValue);
     SEXP out;
     if (grp) {
@@ -386,7 +418,7 @@ SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP grp_, SEX
     } else {
 	out = PROTECT(allocMatrix(REALSXP, na, nb));
     }
-    xtx_rows_gram_sel(&A.J, ca, na, same ? NULL : &B.J, cb, nb, w,
+    xtx_rows_gram_sel(&A.J, ca, na, isNull(b) ? NULL : same ? &A.J : &B.J, cb, nb, w,
 		      grp, G, asInteger(nthreads_), REAL(out));
     UNPROTECT(4);
     return out;

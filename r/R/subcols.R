@@ -226,7 +226,7 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 crossprod.xtx_sub <- xtx_crossprod_method(function(x, y) {
     is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
     if (is_mem(x)) {
-        if (is.null(y) || is_mem(y)) return(xtx_gram_block(x, y))
+        if (is.null(y) || is_mem(y)) return(xtx_gram(x, y))
         if (is.numeric(y) || is.logical(y)) return(xtx_crossprod(x, y))
     } else if (is_mem(y) && (is.numeric(x) || is.logical(x))) {
         return(t(xtx_crossprod(y, x, reverse = TRUE)))

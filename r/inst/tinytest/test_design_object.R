@@ -36,7 +36,6 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
-    xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),
     mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
     quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
