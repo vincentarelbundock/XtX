@@ -40,7 +40,8 @@ xtx_design_data <- function(X, designs, own) {
 ## design can detach just the columns it borrows.
 xtx_column_cache <- function(vars, storage = NULL) {
     cache <- new.env(parent = emptyenv())
-    cache$owned_vars <- if (isTRUE(storage[[3L]])) storage[[2L]] else vars
+    ## The owner list must survive replacement of a source column in place.
+    cache$owned_vars <- if (!is.null(storage)) storage[[2L]] else .subset(vars, seq_along(vars))
     cache
 }
 
@@ -68,7 +69,6 @@ xtx_freeze <- function(x) {
     if (xtx_is_sub(x)) {
         return(xtx_sub(xtx_freeze(xtx_sub_of(x)), .Call(C_xtx_snapshot, xtx_sub_cols(x))))
     }
-    if (!is.null(xtx_data_cache(x))) return(x)
     if (xtx_is_comb(x)) {
         first <- xtx_freeze(x$design)
         second <- if (!is.null(x$design2)) {
@@ -79,10 +79,12 @@ xtx_freeze <- function(x) {
     }
     if (!is.null(x$dense)) {
         x$dense <- xtx_freeze(x$dense)
+        x$cache <- new.env(parent = emptyenv())
     } else {
-        x$vars <- .Call(C_xtx_unwrap_vars, x$vars, x$cache$owned_vars, TRUE)[[1L]]
+        storage <- .Call(C_xtx_unwrap_vars, x$vars, x$cache$owned_vars, TRUE)
+        x$vars <- storage[[1L]]
+        if (is.null(xtx_data_cache(x))) x$cache <- xtx_column_cache(x$vars, storage)
     }
-    x$cache <- xtx_column_cache(x$vars)
     x
 }
 
@@ -93,16 +95,20 @@ xtx_own_design <- function(X, private = FALSE) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
-    if (inherits(X, "xtx_matrix") && !is.null(X$dense)) X <- X$dense
     if (inherits(X, "xtx_matrix")) {
         if (private) X$cache <- NULL
+        ## Give a borrowed single block directly to the dense snapshot.
+        ## It copies and validates the matrix in one constructor.
+        if (is.null(xtx_data_cache(X))) X <- X$dense %||% xtx_matrix_term(X) %||% X
+    }
+    if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
         if (length(X$vars) && xtx_struct_ok(X)) {
             scan <- X$cache$struct_scan
-            vars <- scan[[3L]]
+            vars <- .subset(scan[[3L]], seq_along(scan[[3L]]))
             cache <- xtx_column_cache(vars)
             cache$struct_ok <- cache$struct_sums <- TRUE
-            cache$struct_scan <- list(vars, scan[[2L]], vars)
+            cache$struct_scan <- list(cache$owned_vars, scan[[2L]], cache$owned_vars)
             X <- structure(list(setup = .Call(C_xtx_snapshot, X$setup), vars = vars,
                                 n = X$n, path = X$path, cache = cache), class = "xtx_matrix")
             attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())

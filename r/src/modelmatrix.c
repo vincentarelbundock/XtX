@@ -181,6 +181,21 @@ static const char *setup_names[XTX_SETUP_LEN + 1] = {
     [XTX_SETUP_LEN] = ""
 };
 
+/* A custom contrast can return a matrix held by the caller. Coercion
+   alone can retain its storage, including mutable ALTREP backing. */
+static void own_contrast(SEXP contrasts, int i)
+{
+    SEXP m = VECTOR_ELT(contrasts,i);
+    if (isNull(m) || xtx_is_cmap(m)) return;
+    SEXP values = PROTECT(coerceVector(m, REALSXP));
+    R_xlen_t n = XLENGTH(values);
+    SEXP copy = PROTECT(allocVector(REALSXP,n));
+    if (n) memcpy(REAL(copy), REAL_RO(values), (size_t)n * sizeof(double));
+    DUPLICATE_ATTRIB(copy, values);
+    SET_VECTOR_ELT(contrasts,i,copy);
+    UNPROTECT(2);
+}
+
 /* .Call(C_xtx_setup, terms, vars, rho)
  * The body follows R's modelmatrix() up to (but excluding) the allocation
  * of the design matrix. */
@@ -433,13 +448,9 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	}
     }
 
-    /* R coerces the contrast matrices to double at fill time; doing it once
-       here gives the same values. */
     for (i = 0; i < nVar; i++) {
-	if (VECTOR_ELT(contr1, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr1, i)))
-	    SET_VECTOR_ELT(contr1, i, coerceVector(VECTOR_ELT(contr1, i), REALSXP));
-	if (VECTOR_ELT(contr2, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr2, i)))
-	    SET_VECTOR_ELT(contr2, i, coerceVector(VECTOR_ELT(contr2, i), REALSXP));
+        own_contrast(contr1, i);
+        own_contrast(contr2, i);
     }
 
     SEXP out = PROTECT(mkNamed(VECSXP, setup_names));

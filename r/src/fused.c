@@ -48,10 +48,15 @@ SEXP xtx_notnan(SEXP x_)
     return out;
 }
 
-/* An equal-valued replacement can be a new, borrowed buffer. */
+/* Replacing an element in place preserves the list's identity. Compare
+   its columns with the separate references captured at construction. */
 SEXP xtx_same_storage(SEXP x, SEXP owner)
 {
-    return ScalarLogical(x == owner);
+    if (TYPEOF(x) != VECSXP || TYPEOF(owner) != VECSXP || XLENGTH(x) != XLENGTH(owner))
+        return ScalarLogical(0);
+    for (R_xlen_t j = 0; j < XLENGTH(x); j++)
+        if (VECTOR_ELT(x,j) != VECTOR_ELT(owner,j)) return ScalarLogical(0);
+    return ScalarLogical(1);
 }
 
 /* A caller can update a model-frame column by reference, bypassing
@@ -65,13 +70,15 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
     int detach = !isNull(detach_), borrowed = 0;
     SEXP owned = PROTECT(allocVector(VECSXP, nv));
     PROTECT_INDEX idx;
-    SEXP out = vars;
+    /* Retained designs must keep their own list even when every
+       individual column is already private. */
+    SEXP out = detach ? shallow_duplicate(vars) : vars;
     PROTECT_WITH_INDEX(out, &idx);
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
-	if (t != INTSXP && t != REALSXP && t != LGLSXP) continue;
-        if (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v) {
+        if ((t != INTSXP && t != REALSXP && t != LGLSXP) ||
+            (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v)) {
             SET_VECTOR_ELT(owned,j,v);
             continue;
         }
