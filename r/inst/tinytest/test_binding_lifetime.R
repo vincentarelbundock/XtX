@@ -74,3 +74,54 @@ local({
     restored <- unserialize(serialize(step, NULL))
     expect_identical(restored(b = b), step(b = b))
 })
+
+local({
+    old <- options(xtx.threads = 1L, xtx.structured = TRUE)
+    on.exit(options(old))
+    total <- function(X, u) list(value = sum(u))
+    X <- matrix(Inf, 6L, 3L)
+    y <- c(1, -2, 3, 4, -5, 6)
+    key <- c(2L, 1L, 3L, 3L, 1L, 2L)
+    ## These entries fail a numerical snapshot. A sum needs only the
+    ## original dimensions, even when that snapshot was made earlier.
+    bind <- design_compile(total, coefficients = NULL, rows = "u")
+    expect_error(design_own(X), "Non-finite")
+    for (input in list(X, design_own(matrix(0, 6L, 3L)))) {
+        step <- bind(input)
+        expect_identical(environment(step)$data$X$X, dim(X))
+        expect_identical(step(u = y)$value, sum(y))
+        grouped <- design_prepare(total, input, fixed = list(u = y), coefficients = NULL, by = key)
+        expect_equal(grouped()$value, as.vector(rowsum(matrix(y), key)))
+    }
+    expect_error(bind(matrix("a", 6L)), "numeric matrix")
+    expect_error(bind(matrix(0, 6L, 0L)), "one column")
+    D <- design_matrix(~ y, data.frame(y))
+    expect_error(bind(2 * D), "plain local")
+
+    ## The grouped stage cannot reach Z or z. Its two outputs can
+    ## still request either of the other tables on any later call.
+    tables <- function(Z, X, b, z, y, w) {
+        list(other = crossprod(Z, z + drop(Z %*% b)), score = crossprod(X, y), total = sum(w))
+    }
+    finish <- function(total, score) list(A = crossprod(score), B = crossprod(total, score))
+    plan <- design_compile(tables, designs = c("Z", "X"), fixed = c("z", "y", "w"))
+    inputs <- list(w = y + 1, y = y, z = rep(NA_real_, 6L))
+    designs <- list(X = D, Z = X)
+    expect_error(plan(designs, inputs, by = key), "Non-finite")
+    expect_error(plan(list(X = D, Z = D[6:1, ]), inputs, by = key, then = finish), "row selections")
+    expect_error(plan(list(X = D, Z = X[-1L, ]), inputs, by = key, then = finish), "same number")
+    expect_error(plan(designs, within(inputs, z <- y[-1L]), by = key, then = finish), "length")
+    expect_error(plan(designs, within(inputs, z <- letters[1:6]), by = key, then = finish), "numeric vector")
+    step <- plan(designs, inputs, by = key, then = finish)
+    saved <- environment(step)$data
+    expect_identical(saved$X$Z, dim(X))
+    expect_null(saved$fixed$z)
+    expect_null(saved$alignment)
+    expected <- finish(rowsum(matrix(y + 1), key), rowsum(cbind(1, y) * y, key))
+    inputs$w[] <- NA_real_
+    restored <- unserialize(serialize(step, NULL))
+    for (run in list(step, restored)) {
+        expect_equal(run(b = rep(0, 3L), outputs = "A")$A, unname(expected$A))
+        expect_equal(run(b = rep(0, 3L), outputs = "B")$B, unname(expected$B))
+    }
+})

@@ -91,6 +91,13 @@ enum tile_mode { TILE_CALLBACK, TILE_ROWS, TILE_PRODUCT, TILE_SHAPE };
 static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, int *np)
 {
     *d = (xtx_row_design){.order = XTX_ROWS_SEQUENTIAL};
+    /* A slot unreachable from every final output keeps its original
+       dimensions for row alignment and partitioning, never its values. */
+    if (mode == TILE_SHAPE && TYPEOF(x) == INTSXP && !isObject(x) && !isArray(x) && XLENGTH(x) == 2) {
+        d->n = INTEGER_RO(x)[0];
+        d->p = INTEGER_RO(x)[1];
+        return d->n > 0 && d->p > 0;
+    }
     if (mode != TILE_CALLBACK && TYPEOF(x) == EXTPTRSXP) {
         /* Serialization drops the address. A restored payload is usable,
            but must pass the same checks as any borrowed matrix. */

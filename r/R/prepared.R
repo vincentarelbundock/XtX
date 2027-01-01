@@ -101,7 +101,7 @@ design_prepare <- function(fun, X, fixed = list(), coefficients = "b", rows = ch
 #' @export
 design_own <- function(X, fixed = list()) {
     owner <- new.env(parent = emptyenv())
-    owner$.rows <- xtx_row_data(X, fixed, own = TRUE)
+    owner$.rows <- xtx_snapshot_rows(xtx_row_data(X, fixed, own = TRUE))
     if (any(names(owner$.rows$fixed) %in% names(owner$.rows$X))) {
         stop("Designs and fixed inputs must have distinct names.")
     }
@@ -123,17 +123,66 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
         }
         return(list(X = data$X, fixed = fixed, remote = TRUE, by = by))
     }
-    ## A grouping carries its own views. With vector keys or no keys
-    ## there can still be conflicting selections among the designs.
-    if (!inherits(by, "xtx_groups") && (length(data$alignment) > 1L || length(data$alignment[[1L]]$view) > 1L)) {
-        xtx_groups_aligned(NULL, data$n, data$alignment)
-    }
     if (length(fixed)) {
         if (any(names(fixed) %in% names(data$fixed))) stop("Supply each fixed input only once.")
-        for (k in names(fixed)) xtx_recipe_column(fixed[[k]], data$n, k)
-        data$fixed <- c(data$fixed, .Call(C_xtx_snapshot, fixed))
+        data$extra <- names(fixed)
+        data$fixed <- c(data$fixed, fixed)
     }
-    if (!is.null(by)) data$by <- xtx_bind_groups(by, data)
+    data$by <- by
+    data
+}
+
+## Bind the union of inputs reachable from all selectable results. A
+## second stage may consume only some first-stage tables. Use the same
+## instruction walk as evaluation, with the original argument offsets.
+xtx_live_inputs <- function(code, then) {
+    records <- code$results
+    if (!is.null(then)) records <- records[, then$inputs, drop = FALSE]
+    use <- .Call(C_xtx_graph_dependencies, as.list(code$designs), as.list(code$columns),
+                 code$ops, as.integer(records))
+    fixed <- length(code$design_names) + length(code$coefficients) + seq_along(code$fixed)
+    c(code$design_names[-code$designs[use$design]], code$fixed[fixed %in% -code$columns[use$input]])
+}
+
+## design_own() has no program yet, so every slot is live. Existing
+## snapshots already carry rows, widths and checked storage handles.
+xtx_snapshot_rows <- function(data, code = NULL, then = NULL) {
+    live <- if (is.null(code)) c(names(data$X), names(data$fixed)) else xtx_live_inputs(code, then)
+    active <- names(data$X) %in% live
+    if (is.null(data$n)) {
+        data$alignment <- lapply(data$X, xtx_row_alignment)
+        X <- Map(xtx_own_design, data$X, active)
+        sizes <- vapply(X, `[[`, 0, "n")
+        data$n <- sizes[[1L]]
+        if (any(sizes != data$n)) stop("All designs must have the same number of rows.")
+        data$widths <- vapply(X, `[[`, 0, "p")
+        data$X <- lapply(X, `[[`, "design")
+    }
+    ## Even dormant slots must agree with the selected rows.
+    if (!inherits(data$by, "xtx_groups") && (length(data$alignment) > 1L || length(data$alignment[[1L]]$view) > 1L)) {
+        xtx_groups_aligned(NULL, data$n, data$alignment)
+    }
+    if (length(data$extra)) {
+        for (k in data$extra) xtx_recipe_column(data$fixed[[k]], data$n, k)
+        keep <- intersect(data$extra, live)
+        if (length(keep)) data$fixed[keep] <- .Call(C_xtx_snapshot, data$fixed[keep])
+        data$extra <- NULL
+    }
+    if (is.null(code)) return(data)
+    if (!is.null(data$by)) {
+        data$by <- xtx_bind_groups(data$by, data)
+        data$by$widths <- data$widths[code$design_names][-code$designs]
+    }
+    ## Only slots in the compiled program need a width. Even a pure sum
+    ## has a shape-only slot for the number of rows.
+    if (any(!active)) {
+        data$X[!active] <- list(NULL)
+        for (k in intersect(names(data$X)[!active], code$design_names[-code$designs])) {
+            data$X[[k]] <- as.integer(c(data$n, data$widths[[k]]))
+        }
+    }
+    if (length(data$fixed)) data$fixed[!names(data$fixed) %in% live] <- list(NULL)
+    data$widths <- data$alignment <- NULL
     data
 }
 
@@ -164,8 +213,6 @@ xtx_bind_rows <- function(code, data, then = NULL) {
     if (!setequal(names(data$X), code$design_names) || !setequal(names(data$fixed), code$fixed)) {
         stop("Supply the declared designs and fixed inputs by name.")
     }
-    data$X <- data$X[code$design_names]
-    data$fixed <- data$fixed[code$fixed]
     dynamic <- c(code$coefficients, code$rows)
     if (!is.null(then)) {
         if (is.null(data$by)) stop("Supply a grouping key for then.")
@@ -175,19 +222,10 @@ xtx_bind_rows <- function(code, data, then = NULL) {
     labels <- names(positions)
     aliases <- anyDuplicated(positions) > 0L
     if (!is.null(data$by) && is.null(then) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
-    if (!data$remote) {
-        if (!is.null(data$by)) data$by$widths <- data$by$widths[code$design_names][-code$designs]
-        ## Keep the compiler's argument positions, but release local
-        ## buffers absent from every result. A pure sum retains its
-        ## row-count source. DuckDB needs all sources to align rows.
-        if (length(data$X) > length(code$designs)) {
-            data$X[!seq_along(data$X) %in% -code$designs] <- list(NULL)
-        }
-        if (length(data$fixed)) {
-            fixed_slots <- length(data$X) + length(code$coefficients) + seq_along(data$fixed)
-            data$fixed[!fixed_slots %in% -code$columns] <- list(NULL)
-        }
-    }
+    ## DuckDB uses all sources to check alignment and render filters.
+    if (!data$remote) data <- xtx_snapshot_rows(data, code, then)
+    data$X <- data$X[code$design_names]
+    data$fixed <- data$fixed[code$fixed]
 
     step <- function(..., outputs = NULL) {
         values <- list(...)

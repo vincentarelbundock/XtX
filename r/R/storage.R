@@ -27,13 +27,8 @@ xtx_design_data <- function(X, designs, own) {
         }
         return(list(X = X, remote = TRUE))
     }
-    alignment <- lapply(X, xtx_row_alignment)
-    X <- lapply(X, xtx_own_design)
-    sizes <- vapply(X, `[[`, 0, "n")
-    n <- sizes[[1L]]
-    if (any(sizes != n)) stop("All designs must have the same number of rows.")
-    list(X = lapply(X, `[[`, "design"), fixed = list(), remote = FALSE, n = n, alignment = alignment,
-         widths = vapply(X, `[[`, 0, "p"), single = single)
+    ## Wait for both stages of the program before taking local snapshots.
+    list(X = X, fixed = list(), remote = FALSE, single = single)
 }
 
 ## The native handle keeps the data frame and its columns out of the
@@ -187,16 +182,31 @@ xtx_freeze <- function(x) {
 
 ## Bindings need only the checked numerical payload and its layout.
 ## An xtx_owned handle reuses this payload and its validation across bindings.
-xtx_own_design <- function(X) {
+xtx_own_design <- function(X, active = TRUE) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
     cache <- NULL
-    if (inherits(X, "xtx_matrix")) {
+    if (inherits(X, "xtx_matrix") && active) {
         ## A single block takes the dense path whether owned or borrowed.
         cache <- xtx_data_cache(X)
         X <- X$dense %||% xtx_matrix_term(X) %||% X
+    } else if (inherits(X, "xtx_matrix")) {
+        ## Check even a dormant frame against the schema. Neither
+        ## converting integer columns nor scanning their values is needed.
+        if (is.null(X$dense)) {
+            if (!kernel_ok(X)) stop("Unsupported structured design layout.")
+            .Call(C_xtx_struct_info, X)
+        } else X <- X$dense
     }
+    if (!inherits(X, "xtx_matrix") &&
+        (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X)))) {
+        stop("Expected a plain local design or numeric matrix.")
+    }
+    n <- nrow(X)
+    p <- ncol(X)
+    if (!n || !p) stop("The design must have at least one row and one column.")
+    if (!active) return(list(design = NULL, n = n, p = p))
     if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
         if (length(xtx_vars(X)) && xtx_row_layout_ok(X)) {
@@ -209,13 +219,7 @@ xtx_own_design <- function(X) {
             X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
                                 alignment = X$alignment, cache = cache), class = "xtx_matrix")
         } else stop("Unsupported structured design layout or product range.")
-    } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
-        stop("Expected a plain local design or numeric matrix.")
-    }
-    n <- nrow(X)
-    p <- ncol(X)
-    if (!n || !p) stop("The design must have at least one row and one column.")
-    if (!inherits(X, "xtx_matrix")) {
+    } else {
         X <- xtx_memo(cache, "dense_snapshot", .Call(C_xtx_dense_snapshot, X, cache$owner))
     }
     list(design = X, n = n, p = p)
