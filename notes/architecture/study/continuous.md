@@ -2,9 +2,36 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Paired measurements at 3c79060f
+
+[Before and after timings](results/columns-paired.tsv) compare the package sources at `df0764c3` and `3c79060f` using the same [profile panels](../../../website/benchmarks/profile/README.md). The pre-built continuous design has 100,000 rows and 128 columns. Values are median milliseconds per call. Each cell gives the previous time followed by the new time.
+
+| Operation | R, 1 thread | R, 4 threads | Python, 1 thread | Python, 4 threads |
+|---|---:|---:|---:|---:|
+| One response | 11.4 → 6.44 | 3.39 → 2.90 | 10.7 → 6.36 | 3.10 → 1.90 |
+| Eight responses | 11.0 → 9.41 | 4.78 → 4.72 | 11.1 → 9.30 | 4.54 → 4.56 |
+| Least squares | 49.3 → 42.7 | 15.9 → 14.7 | 50.9 → 43.9 | 18.8 → 18.3 |
+| Ridge | 49.3 → 42.7 | 16.0 → 14.7 | 51.1 → 44.2 | 19.0 → 18.0 |
+| Clustered scores | 89.4 → 50.9 | 25.5 → 15.1 | 94.2 → 50.4 | 25.5 → 14.4 |
+| Group variances | 62.8 → 64.4 | 25.4 → 25.3 | 57.9 → 58.6 | 19.8 → 19.9 |
+| Centering | 83.1 → 41.6 | 56.8 → 20.7 | 24.7 → 17.9 | 17.1 → 10.2 |
+| Sparse conversion | 114 → 47.3 | 45.6 → 28.2 | 124 → 36.5 | 42.6 → 18.1 |
+
+### What helped
+
+- **Transpose products.** The [row executor](../../../c/src/tiles.c) can read a real response vector directly over each worker's full row range. It retains the compensated product, multiplication residual and wide retry. A computed expression still needs its temporary buffer. The larger span changes where partial sums combine, so roundoff can differ. For multiple responses the [range scan](../../../c/src/structured.c) now expresses a minimum, maximum and finiteness test as a single vectorizable reduction. It preserves the existing bounds and cancellation checks. The eight-response improvement was mostly at one thread.
+- **Grouped calculations.** For a dense score, workers read a column directly, with adjacent group sums and corrections. Each group retains row order within a worker. The merge restores the output layout. The ordinary and prepared routes use the same code. In a separate trial, keeping separate double-precision product residuals for each group raised the one-thread sum from 57 to 111 ms. We kept the existing compensated extended-precision addition.
+- **Variance.** The [mean pass](../../../c/src/groups.c) can skip exact zero deviations from its first observation. On a mixed design of the same size, one-thread variance fell from 96.3 to 91.0 ms in R and from 65.7 to 59.9 ms in Python. Continuous variance showed no improvement and cost up to 3% more here. A trial removing the loop over consecutive equal codes sped up shuffled groups but slowed sorted groups from 86 to 127 ms. We discarded it.
+- **Small calls.** The R binding identifies a matrix term once per transpose call and retains already validated double inputs. At 2,048 × 16 and one thread the score fell from 48.4 to 44.1 µs in R. Python was essentially unchanged at 19 µs. One-thread least squares fell from 122 to 114 µs in R and 64 to 60 µs in Python. Small calls still pay for dispatch, validation and output allocation.
+- **Materialization.** [Sparse conversion](../../../c/src/rows.c) can count and write entries directly from matrix columns. The general row iterator still handles scaled combinations and factors. The R sweep writes the result directly, and Python can borrow the input for the duration of the arithmetic. The output owns its values. For a mixed design at four threads, R centering fell from 169 to 23.6 ms. Python stayed near 13.3 ms.
+
+### Method
+
+For each design, language and thread budget we ran the previous, new, new and previous versions in separate processes in that order. The two builds had matching CPU affinity and thread limits. Each process measured five batches at 100,000 rows and 13 at 2,048 rows. The table pools the two processes per version. The TSV also contains one base R reference batch per operation and shape for validation. Those reference batches do not enter the timing comparison. The maximum scaled difference from pre-built base R across this experiment was below 8.70 × 10⁻¹². The Performance page uses an independent grid. Small timing differences can change direction between runs.
+
 ## Matched thread budgets at df0764c3
 
-The [Performance page](../../../docs/explorer/index.html) compares XtX with base R or NumPy using the same thread budget for both sides. Each row below counts how often the **baseline was faster** out of 184 continuous cases. A small difference counts as much as a large one. The [full CSV](../../../website/explorer/results.csv) includes the individual batches.
+The [previous grid](https://github.com/vincentarelbundock/XtX/blob/aa2bb873/website/explorer/results.csv) compared XtX with base R or NumPy using the same thread budget for both sides. Each row below counts how often the **baseline was faster** out of 184 continuous cases. A small difference counts as much as a large one.
 
 | Baseline | Threads | Run | Build + Run | Run at 2,048 rows only, out of 58 |
 |---|---:|---:|---:|---:|

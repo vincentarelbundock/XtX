@@ -56,6 +56,23 @@ not error bounds for arbitrary dimensions, condition numbers or BLAS.
   2⁻³⁰ in one score when another retries, and a product residual of −2⁻⁵⁴
   on systems with extra mantissa bits. This screen cannot guarantee
   correct rounding for every input.
+* A full, contiguous double response lets each worker run the dense
+  score over its entire range. Combining fewer partial sums can change
+  the last bits. The product corrections and range retry above still
+  apply. Grouped dense scores keep the wide sum and its correction
+  together across all tiles. Only their memory layout changes. The
+  [R](../../../r/inst/tinytest/test_matrix_term_groups.R) and
+  [Python](../../../python/tests/test_matrix_term_products.py) checks
+  recover 1, −3 and 2 between opposite 10²⁰ contributions in three
+  interleaved groups at one and four threads, including when the
+  score is the only selected output.
+* The [range scan](../../../c/src/structured.c) tests finiteness
+  independently of the minimum and maximum. Zero contributes to
+  neither bound, so an all-zero input has bounds (+∞, 0). The
+  [boundary tests](../../../r/inst/tinytest/test_scale_bounds.R)
+  move one exceptional value among signed zeros to check vector
+  lanes and the scalar tail. The compiler may also run this loop
+  entirely in scalar arithmetic.
 * A second discrepancy was visible only through ordinary dispatch. The R
   score and Python weighted factor Gram could lose a unit even at `1e16`.
   The first R fix sent one vector through the stronger path. That made
