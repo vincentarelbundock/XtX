@@ -27,6 +27,25 @@ prepared = hasattr(XtX, "design_compile")
 print("revision\tlanguage\tthreads\tcase\tn\tp\tgroups\torder\tkey\top\treps\tmedian_ms\tretained_bytes")
 
 
+def retained_bytes(fn):
+    """Bytes released with one result. Keep its caller and shared inputs live."""
+    samples = np.empty(2, dtype=np.int64)
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    try:
+        held = fn()
+        gc.collect()
+        samples[0] = tracemalloc.get_traced_memory()[0]
+        del held
+        gc.collect()
+        samples[1] = tracemalloc.get_traced_memory()[0]
+    finally:
+        if not tracing:
+            tracemalloc.stop()
+    return int(samples[0] - samples[1])
+
+
 def measure(case, n, p, groups, order="-", key="-"):
     def run(op, fn, retain=False):
         fn()
@@ -37,15 +56,7 @@ def measure(case, n, p, groups, order="-", key="-"):
             result = fn()
             ms.append((perf_counter_ns() - start) / 1e6)
             del result
-        live = "NA"
-        if retain:
-            gc.collect()
-            tracemalloc.start()
-            held = fn()
-            gc.collect()
-            live = tracemalloc.get_traced_memory()[0]
-            tracemalloc.stop()
-            del held
+        live = retained_bytes(fn) if retain else "NA"
         print(revision, "Python", threads, case, n, p, groups, order, key, op, reps,
               f"{statistics.median(ms):.6f}", live, sep="\t", flush=True)
 
@@ -94,8 +105,9 @@ def products(n):
                 return XtX.design_compile(gram, coefficients=None, rows="w")
 
             bind = compile_gram().bind
-            run("compile", compile_gram)
+            run("compile", compile_gram, True)
             run("bind", lambda: bind(X), True)
+            run("own", lambda: XtX.design_own(X), True)
             own = XtX.design_own(X)
             run("bind_owned", lambda: bind(own), True)
             step = bind(own)
@@ -167,7 +179,12 @@ def grouped(n):
             run("broadcast", lambda: g @ avg)
             if prepared:
                 run("code_matrix", lambda: XtX.design_groups(M, key), True)
-                bind = XtX.design_compile(score, coefficients=None, rows="w").bind
+                def compile_score():
+                    return XtX.design_compile(score, coefficients=None, rows="w")
+
+                run("compile", compile_score, True)
+                bind = compile_score().bind
+                run("own", lambda: XtX.design_own(X), True)
                 own = XtX.design_own(X)
                 run("bind_raw", lambda: bind(own, by=key), True)
                 run("bind_coded", lambda: bind(own, by=g), True)

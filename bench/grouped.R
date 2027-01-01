@@ -1,51 +1,101 @@
-# Grouped operations, raw xtx (no fitting): coding keys, matching new data
-# to levels, grouped sums and lookups, grouped sums of designs and of
-# contrasts (D1 - D0), sparse aggregation crossprod(W, D), on one thread
-# (several threads: website/benchmarks/threads.R).
+# Run installed XtX or pass R library directories for side-by-side measurements.
+#   THREADS=1 Rscript bench/grouped.R
+#   THREADS=4 Rscript bench/grouped.R .arch/study/main/lib .arch/study/meta0/lib
+# N=1000000 REPS=5 ROUNDS=2. CORE optionally supplies a taskset CPU list.
+# Set XTX_REVISION for a single install without a sibling rev file, and
+# XTX_SERIES=prototype for experimental runs (default production).
 #
-#   Rscript bench/grouped.R                       # the installed xtx
-#   Rscript bench/grouped.R lib_main lib_branch   # builds side by side
-#
-# Each library (a folder with an installed xtx, put first on the library
-# path) runs in a fresh process, pinned to one core when taskset exists,
-# and the rounds alternate between them, so that a busy machine slows both
-# alike. Times are the minimum of REPS runs (default 5), in milliseconds,
-# with gc() before each run: the median of a few runs can double from
-# garbage collection alone. N (default 1e6) is the number of rows.
-# collapse, when installed, gives a reference for the operations it has.
+# XTX_SECTION=groups or interaction runs the same checks and timers as
+# bench/grouped.py. See notes/architecture/metadata/PROFILING.md for cases
+# and memory limits. Each TSV row is a warm median. prepared_api=absent
+# means the build could not supply the prepared rows. XTX_SECTION=legacy
+# gives just the original table of minimum milliseconds, including collapse
+# if installed. Default all writes that table to stderr to keep stdout TSV.
 args <- commandArgs(trailingOnly = TRUE)
 self <- normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))
+threads <- as.integer(Sys.getenv("THREADS", "1"))
+reps <- as.integer(Sys.getenv("REPS", "5"))
+n <- as.integer(Sys.getenv("N", "1e6"))
 if (!nzchar(Sys.getenv("XTX_BENCH_WORKER"))) {
-    libs <- if (length(args)) normalizePath(args) else ""
+    libs <- if (length(args)) normalizePath(args, mustWork = TRUE) else dirname(find.package("XtX"))
+    labels <- make.unique(ifelse(basename(libs) == "lib", basename(dirname(libs)), basename(libs)))
+    if (!length(args)) labels <- "XtX"
+    section <- Sys.getenv("XTX_SECTION", "all")
+    series <- Sys.getenv("XTX_SERIES", "production")
     rounds <- as.integer(Sys.getenv("ROUNDS", "2"))
-    pin <- if (nzchar(Sys.which("taskset"))) c("taskset", "-c", Sys.getenv("CORE", "2")) else character()
+    parts <- c("legacy", "groups", "interaction")
+    stopifnot(section %in% c("all", parts), series %in% c("production", "prototype"),
+              all(file.exists(file.path(libs, "XtX", "DESCRIPTION"))),
+              threads %in% c(1L, 4L), rounds > 0L, reps > 0L, n >= 64L)
+    if (section != "all") parts <- section
+    revisions <- vapply(libs, function(lib) {
+        rev <- file.path(dirname(lib), "rev")
+        if (file.exists(rev)) return(readLines(rev, n = 1L))
+        if (length(libs) == 1L) return(Sys.getenv("XTX_REVISION", "unknown"))
+        "unknown"
+    }, character(1))
+    if (any(revisions == "unknown")) message("Unlabelled installation. Set XTX_REVISION in a single-build run.")
+    core <- Sys.getenv("CORE")
+    pin <- if (nzchar(core)) c("taskset", "-c", core)
+    limits <- c(OMP_NUM_THREADS = threads, OPENBLAS_NUM_THREADS = threads, MKL_NUM_THREADS = threads,
+                BLIS_NUM_THREADS = threads, OPENBLAS_DEFAULT_NUM_THREADS = threads,
+                VECLIB_MAXIMUM_THREADS = threads, OMP_THREAD_LIMIT = threads,
+                OMP_DYNAMIC = "FALSE", MKL_DYNAMIC = "FALSE")
     res <- list()
-    for (r in seq_len(rounds)) for (l in libs) {
-        out <- tempfile(fileext = ".rds")
-        env <- c(XTX_BENCH_WORKER = "1", XTX_BENCH_LIB = l, XTX_BENCH_OUT = out)
-        cmd <- c(pin, file.path(R.home("bin"), "Rscript"), shQuote(self))
-        status <- system2(cmd[1L], cmd[-1L], env = paste0(names(env), "=", env))
-        if (status != 0L) stop("the run for ", if (nzchar(l)) l else "the installed xtx", " failed")
-        t <- readRDS(out)
-        key <- if (nzchar(l)) basename(l) else "xtx"
-        res[[key]] <- if (is.null(res[[key]])) t else pmin(res[[key]], t)
+    header <- TRUE
+    for (r in seq_len(rounds)) {
+        order <- seq_along(libs)
+        if (r %% 2L == 0L) order <- rev(order)
+        for (i in order) for (part in parts) {
+            out <- tempfile(fileext = ".rds")
+            env <- c(limits, XTX_BENCH_WORKER = part, XTX_BENCH_LIB = libs[[i]], XTX_BENCH_OUT = out,
+                     XTX_SECTION = part, XTX_REVISION = revisions[[i]])
+            cmd <- c(pin, file.path(R.home("bin"), "Rscript"), "--vanilla", self, threads, n, reps)
+            lines <- system2(cmd[1L], shQuote(cmd[-1L]), stdout = TRUE,
+                             env = paste0(names(env), "=", shQuote(env)))
+            if (!is.null(attr(lines, "status"))) stop(labels[i], " ", part, " failed")
+            if (part == "legacy") {
+                t <- readRDS(out)
+                unlink(out)
+                key <- labels[i]
+                message(key, " ", series, " ", revisions[[i]], " legacy, threads=", threads, " round=", r)
+                res[[key]] <- if (is.null(res[[key]])) t else pmin(res[[key]], t)
+            } else {
+                if (!length(lines)) next  # unsupported section, reported by worker
+                stopifnot(length(lines) > 1L, startsWith(lines[1L], "revision\tlanguage\t"))
+                if (header) cat("series\tbuild\tround\tprepared_api\t", lines[1L], "\n", sep = "")
+                header <- FALSE
+                api <- if (any(grepl("\tprepared_", lines, fixed = TRUE))) "present" else "absent"
+                writeLines(paste(series, labels[i], r, api, lines[-1L], sep = "\t"))
+            }
+        }
     }
-    ## (rows by name: a build may lack some operations)
-    rows <- unique(unlist(lapply(res, names)))
-    tab <- vapply(res, function(t) unname(t[rows]), numeric(length(rows)))
-    tab <- matrix(tab, nrow = length(rows), dimnames = list(rows, names(res)))
-    if (length(res) == 2L) tab <- cbind(tab, ratio = round(tab[, 1L] / tab[, 2L], 2))
-    print(tab)
+    if (length(res)) {
+        rows <- unique(unlist(lapply(res, names)))
+        tab <- vapply(res, function(t) unname(t[rows]), numeric(length(rows)))
+        tab <- matrix(tab, nrow = length(rows), dimnames = list(rows, names(res)))
+        if (length(res) == 2L) tab <- cbind(tab, ratio = round(tab[, 1L] / tab[, 2L], 2))
+        writeLines(capture.output(print(tab)), if (section == "legacy") stdout() else stderr())
+    }
     quit(save = "no")
 }
 
 lib <- Sys.getenv("XTX_BENCH_LIB")
-if (nzchar(lib)) .libPaths(c(lib, .libPaths()))
-suppressMessages({library(XtX); library(Matrix)})
+.libPaths(c(lib, .libPaths()))
+options(xtx.threads = threads)
+suppressPackageStartupMessages(library(XtX))
+stopifnot(normalizePath(find.package("XtX")) == normalizePath(file.path(lib, "XtX")))
+if (Sys.getenv("XTX_BENCH_WORKER") != "legacy") {
+    if (Sys.getenv("XTX_SECTION") == "groups" && !"design_statistic" %in% getNamespaceExports("XtX")) {
+        message(lib, " has no design_statistic(). Group measurements unavailable.")
+    } else {
+        source(file.path(dirname(self), "..", "notes", "architecture", "metadata", "bench.R"))
+    }
+    quit(save = "no")
+}
+
+suppressPackageStartupMessages(library(Matrix))
 has_collapse <- requireNamespace("collapse", quietly = TRUE)
-reps <- as.integer(Sys.getenv("REPS", "5"))
-n <- as.numeric(Sys.getenv("N", "1e6"))
-options(xtx.threads = 1L)
 ms <- function(e) {
     e <- substitute(e)
     env <- parent.frame()
@@ -117,4 +167,5 @@ W <- sparseMatrix(i = c(seq_len(n), sample(n)), j = c(d$firm, sample(2000, n, TR
 out["crossprod(W, D): 2 entries/row"] <- ms(crossprod(W, D))
 out["crossprod(W, D1 - D0)"] <- ms(crossprod(W, D1 - D0))
 
+if (n != 1000000L) names(out) <- sub("1e5", format(n %/% 10L), names(out), fixed = TRUE)
 saveRDS(round(out), Sys.getenv("XTX_BENCH_OUT"))

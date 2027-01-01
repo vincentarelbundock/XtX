@@ -14,6 +14,29 @@ now <- microbenchmark::get_nanotime
 prepared <- "design_compile" %in% getNamespaceExports("XtX")
 cat("revision\tlanguage\tthreads\tcase\tn\tp\tgroups\torder\tkey\top\treps\tmedian_ms\tretained_bytes\n")
 
+## The XtX frame slots use R weak references. A collection that clears a
+## dead owner can still count its protected buffers. Collect again to reclaim
+## them before reading the heap. Count cons cells (e.g. closure environments)
+## at this build's node size and vector storage at eight bytes per cell.
+node_bytes <- as.numeric(object.size(pairlist(NULL)))
+heap_bytes <- function() {
+    invisible(gc(full = TRUE))
+    h <- gc(full = TRUE)
+    node_bytes * h["Ncells", "used"] + 8 * h["Vcells", "used"]
+}
+
+## Drop just the result. The caller, input data, source designs and caches
+## shared with them stay live on both sides. Neither reading includes native
+## allocations outside R's heap. Keep the sample storage itself constant.
+retained_bytes <- function(fn) {
+    samples <- numeric(2L)
+    held <- fn()
+    samples[1L] <- heap_bytes()
+    held <- NULL
+    samples[2L] <- heap_bytes()
+    samples[1L] - samples[2L]
+}
+
 measure <- function(case, n, p, groups, order = "-", key = "-") {
     function(op, fn, retain = FALSE) {
         invisible(fn())
@@ -25,12 +48,7 @@ measure <- function(case, n, p, groups, order = "-", key = "-") {
             ms[j] <- (now() - start) / 1e6
             ans <- NULL
         }
-        bytes <- NA_real_
-        if (retain) {
-            before <- gc()["Vcells", "used"]
-            held <- fn()
-            bytes <- 8 * (gc()["Vcells", "used"] - before)
-        }
+        bytes <- if (retain) retained_bytes(fn) else NA_real_
         cat(revision, "R", threads, case, n, p, groups, order, key, op, reps,
             sprintf("%.6f", median(ms)), sprintf("%.0f", bytes), sep = "\t")
         cat("\n")
@@ -72,8 +90,9 @@ products <- function(n) {
         if (prepared) {
             compile <- function() design_compile(gram, coefficients = NULL, rows = "w")
             bind <- compile()
-            run("compile", compile)
+            run("compile", compile, TRUE)
             run("bind", function() bind(X), TRUE)
+            run("own", function() design_own(X), TRUE)
             own <- design_own(X)
             run("bind_owned", function() bind(own), TRUE)
             step <- bind(own)
@@ -138,7 +157,10 @@ grouped <- function(n) {
             run("broadcast", function() g %*% avg)
             if (prepared) {
                 run("code_matrix", function() design_groups(M, key), TRUE)
-                bind <- design_compile(score, coefficients = NULL, rows = "w")
+                compile <- function() design_compile(score, coefficients = NULL, rows = "w")
+                run("compile", compile, TRUE)
+                bind <- compile()
+                run("own", function() design_own(X), TRUE)
                 own <- design_own(X)
                 run("bind_raw", function() bind(own, by = key), TRUE)
                 run("bind_coded", function() bind(own, by = g), TRUE)
