@@ -344,16 +344,16 @@ class _CompiledRows(NamedTuple):
         if then is not None and by is None:
             raise ValueError("then requires a grouping supplied with by.")
         slots, finish = (self.slots, None) if then is None else _finish(self, then)
-        if isinstance(X, _OwnedRows):
-            data = X if fixed is None else _OwnedRows(X, fixed)
+        # Capture every design a later output selection can read. A
+        # second stage can leave entire first-stage tables unreachable.
+        records = self.program.results
+        if finish is not None:
+            records = records[list(finish.designs), :]
+        active, _ = self.program.dependencies(records)
+        needed = {self.designs[-1 - i] for i, use in zip(self.program.designs, active) if use}
+        if isinstance(X, _OwnedRows) and fixed is None and len(needed) == len(self.designs):
+            data = X
         else:
-            # Capture every design a later output selection can read. A
-            # second stage can leave entire first-stage tables unreachable.
-            records = self.program.results
-            if finish is not None:
-                records = records[list(finish.designs), :]
-            active, _ = self.program.dependencies(records)
-            needed = {self.designs[-1 - i] for i, use in zip(self.program.designs, active) if use}
             data = _OwnedRows(X, fixed, needed=needed)
         return data._bind(self, by, slots, finish)
 
@@ -402,14 +402,21 @@ class _OwnedRows:
     def __init__(self, X, fixed, *, local=False, needed=None):
         fixed = _fixed_inputs(fixed)
         keys = _names(tuple(fixed), "Fixed inputs")
+        self.__unnamed = X.__unnamed if isinstance(X, _OwnedRows) else not isinstance(X, Mapping)
+        if self.__unnamed and needed:
+            needed = {"X"}
         if isinstance(X, _OwnedRows):
             if X.__fixed.keys() & fixed.keys():
                 raise ValueError("Cannot replace a fixed input in an owned snapshot.")
-            self.__anchor, self.__n, self.__unnamed = None, X.n, X.__unnamed
+            self.__anchor, self.__n = None, X.n
             self.__designs, self.__widths, self.__orders = X.__designs, X.__widths, X.__orders
+            if needed is not None and len(needed) < len(self.__designs):
+                # Keep the owner's validated handles for live slots. A pure
+                # sum needs only the dimensions of its row-count anchor.
+                self.__designs = {k: d if k in needed else (self.n, self.__widths[k])
+                                  for k, d in self.__designs.items()}
             self.__fixed = X.__fixed.copy()
         else:
-            self.__unnamed = not isinstance(X, Mapping)
             sources = {"X": X} if self.__unnamed else X
             names = _names(tuple(sources), "Designs")
             if not names:
@@ -429,8 +436,6 @@ class _OwnedRows:
 
                 self.__orders = tuple(order.snapshot() for x in matrices for order in _row_orders(x))
                 copies = {}
-                if self.__unnamed and needed:
-                    needed = {"X"}
                 matrices, counts, widths = zip(*(
                     _snapshot(x, copies=copies, active=needed is None or name in needed)
                     for name, x in zip(names, matrices)))

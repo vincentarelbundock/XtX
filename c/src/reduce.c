@@ -35,7 +35,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, projection, status, propagate;
+    int nd, nc, nodes, threads, status, propagate;
     long double error_scale;
     const xtx_row_design *design;
     const xtx_row_input *columns;
@@ -548,7 +548,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 #undef EXPR_OP
 #undef XTX_EXPR_SIMD
         }
-        if (!p->propagate && !p->use.covered[j] && j != p->projection && !xtx_core_all_finite(v[j],m)) {
+        if (!p->propagate && !p->use.covered[j] && !xtx_core_all_finite(v[j],m)) {
             if (!p->by.omit_zero) return 0;
             for (int i = 0; i < m; i++) if (p->by.codes[first+i] && !isfinite(v[j][i])) return 0;
         }
@@ -796,24 +796,26 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
    ||x||_2 <= sqrt(n) max |x|. For a rectangular product this avoids
    a second traversal just to decide which entries need exact replay.
    A Gram supplies tighter bounds through its own diagonal. */
+enum { PRODUCT_READY = 0, PRODUCT_RANGE = 1, PRODUCT_NONFINITE = 2 };
+
 static int product_bounds(const xtx_row_design *d, int threads, long double *bounds)
 {
-    if (!bounds && d->validated) return 1;
-    int j, ok = 1;
+    if (!bounds && d->validated) return PRODUCT_READY;
+    int j, flags = PRODUCT_READY;
     long double root = sqrtl(d->n);
 #ifdef _OPENMP
     int T = xtx_reduce_threads(threads,d->p,(double)d->n*d->p,0);
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:flags)
 #else
     (void) threads;
 #endif
     for (j = 0; j < d->p; j++) {
         double lo, hi;
-        if (!xtx_core_range_scan(d->matrix+j*d->n,d->n,&lo,&hi) ||
-            lo < XTX_PRODUCT_LO || hi > XTX_PRODUCT_HI) ok = 0;
+        if (!xtx_core_range_scan(d->matrix+j*d->n,d->n,&lo,&hi)) flags |= PRODUCT_NONFINITE;
+        else if (lo < XTX_PRODUCT_LO || hi > XTX_PRODUCT_HI) flags |= PRODUCT_RANGE;
         else if (bounds) bounds[j] = root*hi;
     }
-    return ok;
+    return flags;
 }
 
 /* BLAS rounds a scaled column before it adds the products. When
@@ -906,6 +908,7 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
         cells[count++] = pos;
         if (count == EXPR_VALUES) {
             repair_batch(&batch,count,threads);
+            if (xtx_check_interrupt) xtx_check_interrupt();
             count = 0;
         }
     }
@@ -948,7 +951,13 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
             left = xtx_alloc(a->p,sizeof(*left));
             right = xtx_alloc(b->p,sizeof(*right));
         }
-        ready = product_bounds(a,threads,left) && (a == b || product_bounds(b,threads,right));
+        int flags = product_bounds(a,threads,left);
+        if (a != b && !(flags & PRODUCT_NONFINITE)) flags |= product_bounds(b,threads,right);
+        if (flags & PRODUCT_NONFINITE) {
+            xtx_release(mark);
+            return XTX_ROW_DECLINED;
+        }
+        ready = flags == PRODUCT_READY;
         if (ready) {
             if (a == b) {
                 xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
@@ -1105,7 +1114,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     xtx_partition by, int ordinary)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by=by,.out=out,.threads=threads,.projection=-1,.status=XTX_ROW_OK};
+                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;
@@ -1114,8 +1123,6 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (ordinary && (codes || d[0].entries) && nr == 1 && nodes == 1 &&
         results[1] >= 0 && (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
         p.propagate = ordinary;
-    if (!codes && nr == 1 && results[1] == XTX_ROW_OUTPUT && ops[3*results[3]] == XTX_EXPR_ETA)
-        p.projection = results[3];
     xtx_len n = d[0].n, width = 0;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
@@ -1241,10 +1248,15 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (status != XTX_ROW_OK) return status;
         begin = limit;
     }
-    if (p.projection >= 0) return result_status(out[0],n);
     for (int k = 0; k < nr; k++) {
-        if (p.route[k] == COMPLETE || p.route[k] == COPY_ROWS) continue;
-        int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2];
+        if (p.route[k] == COMPLETE) continue;
+        const int *r = results+XTX_RESULT_WORDS*k;
+        int a = r[1], b = r[2];
+        if (p.route[k] == COPY_ROWS) {
+            if (a == XTX_ROW_OUTPUT && ops[3*r[3]] == XTX_EXPR_ETA &&
+                !completed(&p,result_status(out[k],n))) return XTX_ROW_DECLINED;
+            continue;
+        }
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         xtx_len size = rows*cols*G;
         if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,0)) return XTX_ROW_DECLINED;

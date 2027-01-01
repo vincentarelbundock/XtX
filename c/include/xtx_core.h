@@ -673,12 +673,14 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
     if (nd < 1 || nd > XTX_EXPR_MAX || nc < 0 || nc > XTX_EXPR_MAX ||
         nodes < 1 || nodes > XTX_EXPR_MAX || nr < 1 || nr > XTX_EXPR_MAX || !ops || !results) return 0;
     *use = (xtx_row_selection){0};
+    unsigned char consumed[XTX_EXPR_MAX] = {0};
     for (int j = 0; j < nr; j++) {
         int a = results[XTX_RESULT_WORDS*j+1], b = results[XTX_RESULT_WORDS*j+2], root = results[XTX_RESULT_WORDS*j+3];
         if (!xtx_row_axes(results+XTX_RESULT_WORDS*j,nd,nodes)) return 0;
         if (a >= 0) use->design[a] = 1;
         if (b >= 0) use->design[b] = 1;
         use->live[root] = 1;
+        if (a != XTX_ROW_OUTPUT) consumed[root] = 1;
     }
     for (int j = nodes-1; j >= 0; j--) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
@@ -694,8 +696,8 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
             int arity = xtx_row_arity(op);
             if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
             if (use->live[j]) {
-                use->live[a] = 1;
-                if (arity == 2) use->live[b] = 1;
+                use->live[a] = consumed[a] = 1;
+                if (arity == 2) use->live[b] = consumed[b] = 1;
             }
         }
         if (!use->live[j]) continue;
@@ -704,6 +706,12 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
            A maximum or a sigmoid can hide an invalid input, so only its
            output check can be omitted. Recompute for every slice. */
         switch (op) {
+        case XTX_EXPR_ETA:
+            /* A terminal projection is checked once at its output.
+               A projection that feeds a reduction or expression is live
+               arithmetic and must satisfy the intermediate checks. */
+            if (!consumed[j]) use->covered[j] = 1;
+            break;
         case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL:
             use->covered[a] = use->covered[b] = 1;
             break;
