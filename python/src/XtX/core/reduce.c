@@ -56,7 +56,10 @@ typedef struct {
 /* In a mapped term each row selects one coefficient or none.
    Numeric columns have a fixed coefficient and indicators a unit value. */
 typedef struct {
-    const encoding *levels;
+    /* A level either varies inside a group or is fixed by its key.
+       Both use the original indices for prediction. Only the varying
+       map contributes a dimension to the reduction. */
+    const encoding *levels, *fixed;
     int col, *index;
     int full;   /* include the omitted level only for this consumer */
     const double *value;
@@ -65,6 +68,7 @@ typedef struct {
 typedef struct {
     row_column *columns;
     int active, intercept, first;  /* first term needed for products */
+    int grouped_width;  /* compact score width, zero when unchanged */
     const xtx_rows *terms;
     xtx_jwork *composite;
     int *index, *count;
@@ -109,8 +113,18 @@ static void column_panel(row_pass *p, row_panel *x, const sctx *design, int id)
         const sterm *t = design->t+j;
         if (!t->nn && !t->nf) x->intercept = t->off;
         const encoding *levels = t->nf ? bind_encoding(p,t,design->n,id) : NULL;
+        const encoding *fixed = NULL;
+        if (levels && xtx_same_partition(p->by,xtx_membership(t,0,design->n))) {
+            /* Every row in group g selects map[g], or no column. The
+               accumulator can ignore this axis and scatter it once. */
+            fixed = levels;
+            levels = NULL;
+            if (!x->grouped_width) x->grouped_width = design->p;
+            x->grouped_width -= t->count-1;
+        }
         for (int k = 0; k < (t->nf ? 1 : t->count); k++)
-            *c++ = (row_column){levels,t->off+k,NULL,0,t->nn ? t->num[0]+design->n*k : NULL};
+            *c++ = (row_column){.levels=levels,.fixed=fixed,.col=t->off+k,
+                                .value=t->nn ? t->num[0]+design->n*k : NULL};
     }
 }
 
@@ -411,7 +425,7 @@ static inline void scatter(double *out, xtx_len width, int symmetric, int row, i
 }
 
 static void scatter_moments(const row_panel *x, const row_panel *y, int width,
-                            const row_totals *totals, double *out, const xtx_len *slots)
+                            const row_totals *totals, double *out, const xtx_len *slots, int group)
 {
     moment m = first_moment(x,y,slots);
     while (next_moment(&m,x,y)) {
@@ -426,12 +440,17 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
             }
             continue;
         }
+        int ai = a->fixed ? a->fixed->map[group] : 0;
+        int bi = b->fixed ? b->fixed->map[group] : 0;
+        if (ai < 0 || bi < 0) continue;
+        if ((a->fixed && ai >= a->fixed->width) || (b->fixed && bi >= b->fixed->width))
+            xtx_error("Invalid level map.");
         int rows = cell_width(a);
         for (xtx_len i = 0; i < m.size; i++) {
             int u = (int)(i%rows), v = (int)(i/rows);
             int left = a->full && !u, right = b->full && !v;
-            int row = left ? 0 : a->col+(u-a->full);
-            int col = right ? 0 : b->col+(v-b->full);
+            int row = left ? 0 : a->col+ai+(u-a->full);
+            int col = right ? 0 : b->col+bi+(v-b->full);
             double z;
             if (left) z = merge_cells(totals,m.offset+i,right ? m.size : rows,1);
             else if (right) z = merge_cells(totals,m.offset+i,cell_width(b),rows);
@@ -500,8 +519,8 @@ static void column_product(const row_panel *x, const row_panel *y,
         }
         const double *s = w;
         xtx_dot_operands(&s,&u,&v);
-        if (cell.factor || (!a->index && !b->index)) {
-            const int *index = a->index ? a->index : b->index;
+        if (cell.factor || (!a->levels && !b->levels)) {
+            const int *index = a->levels ? a->index : b->levels ? b->index : NULL;
             for (int i = 0; i < m; i++) {
                 int k = index ? index[i]+cell.full : 0;
                 if (k >= 0) add_cell(dst,k,s,u,v,i,by,first+i,stride);
@@ -803,9 +822,11 @@ static void row_storage(row_panel *x, const xtx_row_design *d, int block)
 static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
                      size_t start, double *tmp, const double **v)
 {
+    int checked = 0;
     for (const partition *q = p->partitions; q; q = q->next) {
         for (int j = 0; j < p->nd; j++) if (p->use.design[j] && q->design[j]) {
             if (!decode_levels(q,at,m,start)) return 0;
+            checked |= xtx_same_partition(q->rows,p->by);
             break;
         }
     }
@@ -830,7 +851,7 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
             if (!p->propagate && !xtx_core_all_finite(x->value+pos,x->count[i])) return 0;
         }
     }
-    if (p->by.codes) for (int i = 0; i < m; i++)
+    if (p->by.codes && !checked) for (int i = 0; i < m; i++)
         if (xtx_group_at(p->by,at+i) >= (unsigned)p->by.domain &&
             !(p->by.omit_zero && p->by.codes[at+i] == 0)) return 0;
     return evaluate_chunk(p,panels,at,m,tmp,v);
@@ -1210,6 +1231,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         p->route[k] = MAPPED;
         if (b >= 0)
             size = G*moment_layout(base,a,b,&p->slots[k],&budget->metadata,budget->capacity/G,p->layouts);
+        else if (a >= 0 && base[a].grouped_width) size = (xtx_len)G*base[a].grouped_width;
     }
     if (size > budget->capacity) {
         p->route[k] = STRIPED;
@@ -1235,9 +1257,9 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
         row_panel unit = {.columns=&one,.active=1};
         xtx_len width = p->design[a].p;
         xtx_len length = width*(b < 0 ? 1 : p->design[b].p);
-        if (b >= 0) xtx_zero(out,length*G);
+        if (b >= 0 || base[a].grouped_width) xtx_zero(out,length*G);
         for (int g = 0; g < G; g++, out += length, totals.offset += size/G) {
-            scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k]);
+            scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k],g);
             int h = base[a].intercept;
             if (a == b && h >= 0) {
                 for (int j = 0; j < base[a].active; j++) {
@@ -1413,7 +1435,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 }
                 for (int i = 0; i < x->active; i++) {
                     row_column *c = x->columns+i;
-                    if (c->levels) c->index = c->levels->indices+(size_t)t*block;
+                    const encoding *e = c->levels ? c->levels : c->fixed;
+                    if (e) c->index = e->indices+(size_t)t*block;
                 }
                 if (!p.unpack[j]) continue;
             }
