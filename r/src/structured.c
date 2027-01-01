@@ -162,7 +162,7 @@ SEXP xtx_cross(SEXP x, SEXP y, SEXP w, SEXP cap, SEXP threads)
 SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 {
     sctx S;
-    SEXP numeric = PROTECT(build_sctx(&S, x));
+    PROTECT(build_sctx(&S, x));
     SEXP frame = xtx_field(x, "vars");
     SEXP slots = isNull(reuse) ? R_NilValue : xtx_frame_slots(frame);
     int nVar = asInteger(VECTOR_ELT(xtx_layout(xtx_field(x, "setup")), XTX_SETUP_NVAR));
@@ -204,14 +204,10 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 		SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, duplicate(r));
 	}
     }
-    SEXP out = PROTECT(allocVector(VECSXP, 4));
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
     SET_VECTOR_ELT(out, 0, ScalarLogical(ok == 1));
     SET_VECTOR_ELT(out, 1, res);
     SET_VECTOR_ELT(out, 2, ScalarLogical(ok > 0));
-    /* Bound programs keep the validated numeric buffers without the
-       training frame. A borrowed column must first be detached. */
-    if (ok == 1 && !isNull(slots) && xtx_owned_frame(frame))
-        SET_VECTOR_ELT(out, 3, xtx_seal_vars(numeric, R_NilValue, frame));
     UNPROTECT(3);
     return out;
 }

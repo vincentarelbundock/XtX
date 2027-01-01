@@ -38,6 +38,9 @@
 #' @noRd
 design_replace <- function(x, values) {
     vars <- if (inherits(x, "xtx_matrix")) xtx_vars(x)
+    ## Never dispatch a replacement method on the private frame.
+    frame_class <- attr(vars, "class")
+    if (!is.null(frame_class)) vars <- unclass(vars)
     if (
         !inherits(x, "xtx_matrix") ||
             xtx_is_comb(x) ||
@@ -73,8 +76,9 @@ design_replace <- function(x, values) {
     for (nm in nms) {
         vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     }
+    attr(vars, "class") <- frame_class
     out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = .subset2(x, "setup"), path = x$path,
-                          owned = xtx_frame_owner(x))
+                          owned = xtx_frame_owner(x), n = n)
     out$alignment <- xtx_row_alignment(x)
     ## Keep only the public summaries for unchanged variables. Their
     ## numerical buffers and private scans were shared at construction.
@@ -108,7 +112,7 @@ terms.xtx_remote <- function(x, ...) xtx_design_terms(x)
 xtx_replace_var <- function(old, new, n, nm) {
     what <- function(msg) stop(sprintf("The new value of \"%s\" %s.", nm, msg), call. = FALSE)
     if (is.factor(old)) {
-        if (!is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old))) {
+        if (!is.factor(new) || !identical(levels(new), attr(old, "levels")) || !identical(class(new), class(old))) {
             what("must be a factor with the levels and class of the variable")
         }
         if (length(new) == 1L && n != 1L) {
@@ -120,6 +124,7 @@ xtx_replace_var <- function(old, new, n, nm) {
         attr(new, "contrasts") <- attr(old, "contrasts")
         return(new)
     }
+    old <- xtx_method_input(old)
     if (!is.numeric(old)) {
         what("cannot be replaced: only numeric variables and factors can")
     }

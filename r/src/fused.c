@@ -75,7 +75,7 @@ SEXP xtx_frame_vars(SEXP x)
 SEXP xtx_frame_slots(SEXP x)
 {
     if (TYPEOF(x) != EXTPTRSXP || R_ExternalPtrAddr(x) != &vars_marker) return R_NilValue;
-    return VECTOR_ELT(frame_payload(x), FRAME_SLOTS);
+    return R_WeakRefValue(VECTOR_ELT(frame_payload(x), FRAME_SLOTS));
 }
 
 /* A slot belongs to a single immutable buffer. A replacement or a
@@ -102,10 +102,12 @@ SEXP xtx_seal_vars(SEXP vars, SEXP marks, SEXP prior)
         SET_VECTOR_ELT(slots, i, slot);
     }
     SET_VECTOR_ELT(payload, FRAME_VARS, vars);
-    SET_VECTOR_ELT(payload, FRAME_SLOTS, slots);
     SET_VECTOR_ELT(payload, FRAME_BORROWED, ScalarLogical(!isNull(marks)));
-    SEXP ptr = R_MakeExternalPtr(&vars_marker, install("xtx_frame"), payload);
-    UNPROTECT(2);
+    SEXP ptr = PROTECT(R_MakeExternalPtr(&vars_marker, install("xtx_frame"), payload));
+    /* Converted columns and scans live as long as their owner. They
+       carry no authority after restoration, so omit them from saves. */
+    SET_VECTOR_ELT(payload, FRAME_SLOTS, R_MakeWeakRef(ptr, slots, R_NilValue, FALSE));
+    UNPROTECT(3);
     return ptr;
 }
 
@@ -115,14 +117,19 @@ SEXP xtx_seal_layout(SEXP layout)
 {
     if (TYPEOF(layout) != VECSXP || XLENGTH(layout) != XTX_SETUP_LEN)
         error("Invalid matrix schema.");
-    return R_MakeExternalPtr(NULL, install("xtx_layout"), layout);
+    return R_MakeExternalPtr(NULL, install("xtx_layout"), xtx_layout(layout));
 }
 
 SEXP xtx_layout(SEXP x)
 {
-    if (TYPEOF(x) != EXTPTRSXP) return x;
-    if (R_ExternalPtrTag(x) != install("xtx_layout")) error("Invalid matrix schema.");
-    return R_ExternalPtrProtected(x);
+    if (TYPEOF(x) == EXTPTRSXP) {
+        if (R_ExternalPtrTag(x) != install("xtx_layout")) error("Invalid matrix schema.");
+        x = R_ExternalPtrProtected(x);
+    }
+    if (TYPEOF(x) == VECSXP && XLENGTH(x) == XTX_SETUP_LEN &&
+        TYPEOF(VECTOR_ELT(x, XTX_SETUP_SCHEMA)) == INTSXP)
+        error("Obsolete XtX design format. Rebuild the design or plan with design_matrix().");
+    return x;
 }
 
 SEXP xtx_public_vars(SEXP ptr)
@@ -170,10 +177,14 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
-        if ((t != INTSXP && t != REALSXP && t != LGLSXP) ||
-            (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v &&
-             (isNull(slots) || !isNull(VECTOR_ELT(slots, j))))) {
+        if (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v &&
+            (isNull(slots) || !isNull(VECTOR_ELT(slots, j)))) {
             SET_VECTOR_ELT(owned,j,v);
+            continue;
+        }
+        if (t != INTSXP && t != REALSXP && t != LGLSXP) {
+            SET_VECTOR_ELT(out,j,duplicate(v));
+            SET_VECTOR_ELT(owned,j,VECTOR_ELT(out,j));
             continue;
         }
         if (!detach && isMatrix(v) && !ALTREP(v)) {

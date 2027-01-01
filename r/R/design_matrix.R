@@ -788,7 +788,8 @@ xtx_own_contrasts <- function(x) {
 ## contrast evaluation and warning of that routine, in the same order.
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
-xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(), owned = NULL) {
+xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(),
+                           owned = NULL, n = NROW(.subset2(vars, 1L))) {
     if (is.null(setup)) {
         setup <- xtx_layout_owner(.Call(C_xtx_setup, t, vars, rho))
     } else if (typeof(setup) != "externalptr") {
@@ -801,7 +802,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
         setup = setup,
         vars = NULL,
         contrasts = xtx_own_contrasts(contrasts),
-        n = NROW(.subset2(vars, 1L)),
+        n = n,
         dense = NULL,
         path = path
     )

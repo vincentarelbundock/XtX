@@ -28,7 +28,7 @@ xtx_struct_ok <- function(d, sums = FALSE) {
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
         cache$struct_sums <- r[[3L]]
-        cache$struct_scan <- list(cache$owner, r[[2L]], r[[4L]])
+        cache$struct_scan <- list(cache$owner, r[[2L]])
     }
     if (sums) r[[3L]] else r[[1L]]
 }

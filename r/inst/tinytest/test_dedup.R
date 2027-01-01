@@ -127,7 +127,7 @@ u <- nrow(unique(unclass(poly(dl$x50, 2))))
 most <- c(5 * 4 * 3, 5 * u)
 for (k in 1:2) {
     f <- list(~ f * g * h, ~ poly(x50, 2) * f)[[k]]
-    D <- design_matrix(f, dl)
+    D <- XtX:::xtx_freeze(design_matrix(f, dl))
     V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
     q <- quadratic_diagonal(D, V)
     expect_null(D$cache$groups) # the structured kernel computes every row
@@ -138,7 +138,7 @@ for (k in 1:2) {
     expect_true(strict_identical(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V))))
 }
 # a double column counts its distinct values (rows), not its type
-D <- design_matrix(~ poly(x50, 2) * f, dl)
+D <- XtX:::xtx_freeze(design_matrix(~ poly(x50, 2) * f, dl))
 expect_true(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u + 1))
 expect_false(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u))
 # Derived counts must not expose the private variable or travel with a changed column.
@@ -146,6 +146,7 @@ D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
 J2 <- 0.5 * D2 - 0.25 * D
 memo <- D$cache
 key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
+expect_equal(memo[[key]]$count, u)
 expect_null(memo[[key]]$v)
 ## (f in each design: 5 levels each; the shared column once: 5 * 5 * u)
 expect_true(XtX:::xtx_dedup_bound_below(J2, 25 * u + 1))

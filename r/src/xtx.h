@@ -114,6 +114,7 @@ enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_SIZE };
 SEXP xtx_frame_slots(SEXP);
 SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
 SEXP xtx_frame_vars(SEXP);
+SEXP xtx_numeric_frame(SEXP);
 SEXP xtx_layout(SEXP);
 SEXP xtx_seal_layout(SEXP);
 SEXP xtx_public_vars(SEXP);

@@ -228,7 +228,9 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame), tt = attr(f
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
     shift <- numeric(0)
     for (nm in setdiff(vars, resp)) {
-        v <- frame[[nm]]
+        v <- .subset2(frame, nm)
+        if (inherits(v, "factor") || length(attr(v, "dim")) == 2L) next
+        v <- xtx_method_input(v)
         if (!identical(stats::.MFclass(v), "numeric")) {
             next
         }
@@ -291,11 +293,11 @@ xtx_center_memory <- function(design) {
     ## are distinct, their step exceeding one, and none is halfway between
     ## two rows: its fractional part is a multiple of 1 / 99999)
     tv <- xtx_terms_vars(mt)$names
-    nr <- nrow(mf)
+    nr <- design$n
     means <- xtx_center_means(
         mf,
         if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
-        intersect(tv, names(mf)), tt = mt
+        intersect(tv, attr(mf, "names")), tt = mt
     )
     if (is.null(means)) {
         return(NULL)
@@ -310,7 +312,7 @@ xtx_center_from_terms <- function(design, shift, cache = NULL) {
     }
     ## Use only transformations established for all levels by the terms.
     ## Otherwise the QR core can correct the unshifted factor from the rows.
-    terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(xtx_vars(design))) - 1L)
+    terms <- .Call(C_xtx_center_terms, design, match(names(shift), attr(xtx_vars(design), "names")) - 1L)
     if (is.null(terms)) return(NULL)
     Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift)
     if (is.null(Tm)) return(NULL)

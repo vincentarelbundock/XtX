@@ -146,7 +146,7 @@ xtx_rows <- function(x, rows, dup) {
     }
     vars <- xtx_vars(x)
     att <- attributes(vars)
-    new <- lapply(vars, xtx_var_rows, rows = rows)
+    new <- lapply(unclass(vars), xtx_var_rows, rows = rows)
     rn <- xtx_row_names(vars)
     att[["row.names"]] <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
     att[["xtx_repeated"]] <- if (dup) TRUE
@@ -158,9 +158,9 @@ xtx_rows <- function(x, rows, dup) {
 ## class and contrasts; the parameters of poly() and the like).
 xtx_var_rows <- function(v, rows) {
     att <- attributes(v)
-    if (is.matrix(v)) {
-        y <- unclass(v)[rows, , drop = FALSE]
-        dn <- dimnames(v)
+    if (length(att[["dim"]]) == 2L) {
+        y <- .subset(v, rows, , drop = FALSE)
+        dn <- att[["dimnames"]]
         if (!is.null(dn[[1L]])) {
             dn[[1L]] <- dn[[1L]][rows]
         }

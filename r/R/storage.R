@@ -56,6 +56,9 @@ xtx_frame_owner <- function(x) {
 
 xtx_copy_column <- function(v) .Call(C_xtx_unwrap_vars, list(v), NULL, TRUE)[[1L]][[1L]]
 
+## A class method can keep or mutate its arguments by reference.
+xtx_method_input <- function(v) if (is.object(v)) xtx_copy_column(v) else v
+
 #' @export
 `$.xtx_matrix` <- function(x, name) {
     value <- .subset2(x, name, exact = FALSE)
@@ -164,12 +167,11 @@ xtx_own_design <- function(X) {
     if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
         if (length(xtx_vars(X)) && xtx_struct_ok(X)) {
-            scan <- X$cache$struct_scan
-            vars <- scan[[3L]]
+            vars <- .Call(C_xtx_numeric_frame, X)
             cache <- new.env(parent = emptyenv())
             cache$owner <- vars
             cache$struct_ok <- cache$struct_sums <- TRUE
-            cache$struct_scan <- list(vars, scan[[2L]], vars)
+            cache$struct_scan <- list(vars, X$cache$struct_scan[[2L]])
             setup <- cache$layout <- .subset2(X, "setup")
             X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
                                 cache = cache), class = "xtx_matrix")

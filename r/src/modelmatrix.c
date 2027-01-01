@@ -645,6 +645,20 @@ SEXP xtx_design_vars(const xtx_design *D)
     return variable;
 }
 
+/* Only bindings need a numerical frame independent of the formula
+   and training metadata. Its columns and cached conversions are shared. */
+SEXP xtx_numeric_frame(SEXP x)
+{
+    SEXP frame = xtx_field(x, "vars");
+    if (!xtx_owned_frame(frame)) error("A binding requires owned model-frame columns.");
+    xtx_design D;
+    xtx_read_design(&D, x);
+    SEXP numeric = PROTECT(xtx_design_vars(&D));
+    SEXP ptr = xtx_seal_vars(numeric, R_NilValue, frame);
+    UNPROTECT(1);
+    return ptr;
+}
+
 /* .Call(C_xtx_fill, x, cols, nthreads)
    The columns `cols` (1-based) of the dense matrix, or (NULL) all of them with
    the attributes of model.matrix(). The variables of x, the list given to R's

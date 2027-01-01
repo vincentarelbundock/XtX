@@ -309,12 +309,13 @@ xtx_key_groups <- function(key) {
 }
 
 xtx_p_nested <- function(a, b) {
-    if (identical(a, b)) {
-        return(TRUE)
-    }
     if (!xtx_is_column(a$codes) && !xtx_is_column(b$codes)) {
+        ## The caller checked row alignment before extracting the codes.
+        if (!is.null(a$codes) && !is.null(b$codes) && identical(a$G, b$G) &&
+            .Call(C_xtx_same_storage, list(a$codes), list(b$codes))) return(TRUE)
         return(.Call(C_xtx_fe_nested, a$codes, b$codes, b$G))
     }
+    if (identical(a, b)) return(TRUE)
     ct <- xtx_p_crosstab(a, b) # Ga x Gb
     all(diff(ct@p) == 1L)
 }
@@ -353,7 +354,7 @@ xtx_p_center <- function(x) {
     if (!is.null(hit) && identical(hit$shift, ctr$shift)) {
         return(list(x = hit$x, T = ctr$T))
     }
-    vals <- lapply(names(ctr$shift), function(nm) mf[[nm]] - ctr$shift[[nm]])
+    vals <- lapply(names(ctr$shift), function(nm) xtx_method_input(.subset2(mf, nm)) - ctr$shift[[nm]])
     names(vals) <- names(ctr$shift)
     xc <- design_replace(x, vals)
     if (!is.null(cache)) {

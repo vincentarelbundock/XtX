@@ -30,14 +30,22 @@ xtx_with <- function(x, e, env) {
     if (inherits(x, "xtx_remote")) {
         return(xtx_with_remote(x, e, env))
     }
-    vars <- (if (xtx_is_comb(x)) x$design else x)$vars
-    if (!is.list(vars) || is.null(names(vars))) {
+    if (xtx_is_comb(x)) x <- x$design
+    nms <- attr(xtx_vars(x), "names")
+    if (is.null(nms)) {
         stop(
             "This design has no variables (a design backed by a dense matrix): use the vectors themselves.",
             call. = FALSE
         )
     }
-    eval(e, as.list(vars), env)
+    ## A promise copies the requested column once. Keep the handle in
+    ## its environment so user code never receives the private frame.
+    mask <- new.env(parent = env)
+    for (i in seq_along(nms)) local({
+        j <- i
+        delayedAssign(nms[[j]], xtx_copy_column(.subset2(xtx_vars(x), j)), assign.env = mask)
+    })
+    eval(e, mask)
 }
 
 ## The functions of R that have no generic, for remote columns: each calls
