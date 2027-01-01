@@ -121,10 +121,11 @@ xtx_rows <- function(x, rows, dup) {
         d2 <- NULL
         if (!is.null(x$design2)) {
             d2 <- xtx_rows(x$design2, rows, dup)
-            ## One selection of a shared view gives both operands the same order.
-            if (identical(xtx_row_alignment(x$design)$view, xtx_row_alignment(x$design2)$view)) {
-                d2$alignment <- d1$alignment
-            }
+            ## Operands can overlap in only some of their source views.
+            ## One gather gives each shared view the same order on both sides.
+            shared <- match(xtx_row_alignment(x$design2)$view,
+                            xtx_row_alignment(x$design)$view, nomatch = 0L)
+            if (any(shared > 0L)) d2$alignment$view[shared > 0L] <- d1$alignment$view[shared]
             xtx_carry_groups(x$design2, d2, rows)
         }
         return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2)))

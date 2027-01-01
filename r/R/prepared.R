@@ -123,7 +123,7 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
     }
     ## A grouping carries its own views. With vector keys or no keys
     ## there can still be conflicting selections among the designs.
-    if (length(data$alignment) > 1L && !inherits(by, "xtx_groups")) {
+    if (!inherits(by, "xtx_groups") && (length(data$alignment) > 1L || length(data$alignment[[1L]]$view) > 1L)) {
         xtx_groups_aligned(NULL, data$n, data$alignment)
     }
     if (length(fixed)) {

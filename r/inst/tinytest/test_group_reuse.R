@@ -33,6 +33,44 @@ local({
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
+    m <- cbind(x = c(1, 2, 3, 4), z = c(5, 6, 7, 8))
+    a <- design_matrix(m)
+    b <- design_matrix(2 * m)
+    key <- c(1L, 1L, 2L, 2L)
+    ga <- design_groups(a, key)
+    gb <- design_groups(b, key)
+    backwards <- design_groups(a[4:1, ], key)
+    bind <- design_compile(function(X, u) list(s = crossprod(X, u)), coefficients = NULL, rows = "u")
+    sums <- function(x, g) as.vector(design_statistic(x, "sum", by = g))
+
+    # Materializing columns does not create a new row order.
+    one <- cbind(a[, 1L], added = m[, 2L])
+    expect_equal(as.vector(as.matrix(one)), as.vector(m))
+    for (x in list(one, cbind(a[, 1L], a[, 2L]), a[, 1L] + a[, 2L], a[, 1L] - a[, 2L])) {
+        expect_identical(XtX:::xtx_row_alignment(x), XtX:::xtx_row_alignment(a))
+        expect_error(bind(x, by = backwards), "row selections")
+        expect_equal(sums(x, ga), as.vector(rowsum(as.matrix(x), key)))
+    }
+
+    # Independent designs align by position. Retain both sources when
+    # selecting rows so that either original grouping detects a mismatch.
+    ab <- cbind(a[, 1L], b[, 2L])
+    for (g in list(ga, gb)) {
+        expect_equal(sums(ab, g), c(3, 7, 22, 30))
+        expect_error(bind(ab[4:1, ], by = g), "row selections")
+    }
+    expect_error(bind(a[, 1L] + b[4:1, 2L], by = gb), "row selections")
+
+    # A gather must keep overlapping views shared and conflicting views distinct.
+    together <- (ab + a)[4:1, ]
+    expect_equal(sums(together, design_groups(together, key)), c(14, 6, 45, 33))
+    conflict <- cbind(a[, 1L], a[4:1, 2L])[4:1, ]
+    expect_error(sums(conflict, design_groups(m, key)), "row selections")
+})
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
     same <- function(x, y) .Call(XtX:::C_xtx_same_storage, list(x), list(y))
     raw_codes <- function(g) XtX:::xtx_membership(g, native = TRUE)
     owner <- function(g) unclass(g)$codes

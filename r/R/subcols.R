@@ -346,7 +346,7 @@ Ops.xtx_sub <- function(e1, e2) {
             out <- f(xtx_design_columns(e1), xtx_design_columns(e2))
             if (!is.matrix(out) || !(is.numeric(out) || is.logical(out))) return(out)
             if (!is.double(out)) storage.mode(out) <- "double"
-            return(xtx_dense_design(out))
+            return(xtx_dense_columns(out, list(a, b)))
         }
         if (s1 && s2 && identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
             identical(colnames(a), colnames(b)) && (!is.null(colnames(a)) || ncol(a) == ncol(b)) &&

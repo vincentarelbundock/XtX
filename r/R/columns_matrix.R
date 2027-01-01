@@ -119,6 +119,15 @@ xtx_cbind_designs <- function(ds) {
     lapply(ds, xtx_design_columns)
 }
 
+## Combining columns preserves the row views of all local operands.
+## Ordinary columns contribute values by position and carry no identity.
+xtx_dense_columns <- function(values, designs) {
+    out <- xtx_dense_design(values)
+    views <- lapply(designs, function(d) xtx_group_views(xtx_unsub(d)))
+    out$alignment <- xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE))
+    out
+}
+
 ## cbind() of designs and columns: the same function for each class, as R
 ## asks of the methods of cbind() for arguments of several classes.
 xtx_cbind <- function(..., deparse.level = 1) {
@@ -146,7 +155,8 @@ xtx_cbind <- function(..., deparse.level = 1) {
     if (any(remote) && any(design & !remote)) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
-    args[design] <- xtx_cbind_designs(args[design])
+    designs <- args[design]
+    args[design] <- xtx_cbind_designs(designs)
     if (!any(design | remote)) {
         names(args) <- nm
         return(do.call(cbind, args))
@@ -163,7 +173,7 @@ xtx_cbind <- function(..., deparse.level = 1) {
         out <- do.call(cbind, args)
         if (!is.matrix(out) || is.object(out) || !(is.numeric(out) || is.logical(out))) return(out)
         if (!is.double(out)) storage.mode(out) <- "double"
-        return(xtx_dense_design(out))
+        return(xtx_dense_columns(out, designs))
     }
     for (i in seq_along(args)) {
         xtx_col_check(args[[i]], sprintf("..%d", i))

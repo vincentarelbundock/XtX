@@ -109,13 +109,25 @@ xtx_row_alignment <- function(x) {
     if (!inherits(x, "xtx_matrix")) return(NULL)
     if (xtx_is_comb(x)) x <- x$design
     a <- x$alignment
-    if (!is.character(a$source) || !is.character(a$view))
+    if (!is.character(a$source) || !is.character(a$view) ||
+        !length(a$source) || length(a$source) != length(a$view))
         stop("Missing row identity. Rebuild the design with design_matrix().", call. = FALSE)
     a
 }
 
+## One pair per contributing view, regardless of column or row count.
+## Distinct selections of one source must remain distinct after a gather.
+xtx_row_views <- function(alignments) {
+    ids <- function(key) unlist(lapply(alignments, `[[`, key), use.names = FALSE) %||% character()
+    views <- ids("view")
+    keep <- !duplicated(views)
+    list(source = ids("source")[keep], view = views[keep])
+}
+
 xtx_row_selection <- function(x) {
-    list(source = xtx_row_alignment(x)$source, view = xtx_row_token())
+    a <- xtx_row_alignment(x)
+    a$view <- paste0(xtx_row_token(), ":", seq_along(a$view))
+    a
 }
 
 ## Only cache properties of immutable inputs. A scaled view can borrow

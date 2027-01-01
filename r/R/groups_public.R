@@ -408,14 +408,10 @@ xtx_group_views <- function(x) {
 ## one source cannot be assumed to preserve row identity or order.
 xtx_groups_aligned <- function(g, n, alignments) {
     if (!is.null(g) && n != g$n) stop(sprintf("`by` groups %d rows, and `x` has %d.", g$n, n), call. = FALSE)
-    seen <- list()
-    for (a in c(xtx_group_views(g$design), alignments)) if (!is.null(a)) {
-        for (b in seen) if (identical(a$source, b$source) && !identical(a$view, b$view)) {
-            stop("Different row selections of the same design. Use the same selection for all operands.",
-                 call. = FALSE)
-        }
-        seen[[length(seen) + 1L]] <- a
-    }
+    views <- xtx_row_views(c(xtx_group_views(g$design), alignments))
+    if (anyDuplicated(views$source))
+        stop("Different row selections of the same design. Use the same selection for all operands.",
+             call. = FALSE)
 }
 
 ## Remote groupings have no positional fallback.
