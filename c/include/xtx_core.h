@@ -843,6 +843,7 @@ typedef struct xtx_jrows {
     const xtx_rows *d[2];
     xtx_scales scale[2], outer;
     const struct xtx_colsel *selection; /* logical columns for the reducer */
+    const int *gather; /* reducer only: n zero-based positions in the physical designs */
     int nd, p;
     xtx_len n;
 } xtx_jrows;
@@ -874,8 +875,11 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. Non-NULL
    cols narrows p to k zero-based positions, including repetitions.
-   A NULL W with K = 1 requests the implicit unit column. */
-void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k, const double *W, int K,
+   A NULL W with K = 1 requests the implicit unit column.
+   A gather, like cols, lists zero-based positions and may repeat them.
+   Only W and grp use the gathered order. J retains its original strides. */
+void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
+                        const int *gather, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 double xtx_quad_row(const int *, const double *, int, const double *, int);

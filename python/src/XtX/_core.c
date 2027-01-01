@@ -1242,7 +1242,7 @@ static void do_rows_op(void *v)
         else xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *)a->out);
         break;
     case 1:
-        xtx_rows_crossprod(&J, cols, k, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
+        xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
         break;
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;

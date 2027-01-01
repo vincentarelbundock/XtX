@@ -354,7 +354,7 @@ setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_sub"), function(x,
     if (xtx_is_remote(y)) {
         stop("`crossprod(<sparse matrix>, design)` needs a design in memory.", call. = FALSE)
     }
-    xtx_crossprod_sparse(x, xtx_sub_of(y))[, xtx_sub_cols(y), drop = FALSE]
+    xtx_crossprod_sparse(x, y)
 })
 
 ## The rows where the selected columns are finite (see finite_rows()).

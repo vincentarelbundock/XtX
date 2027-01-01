@@ -379,9 +379,9 @@ xtx_crossprod <- function(x, w, reverse = FALSE) {
 
 ## Keep the selection on the design so every group accumulates only
 ## the requested columns. Each response multiplies a completed entry.
-xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
+xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L, rows = NULL) {
     cols <- if (xtx_is_sub(J)) xtx_sub_cols(J)
-    .Call(C_xtx_jac_crossprod, xtx_unsub(J), cols, W, codes, G, design_threads())
+    .Call(C_xtx_jac_crossprod, xtx_unsub(J), cols, W, codes, G, rows, design_threads())
 }
 
 ## match() compares dates and times by their text, which loses the fraction
@@ -1185,69 +1185,34 @@ xtx_crossprod_sparse_only <- function(...) {
     }
 }
 
-## t(W) %*% X for a sparse W (n x m, from the Matrix package), as dense
-## m x p matrix: aggregation with weights, where a row of the design can
-## feed several results (W with several entries in a row). The k-th entry
-## of each row of W (its "layer") assigns that row to at most one column of
-## W: a weighted grouping of the rows of the design, whose grouped sums
-## come from the same checked transpose, without the dense n x p
-## matrix. Rows without a k-th entry go to a group of their own, with
-## weight 0, which is dropped. Each layer is a pass over all the rows, at
-## the design's cost per row (the products the structured kernel adds per
-## row, else p); a row with more entries than the layers (such as a
-## reference row compared with every other row) is made dense instead (p)
-## and multiplied by its entries (p each). The number of layers is the one
-## with the least of that work in all. A design
-## that combines two designs (D1 - D0) is the sum of its scaled parts. As
-## for sparse products, an entry of W that is not stored contributes
-## nothing (not 0 * NA).
+## Each stored entry of W selects a design row, a weight and an output
+## group (its column). A row may feed several groups. Sum each complete
+## dot product once, without expanding W or copying the selected rows.
 xtx_crossprod_sparse <- function(W, X) {
-    n <- nrow(X)
-    if (nrow(W) != n) {
-        stop("non-conformable arguments", call. = FALSE)
-    }
+    if (nrow(W) != nrow(X)) stop("non-conformable arguments", call. = FALSE)
+    W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "CsparseMatrix")
     G <- ncol(W)
-    W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "RsparseMatrix")
-    nz <- diff(W@p)
-    S <- matrix(0, G, ncol(X))
-    if (length(W@x)) {
-        p <- ncol(X)
-        tx <- xtx_terms(X)
-        per_row <- sum(vapply(
-            tx,
-            function(t) {
-                if (xtx_struct_ok(t$design)) 1 + xtx_struct_info(t$design)$width else p
-            },
-            1
-        ))
-        ## (rows with exactly l entries, l = 1..max; work with L layers:
-        ## L n per_row, plus (1 + nz) p for each row with nz > L)
-        rows <- tabulate(nz, max(nz))
-        dense <- rev(cumsum(rev(rows * (1 + seq_along(rows)) * p)))
-        work <- seq_along(rows) * (n * per_row) + c(dense[-1L], 0)
-        L <- which.min(work)
-        heavy <- nz > L
-        if (any(heavy)) {
-            h <- which(heavy)
-            S <- S + as.matrix(Matrix::crossprod(W[h, , drop = FALSE], as.matrix(X[h, , drop = FALSE])))
-        }
-        j <- W@j + 1L
-        one <- L == 1L && !any(heavy)
-        if (one) {
-            ## (at most one entry per row: the entries are the one layer)
-            i <- which(nz > 0L)
-        } else {
-            i <- rep.int(seq_len(n), nz)
-            layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
-            if (any(heavy)) layer[heavy[i]] <- 0L
-        }
-        for (l in seq_len(L)) {
-            k <- if (one) seq_along(i) else which(layer == l)
-            codes <- rep.int(G + 1L, n)
-            codes[i[k]] <- j[k]
-            w <- numeric(n)
-            w[i[k]] <- W@x[k]
-            S <- S + xtx_p_checked_sums(X, xtx_c_codes(codes, G + 1L), w)[seq_len(G), , drop = FALSE]
+    p <- ncol(X)
+    counts <- diff(W@p)
+    if (length(counts) != G || W@p[1L] != 0L || any(counts < 0L) ||
+        W@p[G + 1L] != length(W@x) || length(W@i) != length(W@x)) {
+        stop("Invalid sparse matrix dimensions.", call. = FALSE)
+    }
+    if (!length(W@x) || !p) {
+        S <- matrix(0, G, p)
+    } else if (jac_kernel_ok(as_jac(xtx_unsub(X)), dense = TRUE)) {
+        codes <- rep.int(seq_len(G), counts)
+        S <- t(xtx_crossprod_kernel(X, W@x, codes, G, W@i))
+        S <- xtx_replay_sums(X, S, codes, W@x, W@i)
+    } else {
+        ## A host-only design needs at most one source column at a time.
+        rows <- W@i + 1L
+        if (any(rows < 1L | rows > nrow(X))) stop("Row index out of range.", call. = FALSE)
+        by <- xtx_c_codes(rep.int(seq_len(G), counts), G)
+        S <- matrix(0, G, p)
+        for (j in seq_len(p)) {
+            column <- xtx_p_columns(X, j)
+            S[, j] <- xtx_p_checked_sums(column[rows], by, W@x)
         }
     }
     dimnames(S) <- list(colnames(W), colnames(X))

@@ -825,6 +825,7 @@ xtx_jwork *xtx_jwork_new(const xtx_jrows *J)
 
 int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals)
 {
+    if (s->jac->gather) row = s->jac->gather[row];
     const colsel *c = s->jac->selection;
     if (c && c->sources) {
         for (int j = 0; j < c->width; j++) {
@@ -1790,24 +1791,34 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
 /* A column sum is a transpose product with the implicit unit column.
    An explicit response multiplies the completed design entries. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
-                       const double *w, int K, const int *grp, int G,
-                       int threads, double *out)
+                       const int *gather, xtx_len n, const double *w, int K,
+                       const int *grp, int G, int threads, double *out)
 {
     if (!grp) G = 1;
     if (!cols) k = J->p;
-    if (!J->n || !k || !K || !G) {
+    if (!gather) n = J->n;
+    else for (xtx_len i = 0; i < n; i++)
+        if (gather[i] < 0 || gather[i] >= J->n) xtx_error("row index out of range");
+    if (!n || !k || !K || !G) {
         xtx_clear_output(out,(xtx_len)k*K*G);
         return;
     }
     void *mark = xtx_mark();
-    xtx_partition by = product_groups(grp,J->n,G,1);
+    xtx_partition by = product_groups(grp,n,G,1);
     xtx_jrows x = *J;
     colsel selection;
-    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=J->n,.p=K}};
+    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
+    if (gather) {
+        /* Select columns on the source. Apply row indices at the reader,
+           including during replay. No copy of the gathered matrix. */
+        x.gather = gather;
+        x.n = n;
+        d[0] = (xtx_row_design){.n=n,.p=k,.composite=&x};
+    }
     if (!w && K != 1) xtx_error("a unit response has one column");
     /* A vector response is a score, including when it is implicit.
        Keep a matrix of responses as the second design. */
-    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=J->n};
+    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
     reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
     xtx_release(mark);
 }

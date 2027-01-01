@@ -144,14 +144,15 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP nthreads_)
     return out;
 }
 
-/* t(J[,cols]) %*% W for a matrix, a vector or NULL (a column of ones).
+/* t(J[rows,cols]) %*% W for a matrix, a vector or NULL (a column of ones).
    Within groups returns k x (K * G), with k = length(cols) or p for NULL.
    A non-finite weight lists every column (0 * NA is NA in the dense product). */
-SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP nthreads_)
+SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, x));
-    R_xlen_t n = R.J.n;
+    if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
+    R_xlen_t n = nrows_of(rows, R.J.n);
     int K = isMatrix(W) ? ncols(W) : 1;
     if (!isNull(W) && (!isReal(W) || (isArray(W) && (!isMatrix(W) || nrows(W) != n)) ||
                        K < 0 || (K && n > R_XLEN_T_MAX / K) || XLENGTH(W) != n * K))
@@ -163,7 +164,7 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP nthr
     const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
     if (G < 0 || (K && G > INT_MAX / K)) error("invalid grouped output width");
     SEXP out = PROTECT(allocMatrix(REALSXP, k, K * G));
-    xtx_rows_crossprod(&R.J, selected, k, isNull(W) ? NULL : REAL_RO(W), K, grp, G,
+    xtx_rows_crossprod(&R.J, selected, k, rows_ptr(rows), n, isNull(W) ? NULL : REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;

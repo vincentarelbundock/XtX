@@ -63,7 +63,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 4},
     {"xtx_jac_project", (DL_FUNC) &xtx_jac_project, 4},
-    {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 6},
+    {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 7},
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 5},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 4},
     {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 4},

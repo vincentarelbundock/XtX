@@ -48,7 +48,7 @@ SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
 xtx_scales xtx_scale_operands(SEXP s, xtx_len n);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_project(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_quad(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_gram_mult(SEXP, SEXP, SEXP, SEXP);
