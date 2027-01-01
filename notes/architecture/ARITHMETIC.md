@@ -77,50 +77,68 @@ between (1 − u)ᵏ and (1 + u)ᵏ.
 
 ### Compensated row reduction
 
-Each occupied cell holds three doubles. A contribution starts with its
-rounded product, a zero correction and its magnitude. If a nonzero term
-loses range at either multiplication the cell requires exact replay.
-The product must be rounded separately from the following addition.
-The bindings request contraction control from the compiler. Where
-unavailable, the core stores the product explicitly before using it.
+An `xtx_dot` cell stores a high part H, a correction L and a nonnegative
+risk Q. The risk measures what rounding can still cost in units of u.
+Write fl for rounding to binary64. Decline the estimate if
+`FLT_EVAL_METHOD != 0`, n u ≥ 1/4 or the state is nonfinite.
+Here n bounds the number of contributions to this cell.
 
-A merge applies TwoSum to the two high parts. It adds the child corrections
-together, then adds the exact residual of the high addition. It also adds
-their magnitudes. The same merge combines independent lanes, blocks,
-workers and levels of a factor. No intermediate total is rounded to a
-single output. Contiguous input uses four independent lanes in fixed
-order. An indicator contributes its weight directly. Counting unweighted
-indicators needs only exact integer increments through 2⁵³. The general
-bound already declines longer sums before counts lose precision.
+Remove implicit factors of one before forming a contribution.
 
-Let A be the sum of absolute rounded terms and M its computed version.
-Let r = n u. For r ≥ 1/4, excess evaluation precision, or a nonfinite
-accumulator, decline the estimate. Otherwise
+- A single value v, including the weight on an indicator, starts as
+  (v, 0, 0).
+- For a pair use (p, fma(x, y, −p), 0), with p = fl(x y) rounded
+  separately. A zero factor gives exact zero. For two nonzero factors
+  require `|p| ≥ 4 DBL_MIN / DBL_EPSILON = 2⁻⁹⁶⁸`, otherwise replay.
+  Then |x y| ≥ 2⁻⁹⁶⁹. The exact product has at most 106 significant
+  bits, so its lowest bit is at or above 2⁻¹⁰⁷⁴. Rounding to 53 bits
+  leaves a residual of at most 53 significant bits. A correctly
+  rounded FMA therefore recovers the entire residual.
+- For three factors let a = fl(w x) and v = fl(a y). Store (v, 0, |v|).
+  With nonzero factors require both a and v normal, otherwise replay.
+  Each rounding error is at most u times the rounded magnitude, so
+  |v − w x y| ≤ u |v| + u |a y| ≤ (2 + u) u |v|.
 
-1. At most two rounded multiplications incur at most 3u A of error.
-2. Each of the n terms contributes to at most one level of a margin.
-   Ignore empty children, which are exact identities. In any resulting
-   merge tree a contribution sees at most n high additions. The total
-   magnitude of all high residuals is at most γ(n) A. To see this,
-   charge the j-th addition along each leaf's path at most
-   u(1 + u)ʲ times that leaf’s magnitude, starting at j = 0.
-3. Each residual passes through at most 2n correction additions. Their
-   combined error is at most γ(2n) γ(n) A. Each contribution to M
-   passes through at most n additions, so A ≤ M/(1 − r).
-4. For r < 1/4 this gives at most 4u M for the products and
-   4(4/3)² r² M < 8r² M for the additions.
+The same merge combines contributions, lanes, blocks, workers and
+levels of a factor. TwoSum gives H and h with H + h = H₁ + H₂ exactly.
+The remaining steps are
 
-The code allows (8u + 64r²) M and another binary64 epsilon times
-the reported magnitude for the final addition. It evaluates this
-estimate in `long double` once per cell. The slack covers rounding in
-the estimate. Products that underflow, overflow, or remain uncertain
-after compensation use integer accumulation from the original inputs.
+    T = fl(L₁ + L₂)
+    L = fl(T + h)
+    Q = fl(fl(Q₁ + Q₂) + fl(|T| + |L|))
+
+The two low additions cost at most u (|T| + |L|) in absolute error.
+An addition of binary64 values that rounds to zero or a subnormal is
+exact because both operands are multiples of 2⁻¹⁰⁷⁴.
+
+Let S be the real sum of the initial risks and all |T| + |L| charges
+at merges of two nonempty children. Empty children leave H and L
+unchanged and can only increase Q. Each row contributes to at most
+one level of a given margin. In the tree with empty children removed,
+each charge passes through at most 2n nonnegative additions. Hence
+
+    Q ≥ (1 − u)²ⁿ S ≥ (1 − 2 n u) S ≥ S / 2
+    |H + L − t| ≤ (2 + u) u S ≤ 5 u Q
+
+For z = fl(H + L), add at most u |z|. The implementation allows
+`B = 8 u Q + DBL_EPSILON |z|`. A finite z with Q = L = 0 is already
+exact and can bypass the common decision even at zero or below DBL_MIN.
+
+The slack covers rounding B even with binary64 `long double`. For normal
+z and Q each scaled term is at least one binary64 quantum. Rounding a
+quantity that large retains at least two thirds of its value, even at
+the midpoint between one and two quanta. The final addition retains
+at least 1 − u, enough to cover 5 u Q + u |z|. If Q < DBL_MIN, every
+charge is subnormal or zero by monotonicity. Then all low additions
+are exact and no nonzero triple was charged. Only the final rounding
+of z needs an allowance.
 
 ### Projections and dense products
 
 For dense and mapped projections the column loop tracks the absolute
-contributions alongside each answer. A general row of explicit entries
-uses the compensated reduction above, with the number of entries as n. With k terms the estimate is
+contributions in a sum M alongside each answer. A general row of explicit
+entries uses the compensated reduction above, with the number of entries
+as n. For a dense or mapped row with k terms the estimate is
 `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers the possible
 sum of individually underflowing products. A conventional binary64 dot
 has at most k + 2 rounding steps on each contribution. In the region
@@ -151,11 +169,11 @@ function name.
 For five million rows the relative BLAS check alone needs
 `|z| / (L R) > (n + 2) / 2^25 ≈ 0.149`, with L and R the column norm
 bounds. Many pairs of independent centered columns fail this check.
-Such pairs are recomputed with compensation. At the same n its
-relative check needs roughly `|z| / M > 1.22 × 10^-7` in the ordinary
-range. These cutoffs follow from the arithmetic. They say nothing about
-elapsed time or how many cells actually need exact replay. In particular,
-final scores near a stationary point may still require exact sums.
+Such pairs are recomputed with compensation. For two factors the new
+check depends on the accumulated low parts. It can certify a small
+score near a stationary point even when the individual terms are large.
+A zero with unresolved error still needs exact replay. Actual replay
+rates and elapsed time require measurement.
 
 ## Exact fallback
 

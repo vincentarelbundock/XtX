@@ -183,3 +183,27 @@ def test_projection_replays_cancellation(threads):
             np.testing.assert_array_equal(half @ np.full(2, 2.**-1074), [2.**-1074])
     finally:
         XtX.options(**old)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_score_preserves_product_residual(threads):
+    def score(X, w):
+        return dict(g=X.T @ w, s=np.sum(w))
+
+    previous = XtX.options(threads=threads)
+    try:
+        # The rounded leading product is one. All of its information
+        # after cancellation is in the low half of the multiplication.
+        d = 2.**-27
+        for x, w, want in (([1+d, 1], [1-d, -1], -d*d),
+                           ([.5, .5], [2.**-1074]*2, 2.**-1074),
+                           ([1., 1., 1.], [2.**100, 15., -2.**100], 15.)):
+            v = np.asarray(w, dtype=float)
+            for X in (XtX.from_array(np.array(x)[:, None]),
+                      XtX.from_blocks([dict(names=["x"], values=[np.asarray(x)])], n=len(x))):
+                np.testing.assert_array_equal(X.T @ v, [want])
+                step = XtX.design_prepare(score, X, coefficients=None, rows="w")
+                for outputs in ("g", ("s", "g")):
+                    np.testing.assert_array_equal(step(w=v, outputs=outputs)["g"], [want])
+    finally:
+        XtX.options(**previous)

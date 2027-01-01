@@ -69,38 +69,72 @@ static inline double xtx_rounded_product(double x, double y)
 #endif
 }
 
-/* One leaf, lane, tile, worker or factor margin. A merge carries both
-   corrections without promoting either into a fresh high contribution. */
+/* One representation from a single term through lanes and workers.
+   The high addition is exact after retaining its TwoSum residual. Charge
+   the two rounded low additions to risk, in units of roundoff. */
 typedef struct {
-    double sum, error, magnitude;
+    double sum, error, risk;
 } xtx_dot;
 
 static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
 {
     double residual;
     s->sum = xtx_two_sum(s->sum,v->sum,&residual);
-    s->error = (s->error+v->error)+residual;
-    s->magnitude += v->magnitude;
+    double t = s->error+v->error;
+    s->error = t+residual;
+    s->risk = (s->risk+v->risk)+(fabs(t)+fabs(s->error));
+}
+
+static inline void xtx_dot_term(xtx_dot *s, double v)
+{
+    xtx_dot leaf = {v,0,0};
+    xtx_dot_merge(s,&leaf);
+}
+
+/* Two binary64 factors have at most 106 significant bits. Above this
+   bound their lowest possible bit is a multiple of the subnormal unit.
+   FMA then supplies the entire residual. Replay smaller products. */
+static inline void xtx_dot_pair(xtx_dot *s, double x, double y)
+{
+    double p = xtx_rounded_product(x,y);
+    int lost = (fabs(p) < 4.*DBL_MIN/DBL_EPSILON) & (x != 0) & (y != 0);
+    xtx_dot leaf = {p,fma(x,y,-p),lost ? INFINITY : 0};
+    xtx_dot_merge(s,&leaf);
 }
 
 static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
 {
     double wx = xtx_rounded_product(w,x), v = xtx_rounded_product(wx,y);
     /* Include lost nonzero products even if the second factor would
-       bring them back in range. Overflow and NaN propagate through
-       the absolute scale. Do not short-circuit zero times infinity. */
+       bring them back in range. Overflow and NaN force a replay. */
     int lost = ((fabs(wx) < DBL_MIN) | (fabs(v) < DBL_MIN)) &
                (w != 0) & (x != 0) & (y != 0);
     xtx_dot leaf = {v,0,lost ? INFINITY : fabs(v)};
     xtx_dot_merge(s,&leaf);
 }
 
-/* The same tree on scalar machines and on SIMD machines. Lanes
-   are independent until the fixed-order merge. Never vectorize a
-   reduction by allowing the compiler to reassociate additions. */
-static inline void xtx_dot_block(xtx_dot *dst, const double *w,
-                                 const double *x, const double *y, ptrdiff_t n)
+/* Implicit ones are structural. Remove them before the inner loop,
+   retaining the order of the supplied factors. */
+static inline void xtx_dot_input(xtx_dot *s, const double *a, const double *b,
+                                 const double *c, ptrdiff_t i)
 {
+    if (c) xtx_dot_add(s,a[i],b[i],c[i]);
+    else if (b) xtx_dot_pair(s,a[i],b[i]);
+    else xtx_dot_term(s,a ? a[i] : 1.);
+}
+
+static inline void xtx_dot_operands(const double **a, const double **b, const double **c)
+{
+    if (!*a) { *a = *b; *b = *c; *c = NULL; }
+    if (!*b) { *b = *c; *c = NULL; }
+    if (!*a) { *a = *b; *b = NULL; }
+}
+
+/* The same tree on scalar and SIMD machines. No reassociation. */
+static inline void xtx_dot_block(xtx_dot *dst, const double *a,
+                                 const double *b, const double *c, ptrdiff_t n)
+{
+    xtx_dot_operands(&a,&b,&c);
     enum { LANES = 4 };
     xtx_dot lane[LANES] = {0};
     ptrdiff_t i = 0;
@@ -108,13 +142,10 @@ static inline void xtx_dot_block(xtx_dot *dst, const double *w,
 #if defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd
 #endif
-        for (int k = 0; k < LANES; k++) {
-            ptrdiff_t j = i+k;
-            xtx_dot_add(lane+k,w ? w[j] : 1,x ? x[j] : 1,y ? y[j] : 1);
-        }
+        for (int k = 0; k < LANES; k++)
+            xtx_dot_input(lane+k,a,b,c,i+k);
     }
-    for (int k = 0; i < n; k++, i++)
-        xtx_dot_add(lane+k,w ? w[i] : 1,x ? x[i] : 1,y ? y[i] : 1);
+    for (int k = 0; i < n; k++, i++) xtx_dot_input(lane+k,a,b,c,i);
     for (int k = 0; k < LANES; k++) xtx_dot_merge(dst,lane+k);
 }
 
@@ -128,13 +159,13 @@ static inline int xtx_dot_accepted(double value, long double bound)
     return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < (0.5*sqrt(DBL_EPSILON))*z;
 }
 
-/* The correction and absolute scale pass through the same merge
-   tree as the high sum. See notes/architecture/ARITHMETIC.md. */
+/* The risk sum and the high sum follow the same merge tree.
+   See notes/architecture/ARITHMETIC.md for the depth bound. */
 static inline long double xtx_dot_error_scale(ptrdiff_t n)
 {
 #if FLT_EVAL_METHOD == 0
     long double u = DBL_EPSILON/2, r = n*u;
-    return r < 0.25L ? 8*u + 64*r*r : INFINITY;
+    return r < 0.25L ? 8*u : INFINITY;
 #else
     /* TwoSum assumes a single rounding in the working precision. */
     (void)n;
@@ -145,9 +176,9 @@ static inline long double xtx_dot_error_scale(ptrdiff_t n)
 /* A NaN here is internal and requests exact evaluation of that cell. */
 static inline double xtx_dot_value(const xtx_dot *s, long double scale)
 {
-    if (s->magnitude == 0) return 0;
     double z = s->sum+s->error;
-    long double bound = scale*s->magnitude + DBL_EPSILON*fabs(z);
+    if (s->risk == 0 && isfinite(scale) && isfinite(z) && s->error == 0) return z;
+    long double bound = scale*s->risk + DBL_EPSILON*fabs(z);
     return xtx_dot_accepted(z,bound) ? z : NAN;
 }
 

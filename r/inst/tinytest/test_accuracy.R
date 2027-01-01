@@ -108,3 +108,27 @@ local({
         }
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    score <- function(X, w) list(g = crossprod(X, w), s = sum(w))
+    check <- function(x, w, want) {
+        for (X in list(design_matrix(matrix(x)), design_matrix(~ 0 + x, data.frame(x)))) {
+            expect_identical(as.numeric(crossprod(X, w)), want)
+            step <- design_prepare(score, X, coefficients = NULL, rows = "w")
+            for (outputs in list("g", c("s", "g"))) {
+                expect_identical(as.numeric(step(w = w, outputs = outputs)$g), want)
+            }
+        }
+    }
+    ## The leading product rounds to one. After cancellation its
+    ## residual is the entire answer.
+    d <- 2^-27
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        check(c(1 + d, 1), c(1 - d, -1), -d * d)
+        check(c(.5, .5), rep(2^-1074, 2L), 2^-1074)
+        check(rep(1, 3L), c(2^100, 15, -2^100), 15)
+    }
+})

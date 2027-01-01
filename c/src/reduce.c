@@ -441,22 +441,6 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
     }
 }
 
-/* A pair of indicators contributes its weight without a multiplication.
-   A unit weight counts rows. Up to 2^53 every partial count is exact.
-   The common bound already requires replay well before that limit. */
-static inline void add_moment(xtx_dot *s, const double *w, const double *u, const double *v, int i)
-{
-    if (u || v) {
-        xtx_dot_add(s,w ? w[i] : 1,u ? u[i] : 1,v ? v[i] : 1);
-    } else if (w) {
-        xtx_dot leaf = {w[i],0,fabs(w[i])};
-        xtx_dot_merge(s,&leaf);
-    } else {
-        s->sum += 1;
-        s->magnitude = s->sum;
-    }
-}
-
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
                            const xtx_len *slots)
@@ -468,19 +452,21 @@ static void column_product(const row_panel *x, const row_panel *y,
         const double *u = a->value ? a->value+first : NULL;
         const double *v = b->value ? b->value+first : NULL;
         xtx_dot *dst = sums+cell.offset;
+        const double *s = w;
+        xtx_dot_operands(&s,&u,&v);
         if (cell.factor) {
             const int *index = a->index ? a->index : b->index;
             for (int i = 0; i < m; i++) {
                 int k = index[i]+cell.full;
-                if (k >= 0) add_moment(dst+k,w,u,v,i);
+                if (k >= 0) xtx_dot_input(dst+k,s,u,v,i);
             }
         } else if (!a->index && !b->index) {
-            xtx_dot_block(dst,w,u,v,m);
+            xtx_dot_block(dst,s,u,v,m);
         } else {
             xtx_len rows = cell_width(a);
             for (int i = 0; i < m; i++) {
                 int l = a->index[i]+a->full, r = b->index[i]+b->full;
-                if (l >= 0 && r >= 0) add_moment(dst+l+rows*r,w,u,v,i);
+                if (l >= 0 && r >= 0) xtx_dot_input(dst+l+rows*r,s,u,v,i);
             }
         }
     }
@@ -609,7 +595,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 xtx_dot sum = {0};
                 for (int t = 0; t < x->count[i]; t++) {
                     int k = x->index[start+t];
-                    xtx_dot_add(&sum,1,x->value[start+t],
+                    xtx_dot_pair(&sum,x->value[start+t],
                                 coef->real ? coef->real[k] : coef->integer[k]);
                 }
                 z[i] = xtx_dot_value(&sum,xtx_dot_error_scale(x->count[i]));
@@ -734,8 +720,13 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
                    Keep the two original factors until the final sum. */
                 if (p->diagonal) v = u;
                 xtx_len cell = pos-strip.first;
-                if (strip.fast) xtx_dot_add(strip.fast+cell,weights[i],u,v);
-                else if (strip.slot[cell] >= 0) {
+                if (strip.fast) {
+                    xtx_dot *s = strip.fast+cell;
+                    if (!x) xtx_dot_term(s,weights[i]);
+                    else if (!y && !p->diagonal) xtx_dot_pair(s,weights[i],u);
+                    else if (p->ops[3*r[3]] == XTX_EXPR_ONE) xtx_dot_pair(s,u,v);
+                    else xtx_dot_add(s,weights[i],u,v);
+                } else if (strip.slot[cell] >= 0) {
                     if (strip.exact) xtx_exact_add(strip.exact+strip.slot[cell],weights[i],u,v);
                     else {
                         /* A finite input can itself overflow during
@@ -846,7 +837,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                     if (p->by.codes) {
                         for (int i = 0; i < m; i++) {
                             if (p->by.omit_zero && !p->by.codes[at+i]) continue;
-                            xtx_dot_add(cells+xtx_group_at(p->by,at+i),w[i],col[i],1);
+                            xtx_dot_pair(cells+xtx_group_at(p->by,at+i),w[i],col[i]);
                         }
                     } else {
                         xtx_dot_block(cells,w,col,p->diagonal ? col : NULL,m);
