@@ -52,9 +52,9 @@ Missing operations have no timing. A second round reverses build order.
   for shuffled doubles at one million rows is `sum_raw / sum_recode ≤ 1.5`.
   The coded statistics and broadcast reuse membership. The two indicator
   products transpose the grouping against either a design or its raw
-  matrix. They use checked products in the candidate. Plain descriptive
-  sums retain their existing order. Sums, means, both indicator products
-  and scores have independent references.
+  matrix. At `6119ca2d` only the indicator product used checked sums.
+  The revised contract extends checked sums to descriptive statistics.
+  Sums, means, both indicator products and scores have independent references.
 - **Interaction** compares `~ x * f`, `~ x + f + x:g`, sum contrasts and
   direct blocks at up to 200,000 rows and 64 levels. `build_gram` includes
   construction. `gram` applies signed weights to an existing design.
