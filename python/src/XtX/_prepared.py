@@ -407,7 +407,7 @@ class _OwnedRows:
             else:
                 from ._groups import _row_orders
 
-                self.__orders = tuple(order for x in matrices for order in _row_orders(x))
+                self.__orders = tuple(order.snapshot() for x in matrices for order in _row_orders(x))
                 copies = {}
                 matrices, counts, widths = zip(*(_snapshot(x, copies=copies) for x in matrices))
                 self.__widths = dict(zip(names, widths))
@@ -448,15 +448,14 @@ class _OwnedRows:
 
                 groups = group_key(self.__anchor, by)
             else:
-                from ._groups import Groups, _by_codes, _check_orders
+                from ._groups import Groups, _by_codes
 
-                _check_orders(self.__orders, self.n)
                 if isinstance(by, Groups):
                     codes, count, levels = by._bind(self.n, self.__orders)
                 else:
-                    if isinstance(by, str) or np.ma.is_masked(by):
+                    if isinstance(by, str):
                         raise ValueError("Supply a grouping vector without missing values.")
-                    codes, count, levels = _by_codes(by, self)
+                    codes, count, levels = _by_codes(by, self, self.__orders)
                 widths = tuple(self.__widths[names[-1 - i]] for i in program.designs)
                 groups = (codes, int(count), levels, widths)
         keys = ("keys",) if grouped and finish is None else ()

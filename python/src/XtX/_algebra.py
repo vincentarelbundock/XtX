@@ -131,21 +131,9 @@ def _check_rows(a: Design | None, b: Design | None) -> None:
         return
     if a.n != b.n:
         raise ValueError(f"The designs must have the same rows: they have {a.n} and {b.n}.")
-    checked = a._src is not None and b._src is not None
-    # the positions of the rows in the data (None: all of them, in order)
-    pa, pb = (d._src[1] if checked else None for d in (a, b))
-    if pa is not pb and not np.array_equal(*(np.arange(a.n) if k is None else k for k in (pa, pb))):
-        raise ValueError("The designs have the same number of rows but not the same rows of their data "
-                         "(missing values dropped different rows, or rows were selected differently): "
-                         "row i of one would be combined with another observation of the other.")
-    ia, ib = a.index, b.index
-    if ia is not None and ib is not None:
-        if not (ia.equals(ib) if hasattr(ia, "equals") and type(ia) is type(ib) else np.array_equal(ia, ib)):
-            raise ValueError("The designs have the same number of rows but different row indexes: "
-                             "row i of one would be combined with another observation of the other.")
-        if not checked and not getattr(ia, "is_unique", True):  # (an array holds positions, which identify rows)
-            raise ValueError("The row index has duplicate labels, so the rows of the two designs cannot be "
-                             "matched: give the data a unique index.")
+    from ._groups import _check_orders, _row_orders
+
+    _check_orders(_row_orders(a) + _row_orders(b), a.n)
 
 
 def _negate(parts: list) -> list:
@@ -768,17 +756,20 @@ def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
             or (w is not None and not _core.all_finite(w)))
 
 
-def _group_codes(by: Any, x: Any) -> tuple:
+def _group_codes(by: Any, x: Any, other: Any) -> tuple:
     """(codes int32 1..G, G) of a Groups, of one label per row or of a variable of the data (the sorted labels)."""
-    from ._groups import Groups, _by_codes
+    from ._groups import Groups, _by_codes, _row_orders
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
+    orders = _row_orders(x)
+    if other is not None and other is not x:
+        orders += _row_orders(other)
     if isinstance(by, Groups):
-        by._check_design(x)
+        by._check_rows(x.n, orders)
         return by._sum_codes(), by.G
-    codes, G, _ = _by_codes(by, x)
+    codes, G, _ = _by_codes(by, x, orders)
     return codes, G
 
 
@@ -813,7 +804,7 @@ def crossprod(x, other, weights, by, groups, max_size):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         return _gram_sel(X, cx, Y, cy, w)
-    codes, G = _group_codes(by, x)
+    codes, G = _group_codes(by, x, other)
     if groups is None:
         m = G
     else:

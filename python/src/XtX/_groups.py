@@ -18,7 +18,7 @@ import numpy as np
 from ._numpy import as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
-from ._structure import _immutable
+from ._structure import _byte_backed, _immutable
 
 
 @dataclass(eq=False)
@@ -52,6 +52,14 @@ class _Coded:
 def _values(v: Any) -> Any:
     """A key variable as a numpy array, or :class:`_Coded` for a categorical. The types of other libraries are
     recognized by what they offer: none is imported."""
+    if np.ma.isMaskedArray(v) and np.ma.is_masked(v):
+        # Keep a missing marker for the levels= lookup. Converting integer
+        # keys to float to hold NaN would round large identifiers.
+        if v.dtype.kind in "mM":
+            return v.filled(np.array("NaT", dtype=v.dtype)[()])
+        values = np.array(v, dtype=object, copy=True)
+        values[np.ma.getmaskarray(v)] = None
+        return values
     if hasattr(v, "codes") and hasattr(v, "categories"):  # a pandas Categorical
         return _Coded(v.codes, v.categories)
     if hasattr(getattr(v, "dtype", None), "categories") and hasattr(getattr(v, "cat", None), "codes"):  # its Series
@@ -175,10 +183,14 @@ def _variable(x: Any, name: str, what: str) -> Any:
     return F._take(data[name], kept)
 
 
-def _by_codes(by: Any, x: Any) -> tuple[np.ndarray, int, np.ndarray]:
+def _by_codes(by: Any, x: Any, orders=None) -> tuple[np.ndarray, int, np.ndarray]:
     """The groups of the rows of `x`, by labels or by the name of a variable of its data: codes, their number and
     the labels."""
-    v, n = _level_values(_values(_variable(x, by, "by") if isinstance(by, str) else by)), x.n
+    if orders is None:
+        orders = _row_orders(x)
+    values = _variable(x, by, "by") if isinstance(by, str) else by
+    _check_orders(orders + _row_orders(values), x.n)
+    v, n = _level_values(_values(values)), x.n
     if v.shape != (n,):
         raise length_error("`by` must have one value", n, v, '`by="name"`')
     codes, G, (labels,) = factorize(["by"], [v])
@@ -197,24 +209,27 @@ def _key_name(k: Any, default: str) -> str:
     return default if name is None or name == "" else str(name)
 
 
-def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
-    """The names and values of the key variables."""
+def _key_parts(key: Any, n: int, orders=None):
+    """Extract observation labels before converting the key to arrays."""
     if hasattr(key, "iloc") and hasattr(key, "columns"):  # pandas (by position: labels may repeat)
-        names, cols = [str(c) for c in key.columns], [_values(key.iloc[:, j]) for j in range(key.shape[1])]
+        names, raw = [str(c) for c in key.columns], [key.iloc[:, j] for j in range(key.shape[1])]
     elif hasattr(key, "columns") and hasattr(key, "get_column"):  # polars DataFrame
-        names, cols = [str(c) for c in key.columns], [_values(key[c]) for c in key.columns]
+        names, raw = [str(c) for c in key.columns], [key[c] for c in key.columns]
     elif hasattr(key, "column_names"):  # pyarrow Table
-        names, cols = key.column_names, [_values(c) for c in key.columns]
+        names, raw = key.column_names, key.columns
     elif isinstance(key, dict):
-        names, cols = [str(k) for k in key], [_values(v) for v in key.values()]
+        names, raw = [str(k) for k in key], key.values()
     elif isinstance(key, (list, tuple)) and len(key) and all(
             isinstance(k, (np.ndarray, list, tuple)) or hasattr(k, "to_numpy") or hasattr(k, "categories")
             for k in key) and not np.isscalar(key[0]):
-        cols = [_values(k) for k in key]
-        names = [_key_name(k, f"key{j + 1}") for j, k in enumerate(key)]
+        names, raw = [_key_name(k, f"key{j + 1}") for j, k in enumerate(key)], key
     else:
-        names = [_key_name(key, "key")]
-        cols = [_values(key)]
+        names, raw = [_key_name(key, "key")], [key]
+    # A supplied levels table identifies groups, not observations.
+    keys = () if orders is None else tuple(order for c in raw for order in _row_orders(c))
+    if keys:
+        _check_orders(orders + keys, n)
+    cols = [_values(c) for c in raw]
     if not cols:
         raise ValueError("`key` must hold at least one variable.")
     if len(set(names)) < len(names):  # unique names for the levels' columns
@@ -232,19 +247,27 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
     for nm, c in zip(names, cols):
         if np.ndim(c) != 1 or len(c) != n:
             raise length_error(f"`key`: variable `{nm}` must have one value", n, _level_values(c), '`key="name"`')
-    return names, cols
+    return names, cols, keys
 
 
 @dataclass(eq=False)
 class _RowOrder:
-    """Cache alignment of immutable row metadata without retaining the other design."""
+    """Positions within a design and optional observation labels."""
     origin: Any
     selection: Any
     index: Any
+    source: bool = False
     checked: WeakSet = field(default_factory=WeakSet, init=False)
 
     def __reduce__(self):
-        return type(self), (self.origin, self.selection, self.index)
+        return type(self), (self.origin, self.selection, self.index, self.source)
+
+    def snapshot(self):
+        # pandas indexes can share a mutable NumPy backing with the caller.
+        if self.index is None or _byte_backed(self.index):
+            return self
+        index = self.index.copy(deep=True) if hasattr(self.index, "equals") else np.array(self.index, copy=True)
+        return _RowOrder(self.origin, self.selection, index, self.source)
 
 
 def _row_orders(x):
@@ -252,10 +275,14 @@ def _row_orders(x):
     from ._design import Design
 
     if isinstance(x, Design):
-        origin, rows = x._row_origin, x._row_selection
+        origin, rows, source = x._row_origin, x._row_selection, x._src is not None
+        # Only cache comparisons across calls if the labels cannot change.
+        if x.index is not None and not _byte_backed(x.index):
+            return (_RowOrder(origin, rows, x.index, source),)
         order = x._cache.get("row_order")
-        if order is None or order.origin is not origin or order.selection is not rows or order.index is not x.index:
-            order = x._cache["row_order"] = _RowOrder(origin, rows, x.index)
+        if (order is None or order.origin is not origin or order.selection is not rows
+                or order.index is not x.index or order.source != source):
+            order = x._cache["row_order"] = _RowOrder(origin, rows, x.index, source)
         return (order,)
     if isinstance(x, np.ndarray):
         return ()  # no observation labels, positional by contract
@@ -274,20 +301,25 @@ def _check_order(a, b, n):
     # vectors. Matching row order does not prove shared factor membership.
     if a is b or b in a.checked:
         return
-    if a.origin is not None and a.origin is b.origin and a.selection is not b.selection:
+    positions = (a.origin is not None and a.origin is b.origin) or (a.source and b.source)
+    if positions and a.selection is not b.selection:
         left, right = (np.arange(n) if v is None else v for v in (a.selection, b.selection))
         if not np.array_equal(left, right):
-            raise ValueError("The grouping and input select different rows or a different row order.")
-    if a.index is not None and b.index is not None and a.index is not b.index:
-        same = (a.index.equals(b.index) if hasattr(a.index, "equals") and hasattr(b.index, "equals")
-                else np.array_equal(a.index, b.index))
-        if not same:
-            raise ValueError("The grouping and input have different row indexes or row order.")
+            raise ValueError("These are not the same rows in the same order.")
+    if a.index is not None and b.index is not None:
+        if a.index is not b.index:
+            same = (a.index.equals(b.index) if hasattr(a.index, "equals") and hasattr(b.index, "equals")
+                    else np.array_equal(a.index, b.index))
+            if not same:
+                raise ValueError("The inputs have different row indexes or row order.")
+        if (not positions and a.origin is not None and b.origin is not None
+                and not (getattr(a.index, "is_unique", True) and getattr(b.index, "is_unique", True))):
+            raise ValueError("The row index has duplicate labels. Give the data a unique index.")
     a.checked.add(b)
 
 
 def _check_orders(orders, n):
-    """All named inputs must agree, even when the grouping itself has no labels."""
+    """All inputs must agree, even when the grouping itself has no labels."""
     for j, order in enumerate(orders):
         for other in orders[:j]:
             _check_order(other, order, n)
@@ -295,7 +327,7 @@ def _check_orders(orders, n):
 
 def _group_labels(levels):
     columns = list(levels.values())
-    return columns[0] if len(columns) == 1 else list(zip(*columns))
+    return columns[0] if len(columns) == 1 else list(zip(*(c.tolist() for c in columns)))
 
 
 class Groups:
@@ -351,9 +383,11 @@ class Groups:
         self.levels = levels
         self.n = int(codes.shape[0])
         self.design = design if isinstance(design, Design) else None
-        self._orders = _row_orders(design)
+        self._orders = tuple(order.snapshot() for order in _row_orders(design))
 
     def __setstate__(self, state):
+        if "_codes" not in state:
+            raise ValueError("Obsolete grouping layout. Recreate it with design_groups().")
         self.__dict__.update(state)
         self._codes = _immutable(self._codes)
 
@@ -396,9 +430,7 @@ class Groups:
     def _check_rows(self, n, orders):
         if n != self.n:
             raise ValueError(f"`by` groups {self.n} rows, and the design has {n}.")
-        for own in self._orders:
-            for order in orders:
-                _check_order(own, order, n)
+        _check_orders(self._orders + orders, n)
 
     def _bind(self, n, orders):
         self._check_rows(n, orders)
@@ -537,8 +569,9 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     Notes
     -----
     A grouping can be reused in ordinary and prepared operations. Known
-    row selections and indexes must agree. With unlabeled inputs such as
-    NumPy arrays, supply values in the same row order.
+    row selections and indexes must agree, including the index of each
+    explicit key column. With unlabeled inputs such as NumPy arrays,
+    supply values in the same row order.
 
     The groups are the combinations of key values that occur, sorted by the
     first key variable, then the second, and so on: numbers in increasing
@@ -606,12 +639,16 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
                 if k not in names:
                     raise ValueError(f"`key`: `{k}` is not a column of `x`.")
             key = {k: x[k] for k in key}
-    names, cols = _key_parts(key, n)
+    names, cols, keys = _key_parts(key, n, _row_orders(x))
     if levels is not None:
-        return _matched(x, names, cols, levels)
-    codes, G, values, counts = _partition(names, cols)
-    g = Groups(codes, G, dict(zip(names, values)), x)
-    g._counts, g._complete = counts, True
+        g = _matched(x, names, cols, levels)
+    else:
+        codes, G, values, counts = _partition(names, cols)
+        g = Groups(codes, G, dict(zip(names, values)), x)
+        g._counts, g._complete = counts, True
+    # An indexed key may be the only source of row labels for a raw matrix.
+    if keys and not any(order.index is not None for order in g._orders):
+        g._orders += (keys[0].snapshot(),)
     return g
 
 
@@ -636,7 +673,7 @@ def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
         raise wrong
     try:
         G = len(next(iter(levels.values()))) if isinstance(levels, dict) else len(levels)
-        lnames, lcols = _key_parts(levels, G)
+        lnames, lcols, _ = _key_parts(levels, G)
     except (StopIteration, ValueError):
         raise wrong from None
     if len(lcols) != len(cols):

@@ -104,9 +104,9 @@ def test_names_find_the_variables_of_the_data(backend):
 def test_names_follow_the_rows_and_columns_of_the_design():
     d = _frame()
     D = XtX.from_array(design_matrix("~ x + f", d))
-    kept = d[d.x.notna()].reset_index()
+    kept = d[d.x.notna()]
     s, i = np.arange(1.0, D.n + 1), [4, 0, 2]
-    _same_groups(XtX.design_groups((s * D)[i], "year"), XtX.design_groups(D[i], kept.year[i]))
+    _same_groups(XtX.design_groups((s * D)[i], "year"), XtX.design_groups(D[i], kept.year.iloc[i]))
     for x in (s * D, D[:, ["x"]], s * D - D, (s * D - D)[:, ["x"]]):
         for stat in ("sum", "max"):
             np.testing.assert_array_equal(XtX.design_statistic(x, stat, by="firm").values,
