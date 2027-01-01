@@ -125,6 +125,27 @@ local({
         expect_identical(as.vector(crossprod(one, one * w, by = id, groups = 2:1)), c(1, missing))
     }
 
+    ## Scaling one side can make the two off-diagonals differ. A formula
+    ## with an infinite column takes the row-entry fallback.
+    M <- matrix(c(u, Inf), nrow = 1L)
+    X <- design_matrix(~ 0 + a + b, data.frame(a = u, b = Inf))
+    left <- as.vector(base::crossprod(.5 * M, M))
+    expect_identical(as.vector(crossprod(.5 * X, X, by = 1L)), left)
+    expect_identical(as.vector(crossprod(.5 * X, X)), left)
+
+    M <- matrix(c(2^-600, Inf), nrow = 1L)
+    X <- design_matrix(M)
+    expect_identical(as.vector(crossprod(X, X * 2^-600, by = 1L)),
+                     as.vector(base::crossprod(M, M * 2^-600)))
+
+    ## An exceptional cell also needs the finite row whose scaled
+    ## right value overflows, giving Inf + 0 * Inf.
+    M <- matrix(c(1, 0), ncol = 1L)
+    N <- matrix(c(1, 2), ncol = 1L)
+    w <- c(Inf, .Machine$double.xmax)
+    expect_identical(as.vector(crossprod(design_matrix(M), design_matrix(N) * w, by = c(1L, 1L))),
+                     as.vector(base::crossprod(M, N * w)))
+
     ## Ordinary execution alone cannot turn a zero code into an omission.
     run <- function(control) {
         .Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),

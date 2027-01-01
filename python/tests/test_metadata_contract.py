@@ -216,6 +216,27 @@ def test_group_batch_preserves_the_range_of_a_single_scale():
         assert_array_equal(scaled.crossprod(Z, by=grouped, groups=[0]), full[:1])
 
 
+def test_grouped_exceptional_products_keep_the_side_of_the_scale():
+    for tiny, w, left in ((2.**-1074, .5, True), (2.**-600, 2.**-600, False)):
+        full = XtX.from_array(np.array([[tiny, np.inf]]))
+        selected = XtX.from_array(np.array([[tiny, np.inf, 3.]]))[:, [0, 1]]
+        for X in (full, selected):
+            if left:
+                got = (w * X).crossprod(X, by=[1])
+                assert_array_equal(got, [[[0., np.nan], [np.inf, np.inf]]])
+            else:
+                got = X.crossprod(w * X, by=[1])
+                assert_array_equal(got, [[[0., np.inf], [np.nan, np.inf]]])
+
+
+def test_grouped_exceptional_cell_replays_finite_inputs_too():
+    X = XtX.from_array(np.array([[1.], [0.]]))
+    Y = XtX.from_array(np.array([[1.], [2.]]))
+    w = np.array([np.inf, np.finfo(float).max])
+    # The second row contributes 0 * Inf after scaling the right operand.
+    assert_array_equal(X.crossprod(w[:, None] * Y, by=[1, 1]), [[[np.nan]]])
+
+
 def test_exceptional_group_keeps_other_groups_compensated():
     X = XtX.from_blocks([dict(names=["Intercept"])], n=4)
     by = XtX.design_groups(X, [1, 2, 2, 2])

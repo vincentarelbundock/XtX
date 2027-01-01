@@ -517,18 +517,17 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             const xtx_row_input *column = &p->columns[a];
             if (column->length == 1) {
                 /* Broadcast to the current chunk. */
-                if (column->integer && *column->integer == INT_MIN) return 0;
-                double scalar = column->integer ? *column->integer : *column->real;
+                double scalar = column->real ? *column->real :
+                    *column->integer == INT_MIN ? NAN : (double)*column->integer;
                 for (int i = 0; i < m; i++) z[i] = scalar;
             } else if (column->integer) {
                 const int *src = column->integer + first;
                 int bad = 0;
                 for (int i = 0; i < m; i++) {
                     bad |= src[i] == INT_MIN;
-                    z[i] = (double)src[i];
+                    z[i] = src[i] == INT_MIN ? NAN : (double)src[i];
                 }
-                if (bad) return 0;
-                continue;
+                if (!bad) continue;
             } else v[j] = column->real + first;
         } else {
             const double *x = v[a], *y = b < 0 ? NULL : v[b];
@@ -572,8 +571,11 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 /* A missing operand contributes one. The general row loop also
    evaluates a strip of a very large result or revisits uncertain
    cells. No second set of factor layouts or worker retries. */
+enum strip_mode { STRIP_CHECKED, STRIP_EXACT, STRIP_HOST };
+
 typedef struct {
     xtx_len first, end;
+    enum strip_mode mode;
     xtx_dot *fast;
     xtx_exact *exact;
     const int *slot;
@@ -598,7 +600,7 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
         int exceptional = p->propagate && (!isfinite(weights[i]) ||
             (x && !xtx_core_all_finite(x->value+xi,nx)) ||
             (y && x != y && !xtx_core_all_finite(y->value+yi,ny)));
-        if (exceptional) {
+        if (exceptional || strip.mode == STRIP_HOST) {
             if (x && nx < width) nx = xtx_row_entries(x->terms,at+i,1,x->index+xi,x->value+xi);
             if (x == y) ny = nx;
             else if (y && ny < cols) ny = xtx_row_entries(y->terms,at+i,1,y->index+yi,y->value+yi);
@@ -609,20 +611,24 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
             double v = y ? y->value[yi+j] : 1;
             for (int t = 0; t < nx; t++) {
                 int row = x ? x->index[xi+t] : 0;
-                if (x && a == b && row > y->index[yi+j]) continue;
+                if (x && a == b && strip.mode != STRIP_HOST && row > y->index[yi+j]) continue;
                 xtx_len pos = col+row;
                 if (pos < strip.first || pos >= strip.end) continue;
                 double u = x ? x->value[xi+t] : 1;
                 xtx_len cell = pos-strip.first;
                 if (strip.fast) xtx_dot_add(strip.fast+cell,weights[i],u,v);
                 else if (strip.slot[cell] >= 0) {
-                    /* A nonfinite term decides the IEEE result regardless
-                       of finite terms. Keep original order among such terms.
-                       The integer accumulator sees finite inputs only. */
-                    if (exceptional && (!isfinite(weights[i]) || !isfinite(u) || !isfinite(v))) {
-                        p->out[k][pos] += p->propagate == XTX_ROW_SCALE_LEFT ?
-                            (weights[i]*u)*v : u*(weights[i]*v);
-                    } else xtx_exact_add(strip.exact+strip.slot[cell],weights[i],u,v);
+                    if (strip.exact) xtx_exact_add(strip.exact+strip.slot[cell],weights[i],u,v);
+                    else {
+                        /* A finite input can itself overflow during
+                           scaling. Replay every term of this exceptional
+                           cell, including zeros and both orientations. */
+                        double left = p->propagate == XTX_ROW_SCALE_LEFT ?
+                            xtx_rounded_product(weights[i],u) : u;
+                        double right = p->propagate == XTX_ROW_SCALE_LEFT ?
+                            v : xtx_rounded_product(weights[i],v);
+                        p->out[k][pos] += xtx_rounded_product(left,right);
+                    }
                 }
             }
         }
@@ -742,7 +748,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
 /* Visit only strips containing a requested cell. A bounded strip of
    ordinary sums handles products wider than the worker budget. The
    same traversal resolves marked cells exactly from original inputs. */
-static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size, int exact)
+static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size, enum strip_mode mode)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
     if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,1,r)) return 0;
@@ -756,18 +762,19 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
     double tmp[EXPR_VALUES], work = 0;
     const double *v[XTX_EXPR_MAX];
     xtx_len n = p->design->n;
-    size_t bytes = exact ? sizeof(xtx_exact) : sizeof(xtx_dot);
-    xtx_len capacity = (xtx_len)(XTX_RED_MAX_BYTES/(bytes+(exact ? sizeof(int) : 0)));
+    int replay = mode != STRIP_CHECKED;
+    size_t bytes = mode == STRIP_EXACT ? sizeof(xtx_exact) : replay ? 0 : sizeof(xtx_dot);
+    xtx_len capacity = (xtx_len)(XTX_RED_MAX_BYTES/(bytes+(replay ? sizeof(int) : 0)));
     int ok = 1;
     for (xtx_len first = 0; ok && first < size; ) {
-        if (exact) while (first < size && !isnan(out[first])) first++;
+        if (replay) while (first < size && !isnan(out[first])) first++;
         if (first == size) break;
         xtx_len end = size-first < capacity ? size : first+capacity;
-        if (exact) while (!isnan(out[end-1])) end--;
+        if (replay) while (!isnan(out[end-1])) end--;
         void *scratch = xtx_mark();
         xtx_len count = end-first;
-        row_strip strip = {.first=first,.end=end};
-        if (exact) {
+        row_strip strip = {.first=first,.end=end,.mode=mode};
+        if (replay) {
             /* Bound the index space as well as the exact cells. Two
                distant marks need only two large accumulators. */
             int *slot = xtx_alloc(count,sizeof(int));
@@ -778,10 +785,12 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
             }
             strip.slot = slot;
         }
-        void *cells = xtx_alloc(count,bytes);
-        memset(cells,0,(size_t)count*bytes);
-        if (exact) strip.exact = cells;
-        else strip.fast = cells;
+        if (bytes) {
+            void *cells = xtx_alloc(count,bytes);
+            memset(cells,0,(size_t)count*bytes);
+            if (mode == STRIP_EXACT) strip.exact = cells;
+            else strip.fast = cells;
+        }
         for (xtx_len at = 0; at < n; ) {
             int m = n-at < block ? (int)(n-at) : block;
             if (!load_rows(p,panels,at,m,0,tmp,v)) {
@@ -792,10 +801,12 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
             xtx_contraction_work(&work,(double)m*(p->nodes+end-first));
             at += m;
         }
-        if (ok) for (xtx_len j = first; j < end; j++) {
-            if (!exact) out[j] = xtx_dot_value(strip.fast+(j-first),p->error_scale);
-            else if (strip.slot[j-first] >= 0 && isfinite(out[j]))
+        if (ok && bytes) for (xtx_len j = first; j < end; j++) {
+            if (strip.fast) out[j] = xtx_dot_value(strip.fast+(j-first),p->error_scale);
+            else if (strip.slot[j-first] >= 0) {
                 out[j] = xtx_exact_value(strip.exact+strip.slot[j-first]);
+                if (isinf(out[j])) p->status = XTX_ROW_OVERFLOW;
+            }
         }
         xtx_release(scratch);
         first = end;
@@ -1270,15 +1281,21 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         xtx_len size = rows*cols*G;
-        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,0)) return XTX_ROW_DECLINED;
+        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,STRIP_CHECKED))
+            return XTX_ROW_DECLINED;
         int status = XTX_ROW_OK;
         if (!xtx_core_all_finite(out[k],size)) {
-            if (!scan_strips(&p,workers->panels,block,k,size,1)) return XTX_ROW_DECLINED;
-            if (!p.propagate) status = result_status(out[k],size);
+            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_EXACT)) return XTX_ROW_DECLINED;
+            status = result_status(out[k],size);
         }
         if (a >= 0 && a == b)
             for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*rows*cols,rows);
-        if (!completed(&p,status)) return XTX_ROW_DECLINED;
+        if (p.propagate && status == XTX_ROW_DECLINED) {
+            /* After exact finite evaluation only cells with a nonfinite
+               operand remain marked. They need the full host operation
+               on their own rows, after symmetry has copied the marks. */
+            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_HOST)) return XTX_ROW_DECLINED;
+        } else if (!completed(&p,status)) return XTX_ROW_DECLINED;
     }
     return p.status;
 }

@@ -665,6 +665,9 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         cx, cy = cy, cx if cx is not None else np.arange(x.p, dtype=np.int32)
     # (y and cy None: the symmetric product X[:, cx]' W X[:, cx])
     sym = y is None and (cy is None or (cx is not None and np.array_equal(cx, cy)))
+    if sym and transpose:
+        # Mirroring can move a scale across 0 * Inf after underflow.
+        sym = _core.safe_scale(w) and _bounded(x)
     x, ox = fold(x)
     oy = ox
     if y is not None:

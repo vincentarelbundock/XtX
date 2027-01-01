@@ -300,7 +300,7 @@ xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = F
         ## the original operands before expanding scales or selecting columns.
         p <- nrow(out)
         q <- ncol(out)
-        groups <- unique(ceiling(which(is.na(out)) / (as.double(p) * q)))
+        groups <- which(vapply(seq_len(dim(out)[3L]), function(g) anyNA(out[, , g]), NA))
         rows <- split(seq_along(codes), factor(codes, levels = groups))
         for (k in seq_along(groups)) {
             g <- groups[k]
@@ -1447,6 +1447,11 @@ xtx_crossprod_sparse <- function(W, X) {
 ## over a difference that only becomes small after subtraction.
 xtx_gram_weights <- function(x, y, weights = NULL) {
     if (!is.null(weights)) return(list(x = x, y = y, w = weights))
+    ## An explicit weight multiplies the right operand. Moving a left
+    ## scale there can turn 0 * Inf into Inf even for a finite scale.
+    if (!is.null(x$scale) && is.null(x$design2) && !xtx_struct_ok(x$design)) {
+        return(list(x = x, y = y, w = NULL))
+    }
     w <- NULL
     tx <- xtx_terms(x)
     if (is.null(y)) {
