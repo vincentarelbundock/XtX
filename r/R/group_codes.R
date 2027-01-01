@@ -46,8 +46,10 @@ xtx_vector_codes <- function(group) {
         attr(labels, "units") <- attr(group, "units")
     } else if (is.logical(group)) {
         labels <- as.logical(labels)
-    } else if (is.character(group) && part$G > 1L) {
-        ## Sort distinct strings in the session locale. For collating
+    } else if (is.character(group) && part$G > 1L &&
+               !isTRUE(all(labels[-part$G] < labels[-1L]))) {
+        ## C order already works if adjacent labels strictly increase
+        ## in the session locale. Otherwise sort the labels. For collating
         ## ties, start with levels in order of first occurrence.
         first <- unique(part$codes)
         ord <- first[order(labels[first], method = "shell")]
