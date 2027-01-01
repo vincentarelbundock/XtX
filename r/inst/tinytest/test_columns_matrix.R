@@ -100,6 +100,25 @@ both(D - firm %*% design_statistic(D, "mean", by = firm))
 both(firm %*% design_statistic(D, "mean", by = firm) - D)
 both(D + cbind(D, Z)[, 1:6])
 both(D[, 2:3] - Z[, 1:2])
+
+## A selection can describe the same ordered columns at different offsets
+## in the two parents. Ignore unselected nonfinite values. Apply a later
+## scale to the selected difference, even if scaling either input overflows.
+local({
+    d <- data.frame(x = c(1e300, -1e300, 3, 4), f = gl(2, 2))
+    A <- design_matrix(~ x * f, d)
+    X <- model.matrix(~ x * f, d)
+    attr(X, "assign") <- attr(X, "contrasts") <- NULL
+    joined <- cbind(id = 1:4, A, unused = NaN)
+    pick <- joined[, 1L + seq_len(ncol(A))]
+    expect_identical(as.matrix(A + pick), X + X)
+    expect_identical(as.matrix(pick + A), X + X)
+    j <- c(4L, 2L, 4L, 1L)
+    part <- X[, j]
+    expect_identical(as.matrix(A[, j] + pick[, j]), part + part)
+    expect_identical(as.matrix(1e300 * (pick[, j] - A[, j])), 1e300 * (part - part))
+    expect_error(A[, 1:2] + pick[, 2:3], "subset alike")
+})
 both(2 * D - w)
 both(design_statistic(Z, "mean", by = year))
 both(design_statistic(Z, "sum", by = year, weights = w))

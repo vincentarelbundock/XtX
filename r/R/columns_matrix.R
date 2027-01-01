@@ -86,13 +86,24 @@ xtx_matrix_divisor <- function(x, y) {
     is.matrix(y) && ncol(y) > 1L && xtx_is_rowwise(y, x)
 }
 
-## `D - Z` and `Z - D` (or `+`), a design and columns: columns, or NULL when
-## the operands are something else.
+## A design and columns, in either order. A selection from cbind() can
+## have the same columns as a design whose parent layout differs.
 xtx_ops_columns <- function(op, e1, e2) {
     d1 <- xtx_is_any_design(e1)
-    if (d1 == xtx_is_any_design(e2)) {
-        return(NULL)
+    d2 <- xtx_is_any_design(e2)
+    f <- get(op, envir = baseenv())
+    if (d1 && d2) {
+        if (xtx_is_remote(e1) || xtx_is_remote(e2) ||
+            is.null(colnames(e1)) || !identical(colnames(e1), colnames(e2))) return(NULL)
+        ## Matching selections on compatible parents can combine the
+        ## parents directly in Ops.xtx_sub(). Otherwise add or subtract
+        ## only the selected entries before applying any later scale.
+        if (xtx_is_sub(e1) && xtx_is_sub(e2) &&
+            identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
+            identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2)))) return(NULL)
+        return(xtx_dense_columns(f(xtx_design_columns(e1), xtx_design_columns(e2)), list(e1, e2)))
     }
+    if (!d1 && !d2) return(NULL)
     if (!xtx_is_rowwise(if (d1) e2 else e1, if (d1) e1 else e2)) {
         return(NULL)
     }
@@ -100,7 +111,6 @@ xtx_ops_columns <- function(op, e1, e2) {
         out <- xtx_group_center(e1, e2)
         if (!is.null(out)) return(out)
     }
-    f <- get(op, envir = baseenv())
     if (d1) f(xtx_design_columns(e1), e2) else f(e1, xtx_design_columns(e2))
 }
 

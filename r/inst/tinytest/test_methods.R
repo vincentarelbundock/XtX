@@ -15,6 +15,7 @@ expect_equal(
         "design_finite",
         "gram_diagonal",
         "quadratic_diagonal",
+        "design_blocks",
         "design_cells",
         "design_compile",
         "design_own",
