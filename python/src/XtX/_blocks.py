@@ -10,6 +10,7 @@ import numpy as np
 
 from ._design import Design
 from ._numpy import floats
+from ._storage import _view
 from ._structure import Builder, _immutable
 
 
@@ -28,27 +29,29 @@ def _runs(positions, width):
         yield tuple(code for code, _ in run), indices
 
 
-def _factor(raw, levels):
-    # Positions can be sparse (a selection from a much wider design).
-    # Avoid allocating a table up to an arbitrary caller-supplied code.
-    if levels[-1] > 4 * len(levels) + 256:
-        # (one type: NumPy converts int64 with uint64 to float64, where codes beyond 2**53 share a value)
-        table, raw = np.asarray(levels, dtype=np.uint64), raw.astype(np.uint64, copy=False)
-        at = np.minimum(np.searchsorted(table, raw), len(levels) - 1)
-        ids = np.where(table[at] == raw, at, len(levels)).astype(np.int32)
+def _partition(raw, domain):
+    # Use one-based codes. The last code represents unselected levels.
+    if isinstance(domain, tuple):
+        # Coercing mixed integer types to float64 merges codes above 2**53.
+        table = np.asarray(domain, dtype=np.uint64)
+        raw = raw.astype(np.uint64, copy=False)
+        at = np.minimum(np.searchsorted(table, raw), len(domain) - 1)
+        ids = np.where(table[at] == raw, at, len(domain)).astype(np.int32)
         ids += 1
+        return ids
+    if raw.size and raw.max() > domain:
+        raw = np.minimum(raw, domain)
+    return np.add(raw, 1, dtype=np.int32, casting="unsafe", order="C")
+
+
+def _encoding(domain, levels):
+    if isinstance(domain, tuple):
         cmap = np.arange(len(levels) + 1, dtype=np.int32)
         cmap[-1] = -1
-    else:
-        stop = levels[-1] + 1
-        cmap = np.full(stop + 1, -1, dtype=np.int32)
-        cmap[list(levels)] = np.arange(len(levels), dtype=np.int32)
-        # Collapse omitted levels beyond the last selected one. The core
-        # uses one-based codes and -1 in the map for an all-zero row.
-        if raw.size and raw.max() > stop:
-            raw = np.minimum(raw, stop)
-        ids = np.add(raw, 1, dtype=np.int32, casting="unsafe", order="C")
-    return ids, cmap
+        return cmap
+    cmap = np.full(domain + 1, -1, dtype=np.int32)
+    cmap[list(levels)] = np.arange(len(levels), dtype=np.int32)
+    return cmap
 
 
 def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
@@ -112,29 +115,32 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         raise ValueError("Give the number of rows, `n`, or the rows to keep as a boolean vector, `valid`.")
     index = np.arange(n) if valid is None or valid.all() else np.flatnonzero(valid)
     builder = Builder(len(index))
-    buffers = {}
+    buffers, partitions = {}, {}
 
     def register(vector, kinds, what):
         a = array(vector)
         if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
             raise ValueError(f"{what} per row ({n}), not {a.dtype} values of shape {a.shape}.")
-        if np.ma.isMaskedArray(vector) and np.ma.is_masked(vector):
-            if kinds == "iu":
-                if len(index) == n or np.ma.getmaskarray(vector)[index].any():
-                    raise ValueError("Retained rows cannot have masked `codes`.")
-            else:
-                # Distinct masks over the same data represent distinct inputs.
-                # Resolve them before comparing the underlying views.
-                a = _immutable(floats(vector, what))
-        # Different array wrappers can refer to the same input. Hold a
-        # reference until construction finishes so addresses cannot be reused.
-        key = (a.__array_interface__["data"][0], a.dtype, a.strides)
-        buffers[key] = a
+        mask = np.ma.getmask(vector) if np.ma.isMaskedArray(vector) else np.ma.nomask
+        if mask is np.ma.nomask:
+            mask = None
+        elif kinds == "iu":
+            if (mask if len(index) == n else mask[index]).any():
+                raise ValueError("Retained rows cannot have masked `codes`.")
+            mask = None
+        # Keep both original views alive until construction finishes. Two
+        # masks can make the same data represent different numerical inputs.
+        key = (_view(a), None if mask is None else _view(mask))
+        if key not in buffers:
+            kept = a if len(index) == n else a[index]
+            if mask is not None:
+                selected = mask if len(index) == n else mask[index]
+                kept = _immutable(floats(np.ma.array(kept, mask=selected, copy=False), what))
+            buffers[key] = (kept, a, mask)
         return key
 
     def kept(key):
-        a = buffers[key]
-        return a if len(index) == n else a[index]
+        return buffers[key][0]
 
     for k, block in enumerate(blocks):
         unknown = [key for key in block if key not in ("names", "values", "codes", "positions")]
@@ -169,14 +175,19 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                     component = builder.numeric(key, [kept(k) for k in key[1]], owned=len(index) != n)
                 parts.append(component)
             if codes is not None:
-                key = ("f", code_key, levels)
-                component = builder.get(key)
-                if component is None:
+                # The same code domain permits different encoding maps.
+                # In the sparse case the domain is itself a lookup table.
+                domain = levels if levels[-1] > 4 * len(levels) + 256 else levels[-1] + 1
+                key = ("f", code_key, domain)
+                if key not in partitions:
                     raw = kept(code_key)
                     if raw.dtype.kind == "i" and raw.size and raw.min() < 0:
                         raise ValueError(f"`blocks[{k}]`: `codes` must be nonnegative, not {raw.min()}.")
-                    ids, cmap = _factor(raw, levels)
-                    component = builder.factor(key, ids, [""] * len(levels), cmap=cmap)
+                    partitions[key] = _partition(raw, domain)
+                component = builder.get(key, variant=levels)
+                if component is None:
+                    component = builder.factor(key, partitions[key], [""] * len(levels),
+                                               variant=levels, cmap=_encoding(domain, levels))
                 parts.append(component)
             end = start + len(levels) * len(indices)
             builder.add(list(labels[start:end]), parts)

@@ -67,6 +67,11 @@ def test_masked_block_inputs_respect_explicit_exclusions():
     masked = np.ma.array(x, mask=[False, True, False])
     X = XtX.from_blocks([dict(names=["x"], values=[x]), dict(names=["m"], values=[masked])], n=3)
     assert_array_equal(np.asarray(X), [[1., 1.], [99., np.nan], [3., 3.]])
+    repeated = XtX.from_blocks([dict(names=["m"], values=[masked]),
+                                dict(names=["m2"], values=[masked.view()])], n=3)
+    assert len(repeated._structure.buffers) == 1
+    hidden = np.ma.array(np.array([[10**500], [3]], dtype=object), mask=[[True], [False]])
+    assert_array_equal(np.asarray(XtX.Design(dense=hidden)), [[np.nan], [3.]])
     direct = XtX.Design(dense=masked[:, None])
     assert_array_equal(np.asarray(direct), [[1.], [np.nan], [3.]])
     assert not XtX.design_finite(direct)
@@ -99,6 +104,10 @@ def test_same_domain_different_membership_and_support():
             dict(names=["A", "C2"], codes=f, positions=[0, 2]),
             dict(names=["HB", "HC"], codes=h, positions=[1, 2]),
         ], n=len(f))
+        first, other, separate = (t.components[0] for t in X._structure.terms)
+        assert first.var == other.var != separate.var
+        assert first.codes is other.codes
+        assert not np.array_equal(first.cmap, other.cmap)
         dense = np.column_stack([f == 1, f == 2, f == 0, f == 2, h == 1, h == 2]).astype(float)
         expected = dense.T @ (w[:, None] * dense)
         assert_array_equal(_weighted(X, w)["G"], expected)
