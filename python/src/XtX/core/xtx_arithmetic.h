@@ -87,8 +87,12 @@ static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
 
 static inline void xtx_dot_term(xtx_dot *s, double v)
 {
-    xtx_dot leaf = {v,0,0};
-    xtx_dot_merge(s,&leaf);
+    /* A single binary64 value has no product error. There is just
+       one rounded low addition to charge in the merge. */
+    double residual;
+    s->sum = xtx_two_sum(s->sum,v,&residual);
+    s->error += residual;
+    s->risk += fabs(s->error);
 }
 
 /* Two binary64 factors have at most 106 significant bits. Above this

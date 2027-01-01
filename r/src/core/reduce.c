@@ -491,6 +491,8 @@ typedef struct {
    A doubtful result is marked for one direct, exact evaluation. */
 static double merge_cells(const row_totals *r, xtx_len pos, xtx_len count, int stride)
 {
+    if (count == 1 && r->count == 1)
+        return xtx_dot_value(r->workers->part+r->offset+pos,r->error_scale);
     xtx_dot sum = {0};
     for (xtx_len i = 0; i < count; i++)
         for (int t = 0; t < r->count; t++)
@@ -975,6 +977,17 @@ static void row_storage(row_panel *x, const xtx_row_design *d, int block)
     x->value = xtx_alloc((size_t)d->p*block,sizeof(double));
 }
 
+/* Check a contiguous slice before indexing any group table. Only a
+   selected batch accepts zero as an excluded row. */
+static int valid_groups(xtx_partition by, xtx_len at, xtx_len n)
+{
+    int ok = 1;
+    for (xtx_len i = 0; i < n; i++)
+        ok &= (xtx_group_at(by,at+i) < (unsigned)by.domain) |
+              (by.omit_zero & (by.codes[at+i] == 0));
+    return ok;
+}
+
 static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
                      size_t start, double *tmp, const double **v)
 {
@@ -1007,9 +1020,7 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
             if (!p->propagate && !xtx_core_all_finite(x->value+pos,x->count[i])) return 0;
         }
     }
-    if (p->by.codes && !checked) for (int i = 0; i < m; i++)
-        if (xtx_group_at(p->by,at+i) >= (unsigned)p->by.domain &&
-            !(p->by.omit_zero && p->by.codes[at+i] == 0)) return 0;
+    if (p->by.codes && !checked && !valid_groups(p->by,at,m)) return 0;
     return evaluate_chunk(p,panels,at,m,tmp,v);
 }
 
@@ -1018,6 +1029,16 @@ typedef struct {
     row_worker *workers;
     int block, begin, limit;
 } row_batch;
+
+/* A grouped transpose owns one sum per group in each column.
+   Row programs supply a chunk of weights. A direct column can use
+   the same update over its entire length. */
+XTX_FMA_DISPATCH
+static void group_column(xtx_dot *cells, xtx_partition by, xtx_len at, int m,
+                         const double *x, const double *w)
+{
+    for (int i = 0; i < m; i++) add_cell(cells,0,x,w,NULL,i,by,at+i,1);
+}
 
 static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
@@ -1061,12 +1082,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                     const double *col = d->matrix+at+j*d->n;
                     xtx_dot *cells = dst+(xtx_len)j*p->by.domain;
                     if (p->by.codes) {
-                        for (int i = 0; i < m; i++) {
-                            if (p->by.omit_zero && !p->by.codes[at+i]) continue;
-                            xtx_dot *sum = cells+xtx_group_at(p->by,at+i);
-                            if (ones) xtx_dot_term(sum,col[i]);
-                            else xtx_dot_pair(sum,w[i],col[i]);
-                        }
+                        group_column(cells,p->by,at,m,col,ones ? NULL : w);
                     } else {
                         xtx_dot_block(cells,ones ? NULL : w,col,p->diagonal ? col : NULL,m);
                     }
@@ -1395,6 +1411,74 @@ static int mapped_product(const row_panel *x, const row_panel *y, int G, int wor
     return (a == 1 && b == 1) || a*b*G*workers <= n;
 }
 
+typedef struct {
+    const xtx_row_design *d;
+    xtx_partition by;
+    const double *w;
+    xtx_dot *sums;
+    long double scale;
+    double *out;
+} column_task;
+
+/* Assign complete columns. A worker reuses one table for all of its
+   columns, even when an interrupt check splits a column into chunks. */
+static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
+{
+    (void)first; (void)last;
+    column_task *job = ctx;
+    xtx_len n = job->d->n, p = job->d->p, G = job->by.domain;
+    xtx_dot *s = job->sums+t*G;
+    while (at < end) {
+        xtx_len j = at/n, row = at%n;
+        int m = (int)(n-row < end-at ? n-row : end-at);
+        if (row == 0) memset(s,0,(size_t)G*sizeof(*s));
+        group_column(s,job->by,row,m,job->d->matrix+at,job->w ? job->w+row : NULL);
+        if (row+m == n) for (xtx_len g = 0; g < G; g++)
+            job->out[j+p*g] = xtx_dot_value(s+g,job->scale);
+        at += m;
+    }
+}
+
+/* Independent columns need no copies of the full group table and
+   no worker merge. Keep computed weights in the shared row program.
+   Any uncertain cell goes through the general checked route below. */
+static int grouped_score(const row_pass *p, const xtx_row_design *d, int root,
+                         const row_budget *budget, double *out)
+{
+    xtx_len n = d->n, G = p->by.domain;
+    const int *op = p->ops+3*root;
+    const double *w = NULL;
+    if (op[0] == XTX_EXPR_INPUT) {
+        const xtx_row_input *x = p->columns+op[1];
+        if (x->length == 1) {
+            if ((x->real ? x->real[0] : x->integer[0]) != 1) return 0;
+        } else {
+            if (!x->real) return 0;
+            w = x->real;
+        }
+    } else if (op[0] != XTX_EXPR_ONE) return 0;
+    if (n > INT_MAX) return 0;
+    xtx_len cap = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot))/G;
+    if (!cap) return 0;
+    int T = xtx_reduce_threads(p->threads,d->p,(double)n*d->p,0);
+    if (T > cap) T = (int)cap;
+    /* Count updates on the longest worker plus serial merges. When
+       columns leave workers idle a row split can still do less work. */
+    int rows = budget->workers;
+    double row_work = (xtx_block_count(n,rows)+(double)(rows-1)*G)*d->p;
+    double col_work = (double)xtx_block_count(d->p,T)*n;
+    if (d->p <= budget->capacity/G && row_work < col_work) return 0;
+    if (!valid_groups(p->by,0,n)) return 0;
+    void *mark = xtx_mark();
+    column_task job = {d,p->by,w,xtx_alloc(T*G,sizeof(xtx_dot)),p->error_scale,out};
+    /* Include initialization and finalization, even for empty groups. */
+    xtx_reduce_batches(n*d->p,T,(int)n,1,1+2.*G/n,group_columns,&job);
+    xtx_release(mark);
+    /* Every active nonfinite weight or entry also leaves a nonfinite
+       cell. Let the row program perform exact or host replay. */
+    return xtx_core_all_finite(out,G*d->p);
+}
+
 /* A primitive is a program with a single result. Select its kernel from
    the same operand, weight and grouping descriptors used by every other
    program. Finish direct dense products here. Stage only row expressions
@@ -1429,6 +1513,8 @@ static int route_product(row_pass *p, int k, const row_panel *base,
             p->route[k] = COPY_ROWS;
         }
     }
+    if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal &&
+        grouped_score(p,d+a,root,budget,p->out[k])) p->route[k] = COMPLETE;
     if (p->route[k] == COMPLETE) {
         p->offset[k+1] = p->offset[k];
         budget->complete++;

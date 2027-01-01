@@ -1805,7 +1805,10 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     colsel selection;
     xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=J->n,.p=K}};
     if (!w && K != 1) xtx_error("a unit response has one column");
-    reduce_product(d,w ? 1 : -1,(xtx_row_input){0},XTX_ROW_ORDINARY,by,threads,out);
+    /* A vector response is a score, including when it is implicit.
+       Keep a matrix of responses as the second design. */
+    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=J->n};
+    reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
     xtx_release(mark);
 }
 

@@ -2,6 +2,9 @@
 
 At runtime, XTX_PROBE_TEAMS and XTX_PROBE_LAYOUT optionally name separate
 files for worker and layout observations. Retry logs keep their format.
+Route 6 is a grouped dense score completed by whole columns, with one
+G-vector per worker. column_values counts entries processed there, separate
+from rows entering the tile loader. checked includes both validation paths.
 """
 from pathlib import Path
 import re
@@ -30,8 +33,11 @@ s = after(s, "int xtx_reduce_rows(", "repairs=diagnostic_terms=diagnostic_cells=
 route = "int status = route_product(&p,k,base,&budget);"
 assert s.count(route) == 1
 s = s.replace(route,route + r'''
-        if (status == XTX_ROW_OK) fprintf(stderr, "\t%d:%lld", (int)p.route[k],
-                 (long long)(p.offset[k+1]-p.offset[k]));''')
+        if (status == XTX_ROW_OK) {
+            int columns = p.by.codes && p.route[k] == COMPLETE;
+            fprintf(stderr, "\t%d:%lld", columns ? 6 : (int)p.route[k],
+                    (long long)(columns ? p.by.domain : p.offset[k+1]-p.offset[k]));
+        }''')
 signature = "    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);"
 assert signature in s
 s = s.replace(signature, r'''    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);
@@ -99,6 +105,7 @@ metrics = r'''
 typedef struct {
     int on, workers, block, partitions, maps, shared, hits;
     size_t rows, decoded, checked, setup, panels, dots, strip, exact, peak;
+    size_t column_workers, column_dots, column_values;
 } probe_info;
 _Thread_local size_t probe_live;
 static _Thread_local probe_info meter;
@@ -120,15 +127,34 @@ s = after(s, "static int load_rows(",
           "if (p->trace) __atomic_fetch_add(&p->trace->rows,m,__ATOMIC_RELAXED);")
 s = once(s, "if (!decode_levels(q,at,m,start)) return 0;", """if (!decode_levels(q,at,m,start)) return 0;
             if (p->trace) __atomic_fetch_add(&p->trace->decoded,m,__ATOMIC_RELAXED);""")
-s = once(s, "if (p->by.codes && !checked) for", """if (p->trace && p->by.codes && !checked)
+s = once(s, "if (p->by.codes && !checked", """if (p->trace && p->by.codes && !checked)
         __atomic_fetch_add(&p->trace->checked,m,__ATOMIC_RELAXED);
-    if (p->by.codes && !checked) for""")
+    if (p->by.codes && !checked""")
+if "static int grouped_score(" in s:
+    # The column schedule runs before any row batches. It can still
+    # decline and replay through the rows, so count both in that case.
+    s = once(s, "if (!valid_groups(p->by,0,n))", """if (p->trace) p->trace->checked += n;
+    if (!valid_groups(p->by,0,n))""")
+    s = once(s, "} column_task;", "    probe_info *trace;\n} column_task;")
+    s = once(s, "p->error_scale,out};", """p->error_scale,out,p->trace};
+    if (p->trace) {
+        meter.workers = T;
+        meter.setup = mark.live;
+        meter.dots = (probe_live-mark.live)/sizeof(xtx_dot)/T;
+        peak(&meter.column_workers,T);
+        peak(&meter.column_dots,meter.dots);
+    }""")
+    s = once(s, "column_task *job = ctx;", """column_task *job = ctx;
+    if (first && at < end) record_team("column");
+    if (job->trace && at < end)
+        __atomic_fetch_add(&job->trace->column_values,end-at,__ATOMIC_RELAXED);""")
 s = once(s, "return e->used;", "if (meter.on) meter.hits++;\n            return e->used;")
 s = once(s, "xtx_len *next = panel_key(", """if (meter.on) peak(&meter.peak,probe_live+(size_t)bytes);
         xtx_len *next = panel_key(""")
 s = once(s, "if (serial) T = 1;", """if (serial) T = 1;
     if (meter.on) {
         meter.workers = T;
+        meter.dots = 0;
         meter.block = block;
         meter.setup = probe_live;
         for (partition *q = p.partitions; q; q = q->next) {
@@ -156,11 +182,15 @@ s = once(s, '    fprintf(stderr,"\\t%lld', r'''    if (meter.on) {
         else {
             fprintf(f,"n=%td G=%d ordinary=%d status=%d workers=%d block=%d partitions=%d maps=%d "
                       "shared=%d rows=%zu decoded=%zu checked=%zu setup=%zu panels=%zu dots=%zu "
-                      "dot_bytes=%zu strip=%zu exact=%zu peak=%zu cache=%zu hits=%d\n",
+                      "dot_bytes=%zu strip=%zu exact=%zu peak=%zu cache=%zu hits=%d",
                     by.n,by.domain,ordinary,status,meter.workers,meter.block,meter.partitions,meter.maps,
                     meter.shared,meter.rows,meter.decoded,meter.checked,meter.setup,meter.panels,
                     meter.dots,sizeof(xtx_dot),meter.strip,meter.exact,meter.peak,
                     layouts ? (size_t)layouts->bytes : 0,meter.hits);
+            if (meter.column_values)
+                fprintf(f," column_workers=%zu column_dots=%zu column_values=%zu",
+                        meter.column_workers,meter.column_dots,meter.column_values);
+            fputc('\n',f);
             fclose(f);
         }
         meter.on = 0;

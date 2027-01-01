@@ -1,0 +1,82 @@
+"""Checked dense column sums, grouped scores and their rounding boundaries."""
+
+import math
+
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose, assert_array_equal
+
+import XtX
+
+
+@pytest.fixture(autouse=True, params=[1, 4])
+def threads(request):
+    old = XtX.options(threads=request.param)
+    try:
+        yield
+    finally:
+        XtX.options(**old)
+
+
+def _scores(X, u, w):
+    return dict(score=X.T @ u, counts=X.T @ w, combined=X.T @ (u + w))
+
+
+@pytest.mark.parametrize("p", [2, 8])
+def test_dense_columns_and_selected_scores(p):
+    i = np.arange(16391)
+    key, levels = i % 3, [2, 4, 0, 1]
+    # Powers of two make each product exact before the independent sum.
+    A = np.asfortranarray(np.exp2((i[:, None] + 3 * np.arange(p)) % 11 - 5))
+    X = XtX.from_array(A)
+    g = XtX.design_groups(X, key, levels={"key": levels})
+    u, w = np.sin(i) + .1, (i % 7 - 3).astype(np.int32)
+
+    def reference(v):
+        rows = A * v[:, None]
+        return np.array([[math.fsum(col) for col in rows[key == k].T] for k in levels])
+
+    unit = reference(np.ones(len(i)))
+    assert_array_equal(g.T @ X, unit)
+    assert_array_equal(XtX.design_statistic(X, by=g).values, unit)
+    step = XtX.design_prepare(_scores, X, coefficients=None, rows=("u", "w"), by=g)
+    full = step(u=u, w=w)
+    assert_array_equal(full["keys"], levels)
+    for name, v in (("score", u), ("counts", w), ("combined", u + w)):
+        expected = reference(v)
+        direct = XtX.design_statistic(X, by=g, weights=v).values
+        repeat = XtX.design_statistic(X, by=g, weights=v).values
+        assert_array_equal(direct.view(np.uint64), repeat.view(np.uint64))
+        only = step(u=u, w=w, outputs=name)[name]
+        assert_array_equal(only.view(np.uint64), full[name].view(np.uint64))
+        for got in (direct, only):
+            assert_allclose(got, expected, rtol=2.**-26, atol=0., equal_nan=False)
+
+
+def test_cancellation_and_nonfinite_weights_stay_in_their_group():
+    X = XtX.from_array(np.asfortranarray([[1., -2.], [1., -2.], [1., -2.], [0., -1.], [1., 1.]]))
+    g = XtX.design_groups(X, [0, 0, 0, 1, 2])
+    u = np.array([2.**60, .5, -2.**60, 1., 1.])
+    w = np.ones(len(u), dtype=np.int32)
+    step = XtX.design_prepare(_scores, X, coefficients=None, rows=("u", "w"), by=g)
+    assert_array_equal(step(u=u, w=w, outputs="score")["score"], [[.5, -1.], [0., -1.], [1., 1.]])
+
+    u[3:] = [np.inf, np.nan]
+    assert_array_equal(XtX.design_statistic(X, by=g, weights=u).values,
+                       [[.5, -1.], [np.nan, -np.inf], [np.nan, np.nan]])
+    assert_array_equal(step(u=u, w=w, outputs="counts")["counts"], [[3., -6.], [0., -1.], [1., 1.]])
+    with pytest.raises(ValueError, match="non-finite"):
+        step(u=u, w=w, outputs="score")
+
+
+def test_weighted_sum_keeps_the_product_residual_until_reduction():
+    e = 2.**-27
+    x, w = np.array([1. + e, -1.]), np.array([1. - e, 1.])
+    assert_array_equal(XtX.design_statistic(x, weights=w), [-e * e])
+    assert_array_equal(XtX.design_statistic(x * w), [0.])
+
+    X = XtX.from_array(np.column_stack((np.ones(2), x)))
+    g = XtX.design_groups(X, [0, 0])
+    selected = X[:, [1, 1]]
+    assert_array_equal(XtX.design_statistic(selected, by=g, weights=w).values, [[-e * e, -e * e]])
+    assert_array_equal(g.T @ (w[:, None] * selected), [[0., 0.]])
