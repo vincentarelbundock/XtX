@@ -1174,7 +1174,7 @@ static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
    missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
    rows (jspec) with every column except for ops 0, 1 and 6: op 0 X B, 1 X' W
    (W None for a column of ones, by group when grp is given),
-   2 X' diag(w) X, 3 diag(X V X'), 4 whether
+   3 diag(X V X'), 4 whether
    each row's entries are finite, 5 the dense matrix, 6
    diag(X' diag(w) X) at the selected columns (w None for ones). */
 typedef struct {
@@ -1239,7 +1239,6 @@ static void do_rows_op(void *v)
     case 1:
         xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
         break;
-    case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out); break;
@@ -1254,7 +1253,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     PyArrayObject *A = NULL, *grp = NULL;
     jspec X;
     if (!PyArg_ParseTuple(args, "iOOOii", &op, &spec, &A_o, &grp_o, &G, &nthreads)) return NULL;
-    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op == 2 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (jspec_build(&X, spec) < 0) goto fail;
     if (X.cols && op != 0 && op != 1 && op != 6) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
     Py_ssize_t n = X.n;
@@ -1287,16 +1286,14 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    } else G = 1;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
-    } else if (op == 2 || op == 6) {
+    } else if (op == 6) {
 	if (A_o != Py_None) {
 	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
-	if (op == 6) {
-	    K = p;
-	    nd = 1; dims[0] = K;
-	} else dims[0] = dims[1] = p;
+        K = p;
+        nd = 1; dims[0] = K;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -2069,30 +2066,6 @@ static PyArrayObject *fold_array(PyObject *arg)
         x = copy;
     }
     return x;
-}
-
-static PyObject *py_can_fold(PyObject *self, PyObject *args)
-{
-    PyObject *obj[5] = {Py_None, Py_None, Py_None, Py_None, Py_None};
-    PyArrayObject *arrays[5] = {NULL};
-    xtx_operand v[5] = {{NULL, 0}};
-    PyObject *out = NULL;
-    if (!PyArg_ParseTuple(args, "O|OOOO", obj, obj+1, obj+2, obj+3, obj+4)) return NULL;
-    for (int i = 0; i < 5; i++) {
-        if (obj[i] == Py_None) continue;
-        arrays[i] = fold_array(obj[i]);
-        if (!arrays[i]) goto done;
-        v[i].v = PyArray_DATA(arrays[i]);
-        v[i].n = PyArray_SIZE(arrays[i]);
-    }
-    int ok;
-    Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_can_fold(v[0], v[1], v[2], v[3], v[4]);
-    Py_END_ALLOW_THREADS
-    out = PyBool_FromLong(ok);
-done:
-    for (int i = 0; i < 5; i++) Py_XDECREF(arrays[i]);
-    return out;
 }
 
 static PyObject *py_safe_product(PyObject *self, PyObject *args)
@@ -4266,8 +4239,7 @@ static PyMethodDef methods[] = {
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
     /* 3fya */
-    {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
-    {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
+    {"safe_scale", py_safe_scale, METH_O, "Are the row scales finite and within the allowed magnitude range?"},
     {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
@@ -4280,7 +4252,7 @@ static PyMethodDef methods[] = {
     {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
-    {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
+    {"gram_sel", py_gram_sel, METH_VARARGS, "Ordinary design products, including selected and grouped blocks."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"row_dependencies", py_row_dependencies, METH_VARARGS, "Design and input masks for selected reductions."},

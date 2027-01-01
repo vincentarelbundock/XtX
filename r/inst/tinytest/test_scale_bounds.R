@@ -18,23 +18,23 @@ expect_equal(as.numeric(mo$xty), sum(d$expected * z))
 scale_bounds <- c(0x1.dee7a4ad4b81fp-167, 0x1.11b0ec57e649ap+166) # 1e-50, 1e50
 product_bounds <- c(0x1.bff2ee48e0530p-333, 0x1.249ad2594c37dp+332) # 1e-100, 1e100
 s <- c(0, scale_bounds[1], -scale_bounds[2])
-w <- c(-1, 1, 2)
-expect_true(XtX:::xtx_can_fold(s, s, c(0, rev(product_bounds))))
+expect_true(XtX:::xtx_safe_scale(s))
+expect_true(XtX:::xtx_safe_product(c(0, rev(product_bounds))))
 ## One representable double beyond each endpoint.
-expect_false(XtX:::xtx_can_fold(s, 0x1.dee7a4ad4b81ep-167))
-expect_false(XtX:::xtx_can_fold(s, 0x1.11b0ec57e649bp+166))
-expect_false(XtX:::xtx_can_fold(s, s, 0x1.bff2ee48e052fp-333))
-expect_false(XtX:::xtx_can_fold(s, s, 0x1.249ad2594c37ep+332))
-expect_false(XtX:::xtx_can_fold(s, s, NaN))
+expect_false(XtX:::xtx_safe_scale(0x1.dee7a4ad4b81ep-167))
+expect_false(XtX:::xtx_safe_scale(0x1.11b0ec57e649bp+166))
+expect_false(XtX:::xtx_safe_product(0x1.bff2ee48e052fp-333))
+expect_false(XtX:::xtx_safe_product(0x1.249ad2594c37ep+332))
+expect_false(XtX:::xtx_safe_product(NaN))
 
 ## A reduction must retain every lane and the tail, including when
 ## the rest of the vector consists entirely of signed zeros.
 for (i in c(1:8, 4096:4099)) {
     v <- rep_len(c(0, -0), 4099)
     v[i] <- product_bounds[1]
-    expect_true(XtX:::xtx_can_fold(NULL, NULL, v))
+    expect_true(XtX:::xtx_safe_product(v))
     for (value in c(NaN, Inf, -Inf, 0x1.bff2ee48e052fp-333, 0x1.249ad2594c37ep+332)) {
         v[i] <- value
-        expect_false(XtX:::xtx_can_fold(NULL, NULL, v))
+        expect_false(XtX:::xtx_safe_product(v))
     }
 }

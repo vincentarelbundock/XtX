@@ -99,7 +99,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
     {"xtx_col_norms", (DL_FUNC) &xtx_col_norms, 1},
     {"xtx_safe_scale", (DL_FUNC) &xtx_safe_scale, 1},
-    {"xtx_can_fold", (DL_FUNC) &xtx_can_fold, 3},
     {"xtx_safe_product", (DL_FUNC) &xtx_safe_product, 2},
     {"xtx_response_split", (DL_FUNC) &xtx_response_split, 1},
     {"xtx_response_restore", (DL_FUNC) &xtx_response_restore, 2},

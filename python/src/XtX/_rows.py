@@ -13,7 +13,7 @@ import numpy as np
 from . import _core
 from ._options import n_threads
 
-_MULT, _CROSSPROD, _QUAD, _FINITE = 0, 1, 3, 4
+_MULT, _CROSSPROD, _QUAD, _FINITE, _DENSE = 0, 1, 3, 4, 5
 
 
 def dense_core(X):

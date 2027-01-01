@@ -333,13 +333,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     for (int i = 0; i < nd; i++) {
         SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
         enum tile_mode mode = use.design[i] ? TILE_ROWS : TILE_SHAPE;
-        /* A plain column already has the storage of an n by 1 matrix.
-           Attaching dimensions in R could copy the entire input. */
-        if (direct && nd == 1 && nr == 1 && r[1] == 0 && r[2] == -1 &&
-            isReal(x) && !isObject(x) && !isArray(x) && XLENGTH(x)) {
-            d[i] = (xtx_row_design){.n = XLENGTH(x), .p = 1, .matrix = REAL_RO(x),
-                                    .order = XTX_ROWS_SEQUENTIAL};
-        } else if (!tile_design(x,mode,d+i,contexts+i,&np)) goto decline;
+        if (!tile_design(x,mode,d+i,contexts+i,&np)) goto decline;
         if (d[i].n != d[0].n) goto decline;
     }
     for (int i = 0; i < nc; i++) if (use.input[i]) {
@@ -354,7 +348,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     int G = 1;
     const int *by = NULL;
     if (!isNull(codes)) {
-        if (TYPEOF(codes) != INTSXP || isArray(codes) || XLENGTH(codes) != d[0].n ||
+        if (direct || TYPEOF(codes) != INTSXP || isArray(codes) || XLENGTH(codes) != d[0].n ||
             !isInteger(groups) || XLENGTH(groups) != 1 || (G = asInteger(groups)) < 1) goto decline;
         by = INTEGER_RO(codes);
     }
@@ -373,7 +367,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
                                  partition,arithmetic,layouts);
     if (!xtx_row_accepted(status,direct)) goto decline;
     /* Prepared results present groups as rows of a G x (p*q) matrix. */
-    if (by && G > 1 && !direct) for (int i = 0; i < nr; i++) {
+    if (by && G > 1) for (int i = 0; i < nr; i++) {
         int width = ncols(VECTOR_ELT(out,i));
         if (width == 1) continue;
         SEXP value = PROTECT(allocMatrix(REALSXP,G,width));

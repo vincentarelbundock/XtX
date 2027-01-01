@@ -78,15 +78,17 @@ def test_large_weights_do_not_change_the_difference():
     np.testing.assert_array_equal(quadratic_diagonal(repeated, np.eye(2)), [18.])
 
 
-def test_scale_planning():
-    from XtX import _core
+def test_scale_bounds_check_both_operands_and_outer_scale():
+    from XtX._algebra import _bounded
 
+    d = XtX.from_array(np.ones((3, 1)))
     s = np.array([0., 1e-50, -1e50])
-    w = np.array([-1., 1., 2.])
-    b = np.asfortranarray([[0., 1e100], [1e-100, 0.]])
-    assert _core.can_fold(s, s, s, w, b)
-    for i in range(5):
-        args = [s, s, s, w, b]
-        args[i] = np.array([1e-101])
-        assert not _core.can_fold(*args)
-    assert not _core.can_fold(None, None, None, None, np.array([np.nan]))
+    assert _bounded(d - d)
+    assert _bounded((d * s + d * s) * s)
+    for unsafe in (np.nan, np.inf, 1e-101, 1e101):
+        assert not _bounded(d * unsafe + d)
+        assert not _bounded(d + d * unsafe)
+        assert not _bounded((d - d) * unsafe)
+    # A range proof for one multiplication does not cover a chain.
+    assert not _bounded((d * s) * 1. + d)
+    assert not _bounded(((d - d) * s) * 1.)

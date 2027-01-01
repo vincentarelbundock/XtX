@@ -9,7 +9,8 @@ from _roundoff import assert_within_roundoff
 import XtX
 from XtX import quadratic_diagonal
 from XtX import _core
-from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _core_design, _jspec
+from XtX._algebra import _core_design, _jspec
+from XtX._rows import _CROSSPROD, _DENSE, _FINITE, _MULT, _QUAD
 
 
 def bits(a):
@@ -106,7 +107,7 @@ def without_skip(monkeypatch, f):
 
 def left_out(J, op, A=None):
     """The positions of the terms that the product `op` with operand `A` leaves out."""
-    times = 1.0 if op == _GRAM else J.p * float(np.abs(A).max()) if op == _QUAD else -1.0
+    times = 1.0 if op == "gram" else J.p * float(np.abs(A).max()) if op == _QUAD else -1.0
     return set(np.flatnonzero(~_core.needed_terms(_jspec(J, None), times)))
 
 
@@ -132,7 +133,7 @@ def test_identical_terms_left_out(monkeypatch):
     # x and x:f change; the intercept, f, z, z**2, z:g and f:g are the same in both designs
     kept = sorted(set(range(len(D._structure.terms))) - same)
     assert len(kept) == 2, names
-    assert left_out(J, _GRAM) == same and left_out(J, _QUAD, np.eye(D.p)) == same
+    assert left_out(J, "gram") == same and left_out(J, _QUAD, np.eye(D.p)) == same
     check_layouts(monkeypatch, J)
     # scales that cancel row by row are left out as well; others are not
     s = rng.uniform(0.5, 2, size=D.n)
@@ -160,7 +161,7 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
     D = design_matrix(FORMULA, d, na_action="ignore")
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     same = left_out(J, _MULT)
-    assert same and not left_out(J, _GRAM) and not left_out(J, _QUAD, np.eye(D.p))
+    assert same and not left_out(J, "gram") and not left_out(J, _QUAD, np.eye(D.p))
     check_layouts(monkeypatch, J)
     assert np.isnan(J.crossprod()).any()
     # entries too large for the products to be regrouped safely: not left out
@@ -314,7 +315,9 @@ def test_aligned_and_unaligned_joint_rows(seed):
                 for got in both(_CROSSPROD, y):
                     product(got, X.T, y.reshape(n, -1))
             for w in (W[:, 0].copy(), None):
-                for got in both(_GRAM, w):
+                for left_handle in (d1, unaligned(d1)):
+                    spec = (left_handle, s1, d0, s2, None)
+                    got = _core.gram_sel(spec, None, w, None, 1, T).T
                     product(got, X.T, X if w is None else w[:, None] * X)
             for got in both(_QUAD, np.asfortranarray(V)):
                 quad(got, X, V)

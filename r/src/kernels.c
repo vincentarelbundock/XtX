@@ -182,7 +182,7 @@ static int product_layout_ok(const rjac *R)
 SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(bind_jac(&R, x, isNull(rows), NULL));
+    PROTECT(bind_jac(&R, x, 1, NULL));
     if (isNull(cols) && isNull(rows)) R.J.validated = product_layout_ok(&R);
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
     R_xlen_t n = nrows_of(rows, R.J.n);

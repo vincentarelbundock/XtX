@@ -255,11 +255,8 @@ xtx_mult <- function(x, beta) {
         }
     }
     out <- NULL
-    if (!is.null(st <- xtx_struct_single(x, B))) {
-        ## (the scale is applied after the product: within the bounds no
-        ## order overflows, see xtx_safe_product())
+    if (!is.null(st <- xtx_struct_single(x)) && xtx_safe_product(B)) {
         out <- xtx_struct_mult(st$design, B)
-        if (!is.null(st$scale)) out <- st$scale * out
     }
     if (is.null(out)) {
         J <- as_jac(x)
@@ -330,9 +327,15 @@ xtx_crossprod <- function(x, w, reverse = FALSE) {
     }
     if (!is.double(w)) storage.mode(w) <- "double"
     if (!is.null(dim(w)) && !is.matrix(w)) dim(w) <- c(n, 1L)
-    kernel <- jac_kernel_ok(xtx_unsub(x), dense = identical(getOption("matprod"), "default"))
-    out <- if (kernel) xtx_crossprod_kernel(x, w) else base::crossprod(as.matrix(x), w)
-    if ((kernel || reverse) && anyNA(out)) {
+    default <- identical(getOption("matprod"), "default")
+    operand <- x
+    if (!jac_kernel_ok(xtx_unsub(x), dense = default)) {
+        operand <- as.matrix(x)
+        if (default && is.double(operand) && !is.object(operand)) operand <- list(dense = operand)
+    }
+    host <- is.matrix(operand)
+    out <- if (host) base::crossprod(operand, w) else xtx_crossprod_kernel(operand, w)
+    if ((!host || reverse) && anyNA(out)) {
         out <- xtx_missing_reductions(out, x, as.matrix(w), reverse = reverse)
     }
     dimnames(out) <- list(colnames(x), colnames(w))
@@ -1159,11 +1162,13 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     if (!is.null(cx)) cx <- as.integer(cx)
     if (!is.null(cy)) cy <- as.integer(cy)
     dense <- identical(getOption("matprod"), "default")
-    if (jac_kernel_ok(x, dense) && (is.null(y) || jac_kernel_ok(y, dense))) {
-        return(xtx_product_native(x, y %||% x, cx, cy, w, codes, G))
-    }
+    left <- jac_kernel_ok(x, dense)
+    right <- if (is.null(y)) left else jac_kernel_ok(y, dense)
+    if (left && right) return(xtx_product_native(x, y %||% x, cx, cy, w, codes, G))
+
     columns <- function(d, j) if (is.null(j)) as.matrix(d) else xtx_p_columns(d, j)
-    if (dense) {
+    classed <- function(d) is.object((d[["design"]] %||% d)$dense) || is.object(d$design2$dense)
+    if (dense && !classed(x) && !classed(y %||% x)) {
         ## A term too wide for the row reader can still be expanded. Keep
         ## the scales on the original sides, including those outside a sum.
         A <- as_jac(x)
@@ -1171,16 +1176,16 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
         for (field in c("design", "design2")) {
             a <- A[[field]]
             b <- B[[field]]
-            if (!is.null(a)) A[[field]] <- list(dense = columns(a, cx))
-            if (!is.null(b)) {
-                B[[field]] <- if (identical(cx, cy) && .Call(C_xtx_same_storage, list(a), list(b))) {
+            if (!left && !is.null(a)) A[[field]] <- list(dense = columns(a, cx))
+            if (!right && !is.null(b)) {
+                B[[field]] <- if (!left && identical(cx, cy) && .Call(C_xtx_same_storage, list(a), list(b))) {
                     A[[field]]
                 } else list(dense = columns(b, cy))
             }
         }
-        return(xtx_product_native(A, B, w = w, codes = codes, G = G))
+        return(xtx_product_native(A, B, if (left) cx, if (right) cy, w, codes, G))
     }
-    ## Respect a nondefault host matrix-product implementation.
+    ## A classed matrix or a nondefault matprod uses R's implementation.
     X <- columns(x, cx)
     if (is.null(y) && is.null(cx) && is.null(cy) && is.null(w) && is.null(codes)) {
         return(unname(base::crossprod(X)))
@@ -1207,37 +1212,14 @@ xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
     out
 }
 
-## A plain design with row scales that the structured kernels can handle
-## (moving the scale outside the product is safe), as list(design, scale),
-## or NULL.
-xtx_struct_single <- function(J, operand = NULL) {
-    d <- J[["design"]] %||% J
-    if (!is.null(J$design2) || is.list(J$scale) || !xtx_struct_ok(d, sums = TRUE)) {
-        return(NULL)
-    }
-    if (!xtx_can_fold(J$scale, operand = operand)) {
-        return(NULL)
-    }
-    list(design = d, scale = J$scale)
+## Structured prediction and quadratic forms operate on an unscaled
+## design. A row scale must round each entry before either operation.
+xtx_struct_single <- function(J) {
+    if (!is.null(J$design2) || !is.null(J$scale) || !is.null(J$outer)) return(NULL)
+    if (xtx_struct_ok(J[["design"]] %||% J, sums = TRUE)) as_jac(J)
 }
 
-## Only a single multiplier can move outside the structured kernel.
-xtx_can_fold <- function(left, right = NULL, operand = NULL) {
-    if (!is.null(left) && !is.double(left)) {
-        left <- as.double(left)
-    }
-    if (!is.null(right) && !is.double(right)) {
-        right <- as.double(right)
-    }
-    if (!is.null(operand) && !is.double(operand)) {
-        storage.mode(operand) <- "double"
-    }
-    .Call(C_xtx_can_fold, left, right, operand)
-}
-
-## Can row scales be combined or moved to the other factor of a product
-## (s^2 * x * x for (s * x) * (s * x), say) without overflow or underflow
-## that the product in its original order would not have? NULL is 1.
+## A magnitude check for a single scale. It does not permit reordering.
 xtx_safe_scale <- function(s) {
     if (is.null(s)) {
         return(TRUE)

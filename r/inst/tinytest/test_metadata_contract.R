@@ -202,9 +202,9 @@ local({
 
     ## A direct transpose requires complete membership. Only a selected
     ## grouped product can omit a row by recoding it to zero.
-    expect_null(.Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),
-                      c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, TRUE, NULL))
-    g <- crossprod(design_matrix(matrix(1, 2, 1)), weights = c(3, 4), by = 1:2, groups = 1L)
+    X <- design_matrix(matrix(1, 2, 1))
+    expect_error(XtX:::xtx_crossprod_kernel(X, c(3, 4), c(1L, 0L), 1L), "group code")
+    g <- crossprod(X, weights = c(3, 4), by = 1:2, groups = 1L)
     expect_identical(as.vector(g), 3)
 })
 

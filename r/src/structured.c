@@ -255,23 +255,6 @@ SEXP xtx_safe_scale(SEXP x)
     return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
 }
 
-static xtx_operand fold_input(SEXP x)
-{
-    xtx_operand a = {NULL, 0};
-    if (!isNull(x)) {
-        a.v = REAL_RO(x);
-        a.n = XLENGTH(x);
-    }
-    return a;
-}
-
-SEXP xtx_can_fold(SEXP left, SEXP right, SEXP operand)
-{
-    xtx_operand none = {NULL, 0};
-    return ScalarLogical(xtx_core_can_fold(fold_input(left), fold_input(right), none, none,
-                                            fold_input(operand)));
-}
-
 SEXP xtx_safe_product(SEXP x, SEXP scales)
 {
     if (isNull(scales)) return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));

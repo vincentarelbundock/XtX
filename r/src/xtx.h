@@ -85,7 +85,6 @@ SEXP xtx_min_nonzero(SEXP);
 SEXP xtx_all_finite(SEXP);
 SEXP xtx_col_norms(SEXP);
 SEXP xtx_safe_scale(SEXP);
-SEXP xtx_can_fold(SEXP, SEXP, SEXP);
 SEXP xtx_safe_product(SEXP, SEXP);
 SEXP xtx_response_split(SEXP);
 SEXP xtx_response_restore(SEXP, SEXP);

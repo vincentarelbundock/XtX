@@ -468,23 +468,11 @@ int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const i
     return parts == 0;
 }
 
-/* Scales can be folded into products with the same bounds as a numeric factor. */
+/* Check a row scale against the range for a single numeric factor. */
 int xtx_core_safe_scale(const double *v, xtx_len len)
 {
     double mn, mx;
     return xtx_core_range_scan(v, len, &mn, &mx) && mn >= MAG_LO && mx <= MAG_HI;
-}
-
-static int foldable(xtx_operand x)
-{
-    return !x.v || xtx_core_safe_scale(x.v, x.n);
-}
-
-int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
-                      xtx_operand weights, xtx_operand operand)
-{
-    return foldable(left) && foldable(right) && foldable(outer) && foldable(weights)
-        && (!operand.v || xtx_core_safe_product(operand.v, operand.n));
 }
 
 /* The scan of one variable (see xtx_scan), which depends on its values

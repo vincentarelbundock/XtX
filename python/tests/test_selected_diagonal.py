@@ -43,7 +43,7 @@ def test_selected_diagonal_keeps_order_without_expanding_the_parent(monkeypatch)
         with pytest.raises(IndexError, match="column"):
             original(6, _jspec(X, [bad]), None, None, 1, 1)
     with pytest.raises(ValueError, match="every column"):
-        original(2, _jspec(X, keep), None, None, 1, 1)
+        original(5, _jspec(X, keep), None, None, 1, 1)
 
 
 def test_selected_gram_diagonal_residual_and_range():

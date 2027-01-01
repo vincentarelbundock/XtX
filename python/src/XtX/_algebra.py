@@ -28,8 +28,6 @@ from ._design import Design, _LocalMatrix, _append_scale, _as_weights, _check_la
 from ._numpy import unwrap
 from ._options import n_threads
 
-_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
-
 
 # ----------------------------------------------------------------------
 # The parts of a combination and their checks
@@ -52,7 +50,8 @@ def _bounded(x: Any) -> bool:
         (left, s), (right, t) = x._parts
         scales = s, t, x._outer
         return (not any(isinstance(a, tuple) for a in scales)
-                and _bounded(left) and _bounded(right) and _core.can_fold(*scales))
+                and _bounded(left) and _bounded(right)
+                and all(a is None or _core.safe_scale(a) for a in scales))
     if isinstance(x, DesignColumns):
         return _bounded(x._parent)
     if isinstance(x._scale, tuple) or (x._scale is not None and not _core.safe_scale(x._scale)):
@@ -344,7 +343,7 @@ class DesignCombination(_LocalMatrix):
         """The dense matrix with any outer scale applied to the joint rows."""
         if self.p == 0 or self.n == 0:
             return np.zeros((self.n, self.p))
-        return _rows.call(self, _DENSE)
+        return _rows.call(self, _rows._DENSE)
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
         return _rows.quad(self, V) if self.p else np.zeros(self.n)
@@ -494,7 +493,7 @@ def _jspec(x: Any, cols: Any, bind=_core_design) -> tuple:
     return (bind(x), x._scale, None, None, c)
 
 
-def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
+def _gram_sel(x: Any, cx: Any, y: Any, cy: Any, w: Any = None, codes: Any = None,
               G: int = 1) -> np.ndarray:
     """Pass both views intact. C resolves weights, symmetry and the product kernel."""
     # Preserve base identity for this call, including the borrowed parts
@@ -510,8 +509,6 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         bases.append((d, handle))
         return handle
 
-    if y is None and cy is not None:
-        y = x
     a = _jspec(x, cx, bind)
     b = None if y is None else _jspec(y, cy, bind)
     out = _core.gram_sel(a, b, w, codes, int(G), n_threads())

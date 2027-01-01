@@ -1141,16 +1141,11 @@ xtx_p_quad <- function(x, V) {
         ## entries before multiplication when V is nonsymmetric.
         if (!is.null(st) && xtx_safe_product(V)) {
             q <- if (xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) {
-                if (is.null(st$scale)) xtx_primitive(st$design, "quadratic", V)
+                xtx_primitive(st$design, "quadratic", V)
             } else if (xtx_struct_ok(st$design)) {
                 xtx_struct_quad(st$design, V)
             }
-            if (!is.null(q)) {
-                if (!is.null(st$scale)) {
-                    q <- st$scale^2 * q
-                }
-                if (xtx_all_finite(q)) return(q)
-            }
+            if (!is.null(q) && xtx_all_finite(q)) return(q)
         }
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
         q <- .Call(C_xtx_jac_quad, J, NULL, V, if (is.null(g)) NULL else g$first, design_threads())

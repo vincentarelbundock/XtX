@@ -470,13 +470,6 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
 #define XTX_PRODUCT_LO 1e-100
 #define XTX_PRODUCT_HI 1e100
 
-/* Fold scales into a product only if both terms, their common scale
-   and the weights meet the scale bounds. The other operand (a response,
-   coefficients or a quadratic form) has its own, wider range. Missing
-   inputs are represented by a null pointer. */
-typedef struct { const double *v; xtx_len n; } xtx_operand;
-int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
-                      xtx_operand weights, xtx_operand operand);
 int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 
@@ -833,6 +826,7 @@ int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *v
 /* Scales reference pinned scalar or row vectors in application order.
    An entry rounds after each multiplication. Such a sequence cannot
    in general be replaced by a single vector of multiplied scales. */
+typedef struct { const double *v; xtx_len n; } xtx_operand;
 typedef struct { const xtx_operand *items; int count; } xtx_scales;
 
 /* One or two scaled rows, then optional scales on the result of their

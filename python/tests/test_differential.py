@@ -496,9 +496,8 @@ def operations(case, obj, X, A):
 
         def sel(a, b):
             P, ca = _unsub(obj[:, a])
-            _, cb = _unsub(obj[:, b])
-            full = np.arange(P.p)
-            return _gram_sel(P, full if ca is None else ca, None, full if cb is None else cb)
+            Q, cb = _unsub(obj[:, b])
+            return _gram_sel(P, ca, Q, cb)
 
         with np.errstate(all="ignore"):
             close(obj[:, I].crossprod(), mm(XI.T, XI), mm(AI.T, AI), tol, "D[:, I].crossprod()")
