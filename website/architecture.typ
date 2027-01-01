@@ -45,7 +45,9 @@ A *partition* records membership in groups. It can supply both a factor in a des
 
 *Direct blocks.* `design_blocks()` and `XtX.from_blocks()` accept numeric columns, codes or a local grouping, and an optional table of contrasts. Numeric columns vary fastest within each level. Supply just names and codes to get indicators. Raw codes and column positions start at one in R and zero in Python. Adding columns with `cbind()` or `XtX.column_stack()` can retain the codes. See the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples. For new observations supply fresh blocks with the same coding.
 
-*Reuse.* A schema can survive a change of data. A check that the observations are finite belongs to the particular values checked. XtX can reuse it for immutable storage. An ordinary call on borrowed data must account for changes. Binding a prepared function takes a local snapshot, sharing immutable storage and copying borrowed values as needed. Use `design_own()` to share a snapshot across bindings.
+*Storage.* A schema can survive a change of data. Checks of finiteness and range belong to individual buffers. XtX can reuse a check on a private, immutable buffer even when a neighbouring column is borrowed. Borrowed values need checking on use. In R only the native slot holding the exact matrix can supply its cached dense snapshot. A design restored from disk needs fresh checks.
+
+*Binding.* A local binding shares immutable storage and copies borrowed values it needs to retain. A design used only for shape and row alignment needs no copy of its entries. Use `design_own()` to share a snapshot across bindings.
 
 == Formulas
 
@@ -85,7 +87,11 @@ For each requested product, `reduce.c` chooses how to read the operands and accu
 - For indicator terms the core can skip structural zeros and accumulate only the relevant level pairs. A compiled function can reuse the positions of these sums in scratch space. Each call computes fresh sums.
 - General rows supply individual entries. When the worker accumulators would exceed the scratch budget, the core can process the output in sections.
 
-*Selection and scaling.* A column selection narrows the operand and preserves order and repetitions. A Gram diagonal needs only the matching pairs. For a weighted Gram matrix the reducer computes one triangle and mirrors it after checking the entries.
+*Shared membership.* When a grouping and a factor use the same partition, the factor level is fixed within each group. For example, a score for `region:hours` grouped by `region` needs just one sum of hours times the response per group. The reducer places that sum in the columns specified by the encoding. The output keeps its full shape.
+
+*Signed contrasts.* For finite inputs and a contrast table containing only $-1$, $0$ and $1$, the reducer can accumulate by level and combine the sums with the indicated signs. It combines the rounding corrections too, without first rounding each level sum to a double. A doubtful entry is recomputed exactly from the original rows. Other contrast values require multiplication on each row, where the product rounds before reduction.
+
+*Selection and scaling.* A column selection narrows the operand and preserves order and repetitions in transpose products, cross-products and Gram diagonals. A Gram diagonal needs only the matching pairs. For a weighted Gram matrix the reducer computes one triangle and mirrors it after checking the entries.
 
 The order of multiplications matters. Let $D$ be $X$ scaled by $s$. In `crossprod(D, D * w)`, the outer $w$ supplies the weight on two already scaled entries. Earlier scales apply in order. For example, multiplying $2^600$ by $2^(-600)$ twice gives $2^(-600)$. Combining the scales first would give zero. For a difference of designs the row reader applies each side's scales before subtraction and any outer scale afterwards.
 
@@ -165,14 +171,16 @@ An operation that reads rows takes all its columns at once and sends one stateme
 
 == Groupings
 
-A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memory the codes come from one pass in C. Remotely a statistic is one `GROUP BY` statement on the key, and the package sorts the rows that come back. `g %*% values` joins the levels and their values to the rows, in DuckDB through a temporary table.
+A grouping assigns an integer code to each row (`r/R/groups_public.R`, `python/src/XtX/_groups.py`). In memory, `crossprod(g, x)` and `g.T @ x` treat the grouping as an indicator matrix. For a vector, matrix or design they use the checked transpose product. For example, a group containing $2^60$, $1$ and $-2^60$ sums to $1$ even though adding in row order in double precision loses the unit.
+
+Unweighted descriptive sums can preserve the addition order of `rowsum()` or `np.add.at`, so their rounding can differ. Two groupings give a sparse crosstab with its own arithmetic. Remote sums use SQL `GROUP BY`. In DuckDB, `g %*% values` joins values to the rows through a temporary table.
 
 #table(
   columns: (auto, 1fr),
   [*Function*], [*Result*],
   [`design_groups(D, key)`], [The codes, the number of groups and the levels],
-  [`design_statistic(x, "sum", by = g)`], [Sums of a design or of columns within groups: one `GROUP BY` remotely, one pass in C in memory],
-  [`crossprod(g, x)`], [The same sums: a grouping is the indicator matrix of its groups],
+  [`design_statistic(x, "sum", by = g)`], [Descriptive sums of each column within groups],
+  [`crossprod(g, x)`], [Indicator product with one row per group],
   [`crossprod(g1, w * g2)`], [A sparse matrix of weighted counts for each pair of groups],
   [`g %*% values`], [The column `values[codes]`],
 )

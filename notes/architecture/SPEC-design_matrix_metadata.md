@@ -31,18 +31,22 @@ infer shared factor membership from matching labels.
 | Storage | Numerical buffers, code vectors, row order and ownership, or a database source and its filters | Specific to the bound observations |
 | Derived information | Conversions, validation results, group counts, product layouts and requested factorizations | Valid only for the inputs on which each depends |
 
-[R](../../r/src/modelmatrix.c) stores the component references of each
-term as offsets, slots and contrast selectors alongside its column counts.
-[Python](../../python/src/XtX/_structure.py) stores ordered blocks with
-slots and immutable encoding tables. The adapters resolve slots to live
-buffers for C. Raw addresses belong only to a live binding.
+[R](../../r/src/modelmatrix.c) compiles sparse component references into
+term templates on the sealed schema. [Binding](../../r/src/structured.c)
+fills in pointers to the current columns. [Python](../../python/src/XtX/_structure.py)
+stores ordered blocks with slots and immutable encoding tables. A schema
+can outlive the data. A pointer into a column requires a live owner.
 
 ## One interaction, four blocks
 
 Take a measurement `x` and a factor `f` with levels A, B and C. Use
 A as the reference. The encoding gives A the pair (0, 0), B the pair
-(1, 0) and C the pair (0, 1). These blocks describe `~ x * f` in R
-or a design built with [Python’s `from_blocks()`](../../python/src/XtX/_blocks.py).
+(1, 0) and C the pair (0, 1). The four blocks below describe `~ x * f`.
+Build them directly with [R’s `design_blocks()`](../../r/R/blocks.R)
+or [Python’s `from_blocks()`](../../python/src/XtX/_blocks.py). For both
+indicator blocks, supply the same `codes` and select positions 2 and 3
+in R or 1 and 2 in Python. Raw codes follow the same indexing convention.
+A local `design_groups()` supplies its own level order in either language.
 
 | Columns | Row definition | Row with x = 7 and f = C |
 | --- | --- | --- |
@@ -59,11 +63,19 @@ columns 2 and 3. No dense indicator matrix is needed.
 
 [The reducer](../../c/src/reduce.c) can decode membership once and
 store only the diagonal of a pair of identical indicator maps. It can
-also reuse a sum within one product when the encoding, selected rows,
-weights, ordered numerical operands and accumulation agree. The optional
-lookup table must fit within the storage saved by compact diagonals.
-General contrasts can activate several columns at once and require a
-more general product.
+also reuse a sum within one product when the level buckets, selected
+rows, weights, ordered numerical operands and accumulation agree. The
+optional lookup table must fit within the storage saved by compact
+diagonals.
+
+For finite entries a table of −1, 0 and 1 can activate several columns
+per level. The reducer can accumulate by level or level pair, then
+combine the sums **and their corrections** with the indicated signs.
+Rounding each level sum to a double first can lose a residual.
+A doubtful result gets exact replay from the original rows.
+Other multipliers must round with each entry before reduction.
+The general row path also covers tables whose support or storage
+would exceed the budget.
 
 For [QR](../../c/src/chol.c), write `Cⱼ` for column j. Replacing `x`
 by `x − a` changes just three columns, to `C₂ − aC₁`, `C₅ − aC₃`
@@ -83,20 +95,28 @@ declines the shift.
 2. **Is membership shared?** A [partition](../../c/include/xtx_core.h)
    assigns one code per row. During a call C requires the same pinned
    code buffer, length, code origin, domain and exclusion rule. A gather
-   creates a new buffer. Separate vectors with identical names, levels or
-   counts supply no proof of shared membership.
+   creates a new buffer. Never scan independent vectors looking for a
+   match. Equal names, levels or counts supply no proof of membership.
 3. **Do the codes produce the same columns?** Encodings can differ on
-   one partition. Sharing a decoder permits separate maps. Sharing the
-   diagonal layout additionally requires identical one-hot maps across
-   the entire domain.
+   one partition. Sharing a decoder permits separate maps. Identical
+   one-hot maps over the full domain justify a diagonal of column pairs.
+   Signed contrasts can share a diagonal of *level* pairs while producing
+   a dense block of column products.
 
 A grouping acts like an indicator matrix G. Gᵀx sums within groups,
 Gv broadcasts group values and GᵀH counts intersections. One local
 `design_groups()` object can supply `by` for several aligned designs
 and a plain matrix. The grouping fixes the order of returned keys and
-values, including any retained empty levels. A valid reference level still
-belongs to a group. Missing keys are invalid for grouped sums. A
-selected group batch can explicitly exclude rows using code zero.
+values, including any retained empty levels. Broadcast must invert that
+order. A reference level still belongs to a group even when every contrast
+is zero. Missing keys are invalid for grouped sums. A selected group batch
+can explicitly exclude rows using code zero.
+
+For a local vector, matrix or design, `crossprod(g, x)` and `g.T @ x`
+use the checked transpose product. A group containing 2⁶⁰, 1 and −2⁶⁰
+sums to 1. Unweighted descriptive sums can retain the addition order of
+`rowsum()` or `np.add.at` and lose the unit. Sparse crosstabs and SQL
+aggregates have separate arithmetic.
 
 ## Ownership and reuse
 
@@ -109,11 +129,20 @@ selected group batch can explicitly exclude rows using code zero.
 
 [R storage](../../r/R/storage.R) protects model-frame columns and the
 layout behind separate handles. Matrix predictors may remain borrowed.
-[Python storage](../../python/src/XtX/_storage.py) shares immutable bytes
-and gives exported views their own array descriptors. Local bindings,
+A [dense snapshot](../../r/src/tiles.c) cached during binding belongs
+to the live private slot holding the exact matrix. A restored frame
+needs fresh checks. [Python storage](../../python/src/XtX/_storage.py)
+shares immutable bytes and gives exported views their own array
+descriptors. Local bindings,
 QR and operators capture borrowed values they retain. `design_own()`
 lets multiple bindings reuse that snapshot. A DuckDB binding references
 a live source. Keep the source stable and its connection open.
+
+[R `cbind()`](../../r/R/columns_matrix.R) and
+[Python `XtX.column_stack()`](../../python/src/XtX/_blocks.py)
+can retain encoded blocks alongside dense columns, including repeated
+selections in caller order. An R sum of designs or a Python term whose
+scales would change multiplication order can require dense entries.
 
 | Change | Rule |
 | --- | --- |
@@ -125,9 +154,20 @@ a live source. Keep the source stable and its connection open.
 
 ## What to compute on demand
 
-Build structural references at construction. Collect code ranges,
-finiteness and magnitude bounds when validating buffers. R converts integer
-predictors on first use and can retain conversions for owned columns.
+Build structural references at construction. [Validation](../../c/src/structured.c)
+records code ranges, finiteness, magnitude bounds and signed extrema.
+Equal extrema prove that a nonempty finite buffer is constant up to
+the sign of zero. A single range for a matrix cannot identify every
+constant column. R converts integer predictors on first use and can
+retain conversions for owned columns.
+
+At local binding, [R](../../r/R/prepared.R) and
+[Python](../../python/src/XtX/_prepared.py) trace the inputs reachable
+from all selectable outputs, including through an optional `then` stage.
+They check dimensions and row alignment even for unused designs. Only
+reachable designs and fixed inputs need their values captured. A pure
+sum can retain just the dimensions of its design. `design_own()` captures
+all supplied inputs because the future calculation is unknown.
 Simple group sums need no row lists. Build product layouts for requested
 operations and compute factorizations explicitly.
 
@@ -140,20 +180,28 @@ separate arithmetic.
 
 ## Reusing a layout
 
-For a prepared, ungrouped pair of mapped designs, the reducer can retain
-one compact layout for that ordered pair of input slots. It creates the
-entry when a product first qualifies. A score alone needs no such entry.
+For a prepared product of mapped designs, the reducer can retain one
+compact layout for that ordered pair of input slots. It creates the
+entry when a product first qualifies. A grouped product uses the same
+offsets within each group. A score alone needs no such entry.
 The optional information is a list of accumulator offsets and the facts
 needed to interpret it. It holds no rows, labels, weights, results or
 addresses of data.
 
+If the grouping and a factor share the exact partition, its level is
+fixed within each group. A mapped score for `x:f` needs one accumulator
+per group per worker, even with many contrast columns. The reducer
+applies the group's map or signs when writing the full output. Only
+the workspace shrinks. Equal group counts alone give no such reduction.
+
 On every binding, the live columns establish which encodings and numeric
 buffers are shared. The reducer numbers those equivalence classes in
-column order. It compares the full sequence of local numbers, widths,
-intercept presence and reference-level choices before using the offsets.
-The row count and thread budget can affect the reference-level choice.
-They also affect how much working memory each worker can use. The usual
-capacity checks still apply on a hit. A different shape, insufficient
+column order. It compares the full sequence of local numbers, accumulator
+widths, signed-table flags, intercept presence and reference-level
+choices before using the offsets. Each call uses the current signs.
+Row count, group count and thread budget can affect the reference-level
+choice and how many accumulators fit in memory. The usual capacity
+checks still apply on a hit. A different shape, insufficient
 budget, failed optional allocation or a concurrent Python call can use
 the ordinary calculation. Restoring a compiled function rebuilds the
 cache on demand. Ordinary one-shot calls retain no pair table.
@@ -170,22 +218,41 @@ a general contrast can require different storage.
 
 ## Status against the storage proposal
 
-This is a source assessment. None of the new reference cases or
-performance studies has been run on this revision.
+See the [measurement record](metadata/RESULTS.md) for revisions, runs
+and limits. A matching answer alone cannot establish which kernel ran
+or what it allocated.
 
-| Acceptance criterion | Where the implementation stands |
+| Acceptance criterion | Implementation and remaining limits |
 | --- | --- |
-| 1. Construct, project, weight and explain the QR shift from blocks | The example above works as a description. Python accepts direct blocks. R has formula and matrix adapters. A general direct R block constructor remains open. |
-| 2. Agreement with independently expanded columns | [R](../../r/inst/tinytest/test_metadata_contract.R) and [Python](../../python/tests/test_metadata_contract.py) contain independent reference cases. Cross-backend checks for labels, contrasts, absent levels and reordered rows still need to run. |
-| 3. Same operation, same decision | The common local reducer chooses execution for supported inputs. Some dense host operations, general contrasts, sparse conversions and database operations have separate adapters. Equivalent inputs are not yet proved to take the same route everywhere. |
-| 4. Membership and encoding identity | The C partition and map checks are separate. The compact layout requires proven identical one-hot support. Verify this with adversarial memberships and absent levels. |
-| 5. Safe rebinding | Compatible prepared operations can reuse offsets. Python can retain a native term description. R retains the sparse schema and reconstructs native term views on each call. Validation records cover finiteness, magnitudes and code ranges, without every proposed signed extremum or constant fact. |
-| 6. One-shot cost, repeated use and memory | Open. Measure construction, retained bytes and peak allocations before introducing narrower codes. Membership still typically costs four bytes per row, or 20 MB for five million rows. |
-| 7. Reuse one grouping across aligned operands | Both bindings accept local groups and reject known incompatible views. [R](../../r/inst/tinytest/test_group_reuse.R) and [Python](../../python/tests/test_group_reuse.py) spell out cases for reuse and restoration. Simple sums can use codes directly. Mutable labels still require comparison. Proving zero repeated scans in the eligible cases requires instrumentation. |
+| 1. Construct, project, apply signed weights and justify QR from blocks | Both direct constructors cover the example. Each direct block accepts one partition and optional numeric columns. A product of independent partitions still needs a joint key, separate columns or an adapter. |
+| 2. Match independent dense values, labels and order in both languages and DuckDB | [Reference cases](metadata/REFERENCES.md) cover treatment, sum and mixed contrasts, absent levels and reordered rows. Python’s remote sum contrasts use SQL expressions. That checks the resulting columns and leaves general remote contrast translation open. |
+| 3. Same descriptors and constraints, same backend decision regardless of origin | The local reducer routes eligible ordinary and prepared products. Host fallbacks and SQL still have separate entry conditions. Route equivalence across all adapters remains unproved. |
+| 4. Separate membership identity from encoding support | The mapped reducer checks partition identity separately from the map or signed supports. [R](../../r/inst/tinytest/test_signed_contrasts.R) and [Python](../../python/tests/test_signed_contrasts.py) include dense and cancellation references. Nonunit contrasts still require row arithmetic. |
+| 5. Reuse compatible structure without stale row facts or mutable saved results | Local bindings capture reachable borrowed inputs and can reuse private buffer checks and layout offsets. R replacement can retain the schema and symbolic QR proof while recomputing shifts. Signed extrema describe finite numeric buffers checked by the structured scan. Arbitrary constant columns still lack a general compact representation. |
+| 6. Separate construction plus one operation from repeated use and count retained and temporary memory | [Profiling](metadata/PROFILING.md) separates these workloads. Host retention estimates omit some native memory. [Narrow codes](metadata/NARROW.md) remain an isolated experiment. Adoption requires replacing the original storage and accounting for conversion and peak workspace. |
+| 7. Share one grouping across two designs and a plain matrix | The local probes below cover values, ordering, alignment, allocation and repeated binding for a specific owned workload. |
 
-The first three stages have working representations in the source.
-Stage four covers the compact layout above. It does not cache every
-term transformation. Some operations, including R column binding,
-can still turn an encoded block into a dense one. Stage five remains
-measurement-dependent. Keep the implicit intercept and sparse term
-references, and measure before changing the physical format further.
+### 7. Sharing one grouping
+
+The [R](metadata/partition_check.R) and [Python](metadata/partition_check.py)
+probes compare a treatment-coded interaction, full indicators and a plain
+matrix with independently expanded columns. They specify first-occurrence
+order plus an empty level through `levels`. The default sorts keys. They
+check counts, sums, broadcast and bound scores, then reverse one selection
+and require rejection. Unlabelled matrices rely on caller-supplied order.
+
+The checks separate building a grouping from reusing it. A different
+level order or empty-level policy can still require new codes at
+construction. A general presentation map over one shared membership
+remains open.
+
+- **Simple sums must build no row lists.** Both probes check traced
+  allocation against the size of one full integer row index. R includes
+  kernel scratch obtained through `R_alloc`. Python checks the code buffers
+  entering C. Its memory tracer cannot see all native allocations.
+- **Rebinding the same owned inputs must avoid row equality scans.**
+  [R](../../r/R/groups_public.R) compares source and view tokens and reuses
+  the private membership handle. [Python](../../python/src/XtX/_groups.py)
+  remembers the last checked sequence of private row orders. The probes guard
+  against recoding and inspect these paths. A changed binding or live Python
+  index can require fresh comparisons. R can still copy group labels.
