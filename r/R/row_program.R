@@ -22,7 +22,8 @@ xtx_primitive <- function(X, op, value, Y = NULL) {
 
 ## Selection happens once. An outer product names the grouped results
 ## it needs, in the same compact order for the local and SQL executors.
-xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL, allow_overflow = FALSE) {
+xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL,
+                         allow_overflow = FALSE, sources = NULL) {
     if (!is.null(then)) {
         results <- then$results[, selected, drop = FALSE]
         operands <- then$inputs[results[2:3, ] + 1L]
@@ -32,7 +33,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     }
     if (!is.null(selected)) code$results <- code$results[, selected, drop = FALSE]
     if (inherits(designs[[1L]], "xtx_remote")) {
-        return(xtx_run_sql_rows(code, designs, columns, by, then))
+        return(xtx_run_sql_rows(code, designs, columns, by, then, sources))
     }
     groups <- if (is.null(by)) 1L else length(by$keys)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),

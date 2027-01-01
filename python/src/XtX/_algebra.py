@@ -713,6 +713,7 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
 
 def _full_product(x, y, w):
     """Recognize a full contraction once. The row executor chooses the weighted kernel."""
+    original = x, y, w
     if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
         return x._gram(w) if y is None else _gram_sel(x, None, y, None, w)
 
@@ -740,7 +741,10 @@ def _full_product(x, y, w):
             out = primitive(x, op, w, y)
             # A declined input, such as a missing weight, needs ordinary
             # row arithmetic. Completed overflows retain their finite cells.
-            return _gram_sel(x, None, y, None, w) if out is None else out
+            if out is not None:
+                return out
+            x, y, w = original
+            return _gram_sel(x, None, y, None, w)
 
         if y is None:
             # Unit-weight structured products can use term moments. A packed

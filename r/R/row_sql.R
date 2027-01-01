@@ -10,36 +10,39 @@ xtx_sql_row_column <- function(x, D) {
     sql
 }
 
-xtx_run_sql_rows <- function(code, designs, columns, by, then) {
-    D <- designs[[1L]]
-    frames <- c(designs, lapply(Filter(xtx_is_column, columns), function(x) unclass(x)$frame))
+xtx_run_sql_rows <- function(code, designs, columns, by, then, sources) {
+    D <- sources$designs[[1L]]
+    owners <- lapply(Filter(xtx_is_column, sources$rows), function(x) unclass(x)$frame)
+    frames <- c(sources$designs, owners)
     same <- function(x) inherits(x, "xtx_remote") && !xtx_is_sub(x) && is.null(x$scale) &&
         !xtx_is_db(xtx_con(x)) && identical(xtx_con(D), xtx_con(x)) &&
-        identical(D$src$select, x$src$select)
+        identical(D$src$select, x$src$select) && identical(D$src$types, x$src$types)
     if (!all(vapply(frames, same, NA))) {
         stop("Expected unscaled DuckDB designs and columns from the same source.", call. = FALSE)
     }
-    filters <- vapply(frames, `[[`, "", "filter")
+    filters <- vapply(frames, function(x) x$filter, "")
+    rows <- lapply(sources$rows, xtx_sql_row_column, D = D)
+    if (any(vapply(rows, is.null, NA))) {
+        stop("Use a numeric source column name or a simple column reference.", call. = FALSE)
+    }
+    records <- as.integer(code$results)
+    use <- .Call(C_xtx_graph_dependencies, designs, columns, code$ops, records)
     widths <- vapply(designs, function(x) x$p, 0L)
-    if (any(widths < 1L | as.double(widths)^2 > the$table_cap)) {
+    if (any(widths < 1L) || any(as.double(widths[use$design])^2 > the$table_cap)) {
         stop("Design width exceeds the SQL column selector budget.", call. = FALSE)
     }
 
     first <- length(code$design_names) + length(code$coefficients)
-    last <- first + length(code$fixed) + length(code$rows)
-    records <- as.integer(code$results)
-    use <- .Call(C_xtx_graph_dependencies, designs, columns, code$ops, records)
+    last <- first + length(rows)
     inputs <- rep(list(character()), length(columns))
     for (i in seq_along(columns)) {
         slot <- -code$columns[[i]]
         x <- columns[[i]]
         if (slot > first && slot <= last) {
-            sql <- xtx_sql_row_column(x, D)
-            if (is.null(sql)) stop("Use a numeric source column name or a simple column reference.", call. = FALSE)
-            if (use$input[i]) inputs[[i]] <- sql
+            if (use$input[i]) inputs[[i]] <- rows[[slot - first]]
         } else {
             if (is.object(x) || !(is.numeric(x) || is.logical(x)) || !length(x) ||
-                !is.null(dim(x)) || any(!is.finite(x))) {
+                !is.null(dim(x)) || (use$input[i] && any(!is.finite(x)))) {
                 stop("Expected finite numeric coefficients and literals.", call. = FALSE)
             }
             if (use$input[i]) inputs[[i]] <- xtx_sql_double(x)

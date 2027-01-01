@@ -20,7 +20,7 @@ def run(d, columns, ops, *results):
     if matrices is None:
         return None
     values = program.execute(matrices, lambda i: outside[-1 - i], XtX.options()["threads"])
-    return None if values is None else dict(zip(program.outputs, values))
+    return None if values is None else dict(zip(program.results[:, 0], values))
 
 
 INPUT = ("input", 0, -1)

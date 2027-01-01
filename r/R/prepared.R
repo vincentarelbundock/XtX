@@ -158,7 +158,10 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
         selected <- positions[outputs]
         slots <- if (aliases) unique(selected) else selected
-        ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns], slots, data$by, then)
+        ## The compact program can omit a declared design or row column.
+        ## DuckDB still needs those owners to establish the common row set.
+        ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns], slots, data$by, then,
+                            sources = list(designs = data$X, rows = c(data$fixed, values[code$rows])))
         if (is.null(ans)) {
             stop("Prepared evaluation failed: non-finite value, arithmetic domain error or unsupported product range.")
         }

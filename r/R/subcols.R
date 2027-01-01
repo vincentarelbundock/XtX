@@ -325,9 +325,8 @@ Ops.xtx_sub <- function(e1, e2) {
     }
     s1 <- xtx_is_sub(e1)
     s2 <- xtx_is_sub(e2)
-    is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
     if (op %in% c("*", "/")) {
-        if (is_design(e1) && is_design(e2)) {
+        if (xtx_is_any_design(e1) && xtx_is_any_design(e2)) {
             stop(sprintf("`%s` between two design matrices is not supported.", op), call. = FALSE)
         }
         D <- if (s1) e1 else e2
@@ -335,29 +334,32 @@ Ops.xtx_sub <- function(e1, e2) {
         return(xtx_sub(out, xtx_sub_cols(D)))
     }
     if (op %in% c("+", "-")) {
-        if (is_design(e1) && is_design(e2) && !xtx_is_remote(e1) && !xtx_is_remote(e2) &&
-            (identical(xtx_unsub(e1)$path, "dense") || identical(xtx_unsub(e2)$path, "dense"))) {
-            return(f(xtx_design_columns(e1), xtx_design_columns(e2)))
-        }
         out <- xtx_ops_columns(op, e1, e2)
-        if (!is.null(out)) {
-            return(out)
+        if (!is.null(out)) return(out)
+        a <- xtx_unsub(e1)
+        b <- xtx_unsub(e2)
+        if (s1 && s2 && identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
+            identical(colnames(a), colnames(b)) && (!is.null(colnames(a)) || ncol(a) == ncol(b)) &&
+            is.null(a$design2) && is.null(b$design2)) {
+            return(xtx_sub(f(a, b), xtx_sub_cols(e1)))
         }
-        if (
-            !(s1 && s2) ||
-                !identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) ||
-                !identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2)))
-        ) {
-            stop(
-                sprintf(
-                    "`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
-                    op,
-                    op
-                ),
-                call. = FALSE
-            )
+        ## A dense binding may have different parent columns. Combine the
+        ## selected columns directly and retain weighted-product dispatch.
+        if (inherits(a, "xtx_matrix") && inherits(b, "xtx_matrix") &&
+            (identical(a$path, "dense") || identical(b$path, "dense"))) {
+            out <- f(xtx_design_columns(e1), xtx_design_columns(e2))
+            if (!is.matrix(out) || !(is.numeric(out) || is.logical(out))) return(out)
+            if (!is.double(out)) storage.mode(out) <- "double"
+            return(xtx_dense_design(out))
         }
-        return(xtx_sub(f(xtx_sub_of(e1), xtx_sub_of(e2)), xtx_sub_cols(e1)))
+        stop(
+            sprintf(
+                "`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
+                op,
+                op
+            ),
+            call. = FALSE
+        )
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
 }

@@ -100,10 +100,6 @@ class RowProgram(NamedTuple):
     results: np.ndarray
     ops: np.ndarray
 
-    @property
-    def outputs(self):
-        return tuple(map(int, self.results[:, 0]))
-
     def products(self, selected):
         """Number just the grouped tables used by the selected outer products."""
         records = self.results[selected, :]
