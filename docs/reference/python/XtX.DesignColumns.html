@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="def tonumpy(self)">
-    <meta property="og:description" content="def tonumpy(self)">
-    <meta name="twitter:description" content="def tonumpy(self)">
+    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     
     
     
@@ -2943,10 +2943,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../../explorer/index.html" aria-label="Performance">Performance</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance-why.html" aria-label="Performance (why?)">Performance (why?)</a></li>
-
-    
 </ul>
 
 
@@ -3220,7 +3216,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.DesignColumns">Columns of a design, without forming it: <code>D[:, j]</code>.</h2><h3 id="description">Description</h3><p>The parent (a <code>Design</code> or a <code>DesignCombination</code>) and the positions of the selected columns, in the requested order, repeats allowed. The products are those of <code>np.asarray(D)[:, j]</code>, computed from the parent. Transpose products and cross-products operate on the requested columns. Products that mix the columns of a row (<code>x @ B</code>, row sums) are the parent’s with coefficients that are zero for the other columns (and summed over a repeated column), the rows where a column left out is not finite (where 0 * Inf would give NaN) computed from their dense rows, a block at a time. Quadratic forms operate on the selected row entries directly. For matrix products with a repeated column and coefficients or entries that are not finite or beyond about <code>1e100</code>, where summing coefficients could overflow or lose a NaN, every row is computed from its dense row. Rows (<code>x[i]</code>), columns of columns (<code>x[:, k]</code>), scales (<code>s * x</code>) and <code>x1 - x0</code> of two subsets with the same columns (<code>(D1 - D0)[:, j]</code>) are subsets again. A selection of all the columns in order is the parent itself. Built by <code>D[:, j]</code> (see <code>Design.__getitem__</code>); R: <code>D[, j]</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.DesignColumns">Columns of a design, without forming it: <code>D[:, j]</code>.</h2><h3 id="description">Description</h3><p>The parent (a <code>Design</code> or a <code>DesignCombination</code>) and the positions of the selected columns, in the requested order, repeats allowed. The products are those of <code>np.asarray(D)[:, j]</code>, computed from the parent. For <code>x @ B</code>, each occurrence has its own row of coefficients in <code>B</code>. NaN and infinity in omitted columns do not contribute to the product. Rows (<code>x[i]</code>), columns of columns (<code>x[:, k]</code>), scales (<code>s * x</code>) and <code>x1 - x0</code> of two subsets with the same columns (<code>(D1 - D0)[:, j]</code>) are subsets again. A selection of all the columns in order is the parent itself. Built by <code>D[:, j]</code> (see <code>Design.__getitem__</code>); R: <code>D[, j]</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>]})
 D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x * f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
@@ -3250,13 +3246,6 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
     </div>
     
     
-    
-        
-        
-        
-            
-        
-        
     
         
         

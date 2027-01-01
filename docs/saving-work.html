@@ -3007,10 +3007,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Performance">Performance</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="performance-why.html" aria-label="Performance (why?)">Performance (why?)</a></li>
-
-    
 </ul>
 
 
@@ -3484,7 +3480,7 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 
-XtX.<span class="calepin-syntax-scope-22">options</span>(<span class="calepin-syntax-scope-28">threads</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>{'threads': 16}</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">dat <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({
+XtX.<span class="calepin-syntax-scope-22">options</span>(<span class="calepin-syntax-scope-28">threads</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>{'threads': 1}</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">dat <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({
     <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x3</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]<span class="calepin-syntax-scope-26">,</span>
 })
@@ -3616,15 +3612,13 @@ show();requestAnimationFrame(tick);
 bind <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_compile</span>(products<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">coefficients</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 run <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">bind</span>(X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> dat<span class="calepin-syntax-scope-6">$</span>y))
 out <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">run</span>()
-<span class="calepin-syntax-scope-21">diag</span>(out<span class="calepin-syntax-scope-6">$</span>gram)
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 14 15  6</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-4" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-4"><p>Save this code with the first example in a Python file so XtX can inspect the function.</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">products</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>):
+<span class="calepin-syntax-scope-21">diag</span>(out<span class="calepin-syntax-scope-6">$</span>gram)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 14 15  6</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-4" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-4"><p>Save this code with the first example in a Python file so XtX can inspect the function.</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">products</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>):
     <span class="calepin-syntax-scope-10">return</span> <span class="calepin-syntax-scope-17">dict</span>(<span class="calepin-syntax-scope-28">gram</span><span class="calepin-syntax-scope-27">=</span>X.T <span class="calepin-syntax-scope-24">@</span> X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">response</span><span class="calepin-syntax-scope-27">=</span>X.T <span class="calepin-syntax-scope-24">@</span> y)
 
 plan <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_compile</span>(products<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">coefficients</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 run <span class="calepin-syntax-scope-27">=</span> plan.<span class="calepin-syntax-scope-22">bind</span>(X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span><span class="calepin-syntax-scope-27">=</span>{<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> dat[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>()})
 out <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">run</span>()
-<span class="calepin-syntax-scope-21">print</span>(np.<span class="calepin-syntax-scope-22">diag</span>(out[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">gram</span><span class="calepin-syntax-scope-4">"</span>]))
-</code></pre></div></wa-tab-panel></wa-tab-group><p>XtX can share a pass when the two products use compatible kernels. Either way, reading the diagonal of the finished matrix costs no extra sums. See <a href="fused-operations.html">Fused operations</a> for examples in memory and in a database.</p>
+<span class="calepin-syntax-scope-21">print</span>(np.<span class="calepin-syntax-scope-22">diag</span>(out[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">gram</span><span class="calepin-syntax-scope-4">"</span>]))</code></pre></div></wa-tab-panel></wa-tab-group><p>XtX can share a pass when the two products use compatible kernels. Either way, reading the diagonal of the finished matrix costs no extra sums. See <a href="fused-operations.html">Fused operations</a> for examples in memory and in a database.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3643,13 +3637,6 @@ out <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-s
     </div>
     
     
-    
-        
-        
-        
-            
-        
-        
     
         
         
@@ -4073,11 +4060,11 @@ out <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-s
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="performance-why.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="explorer/index.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Performance (why?)</span>
+            <span class="calepin-website-page-nav-title">Performance</span>
           </span>
         </a>
         

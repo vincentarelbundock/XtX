@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="def codes(self)">
-    <meta property="og:description" content="def codes(self)">
-    <meta name="twitter:description" content="def codes(self)">
+    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     
     
     
@@ -2943,10 +2943,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../../explorer/index.html" aria-label="Performance">Performance</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../../performance-why.html" aria-label="Performance (why?)">Performance (why?)</a></li>
-
-    
 </ul>
 
 
@@ -3220,7 +3216,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.Groups">The groups of the rows of a design, made by <code>design_groups</code>.</h2><h3 id="description">Description</h3><p>A grouping is the <code>n x G</code> indicator matrix of its groups, and works as that matrix without forming it:</p><ul><li><p><code>g @ values</code>: the value of its group in each row (<code>values</code> has one value, or row, per group);</p></li><li><p><code>g.T @ D</code> (a <code>Design</code>) or <code>g.T @ Y</code> (an array): the sums of the rows of <code>D</code> or <code>Y</code> within each group, a <code>G x k</code> array;</p></li><li><p><code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR);</p></li><li><p><code>g1.T @ (w * g2)</code>: the corresponding sparse sums of row weights;</p></li><li><p><code>design_statistic(D, "sum", by=g)</code>: sums or means (optionally weighted) of the columns of a design, a <code>GroupStatistics</code> with one row per group.</p></li></ul><h3 id="attributes">Attributes</h3><p><code>codes</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p><p><code>design</code></p><h2 id="XtX.Groups.codes">One-based group numbers, or zero for an unmatched row.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">codes</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.counts">The number of rows in each group.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">counts</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.levels">The key values in group order, isolated from reusable bindings.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">levels</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.__matmul__">The value of each row’s group: <code>values[codes - 1]</code>, for a vector or a <code>G x k</code> matrix of values (NaN for a row without a group).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">values</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.Groups.__rmul__">Weight each row of this indicator for a sparse crosstab.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__rmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span>)</code></pre></div><h2 id="XtX.Groups.shape">The size of the indicator matrix: the number of rows and the number of groups.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">shape</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.T">The transpose of the indicator matrix: <code>g.T @ y</code> sums <code>y</code> within each group.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">T</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
+            <h2 id="XtX.Groups">The groups of the rows of a design, made by <code>design_groups</code>.</h2><h3 id="description">Description</h3><p>A grouping is the <code>n x G</code> indicator matrix of its groups, and works as that matrix without forming it:</p><ul><li><p><code>g @ values</code>: the value of its group in each row (<code>values</code> has one value, or row, per group);</p></li><li><p><code>g.T @ D</code> (a <code>Design</code>) or <code>g.T @ Y</code> (an array): the sums of the rows of <code>D</code> or <code>Y</code> within each group, a <code>G x k</code> array;</p></li><li><p><code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR);</p></li><li><p><code>g1.T @ (w * g2)</code>: the corresponding sparse sums of row weights;</p></li><li><p><code>design_statistic(D, "sum", by=g)</code>: sums or means (optionally weighted) of the columns of a design, a <code>GroupStatistics</code> with one row per group.</p></li></ul><h3 id="attributes">Attributes</h3><p><code>codes</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p><p><code>design</code></p><h2 id="XtX.Groups.T">The transpose of the indicator matrix: <code>g.T @ y</code> sums <code>y</code> within each group.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">T</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.__matmul__">The value of each row’s group: <code>values[codes - 1]</code>, for a vector or a <code>G x k</code> matrix of values (NaN for a row without a group).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">values</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.Groups.__rmul__">Weight each row of this indicator for a sparse crosstab.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__rmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span>)</code></pre></div><h2 id="XtX.Groups.codes">One-based group numbers, or zero for an unmatched row.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">codes</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.counts">The number of rows in each group.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">counts</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.levels">The key values in group order, isolated from reusable bindings.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">levels</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.Groups.shape">The size of the indicator matrix: the number of rows and the number of groups.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">shape</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3234,19 +3230,19 @@ html:not([data-theme]) {
                     
                     <li class="level-3"><a href="#attributes">Attributes</a></li>
                     
+                    <li class="level-2"><a href="#XtX.Groups.T">The transpose of the indicator matrix: g.T @ y sums y within each group.</a></li>
+
+                    <li class="level-2"><a href="#XtX.Groups.__matmul__">The value of each row’s group: values[codes - 1], for a vector or a G x k matrix of values (NaN for a row without a group).</a></li>
+
+                    <li class="level-2"><a href="#XtX.Groups.__rmul__">Weight each row of this indicator for a sparse crosstab.</a></li>
+
                     <li class="level-2"><a href="#XtX.Groups.codes">One-based group numbers, or zero for an unmatched row.</a></li>
                     
                     <li class="level-2"><a href="#XtX.Groups.counts">The number of rows in each group.</a></li>
                     
                     <li class="level-2"><a href="#XtX.Groups.levels">The key values in group order, isolated from reusable bindings.</a></li>
                     
-                    <li class="level-2"><a href="#XtX.Groups.__matmul__">The value of each row’s group: values[codes - 1], for a vector or a G x k matrix of values (NaN for a row without a group).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.Groups.__rmul__">Weight each row of this indicator for a sparse crosstab.</a></li>
-                    
                     <li class="level-2"><a href="#XtX.Groups.shape">The size of the indicator matrix: the number of rows and the number of groups.</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.Groups.T">The transpose of the indicator matrix: g.T @ y sums y within each group.</a></li>
                     
                 </ul>
             </nav>
@@ -3255,13 +3251,6 @@ html:not([data-theme]) {
     </div>
     
     
-    
-        
-        
-        
-            
-        
-        
     
         
         
