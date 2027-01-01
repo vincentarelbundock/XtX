@@ -543,7 +543,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
 /* A projection and a transpose product are both dot products. During
    the column scan accumulate the sum of absolute contributions in the
    expression buffer. The first-order dot error estimate is
-   (terms+2)*epsilon times this sum. Repeat a row in wide arithmetic
+   (terms+2)*epsilon times this sum. Repeat a row in exact arithmetic
    when that estimate threatens half the significand (relative error
    sqrt(epsilon)), or when products may have underflowed. This also
    catches a nonfinite partial sum from finite inputs. */
@@ -617,7 +617,7 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
     if (!retry) return;
     for (int i = 0; i < m; i++) {
         if (fabs(z[i]) > tol*magnitude[i] + terms*DBL_MIN) continue;
-        long double sum = 0, error = 0;
+        xtx_exact sum = {0};
         for (int t = 0; t < terms; t++) {
             const row_column *c = x->columns ? x->columns+t : NULL;
             int k = c && c->index ? c->index[i] : 0;
@@ -625,9 +625,9 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
             int col = c ? c->col+k : t;
             const double *u = c ? c->value : d->matrix+t*d->n;
             double v = b->real ? b->real[col] : b->integer[col];
-            xtx_add(&sum,&error,xtx_product(u ? u[first+i] : 1,v));
+            xtx_exact_add(&sum,1,u ? u[first+i] : 1,v);
         }
-        z[i] = (double)(sum+error);
+        z[i] = xtx_exact_value(&sum);
     }
 }
 
@@ -769,15 +769,6 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             }
             if (p->route[k] == DENSE_SCORE) {
                 const xtx_row_design *d = p->design+a;
-                /* A contiguous response is already available for the whole
-                   worker. Only computed values need the expression buffer. */
-                xtx_len rows = m;
-                const int *op = p->ops+3*r[3];
-                if (!p->by.codes && op[0] == XTX_EXPR_INPUT && p->columns[op[1]].real &&
-                    p->columns[op[1]].length == d->n) {
-                    if (at != first) continue;
-                    rows = end-first;
-                }
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
                     long double *dst = acc+p->offset[k]+(xtx_len)j*p->by.domain;
@@ -792,7 +783,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                         continue;
                     }
                     if (p->paired && !replay) {
-                        if (!packed_score(col,v[r[3]],rows,dst,d->p,p,last && at+rows == end)) {
+                        if (!packed_score(col,v[r[3]],m,dst,d->p,p,last && at+m == end)) {
                             retry[k] = 1;
                             status = -1;
                             break;
@@ -800,7 +791,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                         continue;
                     }
                     long double sum = *dst, correction = dst[d->p];
-                    for (xtx_len i = 0; i < rows; i++) xtx_add(&sum,&correction,xtx_product(col[i],v[r[3]][i]));
+                    for (int i = 0; i < m; i++) xtx_add(&sum,&correction,xtx_product(col[i],v[r[3]][i]));
                     *dst = sum;
                     dst[d->p] = correction;
                 }
@@ -912,8 +903,17 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
         const double *x = d->matrix+j*n;
         long double scale = 0;
         if (gram && (!w || gram[j+j*p] >= n * DBL_MIN)) scale = gram[j+j*p];
-        else for (xtx_len i = 0; i < n; i++)
-            scale += xtx_weighted_product(w ? fabs(w[i]) : 1,x[i],x[i]);
+        else for (xtx_len i = 0; i < n; i++) {
+            double weight = w ? fabs(w[i]) : 1;
+            long double term = xtx_weighted_product(weight,x[i],x[i]);
+            /* A zero norm may skip a dot only for a genuine zero
+               column on the weight support. */
+            if (term < LDBL_MIN && x[i] && weight) {
+                scale = INFINITY;
+                break;
+            }
+            scale += term;
+        }
         norm[j] = sqrtl(scale);
     }
     return norm;
@@ -930,13 +930,9 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
     double tiny = w ? n * DBL_MIN : 0;
     for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
         double *cell = out+k+j*a->p;
-        if (!left[k] || !right[j] || (fabs(*cell) > tiny && fabs(*cell) > tol*left[k]*right[j])) continue;
-        const double *x = a->matrix+k*n, *y = b->matrix+j*n;
-        long double sum = 0, error = 0;
-        xtx_residual low = {0};
-        for (xtx_len i = 0; i < n; i++)
-            xtx_dot_add(&sum,&error,&low,w ? w[i] : 1,x[i],y[i]);
-        *cell = xtx_dot_value(sum,error,low.sum,low.error);
+        if (isfinite(*cell) && (!left[k] || !right[j] ||
+            (fabs(*cell) > tiny && fabs(*cell) > tol*left[k]*right[j]))) continue;
+        *cell = xtx_exact_dot(w,a->matrix+k*n,b->matrix+j*n,n);
         if (a == b) out[j+k*a->p] = *cell;
     }
 }
@@ -978,7 +974,7 @@ typedef struct {
    that need evaluation or conversion, within the shared scratch budget. */
 static int route_product(row_pass *p, int k, const row_panel *base,
                          const row_panel *retry_layout, row_budget *budget,
-                         int threads, int use_dense)
+                         int threads)
 {
     const xtx_row_design *d = p->design;
     const int *r = p->results + XTX_RESULT_WORDS*k, *ops = p->ops;
@@ -993,7 +989,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
         plain_product(d+a,d+b,threads,p->out[k])) {
         if (xtx_core_all_finite(p->out[k],(xtx_len)d[a].p*d[b].p)) p->route[k] = COMPLETE;
-    } else if (use_dense && !p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
+    } else if (!p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
         /* A real row input is contiguous for this call. Only computed
            weights, broadcasts and conversions need a staging buffer. */
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
@@ -1044,7 +1040,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    const int *codes, int G, int use_dense)
+                    const int *codes, int G)
 {
     row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.by={codes,0,1,G},.out=out};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
@@ -1133,7 +1129,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     row_budget budget = {.weights=XTX_RED_MAX_BYTES,.metadata=XTX_RED_MAX_BYTES};
     for (int k = 0; k < nr; k++) {
-        int status = route_product(&p,k,base,retry_layout,&budget,threads,use_dense);
+        int status = route_product(&p,k,base,retry_layout,&budget,threads);
         if (status != XTX_ROW_OK) return status;
     }
     if (budget.complete == nr) return XTX_ROW_OK;
@@ -1273,7 +1269,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
 }
 
 /* Supplied and computed weights share the same range screen and retry.
-   Replay only this contraction so other results retain their row order. */
+   The final check repairs individual cells without reentering the executor. */
 static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
 {
     void *mark = xtx_mark();
@@ -1281,13 +1277,7 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
     if (done) check_product(d,d,w,out,NULL,NULL);
     xtx_release(mark);
     if (!done) return XTX_ROW_DECLINED;
-    if (xtx_core_all_finite(out,(xtx_len)d->p*d->p)) return XTX_ROW_OK;
-    xtx_row_input weights = {w,NULL,d->n};
-    int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0};
-    mark = xtx_mark();
-    int status = reduce_rows(1,d,1,&weights,1,input,1,product,&out,threads,NULL,1,0);
-    xtx_release(mark);
-    return status;
+    return xtx_core_all_finite(out,(xtx_len)d->p*d->p) ? XTX_ROW_OK : XTX_ROW_OVERFLOW;
 }
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
@@ -1313,7 +1303,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G,1);
+    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G);
     /* Only a complete single product can be returned with infinite cells. */
     return nr > 1 && status == XTX_ROW_OVERFLOW ? XTX_ROW_DECLINED : status;
 }

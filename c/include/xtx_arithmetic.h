@@ -4,6 +4,29 @@
 #define XTX_ARITHMETIC_H
 #include <float.h>
 #include <math.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <limits.h>
+
+/* Exact sum of at most PTRDIFF_MAX finite binary64 products, each
+   with at most three factors. For each sign count units of 2^-3222.
+   A product is below 2^3072. Reserve the bit width of the row count
+   for the sum. */
+#if FLT_RADIX != 2 || DBL_MANT_DIG != 53 || DBL_MAX_EXP != 1024 || DBL_MIN_EXP != -1021
+#error XtX requires binary64 doubles
+#endif
+enum {
+    XTX_EXACT_BASE = 3 * (DBL_MIN_EXP - DBL_MANT_DIG),
+    XTX_EXACT_WORDS = (3 * DBL_MAX_EXP - XTX_EXACT_BASE + sizeof(ptrdiff_t) * CHAR_BIT + 31) / 32
+};
+typedef struct {
+    uint32_t words[2][XTX_EXACT_WORDS];
+    int invalid;
+} xtx_exact;
+
+void xtx_exact_add(xtx_exact *s, double w, double x, double y);
+double xtx_exact_value(xtx_exact *s);  /* consumes s */
+double xtx_exact_dot(const double *w, const double *x, const double *y, ptrdiff_t n);
 
 static inline long double xtx_product(double x, double y)
 {
