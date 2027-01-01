@@ -2,9 +2,24 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Matched thread budgets at b191643f
+
+The [Performance page](../../../docs/explorer/index.html) uses 73,740 timed batches across 8,832 measurements. All methods ran with the same CPU affinity and thread limits for a given budget. Separate probes checked the live BLAS counts in R, NumPy and SciPy. The largest scaled difference from pre-built base R in the warm-up checks was below 8.70 × 10⁻¹².
+
+These counts show how often the **baseline was faster** on continuous designs. Each mode covers 184 cases. The last column isolates the 58 smallest pre-built cases. A close result counts as much as a large gap.
+
+| Baseline | Threads | Run | Build + Run | Run at 2,048 rows only |
+|---|---:|---:|---:|---:|
+| Base R | 1 | 89 | 13 | 42 |
+| Base R | 4 | 59 | 11 | 41 |
+| NumPy | 1 | 107 | 45 | 40 |
+| NumPy | 4 | 82 | 26 | 38 |
+
+The [paired experiment](factor-columns.md) compares these changes with the previous XtX implementation. It separates gains from reducing per-call overhead on small continuous designs from the larger gains on factors. For eight responses on continuous columns, XtX won 7 of 32 comparisons with a pre-built matrix and 30 of 32 including construction, pooling both languages and thread budgets.
+
 ## Matched thread budgets at 3c79060f
 
-The [Performance page](../../../docs/explorer/index.html) uses 73,512 timed batches across 8,832 measurements. All methods ran with the same CPU affinity and thread limits for a given budget. Separate probes checked the live BLAS counts in R, NumPy and SciPy. The largest scaled difference from pre-built base R in the warm-up checks was below 8.70 × 10⁻¹².
+The [previous grid](https://github.com/vincentarelbundock/XtX/blob/19c41576/website/explorer/results.csv) used 73,512 timed batches across 8,832 measurements. All methods ran with the same CPU affinity and thread limits for a given budget. Separate probes checked the live BLAS counts in R, NumPy and SciPy. The largest scaled difference from pre-built base R in the warm-up checks was below 8.70 × 10⁻¹².
 
 These counts show how often the **baseline was faster** on continuous designs. Each mode covers 184 cases. The last column isolates the 58 smallest pre-built cases. A close result counts as much as a large gap.
 

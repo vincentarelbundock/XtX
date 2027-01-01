@@ -30,6 +30,44 @@ estimators](../validation/README.md) use `2e-9` by default, with separate
 limits for optimization and finite differences. These are test limits,
 not error bounds for arbitrary dimensions, condition numbers or BLAS.
 
+## Numeric columns beside factors
+
+A mapped factor design can contain ordinary numeric columns. A term
+with one numeric operand and the row weights is a dot product, with or
+without a level index. Both forms now keep the product rounding residual
+on machines that support the paired accumulator. A range failure replays
+the affected output with wide arithmetic on all workers. In the
+[R](../../../r/inst/tinytest/test_accuracy.R) and
+[Python](../../../python/tests/test_accuracy.py) tests one response
+needs a wide replay to preserve a unit between opposite large values.
+The other retains −2⁻⁵⁴ from (1 + 2⁻²⁷)(1 − 2⁻²⁷) − 1 on machines with
+extra precision. Each result also agrees with the response on its own.
+
+## Compressed group variances
+
+For an unweighted indicator, the observations of a group are fully
+described by the counts of zeros and ones. For a varying slope, the
+inactive rows contribute zeros and the active rows retain their original
+values and order. Each column and group gets a separate accumulator.
+Giving the implicit zeros first can change the centering origin and the
+last bits. The [two passes](../../../c/src/groups.c) still use shifted
+values, compensated summation and retries for extreme magnitudes.
+
+The number of rows must fit the exact integer range of a double, and
+the combined group and column index must fit an int. The existing
+reduction memory budget applies to the scratch space. Weighted cases
+and unsupported layouts still use the ordinary column panels.
+
+The [R](../../../r/inst/tinytest/test_stat_panels.R) and
+[Python](../../../python/tests/test_stat_panels.py) checks cover
+absent and singleton groups, constant indicators, interactions and
+offsets of 2⁴⁸. Python computes reference variances with exact integers
+and fractions. A separate run on 16 datasets checked 6,144 results
+across both languages, one and four threads, variance and standard
+deviation. The largest relative difference from the reference for
+positive finite entries was 3.34 × 10⁻¹⁶ or less. Exact zeros and
+missing results were checked separately.
+
 ## What failed and what changed
 
 * With a two-level factor, a score and its equivalent mixed product with
