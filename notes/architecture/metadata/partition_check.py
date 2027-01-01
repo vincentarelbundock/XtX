@@ -1,0 +1,153 @@
+"""Metadata acceptance 7. Run with the built package on PYTHONPATH.
+
+ulimit -c 0; python notes/architecture/metadata/partition_check.py
+
+tracemalloc covers Python and NumPy buffers, not the native malloc arena.
+The probes below witness the exact buffers at the two C entry points.
+Run partition_check.R alongside this script to observe those kernels'
+scratch allocations through the R host.
+"""
+
+import os
+import tracemalloc
+from unittest.mock import patch
+
+for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[variable] = "1"
+
+import numpy as np
+import pandas as pd
+from formulaic import model_matrix
+from numpy.testing import assert_array_equal as same
+
+import XtX
+from XtX import _core, _groups
+
+XtX.options(threads=1)
+
+
+def scores(X, Z, M, u):
+    return dict(sx=X.T @ u, sz=Z.T @ u, sm=M.T @ u)
+
+
+def fixture(n):
+    i = np.arange(1, n + 1)
+    data = pd.DataFrame(dict(x=(i % 11 - 5).astype(float), f=np.array(list("ABC"))[i % 3]),
+                        index=pd.Index(i + 10, name="case"))
+
+    # Gather in reverse order, leaving one row out.
+    take = np.arange(n - 1, 0, -1)
+
+    def design(formula):
+        raw = model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)
+        return XtX.from_array(raw)[take]
+
+    X, Z = design("~ x * f"), design("~ 0 + f")
+    x = data.x.to_numpy()[take]
+    B = np.eye(3)[i[take] % 3]
+    A = np.column_stack((np.ones(len(x)), x, B[:, 1:], x[:, None] * B[:, 1:]))
+    M = np.asfortranarray(np.column_stack((x, -x)))
+    key = np.array([9, 2, 7])[(i[take] // 3) % 3]
+    keys = np.array([*dict.fromkeys(key), 11])  # first occurrence, then a declared empty group
+    g = XtX.design_groups(X, dict(key=key), levels=dict(key=keys))
+    G = (key[:, None] == keys).astype(float)
+    return dict(X=X, Z=Z, M=M), dict(X=A, Z=B, M=M), g, G, keys
+
+
+def peak(fn):
+    tracemalloc.start()
+    try:
+        return fn(), tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def reject(fn):
+    try:
+        fn()
+    except ValueError as exc:
+        if "row" in str(exc):
+            return
+        raise
+    raise AssertionError("Accepted incompatible row orders")
+
+
+def unexpected(*args, **kwargs):
+    raise AssertionError("Recoded or rescanned rows while binding the same owned inputs")
+
+
+def audit():
+    if not __debug__:
+        raise RuntimeError("Run without -O so the audit assertions are active.")
+    plan = XtX.design_compile(scores, designs=("X", "Z", "M"), coefficients=None, rows="u")
+    warm, _, small, _, _ = fixture(31)
+    for D in warm.values():
+        XtX.design_statistic(D, "sum", by=small)
+    plan.bind(XtX.design_own(warm), by=small)
+
+    inputs, expected, g, G, keys = fixture(2**18 + 1)
+    n = len(G)
+    limit = n * np.dtype(np.int32).itemsize
+    assert peak(lambda: np.empty(n, dtype=np.int32))[1] >= limit, "NumPy buffers were not traced"
+    observed = []
+
+    def track(kernel):
+        def checked(*args):
+            assert any(isinstance(a, np.ndarray) and np.shares_memory(a, g._codes) for a in args)
+            result = kernel(*args)
+            assert result is not None, "The selected layout declined this ordinary grouping"
+            observed.append(kernel.__name__)
+            return result
+        return checked
+
+    with (patch.object(_core, "group_sum", track(_core.group_sum)),
+          patch.object(_core, "gsum", track(_core.gsum)),
+          patch.object(_core, "key_groups", unexpected)):
+        for name, D in inputs.items():
+            count = len(observed)
+            result, size = peak(lambda: XtX.design_statistic(D, "sum", by=g))
+            print(name, "first sum peak traced bytes", size, "one int32 row list", limit)
+            assert size < limit and len(observed) > count
+            ref = G.T @ expected[name]
+            same(result.index, keys)
+            same(result.values, ref)
+            same(g @ result, G @ ref)
+        same(g.counts, G.sum(axis=0))
+        print("Observed ordinary kernels", observed)
+
+        owned = XtX.design_own(inputs)
+        with patch.object(_groups, "_check_order", wraps=_groups._check_order) as checks:
+            first = plan.bind(owned, by=g)
+            assert checks.call_count > 0, "First binding skipped row alignment"
+        # A positional sum must not evict the last owned alignment.
+        same(g.T @ inputs["M"], G.T @ inputs["M"])
+        with (patch.object(_groups, "_check_order", unexpected),
+              patch.object(pd.Index, "equals", unexpected),
+              patch.object(np, "array_equal", unexpected)):
+            again, size = peak(lambda: plan.bind(owned, by=g))
+            plan.bind(owned, by=g)
+            assert size < limit
+        print("Rebinding peak traced bytes", size, "with no row comparisons")
+
+    with patch.object(_core, "tile_expr", track(_core.tile_expr)):
+        for step in (first, again):
+            result = step(u=np.ones(n))
+            same(result["keys"], keys)
+            for k, mat in expected.items():
+                same(result["s" + k.lower()], G.T @ mat)
+
+    # A known selection and a live pandas index are evidence. A plain
+    # matrix lacking labels is positional. Never cache a live index check.
+    bad = dict(inputs, X=inputs["X"][::-1])
+    reject(lambda: g.T @ bad["X"])
+    reject(lambda: plan.bind(XtX.design_own(bad), by=g))
+    labeled = XtX.from_array(pd.DataFrame(inputs["M"], index=inputs["X"].index))
+    same(g.T @ labeled, G.T @ inputs["M"])
+    labeled.index = labeled.index[::-1]
+    reject(lambda: g.T @ labeled)
+    reject(lambda: plan.bind(dict(inputs, M=labeled), by=g))
+    print("PASS. Checked grouping order, empty groups, broadcasts, indexed selections and binding.")
+
+
+if __name__ == "__main__":
+    audit()

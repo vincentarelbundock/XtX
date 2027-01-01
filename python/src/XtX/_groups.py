@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ._numpy import as_row_scale, floats, length_error, unwrap
+from ._numpy import _is_operand, as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
 from ._structure import _byte_backed, _immutable
@@ -25,6 +25,7 @@ from ._structure import _byte_backed, _immutable
 class WeightedGroups:
     group: object
     weights: object
+    orders: tuple = ()
 
 
 class _Coded:
@@ -188,11 +189,12 @@ def _by_partition(by: Any, x: Any, orders=None):
     if orders is None:
         orders = _row_orders(x)
     values = _variable(x, by, "by") if isinstance(by, str) else by
-    _check_orders(orders + _row_orders(values), x.n)
+    keys = _row_orders(values)
     v = _values(values)
     data = v.codes if isinstance(v, _Coded) else v
     if data.shape != (x.n,):
         raise length_error("`by` must have one value", x.n, data, '`by="name"`')
+    _check_orders(orders + keys, x.n)
     codes, G, (labels,), counts = _partition(["by"], [v])
     if isinstance(v, _Coded):
         # Assign ranks to observed categories only. Avoid expanding one
@@ -256,8 +258,6 @@ def _key_parts(key: Any, n: int, orders=None):
         names, raw = [_key_name(key, "key")], [key]
     # A supplied levels table identifies groups, not observations.
     keys = () if orders is None else tuple(order for c in raw for order in _row_orders(c))
-    if orders is not None:
-        _check_orders(orders + keys, n)
     cols = [_values(c) for c in raw]
     if not cols:
         raise ValueError("`key` must hold at least one variable.")
@@ -275,7 +275,10 @@ def _key_parts(key: Any, n: int, orders=None):
         names = out
     for nm, c in zip(names, cols):
         if np.ndim(c) != 1 or len(c) != n:
-            raise length_error(f"`key`: variable `{nm}` must have one value", n, _level_values(c), '`key="name"`')
+            data = c.codes if isinstance(c, _Coded) else c
+            raise length_error(f"`key`: variable `{nm}` must have one value", n, data, '`key="name"`')
+    if orders is not None:
+        _check_orders(orders + keys, n)
     return names, cols, keys
 
 
@@ -340,7 +343,10 @@ def _row_orders(x):
 
     if isinstance(x, Design):
         # Composed columns retain the row identity of each contributor.
-        own = _RowOrder(x._row_origin, x._row_selection, x.index, x._row_source)
+        # A block's generated offsets are positional. A replacement
+        # index, including a NumPy array, supplies real labels.
+        index = None if x.index is getattr(x, "_positions", None) else x.index
+        own = _RowOrder(x._row_origin, x._row_selection, index, x._row_source)
         return (own, *x._other_orders)
     if isinstance(x, np.ndarray):
         return ()  # no observation labels, positional by contract
@@ -522,11 +528,13 @@ class Groups:
     def _check_rows(self, n, orders):
         if n != self.n:
             raise ValueError(f"`by` groups {self.n} rows, and the design has {n}.")
+        if not orders:  # Positional data cannot displace a known alignment.
+            return
         tokens = tuple(order.token for order in orders)
         if tokens == self._aligned:
             return
         _check_orders(self._orders + orders, n)
-        if None not in tokens:  # live indexes and selections can change between calls
+        if None not in tokens:  # Recheck live indexes on every use.
             self._aligned = tokens
 
     def _bind(self, n, orders):
@@ -549,10 +557,15 @@ class Groups:
     def __rmul__(self, weights):
         """Weight each row of this indicator for a sparse crosstab."""
 
+        # Check before conversion and carry the labels into the product:
+        # only the grouping on the left may know the observation order.
+        orders = _row_orders(unwrap(weights))
+        if orders:
+            self._check_rows(self.n, orders)
         w = as_row_scale(weights, self.n, "The weights")
         if w.shape != (self.n,):
             raise ValueError("Supply one weight per row of the grouping.")
-        return WeightedGroups(self, np.ascontiguousarray(w))
+        return WeightedGroups(self, np.ascontiguousarray(w), orders)
 
     # --- g @ values ---------------------------------------------------
 
@@ -566,6 +579,44 @@ class Groups:
         if v.ndim not in (1, 2) or v.shape[0] != self.G:
             raise ValueError(f"`values` must have one value (row) per group: {self.G}.")
         return _core.group_lookup(np.asfortranarray(v), self._codes)
+
+
+def _array_totals(y, codes=None, G=1):
+    """Checked column totals for raw indicator products and mean denominators."""
+    from . import _rows
+    from ._design import from_array
+    from ._options import n_threads
+    from ._plan import primitive_matrices
+
+    matrix = y[:, None] if y.ndim == 1 else y
+    n, p = matrix.shape
+    groups = () if codes is None else (codes, int(G))
+    threads = n_threads()
+
+    # A native matrix needs no conversion. For other layouts or numeric
+    # types, convert at most one dense block (or one whole column).
+    native = matrix.dtype == np.float64 and matrix.flags.f_contiguous and matrix.flags.aligned
+    width = p if native else _core.block_rows(n)
+
+    def total(panel):
+        if not native:
+            panel = np.require(panel, dtype=np.float64, requirements=("F", "A"))
+        result = primitive_matrices((panel,), "transpose", 1.0, threads, groups)
+        if result is None:
+            result = _rows.crossprod(from_array(panel), np.ones((n, 1)), codes, G).T
+        return result.reshape(G, panel.shape[1])
+
+    if not matrix.size:
+        out = np.zeros((G, p))
+    elif p <= width:
+        out = total(matrix)
+    else:
+        out = np.empty((G, p))
+        for j in range(0, p, width):
+            out[:, j:j+width] = total(matrix[:, j:j+width])
+    if y.ndim == 1:
+        out = out[:, 0]
+    return out[0] if codes is None else out
 
 
 class GroupsT:
@@ -591,14 +642,14 @@ class GroupsT:
         from ._options import n_threads
 
         g, other = self.groups, unwrap(other)
-        weights = None
+        weights, orders = None, ()
         if isinstance(other, WeightedGroups):
-            other, weights = other.group, other.weights
+            other, weights, orders = other.group, other.weights, other.orders
         if isinstance(other, Groups):
             codes, codes2 = g._sum_codes(), other._sum_codes()
             if other.n != g.n:
                 raise ValueError(f"The groupings have different numbers of rows: {g.n} and {other.n}.")
-            g._check_rows(other.n, other._orders)
+            g._check_rows(other.n, other._orders + orders)
             import scipy.sparse
 
             p, j, x = _core.crosstab(np.ascontiguousarray(codes), g.G, np.ascontiguousarray(codes2), other.G, weights,
@@ -616,12 +667,12 @@ class GroupsT:
         if isinstance(other, (RemoteDesign, RemoteGroups)):
             raise TypeError("The grouping was made on an in-memory design: make it with design_groups() on the "
                             "remote design.")
-        y = floats(other, "`Y`")
+        # Plain numeric arrays can convert to doubles one panel at a time.
+        y = other if type(other) is np.ndarray and _is_operand(other) else floats(other, "`Y`")
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise length_error("`Y` must have one row", g.n, y)
         g._check_rows(y.shape[0], _row_orders(other))
-        # The same ordered addition as a dense design or a grouped statistic.
-        return _core.group_sum(codes, g.G, y, n_threads(), True)
+        return _array_totals(y, codes, g.G)
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:

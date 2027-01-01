@@ -6,7 +6,7 @@ import numpy as np
 from . import _core
 from ._numpy import unwrap
 from ._options import n_threads
-from ._groups import GroupStatistics, _local_partition, _na_msg, _row_orders
+from ._groups import GroupStatistics, _check_orders, _local_partition, _na_msg, _row_orders
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
@@ -27,12 +27,8 @@ def statistic(x, stat, by=None, weights=None):
 def _chunks(x):
     """Design combinations and column subsets support slicing instead of _fill_rows."""
     from . import _ops
-    from ._design import Design
 
-    matrix = x._matrix_view() if isinstance(x, Design) else None
-    if matrix is not None and matrix.flags.f_contiguous and matrix.flags.aligned:
-        yield 0, x.n, matrix
-    elif hasattr(x, "_fill_rows"):
+    if hasattr(x, "_fill_rows"):
         yield from _ops.dense_chunks(x)
     else:
         step = _core.block_rows(x.p)
@@ -51,18 +47,19 @@ def _local(x, stat, by, weights):
     from ._remote_groups import RemoteGroups
 
     # Both observations and weights can lose labels during conversion.
-    orders = _row_orders(x) + _row_orders(weights) if by is not None else ()
+    orders = _row_orders(x) + _row_orders(weights) if by is not None or weights is not None else ()
     x = from_array(np.asanyarray(x)[:, None] if np.ndim(x) == 1 else x)
-    w = _as_weights(weights, x.n)
-    if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):
-        raise ValueError(_FREQUENCY_ERROR)
     if isinstance(by, RemoteGroups):
         raise TypeError("A remote grouping cannot be used with in-memory columns.")
     if by is not None:
         codes, G, levels, _ = _local_partition(by, x, orders)
     else:
+        _check_orders(orders, x.n)
         codes, G, levels = None, 1, None
 
+    w = _as_weights(weights, x.n)
+    if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):
+        raise ValueError(_FREQUENCY_ERROR)
     out = None
     moments = stat in ("var", "sd")
     if (moments and w is None and isinstance(x, Design) and x._scale is None

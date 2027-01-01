@@ -79,3 +79,109 @@ def test_ordered_raw_sums_agree_with_a_wrapped_matrix():
     np.testing.assert_array_equal(g.T @ X, expected)
     np.testing.assert_array_equal(g.T @ X[:, 0], expected[:, 0])
     np.testing.assert_array_equal(g.T @ XtX.from_array(X), expected)
+
+
+def test_raw_indicator_products_use_checked_integer_sums_across_layouts(monkeypatch):
+    from XtX import _core, _plan
+
+    # Each large pair surrounds a small integer that a left fold can lose.
+    large = 2**54
+    x = np.array([[large, 5, -large, 1, 2], [1, 2, 1, 2, 3], [-large, 7, large, 3, 4],
+                  [-large, 1, large, 4, 5], [1, 0, -1, 5, 6], [large, 2, -large, 6, 7]], dtype=float)
+    key = np.repeat([2, 1], 3)
+    levels = [1, 3, 2]
+    groups = XtX.design_groups(x, key, levels={"key": levels})
+    panels = []
+    original = _plan.primitive_matrices
+
+    def track(matrices, *args, **kwargs):
+        panels.append(matrices[0])
+        return original(matrices, *args, **kwargs)
+
+    # Exercise multiple strips without allocating a large test matrix.
+    monkeypatch.setattr(_core, "block_rows", lambda _: 2)
+    monkeypatch.setattr(_plan, "primitive_matrices", track)
+    for y in (x, np.asfortranarray(x), x[:, ::-1], np.asfortranarray(x, dtype=np.int64)):
+        expected = np.array([[sum(map(int, col)) for col in y[key == k].T] for k in levels])
+        panels.clear()
+        np.testing.assert_array_equal(groups.T @ y, expected)
+        if y.flags.f_contiguous and y.dtype == np.float64:
+            assert len(panels) == 1 and np.shares_memory(panels[0], y)
+        else:
+            assert max(panel.shape[1] for panel in panels) <= 2
+        np.testing.assert_array_equal(groups.T @ y[:, 0], expected[:, 0])
+    assert (groups.T @ x[:, :0]).shape == (len(levels), 0)
+
+
+def _score(X, u):
+    return dict(s=X.T @ u)
+
+
+def test_positional_inputs_leave_the_last_owned_alignment_intact(monkeypatch):
+    raw = np.arange(8.).reshape(4, 2)
+    X = XtX.from_array(raw)[[3, 0, 2, 1]]
+    owned = XtX.design_own(X)
+    groups = XtX.design_groups(X, [1, 2, 1, 2])
+    plan = XtX.design_compile(_score, coefficients=None, rows="u")
+    first = plan.bind(owned, by=groups)
+    # Neither a positional sum nor another binding with no labels or
+    # selection can add information about the last known row order.
+    np.testing.assert_array_equal(groups.T @ raw, [[4., 6.], [8., 10.]])
+    plan.bind(XtX.design_own(raw), by=groups)
+    with pytest.raises(ValueError, match="row"):
+        groups.T @ raw[:-1]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("rescanned previously aligned owned inputs")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(_groups, "_check_order", unexpected)
+        again = plan.bind(owned, by=groups)
+    u = np.ones(4)
+    np.testing.assert_array_equal(again(u=u)["s"], first(u=u)["s"])
+    with pytest.raises(ValueError, match="row"):
+        plan.bind(XtX.design_own(X[::-1]), by=groups)
+
+
+def test_weighted_groups_respect_labels_of_either_operand(monkeypatch):
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"w": [2., 3., 5.]}, index=list("abc"))
+    left = XtX.design_groups(frame, [1, 1, 2])
+    positional = XtX.design_groups(frame.to_numpy(), [1, 2, 1])
+    w = frame["w"]
+    reversed_weights = w.iloc[::-1]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("converted a misaligned weight column")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(pd.Series, "to_numpy", unexpected)
+        with pytest.raises(ValueError, match="row indexes"):
+            left.__rmul__(reversed_weights)
+    with pytest.raises(ValueError, match="row indexes"):
+        left.T @ (reversed_weights * positional)
+    np.testing.assert_array_equal((left.T @ (w * positional)).toarray(), [[2., 3.], [5., 0.]])
+    np.testing.assert_array_equal((positional.T @ (w * left)).toarray(), [[2., 5.], [3., 0.]])
+
+
+def test_frequency_weights_keep_index_without_grouping():
+    pd = pytest.importorskip("pandas")
+    x = pd.Series([2., 3., 5.], index=list("abc"))
+    w = pd.Series([1., 2., 3.], index=x.index)
+    for stat in ("var", "sd"):
+        with pytest.raises(ValueError, match="row indexes"):
+            XtX.design_statistic(x, stat, weights=w.iloc[::-1])
+        ref = np.repeat(x.to_numpy(), w.to_numpy(dtype=int))
+        result = XtX.design_statistic(x, stat, weights=w)
+        np.testing.assert_allclose(result, [ref.var(ddof=1) if stat == "var" else ref.std(ddof=1)])
+
+
+def test_generated_offsets_are_positional_but_replacement_labels_are_checked():
+    pd = pytest.importorskip("pandas")
+    X = XtX.from_blocks([dict(names=["a"], values=[np.arange(3.)])], n=3)
+    keys = pd.Series([1, 2, 1], index=list("abc"))
+    g = XtX.design_groups(X, keys)
+    np.testing.assert_array_equal(g.T @ X, [[2.], [1.]])
+    X.index = np.array(list("cba"))
+    with pytest.raises(ValueError, match="row indexes"):
+        g.T @ X
