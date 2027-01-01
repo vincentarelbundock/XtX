@@ -2,6 +2,7 @@
 
 **Share equivalent reductions before execution and exploit the structure
 of interactions.** Both C tile interfaces still have live callers.
+See [the five follow-up probes](NEXT.md) for measurements and priorities.
 
 Static review through `1086f9fa` against main at `4f94fb5e`.
 Using the [inventory](inventory.py) file selection on `git diff --numstat`,

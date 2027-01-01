@@ -1,7 +1,9 @@
 # Architecture review and deletion plan
 
-See the [latest factor measurements](MARGINS.md) and the
-[broader accuracy checks](CONTRACT.md).
+Start with [the five consolidation probes](NEXT.md) and the [comparison
+against main](../study/branch-comparison.md). The [numerical contract](NUMERICS.md)
+covers safeguards and remaining limits. See also the earlier
+[factor measurements](MARGINS.md) and [accuracy checks](CONTRACT.md).
 The figures below describe the earlier builds named here.
 
 **Implemented on the architecture branch.** Read the
