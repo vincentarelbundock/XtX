@@ -279,6 +279,8 @@ def design_compile(fun, designs=("X",), coefficients="b", fixed=(), rows=()):
     plan
         Call ``plan.bind(X, fixed=None, by=None, then=None)`` to get an evaluator.
         See :func:`design_prepare` for binding and output selection.
+        You can pickle the plan. Binding it after loading rebuilds any
+        native layouts on demand.
 
     Notes
     -----
@@ -373,7 +375,24 @@ class _CompiledRows(_CompiledFields):
         return data._bind(self, by, slots, finish)
 
 
-class _BoundStep:
+class _LiveBinding:
+    """Native ownership and database connections belong to the current process."""
+
+    __slots__ = ()
+
+    def __getstate__(self):
+        # Dense handles own private storage. Saving their source instead
+        # could capture later mutations. Apply one rule to every layout.
+        raise TypeError("XtX snapshots and bound evaluators cannot be pickled. "
+                        "Save the compiled plan and bind it again to the inputs.")
+
+    def __setstate__(self, state):
+        # Older structured snapshots could serialize slots directly,
+        # bypassing validation and freezing when loaded.
+        raise TypeError("Saved XtX bindings cannot be restored. Rebind the plan to the inputs.")
+
+
+class _BoundStep(_LiveBinding):
     def __init__(self, run, select, backend, grouped, program, finish):
         self.run = run
         self.select = select
@@ -409,7 +428,7 @@ def _fixed_inputs(fixed):
     return fixed
 
 
-class _OwnedRows:
+class _OwnedRows(_LiveBinding):
     """Keep local snapshots or remote references reusable across functions."""
 
     __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor", "__orders")
@@ -499,6 +518,8 @@ class _OwnedRows:
                     if isinstance(by, str):
                         raise ValueError("Supply a grouping vector without missing values.")
                     codes, count, levels = _by_codes(by, self, self.__orders)
+                    # Pin one immutable membership for every execution.
+                    codes = _freeze(codes)
                 groups = (codes, int(count), levels, tuple(p for _, p in shapes))
         elif self.__anchor is None:
             from ._groups import _check_orders
@@ -564,6 +585,10 @@ def design_own(X, fixed=None):
     ``bind`` method. Each binding uses all saved inputs and may supply
     additional fixed columns with distinct names. Grouping is set at bind time.
 
+    A snapshot holds validated native buffers and cannot be pickled.
+    Save the design and fixed inputs separately and call ``design_own``
+    again after loading them.
+
     For example, with the function in :func:`design_compile`::
 
         owned = XtX.design_own(np.eye(2), fixed={"y": [1., 3.]})
@@ -617,6 +642,9 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         of scalars, vectors or matrices. Pass ``outputs=`` with a name or
         sequence of names to select final results in that order. With by
         alone, ``keys`` comes first and each result has a leading group axis.
+        A bound evaluator holds a local snapshot or a live database
+        connection and cannot be pickled. To reuse the computation in
+        another process, save a :func:`design_compile` plan and bind it there.
 
     Notes
     -----

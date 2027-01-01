@@ -3764,6 +3764,10 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         if (PyTuple_GET_SIZE(args) < 7 || job.G < 1 || PyArray_TYPE(codes) != NPY_INT ||
             !PyArray_ISCARRAY_RO(codes) || PyArray_NDIM(codes) != 1 ||
             PyArray_DIM(codes, 0) != job.designs[0].n) goto done;
+        /* Validation and indexed accesses run without the GIL.
+           They must observe precisely the same codes. */
+        codes = index_buffer(groups, 1);
+        if (!codes || hold(&refs, codes) < 0) goto done;
         job.codes = PyArray_DATA(codes);
     }
     results = PyTuple_New(job.nr);
