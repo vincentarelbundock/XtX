@@ -1,7 +1,8 @@
 # Prepare ordinary estimator functions
 
 Start with the [operation contracts](CONTRACTS.md), [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)
-and [arithmetic target](ARITHMETIC.md). The [deletion audit](audit/DELETION.md)
+and [arithmetic target](ARITHMETIC.md). The [matrix and grouping results](metadata/RESULTS.md)
+collect the performance and accuracy checks. The [deletion audit](audit/DELETION.md)
 describes which paths were removed and what still needs measurement.
 Results from the [workload study](study/README.md), [factor fits](audit/MARGINS.md)
 and [earlier accuracy checks](audit/CONTRACT.md) predate the latest changes.
@@ -402,6 +403,8 @@ See the [earlier backend comparison](audit/NUMERICS.md).
 [first results](RESULTS.md) and [dense products](WEIGHTED.md) document
 earlier revisions. The [benchmark notes](audit/Benchmarks.md) describe
 the current scripts and the differences from older runs.
+
+### Reproduction
 
 Use a Linux checkout with the package build dependencies. The shell
 commands below start from the repository root. The two benchmark hosts
