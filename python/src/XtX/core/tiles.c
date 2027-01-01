@@ -110,6 +110,104 @@ static int layout(plan *a, const sctx *s)
     return 1;
 }
 
+/* A mapped term selects at most one column per row. Treat each
+   (column, group) as one group in the ordinary two-pass variance kernel.
+   Compress identical zeros and ones by their exact counts. A varying
+   slope contributes its original values in row order, never raw squares. */
+static int stat_factor(const sterm *t, xtx_len n, const int *codes, int G,
+                       const double *total, xtx_stat *a)
+{
+    int cells = t->count*G;
+    if (t->nn && !xtx_core_all_finite(t->num[0],n)) return 0;
+    double *active = xtx_alloc(cells,sizeof(double));
+    xtx_zero(active,cells);
+    const int *map = t->cmap[0], *level = t->code[0];
+    unsigned low = 1-t->adj[0];
+    for (xtx_len i = 0; i < n; i++) {
+        unsigned l = (unsigned)level[i]-low;
+        if (l >= (unsigned)t->nrc[0] || map[l] >= t->count) return 0;
+        if (map[l] >= 0) active[map[l]*G+(codes ? codes[i]-1 : 0)]++;
+    }
+    int key[BLOCK];
+    double x[BLOCK], f[BLOCK];
+    do {
+        /* Include implicit zeros before the active values. A zero
+           frequency leaves the first real observation as the origin. */
+        for (int start = 0; start < cells;) {
+            int m = cells-start < BLOCK ? cells-start : BLOCK;
+            for (int i = 0; i < m; i++) {
+                int j = start+i;
+                key[i] = j+1;
+                x[i] = 0;
+                f[i] = total[j%G]-active[j];
+            }
+            xtx_stat_add(a,key,m,x,m,f,1);
+            if (!t->nn) {
+                for (int i = 0; i < m; i++) x[i] = 1;
+                xtx_stat_add(a,key,m,x,m,active+start,1);
+            }
+            start += m;
+        }
+        if (t->nn) for (xtx_len i = 0; i < n;) {
+            int m = 0;
+            for (; i < n && m < BLOCK; i++) {
+                int j = map[(unsigned)level[i]-low];
+                if (j < 0) continue;
+                key[m] = j*G+(codes ? codes[i] : 1);
+                x[m++] = t->num[0][i];
+            }
+            xtx_stat_add(a,key,m,x,m,NULL,1);
+        }
+    } while (xtx_stat_next(a));
+    return 1;
+}
+
+int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads,
+                    double na, double *out)
+{
+    plan q = {0};
+    /* Counts are supplied as double frequencies and must be exact. */
+    if ((op != XTX_STAT_VAR && op != XTX_STAT_SD) || G < 1 ||
+        (!codes && G != 1) || s->n <= 0 || s->n > (INT64_C(1)<<DBL_MANT_DIG) ||
+        !layout(&q,s) || (!q.group && !q.indexed)) return 0;
+    if (codes && !xtx_codes_in_range(codes,s->n,G,0)) xtx_error("Invalid group index.");
+    s = q.design;
+    /* The cell key must fit an int and the scratch must fit the shared
+       reduction budget. Otherwise the caller streams column panels. */
+    int width = 1;
+    for (int k = 0; k < s->nt; k++) {
+        const sterm *t = s->t+k;
+        if (t->count > INT_MAX/G || (t->nn && !t->num[0])) return 0;
+        if (t->count > width) width = t->count;
+    }
+    int cells = width*G;
+    double counts = ((double)G+cells)*sizeof(double);
+    if (counts > XTX_RED_MAX_BYTES || xtx_stat_size(op,cells,1)+counts > XTX_RED_MAX_BYTES) return 0;
+    double *total = xtx_alloc(G,sizeof(double));
+    xtx_zero(total,G);
+    for (xtx_len i = 0; i < s->n; i++) total[codes ? codes[i]-1 : 0]++;
+    for (int k = 0; k < s->nt; k++) {
+        const sterm *t = s->t+k;
+        double *dest = out+(xtx_len)t->off*G;
+        if (!t->nf && !t->nn) {
+            for (int g = 0; g < G; g++) dest[g] = total[g] < 2 ? na : 0;
+            continue;
+        }
+        void *mark = xtx_mark();
+        int groups = t->nf ? t->count*G : G, cols = t->nf ? 1 : t->count;
+        void *mem = xtx_alloc(1,xtx_stat_size(op,groups,cols));
+        xtx_stat *a = xtx_stat_start(mem,op,groups,cols,na,dest);
+        if (t->nf) {
+            if (!stat_factor(t,s->n,codes,G,total,a)) return 0;
+        } else {
+            do xtx_stat_add(a,codes,s->n,t->num[0],s->n,NULL,threads);
+            while (xtx_stat_next(a));
+        }
+        xtx_release(mark);
+    }
+    return 1;
+}
+
 static void size_panel(plan *a)
 {
     xtx_len width = 1+a->order;

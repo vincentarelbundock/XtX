@@ -1,7 +1,7 @@
 /* Reductions within groups over one or more local columns (core/groups.c). */
 #include <R.h>
 #include <Rinternals.h>
-#include "xtx_core.h"
+#include "structured.h"
 
 /* m values of the integer or logical x from i, as doubles. */
 static void to_double(SEXP x, R_xlen_t i, R_xlen_t m, double *buf)
@@ -17,8 +17,19 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SE
 {
     int op = TYPEOF(stat) == STRSXP && XLENGTH(stat) == 1 ? xtx_stat_code(CHAR(STRING_ELT(stat, 0))) : -1;
     if (op < 0) error("Unknown group statistic.");
-    if (!isNumeric(x) && !isLogical(x)) error("Expected numeric or logical values.");
     int G = asInteger(groups), nt = asInteger(threads);
+    if (isNewList(x) && inherits(x, "xtx_matrix") && isNull(weights)) {
+        sctx s;
+        PROTECT(build_sctx(&s, x));
+        if (G < 0 || (!isNull(codes) && (TYPEOF(codes) != INTSXP || XLENGTH(codes) != s.n)))
+            error("Invalid group dimensions.");
+        SEXP ans = PROTECT(allocMatrix(REALSXP, G, s.p));
+        int ok = xtx_stat_design(&s, op, isNull(codes) ? NULL : INTEGER_RO(codes), G, nt,
+                                 NA_REAL, REAL(ans));
+        UNPROTECT(2);
+        return ok ? ans : R_NilValue;
+    }
+    if (!isNumeric(x) && !isLogical(x)) error("Expected numeric or logical values.");
     SEXP dim = getAttrib(x, R_DimSymbol);
     if (!isNull(dim) && XLENGTH(dim) != 2) error("Expected a matrix or vector.");
     R_xlen_t n = isNull(dim) ? XLENGTH(x) : INTEGER(dim)[0];

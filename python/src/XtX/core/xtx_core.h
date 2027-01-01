@@ -900,6 +900,8 @@ size_t xtx_stat_size(int op, int G, int p);
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
 void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads);
 int xtx_stat_next(xtx_stat *A);
+/* Unweighted moments of a validated design, or 0 to stream ordinary panels. */
+int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads, double na, double *out);
 /* After the results: the same rows and groups again, for p other columns (at
    most those of the start). */
 void xtx_stat_columns(xtx_stat *A, int p, double *out);

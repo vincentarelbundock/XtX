@@ -51,3 +51,30 @@ local({
     expect_equal(unname(z), matrix(as.double(tabulate(key + 1L)), 4097L, length(cols)))
     expect_identical(length(design_statistic(design_matrix(~ 0, d), "nobs")), 0L)
 })
+
+## Two-pass moments from compressed indicator and varying slope columns.
+## The singleton and absent groups have no sample variance. A group with
+## only one level uses the first active value to center the large offset.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    i <- 0:8194
+    g <- c(rep(1:2, each = 4097L), 3L)
+    d <- data.frame(x = 2^48 + (i %% 5L), f = factor(ifelse(g == 1L, 2L, i %% 7L)))
+    X <- design_matrix(~ x * f, d)
+    M <- model.matrix(~ x * f, d)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        for (stat in c("var", "sd")) {
+            want <- XtX:::xtx_group_stat_kernel(M, g, 4L, stat)
+            got <- XtX:::xtx_group_stat_kernel(X, g, 4L, stat)
+            expect_equal(got, want, tolerance = 1e-14)
+            expect_true(all(is.na(got[3:4, ])))
+            expect_equal(unname(design_statistic(X, stat, by = g)), want[1:3, ], tolerance = 1e-14)
+            expect_equal(design_statistic(X, stat), design_statistic(M, stat), tolerance = 1e-14)
+        }
+    }
+    ## A single one among n zeros and ones has sample variance 1/n.
+    rare <- design_matrix(~ 0 + f, data.frame(f = factor(i == 0)))
+    expect_equal(unname(design_statistic(rare, "var")), rep(1 / length(i), 2L), tolerance = 1e-15)
+})

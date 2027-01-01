@@ -47,7 +47,7 @@ def _logical(a):
 
 
 def _local(x, stat, by, weights):
-    from ._design import _as_weights, from_array
+    from ._design import Design, _as_weights, from_array
     from ._remote_groups import RemoteGroups
 
     x = from_array(np.asarray(x)[:, None] if np.ndim(x) == 1 else x)
@@ -65,16 +65,19 @@ def _local(x, stat, by, weights):
     else:
         codes, G, levels = None, 1, None
 
-    state, out = _core.stat_new(stat, G, x.p, n_threads()), None
-    # Reuse a single bounded expansion for both passes and any range retry.
-    # Larger designs stream the same row blocks again.
-    blocks = None
-    if stat in ("var", "sd") and x.n <= _core.block_rows(x.p):
-        blocks = tuple(_chunks(x))
-    while out is None:
-        for i, j, a in blocks if blocks is not None else _chunks(x):
-            _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
-        out = _core.stat_next(state)
+    out = None
+    moments = stat in ("var", "sd")
+    if (moments and w is None and isinstance(x, Design) and x._scale is None
+            and x._structure is not None and not x._structure.numeric_only and x._verdict()):
+        out = _core.stat_design(x._core_design(), stat, codes, G, n_threads())
+    if out is None:
+        state = _core.stat_new(stat, G, x.p, n_threads())
+        # Reuse one bounded expansion across passes. Stream larger designs.
+        blocks = tuple(_chunks(x)) if moments and x.n <= _core.block_rows(x.p) else None
+        while out is None:
+            for i, j, a in blocks if blocks is not None else _chunks(x):
+                _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
+            out = _core.stat_next(state)
     if stat == "varying":
         return _logical(np.where((out == 1).any(axis=0), 1, out.sum(axis=0) if x.n else np.nan))
     if stat == "nobs":

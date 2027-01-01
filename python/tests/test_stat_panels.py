@@ -91,3 +91,44 @@ def test_unaligned_matrix_conversion_stays_bounded():
     blocks = list(_chunks(XtX.from_array(x)))
     assert sum(stop - start for start, stop, _ in blocks) == n
     assert max(block.size for _, _, block in blocks) <= 2**20
+
+
+def test_factor_moments_without_expansion(monkeypatch):
+    from fractions import Fraction
+    from XtX import _statistics
+
+    k = np.arange(8195)
+    by = np.minimum(k // 4097, 2)
+    levels = np.where(by == 0, 1, k % 7)
+    x = 2.**48 + (k % 5)
+    d = XtX.from_blocks([
+        dict(names=["1"]),
+        dict(names=["one", "six"], codes=levels, positions=[1, 6]),
+        dict(names=["slope"], codes=levels, positions=[1], values=[x]),
+    ], n=len(k))
+
+    # Exact integer moments before the final division, including the group
+    # where all observations have the same level and the offset cancels.
+    cols = (np.ones_like(k), levels == 1, levels == 6, (levels == 1) * x)
+
+    def variance(v):
+        a = list(map(int, v))
+        n = len(a)
+        return float(Fraction(n * sum(z*z for z in a) - sum(a)**2, n*(n-1))) if n > 1 else np.nan
+
+    def expanded(_):
+        pytest.fail("Mapped columns should not be expanded")
+
+    monkeypatch.setattr(_statistics, "_chunks", expanded)
+    old = XtX.options(threads=1)
+    try:
+        expected = [[variance(z[by == g]) for z in cols] for g in range(3)]
+        for threads in (1, 4):
+            XtX.options(threads=threads)
+            for stat, want in (("var", expected), ("sd", np.sqrt(expected))):
+                out = XtX.design_statistic(d, stat, by=by)
+                np.testing.assert_allclose(out.values, want, rtol=1e-15, atol=0.)
+            np.testing.assert_allclose(XtX.design_statistic(d, "var"),
+                                       [variance(z) for z in cols], rtol=1e-15, atol=0.)
+    finally:
+        XtX.options(**old)

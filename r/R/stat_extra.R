@@ -68,7 +68,13 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
         G <- length(groups$levels)
     }
     if (inherits(x, "xtx_matrix")) x <- x$dense %||% xtx_matrix_term(x) %||% x
-    if (xtx_is_any_design(x)) {
+    out <- if (!xtx_is_any_design(x)) {
+        xtx_group_stat_kernel(x, codes, G, stat, w)
+    } else if (inherits(x, "xtx_matrix") && is.null(w) && stat %in% c("var", "sd") &&
+               xtx_struct_ok(x, sums = TRUE)) {
+        xtx_group_stat_kernel(x, codes, G, stat)
+    }
+    if (is.null(out)) {
         ## Match the native panel width. Bound both the expansion and
         ## the temporary result by 8 MiB each, or one column if larger.
         p <- ncol(x)
@@ -78,8 +84,6 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
             j <- seq.int(start, min(p, start + width - 1L))
             out[, j] <- xtx_group_stat_kernel(xtx_p_columns(x, j), codes, G, stat, w)
         }
-    } else {
-        out <- xtx_group_stat_kernel(x, codes, G, stat, w)
     }
     if (stat == "varying") {
         v <- vapply(seq_len(ncol(out)), function(j) if (n) any(as.logical(out[, j])) else NA, NA)

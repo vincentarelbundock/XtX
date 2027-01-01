@@ -4105,6 +4105,40 @@ static void stat_free(PyObject *cap)
     PyMem_Free(s);
 }
 
+typedef struct {
+    const sctx *s;
+    int op, G, threads, ok;
+    const int *codes;
+    double *out;
+} stat_design_job;
+
+static void do_stat_design(void *v)
+{
+    stat_design_job *a = v;
+    a->ok = xtx_stat_design(a->s, a->op, a->codes, a->G, a->threads, NAN, a->out);
+}
+
+static PyObject *py_stat_design(PyObject *self, PyObject *args)
+{
+    const design *d;
+    const char *name;
+    PyObject *by;
+    held h = {0};
+    stat_design_job job = {0};
+    if (!PyArg_ParseTuple(args, "O&sOii", a_design, &d, &name, &by, &job.G, &job.threads)) return NULL;
+    job.s = &d->S;
+    job.op = xtx_stat_code(name);
+    npy_intp dims[] = {job.G, job.s->p};
+    PyObject *out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) return NULL;
+    job.out = (double *) PyArray_DATA((PyArrayObject *)out);
+    if (integers(&h, by, job.s->n, "codes", &job.codes, NULL) < 0 ||
+        run_core(do_stat_design, &job) < 0) Py_CLEAR(out);
+    else if (!job.ok) Py_SETREF(out, Py_NewRef(Py_None));
+    release(&h);
+    return out;
+}
+
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
 {
     const char *name;
@@ -4275,6 +4309,7 @@ static PyMethodDef methods[] = {
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
     {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
+    {"stat_design", py_stat_design, METH_VARARGS, "Reduce mapped design columns within groups."},
     {"stat_new", py_stat_new, METH_VARARGS, "Start a reduction within groups over blocks of rows."},
     {"stat_add", py_stat_add, METH_VARARGS, "Add a block of rows."},
     {"stat_next", py_stat_next, METH_O, "The results, or None when the same blocks are needed again."},
