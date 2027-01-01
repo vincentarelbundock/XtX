@@ -82,20 +82,7 @@ xtx_sub_mult <- function(x, B) {
     }
 
     if (!xtx_all_finite(B)) stop("Coefficients must be finite.", call. = FALSE)
-    J <- as_jac(P)
-    if (identical(getOption("matprod"), "default") && jac_kernel_ok(J, dense = TRUE)) {
-        out <- .Call(C_xtx_jac_project, J, cols, B, design_threads())
-        ## Let R choose which missing value survives a mixed NA/NaN row.
-        rows <- if (anyNA(out)) which(rowSums(is.na(out)) > 0)
-    } else {
-        out <- matrix(0, nrow(P), ncol(B))
-        rows <- seq_len(nrow(P))
-    }
-    if (length(rows)) xtx_sub_blocks(x, rows, function(r, Xc, pos) {
-        out[r, ] <<- Xc[, cols, drop = FALSE] %*% B
-    }, output_width = ncol(B))
-    if (!is.null(colnames(B))) colnames(out) <- colnames(B)
-    out
+    xtx_project(x, B)
 }
 
 ## Use only the selected entries. Sum repeats first when safe, keeping

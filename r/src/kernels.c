@@ -127,20 +127,6 @@ static R_xlen_t nrows_of(SEXP rows, R_xlen_t n)
     return isNull(rows) ? n : XLENGTH(rows);
 }
 
-/* J %*% B: returns n x K */
-SEXP xtx_jac_mult(SEXP x, SEXP B, SEXP rows_, SEXP nthreads_)
-{
-    rjac R;
-    PROTECT(build_jac(&R, x));
-    R_xlen_t n = nrows_of(rows_, R.J.n);
-    int p = R.J.p, K = ncols(B);
-    if (nrows(B) != p) error("non-conformable arguments");
-    SEXP out = PROTECT(allocMatrix(REALSXP, n, K));
-    xtx_rows_mult(&R.J, rows_ptr(rows_), n, REAL_RO(B), K, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
-}
-
 /* 0-based columns of p from R's. */
 static int *selected_cols(SEXP cols, int p)
 {
@@ -155,25 +141,36 @@ static int *selected_cols(SEXP cols, int p)
     return c;
 }
 
-/* J[,cols] %*% B. The selected width includes repeated columns. */
-SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP nthreads_)
-{
-    rjac R;
-    PROTECT(build_jac(&R, x));
-    const int *selected = selected_cols(cols, R.J.p);
-    int k = LENGTH(cols);
-    if (!isMatrix(B) || !isReal(B) || nrows(B) != k) error("non-conformable arguments");
-    SEXP out = PROTECT(allocMatrix(REALSXP, R.J.n, ncols(B)));
-    xtx_rows_project(&R.J, selected, k, REAL_RO(B), ncols(B), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
-}
-
 /* A validated base is eligible only if the core can use it as is
    after resolving scales. Dense matrices need no structured checks. */
 static int product_layout_ok(const rjac *R)
 {
     return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
+}
+
+/* Project a whole design or the given columns. Only a gather of
+   representative rows needs the full row reader at binding time. */
+SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
+{
+    int gather = !isNull(rows);
+    if (gather && (TYPEOF(rows) != INTSXP || !isNull(cols))) error("Invalid projection rows.");
+    rjac R;
+    PROTECT(bind_jac(&R, x, !gather, NULL));
+    if (!gather && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
+        R.J.validated = product_layout_ok(&R);
+    int k = isNull(cols) ? R.J.p : LENGTH(cols);
+    const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
+    int K = isMatrix(B) ? ncols(B) : 1;
+    if (!isReal(B) || (isArray(B) && (!isMatrix(B) || nrows(B) != k)) ||
+        K < 0 || XLENGTH(B) != (R_xlen_t)k * K) error("non-conformable arguments");
+    R_xlen_t n = nrows_of(rows, R.J.n);
+    if (n > INT_MAX) error("Too many rows for a matrix.");
+    int threads = asInteger(nthreads_);
+    SEXP out = PROTECT(allocMatrix(REALSXP, (int)n, K));
+    if (gather) xtx_rows_mult(&R.J, INTEGER_RO(rows), n, REAL_RO(B), K, threads, REAL(out));
+    else xtx_rows_project(&R.J, selected, k, REAL_RO(B), K, threads, REAL(out));
+    UNPROTECT(2);
+    return out;
 }
 
 /* t(J[rows,cols]) %*% W for a matrix, a vector or NULL (a column of ones).
@@ -183,7 +180,8 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows
 {
     rjac R;
     PROTECT(bind_jac(&R, x, 1, NULL));
-    if (isNull(cols) && isNull(rows)) R.J.validated = product_layout_ok(&R);
+    if (isNull(rows) && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
+        R.J.validated = product_layout_ok(&R);
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
     R_xlen_t n = nrows_of(rows, R.J.n);
     int K = isMatrix(W) ? ncols(W) : 1;

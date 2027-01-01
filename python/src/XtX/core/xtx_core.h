@@ -519,9 +519,6 @@ void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e);
 void xtx_row_pass_xty(xtx_row_pass *q, int t, xtx_len from, int m, const double *g);
 void xtx_row_pass_end(xtx_row_pass *q, double *g);
 
-/* o = X B (n x K) from per-term tables P[t] = C_t B_t, [L_t, ns_t, K]. */
-void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
-
 /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
    Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
    A[t] [qd, L_t, ns_t], Mself[t]
@@ -654,6 +651,10 @@ void xtx_free_layouts(xtx_layouts *layouts);
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     xtx_partition by, int ordinary, xtx_layouts *layouts);
+/* A matrix right operand, one direction per column. Return zero for
+   ordinary exceptional arithmetic, which needs the complete row reader. */
+int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
+                       int k, int threads, double *out);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
@@ -766,9 +767,6 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
    matrices (sterm.cm), one Kronecker mode at a time.  Scratch is
    xtx_alloc()ed.  A matrix is column-major. */
 
-/* o = X B (n x K), B p x K. */
-void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
-
 /* o = diag(X V X') (n), V p x p finite.
    Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
    (the caller then uses a row kernel). */
@@ -818,7 +816,7 @@ typedef struct {
    missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
-/* For xtx_rows_crossprod and xtx_rows_gram_sel. Defer building row tables
+/* For projection, transpose and Gram products. Defer building row tables
    until we know the selected columns and the remaining row scales. */
 xtx_rows *xtx_rows_for_product(const sctx *S, int order, double na);
 int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);
@@ -1243,7 +1241,7 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
-/* The rows of B (p x K) of term T by level: its table for xtx_core_struct_mult(). */
+/* The rows of B (p x K) of term T by level: its table for a callback projection. */
 double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p);
 /* Temporary dense blocks, in doubles. Allow one row even when it
    alone exceeds the target. A subset repair can need several buffers
@@ -1357,8 +1355,6 @@ enum { XTX_VALUE_DESIGN = 1, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR };
 /* Three counts, two input lists, four words per result and triples of instructions. */
 #define XTX_PROGRAM_SIZE (3 + (5 + XTX_RESULT_WORDS) * XTX_EXPR_MAX)
 const char *xtx_plan_name(int table, int k);
-const char *xtx_primitive_name(int i);
-int xtx_primitive_code(int i, int *out);
 /* Return the number of words written to out[XTX_PROGRAM_SIZE], zero on failure.
    R recycles a vector across columns. NumPy requires an explicit column.
    If supplied, slot_by_node[XTX_GRAPH_MAX] maps each reduction to its

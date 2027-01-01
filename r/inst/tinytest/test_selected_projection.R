@@ -56,7 +56,7 @@ local({
     expect_error(D[, j] %*% letters[1:6], "non-numeric")
     expect_error(D[, j] %*% c(1:5, Inf), "finite")
     expect_error(D[, j] %*% c(1:5, NA_real_), "finite")
-    expect_error(.Call(XtX:::C_xtx_jac_project, D, 0L, matrix(1), 1L), "column index")
+    expect_error(.Call(XtX:::C_xtx_jac_project, D, 0L, matrix(1), NULL, 1L), "column index")
 
     options(matprod = "internal")
     expect_identical(design_matrix(M)[, j] %*% B, A %*% B)

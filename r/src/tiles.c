@@ -313,12 +313,9 @@ static xtx_layouts *row_layouts(SEXP ptr)
    A missing design is -1. XTX_ROW_OUTPUT on the left keeps each row.
    Keep the requested order and allocate only the requested outputs. */
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
-                     SEXP codes, SEXP groups, SEXP control, SEXP cache)
+                     SEXP codes, SEXP groups, SEXP cache)
 {
-    if (!xtx_row_packet(designs,columns,ops,results) || !isLogical(control) ||
-        XLENGTH(control) != 1 || LOGICAL_RO(control)[0] == NA_LOGICAL) return R_NilValue;
-    int direct = LOGICAL_RO(control)[0];
-    int arithmetic = direct ? XTX_ROW_ORDINARY : XTX_ROW_STRICT;
+    if (!xtx_row_packet(designs,columns,ops,results)) return R_NilValue;
     int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/XTX_RESULT_WORDS;
     /* A pointer request can force an entire ALTREP vector. Keep the original
        slots and design widths so selection cannot change the row blocks. */
@@ -348,7 +345,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     int G = 1;
     const int *by = NULL;
     if (!isNull(codes)) {
-        if (direct || TYPEOF(codes) != INTSXP || isArray(codes) || XLENGTH(codes) != d[0].n ||
+        if (TYPEOF(codes) != INTSXP || isArray(codes) || XLENGTH(codes) != d[0].n ||
             !isInteger(groups) || XLENGTH(groups) != 1 || (G = asInteger(groups)) < 1) goto decline;
         by = INTEGER_RO(codes);
     }
@@ -362,10 +359,10 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
     xtx_partition partition = xtx_group_membership(by,d[0].n,G,0);
-    xtx_layouts *layouts = !direct && !isNull(cache) ? row_layouts(cache) : NULL;
+    xtx_layouts *layouts = isNull(cache) ? NULL : row_layouts(cache);
     int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),
-                                 partition,arithmetic,layouts);
-    if (!xtx_row_accepted(status,direct)) goto decline;
+                                 partition,XTX_ROW_STRICT,layouts);
+    if (status != XTX_ROW_OK) goto decline;
     /* Prepared results present groups as rows of a G x (p*q) matrix. */
     if (by && G > 1) for (int i = 0; i < nr; i++) {
         int width = ncols(VECTOR_ELT(out,i));

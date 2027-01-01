@@ -178,7 +178,7 @@ class _LocalMatrix(MatrixProtocol):
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = _as_coefficients(B, self.p)
-        out = self._matmul(b)
+        out = _rows.mult(self, b)
         return out[:, 0] if vec else out
 
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
@@ -420,7 +420,7 @@ class Design(_LocalMatrix):
     index :
         The row labels of the data, retained positions for unlabelled blocks, or None.
     structured : bool
-        Whether the products use the structured kernels (see the property).
+        Whether term-pair tables meet the size and range checks.
     """
 
     # Generated block positions are a display index only. Identity makes
@@ -586,13 +586,10 @@ class Design(_LocalMatrix):
 
     @property
     def structured(self) -> bool:
-        """Do the products use the structured kernels? False for a dense
-        design, or when a variable is not finite or so large that
-        regrouping the products could overflow. The products then go
-        row by row through the entries of each row that can be non-zero
-        (the row-entry kernels of the C core, shared with R), with the
-        missing values and infinities of the dense matrix, and its products
-        up to rounding."""
+        """Does the unscaled design pass the range and size checks for
+        tables of term pairs? A wide design can still use the individual
+        terms for predictions and scores. Dense matrices return False.
+        """
         return self._verdict() == 1
 
     def _verdict(self) -> int:
@@ -778,25 +775,6 @@ class Design(_LocalMatrix):
         kind += ", scaled" if self._scale is not None else ""
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         return f"<XtX.Design: {self.n} x {self.p} ({kind}): {cols}>"
-
-    # ------------------------------------------------------------------
-    # Products
-    # ------------------------------------------------------------------
-
-    def _matmul(self, b: np.ndarray) -> np.ndarray:
-        if b.shape[1] == 1 and self._scale is None:
-            from ._plan import primitive
-
-            out = primitive(self, "project", b[:, 0])
-            if out is not None:
-                return out[:, None]
-        if self._scale is None:
-            if self._dense is not None:
-                return self._dense @ b
-            if self._verdict() and np.all(np.isfinite(b)):
-                return _ops.mult(self, np.asfortranarray(b))
-        # The scales belong to the entries, before projection and summation.
-        return _rows.mult(self, b)
 
     def column(self, expr: str) -> np.ndarray:
         """An expression of the variables of the data, one value per row of the design (R's ``with(D, expr)``).
@@ -1097,22 +1075,14 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
         raise ValueError("`V` must be finite.")
     if x._scale is not None:
         return _rows.quad(x, V)
-    # R's rule (xtx_quad in primitives.R): the tables, unless the design is
-    # wide and sparse and V symmetric (the row kernel is then faster, and
-    # keeps the cancellation of a non-symmetric V in the tables).
-    # The tables also need V within the range where their sums cannot
-    # overflow, and give way to the row kernel when they return non-finite
-    # values.
-    if x.structured and _core.safe_product(V):
-        if _ops.quad_sparse_rows(x) and _is_symmetric(V):
-            from ._plan import primitive
-
-            out = primitive(x, "quadratic", V)
-        else:
-            out = _ops.quad(x, V)
-        if out is not None and _core.all_finite(out):
-            return out
     if x._structure is not None:
+        # Pair tables need the full range and size proof. Prefer the row
+        # kernel for sparse symmetric forms and use it for any fallback.
+        if (x.structured and _core.safe_product(V)
+                and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
+            out = _ops.quad(x, V)
+            if out is not None and _core.all_finite(out):
+                return out
         return _rows.quad(x, V)
     out = _core.dense_quad(x._dense, V, x._threads())
     if out is not None:
@@ -1320,8 +1290,8 @@ def design_finite(x: Design) -> bool:
         return True
     if x._scale is not None:
         return bool(np.all(_rows.finite(x)))
-    if x.structured:
-        return True
     if x._structure is not None:
+        if x._verdict():  # The pair table budget has no bearing on finiteness.
+            return True
         return x._owned_cache("finite", lambda: bool(np.all(_rows.finite(x))))
     return x._owned_cache("finite", _core.all_finite, x._dense.T)

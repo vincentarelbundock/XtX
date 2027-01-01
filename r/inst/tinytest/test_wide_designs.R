@@ -122,7 +122,7 @@ for (contrast in c("contr.treatment", "contr.helmert")) {
     b <- seq_len(ncol(D))
     expect_equal(D %*% b, unname(as.matrix(D) %*% b))
     B <- cbind(b, -b)
-    expect_equal(XtX:::xtx_struct_mult(D, B), unname(as.matrix(D) %*% B))
+    expect_equal(unname(D %*% B), unname(as.matrix(D) %*% B))
 }
 
 ## Products of designs too wide to build, under a memory limit: see that file.

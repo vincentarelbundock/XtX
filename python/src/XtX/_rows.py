@@ -29,15 +29,19 @@ def call(D, op, a=None, grp=None, G=1):
     return _core.rows(op, _jspec(parent, cols), a, grp, G, n_threads())
 
 
-def mult(D, B):
-    """X B with one row of B per selected column, including repeats."""
-    return call(D, _MULT, np.asfortranarray(B, dtype=np.float64))
+def mult(x, B):
+    """X B with a separate coefficient for every selected column, including repeats."""
+    return _product(x, _MULT, B)
 
 
 def crossprod(x, W, codes=None, G=1):
     """X' W. A unit response is implicit. Each group occupies successive columns."""
+    return _product(x, _CROSSPROD, W, codes, G)
+
+
+def _product(x, op, W, codes=None, G=1):
     from ._algebra import DesignCombination, _unsub
-    from ._design import Design
+    from ._design import Design, _take_scales
 
     if W is not None:
         W = np.asfortranarray(W, dtype=np.float64)
@@ -53,34 +57,46 @@ def crossprod(x, W, codes=None, G=1):
             convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
         matrices.append(a)
     if not convert or not x.n or not x.p:
-        return call(x, _CROSSPROD, W, codes, G)
+        return call(x, op, W, codes, G)
 
-    # Convert a bounded panel of each distinct base, retaining every scale
-    # and addition in order. The native result uses column-major order.
-    width = _core.block_rows(x.n)
+    # Convert only complete rows for X B, complete columns for X' W.
+    # No dot product is split across panels. Keep all scales on their
+    # original operands, including the outer scale of a sum.
+    project = op == _MULT
+    size = x.n if project else x.p
+    width = _core.block_rows(max(parent.p, x.p) if project else x.n)
 
-    def block(i, columns):
-        a = matrices[i]
-        data = a[:, columns] if a is not None else np.asarray(parts[i][0][:, columns])
-        return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
-
-    def panel(j):
+    def panel(window):
+        rows = window if project else slice(None)
+        j = slice(None) if project else window
         columns = j if cols is None else cols[j]
-        left = block(0, columns)
-        if len(parts) == 1:
-            left._scale = parent._scale
-            return call(left, _CROSSPROD, W, codes, G)
-        (_, s), (_, t) = parts
-        right = left if matrices[0] is matrices[1] else block(1, columns)
-        combo = DesignCombination([(left, s), (right, t)], parent._outer, _checked=True)
-        return call(combo, _CROSSPROD, W, codes, G)
 
-    if x.p <= width:
-        return panel(slice(None))
+        def block(i):
+            a = matrices[i]
+            if a is not None:
+                data = a[rows, columns]
+            elif project:
+                data = parts[i][0]._fill_rows(rows.start, rows.stop)[:, columns]
+            else:
+                data = np.asarray(parts[i][0][:, columns])
+            return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
+
+        left = block(0)
+        if len(parts) == 1:
+            left._scale = _take_scales(parent._scale, rows)
+            return call(left, op, W, codes, G)
+        right = left if matrices[0] is matrices[1] else block(1)
+        pair = [(d, _take_scales(s, rows)) for d, (_, s) in zip((left, right), parts)]
+        combo = DesignCombination(pair, _take_scales(parent._outer, rows), _checked=True)
+        return call(combo, op, W, codes, G)
+
+    if size <= width:
+        return panel(slice(0, size))
     k = 1 if W is None or W.ndim == 1 else W.shape[1]
-    out = np.empty((x.p, G * k), order="F")
-    for j in range(0, x.p, width):
-        out[j:j + width] = panel(slice(j, j + width))
+    out = np.empty((size, G * k), order="F")
+    for i in range(0, size, width):
+        window = slice(i, min(i + width, size))
+        out[window] = panel(window)
     return out
 
 

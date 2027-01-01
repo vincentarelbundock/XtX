@@ -57,7 +57,7 @@ def _bounded(x: Any) -> bool:
     if isinstance(x._scale, tuple) or (x._scale is not None and not _core.safe_scale(x._scale)):
         return False
     if x._structure is not None:
-        return x.structured
+        return bool(x._verdict())
     return x._owned_cache("bounded", _core.safe_product, x._dense)
 
 
@@ -336,9 +336,6 @@ class DesignCombination(_LocalMatrix):
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         return f"<XtX.DesignCombination: {self.n} x {self.p} ({expr}): {cols}>"
 
-    def _matmul(self, b: np.ndarray) -> np.ndarray:
-        return _rows.mult(self, b) if self.p else np.zeros((self.n, b.shape[1]))
-
     def to_numpy(self) -> np.ndarray:
         """The dense matrix with any outer scale applied to the joint rows."""
         if self.p == 0 or self.n == 0:
@@ -426,9 +423,6 @@ class DesignColumns(_LocalMatrix):
         for k in range(0, len(rows), step):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
-
-    def _matmul(self, b: np.ndarray) -> np.ndarray:
-        return _rows.mult(self, b)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""

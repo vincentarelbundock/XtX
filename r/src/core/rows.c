@@ -1157,11 +1157,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
     /* An infinite coefficient also multiplies the implicit zeros.
        Keep all other rows and right-hand sides on checked arithmetic. */
     int force = !xtx_core_all_finite(b,(xtx_len)p*K);
-    if (!J->selection) {
-        if (K == 1 && !rows && !force && J->nd == 1 && !J->scale[0].count && !J->outer.count &&
-            xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
-        if (!force) J = needed_terms(J,rows,n,NULL,ALONE,nthreads_req);
-    }
+    if (!J->selection && !force) J = needed_terms(J,rows,n,NULL,ALONE,nthreads_req);
     /* Direct numeric selections need only the requested positions.
        Other readers may stage a full parent row per source, plus the
        second design's position map and pending columns. */
@@ -1764,6 +1760,14 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
     if (!xtx_row_accepted(status,1)) xtx_error("invalid row product");
 }
 
+static void row_tables(xtx_jrows *x)
+{
+    for (int j = 0; j < x->nd; j++) {
+        const xtx_rows *r = x->d[j];
+        if (!r->term) x->d[j] = xtx_rows_new(&r->design,r->order,r->na);
+    }
+}
+
 /* Narrow the input once. Drop entire unrequested terms, and point
    directly to the source columns when no row decoding is required. */
 static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k)
@@ -1784,10 +1788,7 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
             return d;
         }
     }
-    for (int j = 0; j < x->nd; j++) {
-        const xtx_rows *r = x->d[j];
-        if (!r->term) x->d[j] = xtx_rows_new(&r->design,r->order,r->na);
-    }
+    row_tables(x);
     if (cols) {
         *selection = make_colsel(x->p,cols,k);
         *x = *needed_terms(x,NULL,x->n,selection,INFINITY,1);
@@ -1802,46 +1803,20 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
                       const double *B, int K, int threads, double *out)
 {
-    if (!k) {
+    if (!cols) k = J->p;
+    if (!k || !K || !J->n) {
         xtx_clear_output(out,J->n*K);
         return;
     }
     void *mark = xtx_mark();
     xtx_jrows x = *J;
     colsel selection;
-    select_view(&x,&selection,cols,k);
-    xtx_rows_mult(&x,NULL,x.n,B,K,threads,out);
-    xtx_release(mark);
-}
-
-/* For a structured base, multiple scores can share the factor
-   decoder. Bind the original response columns in bounded batches.
-   A dense pair can instead use the rectangular matrix product. */
-static int row_scores(const xtx_row_design *d, const double *Y, int K, int threads, double *out)
-{
-    xtx_row_input inputs[XTX_EXPR_MAX];
-    int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
-    double *dest[XTX_EXPR_MAX];
-    for (int first = 0; first < K; ) {
-        int nr = K-first < XTX_EXPR_MAX ? K-first : XTX_EXPR_MAX;
-        for (int j = 0; j < nr; j++) {
-            int k = first+j;
-            inputs[j] = (xtx_row_input){Y+d->n*k,NULL,d->n};
-            int op[] = {XTX_EXPR_INPUT,j,-1};
-            int score[] = {j,0,-1,j};
-            memcpy(ops+3*j,op,sizeof(op));
-            memcpy(results+XTX_RESULT_WORDS*j,score,sizeof(score));
-            dest[j] = out+(xtx_len)d->p*k;
-        }
-        void *mark = xtx_mark();
-        int ok = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
-                                 xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
-        xtx_release(mark);
-        if (!xtx_row_accepted(ok,1)) return 0;
-        first += nr;
-        if (first < K && xtx_check_interrupt) xtx_check_interrupt();
+    xtx_row_design d = select_view(&x,&selection,cols,k);
+    if (!(d.S || d.matrix) || !xtx_reduce_columns(&d,0,B,K,threads,out)) {
+        row_tables(&x);
+        xtx_rows_mult(&x,NULL,x.n,B,K,threads,out);
     }
-    return 1;
+    xtx_release(mark);
 }
 
 /* A column sum is a transpose product with the implicit unit column.
@@ -1871,7 +1846,7 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
     x.n = d[0].n = n;
     if (!w && K != 1) xtx_error("a unit response has one column");
-    if (!grp && K > 1 && d[0].S && row_scores(d,w,K,threads,out)) {
+    if (!grp && K > 1 && d[0].S && xtx_reduce_columns(d,1,w,K,threads,out)) {
         xtx_release(mark);
         return;
     }

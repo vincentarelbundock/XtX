@@ -44,8 +44,8 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, Y3), crossprod(X, Y3)))
         expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, NULL), crossprod(X, rep(1, n))))
         ## X B, and with no column of B
-        expect_true(close_rel(XtX:::xtx_struct_mult(st, B), X %*% B))
-        expect_equal(dim(XtX:::xtx_struct_mult(st, B[, integer(), drop = FALSE])), c(n, 0L))
+        expect_true(close_rel(st %*% B, X %*% B))
+        expect_equal(dim(st %*% B[, integer(), drop = FALSE]), c(n, 0L))
         ## diag(X V X'), V not symmetric; NULL beyond the cap (a negative one: always)
         expect_true(close_rel(XtX:::xtx_struct_quad(st, V), rowSums((X %*% V) * X)))
         expect_null(XtX:::xtx_struct_quad(st, V, cap = -1))

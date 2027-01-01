@@ -36,14 +36,13 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
-    mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
     quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
     grouped = function(x) .Call(ns$C_xtx_jac_crossprod, x, NULL, NULL, codes, 2L, NULL, 1L),
     gop_plan = function(x) .Call(ns$C_xtx_gop_plan, x, p, 2L),
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
-    jac_mult = function(x) .Call(ns$C_xtx_jac_mult, x, V, NULL, 1L),
+    jac_project = function(x) .Call(ns$C_xtx_jac_project, x, NULL, V, NULL, 1L),
     jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, NULL, matrix(w), NULL, 1L, NULL, 1L),
     jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, NULL, w, 1L),
     gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, 1L, 1L),
@@ -106,12 +105,12 @@ for (k in names(kernels)) {
 # two designs with their scales
 E <- design_matrix(D, transform(d, x = x + 1))
 J <- w * D - E
-expect_equal(.Call(ns$C_xtx_jac_mult, J, V, NULL, 1L), unname(as.matrix(J)))
+expect_equal(.Call(ns$C_xtx_jac_project, J, NULL, V, NULL, 1L), unname(as.matrix(J)))
 other <- function(...) replace(unclass(J), names(list(...)), list(...))
 small <- design_matrix(~x, d)
 for (x in list(other(scale = w[-1L]), other(scale = 1L), other(scale2 = w[-1L]), other(scale2 = "a"), other(design2 = small),
                other(design2 = D[-1L, ]), other(design = 1), other(design2 = 1))) {
-    for (k in c("jac_mult", "jac_dense", "jac_finite", "gram_sel")) expect_error(kernels[[k]](x), info = k)
+    for (k in c("jac_project", "jac_dense", "jac_finite", "gram_sel")) expect_error(kernels[[k]](x), info = k)
 }
 for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.Call(ns$C_xtx_row_groups, x))
 

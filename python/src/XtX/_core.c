@@ -1226,15 +1226,13 @@ static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int t
 static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
-    xtx_len n = a->X->n;
     xtx_jrows J;
-    jspec_rows(a->X, &J, a->op == 1);
+    jspec_rows(a->X, &J, a->op == 0 || a->op == 1);
     const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
     int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
     case 0:
-        if (a->X->cols) xtx_rows_project(&J, cols, k, a->A, a->K, a->T, (double *)a->out);
-        else xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *)a->out);
+        xtx_rows_project(&J, cols, k, a->A, a->K, a->T, (double *)a->out);
         break;
     case 1:
         xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
@@ -1309,7 +1307,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
-    if (op == 1 && K && G && !X.left.data.count && !X.outer.data.count &&
+    if ((op == 0 || (op == 1 && G)) && K && !X.left.data.count && !X.outer.data.count &&
         product_base(&X, NULL) < 0) goto fail;
     if (p || (op != 1 && op != 6)) {
 	rows_op_job job = {&X, op, K, G, threads_of(nthreads),
@@ -1545,39 +1543,6 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
 /* ------------------------------------------------------------------------
    Finished products (the contraction is in core/contract.c)
    ------------------------------------------------------------------------ */
-
-typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
-static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
-
-/* contract_mult(design, B, threads): X B (n x K), B p x K. */
-static PyObject *py_contract_mult(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *B_o, *out = NULL;
-    PyArrayObject *B = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &B_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    B = as_array(B_o, NPY_FLOAT64, 1, 1);
-    if (!B) goto fail;
-    if (PyArray_DIM(B, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row of B per column of the design"); goto fail; }
-    int K = PyArray_NDIM(B) == 2 ? (int) PyArray_DIM(B, 1) : 1;
-    npy_intp dims[2] = {n, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cmult_job job = {&D->S, (const double *) PyArray_DATA(B), K, threads_of(nthreads),
-			 (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cmult, &job) < 0) goto fail;
-    }
-    Py_XDECREF(B);
-    return out;
-fail:
-    Py_XDECREF(B);
-    Py_XDECREF(out);
-    return NULL;
-}
 
 /* contract_quad_sparse(design): is the row kernel better than the
    tables for diag(X V X')? The same predicate as R's xtx_quad_sparse_rows(). */
@@ -3152,11 +3117,9 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
-static PyObject *plan_ints(const int *x, int n);
-
 static PyObject *py_plan_names(PyObject *self, PyObject *args)
 {
-    PyObject *out = PyTuple_New(3);
+    PyObject *out = PyTuple_New(2);
     for (int t = 0; out && t < 2; t++) {
 	PyObject *d = PyDict_New();
 	if (!d) { Py_CLEAR(out); break; }
@@ -3169,27 +3132,6 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
 	    if (bad) { Py_CLEAR(out); break; }
 	}
 	if (!out) break;
-    }
-    if (!out) return NULL;
-    PyObject *programs = PyDict_New();
-    if (!programs) { Py_DECREF(out); return NULL; }
-    PyTuple_SET_ITEM(out, 2, programs);
-    int code[XTX_PROGRAM_SIZE];
-    for (int i = 0; ; i++) {
-        const char *name = xtx_primitive_name(i);
-        if (!name) break;
-        int n = xtx_primitive_code(i, code);
-        if (n <= 0 || n > XTX_PROGRAM_SIZE) {
-            Py_DECREF(out);
-            return PyErr_Format(PyExc_RuntimeError, "Invalid row program for %s", name);
-        }
-        PyObject *packet = plan_ints(code, n);
-        if (!packet || PyDict_SetItemString(programs, name, packet) < 0) {
-            Py_XDECREF(packet);
-            Py_DECREF(out);
-            return NULL;
-        }
-        Py_DECREF(packet);
     }
     return out;
 }
@@ -3481,7 +3423,7 @@ static PyObject *py_layout_cache(PyObject *self, PyObject *ignored)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, status, G, ordinary;
+    int nd, nc, nodes, nr, threads, status, G;
     xtx_layouts *layouts;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
@@ -3496,8 +3438,7 @@ static void do_rows(void *v)
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
                                 a->nr, a->results, a->out, a->threads,
                                 xtx_group_membership(a->codes,a->designs[0].n,a->G,0),
-                                a->ordinary ? XTX_ROW_ORDINARY : XTX_ROW_STRICT,
-                                a->layouts);
+                                XTX_ROW_STRICT, a->layouts);
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3620,9 +3561,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|OipO", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|OiO", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &job.ordinary, &capsule)) return NULL;
+                          &groups, &job.G, &capsule)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3702,7 +3643,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         }
     }
     row_cache *cache = NULL;
-    if (!job.ordinary && capsule != Py_None) {
+    if (capsule != Py_None) {
         cache = PyCapsule_GetPointer(capsule,"XtX.layouts");
         if (!cache) goto done;
         if (!cache->busy) {
@@ -3712,7 +3653,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     }
     int status = run_core(do_rows, &job);
     if (job.layouts) cache->busy = 0;
-    if (status < 0 || !xtx_row_accepted(job.status, job.ordinary)) goto done;
+    if (status < 0 || job.status != XTX_ROW_OK) goto done;
     for (int i = 0; i < job.nr; i++)
         if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;
@@ -4244,7 +4185,6 @@ static PyMethodDef methods[] = {
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
 
-    {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     /* xrtg */
@@ -4293,7 +4233,7 @@ static PyMethodDef methods[] = {
     /* 6099 */
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
-    {"plan_names", py_plan_names, METH_NOARGS, "Operation kinds, value types, steps and ordinary row programs."},
+    {"plan_names", py_plan_names, METH_NOARGS, "Operation kinds and value types for compiled row programs."},
     {"plan", py_plan, METH_VARARGS, "Compile a closed sequence of row operations and reductions."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},

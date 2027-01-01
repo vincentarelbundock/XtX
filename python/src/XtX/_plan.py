@@ -7,12 +7,10 @@ from typing import NamedTuple
 import numpy as np
 
 from . import _core
-from ._design import Design
-from ._options import n_threads
 from ._remote import RemoteDesign
 from ._structure import _immutable
 
-KIND, TYPE, _PACKETS = _core.plan_names()
+KIND, TYPE = _core.plan_names()
 
 
 class GraphBuilder:
@@ -82,17 +80,6 @@ def _row_operand(x):
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)
 
 
-def _borrow(d):
-    """Bind the local design of a single ordinary row instruction."""
-    if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
-        return None
-    matrix = d._matrix_view()
-    if matrix is not None and matrix.flags.f_contiguous:
-        return (matrix,)
-    # A borrowed column can change even through a read-only view.
-    return (d._core_design(),) if d._verdict() else None
-
-
 def unpack(records, widths, levels, values):
     """Grouped buffers and SQL frames both store Fortran-flat results per row."""
     out = [] if levels is None else [levels]
@@ -132,7 +119,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), shapes=(), ordinary=False, layout_cache=None):
+                *, sources=(), shapes=(), layout_cache=None):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -152,7 +139,7 @@ class RowProgram(NamedTuple):
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         extra = groups[:2] or (None, 1)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, layout_cache)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, layout_cache)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
@@ -163,17 +150,6 @@ class RowProgram(NamedTuple):
         return unpack(records, widths, _copy_labels(levels), values)
 
 
-def primitive(X, op, value):
-    """A single instruction on one ordinary local design."""
-    matrices = _borrow(X)
-    if matrices is None:
-        return None
-    if op == "quadratic":
-        value = value.ravel(order="F")
-    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, n_threads(), ordinary=True)
-    return None if ans is None else ans[0]
-
-
 def decode_rows(ids):
     """Design and input references, one record per reduction, then row instructions."""
     nd, nc, nr, *rest = ids
@@ -181,6 +157,3 @@ def decode_rows(ids):
     records = np.asarray(rest[end:], dtype=np.intc)
     return RowProgram(tuple(rest[:nd]), tuple(rest[nd:end]), records[:4 * nr].reshape(nr, 4),
                       records[4 * nr:].reshape(-1, 3))
-
-
-_PRIMITIVES = {name: decode_rows(packet) for name, packet in _PACKETS.items()}

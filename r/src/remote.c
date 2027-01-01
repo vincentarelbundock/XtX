@@ -296,7 +296,7 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 
 SEXP xtx_graph_names(void)
 {
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
     for (int t = 0; t < 2; t++) {
 	int k, n = 0;
 	for (k = 0; k < 256; k++) n += xtx_plan_name(t, k) != NULL;
@@ -308,21 +308,7 @@ SEXP xtx_graph_names(void)
 	    SET_STRING_ELT(nm, n++, mkChar(xtx_plan_name(t, k)));
 	}
     }
-    int count = 0, code[XTX_PROGRAM_SIZE];
-    while (xtx_primitive_name(count)) count++;
-    SEXP programs = PROTECT(allocVector(VECSXP, count));
-    SEXP names = PROTECT(allocVector(STRSXP, count));
-    for (int i = 0; i < count; i++) {
-        const char *name = xtx_primitive_name(i);
-        int n = xtx_primitive_code(i, code);
-        if (n <= 0 || n > XTX_PROGRAM_SIZE) error("Invalid row program for %s", name);
-        SET_STRING_ELT(names, i, mkChar(name));
-        SEXP packet = SET_VECTOR_ELT(programs, i, allocVector(INTSXP, n));
-        memcpy(INTEGER(packet), code, (size_t)n * sizeof(int));
-    }
-    setAttrib(programs, R_NamesSymbol, names);
-    SET_VECTOR_ELT(out, 2, programs);
-    UNPROTECT(3);
+    UNPROTECT(1);
     return out;
 }
 

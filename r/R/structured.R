@@ -61,14 +61,6 @@ xtx_contr_rows <- function(m, i) {
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
 
-## X %*% B, B a p x K finite matrix.
-xtx_struct_mult <- function(d, B) {
-    if (!is.double(B)) {
-        storage.mode(B) <- "double"
-    }
-    .Call(C_xtx_contract_mult, d, B, design_threads())
-}
-
 ## For wide designs with few nonzeros per row the row kernel avoids
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.

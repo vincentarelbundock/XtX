@@ -1,16 +1,4 @@
-"""Products with a structured design (a port of r/R/structured.R).
-
-Term t of a design has X_t[i, cols_t[u, k]] = N_t(i)[u] C_t[F_t(i), k], with
-F_t(i) the combined level of its factors, N_t(i) the products of its numeric
-columns and C_t the Kronecker product of its contrasts (the first factor
-varying fastest). The C core computes sums of N's within levels (moments)
-and contracts them with the C_t, one factor (mode) at a time
-(core/contract.c), as R does.
-
-Arrays exchanged with the core are column-major (Fortran) and flattened in
-that order, as R's arrays are: a moment table [L, ns, K] is the flat
-vector with L varying fastest.
-"""
+"""Quadratic forms and bounded materialization of a design."""
 
 from __future__ import annotations
 
@@ -21,11 +9,6 @@ QUAD_CAP = _core.TABLE_CAP
 # Rows per chunk of the dense path (products of designs that the structured
 # kernels decline: a non-finite value, a magnitude that could overflow).
 CHUNK = _core.DENSE_CHUNK
-
-
-def mult(D, B):
-    """X B (n x K), B p x K."""
-    return _core.contract_mult(D._core_design(), B, D._threads())
 
 
 def quad(D, V):

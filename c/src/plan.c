@@ -205,21 +205,3 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
     memcpy(out+pos,p.ops,p.nodes*sizeof p.ops[0]);
     return pos+3*p.nodes;
 }
-
-/* Ordinary row maps use the same two inputs as their compiled forms. */
-static const struct { const char *name; int op; } primitives[] = {
-    {"project", XTX_OP_PRODUCT}, {"quadratic", XTX_OP_QUADRATIC}
-};
-
-const char *xtx_primitive_name(int i)
-{
-    return i >= 0 && (size_t)i < sizeof primitives / sizeof *primitives ? primitives[i].name : NULL;
-}
-
-int xtx_primitive_code(int i, int *out)
-{
-    if (!xtx_primitive_name(i) || !out) return 0;
-    const int args[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR};
-    const int graph[] = {primitives[i].op, -1, -2, XTX_OP_MAP, 0};
-    return xtx_plan(5,graph,2,args,1,out,NULL);
-}

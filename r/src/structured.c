@@ -9,75 +9,13 @@
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
-#define USE_FC_LEN_T
 #include <string.h>
 #include <stdint.h>
-#include <float.h>
-#include <math.h>
 #include <limits.h>
 #include <R.h>
 #include <Rinternals.h>
-#include <R_ext/BLAS.h>
 #include "xtx.h"
 #include "structured.h"
-#ifndef FCONE
-# define FCONE
-#endif
-
-/* (s * X) %*% B for a dense-backed design. Scale before the dot
-   product as in R, and give BLAS a block that fits in cache. If R's
-   reference product may need its exceptional-value handling, abandon
-   the partial result and let the caller evaluate the full product. */
-SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
-{
-    if (!isReal(X_) || !isReal(scale_) || !isReal(B_) ||
-        !isMatrix(X_) || !isMatrix(B_)) return R_NilValue;
-    int n = nrows(X_), p = ncols(X_), k = ncols(B_);
-    if (n == 0 || p == 0 || k == 0 || nrows(B_) != p ||
-        (XLENGTH(scale_) != 1 && XLENGTH(scale_) != n)) return R_NilValue;
-    /* Each dot product sums p products. Choose a power of two L so that
-       p * L^2 fits in a double for inputs of magnitude at most L. Partial
-       sums are bounded by j * L^2, exactly representable for integer j <= p. */
-    int p_exp;
-    frexp((double) p, &p_exp);
-    double limit = ldexp(1.0, (DBL_MAX_EXP - p_exp) / 2);
-    const double *B = REAL_RO(B_);
-    for (R_xlen_t j = 0; j < XLENGTH(B_); j++)
-        if (!(fabs(B[j]) <= limit)) return R_NilValue;
-    int ld = xtx_block_rows(p, XTX_BLAS_PANEL);
-    if (ld > n) ld = n;
-    double *buf = (double *) R_alloc((size_t) ld * p, sizeof(double));
-    SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
-    const double *X = REAL_RO(X_), *scale = REAL_RO(scale_);
-    double *Y = REAL(out);
-    int stride = XLENGTH(scale_) != 1;
-    const double one = 1.0, zero = 0.0;
-    int inc = 1;
-    for (R_xlen_t i = 0; i < n; i += ld) {
-        R_CheckUserInterrupt();
-        int nb = n - i < ld ? (int) (n - i) : ld;
-        for (int j = 0; j < p; j++) {
-            const double *x = X + i + (R_xlen_t) n * j;
-            double *col = buf + (R_xlen_t) ld * j;
-            for (int r = 0; r < nb; r++) {
-                double v = scale[(i + r) * stride] * x[r];
-                if (!(fabs(v) <= limit)) {
-                    UNPROTECT(1);
-                    return R_NilValue;
-                }
-                col[r] = v;
-            }
-        }
-        if (k == 1)
-            F77_CALL(dgemv)("N", &nb, &p, &one, buf, &ld, B, &inc,
-                            &zero, Y + i, &inc FCONE);
-        else
-            F77_CALL(dgemm)("N", "N", &nb, &k, &p, &one, buf, &ld, B, &p,
-                            &zero, Y + i, &n FCONE FCONE);
-    }
-    UNPROTECT(1);
-    return out;
-}
 
 /* Copy only the headers and bind live column pointers. The component
    indices, widths and strides stay in the immutable schema. No pointer
@@ -292,21 +230,6 @@ SEXP xtx_response_restore(SEXP a, SEXP mask)
                                    LENGTH(mask), NULL, REAL(out)))
         error("Invalid QR response bands.");
     UNPROTECT(1);
-    return out;
-}
-
-/* ---- finished products (the contraction is in core/contract.c) ---- */
-
-/* X B (n x K), B a p x K double matrix. */
-SEXP xtx_contract_mult(SEXP x, SEXP B_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    if (!isReal(B_) || !isMatrix(B_) || nrows(B_) != S.p) error("non-conformable arguments");
-    int K = ncols(B_);
-    SEXP out = PROTECT(allocMatrix(REALSXP, S.n, K));
-    xtx_core_mult(&S, REAL_RO(B_), K, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
     return out;
 }
 

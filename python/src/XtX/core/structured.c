@@ -1667,43 +1667,6 @@ static void inplace_columns(const sctx *S, const int *inplace, const double *con
     }
 }
 
-void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int nthreads_req, double *o)
-{
-    const sctx S = *Sp;
-    memset(o, 0, sizeof(double) * (size_t) S.n * K);
-    xtx_len nblocks = xtx_block_count(S.n, BLOCK);
-    int nthreads = xtx_worker_count(nthreads_req, nblocks);
-    /* the intercept and single numeric variables are added in place (see
-       mult_inplace()), the other terms through their blocks */
-    int nta = S.nt > 0 ? S.nt : 1;
-    int *inplace = (int *) xtx_alloc(nta, sizeof(int)), nip = 0;
-    for (int t = 0; t < S.nt; t++) nip += inplace[t] = xty_inplace(&S.t[t]);
-    dpart *DP = (dpart *) xtx_alloc(nthreads, sizeof(dpart));
-    tblock **Bk = (tblock **) xtx_alloc(nthreads, sizeof(tblock *));
-    for (int t = 0; t < nthreads; t++) {
-	DP[t] = dense_part(&S, inplace);
-	Bk[t] = alloc_blocks(&S, &DP[t], 0);
-    }
-    double *Pd = dense_tables(&S, &DP[0], ptab, K);
-    const double **xs = (const double **) xtx_alloc(at_least_one(nip), sizeof(double *));
-    double *cs = (double *) xtx_alloc(nip > 0 ? (size_t) nip * K : 1, sizeof(double));
-    if (nip) inplace_columns(&S, inplace, ptab, K, xs, cs);
-    xtx_len b;
-    int blas = nthreads > 1 && Pd ? xtx_blas_begin() : 0;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-    for (b = 0; b < nblocks; b++) {
-	int th = xtx_thread_id();
-	xtx_len i0 = b * BLOCK;
-	int nb = (int) (S.n - i0 < BLOCK ? S.n - i0 : BLOCK);
-	for (int k = 0; k < K && nip > 0; k++)
-	    mult_inplace(xs, cs + (size_t) nip * k, nip, o + i0 + (xtx_len) k * S.n, i0, i0 + nb);
-	if (nip < S.nt) mult_rows(&S, &DP[th], Bk[th], ptab, Pd, K, i0, nb, o + i0, S.n);
-    }
-    if (nthreads > 1 && Pd) xtx_blas_end(blas);
-}
-
 /* X b and X'g for blocks of rows that the caller visits (tiles.c): the
    panels of the projection for the callback score. */
 struct xtx_row_pass {

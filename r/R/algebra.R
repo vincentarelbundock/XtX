@@ -208,15 +208,6 @@ xtx_matrix_term <- function(x) {
         nrow(z) == x$n && ncol(z) == length(s$xnames)) z
 }
 
-## A single coefficient vector shares the projection with prepared calls.
-xtx_projection <- function(x, v) {
-    if (is.object(v) || !identical(getOption("matprod"), "default") || xtx_is_comb(x)) return(NULL)
-    if (!(is.double(v) || is.integer(v)) || (!is.null(dim(v)) && (!is.matrix(v) || ncol(v) != 1L))) return(NULL)
-    out <- xtx_primitive(x, "project", v)
-    if (!is.null(out)) dim(out) <- c(length(out), 1L)
-    out
-}
-
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
@@ -227,49 +218,40 @@ xtx_mult <- function(x, beta) {
     } else {
         checkmate::assert_numeric(beta, len = p, finite = TRUE, any.missing = FALSE)
     }
-    out <- xtx_projection(x, beta)
-    if (!is.null(out)) {
-        if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
-        return(out)
-    }
-    B <- beta
-    if (!is.matrix(B)) {
-        B <- matrix(B, ncol = 1L)
-    }
-    storage.mode(B) <- "double"
-    ## Scale into a small BLAS buffer before multiplying, preserving the
-    ## rounding of each scaled entry even for nearly cancelling columns.
-    if (
-        is.null(x$design2) &&
-            is.double(x$scale) &&
-            identical(x$design$path, "dense") &&
-            is.double(x$design$dense) &&
-            !is.object(x$design$dense) &&
-            !is.object(B) &&
-            identical(getOption("matprod"), "default")
-    ) {
-        out <- .Call(C_xtx_scaled_dense_mult, x$design$dense, x$scale, B)
-        if (!is.null(out)) {
-            if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
-            return(out)
+    if (!is.double(beta)) storage.mode(beta) <- "double"
+    if (!is.null(dim(beta)) && !is.matrix(beta)) dim(beta) <- c(p, 1L)
+    xtx_project(x, beta)
+}
+
+## Full and selected columns use one projection. Keep repeated positions
+## separate and let R resolve the missing payload of exceptional rows.
+xtx_project <- function(x, B) {
+    P <- xtx_unsub(x)
+    cols <- xtx_sub_cols(x)
+    default <- identical(getOption("matprod"), "default")
+    rows <- NULL
+    if ((default || is.null(cols)) && jac_kernel_ok(P, dense = default)) {
+        ## Direct designs need no preliminary search for repeated rows.
+        ## The row reader can still reuse combinations and explicit groups.
+        g <- NULL
+        if (is.null(cols) && (xtx_is_comb(P) || isTRUE(getOption("xtx.dedup"))) && jac_kernel_ok(P)) {
+            J <- as_jac(P)
+            g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * NCOL(B))
         }
+        out <- .Call(C_xtx_jac_project, P, cols, B, g$first, design_threads())
+        if (!is.null(g)) out <- out[g$map, , drop = FALSE]
+        if (anyNA(out)) rows <- which(rowSums(is.na(out)) > 0)
+    } else if (is.null(cols)) {
+        out <- unname(as.matrix(P) %*% B)
+    } else {
+        out <- matrix(0, nrow(P), NCOL(B))
+        rows <- seq_len(nrow(P))
     }
-    out <- NULL
-    if (!is.null(st <- xtx_struct_single(x)) && xtx_safe_product(B)) {
-        out <- xtx_struct_mult(st$design, B)
-    }
-    if (is.null(out)) {
-        J <- as_jac(x)
-        if (!jac_kernel_ok(J)) {
-            out <- xtx_jac_matrix(J) %*% B
-        } else {
-            g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
-            out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
-            if (!is.null(g)) out <- out[g$map, , drop = FALSE]
-        }
-    }
-    out <- unname(out)
-    if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+    if (length(rows)) xtx_sub_blocks(x, rows, function(r, Xc, pos) {
+        if (!is.null(cols)) Xc <- Xc[, cols, drop = FALSE]
+        out[r, ] <<- Xc %*% B
+    }, output_width = NCOL(B))
+    if (!is.null(colnames(B))) colnames(out) <- colnames(B)
     out
 }
 
@@ -1212,8 +1194,8 @@ xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
     out
 }
 
-## Structured prediction and quadratic forms operate on an unscaled
-## design. A row scale must round each entry before either operation.
+## Structured quadratic forms operate on an unscaled design. A row
+## scale must round each entry before the quadratic form.
 xtx_struct_single <- function(J) {
     if (!is.null(J$design2) || !is.null(J$scale) || !is.null(J$outer)) return(NULL)
     if (xtx_struct_ok(J[["design"]] %||% J, sums = TRUE)) as_jac(J)

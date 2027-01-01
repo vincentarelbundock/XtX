@@ -10,7 +10,7 @@ SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_snapshot(SEXP);
 SEXP xtx_dense_snapshot(SEXP, SEXP);
-SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_rows_sql(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_sweep(SEXP, SEXP, SEXP, SEXP);
@@ -56,13 +56,11 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_snapshot", (DL_FUNC) &xtx_snapshot, 1},
     {"xtx_dense_snapshot", (DL_FUNC) &xtx_dense_snapshot, 2},
-    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 9},
+    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 8},
     {"xtx_c_rows_sql", (DL_FUNC) &xtx_c_rows_sql, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
-    {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
-    {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 4},
-    {"xtx_jac_project", (DL_FUNC) &xtx_jac_project, 4},
+    {"xtx_jac_project", (DL_FUNC) &xtx_jac_project, 5},
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 7},
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 5},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 4},
@@ -92,7 +90,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
     /* 3fya */
-    {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
     {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 4},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 1},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 1},

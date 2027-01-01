@@ -1854,6 +1854,70 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);
 }
 
+/* Multiple dense projections are a rectangular product with the
+   rows of X as left vectors. Pack only a panel of those vectors so
+   GEMM and its error screen can share the very same operands. */
+static int dense_projection(const xtx_row_design *d, const double *b, int k,
+                            int threads, double *out)
+{
+    int p = d->p, rows = xtx_block_rows((xtx_len)p+k,XTX_BLAS_PANEL);
+    if (rows > d->n) rows = (int)d->n;
+    void *mark = xtx_mark();
+    double *panel = xtx_alloc((xtx_len)rows*p,sizeof(double));
+    double *z = xtx_alloc((xtx_len)rows*k,sizeof(double));
+    xtx_row_design right = {.matrix=b,.n=p,.p=k};
+    int ok = 1;
+    for (xtx_len start = 0; start < d->n; start += rows) {
+        if (xtx_check_interrupt) xtx_check_interrupt();
+        int m = d->n-start < rows ? (int)(d->n-start) : rows;
+        for (int j = 0; j < p; j++) {
+            const double *x = d->matrix+start+d->n*j;
+            for (int i = 0; i < m; i++) panel[j+(xtx_len)i*p] = x[i];
+        }
+        xtx_row_design left = {.matrix=panel,.n=p,.p=m};
+        int status = dense_product(&left,&right,NULL,threads,z);
+        if (!xtx_row_accepted(status,1)) { ok = 0; break; }
+        for (int j = 0; j < k; j++)
+            memcpy(out+start+j*d->n,z+(xtx_len)j*m,m*sizeof(double));
+    }
+    xtx_release(mark);
+    return ok;
+}
+
+/* Share the decoder across directions, in the same bounded instruction
+   batches as a prepared program. The input and output strides swap for
+   the adjoint. Only the final shape distinguishes a map from a score. */
+int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
+                       int k, int threads, double *out)
+{
+    if (d->matrix && !transpose && k > 1)
+        return dense_projection(d,b,k,threads,out);
+    xtx_len in = transpose ? d->n : d->p, result = transpose ? d->p : d->n;
+    xtx_row_input inputs[XTX_EXPR_MAX];
+    int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
+    double *dest[XTX_EXPR_MAX];
+    for (int first = 0; first < k; ) {
+        int nr = k-first < XTX_EXPR_MAX ? k-first : XTX_EXPR_MAX;
+        for (int j = 0; j < nr; j++) {
+            int pos = first+j;
+            inputs[j] = (xtx_row_input){b+in*pos,NULL,in};
+            int op[] = {transpose ? XTX_EXPR_INPUT : XTX_EXPR_ETA,transpose ? j : 0,transpose ? -1 : j};
+            int record[] = {j,transpose ? 0 : XTX_ROW_OUTPUT,-1,j};
+            memcpy(ops+3*j,op,sizeof(op));
+            memcpy(results+XTX_RESULT_WORDS*j,record,sizeof(record));
+            dest[j] = out+result*pos;
+        }
+        void *mark = xtx_mark();
+        int status = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
+                                     xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
+        xtx_release(mark);
+        if (!xtx_row_accepted(status,1)) return 0;
+        first += nr;
+        if (first < k && xtx_check_interrupt) xtx_check_interrupt();
+    }
+    return 1;
+}
+
 /* A diagonal has the shape and storage of a score. Its second factor
    is the same entry, including during exact and exceptional replay. */
 void xtx_reduce_diagonal(xtx_row_design d, const double *w, int threads, double *out)

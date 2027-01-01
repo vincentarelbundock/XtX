@@ -1141,7 +1141,7 @@ xtx_p_quad <- function(x, V) {
         ## entries before multiplication when V is nonsymmetric.
         if (!is.null(st) && xtx_safe_product(V)) {
             q <- if (xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) {
-                xtx_primitive(st$design, "quadratic", V)
+                return(.Call(C_xtx_jac_quad, J, NULL, V, NULL, design_threads()))
             } else if (xtx_struct_ok(st$design)) {
                 xtx_struct_quad(st$design, V)
             }
