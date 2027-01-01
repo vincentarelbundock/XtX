@@ -135,8 +135,8 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         n = len(valid)
     if n is None or not 0 <= integer(n) <= np.iinfo(np.int32).max:
         raise ValueError("Give the number of rows, `n`, or the rows to keep as a boolean vector, `valid`.")
-    index = np.arange(n) if valid is None or valid.all() else np.flatnonzero(valid)
-    builder = Builder(len(index))
+    index = None if valid is None or valid.all() else np.flatnonzero(valid)
+    builder = Builder(integer(n) if index is None else len(index))
     buffers, requests, domains, extents, grouped = {}, [], {}, {}, set()
     orders = ()
 
@@ -151,16 +151,16 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         if mask is np.ma.nomask:
             mask = None
         elif kinds == "iu":
-            if (mask if len(index) == n else mask[index]).any():
+            if (mask if index is None else mask[index]).any():
                 raise ValueError("Retained rows cannot have masked `codes`.")
             mask = None
         # Keep both original views alive until construction finishes. Two
         # masks can make the same data represent different numerical inputs.
         key = (_view(a), None if mask is None else _view(mask))
         if key not in buffers:
-            kept = a if len(index) == n else a[index]
+            kept = a if index is None else a[index]
             if mask is not None:
-                selected = mask if len(index) == n else mask[index]
+                selected = mask if index is None else mask[index]
                 kept = _immutable(floats(np.ma.array(kept, mask=selected, copy=False), what))
             buffers[key] = (kept, a, mask)
         return key
@@ -198,9 +198,9 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             codes._check_rows(n, orders)
             if extent is not None and codes.G != extent:
                 raise ValueError(f"`blocks[{k}]`: `encoding` must have one row per group.")
-            raw = codes._sum_codes() if len(index) == n else codes.codes
+            raw = codes._sum_codes() if index is None else codes.codes
             code_key = ("groups", register(raw, "iu", "`codes` must hold one integer"), codes.G)
-            if len(index) != n and code_key not in domains and kept(code_key[1]).min(initial=1) < 1:
+            if index is not None and code_key not in domains and kept(code_key[1]).min(initial=1) < 1:
                 raise ValueError("The retained rows include observations without a group.")
             extent = codes.G
             if codes not in grouped:
@@ -240,7 +240,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                 key = ("n", tuple(values[i] for i in indices))
                 component = builder.get(key)
                 if component is None:
-                    component = builder.numeric(key, [kept(k) for k in key[1]], owned=len(index) != n)
+                    component = builder.numeric(key, [kept(k) for k in key[1]], owned=index is not None)
                 parts.append(component)
             if code_key is not None:
                 codes, domain, remap = partitions[code_key]
@@ -261,14 +261,16 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             start = end
     result = Design(structure=builder.finish(index=None))
     if orders:
-        result._inherit_orders(orders, index if len(index) != n else None)
-    if len(index) != n and result._row_selection is None:
+        result._inherit_orders(orders, index)
+    if index is not None and result._row_selection is None:
         result._row_selection = _immutable(index)
     if result.index is None:
         # A grouping may have been made on an earlier gather. Keep
         # positions in that original design, without inventing labels.
-        positions = index if result._row_selection is None else result._row_selection
-        result.index = result._structure.index = result._positions = _immutable(positions)
+        if result._row_selection is None:
+            del result.index  # implicit 0..n-1 until the display index is requested
+        else:
+            result.index = result._structure.index = result._positions = _immutable(result._row_selection)
     return result
 
 

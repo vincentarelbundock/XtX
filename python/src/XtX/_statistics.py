@@ -68,8 +68,16 @@ def _local(x, stat, by, weights):
         out = _core.stat_design(x._core_design(), stat, codes, G, n_threads())
     if out is None:
         state = _core.stat_new(stat, G, x.p, n_threads())
-        # Reuse one bounded expansion across passes. Stream larger designs.
-        blocks = tuple(_chunks(x)) if moments and x.n <= _core.block_rows(x.p) else None
+        # A native column block needs no conversion. Let each worker finish
+        # its column before moving to the next set of group accumulators.
+        # Hold a private view across passes, with the same row order as the
+        # bounded expansions used for every other representation.
+        matrix = x._matrix_view() if isinstance(x, Design) else None
+        if (type(matrix) is np.ndarray and matrix.dtype == np.float64 and matrix.size
+                and matrix.flags.f_contiguous and matrix.flags.aligned and (w is None or w.flags.aligned)):
+            blocks = ((0, x.n, matrix.view()),)
+        else:
+            blocks = tuple(_chunks(x)) if moments and x.n <= _core.block_rows(x.p) else None
         while out is None:
             for i, j, a in blocks if blocks is not None else _chunks(x):
                 _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])

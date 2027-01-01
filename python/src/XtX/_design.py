@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import Any
 from uuid import uuid4
 
@@ -139,6 +140,12 @@ class _LocalMatrix(MatrixProtocol):
 
     n: int
     p: int
+
+    @cached_property
+    def index(self):
+        # Only unlabelled, ungathered blocks leave index unset. Explicit
+        # None (e.g. a plain matrix) and supplied labels shadow this default.
+        return vars(self).setdefault("_positions", _immutable(np.arange(self.n)))
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -410,6 +417,11 @@ class Design(_LocalMatrix):
     # an explicit replacement, even a numeric array, real row labels.
     _positions = None
 
+    @property
+    def _labels(self):
+        index = vars(self).get("index")
+        return None if index is self._positions else index
+
     def __init__(self, structure: Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
                  dtypes: list[np.dtype] | None = None, backend: Any = None):
@@ -477,8 +489,11 @@ class Design(_LocalMatrix):
             self._dense = _immutable(self._dense)
         # Reattach only generated positions to the restored immutable
         # array. An explicit replacement index supplies observation labels.
-        if self.index is not None and self.index is self._positions:
-            self.index = self._positions = self._structure.index
+        if self._positions is not None and vars(self).get("index") is self._positions:
+            if self._structure.index is None:
+                del self.index, self._positions
+            else:
+                self.index = self._positions = self._structure.index
         if self._row_selection is not None:
             kept = self._structure.kept if self._structure is not None else None
             self._row_selection = kept if kept is not None else _immutable(self._row_selection)
@@ -833,7 +848,7 @@ class Design(_LocalMatrix):
         out = object.__new__(Design)
         out.__dict__.update(self.__dict__)
         out._scale = None
-        if index is not None and self.index is self._positions:
+        if index is not None and self._labels is None:
             # A labelled scale may be the only source of observation
             # labels. Subsequent products and grouped sums must check it.
             out.index = index
@@ -848,20 +863,22 @@ class Design(_LocalMatrix):
     def _rows(self, rows: np.ndarray) -> "Design":
         """The unscaled design of the rows ``rows`` (valid positions)."""
         base = self._unscaled()
-        index = base.index
-        if index is not None and hasattr(index, "take"):
+        source = base._row_selection
+        selected = _immutable(rows if source is None else source[rows])
+        index = vars(base).get("index")
+        if "index" not in vars(base):
+            index = selected
+        elif index is not None and hasattr(index, "take"):
             index = index.take(rows)
         elif index is not None:
             index = None
-        source = base._row_selection
-        selected = _immutable(rows if source is None else source[rows])
         if base._structure is None:
             out = Design._owned_dense(base._dense.T.take(rows, axis=1).T, names=base.columns, spec=base.model_spec,
                                       index=index, dtypes=base._dtypes, backend=base._backend)
         else:
             out = Design(structure=base._structure.map_buffers(lambda b: b.array[rows], n=len(rows), index=index,
                                                               kept=selected))
-        if base.index is not None and base.index is base._positions:
+        if index is not None and base._labels is None:
             out._positions = out.index
         out._row_origin = base._row_origin
         out._row_selection = selected

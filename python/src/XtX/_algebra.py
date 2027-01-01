@@ -322,7 +322,8 @@ class DesignCombination(_LocalMatrix):
         self._parts = ((d1, s1), (d2, s2))
         self.n, self.p = d1.n, d1.p
         self.columns = list(d1.columns)
-        self.index = d1.index
+        if "index" in vars(d1):
+            self.index = d1.index
         self.model_spec = d1.model_spec
         # The joint row is rounded before any outer multiplier.
         if not _checked and outer is not None:
@@ -438,7 +439,8 @@ class DesignColumns(_LocalMatrix):
         self._cols = np.array(cols, dtype=np.intp, order="C", copy=True)
         self.n, self.p = parent.n, len(self._cols)
         self.columns = [parent.columns[c] for c in self._cols]
-        self.index = parent.index
+        if "index" in vars(parent):
+            self.index = parent.index
         self.model_spec = parent.model_spec
         self._bad_rows: np.ndarray | None = None
 

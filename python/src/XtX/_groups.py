@@ -223,7 +223,7 @@ def _local_partition(by, x, orders, *, need_counts=False):
         # For matched or restored groups the first count also detects
         # unmatched rows. Do it before requesting the complete codes.
         counts = by._sizes() if need_counts else None
-        return by._sum_codes(), by.G, by.levels, counts
+        return by._sum_codes(), by.G, by, counts
     codes, G, labels, counts = _by_partition(by, x, orders)
     return codes, G, {"by": labels}, counts
 
@@ -345,7 +345,7 @@ def _row_orders(x):
         # Composed columns retain the row identity of each contributor.
         # A block's generated offsets are positional. A replacement
         # index, including a NumPy array, supplies real labels.
-        index = None if x.index is getattr(x, "_positions", None) else x.index
+        index = x._labels
         own = _RowOrder(x._row_origin, x._row_selection, index, x._row_source)
         return (own, *x._other_orders)
     if isinstance(x, np.ndarray):
@@ -879,14 +879,20 @@ class GroupStatistics:
         The group of each row: its label, or the tuple of its labels for several key variables.
     """
 
-    def __init__(self, values: np.ndarray, columns: list[str], levels: dict[str, np.ndarray] | None):
+    def __init__(self, values: np.ndarray, columns: list[str], levels: dict[str, np.ndarray] | Groups | None):
         self.values = values
         self.columns = list(columns)
-        self._levels = levels
+        # A grouping already owns a detached snapshot. Keep just the keys,
+        # never its membership or design. Numeric consumers need no copy.
+        self._shared_levels = isinstance(levels, Groups)
+        self._levels = levels._levels if self._shared_levels else levels
 
     @property
     def levels(self):
         """The group of each row: one array per key variable (``"by"`` for an unnamed one)."""
+        if self._shared_levels:
+            self._levels = _level_snapshot(self._levels)
+            self._shared_levels = False
         return self.values.g.levels if self._levels is None else self._levels
 
     @property
