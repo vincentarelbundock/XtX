@@ -191,10 +191,15 @@ def flatten(result):
     return arrays[0] if len(arrays) == 1 else np.concatenate(arrays)
 
 
-def measure(folder, mode, op, call, reps):
+def measure(folder, mode, op, call, reps, meter):
     start = perf_counter_ns()
     warm = call()
     pilot = perf_counter_ns() - start
+    if meter is not None:
+        del warm
+        result, peak, allocated = meter(call)
+        print(mode, op, peak, allocated, sep="\t", flush=True)
+        return
     expected = flatten(warm)
     del warm
     if not np.isfinite(expected).all():
@@ -224,14 +229,18 @@ def main():
     else:
         raise ValueError(f"Unknown method {method}")
     modes = ("ready", "build") if mode == "both" else (mode,)
-    if not (n > p >= 16 and threads >= 1 and reps >= 1 and set(modes) <= {"ready", "build"}):
+    if not (n > p >= 16 and threads >= 1 and reps >= 0 and set(modes) <= {"ready", "build"}):
         raise ValueError("Invalid panel dimensions, thread count, repetitions or mode")
+    meter = None
+    if reps == 0:
+        from memory import heap_meter
+        meter = heap_meter()
     prepare = workload(folder, layout, n, p, XtX)
     for kind in modes:
         gc.collect()
         for op in ops.split(","):
             call = prepare(op) if kind == "ready" else lambda op=op: prepare(op)()
-            measure(folder, kind, op, call, reps)
+            measure(folder, kind, op, call, reps, meter)
             del call
 
 

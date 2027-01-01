@@ -11,7 +11,7 @@ reps <- as.integer(args[6L])
 method <- args[7L]
 modes <- if (args[8L] == "both") c("ready", "build") else args[8L]
 ops <- strsplit(args[9L], ",", fixed = TRUE)[[1L]]
-stopifnot(n > p, p >= 16L, threads >= 1L, reps >= 1L, method %in% c("base-r", "xtx-r"),
+stopifnot(n > p, p >= 16L, threads >= 1L, reps >= 0L, method %in% c("base-r", "xtx-r"),
           all(modes %in% c("ready", "build")), length(ops) > 0L)
 options(xtx.threads = threads, contrasts = c("contr.treatment", "contr.poly"))
 xtx <- method == "xtx-r"
@@ -147,11 +147,22 @@ prepare <- function(op) {
     )
 }
 
+if (reps == 0L) {
+    source(Sys.getenv("XTX_HEAP_R"))
+    meter <- heap_meter()
+}
+
 measure <- function(mode, op) {
     run <- if (mode == "build") function() prepare(op)() else prepare(op)
     start <- clock()
     warm <- run()
     pilot <- clock() - start
+    if (reps == 0L) {
+        rm(warm)
+        ans <- meter(run)
+        cat(sprintf("%s\t%s\t%.0f\t%.0f\n", mode, op, ans$peak, ans$allocated))
+        return(invisible(NULL))
+    }
     if (op == "sparse") warm <- as.matrix(warm)
     check <- if (is.list(warm)) unlist(warm, use.names = FALSE) else as.double(warm)
     stopifnot(length(check) > 0L, all(is.finite(check)))

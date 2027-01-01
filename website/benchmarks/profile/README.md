@@ -10,6 +10,11 @@ keep multiple builds, change `final` to a new name when building and pass
 `--archive NAME` to the runner. It checks the archived source manifest before
 measuring.
 
+The memory workers also need a C compiler and a stats-enabled jemalloc
+with the thread peak counters (tested with 5.4.0). Set `XTX_JEMALLOC`
+to its absolute shared library path if `libjemalloc.so.2` is outside
+the library search path. The driver loads it only for heap profiling.
+
 ```sh
 ulimit -c 0
 python/.venv/bin/python website/benchmarks/profile/run.py --smoke
@@ -80,6 +85,29 @@ Full logistic and Poisson fits start at zero, penalize every coefficient includi
 intercept with unit ridge, and require the maximum absolute Newton update to
 fall below 1e-8 within 40 iterations. See the operation descriptions in
 `run.py` and the implementations in `panel.R` and `panel.py`.
+
+## Memory
+
+The Memory view shows the extra peak heap on the thread that calls R
+or Python. Hover for that peak, cumulative allocations and median time.
+Each measurement comes from one extra call in a separate process with
+the same inputs and thread budget. The worker warms the operation, drops
+the result and collects garbage. It then resets jemalloc's thread peak
+and runs once with the result still live when it reads the counters.
+Run excludes the prebuilt design. Build + Run includes construction.
+
+- `peak_bytes` uses `thread.peak.read` after `thread.peak.reset`. It measures
+  the largest increase in live allocated bytes over that interval.
+- `allocated_bytes` is the increase in `thread.allocated`. Repeatedly
+  allocating and freeing a buffer can raise this total far above the peak.
+
+Both use allocator size classes. Small calls can report zero when the
+runtime reuses its own storage. Releases of earlier allocations can reduce
+the measured peak. The counters exclude worker threads, stack space,
+direct memory mappings and memory already held by the language runtime.
+R and Python use different garbage collection and pooling strategies.
+Compare methods within a language. For whole-process high-water marks,
+see the [main comparison](../../../notes/architecture/study/compare.py).
 
 ## Reading the numbers
 

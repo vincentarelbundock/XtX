@@ -14,6 +14,7 @@ for var in ("OPENBLAS_NUM_THREADS", "BLIS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_
     os.environ[var] = "1"
 import numpy as np
 from fixtures import generate
+from memory import worker_env
 from launch import PY, run
 
 SEED, GROUPS, REPS = 4601, 64, 3
@@ -75,7 +76,9 @@ def metadata():
     return dict(revision=(BUILD / "rev").read_text().strip(), sourceHash=digest(manifest),
                 box=cpu, platform=f"{platform.system()} {platform.release()}",
                 threads=list(CPUS), blas="matched", cpus=CPUS, groups=GROUPS, reps=REPS, extra=EXTRA, seed=SEED,
-                timing="Median milliseconds per call across three or nine batches.")
+                timing="Median milliseconds per call across three or nine batches.",
+                memory="One warm call in a separate process. Peak extra and cumulative heap bytes "
+                       "on the calling thread, measured with jemalloc.")
 
 
 def fixtures(folder, n, p, layout):
@@ -120,11 +123,27 @@ def thread_env(threads):
                 MKL_DYNAMIC="FALSE", NUMEXPR_NUM_THREADS=str(threads))
 
 
-def panel(folder, layout, n, p, method, ops, reps, threads, *, baseline=False):
+def worker(folder, layout, n, p, method, ops, reps, threads, extra=None):
     cmd = ["Rscript", "--vanilla", HERE / "panel.R"] if method.endswith("-r") else [PY, HERE / "panel.py"]
     args = [folder, layout, n, p, threads, reps, method, "both", ",".join(ops)]
-    output = run(BUILD.name, cmd + args, threads, blas=threads, cpus=CPUS[threads],
-                 extra=thread_env(threads))
+    return run(BUILD.name, cmd + args, threads, blas=threads, cpus=CPUS[threads],
+               extra={**thread_env(threads), **(extra or {})})
+
+
+def memory_panel(folder, layout, n, p, method, ops, threads, rows, env):
+    pending = {(r["mode"], r["op"]): r for r in rows}
+    output = worker(folder, layout, n, p, method, ops, 0, threads, env)
+    for line in output.splitlines():
+        mode, op, peak, allocated = line.split("\t")
+        if not 0 <= int(peak) <= int(allocated):
+            raise ValueError(line)
+        pending.pop((mode, op)).update(peak_bytes=int(peak), allocated_bytes=int(allocated))
+    if pending:
+        raise ValueError(f"Missing heap measurements: {pending.keys()}")
+
+
+def panel(folder, layout, n, p, method, ops, reps, threads, *, baseline=False):
+    output = worker(folder, layout, n, p, method, ops, reps, threads)
     samples = {}
     for line in output.splitlines():
         mode, op, rep, batch, ms = line.split("\t")
@@ -221,10 +240,12 @@ def main():
             print(line, file=f)
 
     meta = metadata()
+    profile = worker_env(work)
     sources = [Path(__file__), HERE / "panel.R", HERE / "panel.py", STUDY / "fixtures.py",
+               HERE / "memory.c", HERE / "memory.R", HERE / "memory.py",
                STUDY / "launch.py", BUILD / "lib/XtX/libs/XtX.so",
                next((BUILD / "src/python/src/XtX").glob("_core*.so"))]
-    key = json.dumps([meta, *map(digest, sources)])
+    key = json.dumps([meta, profile["LD_PRELOAD"], *map(digest, sources)])
     cache = work / hashlib.sha256(key.encode()).hexdigest()
     log(f"Build {meta['revision']} cache {cache.name}")
     rows = []
@@ -249,6 +270,7 @@ def main():
             ops = PILOT if n == 1_000_000 else IDS
             checked = panel(folder, layout, n, p, method, ops, REPS, threads, baseline=method == "base-r")
             confirm(folder, layout, n, p, method, checked, threads)
+            memory_panel(folder, layout, n, p, method, ops, threads, checked, profile)
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(checked, allow_nan=False))
             temp.replace(path)
