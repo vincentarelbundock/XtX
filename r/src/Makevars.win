@@ -5,8 +5,8 @@ CORE_OBJECTS = core/tiles.o core/reduce.o core/exact.o core/cells.o core/structu
 OBJECTS = stat_kernel.o cells.o tiles.o fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
-# -ffp-contract=off: no fused multiply-add, results bit for bit those of R
-PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS) -ffp-contract=off
+# Compensation uses the same rounded product in both parts.
+PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS) -ffp-contract=off -DXTX_NO_CONTRACTION=1
 PKG_LIBS = $(SHLIB_OPENMP_CFLAGS) $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 
 # Every object depends on the headers (the core's term structure is shared):

@@ -331,6 +331,22 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
     }
 }
 
+/* A pair of indicators contributes its weight without a multiplication.
+   A unit weight counts rows. Up to 2^53 every partial count is exact.
+   The common bound already requires replay well before that limit. */
+static inline void add_moment(xtx_dot *s, const double *w, const double *u, const double *v, int i)
+{
+    if (u || v) {
+        xtx_dot_add(s,w ? w[i] : 1,u ? u[i] : 1,v ? v[i] : 1);
+    } else if (w) {
+        xtx_dot leaf = {w[i],0,fabs(w[i])};
+        xtx_dot_merge(s,&leaf);
+    } else {
+        s->sum += 1;
+        s->magnitude = s->sum;
+    }
+}
+
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
                            const xtx_len *slots)
@@ -346,18 +362,15 @@ static void column_product(const row_panel *x, const row_panel *y,
             const int *index = a->index ? a->index : b->index;
             for (int i = 0; i < m; i++) {
                 int k = index[i]+cell.full;
-                if (k >= 0) xtx_dot_add(dst+k,w[i],u ? u[i] : 1,v ? v[i] : 1);
+                if (k >= 0) add_moment(dst+k,w,u,v,i);
             }
         } else if (!a->index && !b->index) {
-            xtx_dot sum = *dst;
-            for (int i = 0; i < m; i++)
-                xtx_dot_add(&sum,w[i],u ? u[i] : 1,v ? v[i] : 1);
-            *dst = sum;
+            xtx_dot_block(dst,w,u,v,m);
         } else {
             xtx_len rows = cell_width(a);
             for (int i = 0; i < m; i++) {
                 int l = a->index[i]+a->full, r = b->index[i]+b->full;
-                if (l >= 0 && r >= 0) xtx_dot_add(dst+l+rows*r,w[i],u ? u[i] : 1,v ? v[i] : 1);
+                if (l >= 0 && r >= 0) add_moment(dst+l+rows*r,w,u,v,i);
             }
         }
     }
@@ -711,13 +724,12 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                             xtx_dot_add(cells+xtx_group_at(p->by,at+i),w[i],col[i],1);
                         }
                     } else {
-                        xtx_dot sum = *cells;
-                        for (int i = 0; i < m; i++) xtx_dot_add(&sum,w[i],col[i],1);
-                        *cells = sum;
+                        xtx_dot_block(cells,w,col,NULL,m);
                     }
                 }
             } else if (p->route[k] == MAPPED) {
-                column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,w,dst,at,m,p->slots[k]);
+                const double *scale = p->ops[3*r[3]] == XTX_EXPR_ONE ? NULL : w;
+                column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,scale,dst,at,m,p->slots[k]);
             } else {
                 row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
                 row_product(p,panels,k,at,m,w,strip);
@@ -873,8 +885,7 @@ static void repair_cells(void *ctx, int worker, xtx_len start, xtx_len end, int 
         xtx_len pos = r->cell[k], i = pos%p, j = pos/p;
         const double *x = r->a->matrix+i*n, *y = r->b->matrix+j*n;
         xtx_dot sum = {0};
-        for (xtx_len t = 0; t < n; t++)
-            xtx_dot_add(&sum,r->w ? r->w[t] : 1,x[t],y[t]);
+        xtx_dot_block(&sum,r->w,x,y,n);
         double z = xtx_dot_value(&sum,r->scale);
         if (isnan(z)) z = xtx_exact_dot(r->w,x,y,n);
         r->out[pos] = z;

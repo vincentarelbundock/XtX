@@ -8,9 +8,11 @@ numpy = dependency('numpy')
 openmp = dependency('openmp', required: get_option('openmp'))
 # dlopen() and dlsym(): in a library of their own before glibc 2.34
 dl = dependency('dl', required: false)
-# No fused multiply-add contraction: the core's results are R's bit for bit
-# (MSVC does not contract by default and has no such flag).
-add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-contract=off'), language: 'c')
+# Without contraction control the core explicitly rounds each product
+# before adding it to a compensated sum.
+if meson.get_compiler('c').has_argument('-ffp-contract=off')
+  add_project_arguments('-ffp-contract=off', '-DXTX_NO_CONTRACTION=1', language: 'c')
+endif
 
 # The shared C core: src/XtX/core is a copy of c/ at the root of the
 # repository (`make sync` there), so that the sdist builds on its own.

@@ -5,9 +5,8 @@ CORE_OBJECTS = core/tiles.o core/reduce.o core/exact.o core/cells.o core/structu
 OBJECTS = stat_kernel.o cells.o tiles.o fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
-# The OpenMP flags below, and -ffp-contract=off (no fused multiply-add:
-# results bit for bit those of R) where the compiler has it, are filled in
-# by ../configure
+# configure selects OpenMP and, where available, disables contraction
+# so that compensation uses the rounded product in both parts.
 PKG_CFLAGS = @OPENMP_CFLAGS@ @FP_CFLAGS@
 PKG_LIBS = @OPENMP_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 

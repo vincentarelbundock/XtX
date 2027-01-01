@@ -205,14 +205,6 @@ static void stat_range(int op, const int *codes, xtx_len m, const double *x, dou
 #undef EACH_VALUE
 }
 
-/* a + b = the sum returned + *e, exactly (Knuth) */
-static inline double two_sum(double a, double b, double *e)
-{
-    *e = 0;
-    XTX_TWO_SUM(double,a,*e,b);
-    return a;
-}
-
 /* The passes over the rows of var and sd.  The sums of a run of rows of one
    group stay in registers: sorted rows, or no groups.  With `again`, only
    the groups with SHRINK, whose sums were out of range: every value is
@@ -233,8 +225,8 @@ static inline void stat_mean(const int *codes, xtx_len m, const double *x, const
 	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
 	    if (!*known) { *known = SEEN; x0 = x[i]; }
 	    if (x[i] == x0) continue; /* exact zero deviation, common for indicators */
-	    d = again ? two_sum(x[i] * scale, -x0 * scale, &e) : two_sum(x[i], -x0, &e);
-	    s = two_sum(s, f * d, &r);
+	    d = again ? xtx_two_sum(x[i] * scale, -x0 * scale, &e) : xtx_two_sum(x[i], -x0, &e);
+	    s = xtx_two_sum(s, f * d, &r);
 	    se += r + f * e;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->x0 = x0; c->m = s; c->me = se;
@@ -255,11 +247,11 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 	do {
 	    double f = w ? w[i] : 1, d, e, r, u;
 	    if (!f) continue;
-	    d = two_sum(x[i] * down, -x0, &e);
-	    d = two_sum(d, -mean, &u);
+	    d = xtx_two_sum(x[i] * down, -x0, &e);
+	    d = xtx_two_sum(d, -mean, &u);
 	    d = (d + (e + u)) * up;
 	    varies |= d != 0;
-	    s = two_sum(s, (f * d) * d, &r);   /* (d * d alone can leave the range) */
+	    s = xtx_two_sum(s, (f * d) * d, &r);   /* (d * d alone can leave the range) */
 	    se += r;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->s = s; c->se = se;

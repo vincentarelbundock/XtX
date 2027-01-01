@@ -1,5 +1,4 @@
-/* Shared arithmetic for local reductions. Preserve the accumulator's
-   range through a reduction. Round at the output boundary. */
+/* Shared arithmetic for local reductions and their exact fallback. */
 #ifndef XTX_ARITHMETIC_H
 #define XTX_ARITHMETIC_H
 #include <float.h>
@@ -33,16 +32,6 @@ static inline long double xtx_product(double x, double y)
     return (long double)x*y;
 }
 
-/* Mapped and general products share a compensated accumulator.
-   Keep the addition residual even when the larger term exceeds the
-   mantissa of long double. Products retain the extended exponent. */
-static inline void xtx_add(long double *total, long double *error, long double v)
-{
-    long double x = *total, sum = x+v;
-    *error += fabsl(x) >= fabsl(v) ? (x-sum)+v : (v-sum)+x;
-    *total = sum;
-}
-
 /* Preserve host evaluation of nonfinite operands in ordinary algebra.
    A range loss before the last multiplication can destroy a perfectly
    representable triple product on platforms with binary64 long double. */
@@ -58,29 +47,75 @@ static inline long double xtx_weighted_product(double w, double x, double y)
     return wx*y;
 }
 
-/* Every row reduction carries a compensated sum and its absolute
-   scale. Empty cells have zero scale, so structural zeros cost no
-   replay. A lost intermediate on a narrow platform marks the cell. */
-typedef struct {
-    long double sum, error, magnitude;
-} xtx_dot;
-
-static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
+/* Error-free transform of two finite doubles when their sum stays
+   in range. Return the rounded sum and write its exact residual. */
+static inline double xtx_two_sum(double a, double b, double *residual)
 {
-    long double wx = xtx_product(w,x), v = wx*y;
-#if LDBL_MAX_EXP < 3 * DBL_MAX_EXP || LDBL_MIN_EXP > 3 * (DBL_MIN_EXP - DBL_MANT_DIG)
-    if (w && x && y && (fabsl(wx) < LDBL_MIN || fabsl(v) < LDBL_MIN))
-        s->magnitude = INFINITY;
-#endif
-    xtx_add(&s->sum,&s->error,v);
-    s->magnitude += fabsl(v);
+    double s = a+b, z = s-a;
+    *residual = (a-(s-z))+(b-z);
+    return s;
 }
+
+/* Keep the rounded product seen by TwoSum identical in the high
+   sum and its residual. A compiler with no contraction control needs
+   a materialized binary64 product here. */
+static inline double xtx_rounded_product(double x, double y)
+{
+#if defined(XTX_NO_CONTRACTION) && FLT_EVAL_METHOD == 0
+    return x*y;
+#else
+    volatile double v = x*y;
+    return v;
+#endif
+}
+
+/* One leaf, lane, tile, worker or factor margin. A merge carries both
+   corrections without promoting either into a fresh high contribution. */
+typedef struct {
+    double sum, error, magnitude;
+} xtx_dot;
 
 static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
 {
-    xtx_add(&s->sum,&s->error,v->sum);
-    xtx_add(&s->sum,&s->error,v->error);
+    double residual;
+    s->sum = xtx_two_sum(s->sum,v->sum,&residual);
+    s->error = (s->error+v->error)+residual;
     s->magnitude += v->magnitude;
+}
+
+static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
+{
+    double wx = xtx_rounded_product(w,x), v = xtx_rounded_product(wx,y);
+    /* Include lost nonzero products even if the second factor would
+       bring them back in range. Overflow and NaN propagate through
+       the absolute scale. Do not short-circuit zero times infinity. */
+    int lost = ((fabs(wx) < DBL_MIN) | (fabs(v) < DBL_MIN)) &
+               (w != 0) & (x != 0) & (y != 0);
+    xtx_dot leaf = {v,0,lost ? INFINITY : fabs(v)};
+    xtx_dot_merge(s,&leaf);
+}
+
+/* The same tree on scalar machines and on SIMD machines. Lanes
+   are independent until the fixed-order merge. Never vectorize a
+   reduction by allowing the compiler to reassociate additions. */
+static inline void xtx_dot_block(xtx_dot *dst, const double *w,
+                                 const double *x, const double *y, ptrdiff_t n)
+{
+    enum { LANES = 4 };
+    xtx_dot lane[LANES] = {0};
+    ptrdiff_t i = 0;
+    for (; n-i >= LANES; i += LANES) {
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd
+#endif
+        for (int k = 0; k < LANES; k++) {
+            ptrdiff_t j = i+k;
+            xtx_dot_add(lane+k,w ? w[j] : 1,x ? x[j] : 1,y ? y[j] : 1);
+        }
+    }
+    for (int k = 0; i < n; k++, i++)
+        xtx_dot_add(lane+k,w ? w[i] : 1,x ? x[i] : 1,y ? y[i] : 1);
+    for (int k = 0; k < LANES; k++) xtx_dot_merge(dst,lane+k);
 }
 
 /* Compare an absolute error bound with the reported value and the
@@ -93,34 +128,28 @@ static inline int xtx_dot_accepted(double value, long double bound)
     return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < (0.5*sqrt(DBL_EPSILON))*z;
 }
 
-/* With round-to-nearest and gradual underflow, Neumaier's residual is
-   exact. Its accumulated rounding error is second order. Include both
-   worker and margin merges and the rounding of the absolute scale.
-   See notes/architecture/ARITHMETIC.md for the bound. */
+/* The correction and absolute scale pass through the same merge
+   tree as the high sum. See notes/architecture/ARITHMETIC.md. */
 static inline long double xtx_dot_error_scale(ptrdiff_t n)
 {
-    long double u = LDBL_EPSILON/2, r = n*u;
+#if FLT_EVAL_METHOD == 0
+    long double u = DBL_EPSILON/2, r = n*u;
     return r < 0.25L ? 8*u + 64*r*r : INFINITY;
+#else
+    /* TwoSum assumes a single rounding in the working precision. */
+    (void)n;
+    return INFINITY;
+#endif
 }
 
 /* A NaN here is internal and requests exact evaluation of that cell. */
 static inline double xtx_dot_value(const xtx_dot *s, long double scale)
 {
     if (s->magnitude == 0) return 0;
-    long double result = s->sum+s->error;
-    if (!(fabsl(result) <= DBL_MAX)) return NAN;
-    double z = (double)result;
+    double z = s->sum+s->error;
     long double bound = scale*s->magnitude + DBL_EPSILON*fabs(z);
     return xtx_dot_accepted(z,bound) ? z : NAN;
 }
-
-/* The same TwoSum transform for scalar and SIMD lanes. */
-#define XTX_TWO_SUM(type, total, error, value) do { \
-    type xtx_old = (total), xtx_v = (value), xtx_next = xtx_old+xtx_v; \
-    type xtx_z = xtx_next-xtx_old; \
-    (error) += (xtx_old-(xtx_next-xtx_z))+(xtx_v-xtx_z); \
-    (total) = xtx_next; \
-} while (0)
 
 static inline double xtx_sum_abs(int n, const double *x)
 {

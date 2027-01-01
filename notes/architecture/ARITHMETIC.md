@@ -25,8 +25,9 @@ It is **not a package-wide accuracy guarantee**.
 - [The local executor](../../c/src/reduce.c) treats the actual design
   entries and row expressions as inputs. Rounding in an interaction,
   a link function or a previous operation has already happened.
-- A sufficient bound certifies a fast answer. A result too close to
-  zero, the normal range boundary or overflow goes to exact arithmetic.
+- A sufficient bound certifies a fast answer. A doubtful BLAS result gets
+  a compensated dot product. A result still too close to zero, the normal
+  range boundary or overflow goes to exact arithmetic.
   A structural zero can bypass replay when all operands are finite and
   support proves that no term contributes.
 - Ordinary arithmetic with a missing or infinite operand goes back to
@@ -62,48 +63,57 @@ only to detect complete cancellation can miss it.
 
 Assume round-to-nearest arithmetic, gradual underflow, and no unsafe
 reassociation or contraction of the compensation steps. Write
-`u = LDBL_EPSILON/2` for the unit roundoff of the accumulator, and
+`u = DBL_EPSILON/2` for the unit roundoff of the accumulator, and
 `γ(k) = k u / (1 − k u)` when k u < 1. The usual product of k rounding
 factors differs from one by at most γ(k). This follows by bounding it
-between (1 − u)ᵏ and (1 + u)ᵏ. For binary64 use `u = DBL_EPSILON/2`.
+between (1 − u)ᵏ and (1 + u)ᵏ.
 
 ### Compensated row reduction
 
-Each worker holds the sum, its correction and the sum of absolute
-rounded contributions. Margins and worker merges combine these before
-conversion to double. On a platform with limited exponent range, losing
-range in either multiplication marks the destination for exact replay.
+Each occupied cell holds three doubles. A contribution starts with its
+rounded product, a zero correction and its magnitude. If a nonzero term
+loses range at either multiplication the cell requires exact replay.
+The product must be rounded separately from the following addition.
+The bindings request contraction control from the compiler. Where
+unavailable, the core stores the product explicitly before using it.
+
+A merge applies TwoSum to the two high parts. It adds the child corrections
+together, then adds the exact residual of the high addition. It also adds
+their magnitudes. The same merge combines independent lanes, blocks,
+workers and levels of a factor. No intermediate total is rounded to a
+single output. Contiguous input uses four independent lanes in fixed
+order. An indicator contributes its weight directly. Counting unweighted
+indicators needs only exact integer increments through 2⁵³. The general
+bound already declines longer sums before counts lose precision.
 
 Let A be the sum of absolute rounded terms and M its computed version.
-Let r = n u. When r ≥ 1/4 the fast estimate declines. Otherwise
+Let r = n u. For r ≥ 1/4, excess evaluation precision, or a nonfinite
+accumulator, decline the estimate. Otherwise
 
-1. Each term has at most two multiplication roundings. Their error
-   relative to the rounded terms is bounded by 3u A.
-2. In Neumaier addition the larger operand leads the error recovery.
-   The computed residual is the exact error of the rounded sum. The
-   sum of absolute residuals is bounded by γ(n) A. Summing those
-   residuals incurs at most γ(n)² A of error.
-3. The absolute sum of the worker sums and corrections is at most
-   (1 + γ(n))² A. A merge sees at most 2n nonzero contributions,
-   including both parts of each occupied level. Each original row
-   contributes to at most one level of a given margin. The additional
-   error is at most γ(2n)² (1 + γ(n))² A.
-4. A contribution to the absolute scale passes through at most n
-   worker additions and n merge additions. Thus A ≤ M/(1 − r)².
-   Combining the two bounds, the coefficient of r² M is at most
-   ((4/3)² + 4² (4/3)²) (4/3)² < 54. The multiplication coefficient
-   is at most 3 (4/3)² < 6.
+1. At most two rounded multiplications incur at most 3u A of error.
+2. Each of the n terms contributes to at most one level of a margin.
+   Ignore empty children, which are exact identities. In any resulting
+   merge tree a contribution sees at most n high additions. The total
+   magnitude of all high residuals is at most γ(n) A. To see this,
+   charge the j-th addition along each leaf's path at most
+   u(1 + u)ʲ times that leaf’s magnitude, starting at j = 0.
+3. Each residual passes through at most 2n correction additions. Their
+   combined error is at most γ(2n) γ(n) A. Each contribution to M
+   passes through at most n additions, so A ≤ M/(1 − r).
+4. For r < 1/4 this gives at most 4u M for the products and
+   4(4/3)² r² M < 8r² M for the additions.
 
-The code allows (8u + 64r²) M for these sources, and an additional
-binary64 epsilon times the reported magnitude for the final conversion.
-The slack covers the last compensated addition and rounding in the
-estimate. The same check applies to an ordinary score and a prepared
-one. None of these estimates needs the number of distinct factor pairs.
+The code allows (8u + 64r²) M and another binary64 epsilon times
+the reported magnitude for the final addition. It evaluates this
+estimate in `long double` once per cell. The slack covers rounding in
+the estimate. Products that underflow, overflow, or remain uncertain
+after compensation use integer accumulation from the original inputs.
 
 ### Projections and dense products
 
-For a projection the column loop tracks the absolute contributions
-alongside each answer. With k terms the estimate is
+For dense and mapped projections the column loop tracks the absolute
+contributions alongside each answer. A general row of explicit entries
+uses the compensated reduction above, with the number of entries as n. With k terms the estimate is
 `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers the possible
 sum of individually underflowing products. A conventional binary64 dot
 has at most k + 2 rounding steps on each contribution. In the region
@@ -129,8 +139,16 @@ tiles. It allows the same first-order scale as the projection and
 includes a tiny absolute allowance for weighted products. A BLAS that
 reduces precision, flushes subnormals or uses a different algorithm
 needs a separate argument. XtX cannot infer such a proof from a BLAS
-function name. Checking accumulated error in this way can be costly
-for long, nearly orthogonal columns.
+function name.
+
+For five million rows the relative BLAS check alone needs
+`|z| / (L R) > (n + 2) / 2^25 ≈ 0.149`, with L and R the column norm
+bounds. Many pairs of independent centered columns fail this check.
+Such pairs are recomputed with compensation. At the same n its
+relative check needs roughly `|z| / M > 1.22 × 10^-7` in the ordinary
+range. These cutoffs follow from the arithmetic. They say nothing about
+elapsed time or how many cells actually need exact replay. In particular,
+final scores near a stationary point may still require exact sums.
 
 ## Exact fallback
 
