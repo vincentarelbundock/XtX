@@ -101,11 +101,12 @@ run(b = c(30, -3))
 run(b = c(35, -5), outputs = "loss")
 
 bind <- design_compile(objective, fixed = "y")
-by_cyl <- bind(A, fixed = data, by = mtcars$cyl)
+owned <- design_own(A, fixed = data)
+by_cyl <- bind(owned, by = mtcars$cyl)
 by_cyl(b = c(35, -5), outputs = "score")
 
 finish <- function(score) list(G = crossprod(score))
-clustered <- bind(A, fixed = data, by = mtcars$cyl, then = finish)
+clustered <- bind(owned, by = mtcars$cyl, then = finish)
 design_explain(clustered)
 clustered(b = c(35, -5))$G
 ```
@@ -130,20 +131,25 @@ run(b=[30., -3.])
 run(b=[35., -5.], outputs="loss")
 
 plan = XtX.design_compile(objective, fixed="y")
-by_cyl = plan.bind(A, fixed=data, by=np.array([6, 6, 4, 6]))
+owned = XtX.design_own(A, fixed=data)
+by_cyl = plan.bind(owned, by=np.array([6, 6, 4, 6]))
 by_cyl(b=[35., -5.], outputs="score")
 
 def finish(score):
     return dict(G=score.T @ score)
 
-clustered = plan.bind(A, fixed=data, by=np.array([6, 6, 4, 6]), then=finish)
+clustered = plan.bind(owned, by=np.array([6, 6, 4, 6]), then=finish)
 XtX.design_explain(clustered)
 clustered(b=[35., -5.])["G"]
 ```
   ]
 ]
 
-`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. Local bindings take a snapshot of the design and fixed columns. For a DuckDB design, supply a column name such as `"mpg"` and keep the source available. Pass changing row inputs by declaring their names in `rows` and supplying their values at each call.
+`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. A local binding takes a snapshot. If your design borrows a matrix that can change, each new binding must copy it again.
+
+When several functions use the same local data, call `design_own()` once. Pass the saved snapshot to `design_prepare()` or a compiled function. It keeps its own values even if you change the original matrix. Each function must use the saved input names. You can add other fixed inputs at binding time and choose different groups.
+
+For a DuckDB design, supply a column name such as `"mpg"` and keep the source available. Pass changing row inputs by declaring their names in `rows` and supplying their values at each call.
 
 With `by`, the result includes sorted `keys` and one row per group. With `then`, the argument names identify the grouped sums or scores needed for the final cross-products. Here `G` is the sum of the outer products of the group scores. The result contains just `G`.
 
@@ -257,4 +263,4 @@ DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 ]
 
-R reference pages include #link("reference/r/design_compile.html")[`design_compile()` and `design_prepare()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. Python reference pages include #link("reference/python/XtX.design_compile.html")[`design_compile()`], #link("reference/python/XtX.design_prepare.html")[`design_prepare()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].
+R reference pages include #link("reference/r/design_compile.html")[`design_compile()`, `design_prepare()` and `design_own()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. Python reference pages include #link("reference/python/XtX.design_compile.html")[`design_compile()`], #link("reference/python/XtX.design_prepare.html")[`design_prepare()`], #link("reference/python/XtX.design_own.html")[`design_own()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].

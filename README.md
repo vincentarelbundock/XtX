@@ -111,6 +111,8 @@ The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) cov
 
 `design_prepare()` binds a function to one dataset. Use `design_compile()`
 to bind the same function to different datasets, including DuckDB tables.
+When several functions share a local matrix, pass `design_own(X)` to the
+bindings to copy and validate that matrix once.
 For one-off calculations, use ordinary algebra. To inspect a prepared
 function without running it, call `design_explain(evaluate)` in R or
 `XtX.design_explain(evaluate)` in Python. See

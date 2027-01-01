@@ -5,6 +5,9 @@
   pass a function to `design_prepare()`, or use `design_compile()` to bind
   it to several datasets. `design_explain(step, outputs = NULL)` inspects
   the bound function without running a database query.
+* `design_own(X, fixed = list())` takes a local snapshot that multiple
+  prepared functions can share. This avoids copying a borrowed matrix
+  at every binding.
 * Use `by` for grouped results and `then` for cross-products of grouped
   sums or scores. Use `design_groups(D, "g", lazy = TRUE)` to keep group
   calculations in the database.

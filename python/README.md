@@ -87,6 +87,11 @@ second = plan.bind(D1, fixed={"y": y})
 loss_change = second(b=beta, outputs="loss")["loss"] - first(b=beta, outputs="loss")["loss"]
 ```
 
+When several functions share a local matrix, take one snapshot with
+`owned = XtX.design_own(D, fixed={"y": y})`. Use `plan.bind(owned)` or
+`XtX.design_prepare(least_squares, owned)`. Changes to the source array
+leave the snapshot unchanged. To use fresh values, bind the source again.
+
 For DuckDB, bind a remote design and supply the response column name
 in `fixed`. Related reductions can share a query. Inspect the selected
 calculation with `XtX.design_explain(first, outputs="loss")` without

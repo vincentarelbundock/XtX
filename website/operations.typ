@@ -110,6 +110,7 @@ Here `fun(X, b, y)` returns a named loss and score as in #link("fused-operations
 
 #equivalents(
   [Prepare a function], [`step <- design_prepare(fun, D, fixed = list(y = y))`], [`step = XtX.design_prepare(fun, D, fixed={"y": y})`],
+  [Reuse local data], [`owned <- design_own(D, fixed = list(y = y))`], [`owned = XtX.design_own(D, fixed={"y": y})`],
   [Compile before binding], [`bind <- design_compile(fun, fixed = "y")` \ `step <- bind(D, fixed = list(y = y))`], [`plan = XtX.design_compile(fun, fixed="y")` \ `step = plan.bind(D, fixed={"y": y})`],
   [Select an output], [`step(b = b, outputs = "loss")$loss`], [`step(b=b, outputs="loss")["loss"]`],
   [Inspect without execution], [`design_explain(step, outputs = "loss")`], [`XtX.design_explain(step, outputs="loss")`],
