@@ -405,93 +405,7 @@ xtx_match_values <- function(x, table) {
 ## or a combination of two) within the groups of codes 1..G (no
 ## NA), without dimension names; groups without rows are zero.
 xtx_group_sums_codes <- function(x, codes, G) {
-    n <- nrow(x)
-    dense <- xtx_group_sums_dense(x, codes, G)
-    if (!is.null(dense)) {
-        return(unname(dense))
-    }
-    J <- as_jac(x)
-    if (!jac_kernel_ok(J)) {
-        X <- as.matrix(x)
-        if (is.integer(X) || is.logical(X)) {
-            storage.mode(X) <- "double"
-        }
-        out <- matrix(0, G, ncol(X))
-        codes <- xtx_plain_codes(codes)
-        out[sort(unique(codes)), ] <- base::rowsum(X, codes)
-        return(unname(out))
-    }
-    ## a design with scaled rows: the scale is a weight, so that rows with
-    ## the same inputs but different weights can still be grouped
-    w <- 1
-    if (is.null(J$design2) && !is.null(J$scale)) {
-        w <- J$scale
-        J <- as_jac(J$design)
-    }
-    out <- NULL
-    ## A plain design within the bounds of the structured kernels: the
-    ## sums by column and group in one pass over the columns (the kernel
-    ## of xtx_p_colsums_groups()), whatever the number of entries per row.
-    ## The row kernel below visits each entry of each row, which costs
-    ## several times more when rows are dense (numeric variables).
-    if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) && xtx_safe_scale(w)) {
-        ws <- if (!identical(w, 1)) xtx_row_vector(w, n)
-        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))[[1L]]
-    }
-    ## A combination of two designs (D1 - D0, the Jacobian of a
-    ## contrast): the sum of its scaled parts, each by the structured
-    ## kernel when the part alone would take it.
-    if (is.null(out) && !is.null(J$design2)) {
-        tx <- xtx_terms(x)
-        part_ok <- function(t) xtx_colsums_struct_ok(t$design, G)
-        if (all(vapply(tx, part_ok, NA)) && xtx_can_fold(J$scale, J$scale2)) {
-            out <- Reduce(
-                `+`,
-                lapply(tx, function(t) {
-                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))[[1L]]
-                })
-            )
-        }
-    }
-    if (is.null(out)) {
-        W <- matrix(w, nrow = n, ncol = 1L)
-        out <- t(xtx_crossprod_kernel(J, W, codes, G))
-    }
-    unname(out)
-}
-
-## Assign whole columns to workers, preserving each column's row order
-## and partial sums. A single column must stay on one worker. For scaled and
-## combined designs, a sparse indicator carries each term's row scales so
-## the product reads the dense matrix without making a scaled copy.
-xtx_group_sums_dense <- function(x, codes, G) {
-    if (!inherits(x, "xtx_matrix")) {
-        return(NULL)
-    }
-    ## A plain matrix term already stores the columns in formula order.
-    ## Leave scaled terms on the compensated grouped transpose route.
-    X <- x$dense %||% xtx_matrix_term(x)
-    if (is.double(X) && !is.object(X)) {
-        nt <- if (ncol(X) > 1L) design_threads() else 1L
-        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), X, nt))
-    }
-    terms <- xtx_terms(x)
-    if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) {
-        return(NULL)
-    }
-    n <- nrow(x)
-    codes <- xtx_plain_codes(codes)
-    out <- NULL
-    for (t in terms) {
-        X <- t$design$dense
-        if (!is.double(X)) {
-            storage.mode(X) <- "double"
-        }
-        W <- Matrix::sparseMatrix(i = seq_len(n), j = codes, x = xtx_row_vector(t$scale %||% 1, n), dims = c(n, G))
-        S <- as.matrix(Matrix::crossprod(W, X))
-        out <- if (is.null(out)) S else out + S
-    }
-    out
+    unname(xtx_p_colsums_groups(x, list(xtx_c_codes(codes, G)))[[1L]])
 }
 
 xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
@@ -504,12 +418,11 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
 }
 
 xtx_col_sums <- function(x) {
-    ## a structured design sums its columns in place (one pass over each
-    ## variable): unscaled, without a vector of ones to read; scaled, with
-    ## its scale as the other operand (s * x, as t(s * X) %*% 1 has it)
-    st <- xtx_struct_single(x)
+    ## Only an unscaled column can omit the vector of ones. A row scale
+    ## belongs to the entry, including any overflow before the sum.
+    st <- if (is.null(x$scale)) xtx_struct_single(x)
     if (!is.null(st)) {
-        out <- xtx_struct_xty(st$design, xtx_row_vector(st$scale, nrow(x)))[, 1L]
+        out <- xtx_struct_xty(st$design, NULL)[, 1L]
         names(out) <- colnames(x)
         return(out)
     }
@@ -1370,8 +1283,7 @@ xtx_crossprod_sparse <- function(W, X) {
             codes[i[k]] <- j[k]
             w <- numeric(n)
             w[i[k]] <- W@x[k]
-            ## (the design with the layer's weights as row scales, each part
-            ## scaled: xtx_group_sums_codes() takes each part's own path)
+            ## Apply the layer's scales before grouping the completed rows.
             Xw <- xtx_from_terms(lapply(tx, function(t) {
                 list(design = t$design, scale = if (is.null(t$scale)) w else t$scale * w)
             }))
@@ -1460,17 +1372,20 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## preserve the rounded entries of each operand even in the safe range.
 xtx_gram_parts <- function(x, y, weights, n) {
     right <- y %||% x
-    scales <- sum(!is.null(weights), !is.null(x$scale), !is.null(right$scale))
-    if (scales > 1L || !is.null(x$design2) || !is.null(right$design2)) return(NULL)
-    a <- x[["design"]] %||% x
-    b <- right[["design"]] %||% right
-    w <- weights %||% x$scale %||% right$scale
-    list(a = a, b = b, w = xtx_row_vector(w, n), left = !is.null(x$scale),
+    ## Each term of a combination keeps its own scale. Its partner can
+    ## still supply a single weight for the entire product.
+    left_scale <- if (is.null(x$design2)) x$scale
+    right_scale <- if (is.null(right$design2)) right$scale
+    if (sum(!is.null(weights), !is.null(left_scale), !is.null(right_scale)) > 1L) return(NULL)
+    a <- if (is.null(left_scale)) x else x$design
+    b <- if (is.null(right_scale)) right else right$design
+    w <- weights %||% left_scale %||% right_scale
+    list(a = a, b = b, w = xtx_row_vector(w, n), left = !is.null(left_scale),
          same = identical(a$cache, b$cache) && identical(a, b))
 }
 
 xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
-    parts <- xtx_gram_parts(x, y, weights, n)
+    parts <- if (is.null(x$design2) && is.null(y$design2)) xtx_gram_parts(x, y, weights, n)
     if (!is.null(parts) && (identical(getOption("matprod"), "default") || !identical(parts$a$path, "dense"))) {
         out <- xtx_complete_product(parts$a, if (!parts$same) parts$b, parts$w, by, parts$left)
         if (!is.null(out)) return(out)

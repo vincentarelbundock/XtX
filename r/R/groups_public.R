@@ -299,7 +299,7 @@ xtx_public_membership <- function(value) {
 ## or a list of them for a list of groupings. `mean`: the means instead, for
 ## a vector g only (its codes made once for the sums and the counts).
 xtx_group_sums <- function(x, g, mean = FALSE) {
-    ## a list of groupings: the sums within each, from one pass over the rows
+    ## A list of groupings gives one result per membership.
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) {
             stop("`by` is an empty list of groupings.", call. = FALSE)
@@ -324,7 +324,7 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
             return(stats::setNames(xtx_group_sums(x, g[u])[match(first, u)], names(g)))
         }
         if (xtx_is_design(x)) {
-            if (inherits(x, "xtx_remote") || (xtx_is_comb(x) && !is.null(x$design2))) {
+            if (inherits(x, "xtx_remote")) {
                 return(lapply(g, function(gi) xtx_group_sums(x, gi)))
             }
             for (gi in g) xtx_groups_design(x, gi)

@@ -226,3 +226,20 @@ local({
         expect_identical(as.vector(gram_diagonal(X, weights = c(1e16, 1, -1e16))), 1)
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L, matprod = "default")
+    on.exit(options(old))
+    m <- .Machine$double.xmax
+    for (D in list(design_matrix(~ 0 + x, data.frame(x = c(2, 2))), design_matrix(matrix(2, 2L)))) {
+        X <- c(m, -m) * D
+        ## Each scaled entry has already overflowed when summation begins.
+        expect_true(is.nan(as.numeric(colSums(X))))
+        expect_true(is.nan(as.numeric(design_statistic(X, "sum", by = c(1L, 1L)))))
+    }
+    ## In a weighted product the lone scale belongs to the triple.
+    quarter <- design_matrix(matrix(.5)) - design_matrix(matrix(.25))
+    two <- design_matrix(matrix(2))
+    expect_identical(as.numeric(crossprod(quarter, m * two)), m / 2)
+    expect_identical(as.numeric(crossprod(m * two, quarter)), m / 2)
+})

@@ -100,10 +100,8 @@
 ##                            then return all G groups in code order, without
 ##                            labels, from one-pass C kernels in memory
 ##   xtx_p_colsums_groups(x, groups)
-##                            the column sums of a design in memory within
-##                            several coded groupings at once: a G x p matrix
-##                            per grouping, in one pass of the structured
-##                            kernel
+##                            column sums in memory, one G x p matrix per
+##                            coded grouping
 ##   xtx_c_groupsums(col, groups)
 ##                            sums of col within each coded grouping: a G x k
 ##                            matrix each, as xtx_p_groupsum(), in one query
@@ -1388,41 +1386,42 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## Column sums of a design in memory, x, possibly scaled (s * x), within the
-## coded groups of a list of xtx_c_codes(): one G x p matrix per grouping.
+## One or several groupings share the same row semantics. Only plain
+## designs can use the column and structured shortcuts. A scaled entry
+## must round before the sum, and a combination must finish both terms.
 xtx_p_colsums_groups <- function(x, groups) {
-    if (!is.null(x$design2)) {
-        stop("A combination of two designs has no grouped sums here.", call. = FALSE)
-    }
-    D <- x[["design"]] %||% x
-    xtx_gsums_memory(D, xtx_row_vector(x$scale, nrow(D)), groups)
-}
-
-## xtx_p_colsums_groups() of a plain design D scaled by w (NULL for 1): one
-## pass of the structured kernel for all groupings when it applies
-## (xtx_fe_struct_gsum), else the row kernels.
-xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
-    ## A weighted sum within a grouping is a grouped transpose product.
-    ## Use the same compensated accumulator as a prepared score.
-    if (!is.null(w) && length(G) == 1L && G > 0L) {
-        by <- list(codes = codes[[1L]], keys = seq_len(G), widths = ncol(D))
-        z <- xtx_run_rows(the$plan$primitive$transpose, list(D), list(w), by = by)
-        if (!is.null(z)) return(z[-1L])
-    }
-    if (xtx_colsums_struct_ok(D, G)) {
-        return(.Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads()))
-    }
-    one <- w %||% rep(1, nrow(D))
-    J <- as_jac(D)
-    lapply(seq_along(groups), function(k) {
-        if (jac_kernel_ok(J)) {
-            t(xtx_crossprod_kernel(J, matrix(one, ncol = 1L), codes[[k]], G[k]))
-        } else {
-            .Call(C_xtx_fe_gsum, codes[[k]], G[k], one * as.matrix(D), design_threads())
+    J <- as_jac(x)
+    if (is.null(J$design2) && is.null(J$scale)) {
+        D <- J$design
+        X <- D$dense %||% xtx_matrix_term(D)
+        if (is.double(X) && !is.object(X)) {
+            nt <- if (ncol(X) > 1L) design_threads() else 1L
+            return(Map(function(c, g) .Call(C_xtx_fe_gsum, c, g, X, nt), codes, G))
         }
-    })
+        if (xtx_colsums_struct_ok(D, G)) {
+            return(.Call(C_xtx_fe_struct_gsum, D, NULL, codes, as.integer(G), design_threads()))
+        }
+    }
+    if (jac_kernel_ok(J)) {
+        one <- matrix(1, nrow(x), 1L)
+        return(Map(function(c, g) t(xtx_crossprod_kernel(J, one, c, g)), codes, G))
+    }
+    ## Dense combinations have no native term reader. Finish one column
+    ## at a time so a scale need not allocate a second full matrix.
+    out <- lapply(G, function(g) matrix(0, g, ncol(x)))
+    for (j in seq_len(ncol(x))) {
+        X <- xtx_p_columns(x, j)
+        if (!is.double(X)) storage.mode(X) <- "double"
+        for (i in seq_along(G)) {
+            if (!G[i]) next
+            by <- list(codes = codes[[i]], keys = seq_len(G[i]))
+            sums <- xtx_primitive(X, "transpose", 1, by = by)
+            out[[i]][, j] <- sums %||% .Call(C_xtx_fe_gsum, codes[[i]], G[i], X, 1L)
+        }
+    }
+    out
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
