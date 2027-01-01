@@ -79,6 +79,17 @@ A mean divides the checked sum by the group count. A weighted mean
 uses a checked dot product for its numerator and a checked sum of weights
 for its divisor. The target applies to each sum before division.
 
+Plain local columns use the same checked sums without groups. An
+unweighted average of finite entries must fit even if the total
+overflows. For an infinite total, repeat the checked product with
+a constant power of two `a = 2^-ceil(log2(width))`. Here `width` is
+the number of columns for a row mean and the total row count otherwise.
+Since `width × a ≤ 1`, the scaled total of finite entries fits. Divide
+the replacement by `count × a` and keep all other cells at their original
+scale. The extra division can round. This rule also leaves genuine
+infinities in place. It does not extend to signed weighted means, whose
+divisor can vanish.
+
 Supplying `weights = w` to a local statistic asks for a dot product of
 the completed column with `w`. Explicitly scaling a column first rounds
 each multiplication. For `d = 2^-27`, `x = (1 + d, -1)` and

@@ -128,3 +128,54 @@ local({
     num <- design_statistic(d$x, "sum", sets, "w")
     expect_identical(as.vector(num$reversed), c(20, 10))
 })
+
+local({
+    old <- options(xtx.threads = 1L, matprod = "default")
+    on.exit(options(old))
+
+    a <- 2^100
+    m <- .Machine$double.xmax
+    x <- c(a, 1, -a)
+    expect_identical(design_statistic(x), 1)
+    expect_identical(design_statistic(x, "mean"), 1 / 3)
+    expect_identical(design_statistic(list(x = x, one = 1)), c(x = 1, one = 3))
+    expect_identical(design_statistic(c(TRUE, FALSE, TRUE), "mean"), 2 / 3)
+    expect_identical(design_statistic(numeric()), 0)
+    expect_identical(design_statistic(numeric(), "mean"), NaN)
+
+    ## A finite mean can have an overflowing sum. Genuine infinities
+    ## and missing values in other cells retain their original meaning.
+    A <- cbind(x = x, hi = m, neg = -m, pos = c(1, Inf, 0),
+               miss = c(NA_real_, 0, 0), nan = c(0, NaN, 1))
+    totals <- c(x = 1, hi = Inf, neg = -Inf, pos = Inf, miss = NA_real_, nan = NaN)
+    want <- c(x = 1/3, hi = m, neg = -m, pos = Inf, miss = NA_real_, nan = NaN)
+    X <- design_matrix(A)
+    expect_identical(design_statistic(A), totals)
+    expect_identical(design_statistic(A, "mean"), want)
+    expect_identical(colMeans(X), want)
+    j <- c(3, 1, 4, 2, 2)
+    expect_identical(colMeans(X[, j]), want[j])
+    expect_identical(design_statistic(c(m, m), "mean"), m)
+    ## Five maxima round once in the scaled sum and again on division.
+    got <- design_statistic(rep(m, 5), "mean")
+    expect_true(is.finite(got) && abs(got - m) <= 2^971)
+    expect_true(all(is.nan(colMeans(X[integer(), ]))))
+    expect_true(all(is.nan(rowMeans(X[, integer()]))))
+
+    B <- cbind(u = c(m, m, x), v = c(Inf, 0, 1, 2, 3), w = c(NaN, 0, NA_real_, 0, 1))
+    key <- c(20L, 20L, 10L, 10L, 10L)
+    g <- design_groups(B, data.frame(key), levels = data.frame(key = c(20L, 30L, 10L)))
+    ref <- rbind(c(m, Inf, NaN), rep(NaN, 3), c(1/3, 2, NA_real_))
+    dimnames(ref) <- list(c("20", "30", "10"), colnames(B))
+    for (D in list(B, design_matrix(B))) {
+        expect_identical(design_statistic(D, "mean", by = key), ref[c(3L, 1L), ])
+        expect_identical(design_statistic(D, "mean", by = list(g, g)), list(ref, ref))
+        j <- c(3, 1, 1)
+        expect_identical(design_statistic(D[, j], "mean", by = g), ref[, j])
+    }
+    expect_identical(as.vector(design_statistic(B[, 1L], "mean", by = g)), unname(ref[, 1L]))
+
+    Z <- design_matrix(rbind(c(m, m, m), x, c(-m, -m, -m)))
+    expect_identical(unname(rowMeans(Z)), c(m, 1/3, -m))
+    expect_identical(unname(rowMeans(Z[, c(3L, 1L, 2L)])), c(m, 1/3, -m))
+})

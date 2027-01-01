@@ -107,6 +107,25 @@ def totals(x, codes=None, G=1, weights=None):
     return out[0] if codes is None else out
 
 
+def mean(x, *, rows=False, codes=None, counts=None):
+    """Retry infinite totals with an exact power-of-two weight before dividing."""
+    width = int(x.p if rows else x.n)
+    G = 1 if counts is None else len(counts)
+    count = width if counts is None else counts[:, None]
+    with np.errstate(over="ignore", invalid="ignore"):  # overflow or empty groups
+        sums = x.sum(axis=1) if rows else totals(x, codes, G)
+        out = sums / count
+    retry = np.isinf(sums)
+    if width and retry.any():
+        # width * a <= 1, so the scaled sum of finite entries fits.
+        # Keep all other cells, including subnormals, at their original scale.
+        a = 2.0 ** -(width - 1).bit_length()
+        weights = np.full(width, a)
+        scaled = mult(x, weights)[:, 0] if rows else totals(x, codes, G, weights)
+        np.divide(scaled, count * a, out=out, where=retry & np.isfinite(scaled))
+    return out
+
+
 def quad(D, V):
     """diag(X V X') for a finite p x p matrix V."""
     return call(D, _QUAD, np.asfortranarray(V, dtype=np.float64))

@@ -1432,6 +1432,23 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
     stats::setNames(S[1L, ], colnames(x))
 }
 
+## A finite average can have an overflowing total. For those cells,
+## divide both the total and count by a power of two at least as large
+## as the width. The checked dot keeps the scale separate from each entry.
+xtx_checked_mean <- function(x, total, count, group = NULL, rows = FALSE) {
+    count <- as.double(count)
+    out <- total / count
+    bad <- is.infinite(total)
+    if (!any(bad)) return(out)
+    width <- if (rows) ncol(x) else NROW(x)
+    a <- 2^-ceiling(log2(width))
+    w <- rep.int(a, width)
+    scaled <- if (rows) xtx_p_mult(x, w) else xtx_p_checked_sums(x, group, w)
+    bad <- bad & is.finite(scaled)
+    out[bad] <- (scaled / (count * a))[bad]
+    out
+}
+
 ## ---- more column functions (requested by the GLM work) ----
 
 ## one column of a multi-column column

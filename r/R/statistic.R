@@ -197,9 +197,10 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
         return(xtx_remote_colsums(x, by, mean = TRUE))
     }
-    ## One local partition serves the sums and the counts.
-    if (!inherits(x, "xtx_remote") &&
-        (is.atomic(by) || (inherits(by, "xtx_groups") && !inherits(by$design, "xtx_remote")))) {
+    ## One local partition serves the sums and counts of each grouping.
+    local_group <- function(g) inherits(g, "xtx_groups") && !inherits(g$design, "xtx_remote")
+    if (!inherits(x, "xtx_remote") && (is.atomic(by) || local_group(by) ||
+        (is.list(by) && is.null(oldClass(by)) && all(vapply(by, local_group, NA))))) {
         return(xtx_group_sums(x, by, mean = TRUE))
     }
     ## (remote columns: the counts are the sums of a constant, in the same query)
@@ -250,12 +251,11 @@ xtx_stat_columns <- function(x, stat) {
         out <- xtx_remote_colsums(xtx_unsub(x), NULL, mean)
         return(if (xtx_is_sub(x)) out[xtx_sub_cols(x)] else out)
     }
-    if (inherits(x, c("xtx_matrix", "xtx_sub"))) {
-        s <- xtx_col_sums(x)
-        return(if (mean) s / nrow(x) else s)
+    cn <- NULL
+    if (!xtx_is_any_design(x)) {
+        cn <- xtx_groups_colnames(x)
+        x <- xtx_stat_bind(x)
     }
-    cn <- xtx_groups_colnames(x)
-    x <- xtx_stat_bind(x)
     if (xtx_is_column(x)) {
         ## (NA when a value is NULL, else the sum, NaN with a NaN: as sum();
         ## over the rows for the mean, as mean())
@@ -264,15 +264,8 @@ xtx_stat_columns <- function(x, stat) {
         out[s$null > 0] <- NA_real_
         return(xtx_stat_names(out, cn))
     }
-    s <- if (is.matrix(x)) {
-        (if (mean) colMeans(x) else colSums(x))
-    } else if (mean) {
-        mean(x)
-    } else {
-        sum(x)
-    }
-    out <- as.double(s)
-    names(out) <- names(s)
+    out <- xtx_p_checked_sums(x)
+    if (mean) out <- xtx_checked_mean(x, out, NROW(x))
     xtx_stat_names(out, cn)
 }
 

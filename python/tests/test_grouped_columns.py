@@ -80,3 +80,26 @@ def test_weighted_sum_keeps_the_product_residual_until_reduction():
     selected = X[:, [1, 1]]
     assert_array_equal(XtX.design_statistic(selected, by=g, weights=w).values, [[-e * e, -e * e]])
     assert_array_equal(g.T @ (w[:, None] * selected), [[0., 0.]])
+
+
+def test_unweighted_means_retry_only_infinite_totals():
+    limit = np.finfo(np.float64)
+    row = np.array([limit.max, -limit.max, limit.smallest_subnormal, np.inf, -np.inf, np.nan])
+    A = np.tile(row, (5, 1))
+    X = XtX.from_array(A)
+    # Five equal entries have that same mean even when their sum overflows.
+    # Rounding the tiny column at the retry scale would change its mean.
+    for got in (XtX.design_statistic(A, "mean"), X.mean(), XtX.from_array(A.T).mean(axis=1)):
+        assert_allclose(got, row, rtol=limit.eps, atol=0.)
+
+    g = XtX.design_groups(X, [1, 1, 2, 2, 2], levels={"key": [2, 3, 1]})
+    expected = np.stack([row, np.full_like(row, np.nan), row])
+    for x in (A, X):
+        assert_allclose(XtX.design_statistic(x, "mean", by=g).values, expected, rtol=limit.eps, atol=0.)
+    cols = [1, 2, 0, 1]
+    selected = XtX.design_statistic(X[:, cols], "mean", by=g)
+    assert selected.columns == [X.columns[j] for j in cols]
+    assert_allclose(selected.values, expected[:, cols], rtol=limit.eps, atol=0.)
+    assert_array_equal(X[:, [0, 0]].mean(axis=1), A[:, 0])
+    assert_array_equal(X[:, []].mean(axis=1), np.full(X.n, np.nan))
+    assert_array_equal(X[:0].mean(), np.full(X.p, np.nan))

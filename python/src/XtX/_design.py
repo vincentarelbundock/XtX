@@ -270,10 +270,9 @@ class _LocalMatrix(MatrixProtocol):
         of the weights. ``(w * D).mean()`` averages the rounded products
         over all rows. For means by group, see :func:`design_statistic`.
         """
-        if _reduction_axis(axis, weights) == 1:
-            return self.sum(axis=1) / self.p
+        axis = _reduction_axis(axis, weights)
         if weights is None:
-            return self.sum() / self.n
+            return _rows.mean(self, rows=axis == 1)
         w = _as_weights(weights, self.n, self)
         return _rows.totals(self, weights=w) / _rows.totals(w)
 
@@ -1294,11 +1293,13 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     codes, G, levels, counts = _local_partition(by, x, orders, need_counts=stat == "mean" and wv is None)
-    S = _rows.totals(x, codes, G, wv)
-    if stat == "mean":
-        tot = counts if wv is None else _rows.totals(wv, codes, G)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            S = S / tot[:, None]
+    if stat == "mean" and wv is None:
+        S = _rows.mean(x, codes=codes, counts=counts)
+    else:
+        S = _rows.totals(x, codes, G, wv)
+        if stat == "mean":
+            with np.errstate(invalid="ignore", divide="ignore"):
+                S = S / _rows.totals(wv, codes, G)[:, None]
     return GroupStatistics(S, x.columns, levels)
 
 

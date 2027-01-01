@@ -400,8 +400,6 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     }
 }
 
-xtx_col_sums <- function(x) xtx_p_checked_sums(x)
-
 ## Extra arguments to colSums() and friends of a design are an error, never
 ## ignored: colSums(D, group = g) was once a grouped sum.
 xtx_no_extra_args <- function(fun, ...) {
@@ -423,10 +421,8 @@ xtx_no_extra_args <- function(fun, ...) {
     stop(sprintf("unused argument: `%s`.", bad), call. = FALSE)
 }
 
-## Four S4 classes share validation and capture. Column reductions are
-## the ungrouped statistics. Row means retain the backend's rounding:
-## full in-memory designs divide after the projection, subsets and
-## remote designs use 1/p coefficients.
+## Column reductions are the ungrouped statistics. Local row means
+## share the checked sum and division used for column means.
 xtx_summary_method <- function(op) {
     columns <- startsWith(op, "col")
     average <- endsWith(op, "Means")
@@ -438,16 +434,13 @@ xtx_summary_method <- function(op) {
             out <- xtx_c_rowsums(x)
             return(if (average) out / xtx_ncols(x) else out)
         }
-        if (inherits(x, "xtx_matrix")) {
-            out <- xtx_mult(x, rep(1, ncol(x)))[, 1L]
-            if (average) out <- out / ncol(x)
-        } else {
-            p <- if (xtx_is_sub(x)) ncol(x) else x$p
-            coef <- rep(if (average) 1 / p else 1, p)
-            out <- if (xtx_is_sub(x)) xtx_sub_mult(x, coef) else xtx_p_mult(x, coef)
-            if (xtx_is_remote(x)) return(xtx_column_label(out, if (average) ".rowmean" else ".rowsum"))
-            out <- as.vector(out)
+        p <- if (inherits(x, "xtx_remote")) x$p else ncol(x)
+        if (xtx_is_remote(x)) {
+            out <- xtx_p_mult(x, rep(if (average) 1 / p else 1, p))
+            return(xtx_column_label(out, if (average) ".rowmean" else ".rowsum"))
         }
+        out <- as.vector(xtx_p_mult(x, rep(1, p)))
+        if (average) out <- xtx_checked_mean(x, out, p, rows = TRUE)
         names(out) <- rownames(x)
         out
     }

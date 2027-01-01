@@ -371,15 +371,11 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
         group <- xtx_c_codes(gc$codes, length(gc$levels))
     }
     S <- xtx_p_checked_sums(x, group, weights)
-    if (mean) {
-        n <- if (!is.null(weights)) {
-            xtx_p_checked_sums(weights, group)[, 1L]
-        } else if (inherits(g, "xtx_groups")) {
-            xtx_membership_counts(g)
-        } else {
-            gc$counts
-        }
-        S <- S / as.double(n)
+    if (mean && is.null(weights)) {
+        n <- if (inherits(g, "xtx_groups")) xtx_membership_counts(g) else gc$counts
+        S <- xtx_checked_mean(x, S, n, group)
+    } else if (mean) {
+        S <- S / xtx_p_checked_sums(weights, group)[, 1L]
     }
     if (inherits(g, "xtx_groups")) return(xtx_groups_dimnames(S, g, cn))
     dimnames(S) <- list(as.character(gc$levels), cn)
