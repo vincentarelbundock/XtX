@@ -88,8 +88,11 @@ xtx_remote <- function(
         object <- object$formula
     }
     if (inherits(object, "formula")) {
+        ## Fits and ordinary formulas learn from complete rows by default.
+        ## Scoring an existing specification below defaults to na.pass.
+        na <- if (missing(na.action)) "omit" else xtx_remote_na(na.action)
         return(xtx_remote_formula(
-            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied, subset
+            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied, subset, na
         ))
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev)) {
@@ -501,9 +504,10 @@ xtx_remote_formula <- function(
     engine = "auto",
     chunk_size = 250000,
     supplied = FALSE,
-    subset = NULL
+    subset = NULL,
+    na = "omit"
 ) {
-    D <- list(src = src, na = "omit", chunk_size = as.integer(chunk_size), subset = subset)
+    D <- list(src = src, na = na, chunk_size = as.integer(chunk_size), subset = subset)
     tt <- stats::terms(formula, data = src$proto)
     tv <- xtx_terms_vars(tt)
     types <- src$types
@@ -541,7 +545,8 @@ xtx_remote_formula <- function(
         v <- D$vars[[j]]
         if (!xtx_is_number(D, v)) next
         keys <- xtx_remote_numbers(D, v$col)
-        if (all(grepl("^-?[0-9]+$", keys))) {
+        ## A missing key retained by na.pass does not determine the type.
+        if (all(is.na(keys) | grepl("^-?[0-9]+$", keys))) {
             v$found <- xtx_number_labels(keys)
         } else {
             v$kind <- "other"
@@ -715,7 +720,8 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
         xtx_no_rows()
     }
     plan <- xtx_plan_formula(
-        D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
+        D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL,
+        na.action = if (identical(D$na, "pass")) stats::na.pass else stats::na.omit
     )
     ## (the sample has factors for text: new data in memory must not take the
     ## order of their levels for that of a key, see xtx_groups_variable())
@@ -919,7 +925,7 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
         }
         D$vars[[j]]$levels <- lv
         ## No second DISTINCT when the plan kept exactly the levels just
-        ## read from these complete rows. Scoring new data still validates.
+        ## read from these rows. Scoring new data still validates.
         if (isTRUE(D$schema_only)) next
         if (!is.null(lv) && identical(learned[[v$name]], lv) &&
             identical(source, D$src$select) && identical(filter, D$filter)) next

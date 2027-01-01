@@ -621,22 +621,16 @@ xtx_is_fitted <- function(object) {
     !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
 }
 
-## A formula on remote data with an `na.action`. The design is learned from
-## the complete rows. With na.pass it is then that of every row, where a level
-## that only an incomplete row has is an error; with na.fail, every row must be
-## complete.
+## Learn levels on the rows of the requested model frame. With na.pass,
+## a key is still a level when another variable in that row is missing.
+## na.omit and na.exclude keep the complete rows, as do fitting calls.
 xtx_remote_na_formula <- function(object, data, contrasts.arg, xlev, table, na.action, ...) {
     ## (NULL: no action, as in model.frame())
     kind <- if (is.null(na.action)) "pass" else xtx_frame_na_kind(na.action)
     dots <- list(table = table, ...)
-    D <- xtx_remote(object, data, contrasts.arg, xlev, dots)
-    if (kind %in% c("omit", "exclude")) {
-        return(D)
-    }
-    if (kind == "pass") {
-        return(xtx_remote(D$plan, data, NULL, NULL, dots, stats::na.pass))
-    }
-    if (nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
+    action <- if (kind == "pass") stats::na.pass else stats::na.omit
+    D <- xtx_remote(object, data, contrasts.arg, xlev, dots, action)
+    if (kind == "fail" && nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
         stop("missing values in object", call. = FALSE)
     }
     D

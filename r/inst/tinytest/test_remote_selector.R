@@ -46,12 +46,16 @@ local({
 
     ## A genuine zero contrast still reads its factor, and its interaction
     ## must distinguish a missing multiplier from an infinite one.
-    z <- data.frame(id = 1:5, f = c("A", "B", NA, "A", "B"), x = c(2, NA, 3, Inf, 4))
+    ## B occurs only on a row with missing x, so only na.pass learns it.
+    z <- data.frame(id = 1:4, f = c("A", "B", NA, "A"), x = c(2, NA, 3, Inf))
     DBI::dbWriteTable(con, "zeros", z)
     ctr <- list(f = matrix(0, 2L, 1L))
     Z <- design_matrix(~ x * f, con, table = "zeros", contrasts.arg = ctr, na.action = stats::na.pass)
     ref <- model.matrix(~ x * f, model.frame(~ x * f, z, na.action = stats::na.pass), contrasts.arg = ctr)
     expect_identical(values(XtX:::xtx_design_columns(Z[, 3:4])), unname(ref[, 3:4]))
+    for (action in list(stats::na.omit, stats::na.exclude)) {
+        expect_error(ncol(design_matrix(~ x * f, con, table = "zeros", na.action = action)), "contrasts")
+    }
 
     ## A selector must keep the design's level checks until its rows are read.
     selected <- XtX:::xtx_design_columns(D[, j])
