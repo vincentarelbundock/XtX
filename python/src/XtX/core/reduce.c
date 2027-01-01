@@ -627,24 +627,46 @@ static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const doub
 #define XTX_FMA_DISPATCH
 #endif
 
-/* The same tree on scalar and SIMD machines. No reassociation. */
-XTX_FMA_DISPATCH
-static void xtx_dot_block(xtx_dot *dst, const double *a,
-                                 const double *b, const double *c, ptrdiff_t n)
+/* Keep high sums, corrections and bounds contiguous across independent
+   lanes. Inline with known arity to avoid shuffling structs or branching
+   on absent factors in the vector loop. */
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void dot_lanes(xtx_dot *dst, const double *a, const double *b,
+                             const double *c, ptrdiff_t n)
 {
-    xtx_dot_operands(&a,&b,&c);
     enum { LANES = 4 };
-    xtx_dot lane[LANES] = {0};
+    double hi[LANES] = {0}, lo[LANES] = {0}, risk[LANES] = {0};
     ptrdiff_t i = 0;
     for (; n-i >= LANES; i += LANES) {
 #if defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd
 #endif
-        for (int k = 0; k < LANES; k++)
-            xtx_dot_input(lane+k,a,b,c,i+k);
+        for (int k = 0; k < LANES; k++) {
+            xtx_dot s = {hi[k],lo[k],risk[k]};
+            xtx_dot_input(&s,a,b,c,i+k);
+            hi[k] = s.sum;
+            lo[k] = s.error;
+            risk[k] = s.risk;
+        }
     }
-    for (int k = 0; i < n; k++, i++) xtx_dot_input(lane+k,a,b,c,i);
-    for (int k = 0; k < LANES; k++) xtx_dot_merge(dst,lane+k);
+    for (int k = 0; k < LANES; k++) {
+        xtx_dot s = {hi[k],lo[k],risk[k]};
+        if (i+k < n) xtx_dot_input(&s,a,b,c,i+k);
+        xtx_dot_merge(dst,&s);
+    }
+}
+
+XTX_FMA_DISPATCH
+static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
+                          const double *c, ptrdiff_t n)
+{
+    xtx_dot_operands(&a,&b,&c);
+    if (c) dot_lanes(dst,a,b,c,n);
+    else if (b) dot_lanes(dst,a,b,NULL,n);
+    else if (a) dot_lanes(dst,a,NULL,NULL,n);
+    else dot_lanes(dst,NULL,NULL,NULL,n);
 }
 
 XTX_FMA_DISPATCH
