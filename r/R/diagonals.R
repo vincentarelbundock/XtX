@@ -1,25 +1,15 @@
-## The diagonal of X'WX without forming it (one value per column).
-##
-## In memory it goes through the row kernels of the core (core/rows.c):
-## the entries of each row of the design, or of the joint row of a
-## combination (the two rows added before any product), are listed and
-## squared, so that nothing of size n x p or p x p is formed. A plain
-## numeric matrix takes the dense computation; a column subset that of its
-## parent, at its columns.
-
-## colSums(w * X^2): one value per column, named by the columns. `weights`
-## is NULL (all ones) or any value per row (signed, zero, not finite); for
-## a remote design, a column name, a DBI::SQL() expression or a remote
-## column. A row scale multiplies the weights by s^2. w x^2 is formed
-## without an intermediate overflow or underflow where it is representable,
-## with the NA, NaN and Inf of the dense computation.
+## The local reducer uses the same column twice in each product.
+## It needs one sum per column. A column subset selects the sums
+## from its parent. Remote designs aggregate the squared terms in SQL.
 #' Diagonal of a Gram matrix
 #'
-#' Compute the weighted or unweighted sum of squares for each column
-#' without allocating the full Gram matrix.
-#' @param x A design or numeric matrix.
-#' @param weights Optional row weights. For remote data use a column,
-#'   column name or SQL expression.
+#' Compute one weighted or unweighted sum of squares per column without
+#' forming the full Gram matrix. The local C reducer checks rounding
+#' and overflow as it does for a weighted cross-product. Remote
+#' designs sum the squared terms in SQL.
+#' @param x A design or a numeric or logical matrix.
+#' @param weights Optional weights, one per row, of either sign.
+#'   For remote data use a column, column name or SQL expression.
 #' @return A numeric vector with one entry per column.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
@@ -61,7 +51,8 @@ gram_diagonal <- function(x, weights = NULL) {
     out
 }
 
-## Keep matrix-free callers bounded to one column of temporary products.
+## The host fallback forms one column of products at a time. Integer
+## and logical matrices currently require a full double conversion.
 xtx_dense_gram_diagonal <- function(x, weights) {
     ## Promote before multiplying so a finite sum can survive overflowing terms.
     if (!is.object(x) && (is.integer(x) || is.logical(x))) storage.mode(x) <- "double"

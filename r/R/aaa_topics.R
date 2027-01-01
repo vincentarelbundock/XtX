@@ -24,46 +24,31 @@
 #'   the same rows, in the same order (the same data): `crossprod(x, y)` is
 #'   the cross-Gram `X'Z`, from the rows of the two designs, without
 #'   forming either.
-#' * `crossprod(x, weights = w)` and `crossprod(x, y, weights = w)`: the
-#'   weighted Gram matrices `X'WX` and `X'WY` of designs, `W = diag(w)`,
-#'   with `w` a numeric vector with one value per row (of any sign; a
-#'   missing or infinite weight gives the `NA`, `NaN` and `Inf` of the dense
-#'   `crossprod(X, w * Y)`). This is the product with the rows of `y`
-#'   scaled, `crossprod(x, w * y)`, and it is computed as that one is;
-#'   only for a combination of two designs, `J <- D1 - D0`, does
-#'   `crossprod(J, weights = w)` take the symmetric product of `J`, where
-#'   `crossprod(J, w * J)` multiplies two designs (the same values up to
-#'   rounding). `weights` is given by name (`crossprod(x, w)` is
-#'   `t(X) %*% w`), with a design as `x` and a design or `NULL` as `y`: the
-#'   other products scale an operand instead, `crossprod(w * x, y)` for a
-#'   numeric `y`. Use [design_prepare()] to compute several products together.
-#' * `crossprod(x[, i], x[, j], weights = w)`: a block of `X'WX`, in the
-#'   order of `i` and `j` (repeats kept). When the block has at most a
-#'   sixteenth as many entries as the full product, or the full product
-#'   cannot use the structured kernels, it is computed from
-#'   the selected columns only, row by row, without the `p x p` product (a
-#'   block of a few columns of a design with a factor of 20,000 levels costs
-#'   one pass over the rows); otherwise it is the full product at the
-#'   columns. Remotely, always the full product (one scan) at the columns.
-#' * `crossprod(x, y, weights = NULL, by = g, groups = NULL, max_size = 1e8)`:
-#'   the Gram matrices `t(X_g) %*% Y_g` of the rows of each group, from one pass over
-#'   the rows (a few large groups of one structured design, averaging 2,048
-#'   rows or more: the structured product of each group's rows), as a `ncol(x)` by `ncol(y)` by `G` array (the third dimension
-#'   named by the levels of a key of one variable). `x` and `y` (`NULL`:
-#'   `x`) are designs in memory or columns of them; with `weights = w`,
-#'   the blocks are `t(X_g) %*% diag(w_g) %*% Y_g` (the weights that a
-#'   grouping carries, `by = w * g`, multiply them). `g` is a grouping made
-#'   by [design_groups()] or a vector
-#'   of groups with one value per row (sorted, as [rowsum()]). Every group
-#'   has all the columns: a group without a level of a factor has zeros in
-#'   its rows and columns. The blocks sum to `crossprod(x, y)`, and
-#'   `crossprod(x, weights = w)` minus the block of a group is the Gram
-#'   matrix of the other rows (leave one group out). `groups` (codes `1..G`, no
-#'   repeats) computes a batch of groups, in that order, so that memory
-#'   follows the batch; a result of more than `max_size` values is an
-#'   error that gives its size. Pass `weights`, `by`, `groups` and
-#'   `max_size` by name (`crossprod()` is a primitive: they are read from
-#'   the call). `by` is not for remote designs.
+#' * `crossprod(x, weights = w)` computes `X'WX` with `W = diag(w)`.
+#'   `crossprod(x, y, weights = w)` computes `X'WY`. Supply one numeric weight
+#'   per row, of either sign. Pass `weights` by name because
+#'   `crossprod(x, w)` computes `t(X) %*% w`. For a numeric response
+#'   `y`, use `crossprod(w * x, y)`. For two designs, `crossprod(x, w * y)`
+#'   scales the rows of `y`. If `y` combines two designs, scaling its
+#'   parts separately can change rounding. [design_prepare()] can
+#'   compute several products together.
+#' * `crossprod(x[, i], x[, j], weights = w)` computes a block of `X'WX`.
+#'   In memory XtX computes the requested column pairs directly, keeping
+#'   the order and repeats in `i` and `j`. On a remote design it selects
+#'   the block from the full product.
+#' * `crossprod(x, y, weights = NULL, by = g, groups = NULL, max_size = 1e8)`
+#'   computes one matrix per group in memory. Supply designs or column
+#'   subsets. Omitting `y` uses `x` on both sides. Each block is
+#'   `t(X_g) %*% Y_g`, or `t(X_g) %*% diag(w_g) %*% Y_g` with weights.
+#'   Weights attached to a grouping by `by = w * g` multiply any
+#'   explicit weights. Use [design_groups()] or a vector with one value
+#'   per row. Vector keys follow the group order of [rowsum()].
+#'   The result is an array with
+#'   `ncol(x)` rows, `ncol(y)` columns and one slice per requested group.
+#'   A single key supplies the slice names. Empty groups give zero matrices.
+#'   Pass `groups` as distinct group numbers in the desired order to
+#'   limit memory to a batch. A result larger than `max_size` values is
+#'   an error. Pass all arguments after `y` by name.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]. The diagonals of
@@ -92,15 +77,11 @@
 #'   as in base R. `tcrossprod(x)` and `tcrossprod(x, x)`, `n` by `n`
 #'   matrices, are errors.
 #'
-#' The results agree with the same computation on the dense matrix up to
-#' floating point rounding (the order of the sums differs), with `NA` and
-#' `NaN` in the same places. Only `design %*% beta`, `M %*% design`,
-#' `crossprod(design, w)`, `crossprod(w, design)` and
-#' `crossprod(design, design)` (with `weights =` and `by =`) are supported.
-#' `beta` must be finite: the kernels skip structural zeros, so `0 * Inf`
-#' terms that the dense product would turn into `NaN` are not computed.
-#' Designs that the kernels cannot handle (non-formula objects, terms with
-#' more than 32 variables) fall back to dense algebra.
+#' Local products can differ from dense arithmetic through rounding.
+#' XtX checks uncertain sums and can recover a finite result even when
+#' an intermediate product would overflow. Ordinary calls preserve R's
+#' missing-value behavior. Supply finite coefficients in `x %*% beta`.
+#' Unsupported term layouts can require dense arithmetic.
 #'
 #' @section Arithmetic:
 #' Scaling rows and adding or subtracting designs gives another design.
@@ -133,16 +114,13 @@
 #' order: they are selected by a logical remote column or a `DBI::SQL()`
 #' predicate.
 #'
-#' `x[, j]` is a design: the columns `j` of `x`, in memory or remote, which
-#' every method above accepts. `as.matrix(x[, j])` is `as.matrix(x)[, j]`,
-#' formed without the other columns, and `as.vector(x[, "v"])` the values of
-#' one column. The other operations compute with `x`: results column by
-#' column (`crossprod()`, `colSums()`, [design_statistic()]) are those of `x` at the columns `j`, and cost what
-#' they cost on `x` (except blocks of `crossprod()` of a wide design,
-#' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
-#' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
-#' row where another column is not finite comes from its dense row, so
-#' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
+#' `x[, j]` selects columns in memory or on a remote design.
+#' `as.matrix(x[, j])` returns the selected columns and
+#' `as.vector(x[, "v"])` returns one column. Column summaries can
+#' use the parent design and then select the results for `j`.
+#' Local Gram blocks use the requested columns directly, as described
+#' in *Products and sums*. An omitted column with a missing or infinite
+#' value does not contribute to the selected product. For example,
 #' the columns of a fit that are not aliased, `D[, !is.na(coef(fit))]`, stay
 #' a design. A subset is scaled (`w * x[, j]`) and combined with another
 #' subset of the same columns of a design with the same columns (`D1[, j] -
@@ -164,16 +142,10 @@
 #' which has its own rules for contrasts and column names.
 #'
 #' @section Repeated rows:
-#' The kernels can group rows whose inputs (factor codes, numeric values,
-#' scales and group) have the same bits, compute once per pattern, and
-#' expand. Row-wise results are then identical bit for bit to computing
-#' every row; `crossprod()` and grouped column summaries first sum the
-#' weights within each pattern, which changes only the rounding. Designs
-#' built from a formula rarely need it: their kernels cost little per row.
-#' It pays on combinations of designs, such as `s1 * D1 - s0 * D0`. The
-#' groups are found once per object and cached. The option `xtx.dedup`
-#' (`"auto"`, `TRUE` or `FALSE`) controls this: see the section Options of
-#' [XtX-package].
+#' For some predictions and [quadratic_diagonal()] calls, XtX can
+#' compute once per distinct row and expand the answers to the original
+#' order. The `xtx.dedup` option controls this reuse. See [XtX-package].
+#' Scores and Gram products keep each response and weight with its row.
 #'
 #' @section QR decomposition:
 #' `qr(x)` decomposes a `design_matrix` as `X P = Q R` without forming the

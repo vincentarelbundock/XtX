@@ -8,6 +8,12 @@
 * `design_own(X, fixed = list())` takes a local snapshot that multiple
   prepared functions can share. This avoids copying a borrowed matrix
   at every binding.
+* Local cross-products of selected columns, grouped products and
+  Gram diagonals use the same arithmetic checks as full products.
+  A scaled column is formed before its entries are summed by group.
+  Database arithmetic depends on the database engine.
+* Internal layouts have changed. Recreate saved designs, groupings and
+  compiled functions from earlier versions before reusing them.
 * Local and remote QR check which interaction terms allow centering.
   A local factorization keeps the numerical rows it used.
 * Binding numeric columns to a local design with `cbind()` keeps design

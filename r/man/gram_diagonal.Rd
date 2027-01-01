@@ -7,17 +7,19 @@
 gram_diagonal(x, weights = NULL)
 }
 \arguments{
-\item{x}{A design or numeric matrix.}
+\item{x}{A design or a numeric or logical matrix.}
 
-\item{weights}{Optional row weights. For remote data use a column,
-column name or SQL expression.}
+\item{weights}{Optional weights, one per row, of either sign.
+For remote data use a column, column name or SQL expression.}
 }
 \value{
 A numeric vector with one entry per column.
 }
 \description{
-Compute the weighted or unweighted sum of squares for each column
-without allocating the full Gram matrix.
+Compute one weighted or unweighted sum of squares per column without
+forming the full Gram matrix. The local C reducer checks rounding
+and overflow as it does for a weighted cross-product. Remote
+designs sum the squared terms in SQL.
 }
 \examples{
 X <- design_matrix(~ wt, mtcars)
