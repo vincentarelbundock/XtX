@@ -1241,9 +1241,22 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
                          xtx_len first, int m, double *restrict z, double *restrict magnitude)
 {
     int terms = x->columns ? x->active : d->p;
-    xtx_zero(z,m);
-    xtx_zero(magnitude,m);
-    for (int t = 0; t < terms; t++) {
+    /* A leading intercept seeds both sums without clearing two panels.
+       Keep the original term order, including on a wide retry. */
+    int start = 0;
+    if (x->columns && terms && !x->columns[0].index && !x->columns[0].value) {
+        int col = x->columns[0].col;
+        double v = b->real ? b->real[col] : b->integer[col];
+        for (int i = 0; i < m; i++) {
+            z[i] = 0.0 + v;
+            magnitude[i] = fabs(v);
+        }
+        start = 1;
+    } else {
+        xtx_zero(z,m);
+        xtx_zero(magnitude,m);
+    }
+    for (int t = start; t < terms; t++) {
         const row_column *c = x->columns ? x->columns+t : NULL;
         int col = c ? c->col : t;
         const double *u = c ? c->value : d->matrix+t*d->n;
@@ -1263,6 +1276,16 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
                 z[i] += v;
                 magnitude[i] += fabs(v);
             }
+        } else if (b->real && !u) {
+            /* Each indicator selects one coefficient or the omitted level. */
+            const double *beta = b->real+col;
+            for (int i = 0; i < m; i++) {
+                int k = c->index[i]-c->full;
+                if (k >= 0) {
+                    z[i] += beta[k];
+                    magnitude[i] += fabs(beta[k]);
+                }
+            }
         } else for (int i = 0; i < m; i++) {
             int k = c->index[i]-c->full;
             if (k < 0) continue;
@@ -1273,6 +1296,14 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
         }
     }
     double tol = (terms+2.0)*sqrt(DBL_EPSILON);
+    /* Screen a panel at once. Negating > also catches NaN. */
+    int retry = 0;
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd reduction(|:retry)
+#endif
+    for (int i = 0; i < m; i++)
+        retry |= !(fabs(z[i]) > tol*magnitude[i] + terms*DBL_MIN);
+    if (!retry) return;
     for (int i = 0; i < m; i++) {
         if (fabs(z[i]) > tol*magnitude[i] + terms*DBL_MIN) continue;
         long double sum = 0, error = 0;
