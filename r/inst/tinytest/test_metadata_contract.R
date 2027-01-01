@@ -1,0 +1,104 @@
+library(XtX)
+
+local({
+    old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
+    on.exit(options(old))
+
+    ## Same variable name, level order and counts, different memberships.
+    x <- c(7L, -2L, 1L, 5L, 0L, 3L)
+    f <- factor(c("C", "A", "B", "A", "C", "B"), levels = LETTERS[1:3])
+    g <- factor(c("B", "C", "C", "B", "A", "A"), levels = levels(f))
+    expand <- function(x, f) {
+        cbind(`(Intercept)` = 1, x = x, fB = f == "B", fC = f == "C",
+              `x:fB` = x * (f == "B"), `x:fC` = x * (f == "C"))
+    }
+    M <- expand(x, f)
+    N <- expand(x, g)
+    X <- design_matrix(~ x * f, data.frame(x, f))
+    Z <- design_matrix(~ x * f, data.frame(x, f = g))
+    w <- c(-2, 3, 1, -1, 4, 0)
+    b <- c(1, -2, 3, -4, 5, 6)
+    expect_identical(colnames(X), colnames(M))
+    expect_identical(as.vector(as.matrix(X)), as.vector(M))
+    expect_identical(as.vector(X %*% b), as.vector(M %*% b))
+
+    products <- function(X, Z, w) list(gram = crossprod(X, X * w), mixed = crossprod(X, Z * w))
+    bind <- design_compile(products, designs = c("X", "Z"), rows = "w", coefficients = NULL)
+    ref <- products(M, N, w)
+    expect_identical(products(X, Z, w), ref)
+    owned <- design_own(list(X = X, Z = Z))
+    step <- bind(owned)
+
+    ## Reorder and repeat rows, omitting B. C contributes to both sum
+    ## contrast columns, but only one treatment column.
+    S <- design_matrix(~ x * f, data.frame(x, f), contrasts.arg = list(f = "contr.sum"))
+    E <- rbind(c(1, 0), c(0, 1), c(-1, -1))[as.integer(f), ]
+    P <- cbind(1, x, E, x * E)
+    i <- c(5L, 2L, 1L, 5L, 4L)
+    mixed <- bind(list(X = X[i, ], Z = S[i, ]))(w = w[i], outputs = "mixed")
+    expect_identical(mixed$mixed, unname(crossprod(M[i, ], P[i, ] * w[i])))
+
+    ## New bindings see changed membership. Saved and restored ones keep
+    ## the original rows even when all dimensions and labels still agree.
+    X$vars$f <- g
+    expect_identical(bind(list(X = X, Z = Z))(w = w), lapply(products(N, N, w), unname))
+    expect_identical(step(w = w), lapply(ref, unname))
+    expect_identical(bind(unserialize(serialize(owned, NULL)))(w = w), lapply(ref, unname))
+
+    ## A unit survives both cancellations. The first weighted square
+    ## expands to 2^1100 * (1 + 2^-39) + 2^1020, beyond double range.
+    D <- design_matrix(~ 0 + f + x, data.frame(f = factor(c("a", "a", "a", "b")),
+                                               x = c(2^54, 1, -2^54, 0)))
+    gram <- function(X) list(G = crossprod(X))
+    expect_identical(crossprod(D)[1, 3], 1)
+    expect_identical(design_prepare(gram, D, coefficients = NULL)()$G[1, 3], 1)
+    a <- c(2^550 * (1 + 2^-40), 2^510, 1, 2^550)
+    A <- design_matrix(cbind(a, unit = c(0, 0, 1, 0)))
+    w <- c(1, -1, 1, -(1 + 2^-39))
+    expect_identical(crossprod(A, A * w)[1, 1], 1)
+
+    product <- function(X, w) list(H = crossprod(X, X * w))
+    a <- c(2^100 * (1 + 2^-40), 2^60, 1, 2^100)
+    A <- design_matrix(cbind(a, unit = c(0, 0, 1, 0)))
+    small <- design_prepare(product, A, coefficients = NULL, rows = "w")
+    expect_identical(small(w = w)$H[1, 1], 1)
+})
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+
+    ## Hand-derived answers for subnormal rounding and cancellation.
+    u <- 2^-1074
+    check <- function(x, w, want) {
+        y <- as.vector(design_matrix(matrix(x, 1L)) %*% w)
+        z <- as.vector(crossprod(design_matrix(matrix(x, ncol = 1L)), w))
+        expect_identical(y, want)
+        expect_identical(z, want)
+        if (want == 0) expect_identical(1 / c(y, z), c(-Inf, -Inf))
+    }
+    check(rep(u, 3), c(.5, -.5, -1/64), -0)
+    check(rep(u, 2), c(1, .5), 2*u)
+    check(rep(u, 2), c(2, .5), 2*u)
+    a <- 2^-1002
+    h <- 2^-36
+    check(c(a*(1-h), -a*(1-2^-20)), c(1+h, 1), .Machine$double.xmin-u)
+    top <- .Machine$double.xmax
+    X <- rbind(c(2, 0, 0), c(2, -2, 1))
+    w <- c(top, top, 1)
+    expect_identical(as.vector(design_matrix(X) %*% w), c(Inf, 1))
+    expect_identical(as.vector(crossprod(design_matrix(t(X)), w)), c(Inf, 1))
+    expect_identical(as.vector(design_matrix(matrix(1, 1, 3)) %*% c(top, 2^969, 2^969)), Inf)
+
+    X <- design_matrix(matrix(c(1, 1, 1, 1, 2), ncol = 1))
+    w <- c(2^60, 1, -2^60, 4096, .Machine$double.xmin/4)
+    expect_identical(as.vector(crossprod(X, X * w)), 4097)
+
+    X <- design_matrix(matrix(c(2^200, 8), ncol = 1))
+    Z <- design_matrix(matrix(c(2^-200, 16), ncol = 1))
+    g <- design_groups(X, c(1, 2))
+    scaled <- X * c(2^900, 1)
+    full <- crossprod(scaled, Z, by = g)
+    expect_identical(as.vector(full), c(2^900, 128))
+    expect_identical(crossprod(scaled, Z, by = g, groups = 1L), full[, , 1L, drop = FALSE])
+})

@@ -1,0 +1,173 @@
+"""Public results against independently expanded columns and exact residuals."""
+
+import pickle
+from fractions import Fraction
+
+import numpy as np
+import pandas as pd
+import pytest
+from _frames import design_matrix
+from numpy.testing import assert_array_equal
+
+import XtX
+
+
+@pytest.fixture(autouse=True)
+def one_thread():
+    old = XtX.options(threads=1)
+    try:
+        yield
+    finally:
+        XtX.options(**old)
+
+
+def _weighted(X, w):
+    return dict(G=X.T @ (w[:, None] * X))
+
+
+def _worked(x, f):
+    return XtX.from_blocks([
+        dict(names=["Intercept"]),
+        dict(names=["x"], values=[x]),
+        dict(names=["f[T.B]", "f[T.C]"], codes=f, positions=[1, 2]),
+        dict(names=["x:f[T.B]", "x:f[T.C]"], values=[x], codes=f, positions=[1, 2]),
+    ], n=len(x))
+
+
+def test_direct_formula_and_snapshot_against_hand_expansion():
+    x = np.array([2., 3., 7., 4., 5., 9.])
+    f = np.array([0, 1, 2, 0, 1, 2])
+    dense = np.array([[1., 2, 0, 0, 0, 0], [1., 3, 1, 0, 3, 0], [1., 7, 0, 1, 0, 7],
+                      [1., 4, 0, 0, 0, 0], [1., 5, 1, 0, 5, 0], [1., 9, 0, 1, 0, 9]])
+    direct = _worked(x, f)
+    formula = design_matrix("~ x * f", pd.DataFrame(dict(x=x, f=list("ABCABC"))))
+    assert direct.columns == formula.columns
+    b, w = np.arange(6.), np.array([1., -2., 3., -4., 5., -6.])
+    expected = dense.T @ (w[:, None] * dense)
+    plan = XtX.design_compile(_weighted, coefficients=None, rows="w")
+    for X in (direct, formula):
+        assert_array_equal(np.asarray(X), dense)
+        assert_array_equal(X @ b, dense @ b)
+        assert_array_equal(_weighted(X, w)["G"], expected)
+        assert_array_equal(plan.bind(X)(w=w)["G"], expected)
+
+    saved = XtX.design_own(direct)
+    restored = pickle.loads(pickle.dumps(direct))
+    x[:] += 1
+    changed = dense.copy()
+    changed[:, 1] += 1
+    changed[:, 4:] += dense[:, 2:4]
+    for X in (saved, restored):
+        assert_array_equal(plan.bind(X)(w=w)["G"], expected)
+    assert_array_equal(plan.bind(direct)(w=w)["G"], changed.T @ (w[:, None] * changed))
+
+
+def test_same_domain_different_membership_and_support():
+    # Keep C in every schema, even on a second binding without C.
+    plan = XtX.design_compile(_weighted, coefficients=None, rows="w")
+    w = np.array([1., -2., 3., 4., -5., 6.])
+    for f, h in (([0, 1, 2, 0, 1, 2], [1, 2, 0, 2, 0, 1]),
+                 ([0, 1, 0, 1, 1, 0], [1, 0, 0, 1, 0, 1])):
+        f, h = np.array(f), np.array(h)
+        X = XtX.from_blocks([
+            dict(names=["B", "C"], codes=f, positions=[1, 2]),
+            dict(names=["A", "C2"], codes=f, positions=[0, 2]),
+            dict(names=["HB", "HC"], codes=h, positions=[1, 2]),
+        ], n=len(f))
+        dense = np.column_stack([f == 1, f == 2, f == 0, f == 2, h == 1, h == 2]).astype(float)
+        expected = dense.T @ (w[:, None] * dense)
+        assert_array_equal(_weighted(X, w)["G"], expected)
+        assert_array_equal(plan.bind(X)(w=w)["G"], expected)
+
+
+def test_group_two_designs_and_raw_matrix_with_empty_level():
+    def scores(X, Z, M, u):
+        return dict(x=X.T @ u, z=Z.T @ u, m=M.T @ u)
+
+    x, f = np.array([3., 7., 2., 1.]), np.array([1, 2, 0, 1])
+    X = _worked(x, f)
+    Z = XtX.from_blocks([dict(names=["A", "B", "C"], codes=f)], n=len(x))
+    M = np.column_stack([x, np.ones_like(x)])
+    g = XtX.design_groups(M, f, levels={"id": [1, 2, 0, 3]})
+    step = XtX.design_prepare(scores, dict(X=X, Z=Z, M=M), coefficients=None, rows="u", by=g)
+    u = np.array([1., -2., 4., -3.])
+    result = step(u=u)
+    assert_array_equal(result["keys"], [1, 2, 0, 3])
+    z = np.eye(3)[f]
+    indicator = np.eye(4)[[0, 1, 2, 0]]
+    dense = np.column_stack([np.ones_like(x), x, z[:, 1:], x[:, None] * z[:, 1:]])
+    for key, matrix in (("x", dense), ("z", z), ("m", M)):
+        expected = indicator.T @ (u[:, None] * matrix)
+        assert_array_equal(result[key], expected)
+        assert_array_equal(g @ result[key], indicator @ expected)
+
+
+def test_indicator_numeric_cancellation():
+    def plain(X):
+        return dict(G=X.T @ X)
+
+    frame = pd.DataFrame(dict(f=list("aaab"), x=[2.**54, 1., -2.**54, 0.]))
+    X = design_matrix("~ 0 + f + x", frame)
+    step = XtX.design_prepare(plain, X, coefficients=None)
+    for gram in (plain(X)["G"], step()["G"]):
+        assert gram[0, 2] == gram[2, 0] == 1.
+
+
+@pytest.mark.parametrize("power", [100, 550])
+def test_signed_squares_cancel_across_exponents(power):
+    # (2**550 + 2**510)**2 - 2**1020 + 1 - (2**1100 + 2**1061) = 1.
+    x = np.array([2.**power * (1 + 2.**-40), 2.**(power-40), 1., 2.**power])
+    w = np.array([1., -1., 1., -(1 + 2.**-39)])
+    blocks = XtX.from_blocks([dict(names=["x"], values=[x]),
+                              dict(names=["B"], codes=[1, 0, 1, 0], positions=[1])], n=4)
+    dense = XtX.from_array(np.column_stack([x, [1., 0., 1., 0.]]))
+    expected = float(sum(Fraction(float(a))**2 * Fraction(float(b)) for a, b in zip(x, w)))
+    assert expected == 1.
+    for X in (blocks, dense):
+        assert _weighted(X, w)["G"][0, 0] == expected
+        if power == 100:  # Within the input range of a prepared binding.
+            step = XtX.design_prepare(_weighted, X, coefficients=None, rows="w")
+            assert step(w=w)["G"][0, 0] == expected
+
+
+def test_rounding_at_both_ends_of_binary64():
+    tiny = 2.**-1074
+    a, t = 2.**-1002, 2.**-36
+    for x, w in (
+        ([tiny, tiny, tiny], [.5, -.5, -1/64]),
+        ([tiny, tiny], [1., .5]),
+        ([tiny, tiny], [2., .5]),
+        ([a*(1-t), -a*(1-2.**-20)], [1+t, 1.]),
+    ):
+        want = float(sum(Fraction(u)*Fraction(v) for u, v in zip(x, w)))
+        for actual in ((XtX.from_array(np.array([x])) @ np.array(w))[0],
+                       (XtX.from_array(np.array(x)[:, None]).T @ np.array(w))[0]):
+            assert actual == want and np.signbit(actual) == np.signbit(want)
+
+    top = np.finfo(float).max
+    matrix = np.array([[2., 0., 0.], [2., -2., 1.]], order="F")
+    w = np.array([top, top, 1.])
+    assert_array_equal(XtX.from_array(matrix) @ w, [np.inf, 1.])
+    assert_array_equal(XtX.from_array(matrix.T.copy(order="F")).T @ w, [np.inf, 1.])
+    # Two quarter-ulp losses reach the overflow midpoint together.
+    assert (XtX.from_array(np.ones((1, 3))) @ np.array([top, 2.**969, 2.**969]))[0] == np.inf
+
+
+def test_a_nonzero_blas_result_can_still_lose_a_unit():
+    x = np.array([1., 1., 1., 1., 2.])
+    w = np.array([2.**60, 1., -2.**60, 4096., np.finfo(float).tiny/4])
+    X = XtX.from_array(x[:, None])
+    expected = float(sum(Fraction(float(a))**2 * Fraction(float(b)) for a, b in zip(x, w)))
+    assert _weighted(X, w)["G"][0, 0] == expected == 4097.
+
+
+def test_group_batch_preserves_the_range_of_a_single_scale():
+    X = XtX.from_array(np.array([[2.**200], [8.]]))
+    Z = XtX.from_array(np.array([[2.**-200], [16.]]))
+    grouped = XtX.design_groups(X, np.array([1, 2]))
+    coded = grouped.codes
+    coded.dtype = np.int16
+    scaled = np.array([[2.**900], [1.]]) * X
+    full = scaled.crossprod(Z, by=grouped)
+    assert_array_equal(full[:, 0, 0], [2.**900, 128.])
+    assert_array_equal(scaled.crossprod(Z, by=grouped, groups=[0]), full[:1])
