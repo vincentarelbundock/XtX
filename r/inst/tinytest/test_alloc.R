@@ -54,18 +54,53 @@ vars <- list(a = 1:10, b = structure(c(1L, 2L), levels = c("x", "y"), class = "f
 u <- .Call(cl("xtx_unwrap_vars"), vars, NULL, NULL)[[1L]]
 expect_identical(u, vars)
 
-## A private materialized column can be shared. A borrowed vector must be
-## detached at bind time. Pointer equality is checked per variable.
+## Materialized columns can be shared. A whole matrix stays borrowed
+## until binding. Pointer equality is checked per variable.
 local({
-    raw <- list(x = 1:1000, y = rep(1, 1000))
+    raw <- list(x = 1:1000, y = rep(1, 1000), Z = matrix(1, 1000, 2L))
     storage <- .Call(cl("xtx_unwrap_vars"), raw, NULL, NULL)
     expect_identical(storage[[1L]], raw)
     expect_identical(storage[[2L]][[1L]], raw$x)
-    expect_null(storage[[2L]][[2L]])
+    expect_identical(storage[[2L]][[2L]], raw$y)
+    expect_null(storage[[2L]][[3L]])
+    expect_true(storage[[3L]])
     bound <- .Call(cl("xtx_unwrap_vars"), storage[[1L]], storage[[2L]], list())
     expect_identical(unname(bound[[1L]]), bound[[2L]])
     changed <- storage[[1L]]
     changed$x <- rep(2L, 1000)
     next_storage <- .Call(cl("xtx_unwrap_vars"), changed, storage[[2L]], NULL)
-    expect_null(next_storage[[2L]][[1L]])
+    expect_identical(next_storage[[2L]][[1L]], changed$x)
+    expect_false(bound[[3L]])
+})
+
+## Changing a data frame in place must not invalidate an earlier verdict.
+if (requireNamespace("data.table", quietly = TRUE)) local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    total <- function(X, b) list(value = sum(drop(X %*% b)))
+    d <- data.frame(x = c(1, 2, 3, 4), f = factor(c("a", "b", "a", "b")))
+    for (source in list(d, data.table::as.data.table(d))) {
+        D <- design_matrix(~ x * f, source)
+        M <- as.matrix(D)
+        expect_true(design_finite(D))
+        before <- design_prepare(total, D)
+        data.table::set(source, i = 1L, j = "x", value = NaN)
+        expect_true(is.nan(source$x[1]))
+        expect_identical(as.matrix(D), M)
+        expect_true(design_finite(D))
+        expect_equal(crossprod(D), crossprod(M))
+        b <- rep(1, ncol(D))
+        expect_identical(before(b = b), design_prepare(total, D)(b = b))
+        expect_identical(before(b = b)$value, sum(M))
+    }
+})
+
+## Replacing a variable in a copy cannot carry across its old verdict.
+local({
+    D <- design_matrix(~ x, data.frame(x = c(1, 2, 3)))
+    expect_true(design_finite(D))
+    changed <- D
+    changed$vars$x[1L] <- Inf
+    expect_false(design_finite(changed))
+    expect_true(design_finite(D))
 })

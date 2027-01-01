@@ -48,19 +48,15 @@ SEXP xtx_notnan(SEXP x_)
     return out;
 }
 
-/* The variables of a design with ALTREP numeric vectors replaced by plain
-   copies (same values and attributes).  stats sets the contrasts of a
-   factor on a column shared with the model frame, which makes it a
-   wrapper; the kernels take writable pointers to the variables, and R
-   then copies a wrapper's data at every call.  One copy here instead. */
-/* A design records the columns it has materialized. Detach borrowed
-   columns only for a binding, never just to construct an ordinary design.
+/* A caller can update a model-frame column by reference, bypassing
+   R's copy-on-modify. Own each vector before caching its range. Keep
+   whole matrices borrowed until binding, except for ALTREP storage.
    A replacement inherits ownership only for identical column objects. */
 SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
     R_xlen_t nv = XLENGTH(vars);
-    int detach = !isNull(scans);
+    int detach = !isNull(scans), borrowed = 0;
     SEXP source = R_NilValue, numeric = R_NilValue;
     if (TYPEOF(scans) == VECSXP && XLENGTH(scans) >= 3) {
         source = VECTOR_ELT(scans,0);
@@ -87,7 +83,10 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
             SET_VECTOR_ELT(owned,j,v);
             continue;
         }
-        if (!detach && !ALTREP(v)) continue;
+        if (!detach && isMatrix(v) && !ALTREP(v)) {
+            borrowed = 1;
+            continue;
+        }
 	if (out == vars) {
 	    REPROTECT(out = shallow_duplicate(vars), idx);
 	}
@@ -101,9 +100,10 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
         SET_VECTOR_ELT(owned,j,c);
         UNPROTECT(1);
     }
-    SEXP res = PROTECT(allocVector(VECSXP,2));
+    SEXP res = PROTECT(allocVector(VECSXP,3));
     SET_VECTOR_ELT(res,0,out);
     SET_VECTOR_ELT(res,1,owned);
+    SET_VECTOR_ELT(res,2,ScalarLogical(borrowed));
     UNPROTECT(3);
     return res;
 }

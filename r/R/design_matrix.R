@@ -781,9 +781,8 @@ deparse2 <- function(x) {
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
 xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(), owned = NULL) {
-    ## (plain copies of ALTREP variables, such as factors that stats made
-    ## wrappers by setting their contrasts: the kernels would copy them at
-    ## every call)
+    ## Cache validation only for data isolated from by-reference updates.
+    ## A full numeric matrix can remain borrowed and be checked on use.
     storage <- .Call(C_xtx_unwrap_vars, vars, owned, NULL)
     vars <- storage[[1L]]
     if (is.null(setup)) {
@@ -804,6 +803,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
         cache = new.env(parent = emptyenv())
     )
     out$cache$owned_vars <- storage[[2L]]
+    out$cache$borrowed <- storage[[3L]]
     class(out) <- "xtx_matrix"
     out
 }

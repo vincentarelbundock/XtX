@@ -4,7 +4,8 @@ xtx_own_design <- function(X) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
-    if (!inherits(X, "xtx_matrix") || !is.environment(X$cache)) {
+    if (!inherits(X, "xtx_matrix") || !is.environment(X$cache) ||
+        !is.null(X$dense) || isTRUE(X$cache$borrowed)) {
         return(xtx_snapshot_design(X))
     }
 
@@ -33,7 +34,7 @@ xtx_snapshot_design <- function(X) {
         ## cache checks each column by pointer, including after replacement.
         cache <- X$cache
         prior <- cache$owned_vars
-        known <- cache$struct_scan
+        known <- if (!isTRUE(cache$borrowed)) cache$struct_scan
         vars <- .Call(C_xtx_unwrap_vars, X$vars, prior, if (is.null(known)) list() else known)[[1L]]
         attributes(vars) <- list(names = names(vars))
         X <- structure(list(
@@ -43,7 +44,9 @@ xtx_snapshot_design <- function(X) {
         attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
         X$cache$struct_scan <- known
         if (length(vars) && xtx_struct_ok(X)) {
-            if (is.environment(cache) && is.null(cache$struct_scan)) cache$struct_scan <- X$cache$struct_scan
+            if (is.environment(cache) && !isTRUE(cache$borrowed) && is.null(cache$struct_scan)) {
+                cache$struct_scan <- X$cache$struct_scan
+            }
             X$vars <- X$cache$struct_scan[[3L]]
         } else {
             ## No regrouping is required for a single numeric block.
