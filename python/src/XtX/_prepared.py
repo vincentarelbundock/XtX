@@ -11,6 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import expit
 
+from . import _core
 from ._numpy import unwrap
 from ._options import n_threads
 from ._plan import KIND, GraphBuilder, RowProgram
@@ -324,7 +325,7 @@ def _finish(inner, fun):
     return slots, program._replace(designs=sources)
 
 
-class _CompiledRows(NamedTuple):
+class _CompiledFields(NamedTuple):
     designs: tuple
     coefficients: tuple
     fixed: tuple
@@ -332,6 +333,19 @@ class _CompiledRows(NamedTuple):
     slots: dict
     literals: tuple
     program: RowProgram
+
+
+class _CompiledRows(_CompiledFields):
+    def __reduce__(self):
+        # Only the mathematical program survives serialization.
+        return type(self), tuple(self)
+
+    def _layout_cache(self):
+        # Publish one process-local capsule even if first bindings race.
+        state = vars(self)
+        if "_layout" not in state:
+            state.setdefault("_layout", _core.layout_cache())
+        return state["_layout"]
 
     def bind(self, X, fixed=None, *, by=None, then=None):
         """Bind by name. A grouping vector or DuckDB column name adds sorted
@@ -468,6 +482,7 @@ class _OwnedRows:
         labels = tuple(slots)
         aliases = len(set(slots.values())) < len(labels)
         groups = ()
+        layout_cache = None
         if grouped:
             if finish is None and "keys" in labels:
                 raise ValueError("The output name 'keys' is reserved for group labels.")
@@ -489,6 +504,8 @@ class _OwnedRows:
             from ._groups import _check_orders
 
             _check_orders(self.__orders, self.n)
+            if any(isinstance(d, _core.Design) for d in selected_designs):
+                layout_cache = plan._layout_cache()
         keys = ("keys",) if grouped and finish is None else ()
 
         def select(outputs):
@@ -508,7 +525,8 @@ class _OwnedRows:
             # All declared row owners must agree, including unused inputs.
             sources = () if self.__anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish, sources=sources, shapes=shapes)
+                                     unique, groups, finish, sources=sources, shapes=shapes,
+                                     layout_cache=layout_cache)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

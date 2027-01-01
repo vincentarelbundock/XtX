@@ -76,6 +76,47 @@ local({
 })
 
 local({
+    old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
+    on.exit(options(old))
+
+    ## The same width can mean shared or independent partitions, with or
+    ## without an omitted level. Rebind one program and revisit old bindings.
+    i <- 0:127
+    d <- data.frame(x = i %% 9 - 4, f = factor(i %% 16), g = factor((i + i %/% 16) %% 16))
+    w <- i %% 7 - 3
+    A <- design_matrix(~ x * f, d)
+    B <- design_matrix(~ x * g, d)
+    C <- design_matrix(~ 0 + x * g, d)
+    M <- stats::model.matrix(~ x * f, d)
+    N <- stats::model.matrix(~ x * g, d)
+    P <- stats::model.matrix(~ 0 + x * g, d)
+    products <- function(X, Z, w) list(gram = crossprod(X, X * w), mixed = crossprod(X, Z * w))
+    bind <- design_compile(products, designs = c("X", "Z"), rows = "w", coefficients = NULL)
+    shared <- bind(list(X = A, Z = A))
+    separate <- bind(list(X = A, Z = B))
+    check <- function(step, X, Z, w, selected = c("mixed", "gram")) {
+        ref <- list(gram = base::crossprod(X, X * w), mixed = base::crossprod(X, Z * w))
+        expect_identical(step(w = w, outputs = selected), lapply(ref[selected], unname))
+    }
+    check(shared, M, M, w)
+    check(separate, M, N, w, "mixed")
+    check(bind(list(X = C, Z = A)), P, M, -w)
+    check(shared, M, M, -w, "gram")
+    cache <- environment(shared)$code$layouts
+    expect_identical(typeof(cache), "externalptr")
+    expect_true(identical(cache, environment(separate)$code$layouts, extptr.as.ref = TRUE))
+
+    ## Restoring clears the native address, but preserves sharing.
+    saved <- unserialize(serialize(list(bind = bind, step = separate), NULL))
+    check(saved$step, M, N, w)
+    again <- saved$bind(list(X = B, Z = B))
+    expect_true(identical(environment(again)$code$layouts, environment(saved$step)$code$layouts,
+                          extptr.as.ref = TRUE))
+    check(again, N, N, -w)
+    check(saved$step, M, N, -w, "mixed")
+})
+
+local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
 
@@ -161,7 +202,7 @@ local({
     ## Ordinary execution alone cannot turn a zero code into an omission.
     run <- function(control) {
         .Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),
-              c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, control)
+              c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, control, NULL)
     }
     expect_null(run(TRUE))
     expect_identical(as.vector(run(c(TRUE, TRUE))[[1L]]), 3)

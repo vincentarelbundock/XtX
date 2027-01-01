@@ -164,6 +164,7 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X", source
                rep.int(type[["scalar"]], length(constants)))
     plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), as.integer(about))
     code <- xtx_row_code(plan[[1L]])
+    if (is.null(sources)) code$layouts <- plan[[3L]]
     slots <- plan[[2L]][outputs + 1L] + 1L
     if (anyNA(slots) || any(slots < 1L | slots > ncol(code$results))) stop("Invalid result slot.")
     code$outputs <- setNames(slots, labels)

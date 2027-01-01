@@ -648,9 +648,15 @@ static inline int xtx_row_accepted(int status, int ordinary)
 {
     return status == XTX_ROW_OK || (ordinary && status == XTX_ROW_OVERFLOW);
 }
+/* Zero-initialized, optional, owned by the compiled function. Entries
+   are immutable and contain only structural IDs, sizes and offsets.
+   Calls sharing a cache must be serialized. A concurrent call can pass
+   NULL without changing any layout or arithmetic decision. */
+typedef struct { struct xtx_moment_layout *first; size_t bytes; } xtx_layouts;
+void xtx_free_layouts(xtx_layouts *layouts);
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary);
+                    xtx_partition by, int ordinary, xtx_layouts *layouts);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;

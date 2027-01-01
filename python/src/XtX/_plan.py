@@ -120,7 +120,8 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), shapes=(), ordinary=False, omit_zero=False, scale_left=False):
+                *, sources=(), shapes=(), ordinary=False, omit_zero=False, scale_left=False,
+                layout_cache=None):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -140,7 +141,8 @@ class RowProgram(NamedTuple):
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         extra = groups[:2] or (None, 1)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, omit_zero, scale_left)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra,
+                                 ordinary, omit_zero, scale_left, layout_cache)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:

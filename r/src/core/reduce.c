@@ -4,6 +4,7 @@
 #include "xtx_arithmetic.h"
 #include <float.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static double stable_expit(double x)
@@ -44,6 +45,7 @@ typedef struct {
     double **out;
     xtx_row_selection use;
     partition *partitions;
+    xtx_layouts *layouts;
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
@@ -217,9 +219,96 @@ typedef struct {
     int full;
 } moment_slot;
 
-static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_len **slots,
-                             double *budget, xtx_len capacity)
+/* Cache only offsets for an ordered pair with demonstrable sharing.
+   A compiled function keeps at most one immutable entry per pair. A new
+   binding with a different structure takes the normal layout path. */
+typedef struct xtx_moment_layout {
+    struct xtx_moment_layout *next;
+    int a, b;
+    xtx_len plain, used;
+    double charge;
+    size_t words;
+    xtx_len data[];   /* structural key, then optional signed offsets */
+} moment_layout_entry;
+
+void xtx_free_layouts(xtx_layouts *layouts)
 {
+    while (layouts->first) {
+        moment_layout_entry *entry = layouts->first;
+        layouts->first = entry->next;
+        free(entry);
+    }
+    layouts->bytes = 0;
+}
+
+/* next_moment depends on column order and width, omitted levels, and
+   equality of encodings and numeric columns. bind_encoding establishes
+   partition and map identity afresh. Number these equivalence classes
+   locally. No pointer, row value or unverified hash survives the call. */
+static size_t shape_words(const row_panel *x)
+{
+    return 3 + 7*(size_t)x->active;
+}
+
+static xtx_len *panel_key(xtx_len *key, xtx_keyset *ids, const row_panel *x)
+{
+    *key++ = x->active;
+    *key++ = x->first;
+    *key++ = x->intercept;
+    for (int i = 0; i < x->active; i++) {
+        const row_column *c = x->columns+i;
+        const encoding *e = c->levels;
+        uintptr_t map = (uintptr_t)e, value = (uintptr_t)c->value;
+        *key++ = c->col;
+        *key++ = c->full;
+        *key++ = e ? e->domain : 0;
+        *key++ = e ? e->width : 0;
+        *key++ = e ? e->shift : 0;
+        *key++ = e ? 1+xtx_keyset_id(ids,&map,1) : 0;
+        *key++ = c->value ? 1+xtx_keyset_id(ids,&value,1) : 0;
+    }
+    return key;
+}
+
+static xtx_len *shape_key(const row_panel *x, const row_panel *y, size_t words)
+{
+    xtx_len count = 2*((xtx_len)x->active+(x == y ? 0 : y->active));
+    xtx_keyset ids = xtx_keyset_new(count,count);
+    xtx_len *key = xtx_alloc(words,sizeof(*key));
+    xtx_len *next = panel_key(key,&ids,x);
+    if (x != y) panel_key(next,&ids,y);
+    return key;
+}
+
+static xtx_len moment_layout(const row_panel *base, int a, int b, const xtx_len **slots,
+                             double *budget, xtx_len capacity, xtx_layouts *layouts)
+{
+    const row_panel *x = base+a, *y = base+b;
+    size_t words = 0;
+    if (layouts) {
+        /* Include the temporary identity dictionary in the bound. */
+        double columns = x->active + (x == y ? 0.0 : (double)y->active);
+        double scratch = (6+7*columns)*sizeof(xtx_len) +
+            (2*columns+1)*(4*sizeof(int)+sizeof(xtx_len)+sizeof(uintptr_t));
+        if (scratch > XTX_RED_MAX_BYTES) layouts = NULL;
+    }
+    if (layouts) {
+        words = shape_words(x)+(x == y ? 0 : shape_words(y));
+        for (const moment_layout_entry *e = layouts->first; e; e = e->next) {
+            if (e->a != a || e->b != b) continue;
+            layouts = NULL;
+            if (e->words != words) break;
+            void *mark = xtx_mark();
+            int same = !memcmp(e->data,shape_key(x,y,words),words*sizeof(xtx_len));
+            xtx_release(mark);
+            if (!same) break;
+            /* A hit still pays the original metadata and cell budgets. */
+            if (e->plain > capacity || e->charge > *budget) return e->plain;
+            *budget -= e->charge;
+            if (e->used != e->plain) *slots = e->data+words;
+            return e->used;
+        }
+    }
     moment m = first_moment(x,y,NULL);
     xtx_len entries = 0, vectors = 0, saved = 0;
     while (next_moment(&m,x,y)) {
@@ -265,6 +354,25 @@ static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_l
     } else {
         xtx_release(mark);
         *slots = offsets;
+    }
+    /* Publish only after all fallible scratch work. A missed allocation
+       changes the cost of the next call only. */
+    if (layouts) {
+        size_t count = used == m.next ? 0 : (size_t)entries;
+        size_t keep = sizeof(moment_layout_entry)+(words+count)*sizeof(xtx_len);
+        if (keep <= (double)saved*sizeof(xtx_dot) && keep <= XTX_RED_MAX_BYTES-layouts->bytes) {
+            void *temp = xtx_mark();
+            xtx_len *key = shape_key(x,y,words);
+            moment_layout_entry *e = malloc(keep);
+            if (e) {
+                *e = (moment_layout_entry){layouts->first,a,b,m.next,used,bytes,words};
+                memcpy(e->data,key,words*sizeof(xtx_len));
+                if (count) memcpy(e->data+words,*slots,count*sizeof(xtx_len));
+                layouts->first = e;
+                layouts->bytes += keep;
+            }
+            xtx_release(temp);
+        }
     }
     return used;
 }
@@ -1061,7 +1169,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         p->propagate = 0;
         p->route[k] = MAPPED;
         if (b >= 0)
-            size = moment_layout(base+a,base+b,&p->slots[k],&budget->metadata,budget->capacity);
+            size = moment_layout(base,a,b,&p->slots[k],&budget->metadata,budget->capacity,p->layouts);
     }
     if (size > budget->capacity) {
         p->route[k] = STRIPED;
@@ -1148,10 +1256,10 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary, int diagonal)
+                    xtx_partition by, int ordinary, int diagonal, xtx_layouts *layouts)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal};
+                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal,.layouts=layouts};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;
@@ -1317,7 +1425,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary)
+                    xtx_partition by, int ordinary, xtx_layouts *layouts)
 {
     /* A formula consisting of one untransformed real variable already
        contains the whole column-major matrix. Borrow it for this call.
@@ -1338,7 +1446,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0);
+    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);
 }
 
 /* A diagonal has the shape and storage of a score. Its second factor
@@ -1354,7 +1462,7 @@ static void reduce_diagonal(xtx_row_design d, const double *w, int threads, doub
     int input[] = {w ? XTX_EXPR_INPUT : XTX_EXPR_ONE,w ? 0 : -1,-1};
     int result[] = {0,0,-1,0};
     int status = reduce_rows(1,&d,w != NULL,&weight,1,input,1,result,&out,threads,
-                             xtx_group_membership(NULL,d.n,1,0),XTX_ROW_SCALE_LEFT,1);
+                             xtx_group_membership(NULL,d.n,1,0),XTX_ROW_SCALE_LEFT,1,NULL);
     xtx_release(mark);
     if (!xtx_row_accepted(status,1)) xtx_error("invalid weighted diagonal");
 }

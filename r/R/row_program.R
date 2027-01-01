@@ -41,7 +41,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     codes <- by$codes
     if (typeof(codes) == "externalptr") codes <- xtx_partition(codes)$codes
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
-               design_threads(), codes, groups, control)
+               design_threads(), codes, groups, control, code$layouts)
     if (is.null(z) || is.null(by) || ordinary) return(z)
     if (!is.null(then)) return(xtx_run_rows(then, z, list()))
     xtx_row_results(z, code$results, by$widths, by$keys)

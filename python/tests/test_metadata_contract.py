@@ -114,6 +114,50 @@ def test_same_domain_different_membership_and_support():
         assert_array_equal(plan.bind(X)(w=w)["G"], expected)
 
 
+def test_compiled_layout_tracks_factor_aliases_across_bindings(monkeypatch):
+    from XtX import _core
+
+    execute = _core.tile_expr
+    caches = []
+
+    def track(*args):
+        caches.append(args[-1])
+        return execute(*args)
+
+    monkeypatch.setattr(_core, "tile_expr", track)
+    plan = XtX.design_compile(_weighted, coefficients=None, rows="w")
+    f = np.tile(np.arange(12), 2)
+    h = np.repeat(np.arange(12), 2)
+    x = np.arange(1., len(f) + 1)
+    w = np.where(f % 2, -x, x)
+
+    def design(g):
+        # The same widths and number of partitions, but the middle term
+        # shares its partition with either the first or the last term.
+        X = XtX.from_blocks([
+            dict(names=[f"f{i}" for i in range(12)], codes=f),
+            dict(names=[f"x{i}" for i in range(12)], values=[x], codes=g),
+            dict(names=[f"h{i}" for i in range(12)], codes=h),
+        ], n=len(f))
+        eye = np.eye(12)
+        return X, np.column_stack([eye[f], x[:, None] * eye[g], eye[h]])
+
+    left, A = design(f)
+    right, B = design(h)
+    plan.bind(A)(w=w)
+    plan.bind(left, by=f)(w=w)
+    assert caches == [None, None]
+    first, second = plan.bind(left), plan.bind(right)
+    for step, dense, weights in ((first, A, w), (second, B, w), (first, A, -w)):
+        assert_array_equal(step(w=weights)["G"], dense.T @ (weights[:, None] * dense))
+    assert caches[2] is not None
+    assert caches[2] is caches[3] is caches[4]
+
+    restored = pickle.loads(pickle.dumps(plan))
+    assert_array_equal(restored.bind(right)(w=w)["G"], B.T @ (w[:, None] * B))
+    assert caches[-1] is not None and caches[-1] is not caches[2]
+
+
 def test_group_two_designs_and_raw_matrix_with_empty_level():
     def scores(X, Z, M, u):
         return dict(x=X.T @ u, z=Z.T @ u, m=M.T @ u)

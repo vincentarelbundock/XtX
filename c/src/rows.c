@@ -2107,7 +2107,7 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     int product[] = {0,0,!same,0};
     void *mark = xtx_mark();
     int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,
-                                 xtx_group_membership(groups,n,groups ? G : 1,1),order);
+                                 xtx_group_membership(groups,n,groups ? G : 1,1),order,NULL);
     xtx_release(mark);
     return xtx_row_accepted(status,1);
 }

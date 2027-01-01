@@ -5,7 +5,7 @@ gram <- function(i) c(0L, 0L, 0L, i)
 score <- function(i) c(1L, 0L, -1L, i)
 total <- function(i) c(2L, -1L, -1L, i)
 run <- function(x, ops, inputs, results, threads = 1L) {
-    .Call(XtX:::C_xtx_graph_tiles, list(x), inputs, ops, results, threads, NULL, 1L, FALSE)
+    .Call(XtX:::C_xtx_graph_tiles, list(x), inputs, ops, results, threads, NULL, 1L, FALSE, NULL)
 }
 
 ## eta, mu, y, 1, 1 - mu, mu * (1 - mu), y - mu

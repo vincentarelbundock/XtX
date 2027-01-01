@@ -77,7 +77,7 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
         }
         void *mark = xtx_mark();
         int ok = xtx_reduce_rows(1,&d,Y ? nr : 0,inputs,nr,ops,nr,results,dest,threads,
-                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY);
+                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY,NULL);
         xtx_release(mark);
         if (!xtx_row_accepted(ok,1)) return 0;
         first += nr;
@@ -102,7 +102,7 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int order, int nthreads
                           {.matrix=Y,.n=S->n,.p=K}};
     int op[] = {XTX_EXPR_ONE,-1,-1}, result[] = {0,0,Y ? 1 : -1,0};
     int status = xtx_reduce_rows(Y ? 2 : 1,d,0,NULL,1,op,1,result,&out,nthreads,
-                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY);
+                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY,NULL);
     xtx_release(mark);
     if (!xtx_row_accepted(status,1)) xtx_error("invalid transpose product");
 }
