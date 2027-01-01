@@ -60,7 +60,9 @@ effects, the plan groups observations by their factor levels. Each
 numeric term needs a main effect. Numeric predictors, products and
 matrix-valued terms such as polynomial or spline bases can vary by
 group or be shared. Rebuild the operator when weights change. The
-prepared plan reuses the row map and basis across weight updates.
+plan reuses the basis and level map across weight updates. If
+the full grid fits the cell budget, the map stores one integer per
+possible combination of levels. Otherwise it stores one per row.
 For a pairwise Gram the plan also caches the sparse pattern and the
 group map for each pair, using the smaller of one integer per possible
 pair of levels and one per row. Only weighted sums are recomputed.
