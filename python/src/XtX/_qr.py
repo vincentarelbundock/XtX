@@ -90,7 +90,11 @@ def _centering(x: Design):
     their spread are shifted, as in R (None when there are none, or no such
     T exists); for a dense design (no variables), every column but the
     intercept (the first, all ones) is shifted by its weighted mean, an
-    exact transform whatever the shift."""
+    exact transform in real arithmetic. Decline successive row scales."""
+    # Intermediate rounding can scale the intercept and the predictor
+    # differently. As in R, let QR correct the factor from the actual rows.
+    if isinstance(x._scale, tuple):
+        return None
     base = x._unscaled() if x._scale is not None else x
     if base._structure is not None:
         shift = _shifted_variables(base)

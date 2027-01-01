@@ -36,6 +36,27 @@ def test_representability_of_joint_shift(power):
         np.testing.assert_array_equal(np.asarray(shifted)[:, 4], a * (x - 2*s) * (z - 2*s))
 
 
+@pytest.mark.parametrize("structured", [False, True])
+def test_nested_scales_can_invalidate_the_shift(structured):
+    x = 2.**16 + np.tile([-2., 2.], 8)
+    raw = np.column_stack((np.ones_like(x), x))
+    D = design_matrix("~ x", pd.DataFrame(dict(x=x))) if structured else XtX.from_array(raw)
+    assert (D._structure is not None) == structured
+    # The second scale gives 1.5 subnormal units for the intercept,
+    # rounded to two. For every even x the product is already exact.
+    expanded = raw.copy()
+    with np.errstate(under="ignore"):
+        for scale in (2.**-600, 3 * 2.**-475, 2.**600, 2.**474):
+            expanded *= scale
+            D = D * scale
+        np.testing.assert_array_equal(np.asarray(D), expanded)
+    np.testing.assert_array_equal(expanded, np.column_stack((np.full_like(x, 2.), 1.5 * x)))
+    assert _qr._centering(D) is None
+    fit = XtX.qr(D)
+    assert fit.rank == 2
+    np.testing.assert_allclose(fit.coef(expanded[:, 1]), [0., 1.], rtol=0, atol=np.sqrt(np.finfo(float).eps))
+
+
 def _observations():
     i = np.tile([0, 1], 4)
     u = np.repeat([-3., -1., 1., 3.], 2)
