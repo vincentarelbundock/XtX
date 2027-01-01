@@ -186,6 +186,19 @@ def test_a_nonzero_blas_result_can_still_lose_a_unit():
     assert _weighted(X, w)["G"][0, 0] == expected == 4097.
 
 
+def test_grouped_weights_must_follow_known_row_order():
+    X = XtX.from_array(pd.DataFrame({"x": [1., 10.]}, index=["a", "b"]))
+    w = pd.Series([1., 2.], index=["a", "b"])
+    for by in ([0, 0], XtX.design_groups(X, [0, 0])):
+        with pytest.raises(ValueError, match="row indexes"):
+            X.crossprod(by=by, weights=w[::-1])
+        for stat in ("sum", "var"):
+            with pytest.raises(ValueError, match="row indexes"):
+                XtX.design_statistic(X, stat, by=by, weights=w[::-1])
+        assert_array_equal(X.crossprod(by=by, weights=w), [[[201.]]])
+        assert_array_equal(XtX.design_statistic(X, "sum", by=by, weights=w.to_numpy()).values, [[21.]])
+
+
 def test_group_batch_preserves_the_range_of_a_single_scale():
     X = XtX.from_array(np.array([[2.**200], [8.]]))
     Z = XtX.from_array(np.array([[2.**-200], [16.]]))

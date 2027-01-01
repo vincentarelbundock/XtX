@@ -747,14 +747,14 @@ def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
             or (w is not None and not _core.all_finite(w)))
 
 
-def _group_codes(by: Any, x: Any, other: Any) -> tuple:
+def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
     """(codes int32 1..G, G) of a Groups, of one label per row or of a variable of the data (the sorted labels)."""
     from ._groups import Groups, _by_codes, _row_orders
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
-    orders = _row_orders(x)
+    orders = _row_orders(x) + _row_orders(weights)
     if other is not None and other is not x:
         orders += _row_orders(other)
     if isinstance(by, Groups):
@@ -780,6 +780,8 @@ def crossprod(x, other, weights, by, groups, max_size):
         raise ValueError(f"The designs must have the same rows: {x.n} and {other.n}.")
     if by is None and (groups is not None):
         raise ValueError("`groups` goes with `by`.")
+    if by is not None:
+        codes, G = _group_codes(by, x, other, weights)
     w = _as_weights(weights, x.n)
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
@@ -795,7 +797,6 @@ def crossprod(x, other, weights, by, groups, max_size):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         return _gram_sel(X, cx, Y, cy, w)
-    codes, G = _group_codes(by, x, other)
     if groups is None:
         m = G
     else:

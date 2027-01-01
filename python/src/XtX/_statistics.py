@@ -50,8 +50,8 @@ def _local(x, stat, by, weights):
     from ._design import Design, _as_weights, from_array
     from ._remote_groups import RemoteGroups
 
-    # A Series loses its observation labels when promoted to a single column.
-    orders = _row_orders(x) if by is not None else ()
+    # Both observations and weights can lose labels during conversion.
+    orders = _row_orders(x) + _row_orders(weights) if by is not None else ()
     x = from_array(np.asanyarray(x)[:, None] if np.ndim(x) == 1 else x)
     w = _as_weights(weights, x.n)
     if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):

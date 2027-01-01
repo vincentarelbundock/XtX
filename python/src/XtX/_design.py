@@ -1095,7 +1095,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
            [ 2.,  5.]])
     """
     x = unwrap(x)
-    from ._groups import Groups, GroupStatistics, _by_codes, _group_diagnostic
+    from ._groups import Groups, GroupStatistics, _by_codes, _group_diagnostic, _row_orders
     from ._remote_groups import RemoteGroups
 
     if isinstance(x, (Groups, RemoteGroups)):
@@ -1125,6 +1125,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
             return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
         return x._statistic(stat, by, weights)
     x = from_array(x)
+    orders = _row_orders(x) + _row_orders(weights) if by is not None else ()
     wv = _as_weights(weights, x.n)
     if by is None:
         s = x.sum(weights=wv)
@@ -1134,10 +1135,10 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     if isinstance(by, Groups):
-        by._check_design(x)
+        by._check_rows(x.n, orders)
         codes, G, levels = by._sum_codes(), by.G, by.levels
     else:
-        codes, G, labels = _by_codes(by, x)
+        codes, G, labels = _by_codes(by, x, orders)
         levels = {"by": labels}
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":
