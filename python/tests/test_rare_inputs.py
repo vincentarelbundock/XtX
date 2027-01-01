@@ -78,14 +78,6 @@ def test_quadratic_form_of_many_selected_products():
     same(got[ok], want[ok])
 
 
-# a shift that restores the columns only to 1e-6 is refused
-def test_center_check_is_relative_to_rounding():
-    T = np.array([[1.0, 5.0], [0.0, 1.0]])
-    X = np.array([[1.0, 2.0], [1.0, 3.0], [1.0, 7.0]])
-    assert _core.center_check(np.asfortranarray(X), X.copy(order="F"), np.asfortranarray(T)) is not None
-    assert _core.center_check(np.asfortranarray(X + 1e-6), np.asfortranarray(X), np.asfortranarray(T)) is None
-
-
 def logit(X, y, b):
     eta = X @ b
     p = 1 / (1 + np.exp(-eta))

@@ -1917,14 +1917,6 @@ static PyObject *py_col_norms(PyObject *self, PyObject *arg)
     return out;
 }
 
-static PyObject *py_center_rows(PyObject *self, PyObject *arg)
-{
-    Py_ssize_t p = PyLong_AsSsize_t(arg);
-    if (PyErr_Occurred()) return NULL;
-    return PyLong_FromLong(xtx_center_rows(p));
-}
-
-/* center_shift(x): the constant to subtract from a variable, given its values or a sample of them. */
 static PyObject *py_center_shift(PyObject *self, PyObject *arg)
 {
     PyArrayObject *x = as_array(arg, NPY_FLOAT64, 0, 1);
@@ -1932,34 +1924,6 @@ static PyObject *py_center_shift(PyObject *self, PyObject *arg)
     double a = xtx_center_shift(PyArray_SIZE(x), PyArray_DATA(x));
     Py_DECREF(x);
     return PyFloat_FromDouble(a);
-}
-
-static PyObject *py_center_check(PyObject *self, PyObject *args)
-{
-    PyObject *a, *b, *c, *out = NULL;
-    if (!PyArg_ParseTuple(args, "OOO", &a, &b, &c)) return NULL;
-    PyArrayObject *prod = as_array(a, NPY_DOUBLE, 1, 3);
-    PyArrayObject *target = as_array(b, NPY_DOUBLE, 1, 3);
-    PyArrayObject *T = as_array(c, NPY_DOUBLE, 1, 3);
-    if (!prod || !target || !T) goto done;
-    npy_intp m = PyArray_DIM(target, 0), p = PyArray_DIM(target, 1);
-    if (PyArray_DIM(prod, 0) != m || PyArray_DIM(prod, 1) != p ||
-        PyArray_DIM(T, 0) != p || PyArray_DIM(T, 1) != p) {
-        PyErr_SetString(PyExc_ValueError, "inconsistent QR prototype dimensions");
-        goto done;
-    }
-    out = grp_new_array(2, PyArray_DIMS(T), NPY_DOUBLE, 1);
-    if (out) {
-        int ok;
-        Py_BEGIN_ALLOW_THREADS
-        ok = xtx_center_check(m, p, PyArray_DATA(prod), PyArray_DATA(target),
-                              PyArray_DATA(T), grp_ARR_DATA(out));
-        Py_END_ALLOW_THREADS
-        if (!ok) Py_SETREF(out, Py_NewRef(Py_None));
-    }
-done:
-    Py_XDECREF(prod); Py_XDECREF(target); Py_XDECREF(T);
-    return out;
 }
 
 static PyObject *py_center_terms(PyObject *self, PyObject *args)
@@ -1982,41 +1946,12 @@ static PyObject *py_center_terms(PyObject *self, PyObject *args)
         int ok;
         Py_BEGIN_ALLOW_THREADS
         ok = xtx_center_terms(&D->S, (int) nv, PyArray_DATA(vars), grp_ARR_DATA(out), grp_ARR_DATA(member)) &&
-             xtx_center_closed(p, nv, grp_ARR_DATA(out), grp_ARR_DATA(member), PyArray_DATA(shift), NULL, grp_ARR_DATA(out));
+             xtx_center_closed(p, nv, grp_ARR_DATA(out), grp_ARR_DATA(member), PyArray_DATA(shift), grp_ARR_DATA(out));
         Py_END_ALLOW_THREADS
         if (!ok) Py_SETREF(out, Py_NewRef(Py_None));
     }
 done:
     Py_XDECREF(vars); Py_XDECREF(shift); Py_XDECREF(member);
-    return out;
-}
-
-static PyObject *py_center_closed(PyObject *self, PyObject *args)
-{
-    PyObject *a, *b, *c, *d, *out = NULL;
-    if (!PyArg_ParseTuple(args, "OOOO", &a, &b, &c, &d)) return NULL;
-    PyArrayObject *K = as_array(a, NPY_DOUBLE, 1, 3);
-    PyArrayObject *member = as_array(b, NPY_INT, 1, 3);
-    PyArrayObject *shift = as_array(c, NPY_DOUBLE, 0, 2);
-    PyArrayObject *T = as_array(d, NPY_DOUBLE, 1, 3);
-    if (!K || !member || !shift || !T) goto done;
-    npy_intp p = PyArray_DIM(K, 0), nv = PyArray_SIZE(shift);
-    if (PyArray_DIM(K, 1) != p || PyArray_DIM(member, 0) != nv || PyArray_DIM(member, 1) != p ||
-        PyArray_DIM(T, 0) != p || PyArray_DIM(T, 1) != p) {
-        PyErr_SetString(PyExc_ValueError, "inconsistent QR transform dimensions");
-        goto done;
-    }
-    out = grp_new_array(2, PyArray_DIMS(K), NPY_DOUBLE, 1);
-    if (out) {
-        int ok;
-        Py_BEGIN_ALLOW_THREADS
-        ok = xtx_center_closed(p, nv, PyArray_DATA(K), PyArray_DATA(member),
-                               PyArray_DATA(shift), PyArray_DATA(T), grp_ARR_DATA(out));
-        Py_END_ALLOW_THREADS
-        if (!ok) Py_SETREF(out, Py_NewRef(Py_None));
-    }
-done:
-    Py_XDECREF(K); Py_XDECREF(member); Py_XDECREF(shift); Py_XDECREF(T);
     return out;
 }
 
@@ -4277,11 +4212,8 @@ static PyMethodDef methods[] = {
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "Scheduling scale in rows (tests)."},
     /* w0a0 */
     {"col_norms", py_col_norms, METH_O, "Scaled Euclidean column norms."},
-    {"center_rows", py_center_rows, METH_O, "Number of rows in the centering prototype."},
     {"center_shift", py_center_shift, METH_O, "The constant to subtract from a variable."},
-    {"center_check", py_center_check, METH_VARARGS, "Check and clean a prototype shift transform."},
     {"center_terms", py_center_terms, METH_VARARGS, "Construct a shift transform directly from the terms."},
-    {"center_closed", py_center_closed, METH_VARARGS, "Construct the closed shift transform."},
     {"qr_factor", py_qr_factor, METH_VARARGS, "Factor of a design from the products that a function gives."},
     {"qr_solve", py_qr_solve, METH_VARARGS, "Refined least squares coefficients from a factor."},
     /* (keep this line between the w0a0 and jbye entries) */

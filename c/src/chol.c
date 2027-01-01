@@ -63,50 +63,6 @@ double xtx_center_shift(xtx_len n, const double *x)
     return isfinite(mean) && fabs(mean) > sd ? mean : 0.0;
 }
 
-int xtx_center_rows(xtx_len p)
-{
-    /* The prototype and shifted copy each hold up to 16 million doubles.
-       Keep the oversampling and minimum for rare levels in narrow designs. */
-    if (p <= 0 || p > 2000) return 0;
-    int rows = 4 * (int) p;
-    return rows < 200 ? 200 : rows;
-}
-
-/* The column of an interaction can contain both unit entries and a
-   product of shifts near 1e14. Compare relative to that column's scale. */
-static double center_scale(const double *x, xtx_len p)
-{
-    double scale = 1.;
-    for (xtx_len i = 0; i < p; i++) {
-        if (!isfinite(x[i])) return 0.;
-        if (fabs(x[i]) > scale) scale = fabs(x[i]);
-    }
-    return scale;
-}
-
-int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
-                     const double *T, double *out)
-{
-    double scale = 1., residual = 0.;
-    for (xtx_len i = 0; i < m * p; i++) {
-        double d = fabs(product[i] - target[i]);
-        if (!isfinite(d)) return 0;
-        if (d > residual) residual = d;
-        if (fabs(target[i]) > scale) scale = fabs(target[i]);
-    }
-    if (residual > 1e-8 * scale) return 0;
-    for (xtx_len j = 0; j < p; j++) {
-        double s = center_scale(T + j * p, p);
-        if (!s) return 0;
-        for (xtx_len i = 0; i < p; i++) {
-            xtx_len k = i + j * p;
-            if (i >= j && fabs(T[k] - (i == j)) > 1e-8 * s) return 0;
-            out[k] = i >= j ? (i == j) : (fabs(T[k]) < 1e-10 * s ? 0. : T[k]);
-        }
-    }
-    return 1;
-}
-
 /* Does b have the columns of a with numeric component d removed?
    Dropping a scalar leaves every column stride unchanged. A factor can
    have different contrasts in different terms, even at the same width. */
@@ -128,10 +84,72 @@ static int without_numeric(const sterm *a, int d, const sterm *b)
     return 1;
 }
 
+/* Index of an indicator row, including a dense encoding of that row.
+   A zero row has no indicator (-1). Other contrasts are unsupported. */
+static int indicator(const sterm *x, int level)
+{
+    if (x->cmap[0]) return x->cmap[0][level] < 0 ? -1 : x->cmap[0][level];
+    int index = -1;
+    for (int j = 0; j < x->count; j++) {
+        double v = x->cm[0][level + (size_t) j * x->nrc[0]];
+        if (v == 0.) continue;
+        if (v != 1. || index >= 0) return -2;
+        index = j;
+    }
+    return index;
+}
+
+/* The shift of a slope for a factor needs that contrast in the earlier
+   columns. An index map represents any level function constant on each
+   group of levels it maps to the same column. Put the value of the
+   omitted level on the intercept and the differences on the indicators.
+   Verify every level, including unused levels and repeated map entries. */
+static int factor_shift(const sctx *S, int t, double *K)
+{
+    const sterm *a = &S->t[t];
+    if (a->nn != 1 || a->nf != 1) return 0;
+    const sterm *b = NULL;
+    int intercept = -1;
+    for (int u = 0; u < t; u++) {
+        const sterm *x = &S->t[u];
+        if (x->nn || !x->count) continue;
+        if (!x->nf) intercept = x->off;
+        else if (x->nf == 1 && x->fvar[0] == a->fvar[0] && x->adj[0] == a->adj[0] &&
+                 x->nrc[0] == a->nrc[0]) b = x;
+    }
+    if (!b) return 0;
+    const int *src = a->cmap[0];
+    int n = a->nrc[0];
+    if (intercept >= 0) {
+        for (int i = 0; i < n; i++) if (indicator(b, i) == -1) {
+            for (int c = 0; c < a->count; c++)
+                K[intercept + (size_t) (a->off + c) * S->p] =
+                    -(src ? src[i] == c : a->cm[0][i + (size_t) c * n]);
+            break;
+        }
+    }
+    for (int check = 0; check < 2; check++) {
+        for (int i = 0; i < n; i++) {
+            int index = indicator(b, i);
+            if (index == -2) return 0;
+            for (int c = 0; c < a->count; c++) {
+                double *col = K + (size_t) (a->off + c) * S->p;
+                double base = intercept < 0 ? 0. : -col[intercept];
+                double value = src ? src[i] == c : a->cm[0][i + (size_t) c * n];
+                if (check) {
+                    double delta = index < 0 ? 0. : col[b->off + index];
+                    if (base - delta != value) return 0;
+                } else if (index >= 0) col[b->off + index] = base - value;
+            }
+        }
+    }
+    return 1;
+}
+
 /* Build the unit-shift transform for xtx_center_closed, one variable at
    a time. Replacing x by x-1 subtracts the earlier term without x, with
    all previous substitutions already applied to both terms. Thus x:z
-   becomes x:z - z - (x - 1). Otherwise leave the transform to the host. */
+   becomes x:z - z - (x - 1). If a term is missing, decline the entire shift. */
 int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *member)
 {
     size_t p = S->p;
@@ -148,11 +166,14 @@ int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *mem
                 if (a->nnc[d] != 1 || member[(size_t) a->off * nv + v]) return 0;
                 int u = 0;
                 while (u < t && !without_numeric(a, d, &S->t[u])) u++;
-                if (u == t) return 0;
                 found = 1;
+                for (int c = 0; c < a->count; c++) member[(size_t) (a->off + c) * nv + v] = 1;
+                if (u == t) {
+                    if (!factor_shift(S, t, K)) return 0;
+                    continue;
+                }
                 for (int c = 0; c < a->count; c++) {
                     size_t j = a->off + c, k = S->t[u].off + c;
-                    member[j * nv + v] = 1;
                     for (size_t i = 0; i <= k; i++) K[j * p + i] -= K[k * p + i];
                 }
             }
@@ -165,11 +186,9 @@ int xtx_center_terms(const sctx *S, int nv, const int *vars, double *K, int *mem
 /* Each off-diagonal coefficient is K[i,j] times the product of shifts
    present in j but absent from i. Skip zeros before forming products. */
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
-                      const double *shift, const double *T, double *out)
+                      const double *shift, double *out)
 {
     for (xtx_len j = 0; j < p; j++) {
-        double s = T ? center_scale(T + j * p, p) : 1.;
-        if (!s) return 0;
         for (xtx_len i = 0; i < p; i++) {
             xtx_len k = i + j * p;
             double x = i == j;
@@ -179,7 +198,7 @@ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *members
                     if (membership[j * nv + v] && !membership[i * nv + v]) prod *= shift[v];
                 x = K[k] * (double) prod;
             }
-            if (!isfinite(x) || (T && fabs(x - T[k]) > 1e-6 * s)) return 0;
+            if (!isfinite(x)) return 0;
             out[k] = x;
         }
     }
@@ -881,11 +900,14 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
 	if (in[j]) cols[k++] = j + 1;
     }
     if (shifted && !apart(p, T, in)) shifted = 0;
-    if (!shifted && loss <= XTX_QR_AGAIN) return rank;
+    /* In memory, once X'X needs correction, an unavailable shift must
+       lead to the row passes. Otherwise the accuracy of the factor would
+       depend on whether we can represent the change of basis. Remote
+       scans retain their separate cost policy. */
+    if (remote && !shifted && loss <= XTX_QR_AGAIN) return rank;
 
-    /* The passes over the rows run where the loss could exceed about 1e-8, or
-       when X'X could not tell the rank: they then give the factor of all
-       columns, and lm()'s rule is applied to it. */
+    /* The passes recover the factor of the hard columns. When X'X
+       could not tell the rank, apply lm()'s rule to the result. */
     size_t k1 = k;
     double *S = (double *) xtx_alloc(k1 * k + 1, sizeof(double)), *A = (double *) xtx_alloc(k1 * k + 1, sizeof(double));
     double *B = (double *) xtx_alloc(k1 * k + 1, sizeof(double));

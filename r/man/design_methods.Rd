@@ -538,8 +538,10 @@ a factor: \code{R}, and the standard errors that \code{chol2inv(qr.R(q))} gives,
 have the accuracy of a Householder QR, and so has the choice of the columns
 kept. A pass costs about as much as \code{qr.coef()} with a response per such
 column; other designs cost nothing more. For a remote design, \verb{X'X} and \verb{X'y} are sums
-computed by the database. Its variables far from zero are centered whenever
-such a transform exists, with constants from a sample of 2000 rows, and the
+computed by the database. A sample of 2000 rows supplies candidate shifts.
+The terms must establish an exact change of basis for every row. If a
+required lower-order term is missing, the design stays unshifted and
+correction can require extra queries. As with a centered design, the
 coefficients are refined from these sums. When the design is still badly
 conditioned, each pass that corrects \code{R} is a query, and the coefficients
 are refined from the rows, with one query per step.
