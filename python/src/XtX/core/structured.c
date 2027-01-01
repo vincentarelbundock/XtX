@@ -348,28 +348,39 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P, int predict)
 #if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8
 __attribute__((target_clones("avx2","default")))
 #endif
-int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
+static int scan_values(const double *v, xtx_len len, double *mn, double *mx, xtx_scan *facts)
 {
-    double lo = INFINITY, hi = 0;
+    double lo = INFINITY, lower = INFINITY, upper = -INFINITY;
     int ok = 1;
 #if defined(_OPENMP) && _OPENMP >= 201307
-#pragma omp simd reduction(min:lo) reduction(max:hi) reduction(&:ok)
+#pragma omp simd reduction(min:lo,lower) reduction(max:upper) reduction(&:ok)
 #endif
     for (xtx_len i = 0; i < len; i++) {
-        double t = fabs(v[i]);
+        double x = v[i], t = fabs(x);
         ok &= !!isfinite(t);
-        hi = t > hi ? t : hi;
+        upper = x > upper ? x : upper;
+        lower = x < lower ? x : lower;
         lo = t != 0 && t < lo ? t : lo;
     }
+    double hi = len ? fmax(fabs(lower),fabs(upper)) : 0.;
     *mx = hi;
     *mn = hi == 0 ? INFINITY : lo;
+    if (facts) {
+        facts->lower = lower;
+        facts->upper = upper;
+    }
     return ok;
 }
 
-static void range_of(const double *v, xtx_len len, double *lo, double *hi, int *finite)
+int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
+{
+    return scan_values(v,len,mn,mx,NULL);
+}
+
+static void range_of(const double *v, xtx_len len, double *lo, double *hi, int *finite, xtx_scan *facts)
 {
     double mn, mx;
-    if (!xtx_core_range_scan(v, len, &mn, &mx)) { *finite = 0; return; }
+    if (!scan_values(v,len,&mn,&mx,facts)) { *finite = 0; return; }
     *lo = isfinite(mn) ? mn : 1.0;
     *hi = mx > 0.0 ? mx : 1.0;
 }
@@ -502,7 +513,7 @@ static void var_scan(const sterm *T, int c, int factor, xtx_len n, xtx_scan *r)
     } else {
 	int finite = 1;
 	r->lo = r->hi = 0.0;
-	range_of(T->num[c], n * T->nnc[c], &r->lo, &r->hi, &finite);
+	range_of(T->num[c], n * T->nnc[c], &r->lo, &r->hi, &finite, r);
 	r->state = 2;
 	r->finite = finite;
     }
@@ -551,7 +562,7 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 	    int k = 0;
 	    while (k < ncm && cmp[k] != T->cm[c]) k++;
 	    if (k == ncm) {
-		range_of(T->cm[c], (xtx_len) T->nrc[c] * T->fnc[c], &cma[k], &cmb[k], &ok);
+		range_of(T->cm[c], (xtx_len) T->nrc[c] * T->fnc[c], &cma[k], &cmb[k], &ok, NULL);
 		if (!ok) break;
 		cmp[ncm++] = T->cm[c];
 	    }

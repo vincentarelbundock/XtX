@@ -449,6 +449,9 @@ void xtx_core_colmap(const sterm *T, int *m);
 typedef struct {
     int state, imin, imax, finite;
     double lo, hi;
+    /* Signed extrema of a nonempty finite numeric buffer. Equality
+       implies a numerical constant, with the signs of zero unspecified. */
+    double lower, upper;
 } xtx_scan;
 
 /* Can the structured kernels handle this design?  0: no; 1: yes; 2: only
@@ -468,8 +471,6 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
    within [1e-300, 1e300] in magnitude, apart from exact zeros. */
 #define XTX_PRODUCT_LO 1e-100
 #define XTX_PRODUCT_HI 1e100
-#define XTX_ENTRY_LO 1e-200
-#define XTX_ENTRY_HI 1e200
 
 /* Fold scales into a product only if both terms, their common scale
    and the weights meet the scale bounds. The other operand (a response,
