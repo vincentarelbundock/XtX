@@ -41,6 +41,40 @@ def _as_coefficients(B: Any, p: int) -> tuple[np.ndarray, bool]:
     return b[:, None] if b.ndim == 1 else b, b.ndim == 1
 
 
+# Keep the common single scale as a contiguous vector. A tuple records
+# successive multiplications of each entry, in user order. A scalar needs
+# just one element, including on row gathers.
+_Scale = np.ndarray | tuple[np.ndarray, ...] | None
+
+
+def _scales(scale: _Scale) -> tuple[np.ndarray, ...]:
+    return () if scale is None else scale if isinstance(scale, tuple) else (scale,)
+
+
+def _append_scale(scale: _Scale, value: np.ndarray) -> _Scale:
+    return value if scale is None else (*_scales(scale), value)
+
+
+def _map_scales(scale: _Scale, transform) -> _Scale:
+    if isinstance(scale, tuple):
+        return tuple(map(transform, scale))
+    return None if scale is None else transform(scale)
+
+
+def _take_scales(scale: _Scale, rows: np.ndarray) -> _Scale:
+    return _map_scales(scale, lambda v: v if v.size == 1 else v[rows])
+
+
+def _scale_entries(out: np.ndarray, scale: _Scale, rows=slice(None)) -> np.ndarray:
+    """Apply each scale in place to a private block or sparse entries."""
+    for s in _scales(scale):
+        if s.size == 1:
+            out *= s[0]
+        else:
+            out *= s[rows, None] if out.ndim == 2 else s[rows]
+    return out
+
+
 def _check_labels(x, values):
     """Check known observation labels before conversion discards them."""
     index = getattr(values, "index", None)
@@ -280,15 +314,15 @@ class _LocalMatrix(MatrixProtocol):
         a = a.reshape(-1)
         if divide:
             a = 1.0 / a
-        if a.size == 1:
-            a = np.full(self.n, a[0])
+        if not (a.flags.c_contiguous and a.flags.aligned):
+            a = np.require(a, requirements=["C", "A"])
         return a, index
 
     def __mul__(self, s: Any) -> Any:
         """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
         or one value per row. Every product (``D @ B``, ``D.T @ Y``,
         ``crossprod``, sums, ...) is that of the scaled matrix, computed
-        without forming it; scales multiply, and survive ``D[i]``."""
+        without forming it. Successive scales apply in order and survive ``D[i]``."""
         return self._scaled(s)
 
     __rmul__ = __mul__
@@ -406,7 +440,7 @@ class Design(_LocalMatrix):
         self._row_source = structure is not None and structure.data is not None
         self._other_orders = ()
         self._cache: dict[str, Any] = {}
-        self._scale: np.ndarray | None = None  # one factor per row, or None for 1
+        self._scale: _Scale = None
         # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
         # constructor is, unless XtX allocated it (then marked owned)
         self._shared = dense is not None and not masked
@@ -545,7 +579,8 @@ class Design(_LocalMatrix):
     def _fill_rows(self, i0: int, i1: int, *, copy: bool = False) -> np.ndarray:
         """Internal readers may borrow a matrix block. Public conversions need independent storage."""
         if self._scale is not None:
-            return self._scale[i0:i1, None] * self._unscaled()._fill_rows(i0, i1)
+            out = self._unscaled()._fill_rows(i0, i1, copy=True)
+            return _scale_entries(out, self._scale, slice(i0, i1))
         matrix = self._matrix_view()
         if matrix is not None:
             rows = matrix[i0:i1]
@@ -692,18 +727,21 @@ class Design(_LocalMatrix):
         O(n + nnz + p) (the row scale applied to the non-zero entries)."""
         import scipy.sparse
 
-        s = self._scale
-        # a non-finite scale turns exact zeros into nan (inf * 0)
-        if self._dense is not None or not (s is None or _core.all_finite(s)):
-            return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
+        scales = _scales(self._scale)
+        # A non-finite multiplier meets every implicit zero. Bound the
+        # temporary dense rows even when just one scale is non-finite.
+        if self._dense is not None or any(not _core.all_finite(s) for s in scales):
+            if not scales or not self.n:
+                return scipy.sparse.csc_matrix(self._fill_rows(0, self.n), dtype=dtype)
+            blocks = [scipy.sparse.csc_matrix(a, dtype=dtype) for _, _, a in _ops.dense_chunks(self)]
+            return scipy.sparse.vstack(blocks, format="csc")
         # int64 indices beyond int32
         indptr, indices, data = _core.sparse(self._core_design(), False, self._threads())
-        if s is not None:
-            data = s[indices] * data
+        _scale_entries(data, self._scale, indices)
         if data.dtype != dtype:
             data = data.astype(dtype)
         m = scipy.sparse.csc_matrix((data, indices, indptr), shape=(self.n, self.p))
-        if s is not None:
+        if scales:
             m.eliminate_zeros()  # zero scales, underflow
         return m
 
@@ -724,24 +762,14 @@ class Design(_LocalMatrix):
             return _ops.xty(self, y)
         return _rows.crossprod(self, y)
 
-    def _can_fold_scale(self, operand=None, *, sums=False):
-        """Only regroup products when all factors are in the core's safe range."""
-        return (self._verdict() if sums else self.structured) and _core.can_fold(self._scale, None, None, None, operand)
-
     def _matmul(self, b: np.ndarray) -> np.ndarray:
-        if self._dense is not None and self._scale is None:
-            out = self._dense @ b
-        elif self._scale is not None and self._can_fold_scale(b, sums=True):
-            out = self._scale[:, None] * (self._unscaled() @ b)
-        elif self._scale is None and self._verdict() and np.all(np.isfinite(b)):
-            out = _ops.mult(self, np.asfortranarray(b))
-        elif self._structure is not None:
-            out = _rows.mult(self, b)
-        else:
-            out = np.empty((self.n, b.shape[1]))
-            for i0, i1, X in _ops.dense_chunks(self):
-                out[i0:i1] = X @ b
-        return out
+        if self._scale is None:
+            if self._dense is not None:
+                return self._dense @ b
+            if self._verdict() and np.all(np.isfinite(b)):
+                return _ops.mult(self, np.asfortranarray(b))
+        # The scales belong to the entries, before projection and summation.
+        return _rows.mult(self, b)
 
     def _column_sums(self, w):
         if self._scale is not None:
@@ -814,7 +842,7 @@ class Design(_LocalMatrix):
     def _take_rows(self, rows: np.ndarray) -> "Design":
         out = self._rows(rows)
         if self._scale is not None:
-            out._scale = np.ascontiguousarray(self._scale[rows])
+            out._scale = _take_scales(self._scale, rows)
         return out
 
     def _rows(self, rows: np.ndarray) -> "Design":
@@ -851,7 +879,7 @@ class Design(_LocalMatrix):
     def _scaled(self, s: Any, divide=False) -> "Design":
         a, index = self._scale_vector(s, divide)
         out = self._unscaled(index)
-        out._scale = np.ascontiguousarray(a if self._scale is None else self._scale * a)
+        out._scale = _append_scale(self._scale, a)
         return out
 
 
@@ -1055,15 +1083,15 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
     if not np.all(np.isfinite(V)):
         raise ValueError("`V` must be finite.")
-    if x._scale is not None and x._can_fold_scale(V):
-        return x._scale**2 * quadratic_diagonal(x._unscaled(), V)
+    if x._scale is not None:
+        return _rows.quad(x, V)
     # R's rule (xtx_quad in primitives.R): the tables, unless the design is
     # wide and sparse and V symmetric (the row kernel is then faster, and
     # keeps the cancellation of a non-symmetric V in the tables).
     # The tables also need V within the range where their sums cannot
     # overflow, and give way to the row kernel when they return non-finite
     # values.
-    if x._scale is None and x.structured and _core.safe_product(V):
+    if x.structured and _core.safe_product(V):
         if _ops.quad_sparse_rows(x) and _is_symmetric(V):
             from ._plan import primitive
 
@@ -1074,7 +1102,7 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
             return out
     if x._structure is not None:
         return _rows.quad(x, V)
-    out = _core.dense_quad(x._dense, V, x._threads()) if x._scale is None else None
+    out = _core.dense_quad(x._dense, V, x._threads())
     if out is not None:
         return out
     out = np.empty(x.n)
@@ -1252,8 +1280,7 @@ def design_finite(x: Design) -> bool:
     if x.n == 0 or x.p == 0:
         return True
     if x._scale is not None:
-        # exact: the scaled entries, a block of rows at a time
-        return all(bool(np.all(np.isfinite(X))) for _, _, X in _ops.dense_chunks(x))
+        return bool(np.all(_rows.finite(x)))
     if x.structured:
         return True
     if x._structure is not None:

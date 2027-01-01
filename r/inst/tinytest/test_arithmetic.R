@@ -38,9 +38,11 @@ expect_true(same(X0 / s0, (1 / s0) * M0))
 expect_true(same(X1 - X0, M1 - M0))
 expect_true(same(X1 + X0, M1 + M0))
 expect_true(same(s1 * X1 - s0 * X0, s1 * M1 - s0 * M0))
-expect_true(same(-(s1 * X1 - s0 * X0), -s1 * M1 + s0 * M0))
-# scales are combined first
-expect_true(same(s1 * (s0 * X0), (s1 * s0) * M0))
+# The outer operation follows the rounded difference, including its signed zeros.
+expect_true(same(-(s1 * X1 - s0 * X0), -(s1 * M1 - s0 * M0)))
+# Each parenthesization rounds its own first product.
+expect_true(same(s1 * (s0 * X0), s1 * (s0 * M0)))
+expect_true(same((s1 * s0) * X0, (s1 * s0) * M0))
 
 # unary plus and scaling nothing away keep the plain design
 expect_identical(+X0, X0)
@@ -98,6 +100,7 @@ for (k in 1:60) {
     s2 <- special_scale(nrow(D1))
     label <- paste(deparse(fo), collapse = " ")
     expect_true(same(s1 * D1, s1 * M1), info = label)
+    expect_true(same(s2 * (s1 * D1), s2 * (s1 * M1)), info = label)
     expect_true(same(s1 * D1 + s2 * D2, s1 * M1 + s2 * M2), info = label)
     expect_true(same(D1 - D2, M1 + (-1) * M2), info = label)
 }

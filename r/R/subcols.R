@@ -118,6 +118,7 @@ xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
 
 ## The nonzero scale range, or FALSE when a parent or scale is out of range.
 xtx_sub_bounds <- function(parent) {
+    if (!is.null(parent$outer)) return(FALSE)
     terms <- xtx_terms(parent)
     for (t in terms) {
         d <- t$design

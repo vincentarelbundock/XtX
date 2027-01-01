@@ -90,7 +90,7 @@ xtx_new_qr <- function(x, fields) {
 xtx_qr_center_design <- function(x) {
     sc <- NULL
     if (xtx_is_comb(x)) {
-        if (!is.null(x$design2)) {
+        if (!is.null(x$design2) || is.list(x$scale)) {
             return(NULL)
         }
         sc <- x$scale

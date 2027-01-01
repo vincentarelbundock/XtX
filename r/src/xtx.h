@@ -45,6 +45,7 @@ SEXP xtx_design_vars(const xtx_design *D);
 SEXP xtx_field(SEXP x, const char *name);
 SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
+xtx_scales xtx_scale_operands(SEXP s, xtx_len n);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_quad(SEXP, SEXP, SEXP, SEXP, SEXP);

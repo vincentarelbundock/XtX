@@ -3,7 +3,7 @@
 import numpy as np
 
 from . import _core
-from ._design import Design
+from ._design import Design, _map_scales
 from ._numpy import unwrap
 from ._structure import _immutable
 
@@ -43,8 +43,8 @@ def freeze_design(x, *, copies=None):
     if isinstance(x, DesignColumns):
         return DesignColumns(freeze_design(x._parent, copies=copies), x._cols)
     if isinstance(x, DesignCombination):
-        parts = [(freeze_design(d, copies=copies), capture(s)) for d, s in x._parts]
-        return DesignCombination(parts, capture(x._outer), _checked=True)
+        parts = [(freeze_design(d, copies=copies), _map_scales(s, capture)) for d, s in x._parts]
+        return DesignCombination(parts, _map_scales(x._outer, capture), _checked=True)
 
     if x._owns_storage():
         if x._scale is None:
@@ -64,7 +64,7 @@ def freeze_design(x, *, copies=None):
         out._dense = capture(x._dense)
         out._shared = False
         out._cache = {}
-    out._scale = capture(x._scale)
+    out._scale = _map_scales(x._scale, capture)
     return out
 
 

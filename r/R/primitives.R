@@ -1116,17 +1116,7 @@ xtx_p_columns <- function(x, cols) {
         return(out)
     }
     if (xtx_is_comb(x)) {
-        out <- xtx_p_columns(x$design, cols)
-        dn <- dimnames(out)
-        if (!is.null(x$scale)) {
-            out <- x$scale * out
-        }
-        if (!is.null(x$design2)) {
-            y <- xtx_p_columns(x$design2, cols)
-            out <- out + (if (is.null(x$scale2)) y else x$scale2 * y)
-        }
-        dimnames(out) <- dn
-        return(out)
+        return(xtx_comb_values(x, function(d) xtx_p_columns(d, cols)))
     }
     out <- .Call(C_xtx_fill, x, cols, 1L)
     dimnames(out) <- list(rownames(x), colnames(x)[cols])
@@ -1697,26 +1687,22 @@ xtx_p_min_nonzero <- function(x) {
     if (inherits(x, "xtx_remote")) {
         return(0)
     }
-    terms <- xtx_terms(x)
-    out <- Inf
-    for (t in terms) {
-        d <- t$design
-        b <- if (kernel_ok(d)) {
-            .Call(C_xtx_min_nonzero, d)
-        } else {
-            X <- as.matrix(d)
-            a <- abs(X[X != 0 & is.finite(X)])
-            if (length(a)) min(a) else 1
-        }
-        s <- t$scale
-        if (!is.null(s)) {
-            a <- abs(s[s != 0 & is.finite(s)])
-            b <- b * (if (length(a)) min(a) else 1)
-        }
-        out <- min(out, b)
+    ## A sum can cancel, and a chain can underflow at any step.
+    if (!is.null(x$design2) || is.list(x$scale)) return(0)
+    d <- x[["design"]] %||% x
+    b <- if (kernel_ok(d)) {
+        .Call(C_xtx_min_nonzero, d)
+    } else {
+        X <- as.matrix(d)
+        a <- abs(X[X != 0 & is.finite(X)])
+        if (length(a)) min(a) else 1
     }
-    ## a sum of two designs can cancel to small values
-    if (length(terms) > 1L) 0 else out
+    s <- x$scale
+    if (!is.null(s)) {
+        a <- abs(s[s != 0 & is.finite(s)])
+        if (length(a)) b <- b * min(a)
+    }
+    b
 }
 
 ## The `y` of the qr() methods as a column of design x: in memory a finite

@@ -137,7 +137,7 @@ xtx_row_selection <- function(x) {
 xtx_data_cache <- function(x) {
     x <- xtx_unsub(x)
     if (xtx_is_comb(x)) {
-        if (!is.null(x$scale) || !is.null(x$scale2) ||
+        if (!is.null(x$scale) || !is.null(x$scale2) || !is.null(x$outer) ||
             is.null(xtx_data_cache(x$design)) ||
             (!is.null(x$design2) && is.null(xtx_data_cache(x$design2)))) return(NULL)
     } else if (!.Call(C_xtx_same_storage, xtx_frame_owner(x), x$cache$owner) ||
@@ -162,7 +162,8 @@ xtx_freeze <- function(x) {
             if (.Call(C_xtx_same_storage, x$design, x$design2)) first else xtx_freeze(x$design2)
         }
         return(xtx_combine(first, .Call(C_xtx_snapshot, x$scale),
-                           second, .Call(C_xtx_snapshot, x$scale2)))
+                           second, .Call(C_xtx_snapshot, x$scale2),
+                           .Call(C_xtx_snapshot, x$outer)))
     }
     if (!is.null(x$dense)) {
         x$dense <- xtx_freeze(x$dense)

@@ -114,7 +114,9 @@ xtx_row_index <- function(i, n) {
 ## whether `rows` repeats an index.
 xtx_rows <- function(x, rows, dup) {
     if (xtx_is_comb(x)) {
-        pick <- function(s) if (length(s) > 1L) s[rows] else s
+        pick <- function(s) {
+            if (is.list(s)) lapply(s, pick) else if (length(s) > 1L) s[rows] else s
+        }
         ## each design carries its own cached groups
         d1 <- xtx_rows(x$design, rows, dup)
         xtx_carry_groups(x$design, d1, rows)
@@ -128,7 +130,7 @@ xtx_rows <- function(x, rows, dup) {
             if (any(shared > 0L)) d2$alignment$view[shared > 0L] <- d1$alignment$view[shared]
             xtx_carry_groups(x$design2, d2, rows)
         }
-        return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2)))
+        return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2), pick(x$outer)))
     }
     out <- x
     out$alignment <- xtx_row_selection(x)

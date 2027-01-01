@@ -610,31 +610,47 @@ int xtx_row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *
    Jacobians
    ------------------------------------------------------------------------ */
 
-void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len ns1,
-		    const xtx_rows *d2, const double *s2, xtx_len ns2)
+static void check_scales(xtx_scales s, xtx_len n)
 {
-    J->outer = NULL;
-    J->selection = NULL;
-    J->d[0] = d1;
-    J->scalar[0] = s1 && ns1 == 1;
-    J->s[0] = s1;
-    J->nd = 1;
-    J->d[1] = NULL;
-    J->s[1] = NULL;
-    J->scalar[1] = 0;
-    if (d2) {
-	J->d[1] = d2;
-	J->scalar[1] = s2 && ns2 == 1;
-	J->s[1] = s2;
-	J->nd = 2;
-	if (d2->p != d1->p || d2->n != d1->n)
-	    xtx_error("the two designs must have the same dimensions");
+    if (s.count < 0 || (s.count && !s.items)) xtx_error("invalid scales");
+    for (int k = 0; k < s.count; k++) {
+        xtx_operand a = s.items[k];
+        if ((a.n != 1 && a.n != n) || (a.n && !a.v))
+            xtx_error("a scale needs one value or one per row");
     }
-    J->p = d1->p;
-    J->n = d1->n;
-    if (s1 && !J->scalar[0] && ns1 != J->n) xtx_error("'scale' must have one value per row");
-    if (J->nd == 2 && s2 && !J->scalar[1] && ns2 != J->n)
-	xtx_error("'scale2' must have one value per row");
+}
+
+void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
+                    const xtx_rows *d2, xtx_scales s2, xtx_scales outer)
+{
+    if (d2 && (d2->p != d1->p || d2->n != d1->n))
+        xtx_error("the two designs must have the same dimensions");
+    if (!d2 && s2.count) xtx_error("scale without a second design");
+    check_scales(s1,d1->n);
+    check_scales(s2,d1->n);
+    check_scales(outer,d1->n);
+    *J = (xtx_jrows){.d={d1,d2}, .scale={s1,s2}, .outer=outer,
+                     .nd=d2 ? 2 : 1, .p=d1->p, .n=d1->n};
+}
+
+/* Force a full row when an implicit zero would meet a nonfinite
+   multiplier, even if a later multiplier is zero. */
+static inline int force_scales(xtx_scales s, xtx_len row)
+{
+    for (int j = 0; j < s.count; j++) {
+        xtx_operand a = s.items[j];
+        if (!isfinite(a.v[a.n == 1 ? 0 : row])) return 1;
+    }
+    return 0;
+}
+
+static inline void scale_entries(xtx_scales s, xtx_len row, double *v, int m)
+{
+    for (int j = 0; j < s.count; j++) {
+        xtx_operand a = s.items[j];
+        double w = a.v[a.n == 1 ? 0 : row];
+        for (int k = 0; k < m; k++) v[k] *= w;
+    }
 }
 
 typedef struct xtx_jwork {
@@ -691,11 +707,9 @@ static int jac_aligned(const xtx_jrows *J)
    its entries in place, the matching entries of the second are added to
    them, and the others wait (pcols, pvals) to come after every entry of the
    first design, in the second design's order. */
-static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double scale0,
-			       int f1, double scale1, scratch *S)
+static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, int f1, scratch *S)
 {
     const xtx_rows *d0 = J->d[0], *d1 = J->d[1];
-    const double *s0 = J->s[0], *s1 = J->s[1];
     int p = J->p, *cols = S->cols, *where = S->where;
     double *vals = S->vals;
     int *tc = cols + p;      /* the second design's term (the first takes at most p) */
@@ -703,13 +717,9 @@ static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double sca
     int m = 0, pend = 0;
     for (int t = 0; t < d0->nterm; t++) {
 	int m1 = term_entries(d0, t, i, f0, cols + m, vals + m);
-	if (s0) {
-	    for (int u = m; u < m + m1; u++) vals[u] = scale0 * vals[u];
-	}
-	int m2 = term_entries(d1, t, i, f1, tc, tv);
-	if (s1) {
-	    for (int u = 0; u < m2; u++) tv[u] = scale1 * tv[u];
-	}
+        scale_entries(J->scale[0],i,vals+m,m1);
+        int m2 = term_entries(d1, t, i, f1, tc, tv);
+        scale_entries(J->scale[1],i,tv,m2);
 	if (m1 == 1 && m2 == 1 && cols[m] == tc[0]) {
 	    vals[m] = vals[m] + tv[0];
 	} else if (m2 > 0) {
@@ -745,33 +755,24 @@ static int combined_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S
 {
     int *cols = S->cols;
     double *vals = S->vals;
-    const double *s0 = J->s[0];
-    double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
-    int f0 = force || !isfinite(scale0);
+    int f0 = force || force_scales(J->scale[0],i);
+    int f1 = force || force_scales(J->scale[1],i);
     if (J->nd == 2) {
-	if (S->aligned < 0) S->aligned = jac_aligned(J);
-	if (S->aligned) {
-	    const double *s1 = J->s[1];
-	    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
-	    return jac_entries_aligned(J, i, f0, scale0, force || !isfinite(scale1), scale1, S);
-	}
+        if (S->aligned < 0) S->aligned = jac_aligned(J);
+        if (S->aligned) return jac_entries_aligned(J,i,f0,f1,S);
     }
-    int m = xtx_row_entries(J->d[0], i, f0, cols, vals);
-    if (s0) {
-	for (int u = 0; u < m; u++) vals[u] = scale0 * vals[u];
-    }
+    int m = xtx_row_entries(J->d[0],i,f0,cols,vals);
+    scale_entries(J->scale[0],i,vals,m);
     if (J->nd == 1) return m;
 
-    const double *s1 = J->s[1];
-    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
-    int f1 = force || !isfinite(scale1);
     int *where = S->where;
     for (int u = 0; u < m; u++) where[cols[u]] = u;
     int m2 = xtx_row_entries(J->d[1], i, f1, cols + m, vals + m);
+    scale_entries(J->scale[1],i,vals+m,m2);
     int out = m;
     for (int u = m; u < m + m2; u++) {
 	int c = cols[u];
-	double v = s1 ? scale1 * vals[u] : vals[u];
+	double v = vals[u];
 	if (where[c] >= 0) {
 	    vals[where[c]] = vals[where[c]] + v;
 	} else {
@@ -786,10 +787,8 @@ static int combined_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S
 
 static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
 {
-    double scale = J->outer ? J->outer[i] : 1.0;
-    int m = combined_entries(J,i,force || !isfinite(scale),S);
-    if (J->outer)
-        for (int j = 0; j < m; j++) S->vals[j] *= scale;
+    int m = combined_entries(J,i,force || force_scales(J->outer,i),S);
+    scale_entries(J->outer,i,S->vals,m);
     return m;
 }
 
@@ -811,7 +810,7 @@ int xtx_jrows_width(const xtx_jrows *J)
 xtx_row_design xtx_row_view(const xtx_jrows *J)
 {
     xtx_row_design d = {.n=J->n,.p=xtx_jrows_width(J)};
-    if (J->selection || J->nd != 1 || J->s[0] || J->outer) d.composite = J;
+    if (J->selection || J->nd != 1 || J->scale[0].count || J->outer.count) d.composite = J;
     else if (!(d.matrix = xtx_matrix_view(&J->d[0]->design))) d.entries = J->d[0];
     return d;
 }
@@ -993,17 +992,26 @@ static double opposite_scales(const xtx_jrows *J, const int *rows, xtx_len r0, i
     static const double one = 1.0;
     double buf[2][BLOCK];
     const double *s[2];
-    int step[2];
+    int step[2], opposite = 1;
     for (int d = 0; d < 2; d++) {
-	step[d] = J->s[d] && !J->scalar[d];
-	s[d] = step[d] ? rows_of(J->s[d], sizeof(double), rows, r0, m, buf[d]) : J->s[d] ? J->s[d] : &one;
+        /* Subtraction appends a sign without copying the vector.
+           Only a scalar sign can be removed without another rounding. */
+        xtx_scales sgn = J->scale[d];
+        if (sgn.count > 1) {
+            if (sgn.count != 2 || sgn.items[1].n != 1 || sgn.items[1].v[0] != -1.)
+                return INFINITY;
+            opposite ^= 1;
+        }
+        xtx_operand a = sgn.count ? sgn.items[0] : (xtx_operand){&one,1};
+        step[d] = a.n != 1;
+        s[d] = step[d] ? rows_of(a.v,sizeof(double),rows,r0,m,buf[d]) : a.v;
     }
     uint64_t a, b, other = 0;
     if (!step[0] && !step[1]) m = 1;
     for (int i = 0; i < m; i++) {
 	memcpy(&a, s[0] + i * step[0], sizeof(a));
 	memcpy(&b, s[1] + i * step[1], sizeof(b));
-	other |= a ^ b ^ (UINT64_C(1) << 63);
+	other |= a ^ b ^ ((uint64_t)opposite << 63);
     }
     /* Opposite scales have one absolute value: read the constant one, if any. */
     return other ? INFINITY : fmax(1.0, largest(s[step[0]], step[0] && step[1] ? m : 1));
@@ -1106,7 +1114,8 @@ static int mark_needed(const xtx_jrows *J, const int *rows, xtx_len n, const col
 	int a = K->term[t].off, b = a + K->term[t].count;
 	need[t] = !same_columns || !C1 || C1->start[b] > C1->start[a];
     }
-    if (!J->outer && J->nd == 2 && same_columns && times < SAFE_BOUND) cancel_terms(J, rows, n, times, nthreads_req, need);
+    if (J->nd == 2 && same_columns && times < SAFE_BOUND && !J->outer.count)
+        cancel_terms(J, rows, n, times, nthreads_req, need);
     for (int t = 0; t < K->nterm; t++) kept += need[t];
     return kept;
 }
@@ -1140,7 +1149,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
     int nthreads = xtx_worker_count(nthreads_req, K == 1 ? n : nblocks);
     /* a non-finite coefficient meets the zeros of the dense row (0 * Inf) */
     int force = !xtx_core_all_finite(b, (xtx_len) p * K);
-    if (K == 1 && !rows && !force && J->nd == 1 && !J->s[0] && !J->outer &&
+    if (K == 1 && !rows && !force && J->nd == 1 && !J->scale[0].count && !J->outer.count &&
         xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
     if (!force) J = needed_terms(J, rows, n, NULL, ALONE, nthreads_req);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
@@ -1322,7 +1331,7 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
     J = needed_terms(J, NULL, n, NULL, ALONE, nthreads_req);
     xtx_sparse *P = (xtx_sparse *) xtx_alloc(1, sizeof(xtx_sparse));
     P->J = J;
-    P->matrix = J->nd == 1 && !J->s[0] && !J->outer ? xtx_matrix_view(&J->d[0]->design) : NULL;
+    P->matrix = J->nd == 1 && !J->scale[0].count && !J->outer.count ? xtx_matrix_view(&J->d[0]->design) : NULL;
     P->T = T;
     P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
     P->work = P->matrix ? NULL : alloc_scratch(T, p, J->nd);
@@ -1522,7 +1531,7 @@ void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
 {
     xtx_len n = J->n;
     int p = J->p;
-    if (J->nd == 1 && !J->s[0] && !J->outer) {
+    if (J->nd == 1 && !J->scale[0].count && !J->outer.count) {
         const sctx *s = &J->d[0]->design;
         if (nrhs == 1 ? xtx_tiles_product(s,beta,w,nthreads_req,NULL,o)
                       : xtx_tiles_many(s,NULL,n,p,beta,w,nrhs,o)) return;
@@ -1607,7 +1616,7 @@ static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
 /* Resolve selected numeric columns once. A NULL source denotes an intercept. */
 static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k)
 {
-    if (J->nd != 1 || J->s[0] || J->outer || !k) return NULL;
+    if (J->nd != 1 || J->scale[0].count || J->outer.count || !k) return NULL;
     const xtx_rows *K = J->d[0];
     for (int t = 0; t < K->nterm; t++) {
         const rterm *T = K->term + t;
@@ -1802,11 +1811,6 @@ void xtx_rows_crossprod(const xtx_jrows *J, const double *w, int K, const int *g
     xtx_release(mark);
 }
 
-static const double *whole_scale(const xtx_jrows *x)
-{
-    return x->outer ? x->outer : x->nd == 1 ? x->s[0] : NULL;
-}
-
 /* Narrow the input once. Drop entire unrequested terms, and point
    directly to the source columns when no row decoding is required. */
 static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k)
@@ -1820,21 +1824,56 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
     return xtx_row_view(x);
 }
 
-static int same_operand(const xtx_jrows *x, const int *cx, const xtx_jrows *y, const int *cy, int k)
+static int same_scales(xtx_scales a, xtx_scales b)
 {
-    if (x->nd != y->nd || x->p != y->p || x->outer != y->outer) return 0;
-    for (int i = 0; i < x->nd; i++) {
-        if (x->s[i] != y->s[i] || x->scalar[i] != y->scalar[i] ||
+    if (a.count != b.count) return 0;
+    for (int i = 0; i < a.count; i++)
+        if (a.items[i].v != b.items[i].v || a.items[i].n != b.items[i].n) return 0;
+    return 1;
+}
+
+static int same_parent(const xtx_jrows *x, const xtx_jrows *y)
+{
+    if (x->nd != y->nd || x->p != y->p || !same_scales(x->outer,y->outer)) return 0;
+    for (int i = 0; i < x->nd; i++)
+        if (!same_scales(x->scale[i],y->scale[i]) ||
             x->d[i]->order != y->d[i]->order || x->d[i]->design.t != y->d[i]->design.t) return 0;
-    }
+    return 1;
+}
+
+static int same_selection(const int *cx, const int *cy, int k)
+{
     if (cx != cy) for (int i = 0; i < k; i++)
         if ((cx ? cx[i] : i) != (cy ? cy[i] : i)) return 0;
     return 1;
 }
 
-/* A single whole-row multiplier is the weight of a triple product.
-   Multiple multipliers belong to their respective operands. Combining
-   those scales can lose a residual even when every value is in range. */
+static xtx_scales *whole_scales(xtx_jrows *x)
+{
+    return x->nd == 1 && !x->outer.count ? &x->scale[0] : &x->outer;
+}
+
+/* An explicit weight multiplies two completed entries, regardless of
+   any shared storage. In a product written with scales the outermost
+   multiplier of a single scaled side or of a shared prefix can supply
+   that weight. Keep all earlier roundings. Only private views change. */
+static xtx_row_input product_weight(xtx_jrows *x, xtx_jrows *y, const double *w, int *order)
+{
+    if (w) return (xtx_row_input){w,NULL,x->n};
+    xtx_scales *a = whole_scales(x), *b = whole_scales(y);
+    if (a->count != b->count) {
+        xtx_scales *s = a->count > b->count ? a : b;
+        int alone = !a->count || !b->count;
+        xtx_operand last = s->items[--s->count];
+        if (alone || same_parent(x,y)) {
+            if (s == a) *order = XTX_ROW_SCALE_LEFT;
+            return (xtx_row_input){last.v,NULL,last.n};
+        }
+        s->count++;
+    }
+    return (xtx_row_input){NULL,NULL,x->n};
+}
+
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
                        const xtx_jrows *B, const int *cb, int nb,
                        const double *w, const int *grp, int G, int threads, double *out)
@@ -1852,20 +1891,9 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     }
     void *mark = xtx_mark();
     xtx_jrows x = *A, y = *B;
-    xtx_row_input weight = {w,NULL,n};
     int order = XTX_ROW_ORDINARY;
-    if (!w && !!whole_scale(A) != !!whole_scale(B)) {
-        xtx_jrows *scaled = whole_scale(A) ? &x : &y;
-        if (scaled == &x) order = XTX_ROW_SCALE_LEFT;
-        weight.real = whole_scale(scaled);
-        if (scaled->outer) scaled->outer = NULL;
-        else {
-            if (scaled->scalar[0]) weight.length = 1;
-            scaled->s[0] = NULL;
-            scaled->scalar[0] = 0;
-        }
-    }
-    int same = na == nb && same_operand(&x,ca,&y,cb,na);
+    xtx_row_input weight = product_weight(&x,&y,w,&order);
+    int same = na == nb && same_parent(&x,&y) && same_selection(ca,cb,na);
     colsel left, right;
     xtx_row_design d[2] = {select_view(&x,&left,ca,na)};
     if (!same) d[1] = select_view(&y,&right,cb,nb);

@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _rows
-from ._design import Design, _LocalMatrix, _as_weights, _check_labels
+from ._design import Design, _LocalMatrix, _append_scale, _as_weights, _check_labels, _take_scales
 from ._numpy import unwrap
 from ._options import n_threads
 
@@ -57,15 +57,18 @@ def _shared_storage(x: Any) -> bool:
 
 
 def _bounded(x: Any) -> bool:
-    """Can a combination form its joint row before applying the outer scale?
-    The range check protects against overflow. It does not justify regrouping
-    rounded operands in a reduction."""
+    """Range proof for collapsing repeated columns or using a row operator.
+
+    The single-scale bounds do not describe successive rounded products.
+    """
     if isinstance(x, DesignCombination):
         (left, s), (right, t) = x._parts
-        return _bounded(left) and _bounded(right) and _core.can_fold(s, t, x._outer)
+        scales = s, t, x._outer
+        return (not any(isinstance(a, tuple) for a in scales)
+                and _bounded(left) and _bounded(right) and _core.can_fold(*scales))
     if isinstance(x, DesignColumns):
         return _bounded(x._parent)
-    if x._scale is not None and not _core.safe_scale(x._scale):
+    if isinstance(x._scale, tuple) or (x._scale is not None and not _core.safe_scale(x._scale)):
         return False
     if x._structure is not None:
         return x.structured
@@ -87,19 +90,6 @@ def _scale_range(x: Any) -> tuple:
             lo, hi = min(lo, r[0] * o[0]), max(hi, r[1] * o[1])
         return lo, hi
     return (1.0, 1.0) if x._scale is None else rng(x._scale)
-
-
-def _parts(x: Any) -> list:
-    """A design or a combination as a list of (unscaled design, row scale or None)."""
-    if isinstance(x, DesignCombination):
-        return list(x._distributed()._parts)
-    from ._remote import RemoteDesign
-
-    if isinstance(x, RemoteDesign):
-        raise TypeError("Arithmetic between designs needs designs in memory, not remote ones.")
-    if isinstance(x, Design):
-        return [(x._unscaled(), x._scale)]
-    raise TypeError("`+` and `-` need two designs (a design, a scaled design or a combination of two).")
 
 
 def _same_spec(a: Any, b: Any) -> bool:
@@ -136,10 +126,6 @@ def _check_rows(a: Design | None, b: Design | None) -> None:
     _check_orders(_row_orders(a) + _row_orders(b), a.n)
 
 
-def _negate(parts: list) -> list:
-    return [(d, -np.ones(d.n) if s is None else -s) for d, s in parts]
-
-
 def add(x: Any, y: Any, sign: int = 1) -> Any:
     """x + y (or x - y): designs, scaled designs, combinations, or column subsets alike."""
     if isinstance(x, np.ndarray) != isinstance(y, np.ndarray):  # (columns, as `D - g @ m`: numpy's arithmetic)
@@ -158,11 +144,15 @@ def add(x: Any, y: Any, sign: int = 1) -> Any:
             raise ValueError(f"`{op}` of column subsets needs two designs with the same columns, subset alike: "
                              f"take the columns of the result, `(D1 {op} D0)[:, j]`.")
         return DesignColumns(add(x._parent, y._parent, sign), x._cols)
-    py = _parts(y)
-    parts = _parts(x) + (py if sign > 0 else _negate(py))
-    if len(parts) > 2:
+    if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
         raise ValueError("A combination has at most two designs (as in R): `D1 - D0`, `s1 * D1 - s0 * D0`.")
-    return DesignCombination(parts)
+    if not isinstance(x, Design) or not isinstance(y, Design):
+        from ._remote import RemoteDesign
+
+        if isinstance(x, RemoteDesign) or isinstance(y, RemoteDesign):
+            raise TypeError("Arithmetic between designs needs designs in memory, not remote ones.")
+        raise TypeError("`+` and `-` need two designs (a design, a scaled design or a combination of two).")
+    return DesignCombination([(x, None), (y, None if sign > 0 else -1.)])
 
 
 # ----------------------------------------------------------------------
@@ -268,11 +258,9 @@ class DesignCombination(_LocalMatrix):
 
     A scale of a whole combination, ``s * (D1 - D0)`` (or ``-J``, ``J / k``),
     multiplies its rows after they are formed, so that the difference stays
-    that of the operands. When a scale, or an entry of the designs, is
-    outside about ``1e-100`` to ``1e100`` (or not finite), applying the
-    scale afterwards could overflow where the scaled entries do not: the
-    scale then goes into the operands (``s * D1 - s * D0``), for the matrix,
-    its products and :func:`design_finite` alike. Operands scaled separately,
+    that of the operands. Successive multipliers apply in order,
+    including when a step produces a zero, infinity or NaN.
+    Operands scaled separately,
     ``s1 * D1 - s0 * D0``, are scaled before their rows are added.
 
     Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
@@ -311,38 +299,43 @@ class DesignCombination(_LocalMatrix):
     """
 
     def __init__(self, parts: list, outer: np.ndarray | None = None, *, _checked: bool = False):
+        if len(parts) != 2:
+            raise ValueError("A combination has two designs.")
         out = []
         for d, sc in parts:
             if not isinstance(d, Design):
                 raise TypeError("A combination is made of two designs: `D1 - D0`, `s1 * D1 - s0 * D0`.")
-            if d._scale is not None:  # (a scaled design: its scale joins the operand's)
-                sc = d._scale if sc is None else d._scale * np.asarray(sc, dtype=np.float64)
-                d = d._unscaled()
-            if sc is not None:
-                sc = np.ascontiguousarray(np.broadcast_to(np.asarray(sc, dtype=np.float64), (d.n,)))
+            # Public operands may already be scaled. Private views pass
+            # normalized chains and unscaled bases so their buffers survive.
+            if not _checked:
+                if sc is not None:
+                    d = d._scaled(sc)
+                sc = d._scale
+                if sc is not None:
+                    d = d._unscaled()
             out.append((d, sc))
-        if len(out) != 2:
-            raise ValueError("A combination has two designs.")
         (d1, s1), (d2, s2) = out
         if not _checked:
             _check_pair(d1, d2)
-        # (the kernels give both designs the first one's dimensions: always checked)
         if d1.n != d2.n or d1.p != d2.p:
             raise ValueError("The designs must have the same rows and columns.")
-        if outer is not None:
-            outer = np.broadcast_to(np.asarray(outer, dtype=np.float64), (d1.n,))
         self._parts = ((d1, s1), (d2, s2))
-        # a scale of the whole combination (s * (D1 - D0)), applied to the joint row after it is formed, so
-        # that the difference is that of the operands; None for 1
-        self._outer = None if outer is None else np.ascontiguousarray(outer, dtype=np.float64)
         self.n, self.p = d1.n, d1.p
         self.columns = list(d1.columns)
         self.index = d1.index
         self.model_spec = d1.model_spec
+        # The joint row is rounded before any outer multiplier.
+        if not _checked and outer is not None:
+            outer, index = self._scale_vector(outer, False)
+            if index is not None:
+                d1 = d1._unscaled(index)
+                self._parts = ((d1, s1), (d2, s2))
+                self.index = d1.index
+        self._outer = outer
 
     def __repr__(self) -> str:
         def const(s, v):
-            return s is None and v == 1 or s is not None and bool((s == v).all())
+            return s is None and v == 1 or isinstance(s, np.ndarray) and bool((s == v).all())
 
         (_, s1), (_, s2) = self._parts
         if const(s1, 1) and const(s2, -1):
@@ -356,24 +349,11 @@ class DesignCombination(_LocalMatrix):
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         return f"<XtX.DesignCombination: {self.n} x {self.p} ({expr}): {cols}>"
 
-    def _distributed(self) -> "DesignCombination":
-        """The same rows with the outer scale moved into the operands' scales (s s1 x1 + s s2 x2): for scales
-        outside the range where applying them after the joint row is safe (the dense semantics of their
-        non-finite values and no overflow of the unscaled products), at the cost of the exactness of the
-        difference."""
-        o = self._outer
-        if o is None:
-            return self
-        return DesignCombination([(d, o if sc is None else sc * o) for d, sc in self._parts], _checked=True)
-
     def _matmul(self, b: np.ndarray) -> np.ndarray:
         return _rows.mult(self, b) if self.p else np.zeros((self.n, b.shape[1]))
 
     def _tmatmul(self, y: np.ndarray) -> np.ndarray:
         return _rows.crossprod(self, y)
-
-    def _gram(self, w, op=_GRAM):
-        return _rows.call(self, op, w)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix with any outer scale applied to the joint rows."""
@@ -391,8 +371,8 @@ class DesignCombination(_LocalMatrix):
         return _rows.group_sums(self, codes, G, wv)
 
     def _take_rows(self, rows: np.ndarray) -> "DesignCombination":
-        return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
-                                 None if self._outer is None else self._outer[rows], _checked=True)
+        return DesignCombination([(d._rows(rows), _take_scales(s, rows)) for d, s in self._parts],
+                                 _take_scales(self._outer, rows), _checked=True)
 
     def _scaled(self, s: Any, divide=False) -> "DesignCombination":
         a, index = self._scale_vector(s, divide)
@@ -400,7 +380,7 @@ class DesignCombination(_LocalMatrix):
         if index is not None:
             d, scale = parts[0]
             parts[0] = d._unscaled(index), scale
-        return DesignCombination(parts, a if self._outer is None else self._outer * a, _checked=True)
+        return DesignCombination(parts, _append_scale(self._outer, a), _checked=True)
 
 
 # ----------------------------------------------------------------------
@@ -412,9 +392,7 @@ def _rows_finite(x: Any) -> np.ndarray:
     """For each row of a design or a combination, are all its entries finite?"""
     if x.n == 0 or x.p == 0 or _bounded(x):
         return np.ones(x.n, dtype=bool)
-    if isinstance(x, DesignCombination):
-        return x._finite()
-    return _core.rows(_FINITE, _jspec(x, None), None, None, 1, n_threads()).astype(bool)
+    return _rows.finite(x)
 
 
 class DesignColumns(_LocalMatrix):
@@ -581,8 +559,6 @@ def _jspec(x: Any, cols: Any, bind=_core_design) -> tuple:
     response, weights, groups and requested columns."""
     c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
     if isinstance(x, DesignCombination):
-        if x._outer is not None and not _bounded(x):
-            x = x._distributed()
         (d1, s1), (d2, s2) = x._parts
         return (bind(d1), s1, bind(d2), s2, c, x._outer)
     return (bind(x), x._scale, None, None, c)
@@ -622,14 +598,15 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
 def _full_product(x, y, w, groups=(), *, omit_zero=False):
     """Translate complete products to the same operations as prepared functions."""
     if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
-        return x._gram(w) if y is None and not groups else _gram_sel(x, None, y, None, w, *groups)
+        return _gram_sel(x, None, y, None, w, *groups)
 
     from ._plan import grouped_product, primitive
 
-    # A scale on each side changes both input columns. Preserve their
-    # rounding before the reduction, even when the scales are in range.
+    # Only one multiplier can be a primitive weight. The native row
+    # reader sees both ordered chains, so it can also recognize a single
+    # weight applied to another view of the same already-scaled design.
     left, right = x._scale, (x if y is None else y)._scale
-    if sum(v is not None for v in (left, right, w)) > 1:
+    if isinstance(left, tuple) or isinstance(right, tuple) or sum(v is not None for v in (left, right, w)) > 1:
         return _gram_sel(x, None, y, None, w, *groups)
     same = y is None or x._same_base(y)
     weight = left if left is not None else right if right is not None else w

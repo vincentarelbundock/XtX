@@ -8,8 +8,8 @@
  *  R's model.matrix() (XTX_ROWS_SEQUENTIAL), with exact NaN/Inf semantics
  *  (see rows.c).  What this file adds is the .Call() wrappers.
  *
- *  A Jacobian row is s1[i] * x1_i + s2[i] * x2_i, where x1 and x2 are rows
- *  of two designs with the same columns (s2 and x2 optional).
+ *  A Jacobian row is the sum of up to two scaled design rows. A
+ *  subsequent scale multiplies their sum, in the order written.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
@@ -31,37 +31,63 @@ typedef struct {
     xtx_jrows J;
 } rjac;
 
-static const double *scale_of(SEXP s, int n, xtx_len *len)
+/* R keeps one scale as a plain vector and several as a list in
+   evaluation order. Only the descriptors live in call-local storage. */
+xtx_scales xtx_scale_operands(SEXP s, xtx_len n)
 {
-    *len = isNull(s) ? 0 : XLENGTH(s);
-    if (isNull(s)) return NULL;
-    if (!isReal(s) || (*len != 1 && *len != n)) error("internal error: one scale per row of the design");
-    return REAL_RO(s);
+    if (isNull(s)) return (xtx_scales){0};
+    int many = TYPEOF(s) == VECSXP;
+    if (many && ALTREP(s)) error("Expected an ordinary list of scales.");
+    int count = many ? LENGTH(s) : 1;
+    xtx_operand *items = (xtx_operand *) R_alloc(count, sizeof(*items));
+    for (int i = 0; i < count; i++) {
+        SEXP v = many ? VECTOR_ELT(s, i) : s;
+        if (!isReal(v) || (XLENGTH(v) != 1 && XLENGTH(v) != n))
+            error("internal error: one scale per row of the design");
+        items[i] = (xtx_operand){REAL_RO(v), XLENGTH(v)};
+    }
+    return (xtx_scales){items, count};
 }
 
-/* x: a plain design, or a combination of one or two with their scales
-   (xtx_combine()). */
+/* A dense Gram operand is one numeric term. This view borrows the
+   checked matrix for this call, including when selecting columns. */
+static SEXP jac_part(sctx *S, SEXP x)
+{
+    SEXP m = TYPEOF(x) == VECSXP ? xtx_field(x, "dense") : R_NilValue;
+    if (isNull(m)) return build_sctx(S, x);
+    if (!isMatrix(m) || !isReal(m) || isObject(m)) error("Invalid dense matrix.");
+    int n = nrows(m), p = ncols(m);
+    if (n < 0 || p < 0 || XLENGTH(m) != (R_xlen_t) n * p) error("Invalid dense matrix.");
+    S->n = n; S->p = p; S->nt = p != 0;
+    S->t = (sterm *) R_alloc(1, sizeof(sterm));
+    if (p) {
+        xtx_core_term_begin(S->t, 0, p, 1, R_alloc(xtx_core_term_store(1), 1));
+        xtx_core_term_numeric(S->t, 0, REAL_RO(m), p);
+        xtx_core_term_end(S->t);
+    }
+    return m;
+}
+
 static SEXP build_jac(rjac *R, SEXP x)
 {
-    SEXP parts[2] = {x, R_NilValue}, scales[2] = {R_NilValue, R_NilValue};
     SEXP first = TYPEOF(x) == VECSXP ? xtx_field(x, "design") : R_NilValue;
-    if (!isNull(first)) {
-	parts[0] = first;
-	parts[1] = xtx_field(x, "design2");
-	scales[0] = xtx_field(x, "scale");
-	scales[1] = xtx_field(x, "scale2");
-    }
+    SEXP second = isNull(first) ? R_NilValue : xtx_field(x, "design2");
     SEXP keep = PROTECT(allocVector(VECSXP, 2));
-    const double *s[2] = {NULL, NULL};
-    xtx_len len[2] = {0, 0};
+    SET_VECTOR_ELT(keep, 0, jac_part(&R->S[0], isNull(first) ? x : first));
+    xtx_len n = R->S[0].n;
+    R->rows[0] = xtx_rows_new(&R->S[0], XTX_ROWS_SEQUENTIAL, NA_REAL);
     R->rows[1] = NULL;
-    for (int k = 0; k < 2 && (!k || !isNull(parts[k])); k++) {
-	SET_VECTOR_ELT(keep, k, build_sctx(&R->S[k], parts[k]));
-	if (k && (R->S[1].n != R->S[0].n || R->S[1].p != R->S[0].p)) error("internal error: designs of different sizes");
-	R->rows[k] = xtx_rows_new(&R->S[k], XTX_ROWS_SEQUENTIAL, NA_REAL);
-	s[k] = scale_of(scales[k], (int) R->S[0].n, len + k);
+    xtx_scales a = {0}, b = {0}, outer = {0};
+    if (!isNull(first)) a = xtx_scale_operands(xtx_field(x, "scale"), n);
+    if (!isNull(second)) {
+        SET_VECTOR_ELT(keep, 1, jac_part(&R->S[1], second));
+        if (R->S[1].n != n || R->S[1].p != R->S[0].p)
+            error("internal error: designs of different sizes");
+        R->rows[1] = xtx_rows_new(&R->S[1], XTX_ROWS_SEQUENTIAL, NA_REAL);
+        b = xtx_scale_operands(xtx_field(x, "scale2"), n);
+        outer = xtx_scale_operands(xtx_field(x, "outer"), n);
     }
-    xtx_jrows_init(&R->J, R->rows[0], s[0], len[0], R->rows[1], s[1], len[1]);
+    xtx_jrows_init(&R->J, R->rows[0], a, R->rows[1], b, outer);
     UNPROTECT(1);
     return keep;
 }

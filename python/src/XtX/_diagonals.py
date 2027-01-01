@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._algebra import DesignColumns, DesignCombination, _jspec
+from ._algebra import DesignColumns, _jspec
 from ._design import Design, _LocalMatrix, _as_weights
 from ._options import n_threads
 from ._numpy import floats, unwrap
@@ -55,11 +55,9 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
         x = Design(dense=X)
-    w = _as_weights(weights, x.n)
+    w = _as_weights(weights, x.n, x)
     if x.p == 0:
         return np.zeros(0)
-    if isinstance(x, DesignCombination):
-        return x._gram(w, _GRAM_DIAG)
     return _core.rows(_GRAM_DIAG, _jspec(x, None), w, None, 1, n_threads())
 
 

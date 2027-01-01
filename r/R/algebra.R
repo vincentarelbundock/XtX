@@ -44,14 +44,12 @@ Ops.xtx_matrix <- function(e1, e2) {
                 call. = FALSE
             )
         }
-        t2 <- xtx_terms(e2)
-        if (op == "-") {
-            t2 <- lapply(t2, function(t) {
-                t$scale <- xtx_times(t$scale, -1)
-                t
-            })
+        if (!is.null(e1$design2) || !is.null(e2$design2)) {
+            stop("A design matrix can combine at most two designs.", call. = FALSE)
         }
-        return(xtx_from_terms(c(xtx_terms(e1), t2)))
+        right <- if (op == "-") xtx_times(e2$scale, -1) else e2$scale
+        return(xtx_combine(e1[["design"]] %||% e1, e1$scale,
+                           e2[["design"]] %||% e2, right))
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
 }
@@ -64,8 +62,7 @@ chooseOpsMethod.xtx_matrix <- function(x, y, mx, my, cl, reverse) inherits(y, "x
 ## Is `x` a combination of scaled designs (rather than one plain design)?
 xtx_is_comb <- function(x) !is.null(x[["design"]])
 
-## A design matrix as a list of terms, each a plain design and its row scale
-## (NULL for 1).
+## The inputs of a combination, before scaling their sum.
 xtx_terms <- function(x) {
     if (!xtx_is_comb(x)) {
         return(list(list(design = x, scale = NULL)))
@@ -83,10 +80,24 @@ xtx_scale_length_msg <- function(n) {
     sprintf("A design matrix can only be scaled by a number or a numeric vector of length %d (one value per row).", n)
 }
 
-## scale * s, where a NULL scale is 1 and s is a number or a vector of length n
+## One scale fits in a plain vector. Multiple scales stay in application
+## order because each multiplication rounds before the next one starts.
+xtx_scales <- function(s) {
+    if (is.null(s)) list() else if (is.list(s)) s else list(s)
+}
+
+xtx_all_scales <- function(x) c(xtx_scales(x$scale), xtx_scales(x$scale2), xtx_scales(x$outer))
+
 xtx_times <- function(scale, s) {
     s <- as.double(s)
-    if (is.null(scale)) s else scale * s
+    if (is.null(scale)) s else c(xtx_scales(scale), list(s))
+}
+
+xtx_apply_scales <- function(x, scales) {
+    if (is.null(scales)) return(x)
+    if (!is.list(scales)) return(scales * x)
+    for (s in scales) x <- s * x
+    x
 }
 
 ## Row scales or weights (a number, or one value per row; NULL for none) as
@@ -103,28 +114,20 @@ xtx_scale <- function(x, s) {
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }
-    terms <- lapply(xtx_terms(x), function(t) {
-        t$scale <- xtx_times(t$scale, s)
-        t
-    })
-    xtx_from_terms(terms)
+    if (!xtx_is_comb(x)) return(xtx_combine(x, as.double(s)))
+    if (is.null(x$design2)) {
+        x$scale <- xtx_times(x$scale, s)
+    } else {
+        ## Scaling the summands separately may overflow before cancellation.
+        x$outer <- xtx_times(x$outer, s)
+    }
+    x$cache <- new.env(parent = emptyenv())
+    x
 }
 
-xtx_from_terms <- function(terms) {
-    if (length(terms) > 2L) {
-        stop("A design matrix can combine at most two designs.", call. = FALSE)
-    }
-    t1 <- terms[[1L]]
-    if (length(terms) == 1L && is.null(t1$scale)) {
-        return(t1$design)
-    }
-    t2 <- if (length(terms) == 2L) terms[[2L]] else list(design = NULL, scale = NULL)
-    xtx_combine(t1$design, t1$scale, t2$design, t2$scale)
-}
-
-## Row i is scale[i] * x1_i + scale2[i] * x2_i, for plain designs x1 and x2
-## (x2 optional) with the same rows and columns.
-xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL, cache = new.env(parent = emptyenv())) {
+## Row i finishes each scaled term before adding them, then applies outer.
+xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL,
+                        outer = NULL, cache = new.env(parent = emptyenv())) {
     if (
         !is.null(design2) &&
             (nrow(design2) != nrow(design) || !identical(colnames(design2), colnames(design)))
@@ -132,7 +135,7 @@ xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL, cac
         stop("The design matrices must have the same rows and columns.", call. = FALSE)
     }
     structure(
-        list(design = design, scale = scale, design2 = design2, scale2 = scale2, cache = cache),
+        list(design = design, scale = scale, design2 = design2, scale2 = scale2, outer = outer, cache = cache),
         class = "xtx_matrix"
     )
 }
@@ -148,18 +151,24 @@ xtx_comb_dense <- function(x) {
             return(J)
         }
     }
-    X <- as.matrix(x$design)
-    J <- if (is.null(x$scale)) X else x$scale * X
-    if (!is.null(x$design2)) {
-        X2 <- as.matrix(x$design2)
-        J <- J + (if (is.null(x$scale2)) X2 else x$scale2 * X2)
-    }
-    attributes(J) <- attributes(X)[c("dim", "dimnames")]
+    xtx_comb_values(x, as.matrix)
+}
+
+## Materialization and selected columns use the same host arithmetic.
+xtx_comb_values <- function(x, columns) {
+    X <- columns(x$design)
+    J <- xtx_apply_scales(X, x$scale)
+    if (!is.null(x$design2)) J <- J + xtx_apply_scales(columns(x$design2), x$scale2)
+    J <- xtx_apply_scales(J, x$outer)
+    attributes(J) <- list(dim = dim(X), dimnames = dimnames(X))
     J
 }
 
-## Only the compiled term widths determine whether the native kernels fit.
-kernel_ok <- function(d) .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
+## Eligibility depends on the number of inputs in each compiled term.
+kernel_ok <- function(d, dense = FALSE) {
+    if (dense && !is.null(d$dense)) return(is.double(d$dense) && !is.object(d$dense))
+    .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
+}
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
 ## (NULL: not kept). For values that are never NULL.
@@ -175,8 +184,8 @@ as_jac <- function(x) {
     xtx_combine(x, cache = x$cache)
 }
 
-jac_kernel_ok <- function(J) {
-    kernel_ok(J$design) && (is.null(J$design2) || kernel_ok(J$design2))
+jac_kernel_ok <- function(J, dense = FALSE) {
+    kernel_ok(J$design, dense) && (is.null(J$design2) || kernel_ok(J$design2, dense))
 }
 
 
@@ -589,7 +598,7 @@ xtx_groups_from_designs <- function(J) {
         }
         g1 <- xtx_regroup(g1$map, length(g1$first), g2$map, length(g2$first))
     }
-    for (s in list(J$scale, J$scale2)) {
+    for (s in xtx_all_scales(J)) {
         if (
             length(s) > 1L &&
                 !identical(s, s[g1$first][g1$map], num.eq = FALSE, single.NA = FALSE)
@@ -701,8 +710,9 @@ xtx_dedup_bound_below <- function(J, limit) {
     ## A combination borrows its scales. Count them only if the other
     ## variables have not reached the limit.
     if (xtx_is_comb(J)) {
-        for (k in 1:2) {
-            sc <- J[[c("scale", "scale2")[k]]]
+        scales <- xtx_all_scales(J)
+        for (k in seq_along(scales)) {
+            sc <- scales[[k]]
             if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, key = -k)
         }
     }
@@ -952,7 +962,9 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
                 call. = FALSE
             )
         }
-        y <- w * (y %||% x)
+        ## A grouping weight and an explicit product weight form one
+        ## weight. Neither is a multiplier on an individual summand.
+        weights <- if (is.null(weights)) as.double(w) else as.double(w) * weights
     }
     if (is.null(groups)) {
         groups <- seq_len(G)
@@ -1261,9 +1273,7 @@ xtx_crossprod_sparse <- function(W, X) {
             w <- numeric(n)
             w[i[k]] <- W@x[k]
             ## Apply the layer's scales before grouping the completed rows.
-            Xw <- xtx_from_terms(lapply(tx, function(t) {
-                list(design = t$design, scale = if (is.null(t$scale)) w else t$scale * w)
-            }))
+            Xw <- xtx_scale(X, w)
             S <- S + xtx_group_sums_codes(Xw, codes, G + 1L)[seq_len(G), , drop = FALSE]
         }
     }
@@ -1289,10 +1299,11 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     }
     A <- as_jac(x)
     B <- if (is.null(y)) NULL else as_jac(y)
-    if (!jac_kernel_ok(A) || (!is.null(B) && !jac_kernel_ok(B))) {
-        ## Dense operands have no native term layout. Gather just the
-        ## requested columns and keep a lone scale for the checked reducer.
-        checked <- identical(getOption("matprod"), "default") && G > 0L
+    ## The row reader accepts an ordinary dense matrix as a single
+    ## numeric term, so both representations share the scale rules.
+    dense <- identical(getOption("matprod"), "default")
+    if (!jac_kernel_ok(A, dense) || (!is.null(B) && !jac_kernel_ok(B, dense))) {
+        checked <- dense && G > 0L
         parts <- if (checked) xtx_gram_parts(x, y, w, n)
         if (!is.null(parts)) {
             x <- parts$a
@@ -1349,10 +1360,12 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## preserve the rounded entries of each operand even in the safe range.
 xtx_gram_parts <- function(x, y, weights, n) {
     right <- y %||% x
-    ## Each term of a combination keeps its own scale. Its partner can
-    ## still supply a single weight for the entire product.
-    left_scale <- if (is.null(x$design2)) x$scale
-    right_scale <- if (is.null(right$design2)) right$scale
+    ## The direct primitive represents plain matrices and at most one
+    ## weight. More general inputs use the ordered row reader.
+    if (!is.null(x$design2) || !is.null(right$design2)) return(NULL)
+    left_scale <- x$scale
+    right_scale <- right$scale
+    if (is.list(left_scale) || is.list(right_scale)) return(NULL)
     if (sum(!is.null(weights), !is.null(left_scale), !is.null(right_scale)) > 1L) return(NULL)
     a <- if (is.null(left_scale)) x else x$design
     b <- if (is.null(right_scale)) right else right$design
@@ -1362,7 +1375,7 @@ xtx_gram_parts <- function(x, y, weights, n) {
 }
 
 xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
-    parts <- if (is.null(x$design2) && is.null(y$design2)) xtx_gram_parts(x, y, weights, n)
+    parts <- xtx_gram_parts(x, y, weights, n)
     if (!is.null(parts) && (identical(getOption("matprod"), "default") || !identical(parts$a$path, "dense"))) {
         out <- xtx_complete_product(parts$a, if (!parts$same) parts$b, parts$w, by, parts$left)
         if (!is.null(out)) return(out)
@@ -1382,7 +1395,7 @@ xtx_complete_product <- function(a, b, w, by, scale_left = FALSE) {
 ## or NULL.
 xtx_struct_single <- function(J, operand = NULL) {
     d <- J[["design"]] %||% J
-    if (!is.null(J$design2) || !xtx_struct_ok(d, sums = TRUE)) {
+    if (!is.null(J$design2) || is.list(J$scale) || !xtx_struct_ok(d, sums = TRUE)) {
         return(NULL)
     }
     if (!xtx_can_fold(J$scale, operand = operand)) {
@@ -1391,8 +1404,7 @@ xtx_struct_single <- function(J, operand = NULL) {
     list(design = d, scale = J$scale)
 }
 
-## The core checks the two parts together with the optional operand.
-## A combination in R has already distributed its outer scale to the parts.
+## Only a single multiplier can move outside the structured kernel.
 xtx_can_fold <- function(left, right = NULL, operand = NULL) {
     if (!is.null(left) && !is.double(left)) {
         left <- as.double(left)
@@ -1413,7 +1425,7 @@ xtx_safe_scale <- function(s) {
     if (is.null(s)) {
         return(TRUE)
     }
-    .Call(C_xtx_safe_scale, as.double(s))
+    !is.list(s) && .Call(C_xtx_safe_scale, as.double(s))
 }
 
 ## The structured kernels regroup products; with inputs within the bounds
@@ -1475,5 +1487,6 @@ design_finite <- function(x) {
 ## structured kernels? Its entries are then finite. (The check of the
 ## variables is cached.)
 xtx_design_bounded <- function(x) {
+    if (!is.null(x$outer)) return(FALSE)
     all(vapply(xtx_terms(x), function(t) xtx_struct_ok(t$design) && xtx_safe_scale(t$scale), NA))
 }

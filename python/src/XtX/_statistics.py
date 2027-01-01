@@ -31,7 +31,8 @@ def _chunks(x):
     if hasattr(x, "_fill_rows"):
         yield from _ops.dense_chunks(x)
     else:
-        step = _core.block_rows(x.p)
+        # Gathering selected columns also gathers their parent buffers.
+        step = _core.block_rows(max(x.p, getattr(x, "_parent", x).p))
         for i in range(0, x.n, step):
             j = min(i + step, x.n)
             yield i, j, x[i:j].to_numpy()

@@ -405,7 +405,8 @@ static void do_sparse(void *v)
     int p = a->S->p;
     xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
     xtx_jrows J;
-    xtx_jrows_init(&J, R, NULL, n, NULL, NULL, n);
+    xtx_scales none = {0};
+    xtx_jrows_init(&J, R, none, NULL, none, none);
     xtx_sparse *P = xtx_rows_sparse_count(&J, a->T, a->cp);
     a->nnz = a->cp[p];
     a->wide = a->wide || a->nnz > (int64_t) INT32_MAX || n > INT32_MAX;
@@ -1097,29 +1098,78 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
     return PyBool_FromLong(ok);
 }
 
-/* The joint rows of one or two designs: a Design, or (design, scale, design2,
-   scale2, columns[, outer]), with outer applied after summing the two entries. A scale is None or
-   one number per row, and the selected columns 0-based int32, or None for all. */
+/* A single multiplier needs no heap metadata. Hold each converted array
+   through run_core, preserving the data pointers of native float64 views. */
 typedef struct {
-    const design *D, *D2;    /* D2: NULL for one design */
+    xtx_scales data;
+    xtx_operand single;
+    PyObject *owner;
+} py_scales;
+
+static int row_scales(py_scales *s, PyObject *value, Py_ssize_t n)
+{
+    if (value == Py_None) return 0;
+    /* A tuple of numbers is still a single vector. Only tuples of
+       ndarrays denote successive multiplications. */
+    int sequence = PyTuple_Check(value) && PyTuple_GET_SIZE(value) &&
+                   PyArray_Check(PyTuple_GET_ITEM(value, 0));
+    Py_ssize_t count = sequence ? PyTuple_GET_SIZE(value) : 1;
+    if (count > INT_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "too many row scales");
+        return -1;
+    }
+    xtx_operand *items = &s->single;
+    if (count > 1) {
+        s->owner = PyTuple_New(count);
+        if (!s->owner) return -1;
+        items = PyMem_Calloc((size_t)count, sizeof(*items));
+        if (!items) { PyErr_NoMemory(); return -1; }
+    }
+    s->data = (xtx_scales){items, (int)count};
+    for (int i = 0; i < count; i++) {
+        PyObject *v = sequence ? PyTuple_GET_ITEM(value, i) : value;
+        if (sequence && !PyArray_Check(v)) {
+            PyErr_SetString(PyExc_TypeError, "expected a tuple of row scale arrays");
+            return -1;
+        }
+        PyArrayObject *a = as_array(v, NPY_FLOAT64, 0, 1);
+        if (!a) return -1;
+        if (count == 1) s->owner = (PyObject *)a;
+        else PyTuple_SET_ITEM(s->owner, i, (PyObject *)a);
+        npy_intp size = PyArray_SIZE(a);
+        if ((size != 1 && size != n) ||
+            (PyArray_NDIM(a) == 2 && PyArray_DIM(a, 0) != 1 && PyArray_DIM(a, 1) != 1)) {
+            PyErr_SetString(PyExc_ValueError, "expected a scalar or one scale per row");
+            return -1;
+        }
+        items[i] = (xtx_operand){PyArray_DATA(a), size};
+    }
+    return 0;
+}
+
+static void scales_free(py_scales *s)
+{
+    if (s->data.count > 1) PyMem_Free((void *)s->data.items);
+    Py_XDECREF(s->owner);
+}
+
+/* The argument tuple pins both native designs. The scale sequences in
+   (design, scale, design2, scale2, columns[, outer]) apply to each
+   operand first and then to the sum. Columns are zero-based or None. */
+typedef struct {
+    const design *D, *D2;
     Py_ssize_t n;
     int p;
-    PyArrayObject *s, *s2, *cols, *outer;
+    PyArrayObject *cols;
+    py_scales left, right, outer;
 } jspec;
 
 static void jspec_free(jspec *J)
 {
-    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols); Py_XDECREF(J->outer);
-}
-
-static PyArrayObject *row_scale(PyObject *o, Py_ssize_t n)
-{
-    PyArrayObject *s = as_array(o, NPY_FLOAT64, 0, 1);
-    if (s && PyArray_SIZE(s) != n) {
-	Py_CLEAR(s);
-	PyErr_SetString(PyExc_ValueError, "one scale per row");
-    }
-    return s;
+    scales_free(&J->left);
+    scales_free(&J->right);
+    scales_free(&J->outer);
+    Py_XDECREF(J->cols);
 }
 
 /* Both passes of the native scatter must see the same indices even
@@ -1158,9 +1208,9 @@ static int jspec_build(jspec *J, PyObject *spec)
 	PyErr_SetString(PyExc_ValueError, "designs of different sizes");
 	return -1;
     }
-    if (s_o != Py_None && !(J->s = row_scale(s_o, J->n))) return -1;
-    if (s2_o != Py_None && !(J->s2 = row_scale(s2_o, J->n))) return -1;
-    if (outer_o != Py_None && !(J->outer = row_scale(outer_o,J->n))) return -1;
+    if (row_scales(&J->left, s_o, J->n) < 0 ||
+        row_scales(&J->right, s2_o, J->n) < 0 ||
+        row_scales(&J->outer, outer_o, J->n) < 0) return -1;
     if (cols_o != Py_None && !(J->cols = column_selection(cols_o, J->p))) return -1;
     return 0;
 }
@@ -1170,9 +1220,7 @@ static void jspec_rows(const jspec *A, xtx_jrows *J)
 {
     xtx_rows *R = xtx_rows_new(&A->D->S, XTX_ROWS_FORMULAIC, NAN);
     xtx_rows *R2 = A->D2 ? xtx_rows_new(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
-    xtx_jrows_init(J, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, A->n,
-                   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, A->n);
-    J->outer = A->outer ? (const double *)PyArray_DATA(A->outer) : NULL;
+    xtx_jrows_init(J, R, A->left.data, R2, A->right.data, A->outer.data);
 }
 
 /* The row-entry kernels (xtx_rows_*), for designs the structured kernels
@@ -1222,7 +1270,7 @@ static xtx_len factor_groups(const sctx *S, int **ids, int **first)
 static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int threads, double *q)
 {
     int *ids = NULL, *first = NULL;
-    xtx_len m = X->outer || X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
+    xtx_len m = J->outer.count || J->scale[0].count || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
     xtx_rows_quad(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q);
     /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
     if (m > 0) for (xtx_len i = X->n; i-- > 0;) q[i] = q[ids[i] - 1];

@@ -57,7 +57,9 @@ cases <- list(
     list(crossprod(D, weights = w), crossprod(D, w * D), crossprod(X, w * X)),
     list(crossprod(D, D, weights = w), crossprod(D, w * D), crossprod(X, w * X)),
     list(crossprod(s * D, weights = w), crossprod(s * D, w * (s * D)), crossprod(s * X, w * s * X)),
-    list(crossprod(s * D, D, weights = w), crossprod(s * D, w * D), crossprod(s * X, w * X)),
+    ## An explicit weight multiplies completed entries. With a scale on
+    ## each side of an unweighted product, both entries round first.
+    list(crossprod(s * D, D, weights = w), crossprod(s * D, D, weights = w, by = rep(1L, n))[,,1L], crossprod(s * X, w * X)),
     list(crossprod(D, Z, weights = w), crossprod(D, w * Z), crossprod(X, w * Zm)),
     list(crossprod(D[, I], weights = w), crossprod(D[, I], w * D[, I]), crossprod(X[, I], w * X[, I])),
     list(crossprod(D[, I], D[, J], weights = w), crossprod(D[, I], w * D[, J]), crossprod(X[, I], w * X[, J])),
@@ -71,6 +73,7 @@ for (k in seq_along(cases)) {
     expect_identical(cases[[k]][[1L]], cases[[k]][[2L]], info = paste("case", k))
     near(cases[[k]][[1L]], cases[[k]][[3L]])
 }
+near(crossprod(s * D, D, weights = w), crossprod(s * D, w * D))
 expect_identical(dimnames(crossprod(D[, I], Z, weights = w)), list(colnames(X)[I], colnames(Zm)))
 ## (the route sees one design only when both sides are one object: two
 ## subsets D[i, ] written out are two designs for it, never for `weights`)

@@ -9,7 +9,7 @@ from operator import index as integer
 
 import numpy as np
 
-from ._design import Design, _LocalMatrix
+from ._design import Design, _LocalMatrix, _scales
 from ._numpy import floats
 from ._storage import _view
 from ._structure import Builder, Component, Structure, Term, _byte_backed, _immutable
@@ -312,12 +312,17 @@ def _parts(d, scale, columns):
         terms = active
 
     # Formulaic multiplies multi-column and scalar components separately.
-    # Appending a scalar to a mixed term could change the rounded value
-    # or make an implicit zero multiply an overflow. Resolve only that
-    # term, in its original order, before applying the row multiplier.
-    resolve = [scale is not None and (len(t.components) >= 31 or  # SMAXC - 1 in the core
-               len({len(c.names) == 1 for c in t.components}) > 1) for t in terms]
-    if any(resolve):
+    # A first scalar can follow a multi-column product, but a second
+    # would be multiplied into the first before reaching its entries.
+    count = len(_scales(scale))
+
+    def needs_entries(t):
+        wide = sum(len(c.names) > 1 for c in t.components)
+        return (len(t.components) + count >= 32 or  # SMAXC in the core
+                (wide > 0 and (wide != len(t.components) or count > 1)))
+
+    resolve = [bool(count) and needs_entries(t) for t in terms]
+    if any(resolve) and d._structure is not None:
         # All retained terms of this operand must observe the same
         # input values, including main effects of a saved interaction.
         from ._storage import freeze_design
@@ -331,20 +336,25 @@ def _parts(d, scale, columns):
             d._scale = scale
         d = freeze_design(d)
         terms, scale = d._structure.terms, d._scale
-    multiplier = _numeric(_column(scale), [""]) if scale is not None else None
+    multipliers = []
+    if not all(resolve):
+        for v in _scales(scale):
+            values = _column(v) if len(v) == d.n else np.broadcast_to(v, (d.n, 1))
+            multipliers.append(_numeric(values, [""]))
     parts, offsets, width = [], [], 0
     for t, dense, keep in zip(terms, resolve, positions):
         if dense:
-            block = replace(d._structure, terms=[replace(t, off=0)], names=t.names, spec=None)
-            matrix = Design(structure=block)
+            matrix = d
+            if d._structure is not None:
+                block = replace(d._structure, terms=[replace(t, off=0)], names=t.names, spec=None)
+                matrix = Design(structure=block)
+                matrix._scale = scale
             if keep is not None and len(keep) != t.count:
                 matrix = matrix[:, keep]
                 keep = np.arange(len(keep))
-            a = matrix.to_numpy()
-            a *= scale[:, None]
-            t = Term(0, matrix.columns, [_numeric(a, matrix.columns, owned=True)])
-        elif multiplier is not None:
-            t = Term(t.off, t.names, [*t.components, multiplier])
+            t = Term(0, matrix.columns, [_numeric(matrix.to_numpy(), matrix.columns, owned=True)])
+        elif multipliers:
+            t = Term(t.off, t.names, [*t.components, *multipliers])
         if keep is not None:
             offsets.append(width + keep)
         parts.append(t)
@@ -369,9 +379,10 @@ def _column_stack(xs):
     selected = [] if any(x is not d for x, d in zip(xs, parents)) else None
     # An outer scale common to every supplied block can stay outside.
     common = getattr(parents[0], "_scale", None)
-    if common is not None and not all(isinstance(d, Design) and d._scale is not None
-                                      and _view(d._scale) == _view(common) for d in parents):
-        common = None
+    if common is not None:
+        views = tuple(map(_view, _scales(common)))
+        if not all(isinstance(d, Design) and tuple(map(_view, _scales(d._scale))) == views for d in parents):
+            common = None
 
     names, terms = [], []
     for x, parent in zip(xs, parents):

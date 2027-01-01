@@ -16,7 +16,7 @@ import numpy as np
 from ._numpy import floats, unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
-from ._design import Design, design_finite, from_array, _vector
+from ._design import Design, design_finite, from_array, _check_labels, _vector
 from ._diagonals import gram_diagonal
 from ._options import n_threads
 from ._storage import freeze_design
@@ -91,11 +91,13 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     if not (x.n and x.p and design_finite(x)):
         raise ValueError("`x` must be a finite design with rows and columns.")
     if weights is not None:
+        _check_labels(x, weights)
         weights = np.array(_vector(weights, x.n, "weights"))  # (a copy: the products read them later)
     ridge = np.array(_vector(np.full(x.p, ridge) if np.ndim(ridge) == 0 else ridge, x.p, "ridge"))
     if np.any(ridge < 0):
         raise ValueError("`ridge` must be non-negative.")
     if rhs is not None:
+        _check_labels(x, rhs)
         rhs = _operand(rhs, x.n, "rhs")
     return GramOperator(x, weights, ridge, bool(blocks), rhs)
 
@@ -171,8 +173,17 @@ def _row_product(x: Any, w: np.ndarray | None, B: np.ndarray) -> np.ndarray:
         isinstance(x, DesignCombination) and x._outer is None)
     if whole and _bounded(x):
         return _core.gram_many(_jspec(x, None), w, B, n_threads())
-    z = x @ B
-    return x.T @ np.asfortranarray(z if w is None else w[:, None] * z)
+    # Keep at most one bounded panel of projected columns (or one
+    # response), even for a long scale chain and many directions.
+    width = _core.block_rows(x.n)
+    result = np.empty_like(B, order="F")
+    for j in range(0, B.shape[1], width):
+        panel = slice(j, j + width)
+        z = x @ B[:, panel]
+        if w is not None:
+            z *= w[:, None]
+        result[:, panel] = x.T @ z
+    return result
 
 
 def _core_design(x: Any) -> Any:

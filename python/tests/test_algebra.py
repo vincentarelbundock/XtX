@@ -486,12 +486,18 @@ def test_outer_scale_after_the_difference():
         same(XtX.design_statistic(J, by=[0, 0, 1]).to_numpy(), np.vstack([X[:2].sum(0), X[2:]]))
         same(np.asarray(J[[0, 0]]), X[[0, 0]])
         same(J[:, [0]] @ np.array([1.0]), X[:, 0])
-    # scales out of the safe range go into the operands, as before
+    # Even an infinite outer scale follows the difference. In the full
+    # projection, 0 * Inf contributes NaN. Selecting column 1 excludes it.
     t = np.array([1e200, 1.0, np.inf])
-    with np.errstate(all="ignore"):
+    with np.errstate(invalid="ignore"):
         Jt = t * J0
-        ref = t[:, None] * A - t[:, None] * B
-    same(Jt @ np.array([0.0, 1.0]), ref[:, 1])
+        ref = t[:, None] * (A - B)
+        same(np.asarray(Jt), ref)
+        b = np.array([0.0, 1.0])
+        same(Jt @ b, (ref * b).sum(axis=1))
+        same(Jt[:, [1]] @ np.ones(1), ref[:, 1])
+        separate = t * XtX.from_array(A.copy()) - t * XtX.from_array(B.copy())
+        same(np.asarray(separate), t[:, None] * A - t[:, None] * B)
     # separately scaled operands are scaled before the difference
     K = 3 * XtX.from_array(A.copy()) - 3 * XtX.from_array(B.copy())
     assert np.asarray(K)[0, 0] == 4.0
@@ -573,7 +579,7 @@ def test_direct_construction_checked():
 
 
 def test_outer_scale_overflow_and_finite():
-    # [1e308, 1e308] * 0.5 times [1, 1] is 1e308: the scale goes into the operands for such entries
+    # Scale the difference before projecting. Summing first would overflow.
     big = np.array([[1e308, 1e308], [1.0, 2.0]])
     D1, D0 = XtX.from_array(big.copy()), XtX.from_array(np.zeros((2, 2)))
     J = 0.5 * (D1 - D0)
@@ -581,10 +587,11 @@ def test_outer_scale_overflow_and_finite():
     same(np.asarray(J), X)
     same(J @ np.array([1.0, 1.0]), [1e308, 1.5])
     assert XtX.design_finite(J)
-    # design_finite agrees with the matrix it describes
-    K = 0.5 * (D1 + D1)
+    # An outer scale cannot undo overflow of the preceding addition.
     with np.errstate(over="ignore"):
-        assert XtX.design_finite(K) == bool(np.isfinite(np.asarray(K)).all())
+        K = 0.5 * (D1 + D1)
+        same(np.asarray(K), 0.5 * (big + big))
+        assert XtX.design_finite(K) == bool(np.isfinite(np.asarray(K)).all()) is False
     with np.errstate(over="ignore", invalid="ignore"):
         L = 1e200 * (D1 - D0)
         assert XtX.design_finite(L) == bool(np.isfinite(np.asarray(L)).all()) is False

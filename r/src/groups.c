@@ -72,29 +72,36 @@ static SEXP group_keys(keycols K, int n)
    (xtx_combine()). The search is in the core (xtx_group_rows()). */
 SEXP xtx_row_groups(SEXP x)
 {
-    static const char *part[2][2] = {{"design", "scale"}, {"design2", "scale2"}};
     xtx_design D[2];
     SEXP variable = PROTECT(allocVector(VECSXP, 2));
-    int cap = 2, two = !isNull(xtx_field(x, "design2"));
+    SEXP parts[] = {xtx_field(x, "design"), xtx_field(x, "design2")};
+    int two = !isNull(parts[1]);
+    int64_t cap = 0;
     for (int k = 0; k <= two; k++) {
-	xtx_read_design(D + k, xtx_field(x, part[k][0]));
-	SET_VECTOR_ELT(variable, k, xtx_design_vars(D + k));
-	cap += design_nkeys(D + k);
+        xtx_read_design(D + k, parts[k]);
+        SET_VECTOR_ELT(variable, k, xtx_design_vars(D + k));
+        cap += design_nkeys(D + k);
     }
     int n = D[0].n;
     if (two && D[1].n != n) error("internal error: designs of different sizes");
+    /* Intermediates round separately, so every input scale belongs
+       to the key, even if a collapsed product would be constant. */
+    xtx_scales scales[] = {
+        xtx_scale_operands(xtx_field(x, "scale"), n),
+        xtx_scale_operands(xtx_field(x, "scale2"), n),
+        xtx_scale_operands(xtx_field(x, "outer"), n)
+    };
+    for (int k = 0; k < 3; k++) cap += scales[k].count;
+    if (cap > INT_MAX) error("Too many grouping columns.");
     keycols K;
     K.nint = K.ndbl = 0;
     K.levels = (int *) R_alloc(cap, sizeof(int));
     K.ic = (const int **) R_alloc(cap, sizeof(int *));
     K.dc = (const double **) R_alloc(cap, sizeof(double *));
     for (int k = 0; k <= two; k++) design_keys(&K, D + k, VECTOR_ELT(variable, k));
-    for (int k = 0; k <= two; k++) {
-	SEXP s = xtx_field(x, part[k][1]);
-	if (isNull(s) || XLENGTH(s) == 1) continue;
-	if (!isReal(s) || XLENGTH(s) != n) error("internal error: one scale per row of the design");
-	add_dbl(&K, REAL_RO(s));
-    }
+    for (int k = 0; k < 3; k++)
+        for (int j = 0; j < scales[k].count; j++)
+            if (scales[k].items[j].n > 1) add_dbl(&K, scales[k].items[j].v);
 
     SEXP out = group_keys(K, n);
     UNPROTECT(1);

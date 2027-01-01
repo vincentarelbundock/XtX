@@ -178,9 +178,9 @@ xtx_bound_design_terms <- function(x) {
         }
     }
     if (!is.null(base$scale)) {
-        ## Apply a scale after all other components, just as in s * X.
-        scale <- xtx_block_part(xtx_row_vector(base$scale, nrow(d)))
-        terms <- lapply(terms, function(t) c(t, list(scale)))
+        ## Preserve each rounded multiplication after the original term.
+        scales <- lapply(xtx_scales(base$scale), function(s) xtx_block_part(xtx_row_vector(s, nrow(d))))
+        terms <- lapply(terms, function(t) c(t, scales))
     }
     terms
 }

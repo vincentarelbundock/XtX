@@ -843,21 +843,22 @@ typedef struct {
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
 int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);
 
-/* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
-   the same dimensions (d2 and the scales optional; a scale of length 1 is
-   a scalar).  Fill it with xtx_jrows_init(); a plain design is
-   (d, NULL, 0, NULL, NULL, 0). */
+/* Scales reference pinned scalar or row vectors in application order.
+   An entry rounds after each multiplication. Such a sequence cannot
+   in general be replaced by a single vector of multiplied scales. */
+typedef struct { const xtx_operand *items; int count; } xtx_scales;
+
+/* One or two scaled rows, then optional scales on the result of their
+   addition. All operands and descriptors outlive the call. */
 typedef struct xtx_jrows {
     const xtx_rows *d[2];
-    const double *s[2];
-    int scalar[2];
-    const double *outer;   /* applied after the two terms have been combined */
+    xtx_scales scale[2], outer;
     const struct xtx_colsel *selection; /* logical columns for the reducer */
     int nd, p;
     xtx_len n;
 } xtx_jrows;
-void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len ns1,
-		    const xtx_rows *d2, const double *s2, xtx_len ns2);
+void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
+                    const xtx_rows *d2, xtx_scales s2, xtx_scales outer);
 
 /* In the kernels below `rows` is NULL (rows 0 .. n - 1 of the design) or n
    1-based row indices.  Each gives the result of the dense computation,

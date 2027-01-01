@@ -27,7 +27,7 @@ from scipy.linalg import solve_triangular
 
 from ._numpy import unwrap
 from . import _core, _ops, _qr_remote
-from ._design import Design, _as_float_matrix, design_finite, from_array
+from ._design import Design, _as_float_matrix, _scale_entries, design_finite, from_array
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn
 from ._remote_scaled import RemoteScaled
@@ -108,16 +108,27 @@ def _centering(x: Design):
         xs = Design(structure=base._structure.map_components(centered))
     else:
         X = base.to_numpy()
-        w = None if x._scale is None else x._scale**2
-        c = base.sum(weights=w) / (x.n if w is None else w.sum())
-        if not (np.all(np.isfinite(c)) and np.all(X[:, 0] == 1.0)):
+        if not np.all(X[:, 0] == 1.0):
+            return None
+        if x._scale is None:
+            c = base.sum() / x.n
+        else:
+            # Project on the actual scaled intercept. Squaring row scales
+            # before reading the columns can lose representable products.
+            intercept = _scale_entries(X[:, 0].copy(), x._scale)
+            c = x.T @ intercept
+            if not np.isfinite(c[0]) or not c[0]:
+                return None
+            c /= c[0]
+        if not np.all(np.isfinite(c)):
             return None
         c[0] = 0.0
         X -= c  # (a copy)
         T = np.eye(x.p)
         T[0] -= c
         xs = from_array(X)
-    return T, xs if x._scale is None else xs._scaled(x._scale)
+    xs._scale = x._scale
+    return T, xs
 
 
 # ----------------------------------------------------------------------
