@@ -334,9 +334,8 @@ xtx_p_center <- function(x) {
         x2$id <- xtx_tmp_name("xtx")
         return(list(x = x2, T = ctr$T))
     }
-    mt <- x$training_terms
     mf <- xtx_vars(x)
-    if (is.null(mt) || is.null(mf)) {
+    if (is.null(mf)) {
         return(NULL)
     }
     ctr <- xtx_center_memory(x)

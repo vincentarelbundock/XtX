@@ -122,8 +122,113 @@ xtx_cbind_designs <- function(ds) {
 ## Combining columns preserves the row views of all local operands.
 ## Ordinary columns contribute values by position and carry no identity.
 xtx_dense_columns <- function(values, designs) {
+    xtx_dense_design(values, alignment = xtx_bound_views(designs))
+}
+
+## Turn the local part of cbind() into the same descriptors as direct
+## construction. Subsets can split an input term. Their positions and
+## labels keep the order chosen by the caller, including repetitions.
+xtx_bound_design_terms <- function(x) {
+    cols <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+    base <- xtx_unsub(x)
+    if (!is.null(base$design2)) {
+        ## A sum of two products must finish before the next operation.
+        ## Only this operand needs to supply new numeric columns.
+        return(xtx_bound_numeric(xtx_design_columns(x), nrow(x)))
+    }
+    d <- base[["design"]] %||% base
+    if (identical(d$path, "dense")) {
+        m <- d$dense
+        if (!is.null(cols)) m <- m[, cols, drop = FALSE]
+        terms <- xtx_bound_numeric(m, nrow(d))
+    } else {
+        s <- xtx_layout(d)
+        vars <- xtx_vars(d)
+        ptr <- xtx_frame_owner(d)
+        part <- function(r) {
+            j <- s$schema$slot[r] + 1L
+            map <- if (s$nlevs[j]) {
+                if (s$schema$selector[r] == 1L) s$contr1[[j]] else s$contr2[[j]]
+            }
+            xtx_block_part(.subset2(vars, j), map, list(ptr, j), attr(vars, "names")[[j]] %||% "")
+        }
+        term <- function(i) {
+            if (!i) return(list())
+            k <- s$schema$offset[i]
+            lapply(k + seq_len(s$schema$offset[i + 1L] - k), part)
+        }
+        if (is.null(cols)) {
+            terms <- lapply(c(if (s$intercept) 0L, which(s$count > 0L)), term)
+        } else {
+            runs <- rle(s$assign[cols])
+            starts <- cumsum(c(0L, s$intercept, s$count))
+            picks <- split(cols, rep.int(seq_along(runs$lengths), runs$lengths))
+            rectangles <- Map(function(i, j) xtx_block_select(term(i), j - starts[i + 1L]), runs$values, picks)
+            terms <- unlist(rectangles, recursive = FALSE, use.names = FALSE)
+        }
+    }
+    if (!is.null(base$scale)) {
+        ## Apply a scale after all other components, just as in s * X.
+        scale <- xtx_block_part(xtx_row_vector(base$scale, nrow(d)))
+        terms <- lapply(terms, function(t) c(t, list(scale)))
+    }
+    terms
+}
+
+xtx_bound_numeric <- function(x, n) {
+    if (is.null(dim(x))) {
+        if (length(x) == 1L) {
+            if (isTRUE(x == 1)) return(list(list()))
+            x <- rep_len(x, n)
+        }
+    } else if (!ncol(x)) return(list())
+    if (is.logical(x)) storage.mode(x) <- "integer"
+    list(list(xtx_block_part(x)))
+}
+
+xtx_bound_views <- function(designs) {
     views <- lapply(designs, function(d) xtx_group_views(xtx_unsub(d)))
-    xtx_dense_design(values, alignment = xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE)))
+    xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE))
+}
+
+xtx_bind_local <- function(args, design, n) {
+    ## Leave S3 objects with their own cbind methods and input consisting
+    ## entirely of dense columns on the host route.
+    if (!all(vapply(args[!design], function(x)
+        !is.object(x) && (is.numeric(x) || is.logical(x)) && (is.null(dim(x)) || is.matrix(x)), NA)))
+        return(NULL)
+    structured <- vapply(args[design], function(x) {
+        d <- xtx_unsub(x)
+        is.null(d$design2) && is.null((d[["design"]] %||% d)$dense)
+    }, NA)
+    if (!any(structured)) return(NULL)
+
+    ## Use base R's naming rules on a single row. Matrix row names take
+    ## precedence over the names of individual vectors.
+    headers <- lapply(args, function(x) {
+        if (is.null(dim(x))) 0 else matrix(0, 1L, ncol(x), dimnames = list(NULL, colnames(x)))
+    })
+    cn <- colnames(do.call(base::cbind, headers))
+    if (is.null(cn)) return(NULL)
+    rn <- vn <- NULL
+    terms <- vector("list", length(args))
+    for (i in seq_along(args)) {
+        x <- args[[i]]
+        if (design[i]) {
+            if (is.null(rn)) {
+                d <- xtx_unsub(x)
+                d <- d[["design"]] %||% d
+                rn <- if (is.null(d$dense)) xtx_row_names(xtx_vars(d)) else rownames(d$dense)
+            }
+            terms[i] <- list(xtx_bound_design_terms(x))
+        } else {
+            if (is.null(rn) && is.matrix(x)) rn <- rownames(x)
+            if (is.null(vn) && is.null(dim(x)) && length(x) == n) vn <- names(x)
+            terms[i] <- list(xtx_bound_numeric(x, n))
+        }
+    }
+    xtx_block_design(unlist(terms, recursive = FALSE, use.names = FALSE), cn, n, rn %||% vn,
+                     xtx_bound_views(args[design]))
 }
 
 ## cbind() of designs and columns: the same function for each class, as R
@@ -154,7 +259,6 @@ xtx_cbind <- function(..., deparse.level = 1) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
     designs <- args[design]
-    args[design] <- xtx_cbind_designs(designs)
     if (!any(design | remote)) {
         names(args) <- nm
         return(do.call(cbind, args))
@@ -166,6 +270,9 @@ xtx_cbind <- function(..., deparse.level = 1) {
         if (any(bad)) {
             stop(sprintf("The columns to bind must have %d rows, as the design.", n), call. = FALSE)
         }
+        structured <- xtx_bind_local(args, design, n)
+        if (!is.null(structured)) return(structured)
+        args[design] <- xtx_cbind_designs(designs)
         ## Keep design dispatch. The base primitive otherwise interprets a
         ## named weight vector as the second matrix of the product.
         out <- do.call(cbind, args)
@@ -173,6 +280,7 @@ xtx_cbind <- function(..., deparse.level = 1) {
         if (!is.double(out)) storage.mode(out) <- "double"
         return(xtx_dense_columns(out, designs))
     }
+    args[design] <- xtx_cbind_designs(designs)
     for (i in seq_along(args)) {
         xtx_col_check(args[[i]], sprintf("..%d", i))
     }

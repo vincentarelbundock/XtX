@@ -270,34 +270,31 @@ xtx_keep_seed <- function(expr) {
     expr
 }
 
-## Centering of the numeric variables of an in-memory design (see
-## xtx_p_center()), from its terms mt and model frame mf: list(shift, T), with
-## the design of the shifted frame X~ = X T and T unit upper triangular, or
-## NULL. As xtx_center() does for remote designs: only variables whose mean
-## is large compared with their spread, and only when such a T exists
-## (derived directly from the terms).
+## A shift may apply to several terms of a design. Its candidates are the
+## active numeric slots of the matrix, even when no formula was involved.
+## The core must prove X(shifted) = X T from the complete term encodings.
 xtx_center_memory <- function(design) {
-    mt <- design$training_terms
+    layout <- xtx_layout(design)
     mf <- xtx_vars(design)
-    cache <- attr(xtx_layout(design), "xtx_shared")
+    cache <- attr(layout, "xtx_shared")
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)
     }
-    if (attr(mt, "intercept") == 0L) {
-        return(NULL)
-    }
+    if (!isTRUE(layout$intercept == 1L)) return(NULL)
+    slots <- xtx_key_vars(layout)
+    numeric_slots <- slots[layout$nlevs[slots] == 0L]
+    if (!length(numeric_slots)) return(NULL)
     ## the decision and the shift from a systematic sample of rows (any
     ## shift is exact; a shift near the mean keeps the sums accurate): 1e5
     ## evenly spaced rows, each position rounded to the nearest row (they
     ## are distinct, their step exceeding one, and none is halfway between
     ## two rows: its fractional part is a multiple of 1 / 99999)
-    tv <- xtx_terms_vars(mt)$names
     nr <- design$n
     means <- xtx_center_means(
         mf,
         if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
-        intersect(tv, attr(mf, "names")), tt = mt
+        attr(mf, "names")[numeric_slots], tt = NULL
     )
     if (is.null(means)) {
         return(NULL)

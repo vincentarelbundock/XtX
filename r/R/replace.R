@@ -73,6 +73,14 @@ design_replace <- function(x, values) {
         )
     }
     n <- x$n
+    encoded <- xtx_layout(x)$nlevs[match(nms, names(vars))] > 0L
+    for (nm in nms[encoded]) {
+        ## Raw integer membership may have been recoded. A factor carries
+        ## the domain needed to check the replacement against the layout.
+        if (!is.factor(vars[[nm]]) && !is.logical(vars[[nm]])) {
+            stop("Rebuild the block with its new codes using design_blocks().", call. = FALSE)
+        }
+    }
     for (nm in nms) {
         vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     }

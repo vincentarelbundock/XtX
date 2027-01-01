@@ -18,6 +18,12 @@ fo <- y ~ x * f + poly(z, 2) + g
 D <- design_matrix(fo, d)
 X <- model.matrix(fo, d)
 fit <- lm(fo, d)
+blocks <- design_blocks(list(
+    list(names = "(Intercept)"),
+    list(names = "x", values = list(d$x)),
+    list(names = c("fb", "fc", "fd"), codes = d$f, positions = 2:4)
+), n = n)
+expect_equal(crossprod(blocks), crossprod(model.matrix(~ x + f, d)))
 
 ## the matrix: that of model.matrix(), bit for bit
 expect_identical(as.matrix(D), X)
