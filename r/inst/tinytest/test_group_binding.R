@@ -110,3 +110,78 @@ local({
     expect_error(crossprod(left, right), "row selections")
     expect_error(crossprod(right, left), "row selections")
 })
+
+## Group strides, indicator margins and aliases share one compiled program.
+local({
+    old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
+    on.exit(options(old))
+    moments <- function(X, Z, u, w) {
+        list(total = sum(u), score = crossprod(X, u), gram = crossprod(X, X * w),
+             mixed = crossprod(X, Z * w), alias = crossprod(X, w * X))
+    }
+    bind <- design_compile(moments, designs = c("X", "Z"), coefficients = NULL, rows = c("u", "w"))
+
+    ## Both sizes allow an ungrouped intercept margin. With 8 or 12
+    ## groups only the longer input can use one, on f in X and g in Z.
+    for (n in c(4099L, 383L)) {
+        i <- seq_len(n) - 1L
+        f <- (12L * i) %/% n
+        g <- (i + i %/% 7L) %% 3L
+        x <- i %% 9 - 4
+        z <- i %% 5 - 2
+        same <- which(f == 1L & g == 1L)[1:3]
+        x[same] <- 1
+        d <- data.frame(x, z, f = factor(f), g = factor(g), id = (17L * i + i %/% 13L) %% 7L)
+        X <- design_matrix(~ x + f + g + x:f, d)
+        Z <- design_matrix(~ g + f + x + z + x:f, d)
+        F <- outer(f, 1:11, "==")
+        G <- outer(g, 1:2, "==")
+        A <- unname(cbind(1, x, F, G, x * F))
+        B <- unname(cbind(1, G, F, x, z, x * F))
+        u <- (i %% 13 - 6) / 2
+        w <- i %% 11 - 5
+        owned <- design_own(list(X = X, Z = Z))
+        plain <- bind(owned)
+        Au <- A * u
+        Aw <- A * w
+        Bw <- B * w
+        expect_identical(plain(u = u, w = w)$mixed, crossprod(A, Bw))
+
+        adjacent <- design_groups(d, "f")
+        ids <- c(5L, 7L, 0L, 4L, 6L, 2L, 3L, 1L)  # 7 is empty
+        shuffled <- design_groups(d, "id", levels = data.frame(id = ids))
+        for (aligned in c(TRUE, FALSE)) {
+            by <- if (aligned) adjacent else shuffled
+            key <- if (aligned) f else d$id
+            labels <- if (aligned) 0:11 else ids
+            step <- bind(owned, by = by)
+            out <- step(u = u, w = w)
+            expect_identical(out$keys, if (aligned) as.character(labels) else labels)
+            expect_identical(out$alias, out$gram)
+            for (j in seq_along(labels)) {
+                take <- key == labels[j]
+                M <- A[take, , drop = FALSE]
+                expect_identical(out$total[j], sum(u[take]))
+                expect_identical(out$score[j, ], colSums(Au[take, , drop = FALSE]))
+                expect_identical(out$gram[j, , ], crossprod(M, Aw[take, , drop = FALSE]))
+                expect_identical(out$mixed[j, , ], crossprod(M, Bw[take, , drop = FALSE]))
+            }
+            expect_identical(step(u = u, w = -w, outputs = "alias")$alias, -out$gram)
+        }
+
+        ## Three identical rows contribute exactly one outer product.
+        ## Revisit the first grouping with both design names bound to X.
+        bad <- numeric(n)
+        bad[same] <- c(2^100, 1, -2^100)
+        bad[1L] <- 5
+        step <- bind(list(X = X, Z = X), by = adjacent)
+        out <- step(u = u, w = bad)
+        target <- array(0, c(12L, ncol(A), ncol(A)))
+        target[1L, , ] <- 5 * tcrossprod(A[1L, ])
+        target[2L, , ] <- tcrossprod(A[same[1L], ])
+        expect_identical(out$gram, target)
+        expect_identical(out$mixed, target)
+        expect_identical(step(u = u, w = bad, outputs = "gram")$gram, target)
+        expect_identical(plain(u = u, w = -w)$gram, crossprod(A, -Aw))
+    }
+})
