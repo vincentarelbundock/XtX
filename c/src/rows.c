@@ -1750,7 +1750,7 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
     int count = right == 1 ? 2 : 1;
     void *mark = xtx_mark();
     int status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
-    if (!xtx_row_accepted(status,1) && (d[0].S || (count == 2 && d[1].S))) {
+    if (status == XTX_ROW_DECLINED && (d[0].S || (count == 2 && d[1].S))) {
         /* Mapped terms omit structural zeros. If an ordinary operand
            is nonfinite, replay with every entry and the original scale
            side. A completed overflow needs no further work. */
@@ -1758,7 +1758,7 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
         for (int j = 0; j < count; j++) d[j].validated = 0;
         status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
     }
-    if (!xtx_row_accepted(status,1)) xtx_error("invalid row product");
+    if (status == XTX_ROW_DECLINED) xtx_error("invalid row product");
 }
 
 static void row_tables(xtx_jrows *x)

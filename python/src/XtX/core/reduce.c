@@ -491,14 +491,14 @@ typedef struct {
 
 /* A margin merges the same unrounded cells as its constituent levels.
    A doubtful result is marked for one direct, exact evaluation. */
-static double merge_cells(const row_totals *r, xtx_len pos, xtx_len count, int stride)
+static double merge_cells(const row_totals *r, xtx_len pos, xtx_len count)
 {
     if (count == 1 && r->count == 1)
         return xtx_dot_value(r->workers->part+r->offset+pos,r->error_scale);
     xtx_dot sum = {0};
     for (xtx_len i = 0; i < count; i++)
         for (int t = 0; t < r->count; t++)
-            xtx_dot_merge(&sum,r->workers[t].part+r->offset+pos+i*stride);
+            xtx_dot_merge(&sum,r->workers[t].part+r->offset+pos+i);
     return xtx_dot_value(&sum,r->error_scale);
 }
 
@@ -536,7 +536,7 @@ static support select_levels(const moment *m, const row_column *a, int j, int gr
     if (a->full && !j) return (support){0,cell_width(a),1,NULL};
     /* A reduced map starts at the second bucket of a full axis.
        A margin already occupies its first position when a->full. */
-    int skip = m->diagonal && a->levels != m->factor && !a->full;
+    int skip = m->diagonal && m->size > cell_width(a);
     return (support){a->col+(j-a->full),1,j+1+skip,NULL};
 }
 
@@ -589,11 +589,11 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
         if (m.diagonal && !a->signs && !b->signs) {
             /* Only the same level can be active on both sides. Each
                side omits at most the first bucket of this axis. */
-            if (m.full) out[0] = merge_cells(totals,m.offset,m.size,1);
+            if (m.full) out[0] = merge_cells(totals,m.offset,m.size);
             for (int k = 0; k < m.size; k++) {
                 int i = k-(int)(m.size-a->levels->width);
                 int j = k-(int)(m.size-b->levels->width);
-                double z = merge_cells(totals,m.offset+k,1,1);
+                double z = merge_cells(totals,m.offset+k,1);
                 if (i >= 0 && j >= 0) scatter(out,width,x == y,a->col+i,b->col+j,z);
                 if (a->full && j >= 0) scatter(out,width,x == y,0,b->col+j,z);
                 if (b->full && i >= 0 && a != b) scatter(out,width,x == y,a->col+i,0,z);
@@ -1623,9 +1623,9 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
         xtx_len width = p->design[a].p;
         for (xtx_len j = 0; j < width; j++)
             for (xtx_len g = 0; g < G; g++)
-                out[j+g*width] = merge_cells(&totals,g+j*G,1,1);
+                out[j+g*width] = merge_cells(&totals,g+j*G,1);
     } else {
-        for (xtx_len j = 0; j < size; j++) out[j] = merge_cells(&totals,j,1,1);
+        for (xtx_len j = 0; j < size; j++) out[j] = merge_cells(&totals,j,1);
     }
 }
 
@@ -1931,7 +1931,7 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
         int status = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
                                      xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
         xtx_release(mark);
-        if (!xtx_row_accepted(status,1)) return 0;
+        if (status == XTX_ROW_DECLINED) return 0;
         first += nr;
         if (first < k && xtx_check_interrupt) xtx_check_interrupt();
     }
@@ -1953,7 +1953,7 @@ void xtx_reduce_diagonal(xtx_row_design d, const double *w, int threads, double 
     int status = reduce_rows(1,&d,w != NULL,&weight,1,input,1,result,&out,threads,
                              xtx_group_membership(NULL,d.n,1,0),XTX_ROW_SCALE_LEFT,1,NULL);
     xtx_release(mark);
-    if (!xtx_row_accepted(status,1)) xtx_error("invalid weighted diagonal");
+    if (status == XTX_ROW_DECLINED) xtx_error("invalid weighted diagonal");
 }
 
 void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int threads, double *out)

@@ -638,12 +638,6 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
 enum { XTX_ROW_STRICT, XTX_ROW_ORDINARY, XTX_ROW_SCALE_LEFT };
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
-/* Both bindings can return a fully populated ordinary product that
-   overflowed. A prepared program requires all live results to be finite. */
-static inline int xtx_row_accepted(int status, int ordinary)
-{
-    return status == XTX_ROW_OK || (ordinary && status == XTX_ROW_OVERFLOW);
-}
 /* Zero-initialized, optional, owned by the compiled function. Entries
    are immutable and contain only structural IDs, sizes and offsets.
    Calls sharing a cache must be serialized. A concurrent call can pass
