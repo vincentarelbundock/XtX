@@ -58,11 +58,11 @@ def execute(ops, designs, columns, records, groups, finish, sources):
             inputs.append(tuple(x._sql))
         else:
             inputs.append(tuple(map(_sql_double, np.atleast_1d(_row_operand(x)))))
-    widths = tuple(d.p for d in designs)
-    if not all(widths):
+    # A width can require a query for factor levels. Keep dormant slots
+    # empty but include all source filters in the row alignment check.
+    widths = tuple(d.p if active else 0 for d, active in zip(designs, live))
+    if any(active and not p for p, active in zip(widths, live)):
         raise ValueError("Expected nonempty designs.")
-    # Only live projections require column selectors and lookup joins.
-    # The source still checks every participating filter for row alignment.
     matrices = tuple(design_columns(d) if active else None for d, active in zip(designs, live))
     fields = tuple(tuple(m._sql) if m is not None else () for m in matrices)
     nodes = tuple(n for m in matrices if m is not None for n in m._nodes)
