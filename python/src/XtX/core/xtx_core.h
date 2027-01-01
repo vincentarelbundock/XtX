@@ -551,6 +551,11 @@ typedef struct {
     xtx_len n;
     int p, order, validated; /* same ownership and range contract as xtx_tiles_new */
 } xtx_row_design;
+
+const sctx *xtx_mapped_terms(const sctx *s, int *active);
+void xtx_mirror_upper(double *a, xtx_len p);
+int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out);
+
 typedef struct {
     const double *real;
     const int *integer;
