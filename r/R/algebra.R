@@ -160,13 +160,11 @@ xtx_comb_dense <- function(x) {
 
 ## Can the C kernels handle this object? Otherwise use dense algebra.
 kernel_ok <- function(d) {
-    if (is.null(d$setup)) {
-        return(FALSE)
-    }
-    s <- d$setup
-    ## (a property of the set-up: cached where its designs share it)
+    s <- xtx_layout(d)
+    if (is.null(s)) return(FALSE)
+    ## Only terms with output columns become native terms.
     xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
-             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 31L)
+             all(diff(s$schema$offset)[s$count > 0L] <= 31L))
 }
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
@@ -197,12 +195,12 @@ xtx_jac_matrix <- function(J) {
 ## A lone numeric matrix term already contains the formula's entire
 ## matrix, in column order. Keep the design for names and validation.
 xtx_matrix_term <- function(x) {
-    s <- x$setup
+    s <- xtx_layout(x)
     if (is.null(s) || s$intercept != 0L || s$nterms != 1L ||
         !isTRUE(getOption("xtx.structured", TRUE))) return(NULL)
-    j <- which(s$factors != 0L)
+    j <- s$schema$slot + 1L
     if (length(j) != 1L || s$nlevs[j] != 0L) return(NULL)
-    z <- .subset2(x$vars, j)
+    z <- .subset2(xtx_vars(x), j)
     if (is.double(z) && !is.object(z) && is.matrix(z) &&
         nrow(z) == x$n && ncol(z) == length(s$xnames)) z
 }
@@ -796,11 +794,10 @@ xtx_dedup_bound_below <- function(J, limit) {
     numeric <- list()
     seen <- list()
     for (d in designs) {
-        s <- d$setup
-        cache <- xtx_data_cache(d)
-        memo <- if (!is.null(cache)) attr(s, "xtx_shared") %||% cache
+        s <- xtx_layout(d)
+        memo <- xtx_data_cache(d)
         for (i in xtx_key_vars(s)) {
-            v <- .subset2(d$vars, i)
+            v <- .subset2(xtx_vars(d), i)
             if (any(vapply(seen, xtx_same_bits, NA, v))) {
                 next
             }
@@ -834,8 +831,9 @@ xtx_dedup_bound_below <- function(J, limit) {
 ## term with columns, as design_keys() in src/groups.c. Cached with the set-up.
 xtx_key_vars <- function(s) {
     xtx_memo(attr(s, "xtx_shared"), "key_vars", {
-        on <- (seq_len(s$nterms) - 1L) != s$rhs_response & s$count > 0L
-        if (any(on)) which(rowSums(s$factors[, on, drop = FALSE] != 0L) > 0L & s$columns != 0L) else integer()
+        schema <- s$schema
+        on <- rep.int(s$count > 0L, diff(schema$offset))
+        which(tabulate(schema$slot[on] + 1L, nbins = s$nVar) > 0L)
     })
 }
 
@@ -844,18 +842,12 @@ xtx_same_bits <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALS
 
 ## The distinct values (rows, for a matrix) of the input v, or `limit` + 1
 ## when there are more than `limit`. A factor has its levels (`nlevs`),
-## and one more for NA. Cached in the environment `memo` under `key`: the
-## environment of the set-up (shared by designs made from it, such as those
-## of design_replace(), whose unchanged variables are the same vectors),
-## or the cache of an owned design. An entry keeps the vector it counted
-## and is used only for one with the same bits (identical() compares the
-## pointers first, so this costs nothing for the same vector), as the
-## centered design of xtx_center_memory() is; a count stopped at a limit is
-## used only for a limit no larger.
+## and one more for NA. Keep only the count on its storage owner.
+## A lower bound is useful only for a limit smaller than that bound.
 xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
     slot <- if (!is.null(memo)) paste0("distinct", key)
     hit <- if (!is.null(slot)) memo[[slot]]
-    if (!is.null(hit) && xtx_same_bits(hit$v, v) && (hit$exact || hit$count > limit)) {
+    if (!is.null(hit) && (hit$exact || hit$count > limit)) {
         return(hit$count)
     }
     if (nlevs > 0L) {
@@ -867,7 +859,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
         if (!exact) count <- limit + 1
     }
     if (!is.null(slot)) {
-        memo[[slot]] <- list(v = v, count = count, exact = exact)
+        memo[[slot]] <- list(count = count, exact = exact)
     }
     count
 }
@@ -1047,9 +1039,8 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     w <- NULL
     if (inherits(by, "xtx_groups")) {
         xtx_groups_check(by, "by")
-        if (by$n != n) {
-            stop(sprintf("`by` groups %d rows, and `x` has %d.", by$n, n), call. = FALSE)
-        }
+        xtx_groups_design(xtx_unsub(x), by)
+        if (!is.null(y)) xtx_groups_design(xtx_unsub(y), by)
         codes <- by$codes
         G <- by$G
         w <- by$weights
@@ -1526,7 +1517,7 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
     ## parent for duplicates unless explicitly requested.
     direct <- is.null(B) && (!is.null(cx) || !is.null(cy)) && xtx_direct_numeric(x) &&
         !isTRUE(getOption("xtx.dedup"))
-    if (is.null(B) && !direct) {
+    if (is.null(B) && !direct && xtx_safe_scale(w)) {
         cost <- xtx_row_cost(A)
         work <- if (full) cost^2 else cost * cost * na * nb / max(1, ncol(x))^2 + cost
         g <- xtx_dedup_groups(A, codes, cost = work)
@@ -1548,7 +1539,8 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
 }
 
 xtx_direct_numeric <- function(x) {
-    !xtx_is_comb(x) && kernel_ok(x) && !any(x$setup$nlevs > 0L) && all(colSums(x$setup$factors != 0L) <= 1L)
+    !xtx_is_comb(x) && kernel_ok(x) && !any(xtx_layout(x)$nlevs > 0L) &&
+        all(diff(xtx_layout(x)$schema$offset) <= 1L)
 }
 
 ## Avoid checking the entire parent when a full product would be oversized.
@@ -1558,7 +1550,7 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
     xw <- xtx_gram_weights(x, y, weights)
     if (is.null(xw$y)) return(!xtx_struct_ok(xw$x))
     xtx_is_comb(xw$x) || xtx_is_comb(xw$y) ||
-        any(xw$x$setup$nlevs > 0L) || any(xw$y$setup$nlevs > 0L) ||
+        any(xtx_layout(xw$x)$nlevs > 0L) || any(xtx_layout(xw$y)$nlevs > 0L) ||
         !xtx_struct_ok(xw$x) || !xtx_struct_ok(xw$y)
 }
 
@@ -1625,7 +1617,7 @@ xtx_gram_matrix <- function(x, y, weights, n) {
         ## that result before paying for a scan of the inputs.
         packed <- is.null(w) && is.null(xtx_data_cache(x)$struct_ok) &&
             isTRUE(getOption("xtx.structured", TRUE)) && kernel_ok(x) &&
-            !any(x$setup$nlevs > 0L) && ncol(x) * (ncol(x) + 1) <= the$table_cap
+            !any(xtx_layout(x)$nlevs > 0L) && ncol(x) * (ncol(x) + 1) <= the$table_cap
         if (packed || xtx_struct_ok(x)) {
             out <- xtx_struct_gram(x, w)
             if (!packed || all(is.finite(out))) return(out)

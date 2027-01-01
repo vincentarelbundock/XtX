@@ -37,12 +37,13 @@
 #'           unname(predict(fit, transform(d, a = 0.5))))
 #' @noRd
 design_replace <- function(x, values) {
+    vars <- if (inherits(x, "xtx_matrix")) xtx_vars(x)
     if (
         !inherits(x, "xtx_matrix") ||
             xtx_is_comb(x) ||
             identical(x$path, "dense") ||
-            !is.list(x$vars) ||
-            is.null(names(x$vars))
+            !is.list(vars) ||
+            is.null(names(vars))
     ) {
         stop("`x` must be a design in memory from design_matrix().", call. = FALSE)
     }
@@ -57,27 +58,32 @@ design_replace <- function(x, values) {
     if (is.null(nms) || !all(nzchar(nms)) || anyDuplicated(nms)) {
         stop("The new values must be named, once each, by variables of the design.", call. = FALSE)
     }
-    bad <- setdiff(nms, names(x$vars))
+    bad <- setdiff(nms, names(vars))
     if (length(bad)) {
         stop(
             sprintf(
                 "Not a variable of the design: %s (its variables: %s).",
                 paste0("\"", bad, "\"", collapse = ", "),
-                paste0("\"", names(x$vars), "\"", collapse = ", ")
+                paste0("\"", names(vars), "\"", collapse = ", ")
             ),
             call. = FALSE
         )
     }
     n <- x$n
-    vars <- x$vars
     for (nm in nms) {
         vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     }
-    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path,
-                          owned = x$cache$owned_vars)
-    ## (the scans of the variables of x, if x was checked: those of the
-    ## variables not replaced are not redone, see xtx_struct_ok())
-    out$cache$struct_scan <- xtx_data_cache(x)$struct_scan
+    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = .subset2(x, "setup"), path = x$path,
+                          owned = xtx_frame_owner(x))
+    out$alignment <- xtx_row_alignment(x)
+    ## Keep only the public summaries for unchanged variables. Their
+    ## numerical buffers and private scans were shared at construction.
+    scan <- xtx_data_cache(x)$struct_scan
+    if (!is.null(scan)) {
+        summaries <- scan[[2L]]
+        summaries[match(nms, names(vars))] <- list(NULL)
+        out$cache$struct_scan <- list(out$cache$owner, summaries)
+    }
     for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) {
         if (!is.null(x[[f]])) out[[f]] <- x[[f]]
     }

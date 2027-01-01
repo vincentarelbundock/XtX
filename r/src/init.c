@@ -9,7 +9,7 @@ SEXP xtx_gop_build(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_snapshot(SEXP);
-SEXP xtx_dense_snapshot(SEXP);
+SEXP xtx_dense_snapshot(SEXP, SEXP);
 SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_rows_sql(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -55,7 +55,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_gop_apply", (DL_FUNC) &xtx_gop_apply, 4},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_snapshot", (DL_FUNC) &xtx_snapshot, 1},
-    {"xtx_dense_snapshot", (DL_FUNC) &xtx_dense_snapshot, 1},
+    {"xtx_dense_snapshot", (DL_FUNC) &xtx_dense_snapshot, 2},
     {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 8},
     {"xtx_c_rows_sql", (DL_FUNC) &xtx_c_rows_sql, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
@@ -124,6 +124,11 @@ static const R_CallMethodDef CallEntries[] = {
     /* a2yq */
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
+    {"xtx_seal_vars", (DL_FUNC) &xtx_seal_vars, 3},
+    {"xtx_frame_vars", (DL_FUNC) &xtx_frame_vars, 1},
+    {"xtx_layout", (DL_FUNC) &xtx_layout, 1},
+    {"xtx_seal_layout", (DL_FUNC) &xtx_seal_layout, 1},
+    {"xtx_public_vars", (DL_FUNC) &xtx_public_vars, 1},
     {"xtx_same_storage", (DL_FUNC) &xtx_same_storage, 2},
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 3},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},

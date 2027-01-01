@@ -172,7 +172,7 @@ typedef struct {
 
 /* Names of the elements of the list returned by xtx_setup() (slots in xtx.h). */
 static const char *setup_names[XTX_SETUP_LEN + 1] = {
-    [XTX_SETUP_FACTORS] = "factors", [XTX_SETUP_CONTR1] = "contr1",
+    [XTX_SETUP_SCHEMA] = "schema", [XTX_SETUP_CONTR1] = "contr1",
     [XTX_SETUP_CONTR2] = "contr2", [XTX_SETUP_NLEVS] = "nlevs",
     [XTX_SETUP_COLUMNS] = "columns", [XTX_SETUP_COUNT] = "count",
     [XTX_SETUP_RHS_RESPONSE] = "rhs_response", [XTX_SETUP_INTERCEPT] = "intercept",
@@ -347,12 +347,19 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		}
 	    }
 
+    /* Count nonzero references while computing widths, then record them
+       in term order as we build column names. Keep no incidence matrix. */
+    const char *schema_names[] = {"offset", "slot", "selector", ""};
+    SEXP schema = PROTECT(mkNamed(VECSXP, schema_names));
+    int *offset = INTEGER(SET_VECTOR_ELT(schema, 0, allocVector(INTSXP, (R_xlen_t)nterms + 1)));
+    offset[0] = 0;
     PROTECT(count = allocVector(INTSXP, nterms));
     if (intrcept)
 	dnc = 1;
     else
 	dnc = 0;
     for (j = 0; j < nterms; j++) {
+	offset[j+1] = offset[j];
 	if (j == rhs_response) {
 	    warning(_("the response appeared on the right-hand side and was dropped"));
 	    INTEGER(count)[j] = 0;
@@ -361,6 +368,8 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	dk = 1;
 	for (i = 0; i < nVar; i++) {
 	    if (INTEGER(factors)[i + j * nVar]) {
+                if (offset[j+1] == INT_MAX) error("Too many term components.");
+                offset[j+1]++;
 		if (INTEGER(nlevs)[i]) {
 		    switch (INTEGER(factors)[i + j * nVar]) {
 		    case 1:
@@ -375,6 +384,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	    }
 	}
 	if (dk > INT_MAX) error(_("term %d would require %.0g columns"), j + 1, dk);
+        if (dk == 0) offset[j+1] = offset[j];
 	INTEGER(count)[j] = (int) dk;
 	dnc = dnc + dk;
     }
@@ -398,6 +408,8 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     if (intrcept)
 	SET_STRING_ELT(xnames, k++, mkChar("(Intercept)"));
 
+    int *slot = INTEGER(SET_VECTOR_ELT(schema, 1, allocVector(INTSXP, offset[nterms])));
+    int *selector = INTEGER(SET_VECTOR_ELT(schema, 2, allocVector(INTSXP, offset[nterms])));
     namepart *parts = (namepart *) R_alloc(nVar, sizeof(namepart));
     for (j = 0; j < nterms; j++) {
 	int size = INTEGER(count)[j];
@@ -405,7 +417,11 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	const int *term = INTEGER(factors) + (R_xlen_t) j * nVar;
 	int nparts = 0;
 	for (i = 0; i < nVar; i++)
-	    if (term[i]) parts[nparts++].var = i;
+	    if (term[i]) {
+                slot[offset[j] + nparts] = i;
+                selector[offset[j] + nparts] = term[i];
+                parts[nparts++].var = i;
+            }
 
 	for (int kk = 0; kk < size; kk++) {
 	    int indx = kk;
@@ -454,7 +470,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     }
 
     SEXP out = PROTECT(mkNamed(VECSXP, setup_names));
-    SET_VECTOR_ELT(out, XTX_SETUP_FACTORS, factors);
+    SET_VECTOR_ELT(out, XTX_SETUP_SCHEMA, schema);
     SET_VECTOR_ELT(out, XTX_SETUP_CONTR1, contr1);
     SET_VECTOR_ELT(out, XTX_SETUP_CONTR2, contr2);
     SET_VECTOR_ELT(out, XTX_SETUP_NLEVS, nlevs);
@@ -466,7 +482,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     SET_VECTOR_ELT(out, XTX_SETUP_ASSIGN, assign);
     SET_VECTOR_ELT(out, XTX_SETUP_NVAR, ScalarInteger(nVar));
     SET_VECTOR_ELT(out, XTX_SETUP_NTERMS, ScalarInteger(nterms));
-    UNPROTECT(13);
+    UNPROTECT(14);
     return out;
 }
 
@@ -503,14 +519,22 @@ static const int *setup_ints(SEXP setup, int slot, R_xlen_t len)
    intercept and these terms. */
 static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
 {
-    SEXP setup = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
+    SEXP setup = TYPEOF(x) == VECSXP ? xtx_layout(xtx_field(x, "setup")) : R_NilValue;
     if (TYPEOF(setup) != VECSXP || XLENGTH(setup) != XTX_SETUP_LEN) bad_design("no set-up");
-    SEXP vars = D->vars = xtx_field(x, "vars");
+    SEXP frame = xtx_field(x, "vars");
+    SEXP vars = D->vars = xtx_frame_vars(frame);
+    D->slots = xtx_frame_slots(frame);
     D->setup = setup;
     D->intercept = *setup_ints(setup, XTX_SETUP_INTERCEPT, 1);
     int nv = D->nvar = *setup_ints(setup, XTX_SETUP_NVAR, 1), nt = D->nterms = *setup_ints(setup, XTX_SETUP_NTERMS, 1);
     if (nv < 0 || nt < 0) bad_design("its set-up");
-    D->factors = nt > 0 ? setup_ints(setup, XTX_SETUP_FACTORS, (R_xlen_t) nv * nt) : NULL;
+    SEXP schema = VECTOR_ELT(setup, XTX_SETUP_SCHEMA);
+    if (TYPEOF(schema) != VECSXP || XLENGTH(schema) != 3) bad_design("its schema");
+    D->offset = setup_ints(schema, 0, (R_xlen_t) nt + 1);
+    if (D->offset[0] != 0) bad_design("its term offsets");
+    int nr = D->offset[nt];
+    D->slot = setup_ints(schema, 1, nr);
+    D->selector = setup_ints(schema, 2, nr);
     D->nlevs = setup_ints(setup, XTX_SETUP_NLEVS, nv);
     D->columns = setup_ints(setup, XTX_SETUP_COLUMNS, nv);
     D->count = setup_ints(setup, XTX_SETUP_COUNT, nt);
@@ -557,16 +581,17 @@ static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
     }
     int off = D->intercept != 0, wrong = off && assign[0] != 0;
     for (int t = 0; t < nt; t++) {
-	int count = D->count[t];
-	if (count <= 0 || (D->terms && !D->terms[t])) continue;
-	const int *f = D->factors + (R_xlen_t) t * nv;
-	double width = 1;
-	for (int i = 0; i < nv; i++) {
-	    if (!f[i]) continue;
-	    if (f[i] < 0 || f[i] > 2) bad_design("its terms");
-	    used[i] |= (char) f[i];
-	    width *= D->nlevs[i] > 0 ? xtx_cm_ncol(VECTOR_ELT(D->contr[f[i]], i)) : D->columns[i];
-	}
+        int begin = D->offset[t], end = D->offset[t+1], count = D->count[t];
+        if (end < begin || end > nr || end-begin > nv) bad_design("its term offsets");
+        if (count <= 0 || (D->terms && !D->terms[t])) continue;
+        double width = 1;
+        for (int r = begin; r < end; r++) {
+            int i = D->slot[r], selector = D->selector[r];
+            if ((unsigned)i >= (unsigned)nv || (r > begin && i <= D->slot[r-1]) ||
+                (selector != 1 && selector != 2)) bad_design("its term components");
+            used[i] |= (char)selector;
+            width *= D->nlevs[i] > 0 ? xtx_cm_ncol(VECTOR_ELT(D->contr[selector], i)) : D->columns[i];
+        }
 	if (width != count) bad_design("the number of columns of a term");
 	if (cols) continue;
 	const int *a = assign + off;
@@ -605,7 +630,15 @@ SEXP xtx_design_vars(const xtx_design *D)
     SEXP variable = PROTECT(allocVector(VECSXP, D->nvar));
     for (int i = 0; i < D->nvar; i++) {
 	SEXP v = VECTOR_ELT(D->vars, i);
-	if (D->used[i] && !D->nlevs[i] && TYPEOF(v) != REALSXP) v = coerceVector(v, REALSXP);
+	if (D->used[i] && !D->nlevs[i] && TYPEOF(v) != REALSXP) {
+	    SEXP slot = isNull(D->slots) ? R_NilValue : VECTOR_ELT(D->slots, i);
+	    SEXP converted = isNull(slot) ? R_NilValue : VECTOR_ELT(slot, XTX_SLOT_NUMERIC);
+	    if (isNull(converted)) {
+		converted = coerceVector(v, REALSXP);
+		if (!isNull(slot)) SET_VECTOR_ELT(slot, XTX_SLOT_NUMERIC, converted);
+	    }
+	    v = converted;
+	}
 	SET_VECTOR_ELT(variable, i, v);
     }
     UNPROTECT(1);

@@ -22,15 +22,8 @@
 #include <stdint.h>
 #include <R.h>
 #include <Rinternals.h>
-#include <Rversion.h>
 #include "xtx.h"
 #include "structured.h"
-
-/* ATTRIB() is not part of the API from R 4.6 (not declared on macOS and
-   Windows); ANY_ATTRIB(), its replacement, exists from R 4.5.0. */
-#if R_VERSION < R_Version(4, 5, 0)
-#define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
-#endif
 
 /* The kernels that index by code (accumulators, ranks, markers) check
    the codes first: an integer vector with every value in 1..G (no NA).
@@ -219,14 +212,9 @@ SEXP xtx_c_key_groups(SEXP key)
     const char *nms[] = {"codes", "G", "levels", "n"};
     for (int i = 0; i < 4; i++) SET_STRING_ELT(names, i, mkChar(nms[i]));
     setAttrib(out, R_NamesSymbol, names);
-    /* An integer variable that is its own codes is shared, not copied: codes
-       are never modified in place. */
-    if (g.same) {
-	SEXP v = VECTOR_ELT(key, 0);
-	if (TYPEOF(v) == INTSXP && !ANY_ATTRIB(v)) SET_VECTOR_ELT(out, 0, v);
-	else memcpy(INTEGER(codes), k[0].x, sizeof(int) * (size_t) n);
-    }
-    if (VECTOR_ELT(out, 0) == R_NilValue) SET_VECTOR_ELT(out, 0, codes);
+    /* Public group codes must never expose a private design column. */
+    if (g.same && n) memcpy(INTEGER(codes), k[0].x, sizeof(int) * (size_t) n);
+    SET_VECTOR_ELT(out, 0, codes);
     SET_VECTOR_ELT(out, 1, ScalarInteger(g.G));
     SEXP levels = SET_VECTOR_ELT(out, 2, allocVector(VECSXP, K));
     setAttrib(levels, R_NamesSymbol, getAttrib(key, R_NamesSymbol));

@@ -10,7 +10,7 @@
 
 /* Slots of the list returned by xtx_setup(), in order. */
 enum {
-    XTX_SETUP_FACTORS = 0,
+    XTX_SETUP_SCHEMA = 0,
     XTX_SETUP_CONTR1,
     XTX_SETUP_CONTR2,
     XTX_SETUP_NLEVS,
@@ -33,7 +33,9 @@ int xtx_cm_ncol(SEXP m);
 /* A plain design of R, checked by xtx_read_design() (modelmatrix.c). */
 typedef struct {
     int n, p, nvar, nterms, intercept;
-    const int *factors, *nlevs, *columns, *count;
+    const int *offset, *slot, *selector; /* ordered references to input slots */
+    const int *nlevs, *columns, *count;
+    SEXP slots;                    /* private per-buffer derived values */
     SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
     const char *used;               /* 0 for a variable of no term that is read */
     const char *terms;              /* 0 for a term that is not read, or NULL (xtx_fill()) */
@@ -108,6 +110,14 @@ SEXP xtx_fe_lookup(SEXP, SEXP);
 /* fused.c */
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);
 SEXP xtx_notnan(SEXP);
+enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_SIZE };
+SEXP xtx_frame_slots(SEXP);
+SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
+SEXP xtx_frame_vars(SEXP);
+SEXP xtx_layout(SEXP);
+SEXP xtx_seal_layout(SEXP);
+SEXP xtx_public_vars(SEXP);
+int xtx_owned_frame(SEXP);
 SEXP xtx_same_storage(SEXP, SEXP);
 SEXP xtx_unwrap_vars(SEXP, SEXP, SEXP);
 SEXP xtx_levels_unused(SEXP, SEXP);

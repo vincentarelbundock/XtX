@@ -43,7 +43,7 @@ kernels <- list(
     gram_sel = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, 1:2, 2:3, w, NULL, NULL, 1L, 1L),
     gram_sel2 = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, 1:2, 2:3, w, NULL, NULL, 1L, 1L)
 )
-X <- unclass(D)
+X <- replace(unclass(D), c("vars", "setup"), list(D$vars, D$setup))
 with_setup <- function(...) {
     s <- X$setup
     new <- list(...)
@@ -55,9 +55,13 @@ s <- X$setup
 at <- function(v) match(v, names(X$vars))
 bad <- list(
     `not a list` = 1, null = NULL, matrix = as.matrix(D), `no set-up` = X[-1L], `empty set-up` = replace(X, "setup", list(list())),
-    `short set-up` = replace(X, "setup", list(s[-1L])), `double terms` = with_setup(factors = s$factors + 0),
-    `other terms` = with_setup(factors = s$factors + 5L), `missing term` = with_setup(factors = replace(s$factors, 2L, NA)),
-    `fewer terms` = with_setup(factors = s$factors[, -1L]), `more terms` = with_setup(nterms = 1000L),
+    `short set-up` = replace(X, "setup", list(s[-1L])),
+    `double terms` = with_setup(schema = within(s$schema, slot <- slot + 0)),
+    `other terms` = with_setup(schema = within(s$schema, selector <- selector + 5L)),
+    `missing term` = with_setup(schema = within(s$schema, slot[2L] <- NA_integer_)),
+    `fewer terms` = with_setup(schema = within(s$schema, offset <- offset[-1L])),
+    `invalid offsets` = with_setup(schema = within(s$schema, offset[2L] <- -1L)),
+    `more terms` = with_setup(nterms = 1000L),
     `missing number` = with_setup(nterms = NA_integer_), `more variables` = with_setup(nVar = 1000L),
     `wide variable` = with_setup(columns = s$columns + 1L), `more columns` = with_setup(count = s$count + 1L),
     `column names` = with_setup(xnames = s$xnames[-1L]), `assign` = with_setup(assign = s$assign[-1L]),
@@ -72,7 +76,7 @@ bad <- list(
     `number without columns` = with_var(at("x"), matrix(0, n, 0L)), `integer without columns` = with_var(at("i"), matrix(0L, n, 0L)),
     `factor without columns` = with_var(at("f"), matrix(0L, n, 0L)), `logical without columns` = with_var(at("f"), matrix(NA, n, 0L))
 )
-expect_true(all(c("xnames", "assign", "contr1", "contr2", "nVar", "nterms", "count", "columns", "factors") %in% names(s)))
+expect_true(all(c("xnames", "assign", "contr1", "contr2", "nVar", "nterms", "count", "columns", "schema") %in% names(s)))
 # (NULL: a matrix without terms, or the same design again; patterns of a matrix)
 ## (the rows are compared by their codes, whatever column a map gives them)
 allowed <- list(

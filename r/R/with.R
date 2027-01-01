@@ -284,14 +284,16 @@ xtx_with_remote <- function(x, e, env) {
 #' @export
 within.xtx_matrix <- function(data, expr, ...) {
     x <- data
-    if (xtx_is_comb(x) || identical(x$path, "dense") || !is.list(x$vars) || is.null(names(x$vars))) {
+    ## User code can retain or modify any variable in the mask. Read the
+    ## public copy once, including for the shape checks below.
+    vars <- if (!xtx_is_comb(x) && !identical(x$path, "dense")) x$vars
+    if (!is.list(vars) || is.null(names(vars))) {
         stop(
             "`within()` needs a design in memory from design_matrix() (not a dense design nor a combination of designs).",
             call. = FALSE
         )
     }
     env <- parent.frame()
-    vars <- x$vars
     e <- substitute(expr)
     ## (each variable an active binding that records the assignments to it
     ## as they are evaluated: assign(), `<-` in a branch taken, in a

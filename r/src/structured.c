@@ -88,13 +88,10 @@ void design_terms(sctx *S, const xtx_design *D, SEXP variable)
     S->nt = 0;
     /* one block for the components of all terms, each term's part sized
        to its components (xtx_core_term_store()) */
-    int *nc = (int *) R_alloc((size_t) D->nterms + 1, sizeof(int));
     size_t total = 0;
     for (int k = 0; k < D->nterms; k++) {
-	nc[k] = 0;
 	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
-	for (int i = 0; i < D->nvar; i++) nc[k] += D->factors[i + (R_xlen_t) k * D->nvar] != 0;
-	total += xtx_core_term_store(nc[k]);
+        total += xtx_core_term_store(D->offset[k+1]-D->offset[k]);
     }
     char *store = (char *) R_alloc(total > 0 ? total : 1, 1);
     int off = 0;
@@ -105,12 +102,12 @@ void design_terms(sctx *S, const xtx_design *D, SEXP variable)
     for (int k = 0; k < D->nterms; k++) {
 	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
 	sterm *T = &S->t[S->nt++];
-	xtx_core_term_begin(T, off, D->count[k], nc[k], store);
-	store += xtx_core_term_store(nc[k]);
-	off += D->count[k];
-	for (int i = 0; i < D->nvar; i++) {
-	    int fik = D->factors[i + (R_xlen_t) k * D->nvar];
-	    if (!fik) continue;
+        int nc = D->offset[k+1]-D->offset[k];
+        xtx_core_term_begin(T, off, D->count[k], nc, store);
+        store += xtx_core_term_store(nc);
+        off += D->count[k];
+        for (int r = D->offset[k]; r < D->offset[k+1]; r++) {
+            int i = D->slot[r], fik = D->selector[r];
 	    SEXP var_i = VECTOR_ELT(variable, i);
 	    if (D->nlevs[i] > 0) {
 		SEXP cm = VECTOR_ELT(D->contr[fik], i);
@@ -159,34 +156,31 @@ SEXP xtx_cross(SEXP x, SEXP y, SEXP w, SEXP cap, SEXP threads)
 /* list(ok, scans): the verdict and the scans of the variables it read (a
    list by variable, NULL for those not read): for a factor, the smallest
    and largest code (integer); for a numeric variable, its range (double),
-   or a double of length 0 when a value is not finite.  `known` is NULL or
-   the list(vars, scans) of another design of the same rows: the scans of
-   the variables it shares (identical objects) are not done again. */
-SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP known)
+   or a double of length 0 when a value is not finite. Each owned
+   buffer carries its own scan, even in a partially borrowed frame.
+   Passing NULL for reuse requests a fresh diagnostic scan. */
+SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 {
     sctx S;
     SEXP numeric = PROTECT(build_sctx(&S, x));
-    SEXP vars = xtx_field(x, "vars");
-    int nVar = asInteger(VECTOR_ELT(xtx_field(x, "setup"), XTX_SETUP_NVAR));
+    SEXP frame = xtx_field(x, "vars");
+    SEXP slots = isNull(reuse) ? R_NilValue : xtx_frame_slots(frame);
+    int nVar = asInteger(VECTOR_ELT(xtx_layout(xtx_field(x, "setup")), XTX_SETUP_NVAR));
     xtx_scan *scans = (xtx_scan *) R_alloc(nVar > 0 ? nVar : 1, sizeof(xtx_scan));
     memset(scans, 0, sizeof(xtx_scan) * (size_t) (nVar > 0 ? nVar : 1));
-    if (!isNull(known) && XLENGTH(VECTOR_ELT(known, 0)) == nVar &&
-	XLENGTH(VECTOR_ELT(known, 1)) == nVar) {
-	SEXP kvars = VECTOR_ELT(known, 0), kres = VECTOR_ELT(known, 1);
-        SEXP converted = XLENGTH(known) >= 3 ? VECTOR_ELT(known, 2) : R_NilValue;
+    if (!isNull(slots)) {
 	for (int i = 0; i < nVar; i++) {
-	    SEXP r = VECTOR_ELT(kres, i);
-	    if (isNull(r) || (VECTOR_ELT(kvars, i) != VECTOR_ELT(vars, i) &&
-                (TYPEOF(converted) != VECSXP || XLENGTH(converted) != nVar ||
-                 VECTOR_ELT(converted, i) != VECTOR_ELT(vars, i)))) continue;
-	    if (TYPEOF(r) == INTSXP && XLENGTH(r) == 2) {
+	    SEXP slot = VECTOR_ELT(slots, i);
+	    if (isNull(slot)) continue;
+	    SEXP r = VECTOR_ELT(slot, XTX_SLOT_SCAN);
+	    if (TYPEOF(r) == INTSXP) {
 		scans[i].state = 1;
-		scans[i].imin = INTEGER(r)[0];
-		scans[i].imax = INTEGER(r)[1];
+		scans[i].imin = INTEGER_RO(r)[0];
+		scans[i].imax = INTEGER_RO(r)[1];
 	    } else if (TYPEOF(r) == REALSXP) {
 		scans[i].state = 2;
 		scans[i].finite = XLENGTH(r) == 2;
-		if (scans[i].finite) { scans[i].lo = REAL(r)[0]; scans[i].hi = REAL(r)[1]; }
+		if (scans[i].finite) { scans[i].lo = REAL_RO(r)[0]; scans[i].hi = REAL_RO(r)[1]; }
 	    }
 	}
     }
@@ -203,13 +197,21 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP known)
 	    if (scans[i].finite) { REAL(r)[0] = scans[i].lo; REAL(r)[1] = scans[i].hi; }
 	}
 	SET_VECTOR_ELT(res, i, r);
+	/* Public range summaries are diagnostic copies only. */
+	if (!isNull(slots) && !isNull(r)) {
+	    SEXP slot = VECTOR_ELT(slots, i);
+	    if (!isNull(slot) && isNull(VECTOR_ELT(slot, XTX_SLOT_SCAN)))
+		SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, duplicate(r));
+	}
     }
     SEXP out = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(out, 0, ScalarLogical(ok == 1));
     SET_VECTOR_ELT(out, 1, res);
     SET_VECTOR_ELT(out, 2, ScalarLogical(ok > 0));
-    /* Keep the coerced numerical inputs alongside their scans. */
-    SET_VECTOR_ELT(out, 3, numeric);
+    /* Bound programs keep the validated numeric buffers without the
+       training frame. A borrowed column must first be detached. */
+    if (ok == 1 && !isNull(slots) && xtx_owned_frame(frame))
+        SET_VECTOR_ELT(out, 3, xtx_seal_vars(numeric, R_NilValue, frame));
     UNPROTECT(3);
     return out;
 }

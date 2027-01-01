@@ -158,7 +158,7 @@ xtx_check_columns <- function(plan, d) {
         return(invisible())
     }
     ## (not colnames(d), which makes the names of the rows too)
-    columns <- if (identical(d$path, "dense")) colnames(d$dense) else d$setup$xnames
+    columns <- if (identical(d$path, "dense")) colnames(d$dense) else xtx_layout(d)$xnames
     if (!identical(as.character(columns), as.character(expected))) {
         differ <- c(setdiff(columns, expected), setdiff(expected, columns))
         stop(

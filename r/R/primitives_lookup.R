@@ -334,7 +334,7 @@ xtx_p_center <- function(x) {
         return(list(x = x2, T = ctr$T))
     }
     mt <- x$training_terms
-    mf <- x$vars
+    mf <- xtx_vars(x)
     if (is.null(mt) || is.null(mf)) {
         return(NULL)
     }

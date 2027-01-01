@@ -214,8 +214,8 @@ xtx_sql_prepare <- function(D, setup = NULL) {
 
 ## The matrices C of the parts (xtx_sql_prepare()) from the set-up of the
 ## prototype design (the list of C_xtx_setup: see src/modelmatrix.c), which
-## fixed its columns: `factors` (variables x terms: 0, not in the term; 1,
-## coded by contrasts, `contr1`; 2, by dummy variables, `contr2`), `nlevs`
+## fixed its columns. The schema records the component slots in each
+## term, with selector 1 for contrasts or 2 for indicators. Use nlevs
 ## (0 for a numeric variable), `columns` (those of a numeric variable) and
 ## `count` (the columns of each term; 0 for a term with none). Variable i of
 ## the set-up is variable i of the terms of the plan, D$vars[[vi[i]]].
@@ -237,9 +237,8 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
     if (is.null(setup)) {
         return(NULL)
     }
-    nVar <- setup$nVar
     nterms <- setup$nterms
-    fac <- matrix(as.integer(setup$factors), nVar, nterms)
+    schema <- setup$schema
     out <- vector("list", length(parts))
     comps <- vector("list", length(parts))
     for (r in seq_along(parts)) {
@@ -264,8 +263,10 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             out[[r]] <- matrix(0, part$Lt, 0L)
             next
         }
-        f <- fac[, t$index]
-        ii <- which(f != 0L)
+        start <- schema$offset[t$index]
+        refs <- start + seq_len(schema$offset[t$index + 1L] - start)
+        ii <- schema$slot[refs] + 1L
+        f <- schema$selector[refs]
         ## the variables of the term, in the order of the set-up
         if (length(ii) > length(vi) || !identical(sort(vi[ii]), sort(as.integer(t$vars)))) {
             return(NULL)
@@ -275,7 +276,7 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             if (!isf[a]) {
                 return(NULL)
             }
-            m <- (if (f[ii[a]] == 1L) setup$contr1 else setup$contr2)[[ii[a]]]
+            m <- (if (f[a] == 1L) setup$contr1 else setup$contr2)[[ii[a]]]
             if (inherits(m, "xtx_cmap")) {
                 return(m)
             } # (an index map, for the core)

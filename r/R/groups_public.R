@@ -598,7 +598,6 @@ xtx_groups_key_memory <- function(x, parts, nms, matched = FALSE) {
             )
         }
         if (matched) return(v)
-        ## (codes that are the variable itself are not copied: no names)
         if (!is.factor(v) && !is.null(attributes(v))) {
             attributes(v) <- NULL
         }
@@ -614,7 +613,7 @@ xtx_groups_key_memory <- function(x, parts, nms, matched = FALSE) {
 ## read from a database. A logical variable that is a factor in the design
 ## is one of 0 and 1 again. A design on new data has the classes of the first.
 xtx_groups_variable <- function(x, name) {
-    vars <- x$vars
+    vars <- xtx_vars(x)
     if (is.null(vars) || !name %in% names(vars)) {
         stop(
             sprintf(
@@ -631,6 +630,8 @@ xtx_groups_variable <- function(x, name) {
     }
     classes <- c(x$plan$data_classes, attr(x$training_terms, "dataClasses"), attr(attr(vars, "terms"), "dataClasses"))
     v <- vars[[name]]
+    ## User-defined coercion methods must not receive a private column.
+    if (is.object(v) && !identical(class(v), "factor")) v <- xtx_copy_column(v)
     if (!is.factor(v)) return(v)
     switch(unname(classes[name]) %||% "", character = as.character(v), logical = as.logical(as.character(v)), v)
 }

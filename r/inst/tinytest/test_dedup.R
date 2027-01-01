@@ -94,10 +94,11 @@ options(old)
 # long before the end of the column, and nothing is cached as the groups.
 op <- options(xtx.dedup = "auto")
 Dd <- design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum"))
+Dd <- XtX:::xtx_freeze(Dd)
 qd <- quadratic_diagonal(Dd, diag(ncol(Dd)))
 invisible(search_groups(Dd))
 expect_null(Dd$cache$groups)
-memo <- attr(Dd$setup, "xtx_shared")
+memo <- Dd$cache
 cnt <- memo[[paste0("distinct", match("poly(x, 3)", names(Dd$vars)))]]
 expect_false(cnt$exact)
 expect_true(cnt$count < nrow(du) / 2)
@@ -140,12 +141,12 @@ for (k in 1:2) {
 D <- design_matrix(~ poly(x50, 2) * f, dl)
 expect_true(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u + 1))
 expect_false(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u))
-# designs of design_replace() share the counts of the variables they share
+# Derived counts must not expose the private variable or travel with a changed column.
 D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
 J2 <- 0.5 * D2 - 0.25 * D
-memo <- attr(D$setup, "xtx_shared")
+memo <- D$cache
 key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
-expect_true(identical(memo[[key]]$v, D2$vars[["poly(x50, 2)"]]))
+expect_null(memo[[key]]$v)
 ## (f in each design: 5 levels each; the shared column once: 5 * 5 * u)
 expect_true(XtX:::xtx_dedup_bound_below(J2, 25 * u + 1))
 expect_false(XtX:::xtx_dedup_bound_below(J2, 25 * u))

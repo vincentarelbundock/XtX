@@ -99,9 +99,9 @@ xtx_qr_center_design <- function(x) {
     if (identical(x$path, "dense")) {
         return(xtx_qr_center_dense(x$dense, sc))
     }
-    if (is.null(x$vars)) return(NULL)
+    if (is.null(xtx_vars(x))) return(NULL)
     cache <- xtx_data_cache(x)
-    key <- list(x$setup, x$contrasts, colnames(x))
+    key <- list(.subset2(x, "setup"), x$contrasts, colnames(x))
     hit <- cache$qr_center
     if (!is.null(hit) && identical(hit$key, key)) {
         ctr <- hit$value
@@ -218,14 +218,13 @@ xtx_center_sample <- function(D) {
     ## The sample chooses constants only. The plan supplies all factor
     ## levels and contrasts, including levels absent from those rows.
     design <- xtx_frame_design(D, mf)
-    if (is.null(design$setup) || ncol(design) != D$p) return(NULL)
+    if (is.null(xtx_layout(design)) || ncol(design) != D$p) return(NULL)
     xtx_center_from_terms(design, means)
 }
 
 ## Named shifts of numeric predictors with a large mean relative to
 ## their spread. Sample one column at a time to avoid copying the frame.
-xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
-    tt <- attr(frame, "terms")
+xtx_center_means <- function(frame, idx = NULL, vars = names(frame), tt = attr(frame, "terms")) {
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
     shift <- numeric(0)
     for (nm in setdiff(vars, resp)) {
@@ -277,8 +276,8 @@ xtx_keep_seed <- function(expr) {
 ## (derived directly from the terms).
 xtx_center_memory <- function(design) {
     mt <- design$training_terms
-    mf <- design$vars
-    cache <- attr(design$setup, "xtx_shared")
+    mf <- xtx_vars(design)
+    cache <- attr(xtx_layout(design), "xtx_shared")
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)
@@ -293,11 +292,10 @@ xtx_center_memory <- function(design) {
     ## two rows: its fractional part is a multiple of 1 / 99999)
     tv <- xtx_terms_vars(mt)$names
     nr <- nrow(mf)
-    attr(mf, "terms") <- mt
     means <- xtx_center_means(
         mf,
         if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
-        intersect(tv, names(mf))
+        intersect(tv, names(mf)), tt = mt
     )
     if (is.null(means)) {
         return(NULL)
@@ -312,7 +310,7 @@ xtx_center_from_terms <- function(design, shift, cache = NULL) {
     }
     ## Use only transformations established for all levels by the terms.
     ## Otherwise the QR core can correct the unshifted factor from the rows.
-    terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(design$vars)) - 1L)
+    terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(xtx_vars(design))) - 1L)
     if (is.null(terms)) return(NULL)
     Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift)
     if (is.null(Tm)) return(NULL)

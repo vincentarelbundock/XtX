@@ -7,7 +7,7 @@ xtx_design_data <- function(X, designs, own) {
             !bindingIsLocked(".rows", X)) stop("Expected a snapshot from design_own().")
         data <- X$.rows
         if (data$single && length(designs) == 1L && !identical(names(data$X), designs)) {
-            names(data$X) <- names(data$widths) <- designs
+            names(data$X) <- names(data$widths) <- names(data$alignment) <- designs
         }
         return(data)
     }
@@ -27,22 +27,76 @@ xtx_design_data <- function(X, designs, own) {
         }
         return(list(X = X, remote = TRUE))
     }
+    alignment <- lapply(X, xtx_row_alignment)
     X <- lapply(X, xtx_own_design)
     sizes <- vapply(X, `[[`, 0, "n")
     n <- sizes[[1L]]
     if (any(sizes != n)) stop("All designs must have the same number of rows.")
-    list(X = lapply(X, `[[`, "design"), fixed = list(), remote = FALSE, n = n,
+    list(X = lapply(X, `[[`, "design"), fixed = list(), remote = FALSE, n = n, alignment = alignment,
          widths = vapply(X, `[[`, 0, "p"), single = single)
 }
 
-## A structured design owns its numeric vectors. A matrix term may still
-## point to caller storage. Keep the individual ownership marks so a new
-## design can detach just the columns it borrows.
-xtx_column_cache <- function(vars, storage = NULL) {
-    cache <- new.env(parent = emptyenv())
-    ## The owner list must survive replacement of a source column in place.
-    cache$owned_vars <- if (!is.null(storage)) storage[[2L]] else .subset(vars, seq_along(vars))
-    cache
+## The native handle keeps the data frame and its columns out of the
+## public list. Only trusted readers use xtx_vars(). User expressions and
+## field access see a copy. Replacing the field with an ordinary list
+## makes it borrowed and immediately disables the former cache.
+xtx_vars <- function(x) .Call(C_xtx_frame_vars, .subset2(x, "vars"))
+
+xtx_layout <- function(x) .Call(C_xtx_layout, .subset2(x, "setup"))
+
+xtx_layout_owner <- function(setup) {
+    attr(setup, "xtx_shared") <- new.env(parent = emptyenv())
+    .Call(C_xtx_seal_layout, setup)
+}
+
+xtx_frame_owner <- function(x) {
+    ptr <- .subset2(x, "vars")
+    if (typeof(ptr) == "externalptr") ptr
+}
+
+xtx_copy_column <- function(v) .Call(C_xtx_unwrap_vars, list(v), NULL, TRUE)[[1L]][[1L]]
+
+#' @export
+`$.xtx_matrix` <- function(x, name) {
+    value <- .subset2(x, name, exact = FALSE)
+    if (typeof(value) == "externalptr") .Call(C_xtx_public_vars, value) else value
+}
+
+#' @export
+`[[.xtx_matrix` <- function(x, i, ..., exact = TRUE) {
+    if (length(i) > 1L) return(x[[i[[1L]], exact = exact]][[i[-1L], exact = exact]])
+    value <- .subset2(x, i, ..., exact = exact)
+    if (typeof(value) == "externalptr") .Call(C_xtx_public_vars, value) else value
+}
+
+## A newly gathered frame owns all columns. A model frame at construction
+## may still borrow a matrix, marked in storage by xtx_unwrap_vars().
+xtx_store_vars <- function(x, vars, storage = NULL, prior = NULL) {
+    marks <- if (isTRUE(storage[[3L]])) storage[[2L]]
+    owner <- .Call(C_xtx_seal_vars, vars, marks, prior)
+    x$vars <- owner
+    x$cache <- new.env(parent = emptyenv())
+    x$cache$owner <- owner
+    x$cache$layout <- .subset2(x, "setup")
+    x
+}
+
+## Row selections keep the source and get a fresh view. Neither token
+## retains the parent design or any row values.
+xtx_row_alignment <- function(x) {
+    if (!inherits(x, "xtx_matrix")) return(NULL)
+    if (xtx_is_comb(x)) x <- x$design
+    if (!is.null(x$alignment)) return(x$alignment)
+    cache <- x$cache
+    if (is.null(cache$alignment)) {
+        id <- new.env(parent = emptyenv())
+        cache$alignment <- list(source = id, view = id)
+    }
+    cache$alignment
+}
+
+xtx_row_selection <- function(x) {
+    list(source = xtx_row_alignment(x)$source, view = new.env(parent = emptyenv()))
 }
 
 ## Only cache properties of immutable inputs. A scaled view can borrow
@@ -55,7 +109,9 @@ xtx_data_cache <- function(x) {
         if (!is.null(x$scale) || !is.null(x$scale2) ||
             is.null(xtx_data_cache(x$design)) ||
             (!is.null(x$design2) && is.null(xtx_data_cache(x$design2)))) return(NULL)
-    } else if (is.null(x$vars) || !.Call(C_xtx_same_storage, x$vars, x$cache$owned_vars)) {
+    } else if (!.Call(C_xtx_same_storage, xtx_frame_owner(x), x$cache$owner) ||
+               typeof(.subset2(x, "setup")) != "externalptr" ||
+               !identical(.subset2(x, "setup"), x$cache$layout, extptr.as.ref = TRUE)) {
         return(NULL)
     }
     x$cache
@@ -65,7 +121,7 @@ xtx_data_cache <- function(x) {
 ## construction. A copy made here still has the original labels, terms and
 ## factor contrasts. A plain matrix has no ownership marks.
 xtx_freeze <- function(x) {
-    if (is.matrix(x)) return(.Call(C_xtx_unwrap_vars, list(x), NULL, TRUE)[[1L]][[1L]])
+    if (is.matrix(x)) return(xtx_copy_column(x))
     if (xtx_is_sub(x)) {
         return(xtx_sub(xtx_freeze(xtx_sub_of(x)), .Call(C_xtx_snapshot, xtx_sub_cols(x))))
     }
@@ -77,15 +133,18 @@ xtx_freeze <- function(x) {
         return(xtx_combine(first, .Call(C_xtx_snapshot, x$scale),
                            second, .Call(C_xtx_snapshot, x$scale2)))
     }
+    x$alignment <- xtx_row_alignment(x)
     if (!is.null(x$dense)) {
         x$dense <- xtx_freeze(x$dense)
         x$cache <- new.env(parent = emptyenv())
-    } else {
-        ## A by-reference write to a column in the source design preserves
-        ## its address. A retained calculation needs its own numerical data.
-        storage <- .Call(C_xtx_unwrap_vars, x$vars, NULL, TRUE)
-        x$vars <- storage[[1L]]
-        x$cache <- xtx_column_cache(x$vars, storage)
+    } else if (is.null(xtx_data_cache(x))) {
+        ## Copy only borrowed columns. Restored handles and unsealed
+        ## replacement lists have no trusted ownership marks.
+        if (typeof(.subset2(x, "setup")) != "externalptr")
+            x$setup <- xtx_layout_owner(.Call(C_xtx_snapshot, x$setup))
+        prior <- xtx_frame_owner(x)
+        storage <- .Call(C_xtx_unwrap_vars, xtx_vars(x), prior, TRUE)
+        x <- xtx_store_vars(x, storage[[1L]], prior = prior)
     }
     x
 }
@@ -96,22 +155,24 @@ xtx_own_design <- function(X) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
+    cache <- NULL
     if (inherits(X, "xtx_matrix")) {
-        ## Give a borrowed single block directly to the dense snapshot.
-        ## It copies and validates the matrix in one constructor.
+        ## A single block takes the dense path whether owned or borrowed.
+        cache <- xtx_data_cache(X)
         X <- X$dense %||% xtx_matrix_term(X) %||% X
     }
     if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
-        if (length(X$vars) && xtx_struct_ok(X)) {
+        if (length(xtx_vars(X)) && xtx_struct_ok(X)) {
             scan <- X$cache$struct_scan
-            vars <- .subset(scan[[3L]], seq_along(scan[[3L]]))
-            cache <- xtx_column_cache(vars)
+            vars <- scan[[3L]]
+            cache <- new.env(parent = emptyenv())
+            cache$owner <- vars
             cache$struct_ok <- cache$struct_sums <- TRUE
-            cache$struct_scan <- list(cache$owned_vars, scan[[2L]], cache$owned_vars)
-            X <- structure(list(setup = .Call(C_xtx_snapshot, X$setup), vars = vars,
-                                n = X$n, path = X$path, cache = cache), class = "xtx_matrix")
-            attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
+            cache$struct_scan <- list(vars, scan[[2L]], vars)
+            setup <- cache$layout <- .subset2(X, "setup")
+            X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
+                                cache = cache), class = "xtx_matrix")
         } else stop("Unsupported structured design layout or product range.")
     } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
         stop("Expected a plain local design or numeric matrix.")
@@ -119,6 +180,8 @@ xtx_own_design <- function(X) {
     n <- nrow(X)
     p <- ncol(X)
     if (!n || !p) stop("The design must have at least one row and one column.")
-    if (!inherits(X, "xtx_matrix")) X <- .Call(C_xtx_dense_snapshot, X)
+    if (!inherits(X, "xtx_matrix")) {
+        X <- xtx_memo(cache, "dense_snapshot", .Call(C_xtx_dense_snapshot, X, cache$owner))
+    }
     list(design = X, n = n, p = p)
 }

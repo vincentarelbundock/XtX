@@ -789,27 +789,23 @@ xtx_own_contrasts <- function(x) {
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
 xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(), owned = NULL) {
-    ## Cache validation only for data isolated from by-reference updates.
-    ## A full numeric matrix can remain borrowed and be checked on use.
-    storage <- .Call(C_xtx_unwrap_vars, vars, owned, NULL)
-    vars <- storage[[1L]]
     if (is.null(setup)) {
-        setup <- .Call(C_xtx_setup, t, vars, rho)
-        ## What follows from the set-up alone (the term layout of the
-        ## structured kernels: xtx_struct_info()) is cached here, in an
-        ## environment every design made from this set-up shares, such as
-        ## the designs of new data from a fit or a reused design.
-        attr(setup, "xtx_shared") <- new.env(parent = emptyenv())
+        setup <- xtx_layout_owner(.Call(C_xtx_setup, t, vars, rho))
+    } else if (typeof(setup) != "externalptr") {
+        setup <- xtx_layout_owner(.Call(C_xtx_snapshot, setup))
     }
+    ## Run user-defined contrasts before taking ownership. A full
+    ## numeric matrix may remain borrowed and be checked on use.
+    storage <- .Call(C_xtx_unwrap_vars, vars, owned, NULL)
     out <- list(
         setup = setup,
-        vars = vars,
+        vars = NULL,
         contrasts = xtx_own_contrasts(contrasts),
         n = NROW(.subset2(vars, 1L)),
         dense = NULL,
-        path = path,
-        cache = xtx_column_cache(vars, storage)
+        path = path
     )
+    out <- xtx_store_vars(out, storage[[1L]], storage, owned)
     class(out) <- "xtx_matrix"
     out
 }
@@ -862,12 +858,15 @@ as.matrix.xtx_matrix <- function(x, ...) {
     }
     if (identical(x$path, "dense")) {
         design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
-        return(x$dense)
+        ans <- x$dense
+        if (!identical(attr(ans, "contrasts"), x$contrasts)) attr(ans, "contrasts") <- x$contrasts
+        return(ans)
     }
     contrasts <- x$contrasts
-    if (isTRUE(attr(x$vars, "xtx_repeated"))) {
-        x <- list(setup = x$setup, vars = x$vars)
-        attr(x$vars, "row.names") <- xtx_row_names(x$vars)
+    vars <- xtx_vars(x)
+    if (isTRUE(attr(vars, "xtx_repeated"))) {
+        attr(vars, "row.names") <- xtx_row_names(vars)
+        x <- list(setup = .subset2(x, "setup"), vars = vars)
     }
     ans <- .Call(C_xtx_fill, x, NULL, design_threads())
     if (!is.null(contrasts)) {
@@ -884,7 +883,7 @@ dim.xtx_matrix <- function(x) {
     if (identical(x$path, "dense")) {
         return(dim(x$dense))
     }
-    c(x$n, length(x$setup$xnames))
+    c(x$n, length(xtx_layout(x)$xnames))
 }
 
 #' @export
@@ -895,8 +894,9 @@ dimnames.xtx_matrix <- function(x) {
     if (identical(x$path, "dense")) {
         return(dimnames(x$dense))
     }
-    rn <- if (isTRUE(attr(x$vars, "xtx_repeated"))) xtx_row_names(x$vars) else attr(x$vars, "row.names")
-    list(if (length(rn)) as.character(rn), x$setup$xnames)
+    vars <- xtx_vars(x)
+    rn <- if (isTRUE(attr(vars, "xtx_repeated"))) xtx_row_names(vars) else attr(vars, "row.names")
+    list(if (length(rn)) as.character(rn), xtx_layout(x)$xnames)
 }
 
 ## colnames() in this package. That of base R asks a design for its row names
@@ -911,7 +911,7 @@ colnames <- function(x, ...) {
     if (xtx_is_comb(x)) {
         x <- x$design
     }
-    if (identical(x$path, "dense")) base::colnames(x$dense) else x$setup$xnames
+    if (identical(x$path, "dense")) base::colnames(x$dense) else xtx_layout(x)$xnames
 }
 
 #' @export

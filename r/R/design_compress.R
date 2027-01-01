@@ -48,17 +48,17 @@ xtx_compress_reduce <- function(x, FUN, args, compress, merge) {
             if (anyNA(indices) || any(sums[[moments[2L]]] < 0))
                 stop("Moments require a value and nonnegative weights in the statistics.")
         }
-        dense <- is.matrix(D) || is.null(D$setup)
+        dense <- is.matrix(D) || is.null(xtx_layout(D))
         if (dense) {
             setup <- NULL
             vars <- if (is.matrix(D)) D else D$dense
             storage.mode(vars) <- "double"
         } else {
-            setup <- D$setup
-            vars <- D$vars
+            setup <- xtx_layout(D)
+            vars <- xtx_vars(D)
         }
         shape <- list(dense = dense, sums = names(sums), levels = if (!dense) lapply(vars, levels),
-                      contrasts = setup[c("contr1", "contr2", "factors", "columns")])
+                      contrasts = setup[c("contr1", "contr2", "schema", "columns")])
         if (is.null(schema)) schema <<- shape
         else if (!identical(schema, shape)) stop("Pattern columns changed between batches.")
         first <- .Call(C_xtx_c_patterns_add, ptr, if (dense) vars else D, keys, sums, max_groups, max_bytes, indices)
@@ -113,9 +113,11 @@ xtx_pattern_design <- function(pieces) {
     if (length(pieces) == 1L) return(x)
     if (is.matrix(x)) return(do.call(rbind, pieces))
     x$n <- sum(vapply(pieces, nrow, 0L))
-    vars <- lapply(seq_along(x$vars), function(j) {
-        a <- attributes(x$vars[[j]])
-        v <- lapply(pieces, function(piece) unclass(piece$vars[[j]]))
+    x$alignment <- NULL # representatives from several input batches
+    frames <- lapply(pieces, xtx_vars)
+    vars <- lapply(seq_along(frames[[1L]]), function(j) {
+        a <- attributes(frames[[1L]][[j]])
+        v <- lapply(frames, function(frame) unclass(frame[[j]]))
         if (is.matrix(v[[1L]])) {
             z <- do.call(rbind, v)
             a$dim <- dim(z)
@@ -127,11 +129,9 @@ xtx_pattern_design <- function(pieces) {
         attributes(z) <- a
         z
     })
-    att <- attributes(x$vars)
+    att <- attributes(frames[[1L]])
     att$row.names <- seq_len(x$n)
     att$xtx_repeated <- NULL
     attributes(vars) <- att
-    x$vars <- vars
-    x$cache <- xtx_column_cache(vars)
-    x
+    xtx_store_vars(x, vars)
 }

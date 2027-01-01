@@ -48,10 +48,103 @@ SEXP xtx_notnan(SEXP x_)
     return out;
 }
 
-/* Replacing an element in place preserves the list's identity. Compare
-   its columns with the separate references captured at construction. */
+/* The design exposes a handle, never the list containing its columns.
+   R owns and serializes the protected payload. Its address is only a
+   provenance check: after restoration the values are still readable,
+   but no cached checks or column ownership marks are trusted. */
+static char vars_marker;
+
+enum { FRAME_VARS, FRAME_SLOTS, FRAME_BORROWED, FRAME_SIZE };
+
+static SEXP frame_payload(SEXP ptr)
+{
+    SEXP payload = R_ExternalPtrProtected(ptr);
+    void *addr = R_ExternalPtrAddr(ptr);
+    if (R_ExternalPtrTag(ptr) != install("xtx_frame") || (addr && addr != &vars_marker) ||
+        TYPEOF(payload) != VECSXP || XLENGTH(payload) != FRAME_SIZE ||
+        TYPEOF(VECTOR_ELT(payload, FRAME_VARS)) != VECSXP)
+        error("Invalid model frame handle.");
+    return payload;
+}
+
+SEXP xtx_frame_vars(SEXP x)
+{
+    return TYPEOF(x) == EXTPTRSXP ? VECTOR_ELT(frame_payload(x), FRAME_VARS) : x;
+}
+
+SEXP xtx_frame_slots(SEXP x)
+{
+    if (TYPEOF(x) != EXTPTRSXP || R_ExternalPtrAddr(x) != &vars_marker) return R_NilValue;
+    return VECTOR_ELT(frame_payload(x), FRAME_SLOTS);
+}
+
+/* A slot belongs to a single immutable buffer. A replacement or a
+   detached frame shares slots for its unchanged buffers. Borrowed
+   columns have no slot, even when their neighbours are owned. */
+SEXP xtx_seal_vars(SEXP vars, SEXP marks, SEXP prior)
+{
+    if (TYPEOF(vars) != VECSXP || (!isNull(marks) &&
+        (TYPEOF(marks) != VECSXP || XLENGTH(marks) != XLENGTH(vars))))
+        error("Invalid model frame.");
+    SEXP old = xtx_frame_slots(prior);
+    SEXP payload = PROTECT(allocVector(VECSXP, FRAME_SIZE));
+    SEXP slots = PROTECT(allocVector(VECSXP, XLENGTH(vars)));
+    for (R_xlen_t i = 0; i < XLENGTH(vars); i++) {
+        if (!isNull(marks) && isNull(VECTOR_ELT(marks, i))) continue;
+        SEXP slot = R_NilValue;
+        if (!isNull(old) && i < XLENGTH(old)) {
+            SEXP candidate = VECTOR_ELT(old, i), v = VECTOR_ELT(vars, i);
+            if (!isNull(candidate) && (v == VECTOR_ELT(xtx_frame_vars(prior), i) ||
+                                       v == VECTOR_ELT(candidate, XTX_SLOT_NUMERIC)))
+                slot = candidate;
+        }
+        if (isNull(slot)) slot = allocVector(VECSXP, XTX_SLOT_SIZE);
+        SET_VECTOR_ELT(slots, i, slot);
+    }
+    SET_VECTOR_ELT(payload, FRAME_VARS, vars);
+    SET_VECTOR_ELT(payload, FRAME_SLOTS, slots);
+    SET_VECTOR_ELT(payload, FRAME_BORROWED, ScalarLogical(!isNull(marks)));
+    SEXP ptr = R_MakeExternalPtr(&vars_marker, install("xtx_frame"), payload);
+    UNPROTECT(2);
+    return ptr;
+}
+
+/* A schema stores no observations or addresses. It is private even
+   after serialization. The frame alone holds the storage identity. */
+SEXP xtx_seal_layout(SEXP layout)
+{
+    if (TYPEOF(layout) != VECSXP || XLENGTH(layout) != XTX_SETUP_LEN)
+        error("Invalid matrix schema.");
+    return R_MakeExternalPtr(NULL, install("xtx_layout"), layout);
+}
+
+SEXP xtx_layout(SEXP x)
+{
+    if (TYPEOF(x) != EXTPTRSXP) return x;
+    if (R_ExternalPtrTag(x) != install("xtx_layout")) error("Invalid matrix schema.");
+    return R_ExternalPtrProtected(x);
+}
+
+SEXP xtx_public_vars(SEXP ptr)
+{
+    if (TYPEOF(ptr) != EXTPTRSXP) return ptr;
+    if (R_ExternalPtrTag(ptr) == install("xtx_layout")) return duplicate(xtx_layout(ptr));
+    if (R_ExternalPtrTag(ptr) != install("xtx_frame")) return ptr;
+    return duplicate(xtx_frame_vars(ptr));
+}
+
+int xtx_owned_frame(SEXP x)
+{
+    return TYPEOF(x) == EXTPTRSXP && R_ExternalPtrAddr(x) == &vars_marker &&
+           !asLogical(VECTOR_ELT(frame_payload(x), FRAME_BORROWED));
+}
+
+/* Constant-time validity check for an owned frame. For combinations,
+   compare the fields of the two parents before detaching them together. */
 SEXP xtx_same_storage(SEXP x, SEXP owner)
 {
+    if (TYPEOF(x) == EXTPTRSXP)
+        return ScalarLogical(x == owner && xtx_owned_frame(x));
     if (TYPEOF(x) != VECSXP || TYPEOF(owner) != VECSXP || XLENGTH(x) != XLENGTH(owner))
         return ScalarLogical(0);
     for (R_xlen_t j = 0; j < XLENGTH(x); j++)
@@ -66,19 +159,20 @@ SEXP xtx_same_storage(SEXP x, SEXP owner)
 SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
+    SEXP slots = xtx_frame_slots(prior);
+    if (TYPEOF(prior) == EXTPTRSXP)
+        prior = isNull(slots) ? R_NilValue : xtx_frame_vars(prior);
     R_xlen_t nv = XLENGTH(vars);
     int detach = !isNull(detach_), borrowed = 0;
     SEXP owned = PROTECT(allocVector(VECSXP, nv));
-    PROTECT_INDEX idx;
-    /* Retained designs must keep their own list even when every
-       individual column is already private. */
-    SEXP out = detach ? shallow_duplicate(vars) : vars;
-    PROTECT_WITH_INDEX(out, &idx);
+    /* Even a frame of borrowed columns has its own list of references. */
+    SEXP out = PROTECT(shallow_duplicate(vars));
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
         if ((t != INTSXP && t != REALSXP && t != LGLSXP) ||
-            (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v)) {
+            (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v &&
+             (isNull(slots) || !isNull(VECTOR_ELT(slots, j))))) {
             SET_VECTOR_ELT(owned,j,v);
             continue;
         }
@@ -86,9 +180,6 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
             borrowed = 1;
             continue;
         }
-	if (out == vars) {
-	    REPROTECT(out = shallow_duplicate(vars), idx);
-	}
 	R_xlen_t n = XLENGTH(v);
 	SEXP c = PROTECT(allocVector(t, n));
 	size_t sz = t == REALSXP ? sizeof(double) : sizeof(int);

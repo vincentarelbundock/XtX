@@ -55,25 +55,33 @@ static int dense_shape(SEXP x)
         XLENGTH(x) == (R_xlen_t)nrows(x) * ncols(x);
 }
 
-SEXP xtx_dense_snapshot(SEXP x)
+SEXP xtx_dense_snapshot(SEXP x, SEXP owner)
 {
     if ((!isReal(x) && !isInteger(x) && !isLogical(x)) || !dense_shape(x))
         error("Expected a plain numeric matrix with at least one row and one column.");
-    SEXP copy = PROTECT(allocMatrix(REALSXP,nrows(x),ncols(x)));
+    /* A lone matrix term can already be private, e.g. after a row
+       selection. Reuse it without narrowing the admissible dense range. */
+    int share = 0;
+    if (isReal(x) && xtx_owned_frame(owner)) {
+        SEXP vars = xtx_frame_vars(owner);
+        for (R_xlen_t i = 0; i < XLENGTH(vars); i++)
+            if (VECTOR_ELT(vars, i) == x) { share = 1; break; }
+    }
+    SEXP copy = PROTECT(share ? x : allocMatrix(REALSXP,nrows(x),ncols(x)));
     R_xlen_t len = XLENGTH(x);
-    double *dst = REAL(copy);
     if (isReal(x)) {
-        memcpy(dst,REAL_RO(x),(size_t)len * sizeof(double));
+        if (!share) memcpy(REAL(copy),REAL_RO(x),(size_t)len * sizeof(double));
     } else {
+        double *dst = REAL(copy);
         const int *src = isLogical(x) ? LOGICAL_RO(x) : INTEGER_RO(x);
         for (R_xlen_t i = 0; i < len; i++)
             dst[i] = src[i] == NA_INTEGER ? NA_REAL : (double)src[i];
     }
-    if (!xtx_core_safe_product(dst,len))
+    if (!xtx_core_safe_product(REAL_RO(copy),len))
         error("Non-finite design entries or unsupported product range.");
-    SEXP owner = R_MakeExternalPtr(&dense_marker,install("xtx_dense_snapshot"),copy);
+    SEXP snapshot = R_MakeExternalPtr(&dense_marker,install("xtx_dense_snapshot"),copy);
     UNPROTECT(1);
-    return owner;
+    return snapshot;
 }
 
 /* Resolve storage on the R thread. Keep the converted variables of
@@ -102,23 +110,22 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
         d->p = ncols(x);
         d->matrix = REAL_RO(x);
     } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design"))) {
-        SEXP setup = xtx_field(x,"setup");
-        if (isNull(setup) || !length(xtx_field(x,"vars"))) return 0;
+        SEXP setup = xtx_layout(xtx_field(x,"setup"));
+        if (isNull(setup) || !length(xtx_frame_vars(xtx_field(x,"vars")))) return 0;
         d->validated = namespace_int("xtx_struct_ok",x) == 1;
         if (mode == TILE_ROWS && !d->validated) return 0;
         /* Skip general interactions before constructing the term context.
            They may exceed the component limit of the structured kernels. */
-        SEXP factors = VECTOR_ELT(setup,XTX_SETUP_FACTORS);
-        if (!d->validated && isMatrix(factors)) {
-            const int *codes = INTEGER_RO(factors);
-            int nv = nrows(factors);
-            for (int j = 0; j < ncols(factors); j++) {
-                int components = 0;
-                for (int i = 0; i < nv; i++)
-                    if (codes[(R_xlen_t)j*nv+i] && ++components > 2) return 0;
-            }
+        if (!d->validated) {
+            xtx_design design;
+            xtx_read_design(&design,x);
+            for (int j = 0; j < design.nterms; j++)
+                if (design.offset[j+1]-design.offset[j] > 2) return 0;
+            SEXP vars = PROTECT(xtx_design_vars(&design)); (*np)++;
+            design_terms(s,&design,vars);
+        } else {
+            PROTECT(build_sctx(s,x)); (*np)++;
         }
-        PROTECT(build_sctx(s,x)); (*np)++;
         d->n = s->n; d->p = s->p;
         d->S = s;
     } else return 0;

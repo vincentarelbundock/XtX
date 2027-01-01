@@ -950,7 +950,8 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
         D$schema_only <- FALSE
     }
     proto <- xtx_chunk_design(D, sample)$design
-    D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
+    setup <- xtx_layout(proto)
+    D$assign <- if (is.null(setup)) attr(proto$dense, "assign") else setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
     D$cache <- D$cache %||% new.env(parent = emptyenv())
@@ -965,7 +966,7 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
     D$id <- D$id %||% xtx_tmp_name("xtx")
     D$terms <- xtx_remote_terms(D)
     D$engine <- "sql"
-    D <- xtx_sql_prepare(D, proto$setup)
+    D <- xtx_sql_prepare(D, setup)
     class(D) <- "xtx_remote"
     D
 }

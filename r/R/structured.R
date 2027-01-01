@@ -9,12 +9,9 @@
 ## computation up to rounding. Option `xtx.structured = FALSE`
 ## turns these kernels off (the row kernels are used instead).
 
-## Is the structured path available for this plain design? Cached, with
-## the scans of the variables it read (struct_scan: list(vars, scans, numeric)). The
-## verdict is a function of the set-up and of one scan per variable, so a
-## design that shares variables with one already checked (design_replace(),
-## which hands on its struct_scan) scans only the variables it does not
-## share (identical objects).
+## The eligibility verdict depends on the whole design. Its component
+## scans belong to individual immutable buffers in the native frame.
+## A mixed design rechecks only borrowed buffers and combines all scans.
 ## sums = TRUE: for products with vectors, sums and diagonals, which need
 ## the cells of each term but not those of the pairs of terms.
 xtx_struct_ok <- function(d, sums = FALSE) {
@@ -27,11 +24,11 @@ xtx_struct_ok <- function(d, sums = FALSE) {
         return(if (sums) cache$struct_sums else cache$struct_ok)
     }
     if (!kernel_ok(d)) return(FALSE)
-    r <- .Call(C_xtx_struct_ok, d, the$table_cap, if (!is.null(cache)) cache$struct_scan)
+    r <- .Call(C_xtx_struct_ok, d, the$table_cap, TRUE)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
         cache$struct_sums <- r[[3L]]
-        cache$struct_scan <- list(cache$owned_vars, r[[2L]], r[[4L]])
+        cache$struct_scan <- list(cache$owner, r[[2L]], r[[4L]])
     }
     if (sums) r[[3L]] else r[[1L]]
 }
@@ -65,7 +62,7 @@ xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, se
 ## numeric matrix variables. Keep a distinct key from older serialized
 ## designs that cached full contrast matrices and column maps.
 xtx_struct_info <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "struct_cost", {
+    xtx_memo(attr(xtx_layout(d), "xtx_shared") %||% d$cache, "struct_cost", {
         list(width = .Call(C_xtx_struct_info, d))
     })
 }
@@ -102,7 +99,7 @@ xtx_struct_mult <- function(d, B) {
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.
 xtx_quad_sparse_rows <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
+    xtx_memo(attr(xtx_layout(d), "xtx_shared") %||% d$cache, "quad_sparse",
              .Call(C_xtx_contract_quad_sparse, d))
 }
 

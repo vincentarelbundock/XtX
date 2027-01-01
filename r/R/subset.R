@@ -126,28 +126,28 @@ xtx_rows <- function(x, rows, dup) {
         return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2)))
     }
     out <- x
+    out$alignment <- xtx_row_selection(x)
     out$n <- length(rows)
     if (identical(x$path, "dense")) {
         X <- x$dense
         att <- attributes(X)
+        att[["contrasts"]] <- x$contrasts
         Y <- X[rows, , drop = FALSE]
         for (nm in setdiff(names(att), c("dim", "dimnames"))) {
             attr(Y, nm) <- att[[nm]]
         }
         out["dense"] <- list(Y)
-        out$cache <- xtx_column_cache(NULL)
+        out$cache <- new.env(parent = emptyenv())
         return(out)
     }
-    vars <- x$vars
+    vars <- xtx_vars(x)
     att <- attributes(vars)
     new <- lapply(vars, xtx_var_rows, rows = rows)
     rn <- xtx_row_names(vars)
     att[["row.names"]] <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
     att[["xtx_repeated"]] <- if (dup) TRUE
     attributes(new) <- att
-    out$vars <- new
-    out$cache <- xtx_column_cache(new)
-    out
+    xtx_store_vars(out, new)
 }
 
 ## Rows of one prepared variable, keeping its attributes (factor levels,
