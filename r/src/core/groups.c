@@ -682,12 +682,9 @@ xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n
                         int cap, int **ids, int **first)
 {
     if (k < 1 || cap < 1 || cap > n) xtx_error("invalid number of cells");
-    int size = 1, *stride = (int *) xtx_alloc(k, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        if (levels[j] < 1) xtx_error("missing factor levels");
-        stride[j] = size;
-        size = size > cap / levels[j] ? 0 : size * levels[j];
-    }
+    xtx_partition *axes = xtx_alloc(k,sizeof(*axes));
+    for (int j = 0; j < k; j++) axes[j] = xtx_group_membership(codes[j],n,levels[j],0);
+    int size = xtx_grid_size(k,axes,cap);
     /* When the Cartesian product fits the search range, level codes
        provide a collision-free index. Allocate ids only for seen cells. */
     int *map = *ids;
@@ -697,12 +694,8 @@ xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n
     memset(slot, 0, size * sizeof(int));
     for (int i = 0; i < n; i++) {
         if (!(i & 65535) && xtx_check_interrupt) xtx_check_interrupt();
-        int key = 0;
-        for (int j = 0; j < k; j++) {
-            int code = codes[j][i];
-            if (code < 1 || code > levels[j]) return -2;
-            key += (code - 1) * stride[j];
-        }
+        int key = xtx_grid_index(k,axes,i);
+        if (key < 0) return -2;
         if (!slot[key]) {
             rows[m++] = i + 1;
             slot[key] = m;

@@ -1011,6 +1011,30 @@ int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, in
    1-based first row of each pattern.  n beyond INT_MAX is an error. */
 xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *const *dc,
 		       xtx_len n, double limit, int *map, int **first);
+/* A zero extent means that the full Cartesian product does not
+   fit. A positive extent proves that all partial indices fit in int. */
+static inline int xtx_grid_size(int k, const xtx_partition *axes, int cap)
+{
+    int size = 1;
+    for (int j = 0; j < k; j++) {
+        int levels = axes[j].domain;
+        if (levels < 1) xtx_error("missing factor levels");
+        size = size > cap / levels ? 0 : size * levels;
+    }
+    return size;
+}
+
+static inline int xtx_grid_index(int k, const xtx_partition *axes, xtx_len row)
+{
+    int index = 0;
+    while (k--) {
+        unsigned level = xtx_group_at(axes[k],row);
+        if (level >= (unsigned)axes[k].domain) return -1;
+        index = index*axes[k].domain + (int)level;
+    }
+    return index;
+}
+
 /* Group 1-based integer codes in first-appearance order. Use a direct
    lookup if the product of levels fits cap, otherwise hash as above.
    Supply n ints at *ids for row ids. With *ids NULL the product must
