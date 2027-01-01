@@ -1,23 +1,23 @@
 # What the consolidation removed
 
-At `fb426043`, XtX has **1,133 fewer maintained production lines than
-main**. The metadata work added **2,221** since `3d540ce7`, giving back
+At `6921e18c`, XtX has **1,202 fewer maintained production lines than
+main**. The metadata work added **2,152** since `3d540ce7`, giving back
 about two thirds of the earlier reduction. Retiring block capture
 simplified execution. Handling ownership, groups and direct blocks in
 both bindings accounts for much of the subsequent growth.
 
 ## Source count
 
-| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `fb426043` | Δ vs main | Δ vs start |
+| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `6921e18c` | Δ vs main | Δ vs start |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| C core | 19,624 | 18,783 | 19,187 | −437 | +404 |
-| R and native binding | 24,520 | 22,673 | 23,697 | −823 | +1,024 |
-| Python and native binding | 16,140 | 15,474 | 16,267 | +127 | +793 |
-| **Total** | **60,284** | **56,930** | **59,151** | **−1,133** | **+2,221** |
+| C core | 19,624 | 18,783 | 19,216 | −408 | +433 |
+| R and native binding | 24,520 | 22,673 | 23,654 | −866 | +981 |
+| Python and native binding | 16,140 | 15,474 | 16,212 | +72 | +738 |
+| **Total** | **60,284** | **56,930** | **59,082** | **−1,202** | **+2,152** |
 
 Direct tree comparisons with `git diff --no-renames --numstat` give
-12,593 additions and 13,726 deletions against main, or 3,745 additions
-and 1,524 deletions against the start. The [inventory](inventory.py)
+12,723 additions and 13,925 deletions against main, or 3,920 additions
+and 1,768 deletions against the start. The [inventory](inventory.py)
 counts physical lines including comments in `.c`, `.h`, `.R` and `.py`
 files immediately under `c/src`, `c/include`, `r/R`, `r/src`,
 `r/inst/include` and `python/src/XtX`. Nested synchronized copies, tests,
@@ -27,8 +27,10 @@ Nine deleted files account for 5,069 lines on main. These were the C
 fusion scheduler (1,459), R's two fuse and three graph files (2,276)
 and Python's recording, graph and compressed graph files (1,334).
 Their replacements also cost code. [reduce.c](../../../c/src/reduce.c)
-now contains 1,737 lines. Since the start, the R and Python block
-constructor files alone grew by 358 and 245 lines respectively.
+now contains 1,743 lines. Since the start, the R and Python block
+constructor files grew by 358 and 245 lines respectively. The two
+selected-projection commits (`04239e12` and `6921e18c`) removed a net
+92 lines across the core and bindings.
 
 ## Where execution is shared
 
@@ -65,12 +67,19 @@ constructor files alone grew by 358 and 245 lines respectively.
   in column order. Building sparse indices in both directions costs
   time and memory. A work estimate limits expensive combinations of
   supports. General contrasts and exact retries still need row entries.
-- **Selected products.** Local scores, indicator transpose products,
-  Grams and Gram diagonals can narrow the operand before accumulation.
-  `select_view` preserves order and repeats. It can skip unused terms or
-  point directly to numeric columns. A selected diagonal writes only
-  `k` values, but the position map still needs `p + 1` offsets and `k`
-  positions. Some structured readers need parent-width scratch too.
+- **Selected columns.** Local predictions, scores, indicator transpose
+  products, Grams and Gram diagonals can use `select_view` to skip unused
+  terms or point directly to numeric columns. A Gram diagonal squares
+  entries and bypasses the mapped linear score. It writes `k` values.
+  The map still uses `p + 1` offsets and `k` positions. Some structured
+  readers need parent-width scratch.
+- **Predictions.** Both bindings dropped local coefficient padding and
+  caches of rows containing omitted nonfinite entries. Repeated columns
+  keep separate coefficients. For example, summing `2^60, 1, -2^60`
+  first could erase a copy of the column. General row projections and
+  the prepared sparse loop share [`xtx_project_entries`](../../../c/include/xtx_arithmetic.h)
+  for compensation and exact replay. One loop handles one or many
+  coefficient vectors.
 - **QR shifts.** Local and remote structured designs share basis checks
   in [chol.c](../../../c/src/chol.c). A sample can suggest a shift.
   The terms and contrasts must support it, including separate indicators
@@ -80,16 +89,32 @@ constructor files alone grew by 358 and 245 lines respectively.
   invalidate the transform. QR can then correct the factor from the
   actual rows. Rank decisions and refinement remain separate.
 
+## Paths with distinct contracts
+
+- **Grouped sums.** `crossprod(g, X)` and `g.T @ X` use checked local
+  transpose products. A single group with `2^60, 1, -2^60` returns one.
+  Unweighted descriptive sums on plain inputs can follow the row order
+  of `rowsum()` or `np.add.at` and lose the unit. Weighted sums use checked
+  reductions. Scaled and combined designs may need the general
+  reader to finish each entry before summing. Keep the arithmetic
+  choice explicit in [R](../../../r/R/primitives.R) and
+  [Python](../../../python/src/XtX/_design.py).
+- **Host fallback.** [R](../../../r/R/subcols.R) still uses dense blocks
+  for unsupported selected projections and nondefault `matprod`.
+  It revisits rows with missing results to preserve base R's distinction
+  between `NA` and `NaN`. The remote R path still pads coefficients.
+  [Python](../../../python/src/XtX/_algebra.py) still uses dense blocks
+  for selected finiteness checks. Both bindings can collapse `V` in
+  `quadratic_diagonal(X, V)` when all selected positions refer to one
+  column and range checks allow it.
+
 ## Remaining deletions worth pursuing
 
-1. **Narrow predictions before multiplying.**
-   [R](../../../r/R/subcols.R) and [Python](../../../python/src/XtX/_algebra.py)
-   still pad coefficients to parent width, collapse repeats and repair
-   exceptional rows in dense blocks. Use the selected reader once it
-   handles repeated contributions and omitted nonfinite columns.
-   Grouped descriptive statistics can also allocate `G × p` before
-   returning `G × k`. Preserve their summation order and missing-value
-   rules when narrowing them.
+1. **Narrow descriptive sums.** [R](../../../r/R/statistic.R) can still
+   compute the parent's grouped or weighted totals before slicing.
+   Python does this for plain unweighted grouped selections. Avoid the
+   `G × p` temporary for `k` requested columns while preserving summation
+   order, empty groups and missing-value rules.
 2. **Choose the ordinary product form once.** R's `xtx_gram_parts` and
    Python's `_full_product` still classify simple weights and same-design
    products before C's `product_weight` and `same_parent` handle general
