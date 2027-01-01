@@ -50,8 +50,8 @@ local({
                  unname(crossprod(missing, c(0, 1, 1))))
 
     ## Every column has exact sum one regardless of the row order.
-    ## A BLAS reference can lose it. Scores preserve the residual,
-    ## while projection still uses the host's whole BLAS product.
+    ## A BLAS reference can lose it. Require the same exact unit from
+    ## both orientations, including the short final row panel.
     set.seed(16)
     A <- matrix(0, 133L, 8193L)
     for (j in seq_len(ncol(A))) A[sample(nrow(A), 3L), j] <- c(2^54, -2^54, 1)
@@ -63,7 +63,7 @@ local({
         target <- matrix(rep(c(1, -1), each = ncol(A)), ncol = 2L)
         expect_identical(unname(crossprod(design_matrix(A), Y)), target)
         expect_identical(unname(crossprod(design_matrix(A), design_matrix(Y))), target)
-        expect_identical(design_matrix(t(A)) %*% ones, unname(t(A) %*% ones))
+        expect_identical(design_matrix(t(A)) %*% ones, matrix(1, ncol(A)))
     }
 
     ## Respect an explicitly chosen accumulation order under cancellation.

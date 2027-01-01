@@ -69,3 +69,42 @@ local({
         if (.Machine$longdouble.digits > 53) expect_identical(result[2L, 1L], -h * h)
     }
 })
+
+## The same row can be a prediction or part of a larger expression.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    score <- function(X, b) {
+        z <- drop(X %*% b)
+        list(value = sum(z), positive = sum(1 * (0 < z)))
+    }
+    n <- 8195L
+    d <- data.frame(x = rep(1, n), f = factor(rep(c("a", "b"), length.out = n)))
+    D <- design_matrix(~ x + f, d)
+    M <- matrix(1, n, 3L)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        for (X in list(design_matrix(M), design_matrix(~ 0 + M, list(M = M)), D)) {
+            b <- c(2^60, 1, -2^60)
+            want <- if (identical(X, D)) ifelse(d$f == "b", 1, 2^60) else rep(1, n)
+            expect_identical(as.numeric(X %*% b), want)
+            step <- design_prepare(score, X)
+            expect_identical(step(b = b, outputs = "positive")$positive, as.double(n))
+            expect_identical(step(b = b)$positive, as.double(n))
+        }
+        X <- design_matrix(matrix(1, 1L, 3L))
+        b <- c(2^60, 1, -2^60)
+        expect_identical(design_prepare(score, X)(b = b)$value, 1)
+        ## A nonzero residual can also be missing a whole unit.
+        A <- design_matrix(matrix(1, 1L, 4L))
+        expect_identical(as.numeric(A %*% c(b, 4096)), 4097)
+        expect_identical(design_prepare(score, A)(b = c(b, 4096))$value, 4097)
+        bad <- matrix(c(1, NA_real_), 1L)
+        expect_identical(design_matrix(bad) %*% c(0, 0), bad %*% c(0, 0))
+        if (isTRUE(.Machine$longdouble.max.exp > .Machine$double.max.exp)) {
+            top <- .Machine$double.xmax
+            expect_identical(as.numeric(X %*% c(top, top, -top)), top)
+            expect_identical(as.numeric(design_matrix(matrix(.5, 1L, 2L)) %*% rep(2^-1074, 2L)), 2^-1074)
+        }
+    }
+})

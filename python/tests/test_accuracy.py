@@ -149,3 +149,37 @@ def test_opposite_products_preserve_intervening_unit(threads, n):
             np.testing.assert_array_equal(rhs[2], [-h*h, 1.])
     finally:
         XtX.options(**previous)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_projection_replays_cancellation(threads):
+    def score(X, b):
+        z = X @ b
+        return dict(value=np.sum(z), positive=np.sum(1. * (0 < z)))
+
+    old = XtX.options(threads=threads)
+    try:
+        n = 8195
+        M = np.ones((n, 3))
+        D = XtX.from_blocks([dict(names=["1"]), dict(names=["x"], values=[np.ones(n)]),
+                             dict(names=["b"], positions=[1], codes=np.arange(n) % 2)], n=n)
+        b = np.array([2.**60, 1., -2.**60])
+        for X in (XtX.from_array(M), D):
+            want = np.where(np.arange(n) % 2, 1., 2.**60) if X is D else np.ones(n)
+            np.testing.assert_array_equal(X @ b, want)
+            step = XtX.design_prepare(score, X)
+            assert step(b=b, outputs="positive")["positive"] == step(b=b)["positive"] == n
+        X = XtX.from_array(M[:1])
+        assert XtX.design_prepare(score, X)(b=b)["value"] == 1.
+        A = XtX.from_array(np.ones((1, 4)))
+        np.testing.assert_array_equal(A @ np.r_[b, 4096.], [4097.])
+        assert XtX.design_prepare(score, A)(b=np.r_[b, 4096.])["value"] == 4097.
+        bad = XtX.from_array(np.array([[1., np.nan]]))
+        np.testing.assert_array_equal(bad @ [0., 0.], [np.nan])
+        if np.finfo(np.longdouble).maxexp > 1024:
+            top = np.finfo(float).max
+            np.testing.assert_array_equal(X @ [top, top, -top], [top])
+            half = XtX.from_array(np.full((1, 2), .5))
+            np.testing.assert_array_equal(half @ np.full(2, 2.**-1074), [2.**-1074])
+    finally:
+        XtX.options(**old)

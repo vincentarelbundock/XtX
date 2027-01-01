@@ -210,14 +210,14 @@ xtx_matrix_term <- function(x) {
 xtx_dense_layout <- function(x) identical(x$path, "dense") || !is.null(xtx_matrix_term(x))
 
 ## A dense response matrix is the right design of a rectangular product.
-## Structured projections retain their design-order accumulation.
+## A single coefficient vector shares the projection with prepared calls.
 xtx_dense_product <- function(x, v, transpose) {
-    if (!is.double(v) || is.object(v) || !identical(getOption("matprod"), "default")) return(NULL)
-    if (!identical(x$path, "dense")) {
-        if (!transpose) return(NULL)
+    if (is.object(v) || !identical(getOption("matprod"), "default")) return(NULL)
+    if (!is.double(v) && (transpose || !is.integer(v))) return(NULL)
+    if (transpose && !identical(x$path, "dense")) {
         x <- xtx_matrix_term(x)
         if (is.null(x)) return(NULL)
-    }
+    } else if (xtx_is_comb(x)) return(NULL)
     if (!is.null(dim(v)) && !is.matrix(v)) return(NULL)
     if (is.matrix(v) && ncol(v) != 1L) {
         if (!transpose || !length(v)) return(NULL)

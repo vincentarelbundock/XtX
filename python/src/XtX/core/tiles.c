@@ -785,29 +785,6 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     return value;
 }
 
-/* Check a borrowed dense operand in parallel. Keep a single BLAS call
-   with the host's original shape so validation cannot regroup dot products.
-   A result check alone misses invalid entries skipped by a zero multiplier. */
-static int dense_projection(const xtx_row_design *d, const double *v, int threads, double *out)
-{
-    const double *X = d->matrix;
-    int n = (int)d->n, p = d->p;
-    xtx_len size = d->n*p;
-    int t, T = xtx_reduce_threads(threads,size,size,0), ok = 1;
-    if (!d->validated) {
-#ifdef _OPENMP
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(&:ok)
-#endif
-        for (t = 0; t < T; t++) {
-            xtx_len start = xtx_chunk_start(size,T,t,1);
-            ok &= xtx_core_all_finite(X+start,xtx_chunk_start(size,T,t+1,1)-start);
-        }
-        if (!ok) return 0;
-    }
-    xtx_dgemv("N",n,p,1,X,n,v,1,0,out,1);
-    return xtx_core_all_finite(out,n);
-}
-
 double xtx_tile_weighted(const void *ctx, xtx_len first, int m, const double *eta,
                        const double *q, double *g, double *h)
 {
@@ -877,7 +854,7 @@ typedef struct {
     int groups;
     double **out;
     xtx_row_selection use;
-    unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX];
+    unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
@@ -1252,6 +1229,66 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
     return 1;
 }
 
+/* A projection and a transpose product are both dot products. During
+   the column scan accumulate the sum of absolute contributions in the
+   expression buffer. The first-order dot error estimate is
+   (terms+2)*epsilon times this sum. Repeat a row in wide arithmetic
+   when that estimate threatens half the significand (relative error
+   sqrt(epsilon)), or when products may have underflowed. This also
+   catches a nonfinite partial sum from finite inputs. */
+ROW_TARGETS
+static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_row_input *b,
+                         xtx_len first, int m, double *restrict z, double *restrict magnitude)
+{
+    int terms = x->columns ? x->active : d->p;
+    xtx_zero(z,m);
+    xtx_zero(magnitude,m);
+    for (int t = 0; t < terms; t++) {
+        const row_column *c = x->columns ? x->columns+t : NULL;
+        int col = c ? c->col : t;
+        const double *u = c ? c->value : d->matrix+t*d->n;
+        if (u) u += first;
+        if (!c || !c->index) {
+            double v = b->real ? b->real[col] : b->integer[col];
+            if (u) {
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd
+#endif
+                for (int i = 0; i < m; i++) {
+                    double term = u[i]*v;
+                    z[i] += term;
+                    magnitude[i] += fabs(term);
+                }
+            } else for (int i = 0; i < m; i++) {
+                z[i] += v;
+                magnitude[i] += fabs(v);
+            }
+        } else for (int i = 0; i < m; i++) {
+            int k = c->index[i]-c->full;
+            if (k < 0) continue;
+            double v = b->real ? b->real[col+k] : b->integer[col+k];
+            double term = u ? u[i]*v : v;
+            z[i] += term;
+            magnitude[i] += fabs(term);
+        }
+    }
+    double tol = (terms+2.0)*sqrt(DBL_EPSILON);
+    for (int i = 0; i < m; i++) {
+        if (fabs(z[i]) > tol*magnitude[i] + terms*DBL_MIN) continue;
+        long double sum = 0, error = 0;
+        for (int t = 0; t < terms; t++) {
+            const row_column *c = x->columns ? x->columns+t : NULL;
+            int k = c && c->index ? c->index[i]-c->full : 0;
+            if (k < 0) continue;
+            int col = c ? c->col+k : t;
+            const double *u = c ? c->value : d->matrix+t*d->n;
+            double v = b->real ? b->real[col] : b->integer[col];
+            add_term(&sum,&error,(u ? (long double)u[first+i] : 1)*v);
+        }
+        z[i] = (double)(sum+error);
+    }
+}
+
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
                           double *tmp, const double **v)
 {
@@ -1266,47 +1303,29 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
             const xtx_row_design *d = p->design+a;
-            if (x->columns && op == XTX_EXPR_ETA) {
+            if (op == XTX_EXPR_ETA && p->zero[j]) {
+                /* A zero starting vector cannot cancel. Borrowed dense
+                   values still have to be checked, including 0 * NaN. */
+                if (d->matrix && !d->validated) for (int k = 0; k < d->p; k++)
+                    if (!xtx_core_all_finite(d->matrix+first+k*d->n,m)) return 0;
                 xtx_zero(z,m);
-                for (int t = 0; t < x->active; t++) {
-                    const row_column *c = x->columns+t;
-                    if (!c->index) {
-                        double val = coef->real ? coef->real[c->col] : coef->integer[c->col];
-                        if (c->value) {
-                            const double *num = c->value+first;
-                            for (int i = 0; i < m; i++) z[i] += num[i]*val;
-                        } else for (int i = 0; i < m; i++) z[i] += val;
-                    } else if (coef->real && !c->value) {
-                        const double *beta = coef->real+c->col;
-                        for (int i = 0; i < m; i++) {
-                            int k = c->index[i]-c->full;
-                            if (k >= 0) z[i] += beta[k];
-                        }
-                    } else for (int i = 0; i < m; i++) {
-                        int k = c->index[i]-c->full;
-                        if (k >= 0) z[i] += (c->value ? c->value[first+i] : 1) *
-                            (coef->real ? coef->real[c->col+k] : coef->integer[c->col+k]);
-                    }
-                }
-            } else if (op == XTX_EXPR_ETA && d->matrix) {
-                xtx_zero(z,m);
-                for (int k = 0; k < d->p; k++) {
-                    const double *col = d->matrix+first+k*d->n;
-                    double beta = coef->real ? coef->real[k] : coef->integer[k];
-                    for (int i = 0; i < m; i++) z[i] += col[i]*beta;
-                }
+                continue;
+            }
+            if (op == XTX_EXPR_ETA && (x->columns || d->matrix)) {
+                project_rows(d,x,coef,first,m,z,tmp+p->nodes*m);
             } else for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*p->design[a].p;
                 if (op == XTX_EXPR_QUAD) {
                     z[i] = xtx_quad_row(x->index+start,x->value+start,x->count[i],coef->real,p->design[a].p);
                     continue;
                 }
-                double sum = 0;
+                long double sum = 0, error = 0;
                 for (int t = 0; t < x->count[i]; t++) {
                     int k = x->index[start+t];
-                    sum += x->value[start+t] * (coef->real ? coef->real[k] : coef->integer[k]);
+                    add_term(&sum,&error,(long double)x->value[start+t] *
+                             (coef->real ? coef->real[k] : coef->integer[k]));
                 }
-                z[i] = sum;
+                z[i] = (double)(sum+error);
             }
         } else if (op == XTX_EXPR_INPUT) {
             const xtx_row_input *column = &p->columns[a];
@@ -1652,15 +1671,20 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 width *= width;
             }
             if (x->length != width) return 0;
-            if (x->real && !xtx_core_all_finite(x->real,x->length)) return 0;
-            if (x->integer) for (int i = 0; i < d[a].p; i++) if (x->integer[i] == INT_MIN) return 0;
+            if (op == XTX_EXPR_QUAD) {
+                if (!xtx_core_all_finite(x->real,width)) return 0;
+            } else if (x->real) {
+                double lo, hi;
+                if (!xtx_core_range_scan(x->real,width,&lo,&hi)) return 0;
+                p.zero[j] = hi == 0;
+            } else {
+                p.zero[j] = 1;
+                for (int i = 0; i < d[a].p; i++) {
+                    if (x->integer[i] == INT_MIN) return 0;
+                    if (x->integer[i]) p.zero[j] = 0;
+                }
+            }
         }
-    }
-    /* Select BLAS from the operands of a complete primitive. Keep each
-       dense dot product whole even when validation used several workers. */
-    if (!codes && nr == 1 && nodes == 1 && n <= INT_MAX && out[0]) {
-        if (results[1] == XTX_ROW_OUTPUT && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix && columns[ops[2]].real)
-            return dense_projection(d+ops[1],columns[ops[2]].real,threads,out[0]);
     }
     /* Divide the same scratch space among the program's instructions.
        Use the full program shape so selecting outputs keeps row boundaries. */
@@ -1668,8 +1692,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (d[j].p >= PTRDIFF_MAX-width) return 0;
         width += d[j].p;
     }
-    int block = xtx_block_rows(1+width,XTX_BLAS_PANEL);
-    if (block > EXPR_VALUES/nodes) block = EXPR_VALUES/nodes;
+    /* A lone dense projection streams its columns. No row panel is stored. */
+    int stream = !codes && nr == 1 && results[1] == XTX_ROW_OUTPUT &&
+                 nodes == 1 && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix;
+    int block = stream ? EXPR_VALUES : xtx_block_rows(1+width,XTX_BLAS_PANEL);
+    /* All projections can reuse a single vector of absolute sums. */
+    int slots = nodes;
+    for (int j = 0; j < nodes; j++) if (ops[3*j] == XTX_EXPR_ETA) { slots++; break; }
+    if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
     p.paired = can_pair_products();
     if (!codes) for (int j = 0; j < nd; j++) {
