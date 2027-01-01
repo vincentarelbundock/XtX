@@ -63,6 +63,21 @@ by whole columns and reused 17 accumulators per worker. Each call checked
 the grouping codes 40,000 times in total. These observations describe
 the work performed. Faster implementations can make different choices.
 
+## Checking shared group codes
+
+[The prepared example](group_validation.R) computes Xᵀu, Xᵀw and
+Xᵀ(u + w) with 40,000 rows, eight columns and 17 groups. At one and
+four threads, requesting all three answers used to check 120,000
+codes. After the [change](results/group-validation.tsv) it checks
+40,000. Two scores went from 80,000 checks to 40,000. A single score
+still checks 40,000. A second call with fresh inputs repeated the
+checks. Nothing about a borrowed buffer is trusted across calls.
+
+The two direct scores still read 640,000 design entries. The computed
+response still needs a row pass. The counters establish reduced work
+in validation only. Every answer matched the exact integer reference
+and the common outputs stayed unchanged as we added more scores.
+
 ## Reproducing the counts
 
 Use a fresh archive under `.arch/study` and run [probe.py](probe.py) **before**
@@ -81,6 +96,7 @@ make -C "$build" sync
 out=$(mktemp -d "$build/layout.XXXXXX")
 for t in 1 4; do
     export XTX_THREADS=$t OMP_NUM_THREADS=$t OPENBLAS_NUM_THREADS=$t MKL_NUM_THREADS=$t
+    R_LIBS="$build/lib" Rscript --vanilla "$here/group_validation.R"
     XTX_PROBE_LAYOUT="$out/r$t" R_LIBS="$build/lib" \
         Rscript --vanilla "$here/support.R" 2>"$out/r$t.routes"
     XTX_PROBE_LAYOUT="$out/py$t" "$py" "$here/support.py" 2>"$out/py$t.routes"
