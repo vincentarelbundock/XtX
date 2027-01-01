@@ -82,3 +82,31 @@ def test_multiple_responses_with_bounded_conversion_and_exact_cancellation(monke
     assert_array_equal(d.T @ response, expected)
     cols = [2, 4, 0, 0]
     assert_array_equal(d[:, cols].T @ response, expected[cols])
+
+
+def test_overflowing_gram_preserves_repaired_cells_and_selected_score():
+    def products(X, u, w):
+        return dict(score=X.T @ u, gram=X.T @ (w[:, None] * X))
+
+    # Disjoint columns isolate overflow, cancellation, and underflow.
+    # Each last-column pair and triple is half a quantum. The rounded
+    # leaves and their corrections are zero, but the exact sum is q.
+    q = 2.**-1074
+    X = XtX.from_array(np.array([[2., 0., 0.], [0., 1., 0.], [0., 1., 0.],
+                                 [0., 1., 0.], [0., 0., .5], [0., 0., .5]], order="F"))
+    u = np.array([.5, 2.**100, 1., -2.**100, q, q])
+    w = np.array([np.finfo(float).max, 2.**100, 1., -2.**100, 2*q, 2*q])
+    assert_array_equal(X.T @ (w[:, None] * X), np.diag([np.inf, 1., q]))
+    assert_array_equal(X.T @ u, [1., 1., q])
+    step = XtX.design_prepare(products, X, rows=("u", "w"), coefficients=None)
+    before = step(u=u, w=w, outputs="score")["score"]
+    assert_array_equal(before, [1., 1., q])
+    for requested in ("gram", ("score", "gram"), ("gram", "score")):
+        with pytest.raises(ValueError, match="non-finite|overflow"):
+            step(u=u, w=w, outputs=requested)
+        assert step(u=u, w=w, outputs="score")["score"].tobytes() == before.tobytes()
+    safe = w.copy()
+    safe[0] = .25
+    both = step(u=u, w=safe)
+    assert_array_equal(both["gram"], np.diag([1., 1., q]))
+    assert both["score"].tobytes() == before.tobytes()

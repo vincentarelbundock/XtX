@@ -83,3 +83,35 @@ local({
     expect_identical(as.vector(X %*% cbind(b, -b)), numeric(6L))
     expect_identical(as.vector(quadratic_diagonal(X, diag(b))), numeric(3L))
 })
+
+local({
+    old <- options(xtx.threads = 1L, matprod = "default")
+    on.exit(options(old))
+    products <- function(X, u, w) {
+        list(score = crossprod(X, u), gram = crossprod(X, X * w))
+    }
+    ## Disjoint columns isolate overflow, cancellation, and underflow.
+    ## Each last-column pair and triple is half a quantum. The rounded
+    ## leaves and their corrections are zero, but the exact sum is q.
+    q <- 2^-1074
+    X <- design_matrix(cbind(c(2, 0, 0, 0, 0, 0), c(0, 1, 1, 1, 0, 0),
+                             c(0, 0, 0, 0, .5, .5)))
+    u <- c(.5, 2^100, 1, -2^100, q, q)
+    w <- c(.Machine$double.xmax, 2^100, 1, -2^100, 2*q, 2*q)
+    safe <- replace(w, 1L, .25)
+    step <- design_prepare(products, X, rows = c("u", "w"), coefficients = NULL)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        expect_identical(unname(crossprod(X, X * w)), diag(c(Inf, 1, q)))
+        expect_identical(as.vector(crossprod(X, u)), c(1, 1, q))
+        before <- step(u = u, w = w, outputs = "score")
+        expect_identical(as.vector(before$score), c(1, 1, q))
+        for (requested in list("gram", c("score", "gram"), c("gram", "score"))) {
+            expect_error(step(u = u, w = w, outputs = requested), "non-finite|overflow")
+            expect_true(identical(step(u = u, w = w, outputs = "score"), before, num.eq = FALSE))
+        }
+        both <- step(u = u, w = safe)
+        expect_identical(unname(both$gram), diag(c(1, 1, q)))
+        expect_true(identical(both$score, before$score, num.eq = FALSE))
+    }
+})
