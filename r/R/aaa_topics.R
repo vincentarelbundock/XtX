@@ -4,9 +4,9 @@
 
 #' Base R methods on a design
 #'
-#' A `design_matrix` works with the usual base R functions for matrices,
-#' which compute from the factor codes and numeric variables without
-#' forming the dense matrix `X`.
+#' Designs from [design_matrix()] and [design_blocks()] support the
+#' usual base R functions for matrices. Products can read the numeric
+#' columns and factor codes directly, without forming the dense matrix `X`.
 #'
 #' @section Products and sums:
 #' * `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix.
@@ -24,14 +24,13 @@
 #'   the same rows, in the same order (the same data): `crossprod(x, y)` is
 #'   the cross-Gram `X'Z`, from the rows of the two designs, without
 #'   forming either.
-#' * `crossprod(x, weights = w)` computes `X'WX` with `W = diag(w)`.
-#'   `crossprod(x, y, weights = w)` computes `X'WY`. Supply one numeric weight
-#'   per row, of either sign. Pass `weights` by name because
-#'   `crossprod(x, w)` computes `t(X) %*% w`. For a numeric response
-#'   `y`, use `crossprod(w * x, y)`. For two designs, `crossprod(x, w * y)`
-#'   scales the rows of `y`. If `y` combines two designs, scaling its
-#'   parts separately can change rounding. [design_prepare()] can
-#'   compute several products together.
+#' * `crossprod(x, x * w)` computes `X'WX` with `W = diag(w)`. Use
+#'   `crossprod(x, y * w)` for `X'WY`. Both expressions also work on
+#'   ordinary matrices. Supply one numeric weight per row, of either sign.
+#'   For designs, the named argument `weights = w` also applies row weights.
+#'   `crossprod(x, w)` computes `t(X) %*% w`. If `y` combines two designs,
+#'   scaling its parts separately can change rounding. [design_prepare()]
+#'   can compute several products together.
 #' * `crossprod(x[, i], x[, j], weights = w)` computes a block of `X'WX`.
 #'   In memory XtX computes the requested column pairs directly, keeping
 #'   the order and repeats in `i` and `j`. On a remote design it selects
@@ -131,8 +130,9 @@
 #' `x[i, j]` selects the rows, then the columns.
 #'
 #' @section Dense and sparse matrices:
-#' `as.matrix(x)` returns the dense matrix, identical bit for bit to
-#' [stats::model.matrix()]. `as(x, "CsparseMatrix")` (or
+#' `as.matrix(x)` returns the dense matrix. For a formula, it matches
+#' [stats::model.matrix()] bit for bit. For [design_blocks()] and `cbind()`
+#' the columns follow the supplied order. `as(x, "CsparseMatrix")` (or
 #' `as(x, "dgCMatrix")`) builds a column-compressed sparse matrix without
 #' forming the dense one, from each row's non-zero entries (in time
 #' proportional to their number): it is identical to converting
@@ -148,12 +148,16 @@
 #' Scores and Gram products keep each response and weight with its row.
 #'
 #' @section QR decomposition:
-#' `qr(x)` decomposes a `design_matrix` as `X P = Q R` without forming the
-#' dense matrix `X` or the `n` by `p` matrix `Q`. It returns an object of
+#' `qr(x)` decomposes a design as `X P = Q R`. It usually works from
+#' products of columns and leaves `Q` implicit. It returns an object of
 #' class `c("xtx_qr", "qr")`, which the usual base R functions accept:
 #' `qr.coef()`, `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`,
 #' `qr.R()` and `solve()`. This gives least squares coefficients, fitted values and
 #' residuals at the cost of a few passes over the rows.
+#'
+#' A local factorization keeps the values it used. It shares columns
+#' owned by the design and copies borrowed values and row scales. A remote
+#' factorization can query the source again, so keep the source unchanged.
 #'
 #' **Method.** `R` is the Cholesky factor of `X'X`, computed by
 #' `crossprod(x)` without forming `X`. Columns are pivoted as in
@@ -168,24 +172,29 @@
 #' equations and are then refined from the residuals `y - X b`, each step
 #' costing one `x %*% b` and one `crossprod(x, r)`. Refinement recovers
 #' the accuracy that the normal equations lose on badly conditioned
-#' designs. When `X'X` is badly conditioned and numeric variables are far
-#' from zero (`x + 1e7`), the values of `R` come from the `X'X` of the
-#' design with those variables centered, when that is an exact linear
-#' transform `X T` of the design (`R` is then `R~ T^-1`). A dense design whose
-#' first column is all ones has its other columns centered on their means
-#' (weighted by the squared row scales).
-#' When `X'X` has lost too many digits even so (nearly collinear columns,
-#' powers of a variable), one or two more passes over the rows correct `R` for
-#' the few columns concerned, whatever the other columns, such as the levels of
-#' a factor: `R`, and the standard errors that `chol2inv(qr.R(q))` gives, then
-#' have the accuracy of a Householder QR, and so has the choice of the columns
-#' kept. A pass costs about as much as `qr.coef()` with a response per such
-#' column; other designs cost nothing more. For a remote design, `X'X` and `X'y` are sums
-#' computed by the database. A sample of 2000 rows supplies candidate shifts.
-#' The terms must establish an exact change of basis for every row. If a
-#' required lower-order term is missing, the design stays unshifted and
-#' correction can require extra queries. As with a centered design, the
-#' coefficients are refined from these sums. When the design is still badly
+#' designs.
+#'
+#' **Centering.** A numeric variable far from zero (`x + 1e7`) can make
+#' `X'X` ill-conditioned. XtX can factor a centered design `X T` and
+#' undo the change of basis to recover `R`. In memory and on a database,
+#' a sample can suggest a shift. The columns must support the shift for
+#' every possible level, including levels absent from the sample.
+#' For example, replacing `x` by `x - a` in `x * indicator` subtracts
+#' `a * indicator`. The design must already represent that indicator
+#' in earlier columns. XtX checks the actual encodings, including those
+#' supplied to [design_blocks()]. If the check fails, it keeps the
+#' original columns. For a dense design starting with a column of ones,
+#' the shifts are column means weighted by the squared row scales.
+#'
+#' When `X'X` has lost too many digits, as with nearly collinear columns
+#' or high powers of a variable, one or two extra passes over the rows
+#' can correct `R` for the affected columns. This also improves standard
+#' errors computed from `chol2inv(qr.R(q))`. A pass costs about as much as
+#' `qr.coef()` with one response per affected column.
+#'
+#' For a remote design the database computes `X'X` and `X'y`,
+#' and a sample of up to 2000 rows supplies candidate shifts. XtX refines
+#' the coefficients from these sums. When the design is still badly
 #' conditioned, each pass that corrects `R` is a query, and the coefficients
 #' are refined from the rows, with one query per step.
 #'
@@ -366,14 +375,20 @@
 #' groups and weighted, in one query.
 #'
 #' @section Matrices of columns:
-#' `cbind()` binds columns of one design, and designs, side by side:
-#' `Z <- cbind(D, y = with(D, y))`. In memory, numeric and logical
-#' results are dense designs, preserving weighted product dispatch.
-#' Remote results are columns and require no query. A design enters by
-#' its columns, one per factor level (in memory, by its dense matrix), so
-#' `crossprod(D)` remains the faster product for a design with many levels.
-#' `cbind()` of a grouping is an error. `rbind()` of designs in memory is the
-#' matrix of their rows; it is an error for remote ones.
+#' `Z <- cbind(D, y)` adds a column to a design. In memory, bind
+#' designs, numeric or logical vectors and matrices in the same row order.
+#' A scalar supplies a constant column. The result is a design. Factor
+#' codes and contrasts can stay compact alongside numeric columns, even
+#' when selections repeat or reorder columns. For example,
+#' `crossprod(Z, Z * w)` includes the products with the new column.
+#' Keep the original formula design to apply its coding to new data.
+#'
+#' To add indicators for a local grouping, use it as `codes` in
+#' [design_blocks()] and bind that design. Passing the grouping itself to
+#' `cbind()` is an error. `rbind()` returns the dense matrix of the rows.
+#'
+#' On a database, `cbind()` combines columns of one remote design without
+#' running a query. `rbind()` requires local data.
 #'
 #' A remote `Z` has the algebra of the matrix in memory, with the same names:
 #' * `crossprod(Z)`, `crossprod(Z, X)`, `crossprod(Z, D)`, `crossprod(D, Z)`,
@@ -390,8 +405,8 @@
 #' computed again by each query that reads it, so many such steps in a row
 #' make long queries.
 #'
-#' Columns of different designs do not combine (a subset `D[i, ]` is another
-#' design). SQL `NULL` is `NA` and IEEE `NaN` is `NaN`, with R's rules.
+#' Remote columns must belong to the same design. A row subset `D[i, ]`
+#' is a separate design. SQL `NULL` is `NA` and IEEE `NaN` is `NaN`.
 #' Remote values are doubles: a comparison sums to a double, and
 #' `as.vector()` returns it as 0 and 1. Sums over many rows can differ from
 #' R's in the last bits. Remote rows have no order: `x[i]` with numbers is
@@ -541,8 +556,10 @@
 #' @return `%*%` and `crossprod()`: base R matrices. `colSums()` and
 #'   `colMeans()`: a vector with one value per column; `rowSums()` and
 #'   `rowMeans()`: one value per row (for a remote design, a column).
-#'   Arithmetic, `x[i, ]` and `x[, j]`: a design. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
-#'   row and column names of `as.matrix(x)`.
+#'   Arithmetic, `x[i, ]` and `x[, j]` give a design. `cbind()` with a
+#'   local design and numeric columns returns a design. With remote
+#'   columns it returns a remote column. `as(x, "CsparseMatrix")` gives
+#'   a `dgCMatrix` with the row and column names of `as.matrix(x)`.
 #'   `qr()`: An object of class `c("xtx_qr", "qr")`: a list with `design`
 #'   (`x`), `R` (the `p` by `p` upper triangular factor, columns in pivoted
 #'   order), `rank`, `pivot`, `tol`, and `qr` and `qraux` for base R's

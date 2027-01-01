@@ -18,9 +18,8 @@
 #' values of one or more key variables: integer codes `1..G`, one per level
 #' of the key. Grouped sums, lookups of a value per group and crosstabs then
 #' work from the codes, in memory and on a remote design (see
-#' [design_matrix()]) with the same code and the same results. A grouping is
-#' the `n x G` indicator matrix of its groups, and the operators of base R
-#' work on it as on that matrix, without forming it (see the section on algebra with groupings):
+#' [design_matrix()]). A grouping acts like the `n x G` matrix of indicators
+#' for its groups. The operators of base R work directly on the codes.
 #'
 #' * `design_statistic(x, "sum", by = g)`, or `crossprod(g, x)`: the sums of
 #'   the columns of `x` (a design, without forming it, or columns) within
@@ -47,7 +46,9 @@
 #'     yet known).}
 #'   \item{`design`}{The source design, or `NULL` for a plain matrix or data frame.}
 #' }
-#' Treat it as read-only.
+#' Treat it as read-only. To use these groups as predictor columns, pass
+#' a local grouping as `codes` to [design_blocks()]. Several blocks can
+#' share the same grouping and give its levels different encodings.
 #'
 #' @section Levels and their order:
 #' The groups are the combinations of key values that occur in the rows of

@@ -40,8 +40,9 @@ Use \code{NULL} for a function without projections.}
 
 \item{rows}{Names of row inputs supplied at each evaluation.}
 
-\item{X}{A numeric matrix, an unscaled local design, or a DuckDB design.
-For several designs, use a named list with the same rows in each design.
+\item{X}{A numeric matrix, an unscaled local design from \code{\link[=design_matrix]{design_matrix()}}
+or \code{\link[=design_blocks]{design_blocks()}}, or a DuckDB design. For several designs, use a
+named list with the same rows in the same order in each design.
 DuckDB designs must share a connection and source. Use only local inputs
 in \code{design_own()}. A binding or \code{design_prepare()} also accepts its result.}
 
@@ -66,9 +67,9 @@ The evaluator returns a named list of numbers, vectors and matrices.
 A single score is a vector. With \code{by} alone, \code{keys} comes first and the
 first dimension of each result indexes groups. A local grouping keeps
 the order of its levels, including empty groups. Its \code{keys} are a vector
-for one key or a data frame for several. The evaluator snapshots the
-codes once at binding. Independent inputs align by position. For row
-selections of one design, use the same selection for grouping and
+for one key or a data frame for several. The evaluator retains the
+group codes and level order at binding. Independent inputs align by
+position. When selecting rows, use the same selection for grouping and
 binding, or supply keys by position.
 }
 \description{
@@ -83,10 +84,11 @@ value per row for fixed and changing row inputs. XtX takes a snapshot
 of local designs and fixed inputs. For DuckDB, use numeric source
 column names or simple column references and keep the source available.
 
-When several functions use the same local data, call \code{design_own()}
-once and pass the result as \code{X} to each binding. This copies and checks
-the designs and snapshots the fixed inputs once. You can supply additional
-fixed inputs under new names and choose a different \code{by} at each binding.
+A local binding can share private design columns. It copies borrowed
+values and fixed inputs. To reuse one snapshot across several functions,
+call \code{design_own()} once and pass the result as \code{X} to each binding.
+You can supply additional fixed inputs under new names and choose a
+different \code{by} at each binding.
 Each function must declare all supplied designs and fixed inputs.
 Arithmetic and finite values are checked for the requested results.
 

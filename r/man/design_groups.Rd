@@ -78,9 +78,8 @@ A \emph{grouping} gives each row of a design the number of its group, from the
 values of one or more key variables: integer codes \verb{1..G}, one per level
 of the key. Grouped sums, lookups of a value per group and crosstabs then
 work from the codes, in memory and on a remote design (see
-\code{\link[=design_matrix]{design_matrix()}}) with the same code and the same results. A grouping is
-the \verb{n x G} indicator matrix of its groups, and the operators of base R
-work on it as on that matrix, without forming it (see the section on algebra with groupings):
+\code{\link[=design_matrix]{design_matrix()}}). A grouping acts like the \verb{n x G} matrix of indicators
+for its groups. The operators of base R work directly on the codes.
 }
 \details{
 \itemize{
@@ -111,7 +110,9 @@ the values of the key in each group, in code order (row \code{l} is group
 yet known).}
 \item{\code{design}}{The source design, or \code{NULL} for a plain matrix or data frame.}
 }
-Treat it as read-only.
+Treat it as read-only. To use these groups as predictor columns, pass
+a local grouping as \code{codes} to \code{\link[=design_blocks]{design_blocks()}}. Several blocks can
+share the same grouping and give its levels different encodings.
 }
 
 \section{Levels and their order}{

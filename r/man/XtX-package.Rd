@@ -11,11 +11,14 @@ Builds model matrices that are identical, bit for bit, to those of
 without forming the dense matrix.
 }
 \details{
-\code{\link[=design_matrix]{design_matrix()}} builds the design. \code{\link[=design_matrices]{design_matrices()}} aligns it
-with the response, weights and offset. \code{\link[=design_prepare]{design_prepare()}} shares work
-across products, predictions and reductions. Reusing a design with
-\code{\link[=gram_operator]{gram_operator()}} reuses its layout when weights change.
-For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
+\code{\link[=design_matrix]{design_matrix()}} builds a design from a formula. \code{\link[=design_matrices]{design_matrices()}}
+aligns it with the response, weights and offset. \code{\link[=design_blocks]{design_blocks()}}
+builds columns from numeric vectors, factor codes or \code{\link[=design_groups]{design_groups()}}.
+Both kinds of design support \link[=design_methods]{ordinary matrix operations}.
+
+\code{\link[=design_prepare]{design_prepare()}} shares work across products, predictions and
+reductions. Reusing a design with \code{\link[=gram_operator]{gram_operator()}} reuses its layout
+when weights change. For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
 }
 \section{Options}{
 

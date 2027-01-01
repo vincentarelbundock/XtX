@@ -27,6 +27,7 @@ import pandas as pd
 import XtX
 from formulaic import model_matrix
 
+_ = XtX.options(threads=1)
 rng = np.random.default_rng(1)
 n = 2000
 d = pd.DataFrame({
@@ -78,15 +79,7 @@ Rows with a missing value are left out of new data too, so there can be fewer pr
 
 If the formula calls functions of your own, pass them again: `get_model_matrix(new, context={"f": f})`.
 
-*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] makes a design from a numeric matrix, which has the same operations but saves nothing. It returns a design as it is, so a function can call it on any input. #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] makes one from the codes of factors and numeric columns:
-
-```python
-levels, codes = np.unique(d["educ"].to_numpy(dtype=str), return_inverse=True)
-XtX.from_blocks([
-    {"names": ["Intercept"]},
-    {"names": ["graduate", "school"], "positions": [1, 2], "codes": codes},
-], n=n)
-```
+*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] wraps a dense numeric matrix and returns an existing design unchanged. If you have group codes and numeric columns, #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] can build a compact design. See #link("#columns-from-groups")[Columns from groups].
 
 == Data frames
 
@@ -215,6 +208,41 @@ Groups are sorted: numbers by value, and text with upper case before lower case.
 
 To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 
+== Columns from groups
+
+Suppose the college group's slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.
+
+```python
+edu = XtX.design_groups(d, "educ")
+h = d["hours"].to_numpy()
+edu.T @ np.column_stack([np.ones(n), h, h**2])
+```
+
+The same grouping that gave the counts and sums now supplies two indicators and a contrast. `positions` selects the indicators. `encoding` gives the multiplier of `h` in each group. Python counts positions and raw codes from 0. Pass the grouping itself as `codes=edu` because `edu.codes` counts from 1.
+
+```python
+B = XtX.from_blocks([
+    dict(names=["intercept"]),
+    dict(names=["graduate", "school"], codes=edu, positions=[1, 2]),
+    dict(names=["hours:contrast"], codes=edu, values=[h], encoding=[[0], [1], [-1]]),
+], n=n)
+B = XtX.column_stack([B, d["hours"]])
+```
+
+Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.
+
+```python
+grad = (d["educ"] == "graduate").to_numpy(dtype=float)
+school = (d["educ"] == "school").to_numpy(dtype=float)
+X = np.column_stack([np.ones(n), grad, school, h * (grad - school), h])
+s = np.where(h < 38, -1.0, 1.0)
+est = XtX.qr(B).coef(y)
+np.testing.assert_array_equal(np.asarray(B), X)
+np.testing.assert_allclose(B.T @ (s[:, None] * B), X.T @ (s[:, None] * X))
+np.testing.assert_allclose(est, np.linalg.lstsq(X, y, rcond=None)[0])
+pd.Series(est, index=B.columns).round(3)
+```
+
 = Rows, columns and scales
 
 Each of these gives a design:
@@ -231,7 +259,9 @@ Each of these gives a design:
 
 They have the operations of this page, with two exceptions. A selection of columns or a combination has no `column()`, `to_sparse()` or `to_formulaic()`, and its groupings are made from `D`. A scaled design has no `to_formulaic()`.
 
-A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`; other weights go on either side. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
+A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`. Other weights go on either side. A combination holds at most two designs.
+
+#link("reference/python/XtX.column_stack.html")[`XtX.column_stack([D, y])`] adds numeric columns to a local design while keeping its factor codes. Keep the original `model_spec` for new data. Use `np.column_stack([D, y])` for a dense matrix. #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column and also returns a dense matrix.
 
 = In your own functions
 

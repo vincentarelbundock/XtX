@@ -88,14 +88,11 @@ if the formula learns transformations from the prototype.}
 }
 \value{
 With a reader or Arrow input, a replayable stream for \code{\link[=design_reduce]{design_reduce()}}.
-With \code{output = "design"} for other inputs, a design matrix object; with \code{"plan"}, a
-reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
-design gives its terms, with the \code{predvars} attribute that fixes the
-parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
-data. XtX copies model-frame vectors. A matrix or matrix-valued term
-can share storage with its source. Keep it stable during each call.
-A local QR factorization, Gram operator or prepared function captures
-the values it needs for future calls.
+For other inputs, \code{output = "design"} gives a design object,
+\code{"plan"} gives a reusable specification and \code{"matrix"} gives a base R
+matrix. For a formula design, \code{terms()} gives the terms with the
+\code{predvars} attribute that fixes transformations such as \code{\link[stats:poly]{stats::poly()}}
+to the training data.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
@@ -106,9 +103,10 @@ dense matrix is built by \code{\link[=as.matrix]{as.matrix()}}, and algebra such
 \code{design \%*\% beta} runs directly on the variables.
 }
 \details{
-See \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
-offset on the same rows, and \code{\link[=design_prepare]{design_prepare()}} to compute several
-products of one design together.
+Use \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
+offset on the same rows. With numeric columns and group codes already
+in hand, \code{\link[=design_blocks]{design_blocks()}} builds a local design without a formula.
+Use \code{\link[=design_prepare]{design_prepare()}} to compute several products together.
 
 For a formula, \code{as.matrix(design_matrix(f, d))} is identical to
 \code{stats::model.matrix(f, d)} in the strict sense of
@@ -123,6 +121,18 @@ The options of the package (\code{xtx.threads}, \code{xtx.dedup}, \code{xtx.stru
 and those of remote designs) are listed, with their defaults, in the
 section Options of \link{XtX-package}.
 }
+\section{Storage in memory}{
+
+XtX keeps private copies of model-frame vectors. A matrix or matrix-valued
+term can share storage with its source. An in-place change to that source
+can affect later products. Keep it stable during each call.
+
+A local QR factorization, \code{\link[=gram_operator]{gram_operator()}} or \code{\link[=design_prepare]{design_prepare()}} keeps
+the values it needs for future calls. It can share private columns and
+copies borrowed values. Use \code{\link[=design_own]{design_own()}} to take a single snapshot
+for several prepared functions.
+}
+
 \section{Reusing a design or a fitted model on new data}{
 
 \code{design_matrix(fit, newdata = batch)} builds the model matrix of new data

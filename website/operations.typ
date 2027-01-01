@@ -25,7 +25,7 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
   [Weights on the same rows], [`design_matrices(y ~ x * f, d, weights = w)$weights`], [`D.column("w")`],
   [Some rows of the data], [`design_matrices(y ~ x * f, d, subset = x > 0)$x`], [`model_matrix("~ x * f", d[d.x > 0], materializer=M)`],
   [Numeric matrix], [`design_matrix(X)`], [`XtX.from_array(X)`],
-  [Factor codes, no formula], [none], [`XtX.from_blocks(blocks, n=n)`],
+  [Factor codes, no formula], [`design_blocks(blocks, n = n)`], [`XtX.from_blocks(blocks, n=n)`],
   [New data], [`design_matrix(D, new)`], [`D.model_spec.get_model_matrix(new)`],
   [New data, fitted model], [`design_matrix(fit, newdata = new)`], [none],
   [Coding, kept for later], [`design_matrix(D, output = "plan")`], [`D.model_spec`],
@@ -175,7 +175,7 @@ Neither language has these for a remote design: rows by number, new values of va
 = What differs behind the same call
 
 - *Formulas.* R follows `model.matrix()`, and Python formulaic's `model_matrix()`. The names of the columns differ (`fb` and `f[T.b]`), and so do the transformations: `splines::ns()` in R, `bs()` and `cr()` in Python.
-- *Counting.* Batches, columns and the argument `groups` count from 1 in R and from 0 in Python. The `codes` of a grouping start at 1 in both.
+- *Counting.* Batches, columns, the argument `groups` and raw block codes count from 1 in R and from 0 in Python. Grouping objects use one-based codes in both languages. Pass the grouping itself to `codes` as in the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples.
 - *Missing results.* `NA` in R is `nan` in Python.
 - *Arrays by group.* `crossprod()` with `by` gives a $p times p times G$ array in R and a $(G, p, p)$ array in Python.
 - *Names of groups.* For a design in memory, Python finds the names in `by` and in the key of `design_groups()` among all the variables of the data. R finds those of the key among the variables of the formula, and `by` holds values or a grouping.

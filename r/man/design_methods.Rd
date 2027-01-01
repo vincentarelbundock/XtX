@@ -300,8 +300,10 @@ expression in a lazy SQL projection.}
 \code{\%*\%} and \code{crossprod()}: base R matrices. \code{colSums()} and
 \code{colMeans()}: a vector with one value per column; \code{rowSums()} and
 \code{rowMeans()}: one value per row (for a remote design, a column).
-Arithmetic, \code{x[i, ]} and \code{x[, j]}: a design. \code{as(x, "CsparseMatrix")}: a \code{dgCMatrix} with the
-row and column names of \code{as.matrix(x)}.
+Arithmetic, \code{x[i, ]} and \code{x[, j]} give a design. \code{cbind()} with a
+local design and numeric columns returns a design. With remote
+columns it returns a remote column. \code{as(x, "CsparseMatrix")} gives
+a \code{dgCMatrix} with the row and column names of \code{as.matrix(x)}.
 \code{qr()}: An object of class \code{c("xtx_qr", "qr")}: a list with \code{design}
 (\code{x}), \code{R} (the \code{p} by \code{p} upper triangular factor, columns in pivoted
 order), \code{rank}, \code{pivot}, \code{tol}, and \code{qr} and \code{qraux} for base R's
@@ -319,9 +321,9 @@ with the rows and columns of \code{data}. \code{as.vector()}: a double vector
 number, two for \code{range()}, a logical value for \code{any()} and \code{all()}.
 }
 \description{
-A \code{design_matrix} works with the usual base R functions for matrices,
-which compute from the factor codes and numeric variables without
-forming the dense matrix \code{X}.
+Designs from \code{\link[=design_matrix]{design_matrix()}} and \code{\link[=design_blocks]{design_blocks()}} support the
+usual base R functions for matrices. Products can read the numeric
+columns and factor codes directly, without forming the dense matrix \code{X}.
 }
 \section{Products and sums}{
 
@@ -341,14 +343,13 @@ see \link[=design_methods]{qr()}. \code{y} can be a design of another formula on
 the same rows, in the same order (the same data): \code{crossprod(x, y)} is
 the cross-Gram \verb{X'Z}, from the rows of the two designs, without
 forming either.
-\item \code{crossprod(x, weights = w)} computes \verb{X'WX} with \code{W = diag(w)}.
-\code{crossprod(x, y, weights = w)} computes \verb{X'WY}. Supply one numeric weight
-per row, of either sign. Pass \code{weights} by name because
-\code{crossprod(x, w)} computes \code{t(X) \%*\% w}. For a numeric response
-\code{y}, use \code{crossprod(w * x, y)}. For two designs, \code{crossprod(x, w * y)}
-scales the rows of \code{y}. If \code{y} combines two designs, scaling its
-parts separately can change rounding. \code{\link[=design_prepare]{design_prepare()}} can
-compute several products together.
+\item \code{crossprod(x, x * w)} computes \verb{X'WX} with \code{W = diag(w)}. Use
+\code{crossprod(x, y * w)} for \verb{X'WY}. Both expressions also work on
+ordinary matrices. Supply one numeric weight per row, of either sign.
+For designs, the named argument \code{weights = w} also applies row weights.
+\code{crossprod(x, w)} computes \code{t(X) \%*\% w}. If \code{y} combines two designs,
+scaling its parts separately can change rounding. \code{\link[=design_prepare]{design_prepare()}}
+can compute several products together.
 \item \code{crossprod(x[, i], x[, j], weights = w)} computes a block of \verb{X'WX}.
 In memory XtX computes the requested column pairs directly, keeping
 the order and repeats in \code{i} and \code{j}. On a remote design it selects
@@ -456,8 +457,9 @@ negative integers (repeats allowed), a logical vector or column names.
 
 \section{Dense and sparse matrices}{
 
-\code{as.matrix(x)} returns the dense matrix, identical bit for bit to
-\code{\link[stats:model.matrix]{stats::model.matrix()}}. \code{as(x, "CsparseMatrix")} (or
+\code{as.matrix(x)} returns the dense matrix. For a formula, it matches
+\code{\link[stats:model.matrix]{stats::model.matrix()}} bit for bit. For \code{\link[=design_blocks]{design_blocks()}} and \code{cbind()}
+the columns follow the supplied order. \code{as(x, "CsparseMatrix")} (or
 \code{as(x, "dgCMatrix")}) builds a column-compressed sparse matrix without
 forming the dense one, from each row's non-zero entries (in time
 proportional to their number): it is identical to converting
@@ -477,12 +479,16 @@ Scores and Gram products keep each response and weight with its row.
 
 \section{QR decomposition}{
 
-\code{qr(x)} decomposes a \code{design_matrix} as \verb{X P = Q R} without forming the
-dense matrix \code{X} or the \code{n} by \code{p} matrix \code{Q}. It returns an object of
+\code{qr(x)} decomposes a design as \verb{X P = Q R}. It usually works from
+products of columns and leaves \code{Q} implicit. It returns an object of
 class \code{c("xtx_qr", "qr")}, which the usual base R functions accept:
 \code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()}, \code{qr.Q()},
 \code{qr.R()} and \code{solve()}. This gives least squares coefficients, fitted values and
 residuals at the cost of a few passes over the rows.
+
+A local factorization keeps the values it used. It shares columns
+owned by the design and copies borrowed values and row scales. A remote
+factorization can query the source again, so keep the source unchanged.
 
 \strong{Method.} \code{R} is the Cholesky factor of \verb{X'X}, computed by
 \code{crossprod(x)} without forming \code{X}. Columns are pivoted as in
@@ -497,24 +503,29 @@ the data (one product with \code{x} per block of columns). \code{Q} is
 equations and are then refined from the residuals \verb{y - X b}, each step
 costing one \code{x \%*\% b} and one \code{crossprod(x, r)}. Refinement recovers
 the accuracy that the normal equations lose on badly conditioned
-designs. When \verb{X'X} is badly conditioned and numeric variables are far
-from zero (\code{x + 1e7}), the values of \code{R} come from the \verb{X'X} of the
-design with those variables centered, when that is an exact linear
-transform \verb{X T} of the design (\code{R} is then \code{R~ T^-1}). A dense design whose
-first column is all ones has its other columns centered on their means
-(weighted by the squared row scales).
-When \verb{X'X} has lost too many digits even so (nearly collinear columns,
-powers of a variable), one or two more passes over the rows correct \code{R} for
-the few columns concerned, whatever the other columns, such as the levels of
-a factor: \code{R}, and the standard errors that \code{chol2inv(qr.R(q))} gives, then
-have the accuracy of a Householder QR, and so has the choice of the columns
-kept. A pass costs about as much as \code{qr.coef()} with a response per such
-column; other designs cost nothing more. For a remote design, \verb{X'X} and \verb{X'y} are sums
-computed by the database. A sample of 2000 rows supplies candidate shifts.
-The terms must establish an exact change of basis for every row. If a
-required lower-order term is missing, the design stays unshifted and
-correction can require extra queries. As with a centered design, the
-coefficients are refined from these sums. When the design is still badly
+designs.
+
+\strong{Centering.} A numeric variable far from zero (\code{x + 1e7}) can make
+\verb{X'X} ill-conditioned. XtX can factor a centered design \verb{X T} and
+undo the change of basis to recover \code{R}. In memory and on a database,
+a sample can suggest a shift. The columns must support the shift for
+every possible level, including levels absent from the sample.
+For example, replacing \code{x} by \code{x - a} in \code{x * indicator} subtracts
+\code{a * indicator}. The design must already represent that indicator
+in earlier columns. XtX checks the actual encodings, including those
+supplied to \code{\link[=design_blocks]{design_blocks()}}. If the check fails, it keeps the
+original columns. For a dense design starting with a column of ones,
+the shifts are column means weighted by the squared row scales.
+
+When \verb{X'X} has lost too many digits, as with nearly collinear columns
+or high powers of a variable, one or two extra passes over the rows
+can correct \code{R} for the affected columns. This also improves standard
+errors computed from \code{chol2inv(qr.R(q))}. A pass costs about as much as
+\code{qr.coef()} with one response per affected column.
+
+For a remote design the database computes \verb{X'X} and \verb{X'y},
+and a sample of up to 2000 rows supplies candidate shifts. XtX refines
+the coefficients from these sums. When the design is still badly
 conditioned, each pass that corrects \code{R} is a query, and the coefficients
 are refined from the rows, with one query per step.
 
@@ -705,14 +716,20 @@ groups and weighted, in one query.
 
 \section{Matrices of columns}{
 
-\code{cbind()} binds columns of one design, and designs, side by side:
-\code{Z <- cbind(D, y = with(D, y))}. In memory, numeric and logical
-results are dense designs, preserving weighted product dispatch.
-Remote results are columns and require no query. A design enters by
-its columns, one per factor level (in memory, by its dense matrix), so
-\code{crossprod(D)} remains the faster product for a design with many levels.
-\code{cbind()} of a grouping is an error. \code{rbind()} of designs in memory is the
-matrix of their rows; it is an error for remote ones.
+\code{Z <- cbind(D, y)} adds a column to a design. In memory, bind
+designs, numeric or logical vectors and matrices in the same row order.
+A scalar supplies a constant column. The result is a design. Factor
+codes and contrasts can stay compact alongside numeric columns, even
+when selections repeat or reorder columns. For example,
+\code{crossprod(Z, Z * w)} includes the products with the new column.
+Keep the original formula design to apply its coding to new data.
+
+To add indicators for a local grouping, use it as \code{codes} in
+\code{\link[=design_blocks]{design_blocks()}} and bind that design. Passing the grouping itself to
+\code{cbind()} is an error. \code{rbind()} returns the dense matrix of the rows.
+
+On a database, \code{cbind()} combines columns of one remote design without
+running a query. \code{rbind()} requires local data.
 
 A remote \code{Z} has the algebra of the matrix in memory, with the same names:
 \itemize{
@@ -731,8 +748,8 @@ is \code{Z - g \%*\% design_statistic(Z, "mean", by = g)}. A remote column is
 computed again by each query that reads it, so many such steps in a row
 make long queries.
 
-Columns of different designs do not combine (a subset \code{D[i, ]} is another
-design). SQL \code{NULL} is \code{NA} and IEEE \code{NaN} is \code{NaN}, with R's rules.
+Remote columns must belong to the same design. A row subset \code{D[i, ]}
+is a separate design. SQL \code{NULL} is \code{NA} and IEEE \code{NaN} is \code{NaN}.
 Remote values are doubles: a comparison sums to a double, and
 \code{as.vector()} returns it as 0 and 1. Sums over many rows can differ from
 R's in the last bits. Remote rows have no order: \code{x[i]} with numbers is

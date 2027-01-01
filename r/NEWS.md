@@ -5,6 +5,9 @@
   pass a function to `design_prepare()`, or use `design_compile()` to bind
   it to several datasets. `design_explain(step, outputs = NULL)` inspects
   the bound function without running a database query.
+* `design_blocks()` builds a local design from numeric vectors, factor
+  codes or a `design_groups()` grouping. Use the same grouping for
+  indicators, contrasts and interactions without expanding the factors.
 * `design_own(X, fixed = list())` takes a local snapshot that multiple
   prepared functions can share. This avoids copying a borrowed matrix
   at every binding.
@@ -14,10 +17,13 @@
   Database arithmetic depends on the database engine.
 * Internal layouts have changed. Recreate saved designs, groupings and
   compiled functions from earlier versions before reusing them.
-* Local and remote QR check which interaction terms allow centering.
-  A local factorization keeps the numerical rows it used.
-* Binding numeric columns to a local design with `cbind()` keeps design
-  dispatch for weighted products. `tcrossprod()` rejects unused arguments.
+* Local and remote QR check the encodings of interaction terms before
+  centering. A local factorization shares private design columns and
+  copies borrowed values.
+* `cbind()` can add numeric columns to a local design while retaining
+  factor codes, contrasts and the order of repeated column selections.
+  The result supports weighted products. `tcrossprod()` rejects unused
+  arguments.
 * Prepared functions share identical reductions across output names.
   Local products can reuse level lookups and sums for factor interactions.
 * The default thread count follows changes in the processor count

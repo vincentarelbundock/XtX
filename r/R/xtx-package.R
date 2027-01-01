@@ -38,11 +38,14 @@
 #' [stats::model.matrix()], faster, and offers algebra on the design
 #' without forming the dense matrix.
 #'
-#' [design_matrix()] builds the design. [design_matrices()] aligns it
-#' with the response, weights and offset. [design_prepare()] shares work
-#' across products, predictions and reductions. Reusing a design with
-#' [gram_operator()] reuses its layout when weights change.
-#' For streamed data see [design_reduce()].
+#' [design_matrix()] builds a design from a formula. [design_matrices()]
+#' aligns it with the response, weights and offset. [design_blocks()]
+#' builds columns from numeric vectors, factor codes or [design_groups()].
+#' Both kinds of design support [ordinary matrix operations][design_methods].
+#'
+#' [design_prepare()] shares work across products, predictions and
+#' reductions. Reusing a design with [gram_operator()] reuses its layout
+#' when weights change. For streamed data see [design_reduce()].
 #'
 #' @section Options:
 #' The options of the package, set with [options()] as in

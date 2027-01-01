@@ -166,23 +166,40 @@ xtx_block_select <- function(term, cols) {
 #'   * `encoding` supplies a numeric matrix of contrasts in place of
 #'     `positions`. Each row corresponds to one code. All contrast columns
 #'     are used, each multiplied by the columns of `values` in order.
-#' @param n Input row count. Required unless `valid` is supplied.
-#' @param valid Optional logical vector selecting input rows. Retained
-#'   codes must be present. The row names record the selected positions.
-#' @return A local design with the columns in `blocks` in order. Reuse
-#'   the same vectors across blocks to let the design share their storage.
+#' @param n Row count before selection. Required unless `valid` is supplied.
+#' @param valid Optional logical vector selecting input rows. Every retained
+#'   row must have a code in each coded block. When supplied, the row names
+#'   record the selected positions.
+#' @details
+#' Supply all inputs in the same row order. Integer codes start at 1.
+#' For a factor, the encoding rows follow its levels. For a grouping `g`,
+#' they follow `g$levels`. Use the same grouping in several blocks to
+#' share its codes while changing the meaning of each output column.
+#'
+#' The design has no formula. For new observations, supply new blocks
+#' with the same coding. To learn transformations on training data and
+#' apply them to new data, use [design_matrix()] with a formula.
+#' @return A local design with the columns in `blocks` in order. See
+#'   [design_methods] for products, QR decomposition and column binding.
 #' @examples
-#' x <- c(2, 3, 7)
-#' f <- factor(c("A", "B", "C"))
+#' x <- c(2, 3, 7, 4, 8, 1)
+#' f <- factor(rep(c("A", "B", "C"), 2))
+#' g <- design_groups(data.frame(f), "f")
+#' crossprod(g, cbind(count = 1, x = x, x2 = x^2))
+#'
+#' ## Two indicators and a contrast that multiplies x by 0, 1 or -1.
 #' D <- design_blocks(list(
 #'     list(names = "(Intercept)"),
 #'     list(names = "x", values = list(x)),
-#'     list(names = c("fB", "fC"), codes = f, positions = 2:3),
-#'     list(names = c("x:fB", "x:fC"), values = list(x), codes = f, positions = 2:3)
-#' ), n = 3)
+#'     list(names = c("fB", "fC"), codes = g, positions = 2:3),
+#'     list(names = "x:contrast", codes = g, values = list(x),
+#'          encoding = matrix(c(0, 1, -1)))
+#' ), n = length(x))
 #' as.matrix(D)
 #' D %*% seq_len(ncol(D))
-#' crossprod(D, D * c(2, -1, 3))
+#' w <- c(2, -1, 3, 0, 1, -2)
+#' crossprod(D, D * w)
+#' qr(D)$rank
 #' @export
 design_blocks <- function(blocks, n = NULL, valid = NULL) {
     if (!is.list(blocks) || is.object(blocks)) stop("`blocks` must be a list.")

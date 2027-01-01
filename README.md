@@ -46,7 +46,7 @@ evaluate(b = numeric(ncol(D)))
 evaluate(b = unname(coef(mod)), outputs = "loss")
 ```
 
-The [guide for R](https://vincentarelbundock.github.io/XtX/r.html) covers least squares, groups, databases and the other operations.
+Already have factor codes? [Build columns from groups](https://vincentarelbundock.github.io/XtX/r.html#columns-from-groups) with `design_blocks()`. R counts raw codes and column positions from 1. Use `cbind(D, y)` to add a numeric column while keeping the factor codes.
 
 ## Python
 
@@ -105,7 +105,7 @@ initial = evaluate(b=np.zeros(D.p))
 trial = evaluate(b=beta, outputs="loss")
 ```
 
-The [guide for Python](https://vincentarelbundock.github.io/XtX/python.html) covers least squares, groups, databases and the other operations.
+[Build columns from groups](https://vincentarelbundock.github.io/XtX/python.html#columns-from-groups) with `XtX.from_blocks()`. Python counts raw codes and column positions from 0. Both languages accept a grouping directly as `codes`. Use `XtX.column_stack([D, y])` to add a numeric column while keeping the factor codes.
 
 ## Reusing a calculation
 

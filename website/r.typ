@@ -8,7 +8,7 @@
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-options(width = 82)
+options(width = 82, xtx.threads = 1L)
 ```
 ]
 
@@ -43,7 +43,7 @@ d$wage <- 10 + 0.2 * d$hours + 5 * (d$educ == "graduate") + rnorm(n, sd = 3)
 
 = Making a design
 
-#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$. It does not copy the columns: code that changes values in place, such as `set()` or `:=` on some rows of a `data.table`, changes an existing design too.
+#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. The design represents $X$ by its variables and factor encodings. XtX copies the vectors of the model frame. A matrix or matrix-valued term can share its source's storage. Keep it unchanged during each call.
 
 ```r
 D <- design_matrix(wage ~ hours * educ, d)
@@ -72,7 +72,7 @@ D_new <- design_matrix(fit, newdata = new)
 
 When new data come in many batches, prepare the coding once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, new)` for each batch.
 
-*From a matrix.* `design_matrix(X)` makes a design from a numeric matrix, which has the same operations but saves nothing.
+*Without a formula.* `design_matrix(X)` wraps a dense numeric matrix. If you have group codes and numeric columns, #link("reference/r/design_blocks.html")[`design_blocks()`] can build a compact design. See #link("#columns-from-groups")[Columns from groups].
 
 = Products
 
@@ -176,6 +176,44 @@ Groups are sorted: numbers by value, factors in the order of their levels, and t
 
 To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 
+== Columns from groups
+
+Suppose the college group's slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.
+
+```r
+edu <- design_groups(d, "educ")
+h <- d$hours
+crossprod(edu, cbind(count = 1, hours = h, hours2 = h^2))
+```
+
+The same grouping that gave the counts and sums now supplies two indicators and a contrast. `positions` selects the indicators. `encoding` gives the multiplier of `h` in each group. R counts both positions and raw codes from 1.
+
+```r
+B <- design_blocks(list(
+    list(names = "intercept"),
+    list(names = c("graduate", "school"), codes = edu, positions = 2:3),
+    list(names = "hours:contrast", codes = edu, values = list(h),
+         encoding = matrix(c(0, 1, -1)))
+), n = n)
+B <- cbind(B, hours = h)
+```
+
+Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.
+
+```r
+grad <- d$educ == "graduate"
+school <- d$educ == "school"
+X <- cbind(1, grad, school, h * (grad - school), h)
+s <- ifelse(h < 38, -1, 1)
+est <- qr.coef(qr(B), d$wage)
+stopifnot(
+    identical(unname(as.matrix(B)), unname(X)),
+    all.equal(unname(crossprod(B, B * s)), unname(crossprod(X, X * s))),
+    all.equal(unname(est), unname(qr.coef(qr(X), d$wage)))
+)
+round(est, 3)
+```
+
 = Rows, columns and scales
 
 Each of these gives a design:
@@ -191,7 +229,9 @@ Each of these gives a design:
   [`within(D, hours <- 0)`], [new values of variables],
 )
 
-They have the operations of this page, except that `within()` and new data need a design without scale or combination. A combination holds at most two designs. Three functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, `cbind(D, y)` adds columns, and `rbind(D1, D2)` puts the rows of two designs together.
+`cbind(D, y)` adds numeric columns to a local design while keeping its factor codes. Selections can reorder or repeat columns. Keep the original formula design for `within()` and prediction on new data. A combination holds at most two designs.
+
+#link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column. It returns a dense matrix, as does `rbind(D1, D2)`.
 
 = Several results at once
 
@@ -301,6 +341,5 @@ DBI::dbDisconnect(con, shutdown = TRUE)
 
 = What the R package does not have
 
-- A design from factor codes, without a formula (`from_blocks()` in Python).
 - The rows of a query without a view.
 - Formulas other than those of R. The Python package uses formulaic, whose column names and transformations differ, so that the same formula can give another matrix.

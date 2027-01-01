@@ -15,7 +15,7 @@ This page describes how `XtX` is built, for readers who want to know where a res
 
 A model matrix is highly redundant. A factor with 1,000 levels fills 999 columns, but each row holds one integer code. The package keeps that compact description (factor codes, numeric variables, contrast matrices and the layout of the columns) and computes with it.
 
-+ *The design describes the columns.* A formula fixes their order, factor levels and contrasts. The observations supply the codes and numbers. Owned values can share validation results. Borrowed values can change between calls.
++ *The design describes the columns.* A formula or a list of blocks fixes their order, factor levels and contrasts. The observations supply the codes and numbers. Owned values can share validation results. Borrowed values can change between calls.
 + *A function describes the calculation.* Use ordinary calls for a single product. For repeated calculations, `design_compile()` records the mathematical operations once. Bind them to the design and request the outputs needed at each call.
 + *The rows determine where the work runs.* In memory, both routes use the C core. For database tables and Parquet files, XtX generates SQL. When an operation needs local rows, `design_reduce()` supplies batches.
 
@@ -25,7 +25,7 @@ A model matrix is highly redundant. A factor with 1,000 levels fills 999 columns
   columns: (auto, 1fr, auto),
   [*Layer*], [*Role*], [*Source*],
   [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
-  [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
+  [Design], [Column layout, factor encodings and numeric storage], [`r/R/design_matrix.R`, `r/R/blocks.R`, `r/src/modelmatrix.c`, `python/src/XtX/_blocks.py`, `python/src/XtX/_structure.py`],
   [Kernels], [Local products from factor codes and numeric columns. R and Python share the C core.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/reduce.c`, `c/src/rows.c`, `c/src/contract.c`],
   [Row programs], [Function compilation, binding and reductions], [`r/R/prepared.R`, `r/R/prepared_function.R`, `python/src/XtX/_prepared.py`, `c/src/plan.c`, `c/src/reduce.c`, `c/src/sqltext.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
@@ -35,6 +35,10 @@ A model matrix is highly redundant. A factor with 1,000 levels fills 999 columns
 )
 
 = Designs
+
+*Columns from groups.* A grouping answers which group each row belongs to. An encoding answers which numbers go in that group's columns. One grouping can supply both indicator columns and a contrast multiplied by hours, as in the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples. Equal group names or counts alone give no evidence that the same rows belong to each group.
+
+`design_blocks()` and `XtX.from_blocks()` supply that layout directly. The formula interfaces build the same kind of layout. Adding numeric columns with `cbind()` or `XtX.column_stack()` keeps the existing factor codes. A product can then read the codes and apply each encoding separately.
 
 *Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. The first design runs the installed `stats:::model.matrix.default()`, whatever its text, in an environment where its call to C returns what the C routine would have received (`r/R/prep.R`). A check on a small example confirms this. If it fails, a warning says so, and a design made from a formula is a dense matrix. `model.frame.default()` is patched at its first use, to avoid copies of the data (`r/R/frame.R`). If the installed code is not the code the patch was written for, the function of stats is used instead.
 

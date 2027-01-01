@@ -13,9 +13,10 @@
 #'
 #' The arguments mean what they mean in [stats::model.frame()]: `weights`,
 #' `offset` and `subset` are expressions evaluated in `data`, then in the
-#' environment of the formula. Unused factor levels are dropped. No model
-#' frame is returned, and in memory no column is copied when no row is
-#' omitted.
+#' environment of the formula. Unused factor levels are dropped.
+#' The result omits the model frame. In memory the design keeps private
+#' copies of model-frame vectors. Matrix terms may share their source's
+#' storage, as in [design_matrix()].
 #'
 #' With remote data (a database connection with `table`, or Parquet paths), the
 #' rows stay in the database: `x` is a remote design, and `y`, `weights` and

@@ -7,9 +7,10 @@
 #' dense matrix is built by [as.matrix()], and algebra such as
 #' `design %*% beta` runs directly on the variables.
 #'
-#' See [design_matrices()] to get the design, response, weights and
-#' offset on the same rows, and [design_prepare()] to compute several
-#' products of one design together.
+#' Use [design_matrices()] to get the design, response, weights and
+#' offset on the same rows. With numeric columns and group codes already
+#' in hand, [design_blocks()] builds a local design without a formula.
+#' Use [design_prepare()] to compute several products together.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a
 #'   fitted model of a class that has a [design_parts()] method: any other
@@ -68,14 +69,21 @@
 #'   is then an error, unless `object` is a fitted model.
 #'
 #' @return With a reader or Arrow input, a replayable stream for [design_reduce()].
-#'   With `output = "design"` for other inputs, a design matrix object; with `"plan"`, a
-#'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
-#'   design gives its terms, with the `predvars` attribute that fixes the
-#'   parameters of transformations such as [stats::poly()] to the training
-#'   data. XtX copies model-frame vectors. A matrix or matrix-valued term
-#'   can share storage with its source. Keep it stable during each call.
-#'   A local QR factorization, Gram operator or prepared function captures
-#'   the values it needs for future calls.
+#'   For other inputs, `output = "design"` gives a design object,
+#'   `"plan"` gives a reusable specification and `"matrix"` gives a base R
+#'   matrix. For a formula design, `terms()` gives the terms with the
+#'   `predvars` attribute that fixes transformations such as [stats::poly()]
+#'   to the training data.
+#'
+#' @section Storage in memory:
+#' XtX keeps private copies of model-frame vectors. A matrix or matrix-valued
+#' term can share storage with its source. An in-place change to that source
+#' can affect later products. Keep it stable during each call.
+#'
+#' A local QR factorization, [gram_operator()] or [design_prepare()] keeps
+#' the values it needs for future calls. It can share private columns and
+#' copies borrowed values. Use [design_own()] to take a single snapshot
+#' for several prepared functions.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data

@@ -69,9 +69,10 @@ that is needed.
 \details{
 The arguments mean what they mean in \code{\link[stats:model.frame]{stats::model.frame()}}: \code{weights},
 \code{offset} and \code{subset} are expressions evaluated in \code{data}, then in the
-environment of the formula. Unused factor levels are dropped. No model
-frame is returned, and in memory no column is copied when no row is
-omitted.
+environment of the formula. Unused factor levels are dropped.
+The result omits the model frame. In memory the design keeps private
+copies of model-frame vectors. Matrix terms may share their source's
+storage, as in \code{\link[=design_matrix]{design_matrix()}}.
 
 With remote data (a database connection with \code{table}, or Parquet paths), the
 rows stay in the database: \code{x} is a remote design, and \code{y}, \code{weights} and

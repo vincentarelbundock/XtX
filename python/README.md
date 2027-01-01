@@ -115,6 +115,25 @@ meat = clustered(b=beta)["meat"]
 | Factor codes and numeric columns | `XtX.from_blocks(...)` | no |
 | A design, and its data in batches | `XtX.from_batches(D, read, n_chunks=...)` | yes |
 
+One grouping can supply several blocks. Here the first two columns
+indicate group membership and the next two give a separate slope for
+each group.
+
+```python
+g = XtX.design_groups(d, "group")
+B = XtX.from_blocks([
+    dict(names=["a", "b"], codes=g),
+    dict(names=["a:x", "b:x"], codes=g, values=[d["x"]]),
+], n=len(d))
+B.T @ B
+```
+
+Pass `g` directly. Its `g.codes` count from 1, while `from_blocks()`
+counts raw codes and column positions from 0. `XtX.column_stack([B, y])`
+adds a numeric column while keeping the group codes. The
+[guide](https://vincentarelbundock.github.io/XtX/python.html#columns-from-groups)
+shows how to give one grouping different encodings.
+
 The data decide where the rows stay. Those of a DuckDB table, a query or Parquet files stay there, and the database computes the products:
 
 ```python
