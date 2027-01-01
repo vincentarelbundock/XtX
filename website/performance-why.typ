@@ -76,12 +76,11 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 - *Weights applied once.* In $X^top W X$, each block is multiplied by the weights on one side only. The product then proceeds in strips of 32 columns over the upper triangle.
 - *Responses side by side.* With several responses, the sums of one level are next to each other in memory.
 - *Vector instructions.* On x86-64 Linux, XtX picks AVX2 and FMA versions of some loops at run time when the processor has them.
-- *Accuracy at low cost.* Long sums carry their rounding error along. Slower, wider arithmetic runs again only for results that need it.
+- *Check each result.* If a local product might have lost too many digits, XtX can repeat just that sum with compensation or exact arithmetic.
 
 = Use several threads
 
 - *Rows or columns in parallel.* Threads work on separate blocks of rows, or on separate columns of the result.
-- *No copies for grouped sums.* When summing several columns by group, each thread writes its own columns of the result. There is nothing to merge.
 - *Threads only when they pay.* A thread is added only if it has enough work (8,192 units by default) and if merging its results costs less than the work it takes over.
 - *Limited extra memory.* The private totals of all threads stay below 256 MiB.
 - *No competition with BLAS.* BLAS runs on one thread while XtX uses several.

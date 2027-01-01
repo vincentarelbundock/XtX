@@ -22,7 +22,7 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 `XtX` keeps a design instead: a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. From the design, it computes cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C code.
 
 - *Fast.* The work and the memory grow with the codes and the numeric variables, not with the full matrix. The gain is largest on models with many factors and smallest on those with few factors or none. #link("explorer/index.html")[Performance] compares `XtX` with base R and NumPy by operation, design and size.
-- *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python (with #link("python.html#differences-from-formulaic")[one exception] for narrow integers and `float32`).
+- *Dense matrices.* With local data, `as.matrix()` matches R's `model.matrix()`. In Python, `np.asarray()` matches formulaic's `model_matrix()`, with #link("python.html#differences-from-formulaic")[one exception] for narrow integers and `float32`.
 - *In or out of core.* The data can be a data frame, Parquet files or a database table. The database then computes the products, and the rows stay there. See #link("out-of-core.html")[Out-of-core data].
 
 Start with the guide for your language:
@@ -76,7 +76,7 @@ se <- sqrt(quadratic_diagonal(D, V))
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
 D_new <- design_matrix(fit, newdata = newdata) # a fitted model's columns on new data
 
-c(matrix = identical(as.matrix(D), X),          # bit for bit
+c(matrix = identical(as.matrix(D), X, num.eq = FALSE),  # includes signed zeros
   crossprod = all.equal(crossprod(D), crossprod(X)))  # up to rounding
 ```
   ]
@@ -99,7 +99,7 @@ e = d.y.to_numpy() - yhat
 S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
 D_new = D.model_spec.get_model_matrix(d[:5])  # the same columns on new data
 
-np.array_equal(np.asarray(D), X.to_numpy())   # bit for bit
+np.array_equal(np.asarray(D), X.to_numpy())   # exact values in this example
 np.allclose(D.crossprod(), X.T @ X)           # up to rounding
 ```
   ]
@@ -112,10 +112,11 @@ The guides start with the installation, and the #link("recipes.html")[recipes] w
 #table(
   columns: (auto, 1fr),
   align: (left, left),
-  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads (the dense fill does not depend on it). In Python, `np.asarray(D)` has the same bits and column names as formulaic's `model_matrix()`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same dtypes and model spec. The exception is deliberate: interactions of narrow integer or `float32` columns are computed in float64, so that they neither wrap around nor lose digits.],
+  [*Dense*], [Local model matrices match finite entries exactly, including the sign of zero. XtX preserves the sign of infinity and distinguishes R's `NA` from `NaN`. In Python, interactions of narrow integers or `float32` columns can differ because XtX multiplies in float64.],
+  [*Metadata*], [XtX preserves column names and order, factor coding and the values and meaning of model metadata, including the model specification in `D.to_formulaic()`. The order of R attributes and the payload bits of a NaN can differ.],
   [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, `D.model_spec.get_model_matrix(data)` uses the levels, contrasts and transform state (`poly()`, `center()`, `bs()`) of the training data.],
-  [*Algebra*], [Products and sums agree with those of the dense matrix up to floating point rounding. In memory, `NA` and `NaN` are in the same places.],
-  [*Sparse*], [In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, `D.to_formulaic("sparse")` builds the sparse matrix from the rows' non-zero entries, without the dense one.],
+  [*Algebra*], [Local reductions are repeatable for fixed inputs and configuration. Requesting another output of a prepared calculation leaves the first unchanged. Accuracy checks apply across local methods and thread counts, though rounding can differ. SQL aggregates use the database's arithmetic.],
+  [*Sparse*], [In R, sparse model matrices preserve the non-zero entries of the dense matrix. In Python, `D.to_formulaic("sparse")` builds the sparse matrix from the rows' non-zero entries, without the dense one.],
 )
 
 The test suites check these on hundreds of random formulas and data sets, in both languages.

@@ -91,8 +91,8 @@
 #' the way [stats::predict.lm()] does, from the pieces the model stores: the terms, with the parameters of transformations such
 #' as [stats::poly()] or [splines::ns()] fixed by the training data, the
 #' factor levels and the contrasts. `design_matrix(D, batch)` does
-#' the same from a design `D` built on training data. Its dense matrix is
-#' identical to
+#' the same from a design `D` built on training data. Its dense matrix
+#' matches the result of
 #' ```
 #' model.matrix(tt, model.frame(tt, batch, xlev = xlevels, na.action = na.action),
 #'              contrasts.arg = contrasts)
@@ -113,7 +113,7 @@
 #'
 #' @section The design of a fitted model:
 #' `design_matrix(fit)` is the design of the rows the model was fit to: its
-#' dense matrix is identical to `model.matrix(fit)`. It is built from the
+#' dense matrix matches `model.matrix(fit)`. It is built from the
 #' model frame the model stores (the `model` element of `lm`, `glm` and most
 #' fits, the `frame` of `glmmTMB` and `merMod` fits), whose variables are
 #' already evaluated, so that transformations such as [splines::ns()] are
@@ -129,14 +129,13 @@
 #' `design_matrix(design_matrix(formula, train), batch)`.
 #'
 #' @details
-#' For a formula, `as.matrix(design_matrix(f, d))` is identical to
-#' `stats::model.matrix(f, d)` in the strict sense of
-#' `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)`:
-#' same values bit for bit (including signed zeros and the payloads of `NA`
-#' and `NaN`), same names and attributes in the same order. The C routine is
-#' a port of the one in R's stats package; its fill visits rows in chunks,
-#' optionally on several threads (see the option `xtx.threads` in [XtX-package]), and performs exactly
-#' the same floating point operations as R for every cell.
+#' For a supported formula and data in memory, the entries of
+#' `as.matrix(design_matrix(f, d))` match `stats::model.matrix(f, d)`
+#' exactly, including the sign of zero and the distinction between `NA`
+#' and `NaN`. XtX preserves row and column names and order, and the names
+#' and values of attributes such as `assign` and `contrasts`. The order
+#' in which R stores attributes and the internal encoding of missing
+#' values can differ.
 #'
 #' The options of the package (`xtx.threads`, `xtx.dedup`, `xtx.structured`
 #' and those of remote designs) are listed, with their defaults, in the

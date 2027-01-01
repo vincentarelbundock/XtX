@@ -19,9 +19,11 @@ After editing `c/`, run `make sync` and commit the copies with the change. `make
 
 A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `python/src/XtX/_core.c`) provides scratch memory, errors and BLAS, and describes a design to the core as a list of terms. The files of the core and what they hold are listed on the architecture page of the website.
 
-Keep shared numerical algorithms, accumulation order, optimization thresholds and kernel selection rules in `c/`. The bindings handle language-specific representations, evaluation, allocation and calls into their numerical libraries. Add a shared fixture in `r/inst/golden/` when both bindings should make the same decision on a boundary case.
+Follow the [operation contracts](notes/architecture/CONTRACTS.md). Keep shared arithmetic and kernel decisions in `c/`. The bindings handle language-specific representation, evaluation, allocation and calls into their numerical libraries. Optimize an operation for every caller whose data meet the same conditions. A new fast implementation needs a numerical justification and measurements including construction and memory.
 
 ## Tests
+
+Check the quantity, its accuracy and its cost independently. Preserve exact design entries, meaningful metadata, fixed-configuration repeatability, symmetry and stability under output selection. Check each kernel and thread count against an independent reference. Test memory limits and observable work directly. Never use a difference in rounding as evidence that a particular kernel ran.
 
 ```bash
 make py-install   # editable install in python/.venv (needs uv)
@@ -40,7 +42,7 @@ On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, i
 
 Tests keep their data small: a size is only large when the size is what is tested (a memory bound above a block size, a sample threshold). The threaded reductions split the rows in chunks of at least 8192 rows (the core's `xtx_red_min_rows`; R's fill uses half of it), so that small data run on one thread. A test lowers it to run the threaded paths on a few hundred rows: `old <- XtX:::xtx_min_chunk_rows(64)` then `XtX:::xtx_min_chunk_rows(old)` in R, `old = XtX._core.min_chunk_rows(64)` then `XtX._core.min_chunk_rows(old)` in Python (each returns the previous value; restore it, also on failure: `on.exit()`, `finally`). The structured kernels still split the rows in blocks of 2048 rows (`BLOCK`): their threaded tests need a few blocks, 6500 rows for 4 threads. The packages never change it.
 
-The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit, except the quantities that go through BLAS, which are held to a documented error bound (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. Review the diff of `results.txt`. The QR and Gram boundary cases in `qr.csv`, `gram.csv` and `selected.csv` are hand-written and checked against analytical answers. Those of `qr()` on a database, `qr_remote.csv`, are exact solutions written by `qr_remote.py`. See `r/inst/golden/README.md`.
+Both packages use [shared numerical fixtures](r/inst/golden/README.md). Base R supplies the model matrices and dense references. The comparison bounds each reduction by the magnitude of its contributions. Include analytical or high-precision answers for cancellation, range and rank boundaries. The QR and Gram cases in `qr.csv`, `gram.csv` and `selected.csv` have analytical answers. The database QR cases in `qr_remote.csv` use exact solutions written by `qr_remote.py`.
 
 Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
 

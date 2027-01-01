@@ -1,6 +1,6 @@
 # Prepare ordinary estimator functions
 
-Start with the [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)
+Start with the [operation contracts](CONTRACTS.md), [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)
 and [arithmetic target](ARITHMETIC.md). The [deletion audit](audit/DELETION.md)
 describes which paths were removed and what still needs measurement.
 Results from the [workload study](study/README.md), [factor fits](audit/MARGINS.md)

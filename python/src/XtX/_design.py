@@ -390,12 +390,15 @@ class Design(_LocalMatrix):
 
     Built from a formula by formulaic's functions with
     ``materializer=XtX.FormulaicMaterializer``, or by :func:`from_blocks` or
-    :func:`from_array`. The matrix of a formula is identical, bit for bit, to
-    formulaic's (``np.asarray(D)`` forms it). Products
-    with it -- ``D @ B``, ``D.T @ Y``, ``D.crossprod()``, ``D.sum()``,
-    :func:`design_statistic` -- are computed from
-    the factor codes and numeric columns without forming it; they agree
-    with the products of the dense matrix up to rounding.
+    :func:`from_array`. For a formula, ``np.asarray(D)`` matches formulaic's
+    dense matrix exactly for finite values, including the sign of zero.
+    Infinities keep their signs and NaNs occupy the same cells regardless
+    of their payloads. See :class:`FormulaicMaterializer` for differences
+    in numeric interactions and factor handling.
+
+    Products such as ``D @ B``, ``D.T @ Y`` and ``D.crossprod()`` can work
+    directly from factor codes and numeric columns. Their rounding can
+    differ from arithmetic on the dense matrix.
 
     Rows can be selected, ``D[i]``, and scaled, ``s * D``, without forming
     the matrix (see :meth:`__getitem__` and :meth:`__mul__`); so can
@@ -408,7 +411,8 @@ class Design(_LocalMatrix):
     n, p : int
         The number of rows and columns of the matrix (``shape`` is ``(n, p)``).
     columns : list of str
-        The column names, those of formulaic's matrix.
+        The column names in matrix order. For a formula these match
+        formulaic's names and identify the same terms and contrasts.
     model_spec : formulaic.ModelSpec or None
         What describes the design to formulaic: ``D.model_spec.get_model_matrix(data)`` is
         the same design on new data (None for a design without a formula).
@@ -634,9 +638,10 @@ class Design(_LocalMatrix):
         return super().__array__(dtype, copy)
 
     def to_formulaic(self, output: str | None = None) -> Any:
-        """The dense matrix as formulaic's ``ModelMatrix``: what
-        ``model_matrix(formula, data, output=output).rhs`` returns, with the
-        same values, column names, dtypes, index and ``model_spec``.
+        """The design as formulaic's ``ModelMatrix``, with its column names,
+        column order and row labels where the format supports them.
+        For a formula, the ``model_spec`` preserves the meaning of the
+        columns when applied to new data.
 
         The values are always those of the design's float64 matrix,
         ``np.asarray(D)`` (interactions of narrow
@@ -704,9 +709,9 @@ class Design(_LocalMatrix):
         -------
         scipy.sparse.csc_matrix or scipy.sparse.csr_matrix
             The ``n x p`` float64 matrix ``scipy.sparse.csc_matrix(np.asarray(D))``
-            (or ``csr_matrix``): the same values, bit for bit, with the exact
-            zeros (``+0`` and ``-0``) left out and the non-finite values
-            (``nan``, ``inf``) kept as stored entries. A row scale (``s * D``)
+            (or ``csr_matrix``). Both ``+0`` and ``-0`` are omitted. Nonzero
+            finite values, signed infinities and NaNs are stored explicitly.
+            A row scale (``s * D``)
             is applied. The indices are int32, or int64 when the rows or the
             stored entries exceed the int32 range. A structured design is
             never formed densely; a design made
@@ -1138,7 +1143,11 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         :func:`design_groups`. Remote expressions can be reused in successive
         grouped reductions without collecting their rows.
     stat
-        Local sums and means use the same checked transpose as ``g.T @ x``.
+        Local column sums and the sums used in means share the checked
+        arithmetic of the group indicator product ``g.T @ x``. With fixed
+        inputs and execution settings, each finite sum repeats bit for bit.
+        Changing the thread count or platform can change rounding while
+        preserving the same accuracy target.
         For columns use ``"sum"``, ``"mean"``, ``"var"``, ``"sd"``, ``"min"``, ``"max"``, ``"nobs"`` or
         ``"varying"``. Variance and standard deviation use the sample denominator n - 1
         and are NaN for fewer than two observations. Missing values propagate except

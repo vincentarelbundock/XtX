@@ -16,6 +16,9 @@ design_matrix() or columns     design_compile()     design_groups()
                           local C          DuckDB
 ```
 
+The [operation contracts](CONTRACTS.md) define the observable mathematical,
+numerical and resource requirements for all representations.
+
 Ordinary algebra runs immediately. A full weighted product can use the
 same [execution decision](PLANNER.md) as a prepared product. Neither
 requires a formula. The R and Python adapters resolve transformations,

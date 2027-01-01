@@ -1,6 +1,6 @@
 # Accuracy of local sums of products
 
-The unit of the accuracy contract is **one output cell**. Let
+Within the [operation contracts](CONTRACTS.md), the unit of accuracy is **one output cell**. Let
 
     t = Σᵢ wᵢ xᵢ yᵢ
 

@@ -89,9 +89,9 @@ In memory, a zero divisor gives \code{NaN} for a zero total and \code{Inf} or
 \code{-Inf} for a nonzero finite total.
 }
 
-In memory, weighted sums and \code{crossprod(g, x)} check for cancellation.
-An unweighted grouped sum can lose a small residual when adding in row
-order. See \code{\link[=design_groups]{design_groups()}}.
+In memory, grouped sums and means use the same cancellation checks
+as \code{crossprod(g, x)}. Results can differ from \code{base::rowsum()} when
+large terms nearly cancel. See \code{\link[=design_groups]{design_groups()}}.
 
 For \code{"var"} and \code{"sd"}, weights are frequencies. They must be finite
 nonnegative integers. Zero weights exclude a row, even when its value is

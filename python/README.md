@@ -2,7 +2,9 @@
 
 `XtX` computes with the model matrix of a formula without building it: `X'X`, predictions and their standard errors, sums by group, least squares. The results come directly from the factor codes and numeric columns. The data can be a data frame, Parquet files or a database table.
 
-Formulas are those of [formulaic](https://matthewwardrop.github.io/formulaic/), and the dense matrix, when you ask for it, is identical bit for bit to that of its `model_matrix()`. There is one deliberate exception: interactions of narrow integer or `float32` columns are computed in float64.
+For local data, the dense matrix matches [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()` on column names, order and finite entries, including the sign of zero. NaNs and signed infinities are preserved. XtX uses float64 for interactions of narrow integers or `float32` columns, so those entries can differ.
+
+Local grouped sums, means and indicator products share the same rounding checks. Changing the thread count, calculation method or database can change rounding.
 
 The gain comes from factors, and grows with the number of rows and of dummy columns. With a few numeric columns, or a few thousand rows, expect about the speed of NumPy on the dense matrix.
 

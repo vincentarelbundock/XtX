@@ -16,7 +16,7 @@ options(width = 200)
 
 When the data do not fit in memory, they can stay in Parquet files or in a database. Only the data argument of the design changes. The rows stay where they are, the database computes the products, and small results come back. The guides for #link("r.html#databases-and-parquet-files")[R] and #link("python.html#databases-and-parquet-files")[Python] show the operations. This page is about the databases, their differences, and large files.
 
-The same function gives the same results on a data frame and on a Parquet file:
+The same function works on a data frame and on a Parquet file. The database can sum the rows in a different order, so rounding can differ.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

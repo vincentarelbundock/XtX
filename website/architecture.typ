@@ -55,11 +55,11 @@ A *partition* records membership in groups. It can supply both a factor in a des
 
 *Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix, and `xtx_core_fill()`, which Python uses too, fills it in R's order of multiplication. The native reader resolves the slots against the current variables (`r/src/structured.c`). The reusable schema stores no pointers into those variables.
 
-The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
+For local data, `as.matrix(D)` matches the finite entries of `model.matrix()` exactly, including the sign of zero. It preserves the sign of infinity and distinguishes `NA` from `NaN`. Column names, column order and attribute values agree. Attribute order and NaN payloads can differ.
 
 *Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, data)` applies it to new rows. Remote designs carry a plan too. A generic, #link("reference/r/design_parts.html")[`design_parts()`], extracts these parts from a fitted model (`r/R/parts.R`). Only a model whose own class, the first element of `class(fit)`, has a method is accepted. Another package can add methods.
 
-*Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package is a formulaic materializer: formulaic's own code runs the first two steps, and XtX replaces the third (`python/src/XtX/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, given by formulaic's own contrast object, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. The numeric columns are float64, so interactions of narrow integer or `float32` variables are computed in float64, deliberately, where formulaic computes them in the narrow dtype (and can wrap around or round). A term that formulaic scales by a constant, `hashed()`, and a factor with an encoder of its own are not described in this way; such a design wraps formulaic's dense matrix.
+*Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package is a formulaic materializer: formulaic's own code runs the first two steps, and XtX replaces the third (`python/src/XtX/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, given by formulaic's own contrast object, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column). For local data, `np.asarray(D)` matches finite entries exactly, including signed zeros. Interactions of narrow integers or `float32` variables can differ because XtX multiplies in float64 where formulaic can wrap around or round in the original type. A term that formulaic scales by a constant, `hashed()`, and a factor with an encoder of its own are not described in this way; such a design wraps formulaic's dense matrix.
 
 = Products
 
@@ -97,6 +97,8 @@ The order of multiplications matters. Let $D$ be $X$ scaled by $s$. In `crosspro
 
 *Rounding.* For finite local sums of products, the reducer checks each answer against a bound on its rounding error. A doubtful BLAS result can trigger a compensated sum and, if needed, exact accumulation of that cell. The check starts at the supplied entries and weights. It cannot recover digits lost in a transformation. Ordinary calls can propagate exceptional values. Prepared calls require finite active inputs, intermediates and results. Rowwise quadratic forms, QR, callbacks and database aggregates have their own arithmetic.
 
+*Repeatability.* With the same inputs, build, hardware, BLAS and thread settings, a local reduction repeats exactly. Selecting a subset of prepared outputs leaves each requested result unchanged. The accuracy checks still apply across local execution methods and thread counts, but the last bits can differ.
+
 == Compression
 
 Some predictions and quadratic forms in R can reuse the answer for identical design rows (`xtx.dedup`). Two identical rows can have different weights or responses. For scores and Gram products the reducer keeps each contribution with its row. On DuckDB, `design_cells()` explicitly groups by predictor values and optionally one more key. It returns a local dense design of the cells, their counts and the requested totals. This is useful when many observations share predictors and the cells fit in memory.
@@ -129,9 +131,8 @@ The C core (`c/include/xtx_core.h` and `c/src/`) has no dependency on R or Pytho
   [`structured.c`], [Term layouts, numeric products within factor levels and the dense fill],
   [`contract.c`], [Applying contrasts to sums over levels],
   [`rows.c`], [Reading row entries and selected columns, prediction and quadratic forms],
-  [`gsum.c`], [Grouped sums over factor levels],
   [`keys.c`], [The groups of a key: how each variable is coded, the order of the levels, and new data among known levels],
-  [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
+  [`groups.c`], [Group codes, descriptive statistics, crosstabs, lookups, nesting and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
   [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, one `GROUP BY` of all the factors or `GROUPING SETS` under a cap on the cells, identifier quoting and the keys of the results],
@@ -171,9 +172,9 @@ An operation that reads rows takes all its columns at once and sends one stateme
 
 == Groupings
 
-A grouping assigns an integer code to each row (`r/R/groups_public.R`, `python/src/XtX/_groups.py`). In memory, `crossprod(g, x)` and `g.T @ x` treat the grouping as an indicator matrix. For a vector, matrix or design they use the checked transpose product. For example, a group containing $2^60$, $1$ and $-2^60$ sums to $1$ even though adding in row order in double precision loses the unit.
+A grouping assigns an integer code to each row (`r/R/groups_public.R`, `python/src/XtX/_groups.py`). In memory, `crossprod(g, x)` and `g.T @ x` treat the grouping as an indicator matrix. For vectors, matrices and designs, `design_statistic()` uses the same checked reduction for grouped sums and means as these indicator products. For example, the group $2^60$, $1$, $-2^60$ has sum $1$ and mean $1/3$. Adding in row order in double precision loses the unit.
 
-Unweighted descriptive sums can preserve the addition order of `rowsum()` or `np.add.at`, so their rounding can differ. Two groupings give a sparse crosstab with its own arithmetic. Remote sums use SQL `GROUP BY`. In DuckDB, `g %*% values` joins values to the rows through a temporary table.
+Variance and standard deviation use a separate calculation. Two groupings give a sparse crosstab with its own arithmetic. Remote sums use SQL `GROUP BY`. In DuckDB, `g %*% values` joins values to the rows through a temporary table.
 
 #table(
   columns: (auto, 1fr),

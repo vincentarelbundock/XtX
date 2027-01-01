@@ -1,8 +1,10 @@
 # XtX
 
-`XtX` computes cross-products, predictions and their standard errors, grouped sums and least squares without building a dense model matrix. It works directly with factor codes, numeric variables and contrasts from a data frame, Parquet files or a database table. When you request the dense matrix, it is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python.
+`XtX` computes cross-products, predictions and their standard errors, grouped sums and least squares without building a dense model matrix. It works directly with factor codes, numeric variables and contrasts from a data frame, Parquet files or a database table.
 
-Local products can recover small values lost to cancellation and finite answers lost to intermediate overflow. Rounding can differ from dense calculations. Database results also depend on the order in which rows are summed.
+For local data, the dense matrix matches `model.matrix()` in R or formulaic's `model_matrix()` in Python on column names, order and finite entries, including the sign of zero. XtX preserves the sign of infinity and distinguishes R's `NA` from `NaN`. In Python, interactions of narrow integers or `float32` columns use float64 and can differ from formulaic.
+
+Local products can recover small values lost to cancellation and finite answers lost to intermediate overflow. Grouped sums, means and indicator products share the same checks. Changing the thread count, calculation method or database can change rounding.
 
 The R and Python packages share the same C code (`c/`). Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/XtX>
 
@@ -25,8 +27,8 @@ crossprod(D)                     # X'X
 colSums(D)
 D[dat$am == 1, ]                 # a subset is still a design
 
-# The dense matrix is identical to model.matrix()
-identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat))
+# Compare the dense matrix with model.matrix(), including the sign of zero
+identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat), num.eq = FALSE)
 
 # Predictions on new data, with the model's own coding, and their standard errors
 mod <- lm(mpg ~ cyl * hp + gear, dat)
@@ -77,8 +79,7 @@ XtX_ = D.crossprod()             # X'X
 beta = np.linalg.solve(XtX_, D.T @ y)
 D.mean()
 
-# The dense matrix, identical to formulaic's model_matrix(), or a SciPy sparse
-# matrix of the same values, built without the dense one
+# Request the dense matrix or build a SciPy sparse matrix directly
 X = np.asarray(D)
 S = D.to_sparse()
 

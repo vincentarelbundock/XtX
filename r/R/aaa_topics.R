@@ -55,13 +55,12 @@
 #'   groups of rows, or weighted, are [design_statistic()]. The diagonals of
 #'   `X V X'` and of `crossprod(x, weights = w)` are [quadratic_diagonal()]
 #'   and [gram_diagonal()].
-#' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
-#'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
-#'   `group` can also be a grouping made by [design_groups()] or, remotely,
-#'   a column name. Groups are sorted, or with `reorder = FALSE` in the order
-#'   in which they first occur (in memory, `group` a vector; sorting many
-#'   distinct keys can cost more than the sums), and may not be missing; no
-#'   `na.rm`.
+#' * `rowsum(x, group)` computes `design_statistic(x, "sum", by = group)`.
+#'   With a local vector of keys, groups follow [base::rowsum()] order,
+#'   sorted by default or in order of first occurrence with `reorder = FALSE`.
+#'   A grouping from [design_groups()] supplies its own labels and order.
+#'   On a database, `group` can also be a column name. Missing keys and
+#'   `na.rm = TRUE` are unsupported.
 #' * `as.ts(x)`: the dense matrix as a time series (in memory), for
 #'   functions that call [ar()], such as prewhitened HAC estimators.
 #' * `t(x)`: the transpose, without forming it, so that code written for
@@ -83,6 +82,12 @@
 #' an intermediate product would overflow. Ordinary calls preserve R's
 #' missing-value behavior. Supply finite coefficients in `x %*% beta`.
 #' Unsupported term layouts can require dense arithmetic.
+#'
+#' Local grouped sums, means and indicator products such as
+#' `crossprod(g, x)` share the same checks on finite sums, including for
+#' selected columns. A group containing `2^60, 1, -2^60` sums to 1 and
+#' has mean `1/3`. `rowsum(w * x, g)` rounds each scaled entry before
+#' summing it. See [XtX-package] for repeatability and rounding.
 #'
 #' @section Arithmetic:
 #' Scaling rows and adding or subtracting designs gives another design.
@@ -122,10 +127,10 @@
 #'
 #' `x[, j]` selects columns in memory or on a remote design.
 #' `as.matrix(x[, j])` returns the selected columns and
-#' `as.vector(x[, "v"])` returns one column. Column summaries can
-#' use the parent design and then select the results for `j`.
-#' Local Gram blocks use the requested columns directly, as described
-#' in *Products and sums*. An omitted column with a missing or infinite
+#' `as.vector(x[, "v"])` returns one column. Grouped sums and means
+#' preserve column order and repeats. Local Gram blocks use the requested
+#' columns directly, as described in *Products and sums*.
+#' An omitted column with a missing or infinite
 #' value does not contribute to the selected product. For example,
 #' the columns of a fit that are not aliased, `D[, !is.na(coef(fit))]`, stay
 #' a design. A subset is scaled (`w * x[, j]`) and combined with another
@@ -137,16 +142,17 @@
 #' `x[i, j]` selects the rows, then the columns.
 #'
 #' @section Dense and sparse matrices:
-#' `as.matrix(x)` returns the dense matrix. For a formula, it matches
-#' [stats::model.matrix()] bit for bit. For [design_blocks()] and `cbind()`
-#' the columns follow the supplied order. `as(x, "CsparseMatrix")` (or
-#' `as(x, "dgCMatrix")`) builds a column-compressed sparse matrix without
-#' forming the dense one, from each row's non-zero entries (in time
-#' proportional to their number): it is identical to converting
-#' `as.matrix(x)` to a general `dgCMatrix` (exact zeros are dropped, `NA`
-#' and `NaN` kept, and the sign of `-0` is lost), never a triangular or
-#' symmetric class. It is not the matrix of [Matrix::sparse.model.matrix()],
-#' which has its own rules for contrasts and column names.
+#' `as.matrix(x)` returns the dense matrix. For a supported formula in
+#' memory, its values and attributes match [stats::model.matrix()] as
+#' described in [design_matrix()]. For [design_blocks()] and `cbind()`
+#' the columns follow the supplied order.
+#'
+#' `as(x, "CsparseMatrix")` or `as(x, "dgCMatrix")` builds a general
+#' column-compressed sparse matrix from each row's nonzero entries,
+#' without forming the dense matrix. Conversion keeps `NA` and `NaN`
+#' and drops exact zeros, losing the sign of `-0`.
+#' [Matrix::sparse.model.matrix()] has its own rules for contrasts
+#' and column names.
 #'
 #' @section Repeated rows:
 #' For some predictions and [quadratic_diagonal()] calls, XtX can
@@ -206,11 +212,9 @@
 #' conditioned, each pass that corrects `R` is a query, and the coefficients
 #' are refined from the rows, with one query per step.
 #'
-#' **Agreement with `qr()`.** Results agree with those of
-#' `qr(as.matrix(x))` up to floating point rounding, not bit for bit. On
-#' badly conditioned designs they agree to fewer digits, as two Householder QR
-#' do. A column whose residual norm is within rounding
-#' of `tol` can be aliased by one decomposition and not the other. Rows of `R` can
+#' **Comparison with `qr()`.** Rounding can affect badly conditioned
+#' designs. When a column's residual norm is close to `tol`, `qr(x)` and
+#' `qr(as.matrix(x))` can disagree on the rank. Rows of `R` can
 #' differ in sign (the diagonal here is positive), and so can the columns
 #' of `Q` and the values of `qr.qty()`. For an aliased design, the block of
 #' `R` for the aliased columns is zero.
@@ -419,9 +423,9 @@
 #' Remote columns must belong to the same design. A row subset `D[i, ]`
 #' is a separate design. SQL `NULL` is `NA` and IEEE `NaN` is `NaN`.
 #' Remote values are doubles: a comparison sums to a double, and
-#' `as.vector()` returns it as 0 and 1. Sums over many rows can differ from
-#' R's in the last bits. Remote rows have no order: `x[i]` with numbers is
-#' refused, and `x[, j]` selects columns of a column with several.
+#' `as.vector()` returns it as 0 and 1. Remote rows have no order, so
+#' `x[i]` with numbers is refused. `x[, j]` selects columns of a column
+#' with several.
 #'
 #' @section Replacing variables:
 #' `within(D, a <- value)` (in memory only) evaluates the assignments with
@@ -495,11 +499,10 @@
 #' or read them with `as.data.frame()`.
 #'
 #' @section Precision of remote designs:
-#' Remote designs keep only the *Algebra* promise of the package: results
-#' agree with the in-memory computation up to floating point rounding. With
-#' infinite values in the data, the placement of `NaN` and `Inf` in sums can
-#' differ from the dense computation, and `NaN` may appear where the dense
-#' result has `NA`.
+#' The database chooses how to accumulate SQL sums. Rounding and
+#' cancellation can produce different results from the checked local
+#' sums. The handling of `NULL`, `NaN` and infinite values also depends
+#' on the database. See *Remote data* in [design_matrix()].
 #'
 #' @param x A design (in memory or remote); for the methods of columns, a
 #'   column.

@@ -108,14 +108,13 @@ offset on the same rows. With numeric columns and group codes already
 in hand, \code{\link[=design_blocks]{design_blocks()}} builds a local design without a formula.
 Use \code{\link[=design_prepare]{design_prepare()}} to compute several products together.
 
-For a formula, \code{as.matrix(design_matrix(f, d))} is identical to
-\code{stats::model.matrix(f, d)} in the strict sense of
-\code{identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)}:
-same values bit for bit (including signed zeros and the payloads of \code{NA}
-and \code{NaN}), same names and attributes in the same order. The C routine is
-a port of the one in R's stats package; its fill visits rows in chunks,
-optionally on several threads (see the option \code{xtx.threads} in \link{XtX-package}), and performs exactly
-the same floating point operations as R for every cell.
+For a supported formula and data in memory, the entries of
+\code{as.matrix(design_matrix(f, d))} match \code{stats::model.matrix(f, d)}
+exactly, including the sign of zero and the distinction between \code{NA}
+and \code{NaN}. XtX preserves row and column names and order, and the names
+and values of attributes such as \code{assign} and \code{contrasts}. The order
+in which R stores attributes and the internal encoding of missing
+values can differ.
 
 The options of the package (\code{xtx.threads}, \code{xtx.dedup}, \code{xtx.structured}
 and those of remote designs) are listed, with their defaults, in the
@@ -140,8 +139,8 @@ for several prepared functions.
 the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores: the terms, with the parameters of transformations such
 as \code{\link[stats:poly]{stats::poly()}} or \code{\link[splines:ns]{splines::ns()}} fixed by the training data, the
 factor levels and the contrasts. \code{design_matrix(D, batch)} does
-the same from a design \code{D} built on training data. Its dense matrix is
-identical to
+the same from a design \code{D} built on training data. Its dense matrix
+matches the result of
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{model.matrix(tt, model.frame(tt, batch, xlev = xlevels, na.action = na.action),
              contrasts.arg = contrasts)
@@ -163,7 +162,7 @@ with identical terms, levels and contrasts share one.
 \section{The design of a fitted model}{
 
 \code{design_matrix(fit)} is the design of the rows the model was fit to: its
-dense matrix is identical to \code{model.matrix(fit)}. It is built from the
+dense matrix matches \code{model.matrix(fit)}. It is built from the
 model frame the model stores (the \code{model} element of \code{lm}, \code{glm} and most
 fits, the \code{frame} of \code{glmmTMB} and \code{merMod} fits), whose variables are
 already evaluated, so that transformations such as \code{\link[splines:ns]{splines::ns()}} are

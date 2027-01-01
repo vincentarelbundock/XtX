@@ -107,7 +107,7 @@ With a lazy frame, name the other columns that `D.column()` will need in `materi
 
 = Products
 
-`@`, `.T` and the methods below work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row, and always goes by name.
+`@`, `.T` and the methods below work on a design as on the matrix. Local products check for rounding error and can recover small values lost to cancellation in a dense product. `weights` holds one number per row, and always goes by name.
 
 #table(
   columns: (1fr, 1fr),

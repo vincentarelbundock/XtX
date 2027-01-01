@@ -76,7 +76,7 @@ When new data come in many batches, prepare the coding once with `spec <- design
 
 = Products
 
-The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row.
+The operators and functions of base R work on a design as on the matrix. Local products check for rounding error and can recover small values lost to cancellation in a dense product. `weights` holds one number per row.
 
 #table(
   columns: (1fr, 1fr),

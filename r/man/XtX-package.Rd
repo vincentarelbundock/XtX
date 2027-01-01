@@ -6,9 +6,9 @@
 \alias{XtX-package}
 \title{XtX: Fast and Memory-Efficient Algebra on Model Matrices}
 \description{
-Builds model matrices that are identical, bit for bit, to those of
-\code{\link[stats:model.matrix]{stats::model.matrix()}}, faster, and offers algebra on the design
-without forming the dense matrix.
+XtX computes products and summaries without forming the dense model
+matrix. For supported formulas in memory, the entries of the dense
+matrix match \code{\link[stats:model.matrix]{stats::model.matrix()}} exactly. See \code{\link[=design_matrix]{design_matrix()}}.
 }
 \details{
 \code{\link[=design_matrix]{design_matrix()}} builds a design from a formula. \code{\link[=design_matrices]{design_matrices()}}
@@ -20,6 +20,16 @@ Both kinds of design support \link[=design_methods]{ordinary matrix operations}.
 reductions. Reusing a design with \code{\link[=gram_operator]{gram_operator()}} reuses its layout
 when weights change. For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
 }
+\section{Numerical results}{
+
+With the same inputs and settings, checked local products and sums
+give repeatable results. A local prepared function gives the same
+value for an output requested alone or alongside other outputs.
+Different thread counts or kernels can change rounding while keeping
+the same accuracy target. See \link{design_methods} for grouped sums and
+database arithmetic.
+}
+
 \section{Options}{
 
 The options of the package, set with \code{\link[=options]{options()}} as in
@@ -63,17 +73,6 @@ memory without \code{force = TRUE}.
 \item \code{xtx.remote_compress_max} (default \code{1e6}): the most distinct rows that
 \code{design_reduce(compress = TRUE)} may have.
 }
-
-The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do
-not depend on the number of threads. One exception: the dense columns of
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}} go through the BLAS, and a BLAS that runs on
-several threads of its own (OpenBLAS built with OpenMP, for example) can
-change the last digits between one thread and several. Sums over rows
-(\code{crossprod()}, \code{colSums()} and \code{colMeans()}, with or without groups)
-split the rows into fixed blocks, one per thread, whose sums are added
-in a fixed order: results are identical for a given number of threads,
-and can differ in the last digits between numbers of threads. Small
-problems run on one thread.
 }
 
 \seealso{

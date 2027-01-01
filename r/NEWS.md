@@ -11,10 +11,16 @@
 * `design_own(X, fixed = list())` takes a local snapshot that multiple
   prepared functions can share. This avoids copying a borrowed matrix
   at every binding.
+* Local grouped sums, means and indicator products share the same
+  arithmetic checks, including on selected columns. A group containing
+  `2^60, 1, -2^60` now sums to 1. Group labels and order are preserved.
+  Database arithmetic depends on the database engine.
 * Local cross-products of selected columns, grouped products and
   Gram diagonals use the same arithmetic checks as full products.
-  A scaled column is formed before its entries are summed by group.
-  Database arithmetic depends on the database engine.
+* Dense formula matrices match the values and attributes of
+  `stats::model.matrix()` in memory, including signed zeros and the
+  distinction between `NA` and `NaN`. Attribute storage order and the
+  internal encoding of missing values can differ.
 * Internal layouts have changed. Recreate saved designs, groupings and
   compiled functions from earlier versions before reusing them.
 * Local and remote QR check the encodings of interaction terms before
@@ -383,9 +389,8 @@ By default, XtX uses no more threads than the CPU limit of a container allows (L
 # XtX 0.0.1
 
 * First release.
-* `design_matrix()` builds model matrices identical, bit for bit, to those
-  of `stats::model.matrix()`, with a multi-threaded fill and reusable plans
-  for new data.
+* `design_matrix()` builds model matrices matching `stats::model.matrix()`,
+  with a multi-threaded fill and reusable plans for new data.
 * Products with the design without forming the dense matrix: `%*%`,
   `crossprod()`, `colSums()`, `augmented_gram()`, `gram_diagonal()`,
   `quadratic_diagonal()`, `bilinear_diagonal()`, and QR decompositions with

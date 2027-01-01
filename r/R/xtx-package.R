@@ -34,9 +34,9 @@
 
 #' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'
-#' Builds model matrices that are identical, bit for bit, to those of
-#' [stats::model.matrix()], faster, and offers algebra on the design
-#' without forming the dense matrix.
+#' XtX computes products and summaries without forming the dense model
+#' matrix. For supported formulas in memory, the entries of the dense
+#' matrix match [stats::model.matrix()] exactly. See [design_matrix()].
 #'
 #' [design_matrix()] builds a design from a formula. [design_matrices()]
 #' aligns it with the response, weights and offset. [design_blocks()]
@@ -46,6 +46,14 @@
 #' [design_prepare()] shares work across products, predictions and
 #' reductions. Reusing a design with [gram_operator()] reuses its layout
 #' when weights change. For streamed data see [design_reduce()].
+#'
+#' @section Numerical results:
+#' With the same inputs and settings, checked local products and sums
+#' give repeatable results. A local prepared function gives the same
+#' value for an output requested alone or alongside other outputs.
+#' Different thread counts or kernels can change rounding while keeping
+#' the same accuracy target. See [design_methods] for grouped sums and
+#' database arithmetic.
 #'
 #' @section Options:
 #' The options of the package, set with [options()] as in
@@ -88,17 +96,6 @@
 #'   memory without `force = TRUE`.
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
 #'   `design_reduce(compress = TRUE)` may have.
-#'
-#' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()]) compute each row independently, so their results do
-#' not depend on the number of threads. One exception: the dense columns of
-#' [quadratic_diagonal()] go through the BLAS, and a BLAS that runs on
-#' several threads of its own (OpenBLAS built with OpenMP, for example) can
-#' change the last digits between one thread and several. Sums over rows
-#' (`crossprod()`, `colSums()` and `colMeans()`, with or without groups)
-#' split the rows into fixed blocks, one per thread, whose sums are added
-#' in a fixed order: results are identical for a given number of threads,
-#' and can differ in the last digits between numbers of threads. Small
-#' problems run on one thread.
 #'
 #' @useDynLib XtX, .registration = TRUE, .fixes = "C_"
 #' @import stats

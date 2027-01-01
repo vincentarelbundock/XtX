@@ -183,9 +183,8 @@ per group for several columns (a matrix or data frame with \code{G} rows),
 in code order. The within (demeaning) transformation of a column \code{y} is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
 \item \code{crossprod(g, x)}: the sums of the columns of \code{x} within each group, a
-\verb{G x k} matrix (\code{x} a design or columns). In memory the product checks
-for cancellation and can recover small residuals lost by the ordered
-sums in \code{design_statistic(x, "sum", by = g)}.
+\verb{G x k} matrix (\code{x} a design or columns). This is equivalent to
+\code{design_statistic(x, "sum", by = g)}.
 \item \code{crossprod(g1, g2)}: the number of rows in each pair of groups, a sparse
 \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} (pairs with no row are not
 stored). To check whether each observed group of \code{g1} lies within one

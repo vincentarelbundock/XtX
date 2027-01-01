@@ -374,13 +374,12 @@ the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}. The diagonals of
 \verb{X V X'} and of \code{crossprod(x, weights = w)} are \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}
 and \code{\link[=gram_diagonal]{gram_diagonal()}}.
-\item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
-on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
-\code{group} can also be a grouping made by \code{\link[=design_groups]{design_groups()}} or, remotely,
-a column name. Groups are sorted, or with \code{reorder = FALSE} in the order
-in which they first occur (in memory, \code{group} a vector; sorting many
-distinct keys can cost more than the sums), and may not be missing; no
-\code{na.rm}.
+\item \code{rowsum(x, group)} computes \code{design_statistic(x, "sum", by = group)}.
+With a local vector of keys, groups follow \code{\link[base:rowsum]{base::rowsum()}} order,
+sorted by default or in order of first occurrence with \code{reorder = FALSE}.
+A grouping from \code{\link[=design_groups]{design_groups()}} supplies its own labels and order.
+On a database, \code{group} can also be a column name. Missing keys and
+\code{na.rm = TRUE} are unsupported.
 \item \code{as.ts(x)}: the dense matrix as a time series (in memory), for
 functions that call \code{\link[=ar]{ar()}}, such as prewhitened HAC estimators.
 \item \code{t(x)}: the transpose, without forming it, so that code written for
@@ -403,6 +402,12 @@ XtX checks uncertain sums and can recover a finite result even when
 an intermediate product would overflow. Ordinary calls preserve R's
 missing-value behavior. Supply finite coefficients in \code{x \%*\% beta}.
 Unsupported term layouts can require dense arithmetic.
+
+Local grouped sums, means and indicator products such as
+\code{crossprod(g, x)} share the same checks on finite sums, including for
+selected columns. A group containing \verb{2^60, 1, -2^60} sums to 1 and
+has mean \code{1/3}. \code{rowsum(w * x, g)} rounds each scaled entry before
+summing it. See \link{XtX-package} for repeatability and rounding.
 }
 
 \section{Arithmetic}{
@@ -448,10 +453,10 @@ predicate.
 
 \code{x[, j]} selects columns in memory or on a remote design.
 \code{as.matrix(x[, j])} returns the selected columns and
-\code{as.vector(x[, "v"])} returns one column. Column summaries can
-use the parent design and then select the results for \code{j}.
-Local Gram blocks use the requested columns directly, as described
-in \emph{Products and sums}. An omitted column with a missing or infinite
+\code{as.vector(x[, "v"])} returns one column. Grouped sums and means
+preserve column order and repeats. Local Gram blocks use the requested
+columns directly, as described in \emph{Products and sums}.
+An omitted column with a missing or infinite
 value does not contribute to the selected product. For example,
 the columns of a fit that are not aliased, \code{D[, !is.na(coef(fit))]}, stay
 a design. A subset is scaled (\code{w * x[, j]}) and combined with another
@@ -464,16 +469,17 @@ negative integers (repeats allowed), a logical vector or column names.
 
 \section{Dense and sparse matrices}{
 
-\code{as.matrix(x)} returns the dense matrix. For a formula, it matches
-\code{\link[stats:model.matrix]{stats::model.matrix()}} bit for bit. For \code{\link[=design_blocks]{design_blocks()}} and \code{cbind()}
-the columns follow the supplied order. \code{as(x, "CsparseMatrix")} (or
-\code{as(x, "dgCMatrix")}) builds a column-compressed sparse matrix without
-forming the dense one, from each row's non-zero entries (in time
-proportional to their number): it is identical to converting
-\code{as.matrix(x)} to a general \code{dgCMatrix} (exact zeros are dropped, \code{NA}
-and \code{NaN} kept, and the sign of \code{-0} is lost), never a triangular or
-symmetric class. It is not the matrix of \code{\link[Matrix:sparse.model.matrix]{Matrix::sparse.model.matrix()}},
-which has its own rules for contrasts and column names.
+\code{as.matrix(x)} returns the dense matrix. For a supported formula in
+memory, its values and attributes match \code{\link[stats:model.matrix]{stats::model.matrix()}} as
+described in \code{\link[=design_matrix]{design_matrix()}}. For \code{\link[=design_blocks]{design_blocks()}} and \code{cbind()}
+the columns follow the supplied order.
+
+\code{as(x, "CsparseMatrix")} or \code{as(x, "dgCMatrix")} builds a general
+column-compressed sparse matrix from each row's nonzero entries,
+without forming the dense matrix. Conversion keeps \code{NA} and \code{NaN}
+and drops exact zeros, losing the sign of \code{-0}.
+\code{\link[Matrix:sparse.model.matrix]{Matrix::sparse.model.matrix()}} has its own rules for contrasts
+and column names.
 }
 
 \section{Repeated rows}{
@@ -537,11 +543,9 @@ the coefficients from these sums. When the design is still badly
 conditioned, each pass that corrects \code{R} is a query, and the coefficients
 are refined from the rows, with one query per step.
 
-\strong{Agreement with \code{qr()}.} Results agree with those of
-\code{qr(as.matrix(x))} up to floating point rounding, not bit for bit. On
-badly conditioned designs they agree to fewer digits, as two Householder QR
-do. A column whose residual norm is within rounding
-of \code{tol} can be aliased by one decomposition and not the other. Rows of \code{R} can
+\strong{Comparison with \code{qr()}.} Rounding can affect badly conditioned
+designs. When a column's residual norm is close to \code{tol}, \code{qr(x)} and
+\code{qr(as.matrix(x))} can disagree on the rank. Rows of \code{R} can
 differ in sign (the diagonal here is positive), and so can the columns
 of \code{Q} and the values of \code{qr.qty()}. For an aliased design, the block of
 \code{R} for the aliased columns is zero.
@@ -762,9 +766,9 @@ make long queries.
 Remote columns must belong to the same design. A row subset \code{D[i, ]}
 is a separate design. SQL \code{NULL} is \code{NA} and IEEE \code{NaN} is \code{NaN}.
 Remote values are doubles: a comparison sums to a double, and
-\code{as.vector()} returns it as 0 and 1. Sums over many rows can differ from
-R's in the last bits. Remote rows have no order: \code{x[i]} with numbers is
-refused, and \code{x[, j]} selects columns of a column with several.
+\code{as.vector()} returns it as 0 and 1. Remote rows have no order, so
+\code{x[i]} with numbers is refused. \code{x[, j]} selects columns of a column
+with several.
 }
 
 \section{Replacing variables}{
@@ -846,11 +850,10 @@ or read them with \code{as.data.frame()}.
 
 \section{Precision of remote designs}{
 
-Remote designs keep only the \emph{Algebra} promise of the package: results
-agree with the in-memory computation up to floating point rounding. With
-infinite values in the data, the placement of \code{NaN} and \code{Inf} in sums can
-differ from the dense computation, and \code{NaN} may appear where the dense
-result has \code{NA}.
+The database chooses how to accumulate SQL sums. Rounding and
+cancellation can produce different results from the checked local
+sums. The handling of \code{NULL}, \code{NaN} and infinite values also depends
+on the database. See \emph{Remote data} in \code{\link[=design_matrix]{design_matrix()}}.
 }
 
 \examples{

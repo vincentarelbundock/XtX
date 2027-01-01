@@ -12,10 +12,9 @@ Description: Perform linear algebra on model matrices without materializing
     them in memory (e.g., products, cross-products, column sums, QR
     decompositions). Designs are stored as plans and computations are run
     directly on factor codes and numeric variables, which can save time and
-    memory. For supported formulas, a full matrix built on request is
-    designed to match the output of model.matrix() bit for bit. Algebraic
-    operations generally agree, up to rounding, with the same operations
-    on that matrix. The data used in the design can come from a data frame,
+    memory. For supported formulas in memory, the entries of the dense
+    matrix match model.matrix() exactly. Local products and sums include
+    checks for cancellation and overflow. Data can come from a data frame,
     'Parquet' files, 'DuckDB' or another database ('PostgreSQL', 'MySQL',
     'SQLite' and others).
 License: GPL (>= 2)

@@ -18,11 +18,10 @@ scoped term to the C core instead of multiplying:
   instead, the column of each level's single 1, so that a factor of L
   levels takes O(L) memory rather than an L x (L - 1) table.
 
-The dense matrix that the core fills from this description multiplies a
-term's factors in the same order as formulaic, so it is identical to
-formulaic's, bit for bit. Anything this module does not describe (a scaled
-term, a factor with an encoder of its own) gives formulaic's dense matrix
-instead, its numeric factors converted to float64 first.
+The core fills the dense matrix by multiplying a term's factors in
+formulaic's order. For terms this module cannot describe, such as a
+scaled term or a factor with its own encoder, formulaic builds the dense
+matrix. Both paths widen numeric factors to float64 before multiplication.
 
 All this is a materializer, formulaic's way to add an output: a subclass of
 its own class for the data (pandas or narwhals), whose last step builds a
@@ -376,12 +375,18 @@ class FormulaicMaterializer(FormulaMaterializer):
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
     transform state of the first data: ``m.model_spec.get_model_matrix(new)``.
 
-    The matrix is formulaic's, bit for bit, but for two deliberate differences. XtX converts numeric variables to
-    float64 before it multiplies them in an interaction (``a:b``), where formulaic multiplies in their own dtypes:
-    ``int8`` 100 times 100 is 10000 here, and 16 in formulaic. And a new level of a factor, which the first data or
-    ``C(v, levels=...)`` do not have, is an error, as in R: formulaic warns, and gives the row the zeros of the
-    reference level. A category that no row has is not a new level. A missing value of a factor is an error too with
-    ``na_action="ignore"``, for the same reason; those of numeric variables are ``nan`` in the design.
+    In memory, XtX preserves formulaic's retained rows and the names, order and meaning of its columns.
+    Dense finite values match exactly, including signed zeros. Infinities have the same sign and NaNs occur
+    in the same positions. NaN payloads may differ.
+
+    Numeric interactions are an exception. XtX converts numeric variables to float64 before multiplying
+    them in ``a:b``. Formulaic uses the variables' own dtypes, so ``int8`` 100 times 100 gives 16 in formulaic
+    and 10000 in XtX.
+
+    XtX raises ``FactorEncodingError`` for an observed level outside the original or explicitly supplied
+    levels (``C(v, levels=...)``). Formulaic warns and encodes that row with zeros. Unused categories are
+    harmless. With ``na_action="ignore"``, missing factor values also raise an error and missing numeric
+    values become NaNs. Reusing a model specification requires the same factor kinds on new data.
 
     Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.
 
