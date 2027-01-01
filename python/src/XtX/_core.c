@@ -517,6 +517,9 @@ typedef struct {
     PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
     input_buffer *buffers;
     int nvar;         /* the variables are 0 .. nvar - 1 */
+    /* Default-cap verdict for these terms and buffers. Negative for
+       borrowed storage, zero until successfully checked. */
+    int verdict;
 } design;
 
 static void design_free(design *D)
@@ -705,6 +708,9 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
 		    PyErr_SetString(PyExc_ValueError, "a contrast must be a matrix");
 		    return -1;
 		}
+		/* Index maps are private. A numeric contrast can still have
+		   a writable sibling, even with immutable group membership. */
+		if (!mapped && !immutable_array(cm)) D->verdict = -1;
 		const int *cp = (const int *) PyArray_DATA(codes);
 		const void *table = PyArray_DATA(cm);
 		int nrc = (int) PyArray_DIM(cm, 0);
@@ -818,7 +824,7 @@ static int design_scans(design *D, PyObject *scans)
             b->scan->owner = Py_NewRef(PyArray_BASE(b->array));
             b->scan->type = PyArray_TYPE(b->array);
             if (scans && PyList_SetItem(scans, i, Py_NewRef(b->scan)) < 0) return -1;
-        }
+        } else if (b->array) D->verdict = -1;
     }
     return 0;
 }
@@ -908,14 +914,14 @@ static int a_design(PyObject *o, void *out)
 	PyErr_Format(PyExc_TypeError, "expected a _core.Design, not %s", Py_TYPE(o)->tp_name);
 	return 0;
     }
-    *(const design **) out = &((py_design *) o)->D;
+    *(design **) out = &((py_design *) o)->D;
     return 1;
 }
 
 static int optional_design(PyObject *o, void *out)
 {
     if (o != Py_None) return a_design(o, out);
-    *(const design **) out = NULL;
+    *(design **) out = NULL;
     return 1;
 }
 
@@ -932,7 +938,7 @@ static PyObject *py_fill(PyObject *self, PyObject *args)
 {
     int nthreads;
     PyObject *out = NULL;
-    const design *D;
+    design *D;
     if (!PyArg_ParseTuple(args, "O&i", a_design, &D, &nthreads)) return NULL;
     Py_ssize_t n = D->S.n;
     int p = D->S.p;
@@ -955,7 +961,7 @@ static PyObject *py_sparse(PyObject *self, PyObject *args)
 {
     int wide = 0, nthreads = 1;
     PyObject *indptr = NULL, *indices = NULL, *data = NULL;
-    const design *D;
+    design *D;
     sparse_job job = {0};
     if (!PyArg_ParseTuple(args, "O&|pi", a_design, &D, &wide, &nthreads)) return NULL;
     int p = D->S.p;
@@ -986,8 +992,9 @@ fail_py:
     return NULL;
 }
 
-static int structural_verdict(const design *D, double cap)
+static int structural_verdict(design *D, double cap)
 {
+    if (cap == XTX_TABLE_CAP && D->verdict > 0) return D->verdict;
     xtx_scan *scans = PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
     if (!scans) { PyErr_NoMemory(); return -1; }
     /* Keep the shared cache under the GIL. The kernel only writes to
@@ -999,13 +1006,14 @@ static int structural_verdict(const design *D, double cap)
     if (status == 0) for (int i = 0; i < D->nvar; i++)
         if (D->buffers[i].scan && scans[i].state) D->buffers[i].scan->facts = scans[i];
     PyMem_Free(scans);
+    if (status == 0 && cap == XTX_TABLE_CAP && !D->verdict) D->verdict = job.ok;
     return status < 0 ? -1 : job.ok;
 }
 
 static PyObject *py_struct_ok(PyObject *self, PyObject *args)
 {
     double cap;
-    const design *D;
+    design *D;
     if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
     int ok = structural_verdict(D, cap);
     return ok < 0 ? NULL : PyLong_FromLong(ok);
@@ -1085,7 +1093,7 @@ static void scales_free(py_scales *s)
    (design, scale, design2, scale2, columns[, outer]) apply to each
    operand first and then to the sum. Columns are zero-based or None. */
 typedef struct {
-    const design *D, *D2;
+    design *D, *D2;
     Py_ssize_t n;
     int p, validated;
     PyArrayObject *cols;
@@ -1548,7 +1556,7 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
    tables for diag(X V X')? The same predicate as R's xtx_quad_sparse_rows(). */
 static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
 {
-    const design *D;
+    design *D;
     if (!PyArg_ParseTuple(args, "O&", a_design, &D)) return NULL;
     return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S));
 }
@@ -1883,7 +1891,7 @@ static PyObject *py_center_shift(PyObject *self, PyObject *arg)
 
 static PyObject *py_center_terms(PyObject *self, PyObject *args)
 {
-    const design *D;
+    design *D;
     PyObject *a, *b, *out = NULL, *member = NULL;
     if (!PyArg_ParseTuple(args, "O&OO", a_design, &D, &a, &b)) return NULL;
     PyArrayObject *vars = as_array(a, NPY_INT, 0, 2);
@@ -3574,7 +3582,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     job.nc = (int) PyTuple_GET_SIZE(columns);
     job.nodes = row_records(ops, 3, job.ops);
     job.nr = row_records(records, XTX_RESULT_WORDS, job.results);
-    if (!job.nodes || !job.nr) Py_RETURN_NONE;
+    xtx_row_selection use;
+    if (!xtx_row_dependencies(&use, job.nd, job.nc, job.nodes, job.ops, job.nr, job.results))
+        Py_RETURN_NONE;
     job.threads = threads_of(threads);
     for (int i = 0; i < job.nd; i++) {
         PyObject *x = PyTuple_GET_ITEM(designs, i);
@@ -3592,25 +3602,31 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             if (!PyArg_ParseTuple(x, "ni", &n, &d->p)) goto done;
             d->n = n;
         } else if (PyArray_Check(x)) {
-            PyArrayObject *a = as_array(x, NPY_FLOAT64, 1, 2);
-            if (!a || hold(&refs, a) < 0) goto done;
+            PyArrayObject *a = (PyArrayObject *)x;
             if (PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) > INT_MAX) goto done;
             d->n = PyArray_DIM(a, 0);
             d->p = (int) PyArray_DIM(a, 1);
-            d->matrix = PyArray_DATA(a);
+            if (use.design[i]) {
+                a = as_array(x, NPY_FLOAT64, 1, 2);
+                if (!a || hold(&refs, a) < 0) goto done;
+                d->matrix = PyArray_DATA(a);
+            }
         } else {
-            const design *D;
+            design *D;
             if (!a_design(x, &D)) goto done;
             d->S = &D->S;
             d->n = D->S.n;
             d->p = D->S.p;
-            d->validated = 1;
+            if (use.design[i]) {
+                if (structural_verdict(D, XTX_TABLE_CAP) <= 0) goto done;
+                d->validated = 1;
+            }
         }
         if (d->n <= 0 || d->p <= 0 || d->n != job.designs[0].n) goto done;
     }
     for (int i = 0; i < job.nc; i++) {
         PyObject *x = PyTuple_GET_ITEM(columns, i);
-        if (x == Py_None) continue;  /* Missing live pointers fail in xtx_reduce_rows. */
+        if (!use.input[i] || x == Py_None) continue;
         PyArrayObject *a = as_array(x, NPY_FLOAT64, 0, 1);
         if (!a || hold(&refs, a) < 0) goto done;
         if (PyArray_NDIM(a) > 1) goto done;
@@ -3699,7 +3715,7 @@ static PyObject *quad(PyObject *args, int dense)
         job.n = PyArray_DIM(X, 0);
         job.p = (int)PyArray_DIM(X, 1);
     } else {
-        const design *D;
+        design *D;
         if (!PyArg_ParseTuple(args, "O&Odi", a_design, &D, &V_o, &job.cap, &threads)) return NULL;
         job.S = &D->S;
         job.n = D->S.n;
@@ -3785,7 +3801,7 @@ static void do_gop_solve(void *v) { gop_job *a = v; a->ok = xtx_core_gop_solve(a
 static PyObject *py_gop_plan(PyObject *self, PyObject *args)
 {
     PyObject *out = NULL;
-    const design *D;
+    design *D;
     gop_job job = {0};
     (void) self;
     if (!PyArg_ParseTuple(args, "O&ii", optional_design, &D, &job.p, &job.moments)) return NULL;
@@ -3801,7 +3817,7 @@ static PyObject *py_gop_plan(PyObject *self, PyObject *args)
 static PyObject *py_gop_build(PyObject *self, PyObject *args)
 {
     PyObject *plan, *w, *ridge, *rhs, *d, *numbers = NULL, *diag = NULL, *prod = NULL, *out = NULL;
-    const design *D;
+    design *D;
     held h = {0};
     gop_job job = {0};
     npy_intp len, size;
@@ -4041,7 +4057,7 @@ done:
 
 static PyObject *py_stat_design(PyObject *self, PyObject *args)
 {
-    const design *d;
+    design *d;
     const char *name;
     PyObject *by;
     stat_columns_job job = {0};

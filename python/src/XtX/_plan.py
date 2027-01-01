@@ -119,7 +119,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), shapes=(), layout_cache=None):
+                *, sources=(), layout_cache=None):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -129,12 +129,10 @@ class RowProgram(NamedTuple):
 
             return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records,
                            groups, finish, sources)
-        # Retain every slot and width so output selection cannot move
-        # numerical block boundaries. Only live operands supply data.
+        # Native handles retain every width without reading dormant data.
+        # Defer host conversions for unrequested operands as well.
         if len(records) < len(self.results):
-            active, live = self.dependencies(records)
-            if shapes:
-                matrices = tuple(x if use else shape for x, use, shape in zip(matrices, active, shapes))
+            _, live = self.dependencies(records)
             inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)

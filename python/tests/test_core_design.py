@@ -83,6 +83,35 @@ def test_row_program_requires_a_valid_design_and_matching_input():
             run(invalid)
 
 
+@pytest.mark.parametrize("kind", ["numeric", "contrast"])
+def test_row_program_rechecks_live_borrowed_values_even_for_zero_coefficients(kind):
+    # Keep the intercept so the numeric case is a structured design. In
+    # the contrast case only the table is mutable, not the factor codes.
+    codes = np.frombuffer(CODES.tobytes(), dtype=CODES.dtype)
+    values = np.full((N if kind == "numeric" else 3, 1), 2.)
+    term = ("n", 0, values) if kind == "numeric" else ("f", 0, codes, values)
+    D = _core.Design(N, 2, [(0, 1, []), (1, 1, [term])])
+    ops = np.array([[1, 0, 0], [2, 1, -1]], dtype=np.intc)
+    b = np.zeros(2)
+
+    def run(root=0):
+        # Choose sum(D @ b) or the independent sum of ones.
+        records = np.array([[0, -1, -1, root]], dtype=np.intc)
+        return _core.tile_expr((D,), (b, np.ones(N)), ops, records, 1)
+
+    assert _core.struct_ok(D, _core.TABLE_CAP) == 1
+    assert _core.struct_ok(D, 0) == 0
+    assert run() == (0.,)
+    values[-1, 0] = np.nan
+    assert run() is None
+    assert run(1) == (N,)
+    assert _core.struct_ok(D, _core.TABLE_CAP) == 0
+    values[-1, 0] = 3.  # The last factor level occurs exactly once.
+    b[1] = 1.
+    assert run() == (2 * N + 1,)
+    assert _core.struct_ok(D, _core.TABLE_CAP) == 1
+
+
 def test_grouped_transpose_accepts_implicit_ones_and_checks_membership():
     D = _core.Design(N, 5, TERMS)
     X = _core.fill(D, 1)

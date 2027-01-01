@@ -11,7 +11,7 @@ def test_scaled_sparse_quad(monkeypatch):
     data = pd.DataFrame({"f": pd.Categorical(np.arange(160))})
     base = design_matrix("0 + f", data)
     # Simulate the structured table cap without allocating a huge covariance.
-    base._cache["struct_ok"] = False
+    monkeypatch.setattr(XtX._core, "TABLE_CAP", 0)
     scale = np.arange(base.n, dtype=float) - 50
     design = base * scale
 

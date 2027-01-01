@@ -518,8 +518,6 @@ class _OwnedRows(_LiveBinding):
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         dynamic = plan.coefficients + plan.rows
         grouped = by is not None
-        shapes = () if anchor is not None else tuple(
-            (n, self.__widths[names[-1 - i]]) for i in program.designs)
         labels = tuple(slots)
         aliases = len(set(slots.values())) < len(labels)
         groups = ()
@@ -541,7 +539,8 @@ class _OwnedRows(_LiveBinding):
                     codes, count, levels = _by_codes(by, self, self.__orders)
                     # Pin one immutable membership for every execution.
                     codes = _freeze(codes)
-                groups = (codes, int(count), levels if finish is None else None, tuple(p for _, p in shapes))
+                widths = tuple(self.__widths[names[-1 - i]] for i in program.designs)
+                groups = (codes, int(count), levels if finish is None else None, widths)
         elif anchor is None:
             from ._groups import _check_orders
 
@@ -567,7 +566,7 @@ class _OwnedRows(_LiveBinding):
             # All declared row owners must agree, including unused inputs.
             sources = () if anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish, sources=sources, shapes=shapes,
+                                     unique, groups, finish, sources=sources,
                                      layout_cache=plan._layout_cache() if structural else None)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "

@@ -580,9 +580,9 @@ def test_explicit_snapshot_reuses_immutable_design_columns(monkeypatch):
     first = design_prepare(total, X)
 
     def unexpected(*args):
-        pytest.fail("copied or revalidated immutable storage")
+        pytest.fail("copied immutable storage")
 
-    for name in ("Design", "struct_ok", "prepare_dense"):
+    for name in ("Design", "prepare_dense"):
         monkeypatch.setattr(_core, name, unexpected)
     owned = design_own(X)
     a = X._structure.terms[0].components[0].values
@@ -920,9 +920,8 @@ def test_owned_factors_share_the_validated_core(monkeypatch):
     assert X._owns_storage() and X.structured
 
     def unexpected(*args):
-        pytest.fail("recreated or revalidated owned storage")
+        pytest.fail("recreated owned storage")
 
-    monkeypatch.setattr(_core, "struct_ok", unexpected)
     monkeypatch.setattr(_core, "Design", unexpected)
     step = design_prepare(total, X)
     captured = design_prepare(total, design_own(X))

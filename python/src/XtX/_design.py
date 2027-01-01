@@ -598,7 +598,7 @@ class Design(_LocalMatrix):
             return self._unscaled()._verdict()
         if self._structure is None:
             return 0
-        return self._owned_cache("struct_ok", _core.struct_ok, self._core_design(), _core.TABLE_CAP)
+        return _core.struct_ok(self._core_design(), _core.TABLE_CAP)
 
     def _fill_rows(self, i0: int, i1: int, *, copy: bool = False) -> np.ndarray:
         """Internal readers may borrow a matrix block. Public conversions need independent storage."""
