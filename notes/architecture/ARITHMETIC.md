@@ -157,16 +157,28 @@ before treating it as proof of zero. A scaled column that would overflow
 or enter the subnormal range during packing cannot use the ordinary
 binary64 scaling shortcut.
 
+The estimate uses the maximum number of rounding steps along any
+contribution's path. For a single dense product allow n + 2. In a
+weighted Gram each strip of a row tile starts from zero (`beta = 0`
+in DGEMM). Even a column that loses range during packing is recomputed
+from its original operands into a fresh tile sum. For m rows per tile
+and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
+more for combining them. This counts both worker-local and final merges,
+since adding a first tile to zero is exact. Updating the same accumulator
+with `beta = 1` would not establish that bound. The allowance for possible
+underflow remains n times the smallest normal value.
+
+For 20,000 rows and 128 columns, m = 500 and b = 40. The longest path
+uses at most 541 rounding steps. The column norms and the acceptance
+test are unchanged.
+
 This bound is **conditional on the BLAS implementation**. It assumes
 ordinary binary64 dot products or fused multiply-adds with no more
-rounding depth than a conventional sum, including accumulation across
-tiles. It allows the same first-order scale as the projection and
-includes a tiny absolute allowance for weighted products. A BLAS that
+rounding depth than a conventional sum within each call. A BLAS that
 reduces precision, flushes subnormals or uses a different algorithm
-needs a separate argument. XtX cannot infer such a proof from a BLAS
-function name.
+needs a separate argument.
 
-For five million rows the relative BLAS check alone needs
+For five million rows a single untiled BLAS call needs
 `|z| / (L R) > (n + 2) / 2^25 ≈ 0.149`, with L and R the column norm
 bounds. Many pairs of independent centered columns fail this check.
 Such pairs are recomputed with compensation. For two factors the new

@@ -378,9 +378,11 @@ static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
 
 /* A strip of columns amortizes each BLAS call while bounding redundant
    work below the diagonal. The last strip can be short. */
+enum { GRAM_STRIP = 32 };
+
 static int gram_strip(int p)
 {
-    return p < 32 ? p : 32;
+    return p < GRAM_STRIP ? p : GRAM_STRIP;
 }
 
 /* Accumulate just the rectangles covering the upper triangle. Weight
@@ -391,36 +393,43 @@ static int weighted_tile(int m, int p, const double *X, int ld, const double *h,
 {
     int regular = xtx_core_safe_product(h,m);
     if (!regular && !xtx_core_all_finite(h,m)) return 0;
+    /* A BLAS update with beta=1 could feed the running total into
+       every multiply-add. Start a fresh sum for each tile instead. */
+    double *partial = scaled + (xtx_len)gram_strip(p)*m;
     for (int j = 0; j < p; ) {
         int width = gram_strip(p-j);
+        int redo[GRAM_STRIP] = {0};
         for (int k = 0; k < width; k++) {
             const double *col = X + (xtx_len)(j+k)*ld;
             double *dst = scaled + (xtx_len)k*m;
             if (regular && (validated || xtx_core_safe_product(col,m))) {
                 for (int i = 0; i < m; i++) dst[i] = col[i]*h[i];
             } else {
-                /* If even one scaled entry loses range, accumulate this
-                   column in row order. Pulling only the exceptional terms
-                   ahead of BLAS can overflow before a cancellation. */
-                int exceptional = 0;
                 for (int i = 0; i < m; i++) {
                     if (!isfinite(col[i])) return 0;
                     dst[i] = col[i]*h[i];
                     if ((!isfinite(dst[i]) || fabs(dst[i]) < DBL_MIN) && col[i] && h[i])
-                        exceptional = 1;
+                        redo[k] = 1;
                 }
-                if (exceptional) {
-                    for (int u = 0; u <= j+k; u++) {
-                        const double *left = X + (xtx_len)u*ld;
-                        double *sum = H + (xtx_len)(j+k)*p+u;
-                        for (int i = 0; i < m; i++)
-                            *sum += (double)xtx_weighted_product(h[i],col[i],left[i]);
-                    }
-                    xtx_zero(dst,m);
-                }
+                if (redo[k]) xtx_zero(dst,m);
             }
         }
-        xtx_dgemm("T","N",j+width,width,m,1,X,ld,scaled,m,1,H+(xtx_len)j*p,p);
+        xtx_dgemm("T","N",j+width,width,m,1,X,ld,scaled,m,0,partial,p);
+        for (int k = 0; k < width; k++) {
+            const double *col = X + (xtx_len)(j+k)*ld;
+            double *target = H + (xtx_len)(j+k)*p;
+            double *tile = partial + (xtx_len)k*p;
+            /* A column that lost range in packing needs the original
+               three operands. It still contributes just one tile sum. */
+            if (redo[k]) for (int u = 0; u <= j+k; u++) {
+                const double *left = X + (xtx_len)u*ld;
+                double total = 0;
+                for (int i = 0; i < m; i++)
+                    total += (double)xtx_weighted_product(h[i],col[i],left[i]);
+                tile[u] = total;
+            }
+            for (int u = 0; u <= j+k; u++) target[u] += tile[u];
+        }
         j += width;
     }
     return 1;
@@ -723,8 +732,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = a.scratch + p;
     if (extra_h(&a)) size += a.rows;
-    if (H && !a.indexed && !a.group && !a.pass && !borrow_matrix(&a))
-        size += (xtx_len)gram_strip(a.p)*a.rows;
+    if (H && !a.indexed && !a.group && !a.pass) {
+        /* Borrowed X needs no packed copy. Each worker retains only
+           one scaled strip and its independent product. */
+        if (borrow_matrix(&a)) size = (1+order)*(xtx_len)a.rows;
+        size += (xtx_len)gram_strip(a.p)*(a.rows+p);
+    }
     xtx_len ng = g && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
     /* Bound sparse work by active entries and their upper triangle.
@@ -842,9 +855,12 @@ const sctx *xtx_mapped_terms(const sctx *s, int *active)
     return q.design;
 }
 
-int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out)
+int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out, xtx_len *depth)
 {
     xtx_tiles *a = xtx_tiles_new(NULL,d->matrix,d->n,d->p,2,d->validated);
     a->weights = w;
+    /* At most one rounding per additional nonempty tile, including
+       merges between workers. Adding the first sum to zero is exact. */
+    *depth = (a->rows-1) + xtx_block_count(a->n,a->rows);
     return isfinite(xtx_tiles_collect(a,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,NULL));
 }

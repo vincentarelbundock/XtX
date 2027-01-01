@@ -602,7 +602,7 @@ typedef struct {
 
 const sctx *xtx_mapped_terms(const sctx *s, int *active);
 void xtx_mirror_upper(double *a, xtx_len p);
-int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out);
+int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out, xtx_len *depth);
 
 typedef struct {
     const double *real;

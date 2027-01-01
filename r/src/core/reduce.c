@@ -1035,11 +1035,12 @@ static void repair_batch(dense_repairs *r, int count, int threads)
 }
 
 static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out,
-                          const long double *left, const long double *right, int ready, int threads)
+                          const long double *left, const long double *right, int ready, int threads,
+                          xtx_len depth)
 {
     xtx_len n = a->n;
     if (ready && a == b) left = right = column_norms(a,w,out);
-    long double tol = ((long double)n+2)*DBL_EPSILON;
+    long double tol = ((long double)depth+2)*DBL_EPSILON;
     /* A sum of n individually underflowing products may be representable. */
     double tiny = w ? n * DBL_MIN : 0;
     xtx_len cells[EXPR_VALUES];
@@ -1086,8 +1087,9 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
     void *mark = xtx_mark();
     long double *left = NULL, *right = NULL;
     int ready = 1;
+    xtx_len depth = a->n;
     if (w) {
-        if (a != b || !xtx_tile_gram(a,w,threads,out)) {
+        if (a != b || !xtx_tile_gram(a,w,threads,out,&depth)) {
             xtx_release(mark);
             return XTX_ROW_DECLINED;
         }
@@ -1113,7 +1115,7 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
             }
         }
     }
-    check_product(a,b,w,out,left,right,ready,threads);
+    check_product(a,b,w,out,left,right,ready,threads,depth);
     xtx_release(mark);
     return result_status(out,(xtx_len)a->p*b->p);
 }
