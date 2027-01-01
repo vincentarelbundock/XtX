@@ -73,7 +73,7 @@ INPUTS = r'''    TRACE("pass n=%lld use_dense=%d results=%d\n",(long long)n,use_
     for (int j=0; j<nd; j++) if (p.use.design[j]) {
         int projections=0, products=0;
         for (int i=0; i<nodes; i++) if (p.use.live[i] &&
-            (ops[3*i]==XTX_EXPR_ETA || ops[3*i]==XTX_EXPR_QUAD) && ops[3*i+1]==j) projections++;
+            ops[3*i]==XTX_EXPR_ETA && ops[3*i+1]==j) projections++;
         for (int k=0; k<nr; k++) if (results[XTX_RESULT_WORDS*k+1]==j ||
                                            results[XTX_RESULT_WORDS*k+2]==j) products++;
         TRACE("design j=%d dense=%d p=%d projections=%d products=%d\n",

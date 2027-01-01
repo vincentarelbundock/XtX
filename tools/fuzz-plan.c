@@ -85,18 +85,17 @@ static void selection_checks(void)
     }
 }
 
-static void row_maps(void)
+/* Direct projections emit rows. The function compiler accepts only
+   reductions, and retired numbers must not mean a different operation. */
+static void direct_rows(void)
 {
-    const int graph[] = {XTX_OP_PRODUCT,-1,-2, XTX_OP_MAP,0,
-                         XTX_OP_QUADRATIC,-1,-3, XTX_OP_MAP,2};
-    int out[XTX_PROGRAM_SIZE];
-    rows r = prepare(LEN(graph),graph,0,out);
-    assert(r.nd == 1 && r.nc == 2 && r.nr == 2 && r.nodes == 2);
-    assert(r.ops[0] == XTX_EXPR_ETA && r.ops[3] == XTX_EXPR_QUAD);
-    for (int i = 0; i < r.nr; i++) {
-        const int *record = r.results+i*XTX_RESULT_WORDS;
-        assert(record[1] == XTX_ROW_OUTPUT && record[2] == -1 && record[3] == i);
-    }
+    int op[] = {XTX_EXPR_ETA,0,0}, result[] = {0,XTX_ROW_OUTPUT,-1,0};
+    xtx_row_selection use;
+    assert(xtx_row_dependencies(&use,1,1,1,op,1,result));
+    assert(use.live[0] && use.design[0] && use.input[0]);
+    op[0] = 17;
+    assert(!xtx_row_dependencies(&use,1,1,1,op,1,result));
+    assert(!xtx_plan_name(0,17) && !xtx_plan_name(0,35) && !xtx_plan_name(0,37));
 }
 
 static void repeated_checks(void)
@@ -223,7 +222,7 @@ static int mutate(void)
     assert(check(size,graph,recycle) == 3);
 
     const int changes[] = {INT_MIN,INT_MAX,-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,
-                           XTX_OP_SUM,XTX_OP_CROSS,XTX_OP_MAP,XTX_OP_PRODUCT,XTX_OP_QUADRATIC,XTX_OP_COLUMN,
+                           XTX_OP_SUM,XTX_OP_CROSS,37,XTX_OP_PRODUCT,35,XTX_OP_COLUMN,
                            XTX_EXPR_LT,XTX_EXPR_ADD,XTX_EXPR_NEG,XTX_EXPR_MAXIMUM};
     int edits = 1 + draw(5);
     for (int i = 0; i < edits; i++) {
@@ -239,7 +238,7 @@ int main(int argc, char **argv)
     long graphs = argc > 1 ? strtol(argv[1],NULL,10) : 20000;
     seed = argc > 2 ? (unsigned)strtoul(argv[2],NULL,10) : 43;
     fprintf(stderr,"Closed row compiler: %ld graphs, seed %u\n",graphs,seed);
-    row_maps();
+    direct_rows();
     selection_checks();
     repeated_checks();
     rectangular_checks();

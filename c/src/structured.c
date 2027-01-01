@@ -128,11 +128,6 @@ static const double *dense_of_map(const int *map, int l, int k)
     return m;
 }
 
-const double *xtx_core_factor_dense(const sterm *T, int f)
-{
-    return T->cm[f] ? T->cm[f] : dense_of_map(T->cmap[f], T->nrc[f], T->fnc[f]);
-}
-
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
 {
     if (T->nf + T->nn >= T->ncap) xtx_error("internal error: term with too many variables");

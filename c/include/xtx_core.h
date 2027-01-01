@@ -385,10 +385,6 @@ void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logic
    column, < fnc, of level a's single entry 1, or < 0 for none). */
 void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int logical,
 			      const int *map, int nrc, int fnc);
-/* The contrasts of factor f of T as a dense nrc x fnc matrix: cm[f], or
-   built from its index map with xtx_alloc() (for the paths that keep a
-   dense algorithm). */
-const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
@@ -553,7 +549,8 @@ double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
                          double *, const xtx_reductions *);
 double xtx_tile_weighted(const void *, xtx_len, int, const double *, const double *, double *, double *);
-/* Instructions are (opcode,a,b). INPUT names one column, ETA a design
+/* Serialized programs use stable opcode numbers. Leave unused IDs invalid.
+   Instructions are (opcode,a,b). INPUT names one column, ETA a design
    and coefficient column. Arithmetic refers to earlier instructions.
    All indices are zero based, -1 for an absent operand. */
 #define XTX_EXPR_MAX 128
@@ -562,7 +559,7 @@ enum {
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
     XTX_EXPR_ABS, XTX_EXPR_LT,
-    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD, XTX_EXPR_ONE
+    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_ONE = 18
 };
 typedef struct xtx_rows xtx_rows;
 typedef struct {
@@ -665,7 +662,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
         if (op == XTX_EXPR_ONE) {
             if (a != -1 || b != -1) return 0;
-        } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
+        } else if (op == XTX_EXPR_ETA) {
             if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
             if (use->live[j]) use->design[a] = use->input[b] = 1;
         } else if (op == XTX_EXPR_INPUT) {
@@ -1331,7 +1328,7 @@ int xtx_sql_repeatable(const char *sql);
    check concrete lengths when binding the symbolic program. */
 enum {
     XTX_OP_COLUMN = 32, XTX_OP_PRODUCT, XTX_OP_CROSS,
-    XTX_OP_QUADRATIC, XTX_OP_SUM, XTX_OP_MAP
+    XTX_OP_SUM = 36
 };
 enum { XTX_VALUE_DESIGN = 1, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR };
 #define XTX_GRAPH_MAX (4 * XTX_EXPR_MAX)

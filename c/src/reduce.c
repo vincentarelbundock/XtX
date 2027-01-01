@@ -840,11 +840,11 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
         v[j] = z;
         if (op == XTX_EXPR_ONE) {
             for (int i = 0; i < m; i++) z[i] = 1;
-        } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
+        } else if (op == XTX_EXPR_ETA) {
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
             const xtx_row_design *d = p->design+a;
-            if (op == XTX_EXPR_ETA && p->zero[j]) {
+            if (p->zero[j]) {
                 /* A zero starting vector cannot cancel. Borrowed dense
                    values still have to be checked, including 0 * NaN. */
                 if (d->matrix && !d->validated) for (int k = 0; k < d->p; k++)
@@ -852,14 +852,10 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 xtx_zero(z,m);
                 continue;
             }
-            if (op == XTX_EXPR_ETA && (x->columns || d->matrix)) {
+            if (x->columns || d->matrix) {
                 project_rows(d,x,coef,first,m,z,tmp+p->nodes*m);
             } else for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*p->design[a].p;
-                if (op == XTX_EXPR_QUAD) {
-                    z[i] = xtx_quad_row(x->index+start,x->value+start,x->count[i],coef->real,p->design[a].p);
-                    continue;
-                }
                 z[i] = xtx_project_entries(x->count[i],x->index+start,x->value+start,
                                            coef->real,coef->integer);
             }
@@ -1690,22 +1686,15 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op != XTX_EXPR_ETA && op != XTX_EXPR_QUAD && op != XTX_EXPR_INPUT) continue;
+        if (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT) continue;
         const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;
         if (op == XTX_EXPR_INPUT) {
             if (x->length != 1 && x->length != n) return 0;
         } else {
-            xtx_len width = d[a].p;
-            if (op == XTX_EXPR_QUAD) {
-                p.unpack[a] = 1;
-                if (!x->real || width > PTRDIFF_MAX/width) return 0;
-                width *= width;
-            }
+            int width = d[a].p;
             if (x->length != width) return 0;
-            if (op == XTX_EXPR_QUAD) {
-                if (!xtx_core_all_finite(x->real,width)) return 0;
-            } else if (x->real) {
+            if (x->real) {
                 double lo, hi;
                 if (!xtx_core_range_scan(x->real,width,&lo,&hi)) return 0;
                 p.zero[j] = hi == 0;

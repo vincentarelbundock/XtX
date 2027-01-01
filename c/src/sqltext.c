@@ -1252,7 +1252,6 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
             sb_printf(&q,", CAST((%s) AS DOUBLE) AS x%d_%d",design_columns[dx[j]+k],j,k);
     for (int j = 0; j < nodes; j++) if (use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op == XTX_EXPR_QUAD) goto fail;
         if (op == XTX_EXPR_ONE) sb_printf(&q,", 1.0::DOUBLE AS v%d",j);
         else if (op == XTX_EXPR_INPUT) {
             if (lengths[a] != 1) goto fail;
