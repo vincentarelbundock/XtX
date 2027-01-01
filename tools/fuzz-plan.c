@@ -51,7 +51,7 @@ static rows decode(const int *p, int size, int count, const int *types)
 
 static rows prepare(int size, const int *graph, int recycle, int *out)
 {
-    int length = xtx_plan(size,graph,LEN(outside),outside,recycle,out);
+    int length = xtx_plan(size,graph,LEN(outside),outside,recycle,out,NULL);
     return length ? decode(out,length,LEN(outside),outside) : (rows){0};
 }
 
@@ -117,10 +117,12 @@ static void repeated_checks(void)
         XTX_OP_SUM,2, XTX_OP_SUM,3, XTX_OP_SUM,4, XTX_OP_SUM,5
     };
     int out[XTX_PROGRAM_SIZE];
-    rows r = prepare(LEN(graph),graph,0,out);
-    assert(r.nr == 4 && r.nodes == 6 && r.nc == 3);
-    assert(r.results[3] == r.results[7] && r.results[3] != r.results[11]);
-    assert(r.results[3] != r.results[15]);
+    int slots[XTX_GRAPH_MAX];
+    int length = xtx_plan(LEN(graph),graph,LEN(outside),outside,0,out,slots);
+    rows r = decode(out,length,LEN(outside),outside);
+    assert(r.nr == 3 && r.nodes == 6 && r.nc == 3);
+    assert(slots[5] == -1 && slots[6] == 0 && slots[7] == 0 && slots[8] == 1 && slots[9] == 2);
+    assert(r.results[3] != r.results[7] && r.results[3] != r.results[11]);
 }
 
 static void rectangular_checks(void)
@@ -175,16 +177,16 @@ static void invalid_inputs(void)
     assert(!check(LEN(weight),weight,0) && check(LEN(weight),weight,1) == 1);
     assert(!check(LEN(forward),forward,0) && !check(LEN(missing),missing,0));
     assert(!check(1,sum,0) && !check(INT_MAX,sum,0) && !check(INT_MIN,sum,0));
-    assert(!xtx_plan(2,NULL,3,outside,0,out) && !xtx_plan(2,sum,3,NULL,0,out));
-    assert(!xtx_plan(2,sum,3,outside,0,NULL) && !xtx_plan(2,sum,0,outside,0,out));
-    assert(!xtx_plan(2,sum,INT_MAX,outside,0,out));
-    assert(!xtx_plan(2,sum,3,bad,0,out) && !xtx_plan(2,sum,3,wrong,0,out));
+    assert(!xtx_plan(2,NULL,3,outside,0,out,NULL) && !xtx_plan(2,sum,3,NULL,0,out,NULL));
+    assert(!xtx_plan(2,sum,3,outside,0,NULL,NULL) && !xtx_plan(2,sum,0,outside,0,out,NULL));
+    assert(!xtx_plan(2,sum,INT_MAX,outside,0,out,NULL));
+    assert(!xtx_plan(2,sum,3,bad,0,out,NULL) && !xtx_plan(2,sum,3,wrong,0,out,NULL));
     int graph[2*(XTX_GRAPH_MAX+1)];
     for (int i = 0; i <= XTX_GRAPH_MAX; i++) {
         graph[2*i] = i < XTX_EXPR_MAX ? XTX_OP_SUM : XTX_EXPR_NEG;
         graph[2*i+1] = -3;
     }
-    assert(check(2*XTX_GRAPH_MAX,graph,0) == XTX_EXPR_MAX);
+    assert(check(2*XTX_GRAPH_MAX,graph,0) == 1);
     assert(!check(LEN(graph),graph,0));
     graph[2*XTX_EXPR_MAX] = XTX_OP_SUM;
     assert(!check(2*(XTX_EXPR_MAX+1),graph,0));

@@ -27,29 +27,33 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then) {
 
     first <- length(code$design_names) + length(code$coefficients)
     last <- first + length(code$fixed) + length(code$rows)
-    inputs <- vector("list", length(columns))
+    records <- as.integer(code$results)
+    use <- .Call(C_xtx_graph_dependencies, designs, columns, code$ops, records)
+    inputs <- rep(list(character()), length(columns))
     for (i in seq_along(columns)) {
         slot <- -code$columns[[i]]
         x <- columns[[i]]
         if (slot > first && slot <= last) {
             sql <- xtx_sql_row_column(x, D)
             if (is.null(sql)) stop("Use a numeric source column name or a simple column reference.", call. = FALSE)
-            inputs[[i]] <- sql
+            if (use$input[i]) inputs[[i]] <- sql
         } else {
             if (is.object(x) || !(is.numeric(x) || is.logical(x)) || !length(x) ||
                 !is.null(dim(x)) || any(!is.finite(x))) {
                 stop("Expected finite numeric coefficients and literals.", call. = FALSE)
             }
-            inputs[[i]] <- xtx_sql_double(x)
+            if (use$input[i]) inputs[[i]] <- xtx_sql_double(x)
         }
     }
 
     src <- D$src
     src$select <- xtx_sql_text(D, "row_source", src$select, unique(filters))
 
-    ## A separate projection per design keeps factor lookup joins local
-    ## to that design while the source is still read only once.
-    parts <- lapply(designs, function(x) unclass(xtx_p_columns(x, seq_len(x$p))))
+    ## All frames constrain the sample above. Only live designs require
+    ## factor lookup joins. Empty vectors preserve the original slot numbers.
+    parts <- lapply(designs[use$design], function(x) unclass(xtx_p_columns(x, seq_len(x$p))))
+    projections <- rep(list(character()), length(designs))
+    projections[use$design] <- lapply(parts, `[[`, "sql")
     nodes <- lapply(parts, function(part) {
         nodes <- xtx_frame_nodes(part$frame)
         nodes[[length(nodes)]]
@@ -58,8 +62,7 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then) {
     source <- xtx_root_render(src, nodes)$select
     results <- code$results
     pairs <- if (!is.null(then)) as.integer(then$results[2:3, ])
-    query <- .Call(C_xtx_c_rows_sql, source, lapply(parts, `[[`, "sql"), inputs, code$ops,
-                   as.integer(results), by, pairs)
+    query <- .Call(C_xtx_c_rows_sql, source, projections, inputs, code$ops, records, by, pairs)
     if (is.null(query)) stop("Unsupported row program for DuckDB.", call. = FALSE)
     ## From this point a failure belongs to this query. Never retry it.
     result <- xtx_query(D, query)

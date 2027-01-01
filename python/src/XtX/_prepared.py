@@ -102,11 +102,16 @@ def _verify_source(tree, fun):
 class _Function(GraphBuilder):
     """Translate the closed set of expressions. Never call the supplied function."""
 
-    def __init__(self, fun, designs, coefficients, columns):
+    def __init__(self, fun, designs, coefficients, columns, aliases=None):
         super().__init__()
         self.fun = fun
         self.inputs = designs + coefficients + columns
         self.designs = {name: self.placeholder(design=True) for name in designs}
+        if aliases is not None:
+            # Two grouped arguments may refer to one physical first-stage
+            # result. Expose that identity before C lowers the outer products.
+            first = {}
+            self.designs = {name: first.setdefault(aliases[name], ref) for name, ref in self.designs.items()}
         self.coefficients = {name: self.placeholder() for name in coefficients}
         self.locals = dict(self.designs)
         self.locals.update((name, self.placeholder()) for name in columns)
@@ -230,15 +235,14 @@ class _Function(GraphBuilder):
                 _fail(f, f"expected a projection using {name}")
         _verify_source(tree, self.fun)
         outputs = {name: self.emit(op, *args) for name, op, *args in results}
-        program = self.plan()
-        slots = {name: program.outputs.index(node) for name, node in outputs.items()}
+        slots, program = self.plan(outputs)
         return slots, self.literals(), program
 
 
-def _compile(fun, coefficients, columns, designs=("X",)):
+def _compile(fun, coefficients, columns, designs=("X",), aliases=None):
     coefficients = () if coefficients is None else _names(coefficients, "Coefficients")
     try:
-        return _Function(fun, designs, coefficients, columns).compile()
+        return _Function(fun, designs, coefficients, columns, aliases).compile()
     except RecursionError as err:
         raise ValueError("Expression nesting is too deep.") from err
 
@@ -309,14 +313,15 @@ def _finish(inner, fun):
     for name in names:
         if name not in inner.slots or inner.program.results[inner.slots[name], 2] >= 0:
             raise ValueError(f"Expected a grouped sum or score, got {name!r}.")
-    outer = design_compile(fun, designs=names, coefficients=None)
-    program = outer.program
+    if not names:
+        raise ValueError("Supply at least one grouped table to then.")
+    slots, _, program = _compile(fun, None, (), names, aliases=inner.slots)
     if (program.inputs or np.any(program.results[:, 1:3] < 0)
             or np.any(program.ops[:, 0] != KIND["unit"])):
         raise ValueError("then must return unweighted crossproducts of grouped sums or scores.")
     # External references in this program point to the first stage's results.
     sources = tuple(inner.slots[names[-1 - i]] for i in program.designs)
-    return outer.slots, program._replace(designs=sources)
+    return slots, program._replace(designs=sources)
 
 
 class _CompiledRows(NamedTuple):
@@ -461,8 +466,10 @@ class _OwnedRows:
             betas = tuple(_column(values[k], None, k) for k in plan.coefficients)
             inputs = tuple(self._column(values[k], k) for k in plan.rows)
             outside = matrices + betas + frozen + inputs + plan.literals
+            # All declared row owners must agree, including unused inputs.
+            sources = () if self.__anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish)
+                                     unique, groups, finish, sources=sources)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

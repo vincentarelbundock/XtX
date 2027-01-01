@@ -149,10 +149,9 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         if (length(values) != length(dynamic) || anyDuplicated(keys) || !all(dynamic %in% keys)) {
             stop("Supply each dynamic input once by name: ", paste(dynamic, collapse = ", "), ".")
         }
-        for (key in code$coefficients) {
-            xtx_recipe_column(values[[key]], NULL, key)
-            values[[key]] <- as.double(values[[key]])
-        }
+        ## Both real and integer inputs are native operands. Check the contract
+        ## for every argument, but read values only for selected reductions.
+        for (key in code$coefficients) xtx_recipe_column(values[[key]], NULL, key)
         if (!data$remote) for (k in code$rows) xtx_recipe_column(values[[k]], data$n, k)
 
         outputs <- xtx_output_names(outputs, labels)

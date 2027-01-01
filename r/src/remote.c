@@ -330,10 +330,30 @@ SEXP xtx_graph_plan(SEXP graph, SEXP types)
 {
     int code[XTX_PROGRAM_SIZE];
     if (!isInteger(graph) || !isInteger(types)) error("Invalid graph");
-    int size = xtx_plan(LENGTH(graph),INTEGER_RO(graph),LENGTH(types),INTEGER_RO(types),1,code);
+    SEXP out = PROTECT(allocVector(VECSXP,2));
+    SEXP slots = SET_VECTOR_ELT(out,1,allocVector(INTSXP,XTX_GRAPH_MAX));
+    int size = xtx_plan(LENGTH(graph),INTEGER_RO(graph),LENGTH(types),INTEGER_RO(types),1,code,INTEGER(slots));
     if (!size) error("Invalid graph");
-    SEXP out = PROTECT(allocVector(INTSXP, size));
-    memcpy(INTEGER(out),code,(size_t)size*sizeof(int));
+    SEXP packet = SET_VECTOR_ELT(out,0,allocVector(INTSXP,size));
+    memcpy(INTEGER(packet),code,(size_t)size*sizeof(int));
+    UNPROTECT(1);
+    return out;
+}
+
+/* Ask the same dependency walk as the executor before rendering SQL. */
+SEXP xtx_graph_dependencies(SEXP designs, SEXP inputs, SEXP ops, SEXP results)
+{
+    xtx_row_selection use;
+    if (!xtx_row_packet(designs,inputs,ops,results) ||
+        !xtx_row_dependencies(&use,LENGTH(designs),LENGTH(inputs),LENGTH(ops)/3,INTEGER_RO(ops),
+                              LENGTH(results)/XTX_RESULT_WORDS,INTEGER_RO(results)))
+        error("Invalid row program");
+    const char *names[] = {"design", "input", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    SEXP ds = SET_VECTOR_ELT(out,0,allocVector(LGLSXP,LENGTH(designs)));
+    SEXP xs = SET_VECTOR_ELT(out,1,allocVector(LGLSXP,LENGTH(inputs)));
+    for (int j = 0; j < LENGTH(designs); j++) LOGICAL(ds)[j] = use.design[j];
+    for (int j = 0; j < LENGTH(inputs); j++) LOGICAL(xs)[j] = use.input[j];
     UNPROTECT(1);
     return out;
 }
@@ -345,7 +365,7 @@ static const char **row_sql_parts(SEXP parts, int *lengths)
     int n = LENGTH(parts), size = 0;
     for (int i = 0; i < n; i++) {
         SEXP x = VECTOR_ELT(parts,i);
-        if (TYPEOF(x) != STRSXP || !XLENGTH(x) || XLENGTH(x) > INT_MAX - size)
+        if (TYPEOF(x) != STRSXP || XLENGTH(x) > INT_MAX - size)
             error("Invalid prepared SQL columns");
         size += lengths[i] = LENGTH(x);
     }
@@ -371,11 +391,7 @@ SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP resul
                     SEXP key, SEXP pairs)
 {
     if (TYPEOF(source) != STRSXP || XLENGTH(source) != 1 || STRING_ELT(source,0) == NA_STRING ||
-        TYPEOF(designs) != VECSXP || !XLENGTH(designs) || XLENGTH(designs) > XTX_EXPR_MAX ||
-        TYPEOF(inputs) != VECSXP || XLENGTH(inputs) > XTX_EXPR_MAX ||
-        !isInteger(ops) || isArray(ops) || !XLENGTH(ops) || XLENGTH(ops) > 3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
-        !isInteger(results) || isArray(results) || !XLENGTH(results) || XLENGTH(results) > XTX_RESULT_WORDS*XTX_EXPR_MAX ||
-        XLENGTH(results)%XTX_RESULT_WORDS ||
+        !xtx_row_packet(designs,inputs,ops,results) ||
         (!isNull(key) && (TYPEOF(key) != STRSXP || XLENGTH(key) != 1 || STRING_ELT(key,0) == NA_STRING)) ||
         (!isNull(pairs) && (!isInteger(pairs) || isArray(pairs) ||
                             XLENGTH(pairs)%2 || XLENGTH(pairs)/2 > INT_MAX)))

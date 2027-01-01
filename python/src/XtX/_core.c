@@ -3309,10 +3309,17 @@ static PyObject *py_plan(PyObject *self, PyObject *args)
     int ops[3*XTX_GRAPH_MAX], inputs[2*XTX_EXPR_MAX], out[XTX_PROGRAM_SIZE];
     int m = plan_input(graph,ops,3*XTX_GRAPH_MAX);
     int k = plan_input(types,inputs,2*XTX_EXPR_MAX);
-    int size = xtx_plan(m,ops,k,inputs,0,out);
+    int slots[XTX_GRAPH_MAX];
+    int size = xtx_plan(m,ops,k,inputs,0,out,slots);
     if (PyErr_Occurred()) return NULL;
     if (!size) return PyErr_Format(PyExc_ValueError,"Invalid graph");
-    return plan_ints(out,size);
+    int n = XTX_GRAPH_MAX;
+    while (n && slots[n-1] < 0) n--;
+    PyObject *packet = plan_ints(out,size);
+    if (!packet) return NULL;
+    PyObject *map = plan_ints(slots,n);
+    if (!map) { Py_DECREF(packet); return NULL; }
+    return Py_BuildValue("(NN)", packet, map);
 }
 
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
@@ -3509,9 +3516,23 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
         PyArray_DIM(a, 1) > INT_MAX || !(PyArray_TYPE(a) == NPY_BOOL ||
         PyTypeNum_ISINTEGER(PyArray_TYPE(a)) || PyTypeNum_ISFLOAT(PyArray_TYPE(a))))
         return PyErr_Format(PyExc_ValueError, "X must be a nonempty numeric matrix.");
-    PyArrayObject *matrix = (PyArrayObject *) PyArray_FromAny(x, PyArray_DescrFromType(NPY_DOUBLE),
-        2, 2, NPY_ARRAY_IN_FARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_FORCECAST, NULL);
-    if (!matrix) return NULL;
+    /* Immutable bytes can be shared. Retain a private array descriptor
+       so replacing the caller's shape or strides cannot affect a bind. */
+    PyObject *base = PyArray_BASE(a);
+    PyArrayObject *matrix;
+    if (base && PyBytes_CheckExact(base) && PyArray_TYPE(a) == NPY_DOUBLE &&
+        PyArray_ISFARRAY_RO(a) && PyArray_ISNOTSWAPPED(a) && !PyArray_ISWRITEABLE(a) &&
+        PyArray_BYTES(a) == PyBytes_AS_STRING(base) && PyArray_NBYTES(a) == PyBytes_GET_SIZE(base)) {
+        matrix = (PyArrayObject *) PyArray_New(&PyArray_Type, 2, PyArray_DIMS(a), NPY_DOUBLE,
+            NULL, PyBytes_AS_STRING(base), 0, NPY_ARRAY_F_CONTIGUOUS, NULL);
+        if (!matrix) return NULL;
+        PyArray_CLEARFLAGS(matrix, NPY_ARRAY_WRITEABLE);
+        if (PyArray_SetBaseObject(matrix, Py_NewRef(base)) < 0) { Py_DECREF(matrix); return NULL; }
+    } else {
+        matrix = (PyArrayObject *) PyArray_FromAny(x, PyArray_DescrFromType(NPY_DOUBLE),
+            2, 2, NPY_ARRAY_IN_FARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_FORCECAST, NULL);
+        if (!matrix) return NULL;
+    }
     int ok;
     Py_BEGIN_ALLOW_THREADS
     ok = xtx_core_safe_product((const double *) PyArray_DATA(matrix), PyArray_SIZE(matrix));
@@ -3528,7 +3549,7 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, ok, G;
+    int nd, nc, nodes, nr, threads, status, G;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
@@ -3539,8 +3560,8 @@ typedef struct {
 static void do_rows(void *v)
 {
     rows_job *a = v;
-    a->ok = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
-                            a->nr, a->results, a->out, a->threads, a->codes, a->G) == XTX_ROW_OK;
+    a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
+                                a->nr, a->results, a->out, a->threads, a->codes, a->G);
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3552,6 +3573,24 @@ static int row_records(PyArrayObject *a, int width, int *dest)
     return n;
 }
 
+/* Selection precedes host input conversion and generation of SQL joins.
+   The numerical and SQL entry points validate their own records again. */
+static PyObject *py_row_dependencies(PyObject *self, PyObject *args)
+{
+    PyArrayObject *ops, *records;
+    int nd, nc, instructions[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
+    xtx_row_selection use;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "iiO!O!", &nd, &nc, &PyArray_Type, &ops,
+                          &PyArray_Type, &records)) return NULL;
+    int nodes = row_records(ops, 3, instructions);
+    int nr = row_records(records, XTX_RESULT_WORDS, results);
+    if (!xtx_row_dependencies(&use, nd, nc, nodes, instructions, nr, results))
+        return PyErr_Format(PyExc_ValueError, "Invalid row program");
+    return Py_BuildValue("(y#y#)", (const char *)use.design, (Py_ssize_t)nd,
+                         (const char *)use.input, (Py_ssize_t)nc);
+}
+
 /* Each group is a tuple of SQL expressions. The arguments own the
    immutable strings until the core returns. */
 static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
@@ -3559,8 +3598,9 @@ static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
     Py_ssize_t total = 0;
     for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(groups); i++) {
         PyObject *fields = PyTuple_GET_ITEM(groups, i);
-        if (!PyTuple_Check(fields) || !PyTuple_GET_SIZE(fields) || PyTuple_GET_SIZE(fields) > INT_MAX - total) {
-            PyErr_SetString(PyExc_ValueError, "Expected a nonempty tuple of SQL expressions");
+        /* A dormant slot may be empty. The C dependency check enforces this. */
+        if (!PyTuple_Check(fields) || PyTuple_GET_SIZE(fields) > INT_MAX - total) {
+            PyErr_SetString(PyExc_ValueError, "Expected a tuple of SQL expressions");
             return NULL;
         }
         widths[i] = (int)PyTuple_GET_SIZE(fields);
@@ -3638,14 +3678,19 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     PyObject *designs, *columns, *out = NULL, *results = NULL;
     PyArrayObject *ops, *records, *codes = NULL;
-    int threads;
+    PyObject *groups = Py_None;
+    int threads, allow_overflow = 0;
     held refs = {0};
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|O!i", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oip", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &PyArray_Type, &codes, &job.G)) return NULL;
+                          &groups, &job.G, &allow_overflow)) return NULL;
+    if (groups != Py_None) {
+        if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
+        codes = (PyArrayObject *)groups;
+    } else if (job.G != 1) Py_RETURN_NONE;
     if (!PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
         PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX) Py_RETURN_NONE;
     job.nd = (int) PyTuple_GET_SIZE(designs);
@@ -3681,7 +3726,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         if (d->n <= 0 || d->p <= 0 || d->n != job.designs[0].n) goto done;
     }
     for (int i = 0; i < job.nc; i++) {
-        PyArrayObject *a = as_array(PyTuple_GET_ITEM(columns, i), NPY_FLOAT64, 0, 1);
+        PyObject *x = PyTuple_GET_ITEM(columns, i);
+        if (x == Py_None) continue;  /* Missing live pointers fail in xtx_reduce_rows. */
+        PyArrayObject *a = as_array(x, NPY_FLOAT64, 0, 1);
         if (!a || hold(&refs, a) < 0) goto done;
         if (PyArray_NDIM(a) > 1) goto done;
         job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
@@ -3708,7 +3755,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
         }
     }
-    if (run_core(do_rows, &job) < 0 || !job.ok) goto done;
+    if (run_core(do_rows, &job) < 0 || !xtx_row_accepted(job.status, allow_overflow)) goto done;
     for (int i = 0; i < job.nr; i++)
         if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;
@@ -4187,6 +4234,7 @@ static PyMethodDef methods[] = {
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
+    {"row_dependencies", py_row_dependencies, METH_VARARGS, "Design and input masks for selected reductions."},
     {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X') from tables, or None."},

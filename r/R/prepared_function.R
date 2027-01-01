@@ -26,13 +26,13 @@ xtx_trusted_binding <- function(name, e) {
 
 xtx_recipe_names <- function(x) is.character(x) && !is.object(x) && is.null(dim(x)) && !anyNA(x)
 
-xtx_row_plan <- function(fun, designs, coefficients, fixed, rows) {
+xtx_row_plan <- function(fun, designs, coefficients, fixed, rows, sources = NULL) {
     if (!length(designs) || !xtx_recipe_names(designs)) stop("Declare design names.")
     if (!is.null(coefficients) && !xtx_recipe_names(coefficients)) stop("Declare coefficient names or NULL.")
     if (!is.null(fixed) && !xtx_recipe_names(fixed)) stop("Declare fixed input names.")
     if (!xtx_recipe_names(rows)) stop("Declare row inputs with a character vector of names.")
     if ("outputs" %in% c(coefficients, rows)) stop("The name 'outputs' is reserved for output selection.")
-    code <- xtx_recipe_function(fun, coefficients, c(fixed, rows), designs)
+    code <- xtx_recipe_function(fun, coefficients, c(fixed, rows), designs, sources)
     code$design_names <- designs
     code$coefficients <- coefficients
     code$fixed <- fixed
@@ -42,7 +42,7 @@ xtx_row_plan <- function(fun, designs, coefficients, fixed, rows) {
 
 ## Inspect syntax only. Neither call the supplied function nor look up its
 ## values. Input and assignment names are the entire row vocabulary.
-xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
+xtx_recipe_function <- function(fun, coefficient, columns, designs = "X", sources = NULL) {
     valid <- function(x) all(grepl("^[A-Za-z_][A-Za-z_0-9]{0,62}$", x, useBytes = TRUE))
     inputs <- c(designs, coefficient, columns)
     if (!valid(inputs) || anyDuplicated(inputs)) stop("Declare distinct ASCII input names of 1 to 63 bytes.")
@@ -60,6 +60,9 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
                  "%*%", "return", "list", "sum", "crossprod")
     ## External inputs have negative indices, then literals in order of use.
     ids <- -seq_along(inputs)
+    ## Grouped names pointing to the same inner slot denote one table.
+    ## Give them the first formal's reference before lowering the outer products.
+    if (!is.null(sources)) ids[seq_along(designs)] <- -match(sources, sources)
     X <- ids[seq_along(designs)]
     b <- ids[length(X) + seq_along(coefficient)]
     bindings <- setNames(as.list(ids[c(seq_along(X), length(X) + length(b) + seq_along(columns))]), c(designs, columns))
@@ -159,8 +162,11 @@ xtx_recipe_function <- function(fun, coefficient, columns, designs = "X") {
     type <- the$plan$type
     about <- c(rep.int(type[["design"]], length(X)), rep.int(type[["vector"]], length(b) + length(columns)),
                rep.int(type[["scalar"]], length(constants)))
-    code <- xtx_row_code(.Call(C_xtx_graph_plan, as.integer(unlist(records)), as.integer(about)))
-    code$outputs <- setNames(match(outputs, code$results[1L, ]), labels)
+    plan <- .Call(C_xtx_graph_plan, as.integer(unlist(records)), as.integer(about))
+    code <- xtx_row_code(plan[[1L]])
+    slots <- plan[[2L]][outputs + 1L] + 1L
+    if (anyNA(slots) || any(slots < 1L | slots > ncol(code$results))) stop("Invalid result slot.")
+    code$outputs <- setNames(slots, labels)
     code$constants <- constants
     code
 }
@@ -172,7 +178,7 @@ xtx_group_products <- function(fun, inner) {
     args <- names(formals(fun))
     ids <- inner$outputs[args]
     if (anyNA(ids) || any(inner$results[3L, ids] >= 0L)) stop("Use grouped scores or sums as inputs to then.")
-    code <- xtx_row_plan(fun, args, character(), character(), character())
+    code <- xtx_row_plan(fun, args, character(), character(), character(), sources = ids)
     if (any(code$results[2:3, ] < 0L) || length(code$columns) ||
         any(code$ops[seq.int(1L, length(code$ops), 3L)] != the$plan$kind[["unit"]])) {
         stop("Only unweighted cross-products are supported in then.")

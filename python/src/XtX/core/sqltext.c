@@ -1226,7 +1226,7 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
 {
     xtx_row_selection use;
     if (!xtx_row_dependencies(&use,nd,nc,nodes,ops,nr,results) ||
-        !source || !widths || !design_columns || (nc && (!lengths || !inputs))) return NULL;
+        !source || !widths || (nc && !lengths)) return NULL;
     if (npairs < 0 || npairs > XTX_EXPR_MAX || (npairs && (!key || !pairs))) return NULL;
     for (int j = 0; j < 2*npairs; j++) if (pairs[j] < 0 || pairs[j] >= nr) return NULL;
     for (int j = 0; j < nr; j++) {
@@ -1234,11 +1234,11 @@ char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *co
     }
     size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
     for (int j = 0; j < nd; j++) {
-        if (widths[j] < 1) return NULL;
+        if (widths[j] < 0 || (use.design[j] && (!widths[j] || !design_columns))) return NULL;
         dx[j+1] = dx[j]+widths[j];
     }
     for (int j = 0; j < nc; j++) {
-        if (lengths[j] < 1) return NULL;
+        if (lengths[j] < 0 || (use.input[j] && (!lengths[j] || !inputs))) return NULL;
         cx[j+1] = cx[j]+lengths[j];
     }
     int depth[XTX_EXPR_MAX] = {0}, last = 0;

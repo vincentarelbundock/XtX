@@ -588,6 +588,12 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
    Results follow request order. All arrays remain owned by the caller. */
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
+/* Both bindings can return a fully populated ordinary product that
+   overflowed. A prepared program requires all live results to be finite. */
+static inline int xtx_row_accepted(int status, int allow_overflow)
+{
+    return status == XTX_ROW_OK || (allow_overflow && status == XTX_ROW_OVERFLOW);
+}
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G);
@@ -598,7 +604,7 @@ static inline int xtx_row_arity(int op)
 }
 /* Both backends validate and slice the same instruction stream. */
 typedef struct {
-    unsigned char live[XTX_EXPR_MAX], design[XTX_EXPR_MAX];
+    unsigned char live[XTX_EXPR_MAX], design[XTX_EXPR_MAX], input[XTX_EXPR_MAX];
 } xtx_row_selection;
 
 static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, int nodes,
@@ -620,9 +626,10 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
             if (a != -1 || b != -1) return 0;
         } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
-            if (use->live[j]) use->design[a] = 1;
+            if (use->live[j]) use->design[a] = use->input[b] = 1;
         } else if (op == XTX_EXPR_INPUT) {
             if (a < 0 || a >= nc || b != -1) return 0;
+            if (use->live[j]) use->input[a] = 1;
         } else {
             int arity = xtx_row_arity(op);
             if (!arity || a < 0 || a >= j || (arity == 2 ? b < 0 || b >= j : b != -1)) return 0;
@@ -1288,8 +1295,11 @@ const char *xtx_plan_name(int table, int k);
 const char *xtx_primitive_name(int i);
 int xtx_primitive_code(int i, int *out);
 /* Return the number of words written to out[XTX_PROGRAM_SIZE], zero on failure.
-   R recycles a vector across columns. NumPy requires an explicit column. */
-int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out);
+   R recycles a vector across columns. NumPy requires an explicit column.
+   If supplied, slot_by_node[XTX_GRAPH_MAX] maps each reduction to its
+   zero-based output slot, with -1 for other nodes. */
+int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out,
+             int *slot_by_node);
 int xtx_sql_column_limit(const char *dialect);
 int xtx_sql_has_sets(const char *dialect);	/* GROUPING SETS, in one scan */
 

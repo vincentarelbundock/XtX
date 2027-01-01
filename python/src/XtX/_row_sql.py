@@ -47,21 +47,29 @@ def group_key(base, by):
     return (sql if convert is None else _core.sql_text("fn", "text", [sql])), convert
 
 
-def execute(ops, designs, columns, records, groups, finish):
+def execute(ops, designs, columns, records, groups, finish, sources):
     base = designs[0]
+    live, needed = _core.row_dependencies(len(designs), len(columns), ops, records)
     inputs = []
-    owners = []
-    for x in columns:
-        if isinstance(x, RemoteColumn):
+    for x, active in zip(columns, needed):
+        if not active:
+            inputs.append(())
+        elif isinstance(x, RemoteColumn):
             inputs.append(tuple(x._sql))
-            owners.append(x._design)
         else:
             inputs.append(tuple(map(_sql_double, np.atleast_1d(_row_operand(x)))))
-    matrices = tuple(map(design_columns, designs))
-    source = _render_nodes(_source(designs + tuple(owners)), tuple(n for m in matrices for n in m._nodes))
+    widths = tuple(d.p for d in designs)
+    if not all(widths):
+        raise ValueError("Expected nonempty designs.")
+    # Only live projections require column selectors and lookup joins.
+    # The source still checks every participating filter for row alignment.
+    matrices = tuple(design_columns(d) if active else None for d, active in zip(designs, live))
+    fields = tuple(tuple(m._sql) if m is not None else () for m in matrices)
+    nodes = tuple(n for m in matrices if m is not None for n in m._nodes)
+    source = _render_nodes(_source(sources or designs), nodes)
     pairs = None if finish is None else np.ascontiguousarray(finish.results[:, 1:3])
     args = (groups[0], pairs) if groups else ()
-    sql = _core.rows_sql(source, tuple(tuple(m._sql) for m in matrices), tuple(inputs), ops, records, *args)
+    sql = _core.rows_sql(source, fields, tuple(inputs), ops, records, *args)
     try:
         frame = base._query(sql)
     except Exception as exc:
@@ -83,7 +91,6 @@ def execute(ops, designs, columns, records, groups, finish):
     rows = frame.to_numpy(dtype=np.float64, na_value=np.nan)
     if not np.isfinite(rows).all():
         return None
-    widths = tuple(d.p for d in designs)
     if finish is not None:
         widths = tuple(widths[left] if left >= 0 else 1 for left in records[:, 1])
         records = finish.results

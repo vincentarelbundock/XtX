@@ -149,7 +149,30 @@ static int reduction(program *p, int i)
     return 1;
 }
 
-int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out)
+/* Share only validated, ordered reductions. Distinct source nodes can
+   lower to the same axes and instruction (e.g. w * X and X * w). */
+static void share_results(program *p, int *slots)
+{
+    if (slots) for (int i = 0; i < XTX_GRAPH_MAX; i++) slots[i] = -1;
+    int kept = 0;
+    for (int i = 0; i < p->nr; i++) {
+        const int *r = p->results[i];
+        int k = 0;
+        for (; k < kept; k++) {
+            const int *s = p->results[k];
+            if (r[1] == s[1] && r[2] == s[2] && r[3] == s[3]) break;
+        }
+        if (slots) slots[r[0]] = k;
+        if (k == kept) {
+            if (i != k) memcpy(p->results[k],r,sizeof p->results[k]);
+            kept++;
+        }
+    }
+    p->nr = kept;
+}
+
+int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out,
+             int *slot_by_node)
 {
     if (!graph || !out || !types || count < 1 || count > 2*XTX_EXPR_MAX ||
         types[0] != XTX_VALUE_DESIGN || size < 2 || size > 3*XTX_GRAPH_MAX) return 0;
@@ -169,6 +192,7 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
         pos += 1+n;
     }
     if (!p.nr) return 0;
+    share_results(&p,slot_by_node);
     if (!p.nd) p.designs[p.nd++] = -1; /* raw sums still need a row count */
     out[0] = p.nd;
     out[1] = p.nc;
@@ -207,5 +231,5 @@ int xtx_primitive_code(int i, int *out)
 {
     if (!xtx_primitive_name(i) || !out) return 0;
     const int args[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_DESIGN};
-    return xtx_plan(primitives[i].length,primitives[i].graph,primitives[i].inputs,args,1,out);
+    return xtx_plan(primitives[i].length,primitives[i].graph,primitives[i].inputs,args,1,out,NULL);
 }

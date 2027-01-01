@@ -17,7 +17,7 @@ xtx_primitive <- function(X, op, value, Y = NULL) {
     if (inherits(Y, "xtx_matrix")) Y <- xtx_matrix_term(Y) %||% Y
     designs <- if (is.null(Y)) list(X) else list(X, Y)
     code <- the$plan$primitive[[op]]
-    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), allow_overflow = op == "weighted")[[1L]]
+    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), allow_overflow = op %in% c("weighted", "mixed"))[[1L]]
 }
 
 ## Selection happens once. An outer product names the grouped results

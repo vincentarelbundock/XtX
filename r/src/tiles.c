@@ -244,13 +244,13 @@ SEXP xtx_snapshot(SEXP x)
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
                      SEXP codes, SEXP groups, SEXP allow_overflow)
 {
-    if (TYPEOF(designs)!=VECSXP || !XLENGTH(designs) || XLENGTH(designs)>XTX_EXPR_MAX ||
-        TYPEOF(columns)!=VECSXP || XLENGTH(columns)>XTX_EXPR_MAX ||
-        !isInteger(ops) || isArray(ops) || !XLENGTH(ops) ||
-        XLENGTH(ops)>3*XTX_EXPR_MAX || XLENGTH(ops)%3 ||
-        !isInteger(results) || isArray(results) || !XLENGTH(results) ||
-        XLENGTH(results)>XTX_RESULT_WORDS*XTX_EXPR_MAX || XLENGTH(results)%XTX_RESULT_WORDS) return R_NilValue;
+    if (!xtx_row_packet(designs,columns,ops,results)) return R_NilValue;
     int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/XTX_RESULT_WORDS;
+    /* A pointer request can force an entire ALTREP vector. Keep the original
+       slots and design widths so selection cannot change the row blocks. */
+    xtx_row_selection use;
+    const int *r = INTEGER_RO(results);
+    if (nc && !xtx_row_dependencies(&use,nd,nc,nodes,INTEGER_RO(ops),nr,r)) return R_NilValue;
     int np = 0;
     xtx_row_design d[XTX_EXPR_MAX];
     sctx contexts[XTX_EXPR_MAX];
@@ -260,7 +260,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
         if (!tile_design(x,TILE_ROWS,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
     }
-    for (int i = 0; i < nc; i++) {
+    for (int i = 0; i < nc; i++) if (use.input[i]) {
         SEXP v = PROTECT(VECTOR_ELT(columns,i)); np++;
         if (isObject(v)) goto decline;
         if (isReal(v)) inputs[i].real = REAL_RO(v);
@@ -276,7 +276,6 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
             !isInteger(groups) || XLENGTH(groups) != 1 || (G = asInteger(groups)) < 1) goto decline;
         by = INTEGER_RO(codes);
     }
-    const int *r = INTEGER_RO(results);
     SEXP out = PROTECT(allocVector(VECSXP,nr)); np++;
     for (int i = 0; i < nr; i++) {
         xtx_row_shape shape;
@@ -287,8 +286,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
     int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G);
-    if (status != XTX_ROW_OK && !(status == XTX_ROW_OVERFLOW && asLogical(allow_overflow) == TRUE))
-        goto decline;
+    if (!xtx_row_accepted(status,asLogical(allow_overflow) == TRUE)) goto decline;
     /* The core stores each group contiguously. In R each row of the
        returned matrix is one group, with products flattened by column. */
     if (by && G > 1) for (int i = 0; i < nr; i++) {

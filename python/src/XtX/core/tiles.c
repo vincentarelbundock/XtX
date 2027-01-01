@@ -1919,7 +1919,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
         }
         if (!xtx_core_all_finite(out[k],size))
-            return nr == 1 && a >= 0 && a == b && !codes ? XTX_ROW_OVERFLOW : XTX_ROW_DECLINED;
+            return nr == 1 && a >= 0 && b >= 0 && !codes ? XTX_ROW_OVERFLOW : XTX_ROW_DECLINED;
     }
     return 1;
 }

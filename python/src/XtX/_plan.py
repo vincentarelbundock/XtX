@@ -38,9 +38,16 @@ class GraphBuilder:
     def emit(self, op, *inputs):
         return self.records.setdefault((KIND[op], *inputs), len(self.records))
 
-    def plan(self):
+    def plan(self, outputs):
         graph = [i for row in self.records for i in row]
-        return decode_rows(_core.plan(graph, self.about))
+        packet, positions = _core.plan(graph, self.about)
+        program = decode_rows(packet)
+        slots = {}
+        for name, node in outputs.items():
+            if not 0 <= node < len(positions) or not 0 <= positions[node] < len(program.results):
+                raise ValueError("Missing compiled reduction for " + name)
+            slots[name] = positions[node]
+        return slots, program
 
 
 def _row_operand(x):
@@ -107,7 +114,8 @@ class RowProgram(NamedTuple):
                 pair[side] = tables.setdefault(source, len(tables))
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
-    def execute(self, matrices, get, threads, selected=None, groups=(), finish=None):
+    def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
+                *, sources=(), allow_overflow=False):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -115,9 +123,17 @@ class RowProgram(NamedTuple):
         if matrices and isinstance(matrices[0], RemoteDesign):
             from ._row_sql import execute
 
-            return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records, groups, finish)
-        inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *groups[:2])
+            return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records,
+                           groups, finish, sources)
+        # Keep the original slots and widths so numerical block boundaries
+        # stay fixed. A dormant column needs no double buffer.
+        if self.inputs and len(records) < len(self.results):
+            _, live = _core.row_dependencies(len(matrices), len(self.inputs), self.ops, records)
+            inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
+        else:
+            inputs = tuple(_row_operand(get(i)) for i in self.inputs)
+        extra = (None, 1, True) if allow_overflow and not groups else groups[:2]
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
@@ -130,7 +146,8 @@ def primitive_matrices(matrices, op, value, threads, groups=()):
     """A single instruction on already bound matrices."""
     if op == "quadratic":
         value = value.ravel(order="F")
-    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups)
+    ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups,
+                                  allow_overflow=op in ("weighted", "mixed"))
     return None if ans is None else ans[0]
 
 

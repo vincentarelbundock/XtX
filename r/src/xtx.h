@@ -123,6 +123,17 @@ SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_graph_names(void);
 SEXP xtx_graph_plan(SEXP, SEXP);
+SEXP xtx_graph_dependencies(SEXP, SEXP, SEXP, SEXP);
+
+/* Check the host vectors before passing a row program to the core. */
+static inline int xtx_row_packet(SEXP designs, SEXP inputs, SEXP ops, SEXP results)
+{
+    return TYPEOF(designs) == VECSXP && XLENGTH(designs) && XLENGTH(designs) <= XTX_EXPR_MAX &&
+        TYPEOF(inputs) == VECSXP && XLENGTH(inputs) <= XTX_EXPR_MAX &&
+        isInteger(ops) && !isArray(ops) && XLENGTH(ops) && XLENGTH(ops) <= 3*XTX_EXPR_MAX && !(XLENGTH(ops)%3) &&
+        isInteger(results) && !isArray(results) && XLENGTH(results) &&
+        XLENGTH(results) <= XTX_RESULT_WORDS*XTX_EXPR_MAX && !(XLENGTH(results)%XTX_RESULT_WORDS);
+}
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
