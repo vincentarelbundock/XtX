@@ -65,12 +65,19 @@ name of a model or a caller gives no such guarantee.
   buffers and their validation. Selection and replacement must preserve or
   invalidate dependent facts. Equal dimensions or level names alone never
   establish identical row membership.
-* Test resource limits directly. Examples include evaluating a quadratic
-  diagonal without an `n × n` matrix, computing a selected result without
-  allocating the full result, and grouping without a dense indicator.
-  Preserve checks for unused inputs, bounded scratch and SQL transfer
-  volume. A forbidden allocation or read matters even when the numbers
-  are correct.
+* Test resource limits directly. A quadratic diagonal must avoid an
+  `n × n` matrix. Grouping must avoid a dense indicator. A selection
+  must avoid the full parent result, including a full Gram matrix or
+  group table. Keep unused inputs inactive and limit SQL transfer.
+* One bounded exception applies to a selected score with a single response.
+  For an owned, unscaled design with no grouping or row selection, XtX
+  may use all level buckets of active indicators and one parent-width
+  vector as scratch. The worker sums and vector together must fit the
+  reduction budget (256 MiB), and the number of columns times the worker
+  count cannot exceed the row count. Validate only active inputs, reuse
+  their finite scans when available, and check codes during decoding.
+  Return and retry only requested positions. An omitted level may overflow
+  without affecting the result. A warm cache must leave the answer unchanged.
 * Test an implementation directly when verifying its preconditions,
   arithmetic or safety. Public behavior tests can allow a different kernel
   to satisfy the same contract. Avoid inferring dispatch from call names,

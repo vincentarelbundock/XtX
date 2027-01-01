@@ -29,7 +29,9 @@ unacceptable regression. Record the revision actually measured.
    and stop. The evaluation can conclude with a recommendation to hold
    the PR.
 
-The [operation contracts](../CONTRACTS.md) and
-[arithmetic rules](../ARITHMETIC.md) are fixed throughout this evaluation.
+Vincent approved one change to the [operation contracts](../CONTRACTS.md#computational-behavior)
+after the three-column score on mixed and interacting designs regressed
+by 8–28 times. A single selected score may use bounded parent-width scratch.
+The [arithmetic rules](../ARITHMETIC.md) remain fixed.
 There is no new timing cutoff, kernel, representation, public interface,
 website work, or general optimization round in this phase.

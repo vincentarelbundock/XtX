@@ -1744,11 +1744,12 @@ static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int 
     int count = right == 1 ? 2 : 1;
     void *mark = xtx_mark();
     int status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
-    if (status == XTX_ROW_DECLINED && (d[0].S || (count == 2 && d[1].S))) {
+    if (status == XTX_ROW_DECLINED && (d[0].S || d[0].score_parent || (count == 2 && d[1].S))) {
         /* Mapped terms omit structural zeros. If an ordinary operand
            is nonfinite, replay with every entry and the original scale
            side. A completed overflow needs no further work. */
         xtx_release(mark);
+        d[0].score_parent = NULL;
         for (int j = 0; j < count; j++) d[j].validated = 0;
         status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
     }
@@ -1822,6 +1823,38 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     xtx_release(mark);
 }
 
+/* An indicator contributes one bucket per row even when only some
+   levels are requested. Keep all its buckets if initialization and
+   merging cost at most a row pass, and both the worker sums and one
+   parent-width vector fit the reduction budget. Do not bind an unused
+   input or read discarded numeric columns to obtain this shortcut. */
+static const sctx *score_parent(const xtx_jrows *x, int threads)
+{
+    if (!x->score_inputs || x->nd != 1 || x->scale[0].count || x->outer.count ||
+        x->gather || !x->selection || x->selection->sources) return NULL;
+    int workers = xtx_worker_count(threads,x->n);
+    if (x->p > x->n/workers ||
+        x->p > XTX_RED_MAX_BYTES/(sizeof(double)+(double)workers*sizeof(xtx_dot))) return NULL;
+    const sctx *s = &x->d[0]->design;
+    const int *start = x->selection->start;
+    for (int i = 0; i < s->nt; i++) {
+        const sterm *t = s->t+i;
+        if (!t->nf && !t->nn) continue;
+        if (start[t->off] == start[t->off+t->count] || t->dummy ||
+            t->nf > 1 || (t->nf && !t->cmap[0]) || t->nn > 1 ||
+            (t->nn && (!t->num[0] || t->nnc[0] != 1))) return NULL;
+    }
+    /* Every active entry is one number or an indicator times one
+       number. The reducer checks codes as it decodes them. A cold
+       selection must take the same arithmetic path as a warm one.
+       Check only the numeric vectors the selection already reads. */
+    if (x->score_inputs != XTX_SCORE_FINITE) for (int i = 0; i < s->nt; i++) {
+        const sterm *t = s->t+i;
+        if (t->nn && !xtx_core_all_finite(t->num[0],s->n)) return NULL;
+    }
+    return s;
+}
+
 /* A column sum is a transpose product with the implicit unit column.
    An explicit response multiplies the completed design entries. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
@@ -1848,6 +1881,10 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     }
     xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
     x.n = d[0].n = n;
+    if (cols && !grp && K == 1 && w && d[0].composite) {
+        d[0].score_parent = score_parent(&x,threads);
+        d[0].score_cols = cols;
+    }
     if (!w && K != 1) xtx_error("a unit response has one column");
     if (!grp && K > 1 && d[0].S && xtx_reduce_columns(d,1,w,K,threads,out)) {
         xtx_release(mark);

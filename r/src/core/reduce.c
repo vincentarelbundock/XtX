@@ -1597,7 +1597,17 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
     if (a >= 0 && p->route[k] == MAPPED) {
         row_column one = {0};
         row_panel unit = {.columns=&one,.active=1};
-        xtx_len width = p->design[a].p;
+        const xtx_row_design *d = p->design+a;
+        if (d->score_parent) {
+            /* Gather before checking for replay. An unrequested bucket
+               may overflow or need exact work without affecting the score. */
+            int width = d->score_parent->p;
+            double *all = xtx_alloc(width,sizeof(double));
+            scatter_moments(base+a,&unit,width,&totals,all,NULL,0);
+            for (int i = 0; i < d->p; i++) out[i] = all[d->score_cols[i]];
+            return;
+        }
+        xtx_len width = d->p;
         xtx_len length = width*(b < 0 ? 1 : p->design[b].p);
         if (b >= 0 || p->by.codes) xtx_zero(out,length*G);
         for (int g = 0; g < G; g++, out += length, totals.offset += size/G) {
@@ -1725,9 +1735,11 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int j = 0; j < nd; j++) {
         /* A Gram diagonal has a score's shape but squares each entry.
            Only the dense and general readers implement that contraction. */
-        if (diagonal || !p.use.design[j] || !d[j].S || !d[j].validated) continue;
+        if (diagonal || !p.use.design[j]) continue;
+        const sctx *s = d[j].score_parent ? d[j].score_parent : d[j].validated ? d[j].S : NULL;
+        if (!s) continue;
         void *mark = xtx_mark();
-        const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
+        const sctx *terms = xtx_mapped_terms(s,&base[j].active);
         if (!terms || !column_panel(&p,base+j,terms,j)) {
             xtx_release(mark);
             base[j] = (row_panel){0};
