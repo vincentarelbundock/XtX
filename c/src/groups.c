@@ -5,6 +5,7 @@
  */
 
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 #include <string.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -205,9 +206,9 @@ static void stat_range(int op, const int *codes, xtx_len m, const double *x, dou
 /* a + b = the sum returned + *e, exactly (Knuth) */
 static inline double two_sum(double a, double b, double *e)
 {
-    double s = a + b, bb = s - a;
-    *e = (a - (s - bb)) + (b - bb);
-    return s;
+    *e = 0;
+    XTX_TWO_SUM(double,a,*e,b);
+    return a;
 }
 
 /* The passes over the rows of var and sd.  The sums of a run of rows of one

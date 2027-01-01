@@ -38,6 +38,7 @@
 #include <float.h>
 #include <math.h>
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 #ifdef _OPENMP
 #include <omp.h>
 #ifndef _WIN32
@@ -231,7 +232,8 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
        Keep the original block boundaries between workers either way. */
     xtx_len blocks = xtx_block_count(n, unit);
     if (T > 1) {
-        xtx_len longest = xtx_block_count(xtx_block_count(n, partition), T) * (partition / unit);
+        xtx_len longest = xtx_block_count(xtx_block_count(n, partition), T);
+        longest = xtx_block_count(longest*partition, unit);
         if (longest < blocks) blocks = longest;
     }
     xtx_len step = blocks;
@@ -1280,13 +1282,6 @@ double xtx_quad_row(const int *c, const double *x, int m, const double *v, int p
     return (double) s;
 }
 
-static double abs_sum(const double *v, int m)
-{
-    double s = 0.0;
-    for (int a = 0; a < m; a++) s += fabs(v[a]);
-    return s;
-}
-
 /* The tile dispatcher supplies worker-local scratch for one sparse
    row. Do not start a nested reduction or allocate inside a worker. */
 void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *V,
@@ -1316,7 +1311,7 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 	scratch *St = &S[xtx_thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
-	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
+	if (!(xtx_sum_abs(m, St->vals) * vmax < SAFE_BOUND))
 	    m = jac_entries(J, ri, 1, St);   /* every column */
 	o[i] = xtx_quad_row(St->cols, St->vals, m, v, p);
     }
@@ -1520,16 +1515,6 @@ static inline int exceptional_entry(double x)
     return fabs(x) > XTX_ENTRY_HI || (x != 0 && fabs(x) < XTX_ENTRY_LO);
 }
 
-/* Combine exponents before rounding a triple product when the first
-   multiplication would lose range. Keep the usual order otherwise. */
-double xtx_weighted_entry(double w, double x, double y)
-{
-    if (!isfinite(w) || !isfinite(x) || !isfinite(y)) return (w * x) * y;
-    int a, b, c;
-    double u = frexp(w, &a), v = frexp(x, &b), t = frexp(y, &c);
-    return ldexp((u * v) * t, a + b + c);
-}
-
 /* Diagonal or matrix-vector reduction of the weighted Gram. Only a
    non-finite weight meets the zero entries (0 * Inf); w x x is formed
    without intermediate overflow or underflow when its magnitudes are
@@ -1572,7 +1557,7 @@ static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len 
 	for (int u = 0; u < m; u++) {
 	    double x = v[u];
 	    if (wexc || exceptional_entry(x))
-		o[c[u]] += xtx_weighted_entry(wi, x, x);
+		o[c[u]] += (double)xtx_weighted_product(wi, x, x);
 	    else
 		o[c[u]] += (wi * x) * x;
 	}
@@ -1843,7 +1828,7 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
             x[h] = value;
         }
         /* Bound both the projection and its final product with the row. */
-        double norm = abs_sum(x, a);
+        double norm = xtx_sum_abs(a, x);
         if (!(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||
             (outer && !isfinite(outer[i]))) {
             selected_row(J, &C, i, outer, s, x);
@@ -2003,7 +1988,7 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 		double wu = P->w && !exceptional ? wi * va[u] : va[u];
 		for (int t = 0; t < ka; t++) {
 		    if (pa[t] < pa[u]) continue;
-		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? xtx_weighted_entry(wi, va[u], va[t])
+		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? (double)xtx_weighted_product(wi, va[u], va[t])
 			: wu * va[t];
 		}
 	    }
@@ -2043,7 +2028,7 @@ static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
 	    double wu = P->w && !exceptional ? wi * va[u] : va[u];
 	    double *oc = og + pa[u];
 	    for (int t = 0; t < kb; t++)
-		oc[(xtx_len) pb[t] * na] += exceptional ? xtx_weighted_entry(wi, va[u], vb[t]) : wu * vb[t];
+		oc[(xtx_len) pb[t] * na] += exceptional ? (double)xtx_weighted_product(wi, va[u], vb[t]) : wu * vb[t];
 	}
 	if (end < ka) { SA->resume = end; return r; }
 	SA->resume = 0;
@@ -2127,6 +2112,9 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     if (!b) b = a;
     if (a->nd != 1 || b->nd != 1 || a->n != b->n ||
         (w != NULL) + (a->s[0] != NULL) + (b->s[0] != NULL) > 1) return 0;
+    /* Reserve room for both streams, including a possible wide retry.
+       Very large results use the streaming output kernel below. */
+    if (4.0*a->p*b->p*sizeof(long double) > XTX_RED_MAX_BYTES) return 0;
     const xtx_jrows *scaled = a->s[0] ? a : b;
     xtx_len n = a->n;
     xtx_row_input weight = w ? (xtx_row_input){w,NULL,n} :

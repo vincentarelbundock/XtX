@@ -259,7 +259,7 @@ static inline void xtx_contraction_work(double *work, double cost)
 
 /* A reduction keeps the same contiguous chunk and accumulator for each
    worker t. Partition into blocks of partition rows and visit a worker's
-   chunk in multiples of unit rows (unit divides partition). first and last
+   chunk in multiples of unit rows, except for its tail. first and last
    refer to that worker's chunk. work is the estimated work per row. */
 typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
@@ -439,8 +439,6 @@ int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
    length n or one. w may be absent. */
 void xtx_core_scale_product(xtx_operand a, xtx_operand b, xtx_operand w, xtx_len n, double *out);
 
-/* Combine exponents when (w*x)*y can lose range in the first product. */
-double xtx_weighted_entry(double w, double x, double y);
 int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 

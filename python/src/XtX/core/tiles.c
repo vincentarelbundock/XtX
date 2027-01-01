@@ -1,6 +1,7 @@
 /* Fused row reductions on a prepared design. The host owns all
    inputs and outputs. Scratch is allocated before starting workers. */
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 #include <math.h>
 #include <limits.h>
 #include <float.h>
@@ -413,7 +414,7 @@ static int weighted_tile(int m, int p, const double *X, int ld, const double *h,
                         const double *left = X + (xtx_len)u*ld;
                         double *sum = H + (xtx_len)(j+k)*p+u;
                         for (int i = 0; i < m; i++)
-                            *sum += xtx_weighted_entry(h[i],col[i],left[i]);
+                            *sum += (double)xtx_weighted_product(h[i],col[i],left[i]);
                     }
                     xtx_zero(dst,m);
                 }

@@ -9,6 +9,7 @@
 #include <math.h>
 #include <string.h>
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 
 /* Thresholds of kappa^2, the squared condition number of the columns scaled to
    unit norm: coefficients are refined, a design is shifted (in memory), and
@@ -335,13 +336,6 @@ static int chol_upper(int n, double *A)
     return xtx_dpotrf("U", n, A, n) == 0;
 }
 
-static double sum_abs(int n, const double *x)
-{
-    double s = 0;
-    for (int i = 0; i < n; i++) s += fabs(x[i]);
-    return s;
-}
-
 /* The squared condition number, in the 1-norm, of the columns of an upper
    triangular R (k x k, in ld rows) scaled to unit norm.  |R^-1| is an
    estimate, that of LAPACK's dtrcon(): the largest |R^-1 x| of a few unit
@@ -358,7 +352,7 @@ static double kappa2(int k, int ld, const double *R)
 	const double *r = R + (size_t) j * ld;
 	double norm = sqrt(dot(j + 1, r, r));
 	for (int i = 0; i <= j; i++) A[i + j * k1] = r[i] / norm;
-	size = r[j] > 0 ? fmax(size, sum_abs(j + 1, A + j * k1)) : INFINITY;
+	size = r[j] > 0 ? fmax(size, xtx_sum_abs(j + 1, A + j * k1)) : INFINITY;
 	x[j] = 1. / k;
 	sign[j] = 0;
     }
@@ -366,7 +360,7 @@ static double kappa2(int k, int ld, const double *R)
 	double old = est;
 	int same = 1, next = 0;
 	solve_upper(k, k, A, x);
-	est = sum_abs(k, x);
+	est = xtx_sum_abs(k, x);
 	for (int i = 0; i < k; i++) {
 	    double s = x[i] >= 0 ? 1 : -1;
 	    if (s != sign[i]) same = 0;
@@ -382,7 +376,7 @@ static double kappa2(int k, int ld, const double *R)
     if (k > 1 && size < INFINITY) { /* (a last vector, against an unlucky start) */
 	for (int i = 0; i < k; i++) x[i] = (i % 2 ? -1 : 1) * (1 + (double) i / (k - 1));
 	solve_upper(k, k, A, x);
-	double other = 2 * sum_abs(k, x) / (3. * k);
+	double other = 2 * xtx_sum_abs(k, x) / (3. * k);
 	if (other > est) est = other;
     }
     xtx_release(mark);
