@@ -181,4 +181,4 @@ Neither language has these for a remote design: rows by number, new values of va
 - *Names of groups.* For a local formula design, `design_groups()` finds names in the model frame in R and in the source data in Python. Python also accepts a name in `by` for ordinary statistics and cross-products. When binding a prepared function in either language, pass key values or a grouping for local data and a column name for DuckDB.
 - *Results by group.* `design_statistic()` gives a matrix with named rows in R. In Python it gives an object with `values`, `index` and `columns`.
 
-The products use the same C code in both languages: see #link("architecture.html#shared-c-core")[Architecture].
+The products use the same C code in both languages: see #link("architecture.html#source")[Architecture].

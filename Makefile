@@ -105,7 +105,7 @@ website: install py-install reference ## Build the site into docs/ (GitHub Pages
 	mkdir -p docs/explorer
 	cp $(addprefix website/explorer/,app.css app.js results.js results.csv) docs/explorer/
 	mkdir -p docs/python && cp website/redirects/formulaic.html docs/python/ # (an address that is in public posts)
-	cp website/redirects/performance.html docs/
+	cp website/redirects/performance.html website/redirects/performance-why.html docs/
 	mkdir -p docs/recipes && for p in algebra demeaning least_squares m_estimation prediction standard_errors; do \
 	  cp website/redirects/recipes.html docs/recipes/$$p.html; done # (the recipes were one page each)
 

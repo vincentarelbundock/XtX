@@ -101,12 +101,32 @@ What differs from DuckDB:
 - *Order.* The rows of a table have no order. Results with one value per row are therefore columns of the design, and not vectors. To read them, ask for columns that identify the rows with `keep`. For the same reason, an expression in R that pairs several values with the rows is an error: `with(D, y * v)`, or the term `I(x * v)`, with a vector `v`. Store the values in a column of the table. Lookups and parameters work, such as `x %in% v`, `tab[g]` and the term `cut(x, breaks = v)`.
 - *Missing values.* Rows with a missing value in a variable of the formula are left out, as in memory. In R, `na.action = na.pass` keeps them and `na.fail` makes them an error. Python always leaves them out. In a column of the table, a missing value makes a sum `NA` in R and `nan` in Python.
 - *Groups.* All statistics have their groups in the same order: numbers by value, text in the C locale (upper case before lower case), and a DuckDB `ENUM` as its type declares it. In Python the declared order is that of `design_groups(R, "e")`, while `design_statistic(R, by="e")` sorts the values. A missing key is an error. Select rows with a key first. In R, a key that would be rounded, such as a `BIGINT` from $2^53$ or a `DECIMAL` with many digits, has text levels with all the digits.
-- *Strings.* Where a column is expected, a string is its name in R, and SQL is marked with `DBI::SQL()`. In Python, a string that is a single name is a column, and any other string is SQL, unless a column has exactly that name. In such SQL, `log()` has base 10: write `ln()`. A name that is not a column is an error that says so, in both languages, also when only the case differs, as `"WAGE"` for `wage`. Formulas and SQL are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
+- *Strings.* Where a column is expected, a string is its name in R, and SQL is marked with `DBI::SQL()`. In Python, a string that is a single name is a column, and any other string is SQL, unless a column has exactly that name. In such SQL, `log()` has base 10: write `ln()`. A name that is not a column is an error that says so, in both languages, also when only the case differs, as `"WAGE"` for `wage`. Formulas and SQL are code that runs with your rights: see #link("#trusted-input")[Trusted input].
 - *Changes.* Each product reads the table again, so its rows must stay the same while the design is in use. A product that counts another number of rows than an earlier one is an error, and so is a new level of a factor in a product, a sum, a mean or a column such as `D %*% b` in R and `D @ b` in Python. Other changes that keep the number of rows are not seen. A design keeps the table that its name meant when it was made, and the files of a relative path, also after a new temporary table of the same name or a change of the working directory. A design on a DuckDB view or query stops with an error when a temporary table or view made later, or a change of schema with `USE`, gives another meaning to a table that it reads. A DuckDB view or query that draws a sample or calls a random function is an error: store its rows in a table first.
 - *Connections.* Designs and columns are valid while the connection is open. In Python, an engine of SQLAlchemy lends a connection for each statement: a design on an engine holds none between two statements, and can serve several threads.
 - *Stored columns.* In R, `with(D, expr, compute = "name")` stores a column in a permanent table, which stays when the connection closes. An existing table is an error, unless `overwrite = TRUE`. DuckDB, PostgreSQL, SQLite, MySQL and MariaDB replace the table in one step: other sessions see the old table or the new one. Spark, Trino and BigQuery do not. XtX writes the new table under another name, then renames the two, so for a moment no table has the name, and a query of another session can fail.
 - *Views of `qr()`.* In R, each call of `qr.fitted()`, `qr.resid()`, `qr.qy()` or `qr.Q()` on a database makes a temporary view (a temporary table on MySQL and MariaDB). XtX does not drop it: it stays until the connection closes. Until then PostgreSQL refuses to drop the table that it reads. In a loop, compute the residuals with `with(D, y - D %*% b)`, which makes no view.
 - *Rounding.* Results agree with those in memory up to rounding. With infinite values in the data, `NaN` and infinity can appear in other places than in memory. For nearly collinear columns, use `qr()` instead of solving with $X^top X$.
+
+= Trusted input
+
+Some inputs are code, run with the rights of the R or Python session and of the database connection. Others are names or data, which are never run. Only code you trust may be passed where code is expected.
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  [*Input*], [*R*], [*Python*],
+  [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
+  [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
+  [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is neither a column nor a single name (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
+  [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
+  [Data], [Values and levels], [Values and levels],
+)
+
+Names are always quoted as SQL identifiers: a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
+
+In Python a string is a column if a column has exactly that name. Any other string is SQL, except a single name: it is an error that says that there is no such column, so a misspelt name is not run as SQL. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
+
+XtX adds columns to its own queries, with names that start with `__xtx_` or `xtx_`. In R, `keep =` refuses columns whose names start with `__xtx_`.
 
 = Larger data
 
@@ -151,4 +171,4 @@ con.close()
 ```
 ]
 
-The recipes show whole estimators on a #link("recipes.html#databases")[database]. How the SQL is built is in #link("architecture.html#out-of-core-data")[Architecture].
+The recipes show whole estimators on a #link("recipes.html#databases")[database]. How the SQL is built is in #link("architecture.html#databases")[Architecture].

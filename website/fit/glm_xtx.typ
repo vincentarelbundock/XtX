@@ -61,7 +61,7 @@ fit_chart("glm")
 
 #fit-diagram("glm")
 
-The units of the loop are the patterns or the rows. `compress = FALSE` takes the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few: in memory at most half as many as rows, in a database at most 20% of the rows (see #link("../architecture.html#compression")[Compression]). A pattern carries the sum of the prior weights and the mean response of its rows, which give its working weight and response at every iteration. The part of the deviance that the patterns leave out does not depend on the coefficients: it is a sum over the rows, computed once. When that sum is not finite, or the starting values of the patterns are not valid, the fit runs on the rows.
+The units of the loop are the patterns or the rows. `compress = FALSE` takes the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few: in memory at most half as many as rows, in a database at most 20% of the rows (see #link("../architecture.html")[Compression]). A pattern carries the sum of the prior weights and the mean response of its rows, which give its working weight and response at every iteration. The part of the deviance that the patterns leave out does not depend on the coefficients: it is a sum over the rows, computed once. When that sum is not finite, or the starting values of the patterns are not valid, the fit runs on the rows.
 
 On rows in a database, each iteration checks the working weights and computes `X'WX`, `X'Wz` and the deviance in SQL. On patterns the iterations run in memory, and the database is read again only for the sums at the solution.
 
