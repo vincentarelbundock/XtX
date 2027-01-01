@@ -1063,7 +1063,7 @@ dict(zip(D.columns, np.sqrt(np.diag(B @ M @ B)).round(4).tolist()))
 
 == Bootstrap
 
-Draw rows with replacement and refit the model 999 times. The number of times each row is drawn is its weight, so the design is built only once.
+Refit the model 999 times with random weights, on a design built only once. The nonparametric bootstrap counts how often each row is drawn, and the Bayesian bootstrap draws exponential weights.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -1074,11 +1074,10 @@ d <- read.csv(url)
 D <- design_matrix(~ x, d)
 n <- nrow(D)
 set.seed(1)
-b <- replicate(999, {
-    w <- tabulate(sample(n, replace = TRUE), n)
-    drop(solve(crossprod(D, weights = w), crossprod(D, w * d$y)))
-})
-apply(b, 1, sd)
+refit <- function(w) drop(solve(crossprod(D, weights = w), crossprod(D, w * d$y)))
+nonparametric <- replicate(999, refit(tabulate(sample(n, replace = TRUE), n)))
+bayesian <- replicate(999, refit(rexp(n)))
+cbind(nonparametric = apply(nonparametric, 1, sd), bayesian = apply(bayesian, 1, sd))
 ```
   ]
 
@@ -1095,12 +1094,18 @@ D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
 y = d["y"].to_numpy()
 rng = np.random.default_rng(1)
 
-def draw():
-    w = np.bincount(rng.integers(0, D.n, D.n), minlength=D.n)
+def refit(w):
     return np.linalg.solve(D.crossprod(weights=w), D.T @ (w * y))
 
-b = np.array([draw() for _ in range(999)])
-dict(zip(D.columns, b.std(axis=0, ddof=1).round(4).tolist()))
+def counts():
+    return np.bincount(rng.integers(0, D.n, D.n), minlength=D.n)
+
+nonparametric = np.array([refit(counts()) for _ in range(999)])
+bayesian = np.array([refit(rng.exponential(size=D.n)) for _ in range(999)])
+pl.DataFrame({
+    "term": list(D.columns),
+    "nonparametric": nonparametric.std(axis=0, ddof=1),
+    "bayesian": bayesian.std(axis=0, ddof=1)})
 ```
   ]
 ]
