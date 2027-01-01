@@ -47,3 +47,25 @@ local({
         }
     }
 })
+
+## Only column two needs a wide retry. Column one retains the rounding
+## residual of (1+h)*(1-h), even across workers and a partial final tile.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 65539L
+    h <- 2^-27
+    x <- rep(1, n)
+    x[1L] <- 1 + h
+    D <- design_matrix(~ x + f, data.frame(x, f = factor(seq_len(n) %% 3L)))
+    Y <- matrix(0, n, 2L)
+    Y[c(1L, n), 1L] <- c(1 - h, -1)
+    Y[c(2L, 3L, n), 2L] <- c(1e20, 1, -1e20)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        result <- unname(crossprod(D, Y))
+        for (j in 1:2) expect_identical(result[, j], as.vector(crossprod(D, Y[, j])))
+        expect_identical(result[2L, 2L], 1)
+        if (.Machine$longdouble.digits > 53) expect_identical(result[2L, 1L], -h * h)
+    }
+})

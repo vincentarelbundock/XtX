@@ -937,7 +937,7 @@ static inline void add_dot(dot_pair *sum, dot_pair *error, double a, double b, d
    Merge the lanes into the same pair format before the next block.
    A range exception replays this score on every worker. */
 static ROW_INLINE int packed_score(const double *x, const double *y, xtx_len m, long double *dst,
-                                   int width, const row_pass *pass, int last)
+                                   xtx_len width, const row_pass *pass, int last)
 {
     typedef double quad __attribute__((vector_size(32),aligned(8),may_alias));
     quad h = {0}, l = {0}, eh = {0}, el = {0};
@@ -975,6 +975,8 @@ static ROW_INLINE int packed_product(const row_column *a, const row_column *b,
                           long double *dst, long double *error, xtx_len size, int last, const row_pass *pass)
 {
     dot_pair *s = (dot_pair *)dst, *c = (dot_pair *)error;
+    if (!a->index && !b->index)
+        return packed_score(x,w,m,dst,error-dst,pass,last);
     if (a->index && b->index) {
         xtx_len rows = cell_width(a);
         for (int i = 0; i < m; i++) {
@@ -1000,11 +1002,11 @@ static ROW_INLINE int packed_product(const row_column *a, const row_column *b,
 #define packed_product(...) 0
 #endif
 
-static inline int indexed_dot(const row_column *a, const row_column *b)
+/* Exactly one numeric operand gives a dot product with the row weights.
+   Indices select the destination, never the precision of the product. */
+static inline int numeric_dot(const row_column *a, const row_column *b)
 {
-    /* A second index (for example a varying slope against a factor)
-       changes the address of a product, never its precision. */
-    return (a->index || b->index) && (a->value != NULL) != (b->value != NULL);
+    return (a->value != NULL) != (b->value != NULL);
 }
 
 typedef struct {
@@ -1053,7 +1055,7 @@ static xtx_len column_cells(const row_panel *x, const row_panel *y, int width,
             const row_column *a = x->columns+k;
             xtx_len size = pair_size(a,b,x->intercept);
             if (out && size) {
-                int paired = totals->paired && indexed_dot(a,b);
+                int paired = totals->paired && numeric_dot(a,b);
                 int rows = cell_width(a);
                 for (xtx_len i = 0; i < size; i++) {
                     /* Bucket zero of a complete factor maps to the
@@ -1105,7 +1107,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
             int unit = !u && !v;
             int simple = unit && packed && sizeof(weight_sum) <= sizeof(*dst) &&
                          LDBL_MANT_DIG == 64 && DBL_MANT_DIG == 53 && FLT_EVAL_METHOD == 0;
-            if (pass->paired && packed && indexed_dot(a,b)) {
+            if (pass->paired && packed && numeric_dot(a,b)) {
                 if (!packed_product(a,b,u ? u : v,w,m,dst,error,size,last,pass)) return 0;
             } else if (!a->index && !b->index) {
                 if (simple) {

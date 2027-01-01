@@ -140,5 +140,12 @@ def test_opposite_products_preserve_intervening_unit(threads, n):
             assert out["H"][0, 2] == -h*h
             np.testing.assert_array_equal(out["H"], step(w=w, u=u, outputs="H")["H"])
             assert out["g"][0] == 1.
+            # Only u needs a wide replay. The other response retains
+            # the product residual even across worker boundaries.
+            u.fill(0.)
+            u[[1, 2, -3]] = [1e40, 1., -1e40]
+            rhs = X.T @ np.column_stack((w, u))
+            np.testing.assert_array_equal(rhs, np.column_stack((X.T @ w, X.T @ u)))
+            np.testing.assert_array_equal(rhs[2], [-h*h, 1.])
     finally:
         XtX.options(**previous)
