@@ -115,6 +115,52 @@ S.shape, S.nnz
 
 = Estimation
 
+== Regression table
+
+Report the coefficients of a linear model with their standard errors, t statistics, p-values and $R^2$.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d <- read.csv(url)
+D <- design_matrix(~ hp + factor(cyl), d)
+y <- d$mpg
+V <- solve(crossprod(D))
+b <- drop(V %*% crossprod(D, y))
+e <- y - drop(D %*% b)
+df <- nrow(D) - ncol(D)
+se <- sqrt(diag(V) * sum(e^2) / df)
+cbind(estimate = b, se = se, t = b / se, p = 2 * pt(-abs(b / se), df))
+c(R2 = 1 - sum(e^2) / sum((y - mean(y))^2))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+from scipy.stats import t
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ hp + C(cyl)", d, materializer=XtX.FormulaicMaterializer)
+y = d["mpg"].to_numpy()
+V = np.linalg.inv(D.crossprod())
+b = V @ (D.T @ y)
+e = y - D @ b
+df = D.n - D.p
+se = np.sqrt(np.diag(V) * (e @ e) / df)
+pl.DataFrame({"term": list(D.columns), "estimate": b, "se": se,
+              "t": b / se, "p": 2 * t.sf(np.abs(b / se), df)})
+float(1 - (e @ e) / np.sum((y - y.mean()) ** 2))
+```
+  ]
+]
+
 == Least squares
 
 Fit a linear model with a pivoted QR decomposition, which handles redundant columns as `lm()` does.
@@ -299,6 +345,53 @@ dict(zip(D.columns, b.round(4).tolist()))
   ]
 ]
 
+== Poisson regression
+
+Fit a model of counts by Newton's method, starting from the mean of the response.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/warpbreaks.csv"
+d <- read.csv(url)
+D <- design_matrix(~ wool + tension, d)
+y <- d$breaks
+b <- c(log(mean(y)), numeric(ncol(D) - 1))
+for (i in 1:25) {
+    mu <- exp(drop(D %*% b))
+    step <- drop(solve(crossprod(D, weights = mu), crossprod(D, y - mu)))
+    b <- b + step
+    if (max(abs(step)) < 1e-10) break
+}
+b
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/warpbreaks.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ wool + tension", d, materializer=XtX.FormulaicMaterializer)
+y = d["breaks"].to_numpy()
+b = np.zeros(D.p)
+b[0] = np.log(y.mean())
+for i in range(25):
+    mu = np.exp(D @ b)
+    step = np.linalg.solve(D.crossprod(weights=mu), D.T @ (y - mu))
+    b = b + step
+    if np.max(np.abs(step)) < 1e-10:
+        break
+dict(zip(D.columns, b.round(4).tolist()))
+```
+  ]
+]
+
 == Robust regression
 
 Fit Huber's M-estimator by iteratively reweighted least squares, so that outliers get less weight.
@@ -347,6 +440,126 @@ for i in range(100):
     s = np.median(np.abs(e)) / 0.6745
     w = np.minimum(1, 1.345 * s / np.abs(e))
 dict(zip(D.columns, b.round(4).tolist()))
+```
+  ]
+]
+
+== Ridge
+
+Shrink the slopes with a penalty in proportion to the variance of each column. One cross-product serves every penalty, and the intercept is not penalized.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d <- read.csv(url)
+D <- design_matrix(~ hp + wt + qsec + drat, d)
+A <- crossprod(D)
+c <- crossprod(D, d$mpg)
+P <- diag(nrow(D) * design_statistic(D, "var"))
+sapply(c("0" = 0, "0.1" = 0.1, "1" = 1), function(k) drop(solve(A + k * P, c)))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ hp + wt + qsec + drat", d, materializer=XtX.FormulaicMaterializer)
+A = D.crossprod()
+c = D.T @ d["mpg"].to_numpy()
+P = np.diag(D.n * XtX.design_statistic(D, "var"))
+b = {str(k): np.linalg.solve(A + k * P, c) for k in [0, 0.1, 1]}
+pl.DataFrame({"term": list(D.columns), **b})
+```
+  ]
+]
+
+== Group regressions
+
+Fit one regression per continent: life expectancy on the years since 1952. A single call computes the cross-products of every group.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/gapminder/gapminder.csv"
+d <- read.csv(url)
+D <- design_matrix(~ I(year - 1952), d)
+g <- design_groups(d, "continent")
+A <- crossprod(D, by = g)
+c <- design_statistic(d$lifeExp * D, "sum", by = g)
+b <- t(sapply(seq_len(g$G), function(k) solve(A[, , k], c[k, ])))
+data.frame(g$levels, intercept = b[, 1], slope = b[, 2])
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/gapminder/gapminder.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ I(year - 1952)", d, materializer=XtX.FormulaicMaterializer)
+g = XtX.design_groups(d, "continent")
+A = D.crossprod(by=g)
+c = g.T @ (d["lifeExp"].to_numpy() * D)
+b = np.linalg.solve(A, c[:, :, None])[:, :, 0]
+pl.DataFrame({"continent": g.levels["continent"], "intercept": b[:, 0], "slope": b[:, 1]})
+```
+  ]
+]
+
+== Instrumental variables
+
+Estimate the return to education by two-stage least squares, with proximity to a college as the instrument.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/wooldridge/card.csv"
+d <- read.csv(url)
+X <- design_matrix(~ educ + exper + black + south + smsa, d)
+Z <- design_matrix(~ nearc4 + exper + black + south + smsa, d)
+ZX <- crossprod(Z, X)
+H <- solve(crossprod(Z), ZX)                   # first stage
+V <- solve(crossprod(ZX, H))
+b <- drop(V %*% crossprod(H, crossprod(Z, d$lwage)))
+e <- d$lwage - drop(X %*% b)
+se <- sqrt(diag(V) * sum(e^2) / (nrow(X) - ncol(X)))
+cbind(estimate = b, se = se)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/wooldridge/card.csv"
+d = pl.read_csv(url)
+X = model_matrix("~ educ + exper + black + south + smsa", d, materializer=XtX.FormulaicMaterializer)
+Z = model_matrix("~ nearc4 + exper + black + south + smsa", d, materializer=XtX.FormulaicMaterializer)
+y = d["lwage"].to_numpy()
+ZX = Z.T @ X
+H = np.linalg.solve(Z.crossprod(), ZX)          # first stage
+V = np.linalg.inv(ZX.T @ H)
+b = V @ (H.T @ (Z.T @ y))
+e = y - X @ b
+se = np.sqrt(np.diag(V) * (e @ e) / (X.n - X.p))
+pl.DataFrame({"term": list(X.columns), "estimate": b, "se": se})
 ```
   ]
 ]
@@ -458,6 +671,48 @@ V = np.linalg.inv(D.crossprod()) * (e @ e) / (D.n - D.p)
 D_10 = D.model_spec.get_model_matrix(d.with_columns(pl.col("hp") + 10))
 J = (D_10 - D).mean(axis=0)
 {"estimate": float(J @ b), "se": float(np.sqrt(J @ V @ J))}
+```
+  ]
+]
+
+== Cross-validation
+
+Estimate the out-of-sample error with five folds. Subtract the cross-product of a fold from the total to get its training set, without reading the rows again.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d <- read.csv(url)
+D <- design_matrix(~ hp + wt, d)
+y <- d$mpg
+fold <- rep(1:5, length.out = nrow(D))          # use sample() to shuffle
+A <- crossprod(D, by = fold)
+c <- design_statistic(y * D, "sum", by = fold)
+b <- sapply(1:5, function(k) solve(rowSums(A, dims = 2) - A[, , k], colSums(c) - c[k, ]))
+yhat <- (D %*% b)[cbind(seq_along(y), fold)]
+c(RMSE = sqrt(mean((y - yhat)^2)))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ hp + wt", d, materializer=XtX.FormulaicMaterializer)
+y = d["mpg"].to_numpy()
+fold = np.arange(D.n) % 5                       # use rng.permutation() to shuffle
+A = D.crossprod(by=fold)
+c = XtX.design_statistic(y * D, "sum", by=fold).to_numpy()
+b = np.linalg.solve(A.sum(axis=0) - A, (c.sum(axis=0) - c)[:, :, None])[:, :, 0]
+yhat = (D @ b.T)[np.arange(D.n), fold]
+float(np.sqrt(np.mean((y - yhat) ** 2)))
 ```
   ]
 ]
