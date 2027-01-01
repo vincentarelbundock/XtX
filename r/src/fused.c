@@ -55,6 +55,53 @@ SEXP xtx_frame_slots(SEXP x)
     return R_WeakRefValue(VECTOR_ELT(frame_payload(x), FRAME_SLOTS));
 }
 
+/* Return first positions by object identity. Sharing a slot requires
+   the same input object, never an equality scan of its values. */
+SEXP xtx_slot_ids(SEXP x)
+{
+    if (TYPEOF(x) != VECSXP || ALTREP(x)) error("Expected an ordinary list of columns.");
+    int n = LENGTH(x);
+    SEXP out = PROTECT(allocVector(INTSXP,n));
+    xtx_keyset seen = xtx_keyset_new(n,n);
+    int *first = (int *) R_alloc(n,sizeof(int));
+    for (int i = 0; i < n; i++) {
+        uintptr_t key = (uintptr_t)VECTOR_ELT(x,i);
+        int count = seen.n;
+        int id = xtx_keyset_id(&seen,&key,1);
+        if (id == count) first[id] = i+1;
+        INTEGER(out)[i] = first[id];
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+/* Replacement retains positions within a frame. Column binding can
+   instead give each column a source frame and a one-based position.
+   Either way only the exact original buffer or its private numerical
+   conversion can carry validation into the new frame. */
+static SEXP source_slot(SEXP prior, R_xlen_t i, SEXP value)
+{
+    if (isNull(prior) || isNull(value)) return R_NilValue;
+    if (TYPEOF(prior) == VECSXP) {
+        if (i >= XLENGTH(prior)) error("Missing column source.");
+        SEXP src = VECTOR_ELT(prior,i);
+        if (isNull(src)) return R_NilValue;
+        if (TYPEOF(src) != VECSXP || XLENGTH(src) != 2 ||
+            TYPEOF(VECTOR_ELT(src,1)) != INTSXP || XLENGTH(VECTOR_ELT(src,1)) != 1)
+            error("Invalid column source.");
+        int pos = INTEGER_RO(VECTOR_ELT(src,1))[0];
+        if (pos < 1) error("Invalid column source index.");
+        i = pos - 1;
+        prior = VECTOR_ELT(src,0);
+    }
+    SEXP slots = xtx_frame_slots(prior);
+    if (isNull(slots) || i >= XLENGTH(slots)) return R_NilValue;
+    SEXP slot = VECTOR_ELT(slots,i);
+    if (isNull(slot)) return R_NilValue;
+    return value == VECTOR_ELT(xtx_frame_vars(prior),i) ||
+           value == VECTOR_ELT(slot,XTX_SLOT_NUMERIC) ? slot : R_NilValue;
+}
+
 /* A slot belongs to a single immutable buffer. A replacement or a
    detached frame shares slots for its unchanged buffers. Borrowed
    columns have no slot, even when their neighbours are owned. */
@@ -63,18 +110,11 @@ SEXP xtx_seal_vars(SEXP vars, SEXP marks, SEXP prior)
     if (TYPEOF(vars) != VECSXP || (!isNull(marks) &&
         (TYPEOF(marks) != VECSXP || XLENGTH(marks) != XLENGTH(vars))))
         error("Invalid model frame.");
-    SEXP old = xtx_frame_slots(prior);
     SEXP payload = PROTECT(allocVector(VECSXP, FRAME_SIZE));
     SEXP slots = PROTECT(allocVector(VECSXP, XLENGTH(vars)));
     for (R_xlen_t i = 0; i < XLENGTH(vars); i++) {
         if (!isNull(marks) && isNull(VECTOR_ELT(marks, i))) continue;
-        SEXP slot = R_NilValue;
-        if (!isNull(old) && i < XLENGTH(old)) {
-            SEXP candidate = VECTOR_ELT(old, i), v = VECTOR_ELT(vars, i);
-            if (!isNull(candidate) && (v == VECTOR_ELT(xtx_frame_vars(prior), i) ||
-                                       v == VECTOR_ELT(candidate, XTX_SLOT_NUMERIC)))
-                slot = candidate;
-        }
+        SEXP slot = source_slot(prior, i, VECTOR_ELT(vars,i));
         if (isNull(slot)) slot = allocVector(VECSXP, XTX_SLOT_SIZE);
         SET_VECTOR_ELT(slots, i, slot);
     }
@@ -146,9 +186,6 @@ SEXP xtx_same_storage(SEXP x, SEXP owner)
 SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
-    SEXP slots = xtx_frame_slots(prior);
-    if (TYPEOF(prior) == EXTPTRSXP)
-        prior = isNull(slots) ? R_NilValue : xtx_frame_vars(prior);
     R_xlen_t nv = XLENGTH(vars);
     int detach = !isNull(detach_), borrowed = 0;
     SEXP owned = PROTECT(allocVector(VECSXP, nv));
@@ -157,8 +194,7 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
-        if (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v &&
-            (isNull(slots) || !isNull(VECTOR_ELT(slots, j)))) {
+        if (!isNull(source_slot(prior, j, v))) {
             SET_VECTOR_ELT(owned,j,v);
             continue;
         }

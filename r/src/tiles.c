@@ -230,6 +230,8 @@ static SEXP snapshot_value(SEXP x, int depth)
         }
         SEXP names = PROTECT(duplicate(getAttrib(x, R_NamesSymbol)));
         setAttrib(out, R_NamesSymbol, names);
+        if (depth == 2 && asLogical(getAttrib(x, install("xtx_blocks"))) == TRUE)
+            setAttrib(out, install("xtx_blocks"), ScalarLogical(TRUE));
         UNPROTECT(2);
         return out;
     }

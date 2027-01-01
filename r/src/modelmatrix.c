@@ -678,7 +678,8 @@ SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads)
 	SET_VECTOR_ELT(names, 0, getAttrib(D.vars, R_RowNamesSymbol));
 	SET_VECTOR_ELT(names, 1, VECTOR_ELT(D.setup, XTX_SETUP_XNAMES));
 	setAttrib(out, R_DimNamesSymbol, names);
-	setAttrib(out, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
+        if (asLogical(getAttrib(D.setup, install("xtx_blocks"))) != TRUE)
+            setAttrib(out, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
 	UNPROTECT(1);
     }
     UNPROTECT(1);

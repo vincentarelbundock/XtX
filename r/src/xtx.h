@@ -104,6 +104,7 @@ SEXP xtx_fe_lookup(SEXP, SEXP);
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);
 enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_SIZE };
 SEXP xtx_frame_slots(SEXP);
+SEXP xtx_slot_ids(SEXP);
 SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
 SEXP xtx_frame_vars(SEXP);
 SEXP xtx_numeric_frame(SEXP);
