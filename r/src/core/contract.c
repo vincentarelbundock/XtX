@@ -156,6 +156,25 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
 {
+    /* Use the same row blocks and GEMM as the general multi-column
+       product, borrowing X and B directly when both are in column order. */
+    const double *X = K > 1 && S->p > 1 ? xtx_matrix_view(S) : NULL;
+    if (X && S->n > 0 && S->n <= INT_MAX) {
+        int n = (int) S->n;
+        xtx_len blocks = xtx_block_count(n, BLOCK), b;
+        int T = xtx_worker_count(nthreads, blocks);
+        int blas = T > 1 ? xtx_blas_begin() : 0;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+        for (b = 0; b < blocks; b++) {
+            int i = (int) (b * BLOCK);
+            int m = n - i < BLOCK ? n - i : BLOCK;
+            xtx_dgemm("N", "N", m, K, S->p, 1, X + i, n, B, S->p, 0, o + i, n);
+        }
+        if (T > 1) xtx_blas_end(blas);
+        return;
+    }
     void *mark = xtx_mark();
     /* A single prediction must add terms in design order, just as
        derivatives and the row fallback do, including under cancellation. */

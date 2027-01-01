@@ -1759,15 +1759,13 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     if (!codes && d && nd > 0 && nd <= XTX_EXPR_MAX) {
         for (int j = 0; j < nd; j++) {
             const sctx *s = d[j].S;
-            if (!s || s->nt != 1 || s->n != d[j].n || s->p != d[j].p) continue;
-            const sterm *t = s->t;
-            if (t->nf || t->nn != 1 || t->dummy || t->off || t->count != s->p ||
-                t->nnc[0] != s->p || !t->num[0]) continue;
+            const double *matrix = xtx_matrix_view(s);
+            if (!matrix || s->n != d[j].n || s->p != d[j].p) continue;
             if (d != views) {
                 memcpy(views,d,nd*sizeof(*d));
                 d = views;
             }
-            views[j].matrix = t->num[0];
+            views[j].matrix = matrix;
             views[j].S = NULL;
             views[j].validated = 0;
         }

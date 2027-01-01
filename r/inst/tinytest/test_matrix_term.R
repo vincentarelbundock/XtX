@@ -44,6 +44,8 @@ local({
                 X <- design_matrix(form, d)
                 M <- model.matrix(form, d)
                 check(X, M, w)
+                B <- matrix(sin(seq_len(p * 8L)), p)
+                expect_equal(unname(X %*% B), unname(M %*% B), tolerance = 1e-12)
                 expect_equal(crossprod(X * w), crossprod(M * w), tolerance = 1e-11)
             }
         }

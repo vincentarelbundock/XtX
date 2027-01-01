@@ -315,6 +315,16 @@ typedef struct {
     sterm *t;
 } sctx;
 
+/* A single untransformed numeric term already stores X in column order. */
+static inline const double *xtx_matrix_view(const sctx *s)
+{
+    if (!s || s->nt != 1) return NULL;
+    const sterm *t = s->t;
+    if (t->nf || t->nn != 1 || t->dummy || t->off || t->count != s->p ||
+        t->nnc[0] != s->p) return NULL;
+    return t->num[0];
+}
+
 /* Building an sctx, term by term: xtx_core_term_begin() starts term t at
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts

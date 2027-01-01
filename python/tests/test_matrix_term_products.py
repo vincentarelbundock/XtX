@@ -160,3 +160,14 @@ def test_dense_score_keeps_low_bits_when_a_sibling_retries(threads):
             w = np.zeros(n)
             w[:2] = [1 - 2.**-27, -1.]
             np.testing.assert_array_equal(X.T @ w, [-2.**-27, -2.**-54])
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_matrix_term_predictions(threads):
+    XtX.options(threads=threads)
+    rng = np.random.default_rng(731)
+    Z = rng.normal(size=(8193, 9))
+    X = matrix_term(Z)
+    for k in (2, 8):
+        B = rng.normal(size=(Z.shape[1], k))
+        np.testing.assert_allclose(X @ B, Z @ B, atol=1e-12, rtol=1e-12)
