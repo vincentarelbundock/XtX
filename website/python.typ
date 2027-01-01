@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [XtX in Python])
-#metadata((title: "Guide for Python")) <website-metadata>
+#set document(title: [Python])
+#metadata((title: "Python")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 

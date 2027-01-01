@@ -18,7 +18,7 @@ options(width = 200)
 
 A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. See #link("standard_errors.html#predictions")[Standard errors] for their standard errors.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the #link("../performance.html")[Performance] page.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the #link("../performance.html")[Benchmark details] page.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

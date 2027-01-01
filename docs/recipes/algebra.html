@@ -2914,19 +2914,19 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="Guide for R">Guide for R</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="R">R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Guide for Python">Guide for Python</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Python">Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
     
 
-<li class="calepin-website-sidebar-link"><a href="../explorer/index.html" aria-label="Benchmark explorer">Benchmark explorer</a></li>
+<li class="calepin-website-sidebar-link"><a href="../explorer/index.html" aria-label="Performance">Performance</a></li>
 
 
 </ul>
@@ -2953,7 +2953,7 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Benchmark details">Benchmark details</a></li>
 
 
 
@@ -3319,7 +3319,7 @@ b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">identical</span>(a<span class="calepin-syntax-scope-26">,</span> b)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-6" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-6"><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> scipy.sparse <span class="calepin-syntax-scope-10">as</span> sp
 a <span class="calepin-syntax-scope-27">=</span> sp.<span class="calepin-syntax-scope-22">csc_matrix</span>(X)
 b <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">to_formulaic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sparse</span><span class="calepin-syntax-scope-4">"</span>)
-(a <span class="calepin-syntax-scope-24">!=</span> b).nnz <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-23">0</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p><code>Matrix::sparse.model.matrix()</code> and <code>MatrixModels::model.Matrix()</code> are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the mixed model of the <a href="../performance.html#data">Performance</a> page (28 columns, 200,000 rows) and checks that all four methods produce the same dimensions and entries. <code>XtX</code> builds the matrix from each row’s non-zero entries, in time proportional to their number, so it never holds the dense matrix.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(Matrix)
+(a <span class="calepin-syntax-scope-24">!=</span> b).nnz <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-23">0</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p><code>Matrix::sparse.model.matrix()</code> and <code>MatrixModels::model.Matrix()</code> are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the mixed model of the <a href="../performance.html#data">Benchmark details</a> page (28 columns, 200,000 rows) and checks that all four methods produce the same dimensions and entries. <code>XtX</code> builds the matrix from each row’s non-zero entries, in time proportional to their number, so it never holds the dense matrix.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(Matrix)
 <span class="calepin-syntax-scope-21">library</span>(MatrixModels)
 <span class="calepin-syntax-scope-20">base_sparse</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">formula</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">data</span>) {
     X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(formula<span class="calepin-syntax-scope-26">,</span> data)

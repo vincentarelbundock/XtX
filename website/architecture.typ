@@ -79,7 +79,7 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 #site-diagram("crossprod")
 
-The calls are listed in #link("operations.html#products-and-sums")[R and Python side by side], and timed in #link("performance.html")[Performance].
+The calls are listed in #link("operations.html#products-and-sums")[R vs. Python], and timed in #link("performance.html")[Benchmark details].
 
 == Fused operations
 
@@ -140,7 +140,7 @@ A remote design is made from the table or view of a database, or from Parquet fi
   [Method], [C kernels], [SQL sent to the database],
 )
 
-The calls are listed in #link("operations.html")[R and Python side by side].
+The calls are listed in #link("operations.html")[R vs. Python].
 
 == Columns
 

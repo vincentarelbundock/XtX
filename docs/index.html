@@ -2988,19 +2988,19 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="Guide for R">Guide for R</a></li>
+<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="R">R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Guide for Python">Guide for Python</a></li>
+<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Python">Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
     
 
-<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Benchmark explorer">Benchmark explorer</a></li>
+<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Performance">Performance</a></li>
 
 
 </ul>
@@ -3027,7 +3027,7 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Performance">Performance</a></li>
+<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Benchmark details">Benchmark details</a></li>
 
 
 
@@ -3309,7 +3309,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="xtx-fast-operations-on-design-matrices-in-r-and-python">XtX: fast operations on design matrices in R and Python</h1><p>Many statistical and machine learning tasks require users to build a “model matrix” <math><mi>𝑋</mi></math>, with one column per term of a formula. For example, least squares coefficients need <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑦</mi></math>, predictions need <math><mi>𝑋</mi><mi>𝛽</mi></math>, their standard errors need the diagonal of <math><mi>𝑋</mi><mi>𝑉</mi><msup><mi>𝑋</mi><mi>⊤</mi></msup></math>, and cluster-robust variances need sums of the rows of <math><mi>𝑋</mi></math> by cluster.</p><p>Building <math><mi>𝑋</mi></math> with <code>model.matrix()</code> can be very expensive in terms of CPU and memory because every factor becomes one dummy column per level, and every interaction a product of columns. The result is mostly zeros and repeated values, often many times larger than the data it came from.</p><p><code>XtX</code> keeps a design instead: a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of <math><mi>𝑋</mi></math>. From the design, it computes cross-products, predictions, quadratic forms and sums by group, without ever forming <math><mi>𝑋</mi></math>. It is an R package and a Python package, which share the same C code.</p><ul><li><strong>Fast.</strong> On a typical task (least squares, cluster-robust standard errors and predictions, from the formula and the data frame, with the same algebra on both sides), <code>XtX</code> is about 2 to 5 times faster than base R at 10,000 rows and 6 to 15 times faster at 1,000,000 rows, where it allocates 13 to 47 times less memory; in Python, it is 1.6 to 10 times faster than formulaic and NumPy at 1,000,000 rows. The gain is largest on models with many factors and smallest on those with few factors or none. See <a href="performance.html">Performance</a>.</li><li><strong>Exact.</strong> <code>as.matrix()</code> produces a bit-for-bit copy of the matrix returned by <code>model.matrix()</code> in R, and <code>np.asarray()</code> of the one returned by formulaic’s <code>model_matrix()</code> in Python (with <a href="python.html#differences-from-formulaic">one exception</a> for narrow integers and <code>float32</code>).</li><li><strong>In or out of core.</strong> The data can be a data frame, Parquet files or a database table. The database then computes the products, and the rows stay there. See <a href="out-of-core.html">Out-of-core data</a>.</li></ul><p>Start with the guide for your language:</p><ul><li><a href="r.html">XtX in R</a></li><li><a href="python.html">XtX in Python</a></li><li><a href="operations.html">R and Python side by side</a>, a table of equivalents</li></ul><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
+            <h1 id="xtx-fast-operations-on-design-matrices-in-r-and-python">XtX: fast operations on design matrices in R and Python</h1><p>Many statistical and machine learning tasks require users to build a “model matrix” <math><mi>𝑋</mi></math>, with one column per term of a formula. For example, least squares coefficients need <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑦</mi></math>, predictions need <math><mi>𝑋</mi><mi>𝛽</mi></math>, their standard errors need the diagonal of <math><mi>𝑋</mi><mi>𝑉</mi><msup><mi>𝑋</mi><mi>⊤</mi></msup></math>, and cluster-robust variances need sums of the rows of <math><mi>𝑋</mi></math> by cluster.</p><p>Building <math><mi>𝑋</mi></math> with <code>model.matrix()</code> can be very expensive in terms of CPU and memory because every factor becomes one dummy column per level, and every interaction a product of columns. The result is mostly zeros and repeated values, often many times larger than the data it came from.</p><p><code>XtX</code> keeps a design instead: a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of <math><mi>𝑋</mi></math>. From the design, it computes cross-products, predictions, quadratic forms and sums by group, without ever forming <math><mi>𝑋</mi></math>. It is an R package and a Python package, which share the same C code.</p><ul><li><strong>Fast.</strong> On a typical task (least squares, cluster-robust standard errors and predictions, from the formula and the data frame, with the same algebra on both sides), <code>XtX</code> is about 2 to 5 times faster than base R at 10,000 rows and 6 to 15 times faster at 1,000,000 rows, where it allocates 13 to 47 times less memory; in Python, it is 1.6 to 10 times faster than formulaic and NumPy at 1,000,000 rows. The gain is largest on models with many factors and smallest on those with few factors or none. See <a href="performance.html">Benchmark details</a>.</li><li><strong>Exact.</strong> <code>as.matrix()</code> produces a bit-for-bit copy of the matrix returned by <code>model.matrix()</code> in R, and <code>np.asarray()</code> of the one returned by formulaic’s <code>model_matrix()</code> in Python (with <a href="python.html#differences-from-formulaic">one exception</a> for narrow integers and <code>float32</code>).</li><li><strong>In or out of core.</strong> The data can be a data frame, Parquet files or a database table. The database then computes the products, and the rows stay there. See <a href="out-of-core.html">Out-of-core data</a>.</li></ul><p>Start with the guide for your language:</p><ul><li><a href="r.html">R</a></li><li><a href="python.html">Python</a></li><li><a href="operations.html">R vs. Python</a>, a table of equivalents</li><li><a href="explorer/index.html">Performance</a>, speedups by operation and matrix size</li></ul><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
 
         let syncingTabGroup = false;
         document.addEventListener('wa-tab-show', event => {
@@ -3860,7 +3860,7 @@ np.<span class="calepin-syntax-scope-22">array_equal</span>(np.<span class="cale
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="r.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">Guide for R</span>
+            <span class="calepin-website-page-nav-title">R</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

@@ -61,7 +61,7 @@ source(file.path("..", "benchmarks", "ols_chart.R"))
 ```r
 cat("The benchmark below compares `lmXtX()` with seven other implementations of least squares: `lm()`, `speedglm::speedlm()`, `RcppEigen::fastLmPure()` with a QR and with a Cholesky decomposition, `RcppArmadillo::fastLmPure()`, `MatrixModels::glm4()` on a sparse matrix, and `fixest::feols()`. It uses ",
     format(ols_n, big.mark = ",", scientific = FALSE),
-    " rows of the four kinds of data of the #link(\"../performance.html#data\")[Performance] page (many factors, mixed, few factors and numeric only), and a design with aliased columns. It runs outside this page, because a fair comparison needs a fresh R process for each method and design: `make bench-ols` runs it and writes `bench/ols/results.csv`, which the chart below reads. The protocol:\n", sep = "")
+    " rows of the four kinds of data of the #link(\"../performance.html#data\")[Benchmark details] page (many factors, mixed, few factors and numeric only), and a design with aliased columns. It runs outside this page, because a fair comparison needs a fresh R process for each method and design: `make bench-ols` runs it and writes `bench/ols/results.csv`, which the chart below reads. The protocol:\n", sep = "")
 ```
 ]
 

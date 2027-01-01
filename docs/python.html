@@ -1,6 +1,6 @@
 
 
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>XtX in Python</title><style>/* Alignment */
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Python</title><style>/* Alignment */
 mtable.right-align mtd,
 mtable mtd.right-align,
 mtable.left-align mtd.right-align,
@@ -91,8 +91,8 @@ mover[accent="true" i] > :not(:first-child) {
 
 
 
-    <meta property="og:title" content="XtX in Python | XtX: fast operations on design matrices in R and Python">
-    <meta name="twitter:title" content="XtX in Python | XtX: fast operations on design matrices in R and Python">
+    <meta property="og:title" content="Python | XtX: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="Python | XtX: fast operations on design matrices in R and Python">
 
 
     <meta property="og:type" content="article">
@@ -2988,19 +2988,19 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="Guide for R">Guide for R</a></li>
+<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="R">R</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Guide for Python" class="active" aria-current="page">Guide for Python</a></li>
+<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Python" class="active" aria-current="page">Python</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
 
 
-<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Benchmark explorer">Benchmark explorer</a></li>
+<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Performance">Performance</a></li>
 
 
 </ul>
@@ -3027,7 +3027,7 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Performance">Performance</a></li>
+<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Benchmark details">Benchmark details</a></li>
 
 
 
@@ -3309,7 +3309,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="xtx-in-python">XtX in Python</h1><p><code>XtX</code> computes with the model matrix <math><mi>𝑋</mi></math> of a formula without building it: <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, <math><mi>𝑋</mi><mi>𝛽</mi></math>, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the Python package. The <a href="r.html">guide for R</a> does the same for that language, and a <a href="operations.html">table</a> puts the two side by side.</p><h2 id="installation">Installation</h2><div class="sourceCode" data-lang="bash"><pre><code data-lang="bash"><span class="calepin-syntax-scope-22">pip</span> install formulaic <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><p>The package needs NumPy and SciPy. <a href="https://matthewwardrop.github.io/formulaic/">formulaic</a>, version 1.2.1 or later and below 2, reads the formulas, and installs pandas. Parquet files and DuckDB tables also need the duckdb package.</p><p>The examples use the wages of 2,000 workers in 100 firms:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np
+            <h1 id="python">Python</h1><p><code>XtX</code> computes with the model matrix <math><mi>𝑋</mi></math> of a formula without building it: <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, <math><mi>𝑋</mi><mi>𝛽</mi></math>, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the Python package. The <a href="r.html">guide for R</a> does the same for that language, and a <a href="operations.html">table</a> puts the two side by side.</p><h2 id="installation">Installation</h2><div class="sourceCode" data-lang="bash"><pre><code data-lang="bash"><span class="calepin-syntax-scope-22">pip</span> install formulaic <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><p>The package needs NumPy and SciPy. <a href="https://matthewwardrop.github.io/formulaic/">formulaic</a>, version 1.2.1 or later and below 2, reads the formulas, and installs pandas. Parquet files and DuckDB tables also need the duckdb package.</p><p>The examples use the wages of 2,000 workers in 100 firms:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np
 <span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
@@ -3893,7 +3893,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(q.<span class="calepin-
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Guide for R</span>
+            <span class="calepin-website-page-nav-title">R</span>
           </span>
         </a>
 
@@ -3902,7 +3902,7 @@ np.<span class="calepin-syntax-scope-22">allclose</span>(q.<span class="calepin-
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="operations.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">R and Python side by side</span>
+            <span class="calepin-website-page-nav-title">R vs. Python</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

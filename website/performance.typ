@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Performance])
-#metadata((title: "Performance")) <website-metadata>
+#set document(title: [Benchmark details])
+#metadata((title: "Benchmark details")) <website-metadata>
 
 #import "/benchmarks/bench.typ": bench, bench-table, bench-code, bench-code-py
 
@@ -10,7 +10,7 @@
 
 #title()
 
-#calepin.elements.callout(title: [#link("explorer/index.html")[Benchmark explorer]])[
+#calepin.elements.callout(title: [#link("explorer/index.html")[Performance]])[
   Compare XtX with base R or NumPy by operation, design and number of columns.
   Include the time to build the model matrix or measure the algebra alone.
 ]

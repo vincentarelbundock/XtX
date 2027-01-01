@@ -1,6 +1,6 @@
 
 
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Performance</title>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Benchmark details</title>
     
     
     
@@ -17,8 +17,8 @@
     
     
     
-    <meta property="og:title" content="Performance | XtX: fast operations on design matrices in R and Python">
-    <meta name="twitter:title" content="Performance | XtX: fast operations on design matrices in R and Python">
+    <meta property="og:title" content="Benchmark details | XtX: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="Benchmark details | XtX: fast operations on design matrices in R and Python">
     
     
     <meta property="og:type" content="article">
@@ -2914,19 +2914,19 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="Guide for R">Guide for R</a></li>
+<li class="calepin-website-sidebar-link"><a href="r.html" aria-label="R">R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Guide for Python">Guide for Python</a></li>
+<li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Python">Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+<li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
     
 
-<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Benchmark explorer">Benchmark explorer</a></li>
+<li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Performance">Performance</a></li>
 
 
 </ul>
@@ -2953,7 +2953,7 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Performance" class="active" aria-current="page">Performance</a></li>
+<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Benchmark details" class="active" aria-current="page">Benchmark details</a></li>
 
 
 
@@ -3235,7 +3235,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="performance">Performance</h1><div class="calepin-callout calepin-callout-note"><div class="calepin-callout-title"><a href="explorer/index.html">Benchmark explorer</a></div><div class="calepin-callout-body">Compare XtX with base R or NumPy by operation, design and number of columns. Include the time to build the model matrix or measure the algebra alone.</div></div><p>The usual way to compute anything from a regression model is to build the model matrix <code>X</code> from a formula and a data frame, then do some algebra on it. <code>XtX</code> replaces the first step: <code>design_matrix()</code> builds a design <code>D</code> that never materializes <code>X</code>, and the same algebra runs on <code>D</code>.</p><p>This page times one typical task on four kinds of data, from many factors to purely numeric, at three sizes, from 10,000 to 1,000,000 rows, in R against base R and in Python against formulaic and NumPy. Each time starts from the data frame, so it includes building the matrices.</p><h2 id="a-typical-task">A typical task</h2><p>The task is written once and run on both sides. From a formula, a data frame <code>d</code> and new data <code>d_new</code>, it computes:</p><ol><li>least squares coefficients,</li><li>cluster-robust standard errors,</li><li>predictions on the data,</li><li>predictions on the new data.</li></ol><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
+            <h1 id="benchmark-details">Benchmark details</h1><div class="calepin-callout calepin-callout-note"><div class="calepin-callout-title"><a href="explorer/index.html">Performance</a></div><div class="calepin-callout-body">Compare XtX with base R or NumPy by operation, design and number of columns. Include the time to build the model matrix or measure the algebra alone.</div></div><p>The usual way to compute anything from a regression model is to build the model matrix <code>X</code> from a formula and a data frame, then do some algebra on it. <code>XtX</code> replaces the first step: <code>design_matrix()</code> builds a design <code>D</code> that never materializes <code>X</code>, and the same algebra runs on <code>D</code>.</p><p>This page times one typical task on four kinds of data, from many factors to purely numeric, at three sizes, from 10,000 to 1,000,000 rows, in R against base R and in Python against formulaic and NumPy. Each time starts from the data frame, so it includes building the matrices.</p><h2 id="a-typical-task">A typical task</h2><p>The task is written once and run on both sides. From a formula, a data frame <code>d</code> and new data <code>d_new</code>, it computes:</p><ol><li>least squares coefficients,</li><li>cluster-robust standard errors,</li><li>predictions on the data,</li><li>predictions on the new data.</li></ol><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
 
         let syncingTabGroup = false;
         document.addEventListener('wa-tab-show', event => {

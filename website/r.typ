@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [XtX in R])
-#metadata((title: "Guide for R")) <website-metadata>
+#set document(title: [R])
+#metadata((title: "R")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 

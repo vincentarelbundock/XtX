@@ -2914,19 +2914,19 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="Guide for R">Guide for R</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="R">R</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Guide for Python">Guide for Python</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Python">Python</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R and Python side by side">R and Python side by side</a></li>
+<li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
     
 
-<li class="calepin-website-sidebar-link"><a href="../explorer/index.html" aria-label="Benchmark explorer">Benchmark explorer</a></li>
+<li class="calepin-website-sidebar-link"><a href="../explorer/index.html" aria-label="Performance">Performance</a></li>
 
 
 </ul>
@@ -2953,7 +2953,7 @@ html:not([data-theme]) {
 
 
 
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Benchmark details">Benchmark details</a></li>
 
 
 
@@ -3235,7 +3235,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="predictions">Predictions</h1><p>A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model’s own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. See <a href="standard_errors.html#predictions">Standard errors</a> for their standard errors.</p><p>The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model <code>y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2</code> (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the <a href="../performance.html">Performance</a> page.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
+            <h1 id="predictions">Predictions</h1><p>A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model’s own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. See <a href="standard_errors.html#predictions">Standard errors</a> for their standard errors.</p><p>The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model <code>y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2</code> (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the <a href="../performance.html">Benchmark details</a> page.</p><script type="module">import "https://ka-f.webawesome.com/webawesome@3.8.0/components/tab-group/tab-group.js";
 
         let syncingTabGroup = false;
         document.addEventListener('wa-tab-show', event => {

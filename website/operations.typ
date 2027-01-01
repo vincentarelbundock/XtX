@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [R and Python side by side])
-#metadata((title: "R and Python side by side")) <website-metadata>
+#set document(title: [R vs. Python])
+#metadata((title: "R vs. Python")) <website-metadata>
 
 #title()
 

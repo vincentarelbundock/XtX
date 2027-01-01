@@ -3,37 +3,27 @@
   const root = document.getElementById("xtx-explorer");
   root.innerHTML = `
     <form id="controls" hidden aria-label="Benchmark settings">
-      <div class="switches">
-        <fieldset>
-          <legend>Language</legend>
-          <div class="tabs">
+      <div class="explorer-heading">
+        <div class="toolbar">
+          <span id="matrix-label">Matrix:</span>
+          <fieldset class="segments" aria-labelledby="matrix-label">
+            <label><input name="mode" type="radio" value="ready"><span>Pre-built</span></label>
+            <label><input name="mode" type="radio" value="build" checked><span>Build + Run</span></label>
+          </fieldset>
+          <fieldset class="segments" aria-label="Language">
             <label><input name="lang" type="radio" value="r" checked><span>R</span></label>
             <label><input name="lang" type="radio" value="python"><span>Python</span></label>
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Model matrix</legend>
-          <div class="tabs">
-            <label><input name="mode" type="radio" value="ready" checked><span>Pre-built</span></label>
-            <label><input name="mode" type="radio" value="build"><span>Build + run</span></label>
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Measure</legend>
-          <div class="tabs">
-            <label><input name="unit" type="radio" value="time" checked><span>Time</span></label>
-            <label><input name="unit" type="radio" value="speed"><span>Speedup</span></label>
-          </div>
-        </fieldset>
+          </fieldset>
+        </div>
       </div>
-      <fieldset class="topics" aria-label="Topic">
+      <div class="topics" role="radiogroup" aria-label="Topic">
         <label><input name="family" type="radio" value="All" checked><span>All</span></label>
         <label><input name="family" type="radio" value="Products"><span>Products</span></label>
         <label><input name="family" type="radio" value="Matrices"><span>Predictions & matrices</span></label>
         <label><input name="family" type="radio" value="Groups"><span>Groups</span></label>
         <label><input name="family" type="radio" value="Reuse"><span>Reuse</span></label>
         <label><input name="family" type="radio" value="Fits"><span>Fits</span></label>
-      </fieldset>
+      </div>
     </form>
     <div class="chart-head">
       <div class="key"><span id="legend"></span><span id="guide"></span></div>
@@ -41,6 +31,7 @@
     </div>
     <span id="summary" role="status"></span>
     <div id="grid"></div>
+    <div id="timing" aria-hidden="true" hidden></div>
     <div class="links">
       <details id="setup">
         <summary>How we measured</summary>
@@ -60,6 +51,9 @@
     return;
   }
 
+  // Keep the documentation page's title and its original anchor.
+  const title = root.parentElement.querySelector("h1");
+  if (title) form.querySelector(".explorer-heading").prepend(title);
   const { rows, operations, meta = {} } = profile;
   const layouts = {mixed: "Mixed", interaction: "Interaction", continuous: "Continuous"};
   const formulas = {mixed: "~ x + b + f", interaction: "~ x * f", continuous: "~ 0 + Z"};
@@ -74,12 +68,7 @@
     logistic: "Logistic fit", poisson: "Poisson fit",
     center: "Center X", dense: "Dense X", sparse: "Sparse X"
   };
-  const methods = {
-    "base-r": ["Base R", "M-4 -4h8v8h-8z", "5 4"],
-    "xtx-r": ["XtX R", "M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0", ""],
-    "numpy": ["NumPy", "M-4 -4h8v8h-8z", "5 4"],
-    "xtx-python": ["XtX Python", "M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0", ""]
-  };
+  const reading = new Intl.NumberFormat("en-US", {maximumSignificantDigits: 3}).format;
   const comma = new Intl.NumberFormat("en-US").format;
   function rowLabel(n) {
     if (n === 1000000) return "1M";
@@ -95,16 +84,10 @@
     return String(Number(x.toPrecision(precision)));
   }
 
-  function label(key) {
-    const [name, path] = methods[key];
-    return `<span class="method"><svg class="${key}" width="13" height="13" viewBox="-6 -6 12 12" aria-hidden="true">
-      <path d="${path}" fill="currentColor"/></svg>${name}</span>`;
-  }
-
   // Compare both widths and all three designs on the same log scale.
-  function axis(values, speed) {
-    const min = Math.log10(Math.min(...values));
-    const max = Math.log10(Math.max(...values));
+  function axis(values) {
+    const min = Math.log10(Math.min(1, ...values));
+    const max = Math.log10(Math.max(1, ...values));
     // Pad very close results to avoid exaggerating small differences.
     const pad = Math.max(0.065 * (max - min), (0.7 - max + min) / 2, 0.035);
     const lo = min - pad, hi = max + pad;
@@ -114,7 +97,7 @@
       for (const m of [1, 2, 5, 3, 4, 6, 8, 1.5, 2.5, 7, 9]) {
         const value = m * 10 ** d;
         if (Math.log10(value) >= lo && Math.log10(value) <= hi) {
-          candidates.push({value, priority: speed && value === 1 ? 0 : m === 1 ? 1 : [2, 5].includes(m) ? 2 : 3});
+          candidates.push({value, priority: value === 1 ? 0 : m === 1 ? 1 : [2, 5].includes(m) ? 2 : 3});
         }
       }
     }
@@ -124,37 +107,32 @@
       const pos = y(value);
       if (ticks.some(v => Math.abs(pos - v) < 21)) continue;
       ticks.push(pos);
-      svg += `<path d="M46 ${pos}H218" class="${speed && value === 1 ? "parity" : "gridline"}"/>
-        <text x="41" y="${pos + 4}" text-anchor="end">${value < .001 ? Number(value.toPrecision(2)).toExponential().replace("e+", "e") : Number(value.toPrecision(3))}</text>`;
+      const tick = value < .01 ? Number(value.toPrecision(2)).toExponential() : Number(value.toPrecision(3));
+      svg += `<path d="M46 ${pos}H218" class="${value === 1 ? "parity" : "gridline"}"/>
+        <text x="41" y="${pos + 4}" text-anchor="end">${tick}×</text>`;
     }
     return {y, ticks: svg};
   }
 
-  function chart({key, width, series, description}, heights, scale) {
-    const x = i => heights.length === 1 ? 134 : 60 + 148 * i / (heights.length - 1);
-    let svg = scale.ticks;
-    heights.forEach((n, i) => {
-      svg += `<text x="${x(i)}" y="111" text-anchor="middle">${rowLabel(n)}</text>`;
-    });
-    const marks = [];
-    series.forEach(({key, points}, j) => {
-      const [, path, dash] = methods[key];
-      let line = "", move = true;
-      points.forEach(({value}, i) => {
-        if (!(value > 0)) { move = true; return; }
-        const px = x(i) + (j - (series.length - 1) / 2) * 4;
-        const py = scale.y(value);
-        line += (move ? "M" : "L") + px + " " + py;
-        move = false;
-        marks.push(`<path class="point ${key}" transform="translate(${px} ${py}) scale(.76)"
-          d="${path}" fill="currentColor"/>`);
-      });
-      if (line) svg += `<path class="trace ${key}" d="${line}" stroke="currentColor" stroke-dasharray="${dash || "none"}"/>`;
+  function chart({key, width, points, description}, scale) {
+    const x = i => 60 + 148 * i / (points.length - 1);
+    const step = (x(1) - x(0)) / 2;
+    const line = points.map((p, i) => x(i) + " " + scale.y(p.ratio)).join("L");
+    const marks = points.map(({n, ratio, reference, elapsed}, i) => {
+      const left = i ? x(i) - step : 46;
+      const right = i === points.length - 1 ? 229 : x(i) + step;
+      const label = `${comma(n)} rows, ${reading(ratio)}×. ${baseline} ${reading(reference)} ms, ${xtx} ${reading(elapsed)} ms.`;
+      return `<text x="${x(i)}" y="111" text-anchor="middle">${rowLabel(n)}</text>
+        <g class="point" role="img" tabindex="${i ? -1 : 0}" aria-label="${label}"
+           data-n="${n}" data-base="${reference}" data-ms="${elapsed}">
+          <rect x="${left}" width="${right - left}" height="116" fill="transparent"/>
+          <circle cx="${x(i)}" cy="${scale.y(ratio)}" r="3.5"/>
+        </g>`;
     });
     return `<figure data-layout="${key}" data-width="${width}">
       <figcaption>${layouts[key]} · ${width} cols</figcaption>
-      <svg class="plot" viewBox="0 0 229 116" role="img" aria-label="${escape(description)}">
-        ${svg}${marks.join("")}
+      <svg class="plot" viewBox="0 0 229 116" role="group" aria-label="${escape(description)}">
+        ${scale.ticks}<path class="trace" d="M${line}"/>${marks.join("")}
       </svg>
     </figure>`;
   }
@@ -164,49 +142,102 @@
   $("head").innerHTML = '<span>Operation</span><span>Cols</span>' +
     designs.map(key => `<span>${layouts[key]} <code>${formulas[key]}</code></span>`).join("");
 
-  function panels(op, data, keys, speed) {
+  function panels(op, data, referenceKey) {
     const heights = numeric(data.map(r => r.n));
-    const values = [];
     const plots = designs.flatMap(key => widths.map(width => {
       const entries = data.filter(r => r.layout === key && r.p === width);
-      const times = method => heights.map(n => entries.find(r => r.n === n && r.method === method).ms);
-      const baseline = times(keys[0]);
-      const series = keys.map(method => ({
-        key: method,
-        points: times(method).map((ms, i) => {
-          const value = speed ? baseline[i] / ms : ms;
-          values.push(value);
-          return {value};
-        })
-      }));
-      const readings = series.map(({key, points}) =>
-        methods[key][0] + " " + points.map(p => number(p.value)).join(", "));
-      const metric = speed ? "Speedup over " + methods[keys[0]][0] : "Median milliseconds";
-      const description = `${op.label}, ${layouts[key]}, ${width} columns. ${metric} for ${heights.map(comma).join(", ")} rows. ${readings.join(". ")}`;
-      return {key, width, series, description};
+      const points = heights.map(n => {
+        const reference = entries.find(r => r.n === n && r.method === referenceKey).ms;
+        const elapsed = entries.find(r => r.n === n && r.method !== referenceKey).ms;
+        return {n, reference, elapsed, ratio: reference / elapsed};
+      });
+      const description = `${op.label}, ${layouts[key]}, ${width} columns, speedup vs ${baseline}`;
+      return {key, width, points, description};
     }));
-    const scale = axis(values, speed);
+    const scale = axis(plots.flatMap(plot => plot.points.map(p => p.ratio)));
     return `<div class="facets" data-op="${op.id}">
       <span class="operation" title="${escape(op.description)}">${escape(captions[op.id] ?? op.label)}</span>
       ${widths.map(p => `<span class="width">${p}</span>`).join("")}
-      ${plots.map(plot => chart(plot, heights, scale)).join("")}
+      ${plots.map(plot => chart(plot, scale)).join("")}
     </div>`;
   }
 
+  const grid = $("grid"), tip = $("timing");
+  let baseline, xtx, active;
+  function hideTiming() {
+    active?.classList.remove("highlight");
+    active = null;
+    tip.hidden = true;
+  }
+
+  function showTiming(point) {
+    if (point === active) return;
+    hideTiming();
+    if (!point) return;
+    active = point;
+    point.classList.add("highlight");
+    const {n, base, ms} = point.dataset;
+    tip.innerHTML = `<div>${comma(n)} rows<strong>${reading(base / ms)}×</strong></div>
+      <div>${baseline}<span>${reading(base)} ms</span></div>
+      <div>${xtx}<span>${reading(ms)} ms</span></div>`;
+    tip.hidden = false;
+    const dot = point.querySelector("circle").getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    const left = dot.left + (dot.width - tip.offsetWidth) / 2;
+    const top = dot.top - tip.offsetHeight - 9;
+    const header = root.querySelector(".chart-head").getBoundingClientRect();
+    tip.style.left = Math.max(0, Math.min(left - bounds.left, bounds.width - tip.offsetWidth)) + "px";
+    tip.style.top = ((top > header.bottom ? top : dot.bottom + 9) - bounds.top) + "px";
+  }
+
+  // Each row count owns a full vertical strip so the dots are easy to reach.
+  grid.addEventListener("pointerover", e => showTiming(e.target.closest(".point")));
+  grid.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") hideTiming(); });
+  document.addEventListener("pointerdown", e => {
+    if (!e.target.closest("#grid .point")) hideTiming();
+  });
+  grid.addEventListener("focusin", e => showTiming(e.target.closest(".point")));
+  grid.addEventListener("focusout", hideTiming);
+  grid.addEventListener("keydown", e => {
+    const point = e.target.closest(".point");
+    if (!point || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    const points = [...point.parentNode.querySelectorAll(".point")];
+    const next = points[points.indexOf(point) + (e.key === "ArrowLeft" ? -1 : 1)];
+    if (next) {
+      point.setAttribute("tabindex", "-1");
+      next.setAttribute("tabindex", "0");
+      next.focus();
+    }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hideTiming(); });
+  const topics = form.querySelector(".topics");
+  function revealTopic() {
+    const tab = topics.querySelector(":checked").parentNode;
+    if (tab.offsetLeft < topics.scrollLeft) topics.scrollLeft = tab.offsetLeft;
+    if (tab.offsetLeft + tab.offsetWidth > topics.scrollLeft + topics.clientWidth) {
+      topics.scrollLeft = tab.offsetLeft + tab.offsetWidth - topics.clientWidth;
+    }
+  }
+  window.addEventListener("resize", () => {
+    hideTiming();
+    revealTopic();
+  });
+
   function render() {
+    hideTiming();
     const state = new FormData(form);
-    const {lang, mode, unit, family} = Object.fromEntries(state);
-    const keys = lang === "python" ? ["numpy", "xtx-python"] : ["base-r", "xtx-r"];
-    const baseline = methods[keys[0]][0];
-    const speed = unit === "speed";
-    const data = rows.filter(r => r.mode === mode && keys.includes(r.method));
+    const {lang, mode, family} = Object.fromEntries(state);
+    const referenceKey = lang === "python" ? "numpy" : "base-r";
+    baseline = lang === "python" ? "NumPy" : "Base R";
+    xtx = lang === "python" ? "XtX Python" : "XtX R";
+    const data = rows.filter(r => r.mode === mode && (r.method === referenceKey || r.method === "xtx-" + lang));
     const visible = operations.filter(op => family === "All" || op.family === family ||
       (family === "Matrices" && op.family === "Predictions"));
-    $("summary").textContent = visible.length + " operations, " + keys.map(k => methods[k][0]).join(" and ");
-    $("legend").innerHTML = keys.map(label).join("");
-    $("guide").textContent = (speed ? "Speedup vs " + baseline + " (×)" : "Median time (ms)") +
-      " by rows · log y-axis";
-    $("grid").innerHTML = visible.map(op => panels(op, data.filter(r => r.op === op.id), keys, speed)).join("");
+    $("summary").textContent = visible.length + " operations, " + xtx + " speedup vs " + baseline;
+    $("legend").innerHTML = `<span class="reference">${baseline}</span><span class="series">${xtx}</span>`;
+    $("guide").textContent = "Speedup vs " + baseline + " (×) · log scale";
+    grid.innerHTML = visible.map(op => panels(op, data.filter(r => r.op === op.id), referenceKey)).join("");
     try {
       const current = new URL(location.href);
       current.search = new URLSearchParams(state).toString();
@@ -220,7 +251,10 @@
   }
   form.addEventListener("change", render);
   form.hidden = false;
+  topics.addEventListener("change", revealTopic);
   render();
+  revealTopic();
+  document.fonts.ready.then(revealTopic);
 
   const run = [
     meta.box, meta.platform,
@@ -237,8 +271,10 @@
       If either mode took under 15 ms at the median or the slowest batch took over three times as long as
       the fastest, the median uses nine batches for both modes.
       Build and pre-built runs are timed independently, so noise can make either one faster.
-      Speedup divides the reference median (base R or NumPy) by each method’s median
-      for the same design, size and timing mode. A value of 2× means half the elapsed time.</p>
+      Speedup divides the reference median (base R or NumPy) by the XtX median
+      for the same design, size and timing mode. The dashed line marks equal times.
+      A value of 2× means XtX took half as long. Hover or tap a point to see both medians.
+      Use Tab to focus a chart and the left and right arrow keys to move between row counts.</p>
     <p><strong>Designs.</strong> Width counts columns after expanding factors. Mixed combines an intercept,
       a continuous variable, a binary variable and a factor. Factor interaction gives each level its own
       intercept and slope. Continuous uses a matrix of independent normal columns as a single formula term.
