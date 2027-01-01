@@ -6,7 +6,7 @@ from scipy.special import expit
 
 import XtX
 from XtX._numpy import unwrap
-from XtX._plan import KIND, RowProgram, _borrow
+from XtX._plan import KIND, RowProgram
 
 
 def run(d, columns, ops, *results):
@@ -16,10 +16,9 @@ def run(d, columns, ops, *results):
     program = RowProgram((-1,), tuple(-2 - i for i in range(len(columns))),
                          np.array(results, dtype=np.intc), code)
     outside = (d, *columns)
-    matrices = _borrow(unwrap(d))
-    if matrices is None:
-        return None
-    values = program.execute(matrices, lambda i: outside[-1 - i], XtX.options()["threads"])
+    design = unwrap(d)
+    matrix = design._dense if design._dense is not None else design._core_design()
+    values = program.execute((matrix,), lambda i: outside[-1 - i], XtX.options()["threads"])
     return None if values is None else dict(zip(program.results[:, 0], values))
 
 
@@ -80,7 +79,8 @@ def test_reject_invalid_programs_and_fallback():
         assert run(d, [1.], [INPUT], bad) is None
     assert run(d, [np.ones(2)], [INPUT], SCORE) is None
     assert run(d, [np.ones(2)], [("projection", 0, 0)], TOTAL) is None
-    assert run(d * 2, [1.], [INPUT], GRAM) is None
+    with pytest.raises(TypeError, match="plain local design"):
+        XtX.design_prepare(exponential, d * 2)
     # The host packs strided columns before binding them.
     y = np.arange(6.)[::2]
     np.testing.assert_array_equal(run(d, [y], [INPUT], SCORE)[1], y)

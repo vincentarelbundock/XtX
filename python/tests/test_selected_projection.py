@@ -1,4 +1,4 @@
-"""Predictions use each requested occurrence of a column."""
+"""Checked predictions for full designs and selected columns."""
 
 import numpy as np
 from numpy.testing import assert_array_equal as same
@@ -14,6 +14,74 @@ def one_thread():
         yield
     finally:
         XtX.options(**old)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("kind", ["dense", "borrowed", "formula", "indicators"])
+def test_checked_predictions_with_one_and_many_responses(kind, threads):
+    XtX.options(threads=threads)
+    A = np.ones((17, 3))
+    if kind == "formula":
+        pd = pytest.importorskip("pandas")
+        model_matrix = pytest.importorskip("formulaic").model_matrix
+        X = model_matrix("~ a + b", pd.DataFrame(A[:, 1:], columns=["a", "b"]),
+                         materializer=XtX.FormulaicMaterializer)
+    elif kind == "indicators":
+        codes = np.zeros(len(A), dtype=np.int32)
+        X = XtX.from_blocks([dict(names=[j], codes=codes) for j in "abc"], n=len(A))
+    else:
+        X = XtX.from_array(A) if kind == "dense" else XtX.Design(dense=A)
+    b = np.array([2.**60, 1., -2.**60])
+    same(X @ b, A[:, 0])
+    same(X @ b[:, None], A[:, :1])
+    same(X @ np.column_stack((b, -b)), A[:, :2] * [1., -1.])
+
+
+def test_nonfinite_coefficients_observe_implicit_zeros():
+    codes = np.array([0, 1, 2, 0])
+    A = np.eye(3)[codes]
+    X = XtX.from_blocks([dict(names=list("abc"), codes=codes)], n=len(A))
+    B = np.array([[np.inf, 1., 0.], [1., 2., np.nan], [1., 3., 1.]])
+    with np.errstate(invalid="ignore"):
+        expected = np.sum(A[:, :, None] * B[None, :, :], axis=1)
+        for D in (X, XtX.from_array(A)):
+            same(D @ B[:, 0], expected[:, 0])
+            same(D @ B, expected)
+
+
+def test_scale_rounds_entries_before_prediction_and_quadratic_form():
+    # Scaling the dot product instead would give -0.75.
+    A = 1.5 + np.array([[2., 3.]]) * 2.**-52
+    X = .75 * XtX.from_array(A)
+    b = np.array([1., -1.]) * 2.**52
+    same(X @ b, [0.])
+    same(X @ np.column_stack((b, -b)), [[0., 0.]])
+    same(XtX.quadratic_diagonal(X, np.column_stack((b, np.zeros(2)))), [0.])
+
+
+def test_borrowed_rows_are_converted_by_panel(monkeypatch):
+    from XtX import _core, _rows
+
+    A = np.arange(21.).reshape(7, 3)
+    codes = np.arange(len(A)) % 3
+    s = np.arange(len(A), dtype=float)
+    X = XtX.Design(dense=A, names=list("abc"))
+    Y = XtX.from_blocks([dict(names=list("abc"), codes=codes)], n=len(A))
+    cols = [2, 0, 2]
+    B = np.arange(6.).reshape(3, 2)
+    D = ((s * X + Y) * (s - 1))[:, cols]
+    expected = ((s[:, None] * A + np.eye(3)[codes]) * (s - 1)[:, None])[:, cols] @ B
+    dense_core = _rows.dense_core
+
+    def bounded(a):
+        assert not a.size or len(a) <= 2
+        return dense_core(a)
+
+    monkeypatch.setattr(_core, "block_rows", lambda p: 2)
+    monkeypatch.setattr(_rows, "dense_core", bounded)
+    same(D @ B[:, 0], expected[:, 0])
+    same(D @ B, expected)
+    same(X[:, []] @ np.empty(0), np.zeros(len(A)))
 
 
 @pytest.mark.parametrize("cols,b", [

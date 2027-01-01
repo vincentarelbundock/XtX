@@ -777,6 +777,8 @@ def test_two_factors_with_many_levels_keep_their_tables(monkeypatch):
     X, y, w = np.asarray(D), rng.normal(size=n), rng.uniform(size=n)
     assert not D.structured
     assert D._verdict() == 2
+    assert XtX.design_finite(D)
+    assert XtX.design_finite(D[:, :2])
     assert design_matrix("~ f:g", d)._verdict() == 0
     assert close(D.T @ y, X.T @ y)
     assert close((w * D).T @ y, X.T @ (w * y))

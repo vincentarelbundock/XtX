@@ -1,10 +1,4 @@
-"""Row-entry kernels for designs and combinations.
-
-Each row of the design is listed as its non-zero columns with their values,
-computed with the multiplications of formulaic's dense fill, so that the
-results are those of the dense matrix, with its NaN and Inf semantics (0 *
-Inf is NaN), without forming it. A dense design supplies one numeric term.
-"""
+"""Bind local products to dense columns, structured terms or explicit row entries."""
 
 from __future__ import annotations
 
@@ -42,6 +36,7 @@ def crossprod(x, W, codes=None, G=1):
 def _product(x, op, W, codes=None, G=1):
     from ._algebra import DesignCombination, _unsub
     from ._design import Design, _take_scales
+    from ._numpy import floats
 
     if W is not None:
         W = np.asfortranarray(W, dtype=np.float64)
@@ -56,8 +51,11 @@ def _product(x, op, W, codes=None, G=1):
                 raise ValueError("The stored matrix no longer matches the design dimensions.")
             convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
         matrices.append(a)
-    if not convert or not x.n or not x.p:
+    if not convert:
         return call(x, op, W, codes, G)
+    if not x.n or not x.p:
+        # An empty selection need not convert its nonempty parent.
+        return call(Design(dense=np.empty(x.shape)), op, W, codes, G)
 
     # Convert only complete rows for X B, complete columns for X' W.
     # No dot product is split across panels. Keep all scales on their
@@ -79,7 +77,7 @@ def _product(x, op, W, codes=None, G=1):
                 data = parts[i][0]._fill_rows(rows.start, rows.stop)[:, columns]
             else:
                 data = np.asarray(parts[i][0][:, columns])
-            return Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A")))
+            return Design(dense=np.require(floats(data), requirements=("F", "A")))
 
         left = block(0)
         if len(parts) == 1:

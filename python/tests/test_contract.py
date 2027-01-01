@@ -1,5 +1,4 @@
-"""The contraction of the core's moments with the contrasts into finished
-products (core/contract.c), against the dense matrix."""
+"""Ordinary products on structured designs against the dense matrix."""
 
 import numpy as np
 import pandas as pd
@@ -60,8 +59,8 @@ def test_contracted_products_match_dense(data, formula):
     assert close(D.T @ Y1, X.T @ Y1)
     assert close(D.T @ Y3, X.T @ Y3)
     assert close(D.sum(), X.sum(axis=0))
-    assert close(_ops.mult(D, B), X @ B)
-    assert close(_ops.mult(D, B[:, :1]), X @ B[:, :1])
+    assert close(D @ B, X @ B)
+    assert close(D @ B[:, :1], X @ B[:, :1])
     assert close(_ops.quad(D, V), np.sum((X @ V) * X, axis=1))
     for ww in (None, w):
         Xw = X if ww is None else X * ww[:, None]
