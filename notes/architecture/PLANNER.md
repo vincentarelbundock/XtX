@@ -73,11 +73,13 @@ cells from a decline. A prepared calculation requires finite results.
 Ordinary calls can keep finite neighboring cells and fall back to the
 host's arithmetic when missing values require it.
 
-Some choices remain specific to ordinary algebra. Unweighted structured
-products can use term moments directly. Selected columns, grouped views,
-multiple row scales and combinations of designs have distinct layouts.
-The selected-row kernel can send a full product outside the structured
-range back through the compensated reducer using the rows it already owns.
+[Row views](../../c/src/rows.c) describe selections and combinations.
+They can skip unused terms, preserve repeated positions and attach group
+codes to the original rows. A Gram diagonal needs just the diagonal cells.
+The same [reducer](../../c/src/reduce.c) chooses how to accumulate the
+product. A prepared binding can also reuse [structural offsets](SPEC-design_matrix_metadata.md)
+for an eligible pair of inputs. Optional offsets contain no numeric answers.
+The [arithmetic target](ARITHMETIC.md) starts after the inputs are formed.
 
 Ordinary dispatch still owns matrix shapes, labels, missing values,
 subsets, sparse formats and generic host semantics. It can use specialized

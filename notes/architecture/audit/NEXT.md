@@ -2,8 +2,8 @@
 
 ## Implementation status
 
-The architecture branch now implements the five changes below. Read
-[the current walkthrough](../PLANNER.md) for the execution path. The
+The five changes below are implemented for the cases in the table.
+Read the [walkthrough](../PLANNER.md) and [deletion audit](DELETION.md) for scope. The
 measurements here describe earlier experiments on `1086f9fa`. The
 implementation since `f63ca050` received static review through RoboRev.
 It has no new build, test or benchmark results.
@@ -11,10 +11,10 @@ It has no new build, test or benchmark results.
 | Change | Where the decision lives |
 | --- | --- |
 | Equal reductions share one result | `c/src/plan.c` checks the ordered design references and weight instruction. Both hosts map public names to the resulting slots, including grouped products. |
-| Terms share factor structure | `c/src/reduce.c` shares a decoder for equal code buffers and level maps. It stores the contributing diagonal of an interaction, budgets optional aliases and reserves space for a wide retry in row order. |
-| Full weighted products share one kernel choice | `route_product()` in `c/src/reduce.c` handles ordinary primitives and prepared functions. Both bindings distinguish a completed overflow from a decline. Selected or grouped views and combinations still have host adapters. |
+| Terms share factor structure | `c/src/reduce.c` shares a decoder for equal code buffers and level maps. An indicator and its slope can use a single diagonal of cells. Eligible prepared bindings can reuse the offsets. |
+| Local products share a kernel choice | `route_product()` in `c/src/reduce.c` handles ordinary primitives and prepared functions. Both bindings distinguish a completed overflow from a decline. Host adapters describe selections, group codes and combinations. Those row views also enter the reducer. |
 | Output selection precedes conversion | `xtx_row_dependencies()` marks live inputs. Local bindings skip dormant buffers. DuckDB keeps row-source checks while omitting unused projections. |
-| Borrow for a call or own for reuse | `r/R/storage.R` and `python/src/XtX/_storage.py` capture retained inputs. R copies exposed numerical columns for each independent capture. Bind several functions to one `design_own()` handle to share the checked payload. |
+| Borrow for a call or own for reuse | `r/R/storage.R` and `python/src/XtX/_storage.py` capture retained inputs. Immutable columns can share validation. Use `design_own()` to capture borrowed data once for several bindings. |
 
 The changes also adapt the interaction QR fixes from `6c55aea6`, the
 R binding and product argument fixes from `75f9de62`, and the affinity

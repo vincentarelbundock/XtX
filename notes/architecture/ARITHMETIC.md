@@ -35,10 +35,17 @@ It is **not a package-wide accuracy guarantee**.
   infinity from final rounding alongside accurately computed finite cells.
   Prepared calls require finite active inputs, intermediates and outputs.
   Unrequested expressions are inactive.
-- SQL, QR, quadratic forms, user callbacks, selected columns and
-  combinations with multiple scales have additional arithmetic outside
-  this boundary. A well-conditioned dot product also says little about
-  the conditioning of an entire regression.
+- A full or selected local product can use the same reducer, including
+  with group codes. A Gram diagonal asks for one cell per column. For
+  `X' (w * Y)` a lone whole-row multiplier can supply the third factor.
+  When both operands have scales, each entry is rounded separately.
+  In a column sum of `w * Y`, that multiplication belongs to the entry.
+  If it overflows, summing must respect the resulting infinity.
+- This target cannot undo scale folding or rounding in a combination
+  before the row reaches the reducer. Arbitrary nested scales, specialized
+  grouped statistics, table-based quadratic forms, host fallbacks, SQL,
+  QR and user callbacks need separate checks. A well-conditioned dot
+  product also says little about the conditioning of an entire regression.
 
 ## The common decision
 

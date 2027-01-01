@@ -1,6 +1,10 @@
 # Architecture review and deletion plan
 
-Start with [the five consolidation changes and their original probes](NEXT.md) and the [comparison
+Start with the [current architecture and deletion audit](DELETION.md),
+[storage status](../SPEC-design_matrix_metadata.md) and [arithmetic target](../ARITHMETIC.md).
+The sections below document earlier revisions.
+
+See [the five consolidation changes and their original probes](NEXT.md) and the [comparison
 against main](../study/branch-comparison.md). The [numerical contract](NUMERICS.md)
 covers safeguards and remaining limits. See also the earlier
 [factor measurements](MARGINS.md) and [accuracy checks](CONTRACT.md).

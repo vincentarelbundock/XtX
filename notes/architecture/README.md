@@ -1,14 +1,11 @@
 # Prepare ordinary estimator functions
 
-The [local workload study](study/README.md) measures prepared and ordinary calls,
-worker scaling and complete Python fits against main.
-
-Read the [factor measurements](audit/MARGINS.md) for the latest fits
-and warm calls. The [broader numerical review](audit/CONTRACT.md)
-covers dense operations, DuckDB and remaining accuracy limits.
-The [removal report](audit/RETIREMENT.md) covers the migration from
-dynamic capture and changes in code size. The [implementation audit](audit/README.md) records the
-earlier decision and alternatives.
+Start with the [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)
+and [arithmetic target](ARITHMETIC.md). The [deletion audit](audit/DELETION.md)
+describes which paths were removed and what still needs measurement.
+Results from the [workload study](study/README.md), [factor fits](audit/MARGINS.md)
+and [earlier accuracy checks](audit/CONTRACT.md) predate the latest changes.
+The [removal report](audit/RETIREMENT.md) covers migration from dynamic capture.
 
 Write an ordinary function and call it on
 dense matrices. Compile it once without data. Bind the same calculation
@@ -315,8 +312,10 @@ with duckdb.connect() as con:
 - Bind designs and fixed columns once per dataset. For multiple designs
   use a named list in R or a mapping in Python. All designs in a binding
   must use the same observations in the same order.
-- Local bindings snapshot designs and fixed vectors. Supply one value per
-  observation for each row input. On DuckDB, use the same connection,
+- A local binding can share private, immutable buffers. It captures borrowed
+  values it needs to retain. Use `design_own()` once to share a snapshot of
+  borrowed data across several bindings. Supply one value per observation
+  for each row input. On DuckDB, use the same connection,
   source and included rows. Supply numeric column names or simple column
   references such as `design_column(D, "y")` or `D.column("y")`. Keep
   the connection open and the source unchanged while using the binding.
@@ -373,14 +372,17 @@ records in the desired order. Their dependencies determine which row
 expressions are active. The same plan can therefore serve a full iteration,
 a likelihood-only trial and a separate grouped score calculation.
 
-Local prepared functions use one general
-executor for the collection of reductions. Ordinary structured vector
-products, eligible weighted products and sparse symmetric quadratic
-diagonals use single-instruction programs. The executor uses BLAS for eligible dense
-predictions and unweighted contractions. Dense scores retain an addition
-correction. The executor rechecks entries in dense matrix products when
-cancellation could erase the answer. Table-based quadratic forms and
-specialized structured products retain separate paths. For a DuckDB binding, `xtx_rows_sql` renders a query
+Local prepared functions and eligible ordinary products share the
+[C reducer](../../c/src/reduce.c). A selection changes which entries a
+row presents. A grouping changes which output receives a contribution.
+Neither needs a separate cross-product loop. Eligible designs use dense
+tiles or compact factor layouts. The general reader supplies the row
+entries for other designs. A doubtful result can use a compensated dot
+product and then an exact sum of products for that cell. These checks
+start with the supplied operands. QR, quadratic forms, specialized
+statistics and application callbacks have separate limits.
+
+For a DuckDB binding, `xtx_rows_sql` renders a query
 over the common source with the projections and selected reductions.
 The two backends consume the same compiled instructions. For grouped
 calls the local executor takes integer group codes. The SQL renderer
@@ -392,7 +394,7 @@ The prepared DuckDB path separates integer and fractional contributions
 and keeps a correction for multiplication in both stages. Ordinary SQL
 aggregates can still lose the unit in `1e16 + 1 - 1e16`. Even prepared
 queries can round small fractional residuals or exceed double range.
-See the [numerical contract](audit/NUMERICS.md).
+See the [earlier backend comparison](audit/NUMERICS.md).
 
 ## Earlier experiments
 
