@@ -50,6 +50,41 @@ D.T @ d["mpg"].to_numpy()
   ]
 ]
 
+== Sparse matrix
+
+Build a sparse model matrix directly from the factor codes, without a dense copy.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+library(Matrix)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d <- read.csv(url)
+D <- design_matrix(~ factor(cyl) * factor(gear), d)
+S <- as(D, "CsparseMatrix")
+c(rows = nrow(S), columns = ncol(S), nonzero = nnzero(S))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ C(cyl) * C(gear)", d, materializer=XtX.FormulaicMaterializer)
+S = D.to_sparse()
+S.shape, S.nnz
+```
+  ]
+]
+
+= Groups
+
 == Group sums
 
 Sum the columns of the model matrix within groups. Replace `"sum"` with `"mean"`, `"var"` or `"max"` for other statistics.
@@ -80,20 +115,118 @@ XtX.design_statistic(D, "sum", by="gear")
   ]
 ]
 
-== Sparse matrix
+== Weighted means
 
-Build a sparse model matrix directly from the factor codes, without a dense copy.
+Average wages, schooling and the share of city residents by region, with survey weights.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
-library(Matrix)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/wooldridge/card.csv"
+d <- read.csv(url)
+D <- design_matrix(~ 0 + wage + educ + smsa, d)
+design_statistic(D, "mean", by = d$south, weights = d$weight)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/wooldridge/card.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ 0 + wage + educ + smsa", d, materializer=XtX.FormulaicMaterializer)
+XtX.design_statistic(D, "mean", by="south", weights=d["weight"].to_numpy())
+```
+  ]
+]
+
+== Group shares
+
+Compute the share of professors of each rank, by sex. The mean of a dummy column is a share, and the dummies are never built.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/carData/Salaries.csv"
+d <- read.csv(url)
+D <- design_matrix(~ 0 + rank, d)
+design_statistic(D, "mean", by = d$sex)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/carData/Salaries.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ 0 + rank", d, materializer=XtX.FormulaicMaterializer)
+XtX.design_statistic(D, "mean", by="sex")
+```
+  ]
+]
+
+== Crosstabs
+
+Count the rows in each pair of groups. The result is sparse, so both groupings can have thousands of levels.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/carData/Salaries.csv"
+d <- read.csv(url)
+g <- design_groups(d, "rank")
+h <- design_groups(d, "sex")
+N <- crossprod(g, h)
+dimnames(N) <- list(g$levels$rank, h$levels$sex)
+N
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/carData/Salaries.csv"
+d = pl.read_csv(url)
+g = XtX.design_groups(d, "rank")
+h = XtX.design_groups(d, "sex")
+N = (g.T @ h).tocoo()
+pl.DataFrame({
+    "rank": np.array(g.levels["rank"])[N.row],
+    "sex": np.array(h.levels["sex"])[N.col],
+    "n": N.data})
+```
+  ]
+]
+
+== Group covariances
+
+Compute one covariance matrix per group from the grouped cross-products and sums.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
 url <- "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
 d <- read.csv(url)
-D <- design_matrix(~ factor(cyl) * factor(gear), d)
-S <- as(D, "CsparseMatrix")
-c(rows = nrow(S), columns = ncol(S), nonzero = nnzero(S))
+D <- design_matrix(~ 0 + mpg + wt, d)
+g <- design_groups(d, "cyl")
+n <- design_statistic(g, "counts")
+S <- crossprod(g, D)
+A <- crossprod(D, by = g)
+V <- lapply(seq_len(g$G), function(k) (A[, , k] - tcrossprod(S[k, ]) / n[k]) / (n[k] - 1))
+setNames(V, g$levels$cyl)
 ```
   ]
 
@@ -106,9 +239,14 @@ from formulaic import model_matrix
 
 url = "https://vincentarelbundock.github.io/Rdatasets/csv/datasets/mtcars.csv"
 d = pl.read_csv(url)
-D = model_matrix("~ C(cyl) * C(gear)", d, materializer=XtX.FormulaicMaterializer)
-S = D.to_sparse()
-S.shape, S.nnz
+D = model_matrix("~ 0 + mpg + wt", d, materializer=XtX.FormulaicMaterializer)
+g = XtX.design_groups(d, "cyl")
+n = g.counts[:, None, None]
+S = g.T @ D
+A = D.crossprod(by=g)
+V = (A - S[:, :, None] * S[:, None, :] / n) / (n - 1)
+for cyl, v in zip(g.levels["cyl"], V):
+    print(cyl, v.round(3), sep="\n")
 ```
   ]
 ]
