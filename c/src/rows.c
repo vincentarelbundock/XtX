@@ -2116,11 +2116,39 @@ static const double *extreme_scale(const xtx_jrows *B)
     return w;
 }
 
+/* A full product can arrive here because a finite column exceeded
+   the bounds for structured arithmetic. Reuse its resolved row entries
+   in the common compensated reducer. Keep a single weight separate until
+   both multiplicands are available. A nonfinite row declines, leaving
+   the original scales in place for ordinary missing-value arithmetic. */
+static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
+                        int threads, double *out)
+{
+    if (!b) b = a;
+    if (a->nd != 1 || b->nd != 1 || a->n != b->n ||
+        (w != NULL) + (a->s[0] != NULL) + (b->s[0] != NULL) > 1) return 0;
+    const xtx_jrows *scaled = a->s[0] ? a : b;
+    xtx_len n = a->n;
+    xtx_row_input weight = w ? (xtx_row_input){w,NULL,n} :
+        (xtx_row_input){scaled->s[0],NULL,scaled->scalar[0] ? 1 : n};
+    int weighted = weight.real != NULL;
+    int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
+    int same = a == b || (a->p == b->p && a->d[0]->order == b->d[0]->order &&
+                          a->d[0]->design.t == b->d[0]->design.t);
+    int product[] = {0,0,!same,0};
+    xtx_row_design d[] = {{.entries=a->d[0],.n=n,.p=a->p}, {.entries=b->d[0],.n=n,.p=b->p}};
+    void *mark = xtx_mark();
+    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,NULL,1);
+    xtx_release(mark);
+    return xtx_row_accepted(status,1);
+}
+
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads_req, double *o)
 {
+    if (!ca && !cb && !rows && !grp && n == A->n && full_product(A,B,w,nthreads_req,o)) return;
     xtx_jrows plain;
     const double *scale = B && !w && !rows ? extreme_scale(B) : NULL;
     if (scale) {

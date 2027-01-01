@@ -338,19 +338,20 @@ Ops.xtx_sub <- function(e1, e2) {
         if (!is.null(out)) return(out)
         a <- xtx_unsub(e1)
         b <- xtx_unsub(e2)
-        if (s1 && s2 && identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
-            identical(colnames(a), colnames(b)) && (!is.null(colnames(a)) || ncol(a) == ncol(b)) &&
-            is.null(a$design2) && is.null(b$design2)) {
-            return(xtx_sub(f(a, b), xtx_sub_cols(e1)))
-        }
-        ## A dense binding may have different parent columns. Combine the
-        ## selected columns directly and retain weighted-product dispatch.
+        ## Form the selected difference before multiplying by a scale.
+        ## Scaling the parents separately can overflow even when the
+        ## scaled difference is representable.
         if (inherits(a, "xtx_matrix") && inherits(b, "xtx_matrix") &&
             (identical(a$path, "dense") || identical(b$path, "dense"))) {
             out <- f(xtx_design_columns(e1), xtx_design_columns(e2))
             if (!is.matrix(out) || !(is.numeric(out) || is.logical(out))) return(out)
             if (!is.double(out)) storage.mode(out) <- "double"
             return(xtx_dense_design(out))
+        }
+        if (s1 && s2 && identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
+            identical(colnames(a), colnames(b)) && (!is.null(colnames(a)) || ncol(a) == ncol(b)) &&
+            is.null(a$design2) && is.null(b$design2)) {
+            return(xtx_sub(f(a, b), xtx_sub_cols(e1)))
         }
         stop(
             sprintf(

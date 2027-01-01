@@ -558,11 +558,13 @@ enum {
     XTX_EXPR_ABS, XTX_EXPR_LT,
     XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_QUAD, XTX_EXPR_ONE
 };
+typedef struct xtx_rows xtx_rows;
 typedef struct {
     const sctx *S;
     const double *matrix;
     xtx_len n;
     int p, order, validated; /* same ownership and range contract as xtx_tiles_new */
+    const xtx_rows *entries; /* already resolved rows outside the structured range */
 } xtx_row_design;
 
 const sctx *xtx_mapped_terms(const sctx *s, int *active);
@@ -781,7 +783,6 @@ typedef struct {
 /* The rows of an sctx.  `na`: the value of a column whose factor code is
    missing or out of range (NA_real_ in R, NaN in Python).  Allocated with xtx_alloc(); S and what it points to must outlive
    it. */
-typedef struct xtx_rows xtx_rows;
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na);
 int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *vals);
 

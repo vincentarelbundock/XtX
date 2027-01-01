@@ -27,8 +27,9 @@ xtx_run_sql_rows <- function(code, designs, columns, by, then, sources) {
     }
     records <- as.integer(code$results)
     use <- .Call(C_xtx_graph_dependencies, designs, columns, code$ops, records)
-    widths <- vapply(designs, function(x) x$p, 0L)
-    if (any(widths < 1L) || any(as.double(widths[use$design])^2 > the$table_cap)) {
+    widths <- integer(length(designs))
+    widths[use$design] <- vapply(designs[use$design], function(x) x$p, 0L)
+    if (any(widths[use$design] < 1L) || any(as.double(widths)^2 > the$table_cap)) {
         stop("Design width exceeds the SQL column selector budget.", call. = FALSE)
     }
 

@@ -1429,24 +1429,13 @@ xtx_crossprod_sparse <- function(W, X) {
     S
 }
 
-## The scales of x and y as weights of one plain design, when both are
-## (scaled) rows of it, within xtx_safe_scale(): list(x, y, w), y NULL and w
-## the product of the scales (NULL for none); else x, y unchanged.
-## `weights` (crossprod(x, y, weights = w): one double per row) are one
-## more row scale of y, so that the product is that of crossprod(x, w * y),
-## except for a combination of two designs with itself, which has no
-## single scale to fold: they are the weights of its symmetric product (as
-## in Python; half the products of the two-design kernel, and its
-## identical rows group), within xtx_safe_scale().
+## An explicit weight stays separate from either operand's own scales.
+## Multiplying those scales first can overflow or distribute a weight
+## over a difference that only becomes small after subtraction.
 xtx_gram_weights <- function(x, y, weights = NULL) {
+    if (!is.null(weights)) return(list(x = x, y = y, w = weights))
     w <- NULL
     tx <- xtx_terms(x)
-    if (!is.null(weights)) {
-        if (length(tx) == 2L && (is.null(y) || identical(x, y)) && xtx_safe_scale(weights)) {
-            return(list(x = x, y = NULL, w = weights))
-        }
-        y <- xtx_scale(y %||% x, weights)
-    }
     if (is.null(y)) {
         if (length(tx) == 1L && !is.null(tx[[1L]]$scale) && xtx_safe_scale(tx[[1L]]$scale)) {
             w <- xtx_scale_product(tx[[1L]]$scale, tx[[1L]]$scale)
@@ -1508,6 +1497,11 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
         XA <- as.matrix(A)
         if (full && is.null(B) && is.null(w)) return(unname(crossprod(XA)))
         XB <- if (is.null(B)) XA else as.matrix(B)
+        if (full && !is.null(w) && (xtx_is_comb(x) || xtx_is_comb(y)) &&
+            identical(getOption("matprod"), "default")) {
+            product <- if (is.null(B)) xtx_primitive(XA, "weighted", w) else xtx_primitive(XA, "mixed", w, XB)
+            if (!is.null(product)) return(product)
+        }
         if (!is.null(cx)) {
             XA <- XA[, cx, drop = FALSE]
         }
@@ -1636,7 +1630,7 @@ xtx_gram_matrix <- function(x, y, weights, n) {
             out <- xtx_struct_gram(x, w)
             if (!packed || all(is.finite(out))) return(out)
         }
-    } else if (!is.null(y)) {
+    } else if (!is.null(y) && is.null(w)) {
         out <- xtx_cross(x, y)
         if (!is.null(out)) return(out)
     }

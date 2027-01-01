@@ -218,6 +218,8 @@ static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_l
                    vectors*(double)(sizeof(moment_slot)+4*sizeof(int)+sizeof(xtx_len)+3*sizeof(uintptr_t)) +
                    sizeof(xtx_len)+sizeof(uintptr_t);
     if (!vectors || bytes > *budget || bytes > 2.0*saved*sizeof(long double)) return m.next;
+    /* Some hosts only reclaim scratch when the entire call returns. */
+    *budget -= bytes;
     void *start = xtx_mark();
     xtx_len *offsets = xtx_alloc(entries,sizeof(*offsets));
     void *mark = xtx_mark();
@@ -246,7 +248,6 @@ static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_l
     } else {
         xtx_release(mark);
         *slots = offsets;
-        *budget -= entries*sizeof(*offsets);
     }
     return used;
 }
@@ -268,10 +269,28 @@ static inline long double wide_product(double w, double x, double y)
 {
     long double wx = (long double)w*x;
 #if LDBL_MAX_EXP < 3 * DBL_MAX_EXP || LDBL_MIN_EXP > 3 * (DBL_MIN_EXP - DBL_MANT_DIG)
-    if (w && x && (!isfinite(wx) || fabsl(wx) < LDBL_MIN))
+    /* With a unit operand the original expression has only one
+       rounding. Normalizing first can round a subnormal twice. */
+    if (fabs(w) != 1 && fabs(x) != 1 && fabs(y) != 1 &&
+        w && x && (!isfinite(wx) || fabsl(wx) < LDBL_MIN))
         return xtx_weighted_entry(w,x,y);
 #endif
     return wx*y;
+}
+
+/* An individual term can exceed the entire output range while its
+   sum remains small. Preserve the rounding residual of each multiply
+   in that case, before opposite terms from different rows meet. */
+static inline void add_product(long double *sum, long double *error, double w, double x, double y)
+{
+    long double v = wide_product(w,x,y);
+#if LDBL_MAX_EXP > DBL_MAX_EXP
+    if (fabsl(v) > DBL_MAX && isfinite(v)) {
+        long double wx = (long double)w*x;
+        *error += fmal(wx,y,-v) + fmal(w,x,-wx)*y;
+    }
+#endif
+    add_term(sum,error,v);
 }
 
 /* Unit indicators add the original double without multiplication.
@@ -516,7 +535,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
             } else {
                 long double sum = *dst, correction = *error;
                 for (int i = 0; i < m; i++)
-                    add_term(&sum,&correction,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
+                    add_product(&sum,&correction,w[i],u ? u[i] : 1,v ? v[i] : 1);
                 *dst = sum;
                 *error = correction;
             }
@@ -526,7 +545,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
                 int k = idx[i]+cell.full;
                 if (k < 0) continue;
                 if (simple) add_weight(dst+k,w[i]);
-                else add_term(dst+k,error+k,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
+                else add_product(dst+k,error+k,w[i],u ? u[i] : 1,v ? v[i] : 1);
             }
         } else {
             xtx_len rows = cell_width(a);
@@ -535,7 +554,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
                 if (l < 0 || r < 0) continue;
                 xtx_len k = l+rows*r;
                 if (simple) add_weight(dst+k,w[i]);
-                else add_term(dst+k,error+k,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
+                else add_product(dst+k,error+k,w[i],u ? u[i] : 1,v ? v[i] : 1);
             }
         }
         if (simple && last) for (xtx_len i = 0; i < cell.size; i++) {
@@ -753,7 +772,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             if (!x->count) continue;
             for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*d->p;
-                if (d->S) x->count[i] = xtx_row_entries(x->terms,at+i,0,x->index+start,x->value+start);
+                if (x->terms) x->count[i] = xtx_row_entries(x->terms,at+i,0,x->index+start,x->value+start);
                 else {
                     x->count[i] = d->p;
                     for (int k = 0; k < d->p; k++) {
@@ -838,7 +857,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                     for (int t = 0; t < x->count[a < 0 ? 0 : i]; t++) {
                         if (a == b && t > j) break;
                         long double *cell = dst+col+x->index[xi+t];
-                        add_term(cell,cell+stride*p->groups,wide_product(w,x->value[xi+t],y->value[yi+j]));
+                        add_product(cell,cell+stride*p->groups,w,x->value[xi+t],y->value[yi+j]);
                     }
                 }
             }
@@ -913,7 +932,7 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
         const double *x = a->matrix+k*n, *y = b->matrix+j*n;
         long double sum = 0, error = 0;
         for (xtx_len i = 0; i < n; i++)
-            add_term(&sum,&error,wide_product(w ? w[i] : 1,x[i],y[i]));
+            add_product(&sum,&error,w ? w[i] : 1,x[i],y[i]);
         *cell = (double)(sum+error);
         if (a == b) out[j+k*a->p] = *cell;
     }
@@ -971,7 +990,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
         plain_product(d+a,d+b,threads,p->out[k])) {
         if (xtx_core_all_finite(p->out[k],(xtx_len)d[a].p*d[b].p)) p->route[k] = COMPLETE;
-    } else if (use_dense && !p->codes && a >= 0 && a == b && d[a].matrix) {
+    } else if (use_dense && !p->codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
         /* A real row input is contiguous for this call. Only computed
            weights, broadcasts and conversions need a staging buffer. */
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
@@ -1029,7 +1048,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     xtx_len n = d[0].n, width = 0;
     if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
-        if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S) ||
+        if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S && !d[j].entries) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
         p.gather[j] = p.use.design[j] && !d[j].matrix;
@@ -1144,7 +1163,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 }
                 if (!p.unpack[j]) continue;
             }
-            x->terms = !d[j].S ? NULL : t ? panels[j].terms : xtx_rows_new(d[j].S,d[j].order,NAN);
+            x->terms = t ? panels[j].terms : d[j].entries;
+            if (!x->terms && d[j].S) x->terms = xtx_rows_new(d[j].S,d[j].order,NAN);
             x->count = xtx_alloc(block,sizeof(int));
             x->index = xtx_alloc((size_t)d[j].p*block,sizeof(int));
             x->value = xtx_alloc((size_t)d[j].p*block,sizeof(double));
@@ -1256,7 +1276,8 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
     int done = xtx_tile_gram(d,w,threads,out);
     if (done) check_product(d,d,w,out,NULL,NULL);
     xtx_release(mark);
-    if (done && xtx_core_all_finite(out,(xtx_len)d->p*d->p)) return XTX_ROW_OK;
+    if (!done) return XTX_ROW_DECLINED;
+    if (xtx_core_all_finite(out,(xtx_len)d->p*d->p)) return XTX_ROW_OK;
     xtx_row_input weights = {w,NULL,d->n};
     int input[] = {XTX_EXPR_INPUT,0,-1}, product[] = {0,0,0,0};
     mark = xtx_mark();
