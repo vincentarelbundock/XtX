@@ -31,7 +31,7 @@ from ._algebra import DesignColumns
 from ._design import Design, _LocalMatrix, _as_float_matrix, _scale_entries, design_finite, from_array
 from ._remote import _RemoteRows
 from ._remote_columns import RemoteColumn
-from ._storage import freeze_design
+from ._storage import _same_rows, freeze_design
 
 __all__ = ["DesignQR", "qr"]
 
@@ -57,7 +57,8 @@ def _capture(x: _LocalMatrix) -> _LocalMatrix:
             if matrix is not None:
                 # Advanced indexing makes a private copy before any row scales.
                 values = np.asarray(matrix)[:, x._cols].astype(np.float64, copy=False)
-                return Design._owned_dense(_scale_entries(values, parent._scale), names=x.columns, index=parent._labels)
+                owned = Design._owned_dense(_scale_entries(values, parent._scale), names=x.columns, index=parent._labels)
+                return _same_rows(owned, parent)
     return freeze_design(x)
 
 

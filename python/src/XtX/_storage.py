@@ -21,6 +21,15 @@ def _view(a):
     return a.__array_interface__["data"][0], a.dtype, a.shape, a.strides
 
 
+def _same_rows(out, source):
+    """A private copy of columns keeps every positional constraint on its rows."""
+    out._row_origin = source._row_origin
+    out._row_selection = source._row_selection
+    out._row_source = source._row_source
+    out._other_orders = source._other_orders
+    return out
+
+
 def freeze_design(x, *, copies=None):
     """Capture the values needed by a QR, a row operator or a bound function.
 
@@ -54,10 +63,7 @@ def freeze_design(x, *, copies=None):
         out = Design(structure=x._structure.map_buffers(
             lambda b: capture(b.array) if b.borrowed else b.array,
             index=vars(x).get("index"), data=None, kept=None, context=None))
-        out._row_origin = x._row_origin
-        out._row_selection = x._row_selection
-        out._row_source = x._row_source
-        out._other_orders = x._other_orders
+        _same_rows(out, x)
         if "index" not in vars(x):
             del out.index
         elif x.index is not None and x.index is x._positions:

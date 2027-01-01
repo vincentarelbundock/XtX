@@ -71,3 +71,15 @@ def test_range_repair_uses_the_view_and_rejects_nonfinite_entries():
     np.testing.assert_allclose(np.ldexp(q.coef(y), [-600, 600]), [2., 3.], atol=1e-12)
     with pytest.raises(ValueError, match="NA/NaN/Inf"):
         XtX.qr(D[:, [0, 2]])
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("cols", [[0, 1], [1, 0, 1]])
+def test_qr_selected_snapshot_preserves_source_positions(order, cols):
+    x = XtX.from_array(np.array(np.arange(24.).reshape(6, 4), order=order))
+    selected = x[:, cols]
+    captured = XtX.qr(selected).design
+    np.testing.assert_array_equal(captured.crossprod(x), selected.crossprod(x))
+    for a in selected, captured:
+        with pytest.raises(ValueError, match="same order"):
+            a.crossprod(x[::-1])
