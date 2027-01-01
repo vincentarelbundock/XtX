@@ -717,6 +717,28 @@ static inline double signed_coefficient(const xtx_row_input *b, int col, int ind
     return index < 0 ? -v : v;
 }
 
+static double exact_projection(const xtx_row_design *d, const row_column *columns, int terms,
+                               const xtx_row_input *b, xtx_len first, int i)
+{
+    xtx_exact sum = {0};
+    for (int t = 0; t < terms; t++) {
+        const row_column *c = columns ? columns+t : NULL;
+        int k = c && c->index ? c->index[i] : 0;
+        if (k < 0) continue;
+        const double *u = c ? c->value : d->matrix+t*d->n;
+        if (c && c->signs) {
+            const int *rows = c->signs->rows;
+            for (int j = rows[k]; j < rows[k+1]; j++)
+                xtx_exact_add(&sum,1,u ? u[first+i] : 1,signed_coefficient(b,c->col,rows[j]));
+            continue;
+        }
+        int col = c ? c->col+k : t;
+        double v = b->real ? b->real[col] : b->integer[col];
+        xtx_exact_add(&sum,1,u ? u[first+i] : 1,v);
+    }
+    return xtx_exact_value(&sum);
+}
+
 /* A projection and a transpose product are both dot products. During
    the column scan accumulate the sum of absolute contributions in the
    expression buffer. The first-order dot error estimate is
@@ -805,23 +827,7 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
     if (!retry) return;
     for (int i = 0; i < m; i++) {
         if (xtx_dot_accepted(z[i],scale*magnitude[i]+length*DBL_MIN)) continue;
-        xtx_exact sum = {0};
-        for (int t = 0; t < terms; t++) {
-            const row_column *c = x->columns ? x->columns+t : NULL;
-            int k = c && c->index ? c->index[i] : 0;
-            if (k < 0) continue;
-            const double *u = c ? c->value : d->matrix+t*d->n;
-            if (c && c->signs) {
-                const int *rows = c->signs->rows;
-                for (int j = rows[k]; j < rows[k+1]; j++)
-                    xtx_exact_add(&sum,1,u ? u[first+i] : 1,signed_coefficient(b,c->col,rows[j]));
-                continue;
-            }
-            int col = c ? c->col+k : t;
-            double v = b->real ? b->real[col] : b->integer[col];
-            xtx_exact_add(&sum,1,u ? u[first+i] : 1,v);
-        }
-        z[i] = xtx_exact_value(&sum);
+        z[i] = exact_projection(d,x->columns,terms,b,first,i);
     }
 }
 
@@ -1199,9 +1205,8 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
     return ok;
 }
 
-/* The same range scan that certifies a column for BLAS also gives
-   ||x||_2 <= sqrt(n) max |x|. For a rectangular product this avoids
-   a second traversal just to decide which entries need exact replay.
+/* Return the column maxima from the scan that certifies a matrix for
+   BLAS. Both orientations can bound their dots using those maxima.
    A Gram supplies tighter bounds through its own diagonal. */
 enum { PRODUCT_READY = 0, PRODUCT_RANGE = 1, PRODUCT_NONFINITE = 2 };
 
@@ -1209,7 +1214,6 @@ static int product_bounds(const xtx_row_design *d, int threads, long double *bou
 {
     if (!bounds && d->validated) return PRODUCT_READY;
     int j, flags = PRODUCT_READY;
-    long double root = sqrtl(d->n);
 #ifdef _OPENMP
     int T = xtx_reduce_threads(threads,d->p,(double)d->n*d->p,0);
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:flags)
@@ -1220,7 +1224,7 @@ static int product_bounds(const xtx_row_design *d, int threads, long double *bou
         double lo, hi;
         if (!xtx_core_range_scan(d->matrix+j*d->n,d->n,&lo,&hi)) flags |= PRODUCT_NONFINITE;
         else if (lo < XTX_PRODUCT_LO || hi > XTX_PRODUCT_HI) flags |= PRODUCT_RANGE;
-        else if (bounds) bounds[j] = root*hi;
+        else if (bounds) bounds[j] = hi;
     }
     return flags;
 }
@@ -1301,6 +1305,7 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
     xtx_len n = a->n;
     if (ready && a == b) left = right = column_norms(a,w,out);
     long double tol = ((long double)depth+2)*DBL_EPSILON;
+    if (a != b) tol *= n; /* sum |x y| <= n max|x| max|y| */
     /* A sum of n individually underflowing products may be representable. */
     double tiny = w ? n * DBL_MIN : 0;
     xtx_len cells[EXPR_VALUES];
@@ -1860,34 +1865,39 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
     return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);
 }
 
-/* Multiple dense projections are a rectangular product with the
-   rows of X as left vectors. Pack only a panel of those vectors so
-   GEMM and its error screen can share the very same operands. */
+/* GEMM reads X in its original layout. For every row the sum of
+   absolute contributions is at most sum_j max_i |X_ij| |b_j|.
+   Share one such bound per direction and revisit only doubtful dots.
+   The range checks exclude product underflow, including in the bound. */
 static int dense_projection(const xtx_row_design *d, const double *b, int k,
                             int threads, double *out)
 {
-    int p = d->p, rows = xtx_block_rows((xtx_len)p+k,XTX_BLAS_PANEL);
-    if (rows > d->n) rows = (int)d->n;
+    int n = (int)d->n, p = d->p;
+    if (!xtx_core_safe_product(b,(xtx_len)p*k)) return 0;
     void *mark = xtx_mark();
-    double *panel = xtx_alloc((xtx_len)rows*p,sizeof(double));
-    double *z = xtx_alloc((xtx_len)rows*k,sizeof(double));
-    xtx_row_design right = {.matrix=b,.n=p,.p=k};
-    int ok = 1;
-    for (xtx_len start = 0; start < d->n; start += rows) {
-        if (xtx_check_interrupt) xtx_check_interrupt();
-        int m = d->n-start < rows ? (int)(d->n-start) : rows;
-        for (int j = 0; j < p; j++) {
-            const double *x = d->matrix+start+d->n*j;
-            for (int i = 0; i < m; i++) panel[j+(xtx_len)i*p] = x[i];
-        }
-        xtx_row_design left = {.matrix=panel,.n=p,.p=m};
-        int status = dense_product(&left,&right,NULL,threads,z);
-        if (!xtx_row_accepted(status,1)) { ok = 0; break; }
-        for (int j = 0; j < k; j++)
-            memcpy(out+start+j*d->n,z+(xtx_len)j*m,m*sizeof(double));
+    long double *maxima = xtx_alloc(p,sizeof(*maxima));
+    if (product_bounds(d,threads,maxima) != PRODUCT_READY) {
+        xtx_release(mark);
+        return 0;
+    }
+    xtx_dgemm("N","N",n,k,p,1,d->matrix,n,b,p,0,out,n);
+    int j;
+#ifdef _OPENMP
+    int T = xtx_reduce_threads(threads,k,(double)n*k,0);
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+    for (j = 0; j < k; j++) {
+        xtx_row_input beta = {b+(xtx_len)j*p,NULL,p};
+        double *z = out+(xtx_len)j*n;
+        long double magnitude = 0;
+        for (int t = 0; t < p; t++) magnitude += maxima[t]*fabs(beta.real[t]);
+        if (!magnitude) continue;
+        long double bound = (p+2.)*DBL_EPSILON*magnitude;
+        for (int i = 0; i < n; i++) if (!xtx_dot_accepted(z[i],bound))
+            z[i] = exact_projection(d,NULL,p,&beta,0,i);
     }
     xtx_release(mark);
-    return ok;
+    return 1;
 }
 
 /* Share the decoder across directions, in the same bounded instruction
@@ -1896,8 +1906,8 @@ static int dense_projection(const xtx_row_design *d, const double *b, int k,
 int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
                        int k, int threads, double *out)
 {
-    if (d->matrix && !transpose && k > 1)
-        return dense_projection(d,b,k,threads,out);
+    if (d->matrix && !transpose && k > 1 && d->n <= INT_MAX &&
+        dense_projection(d,b,k,threads,out)) return 1;
     xtx_len in = transpose ? d->n : d->p, result = transpose ? d->p : d->n;
     xtx_row_input inputs[XTX_EXPR_MAX];
     int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
