@@ -887,8 +887,14 @@ xtx_left_mult <- function(M, x) {
 xtx_crossprod_method <- function(product, columns = FALSE) {
     force(product)
     function(x, y = NULL, ...) {
+        ## A forwarded ... can supply names even when the call has none.
+        cl <- sys.call()
+        if (is.null(names(cl)) && ...length() == 0L &&
+            !identical(cl[[2L]], quote(...)) && (length(cl) < 3L || !identical(cl[[3L]], quote(...)))) {
+            return(product(x, y))
+        }
         args <- c(list(x), if (!missing(y)) list(y), list(...))
-        a <- xtx_crossprod_args(sys.call(), args, parent.frame())
+        a <- xtx_crossprod_args(cl, args, parent.frame())
         if (is.null(a)) return(product(x, y))
         if (!columns) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
         if (!is.null(a$weights) || !is.null(a$by)) {
