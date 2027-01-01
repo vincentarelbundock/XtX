@@ -69,3 +69,31 @@ Python uses `tracemalloc`, including NumPy buffers when tracked. Compare
 `retained_bytes` within each language. Small deltas can reflect runtime
 bookkeeping and are reported unchanged. `NA` means unmeasured. Use a native
 profiler for peak memory, temporary workspace and untracked allocations.
+
+## Wide matrices
+
+Run [width.R](width.R) and [width.py](width.py) in each study installation.
+The arguments are thread count and repetitions. For example, for a study
+directory named candidate, run the following at the repository root.
+
+```sh
+ulimit -c 0
+set -eu
+export XTX_EXPECT="$PWD/.arch/study/candidate"
+export R_LIBS="$XTX_EXPECT/lib" PYTHONPATH="$XTX_EXPECT/src/python/src"
+export OPENBLAS_THREAD_TIMEOUT=1 OMP_WAIT_POLICY=PASSIVE OMP_DYNAMIC=FALSE
+for t in 1 4
+do
+    export OPENBLAS_NUM_THREADS=$t MKL_NUM_THREADS=$t OMP_NUM_THREADS=$t OMP_THREAD_LIMIT=$t
+    taskset -c 0,2,4,6 Rscript --vanilla notes/architecture/metadata/width.R "$t" 7
+    taskset -c 0,2,4,6 python/.venv/bin/python notes/architecture/metadata/width.py "$t" 7
+done
+```
+
+The input has 20,000 rows and 512 columns. Each call uses the full design
+with eight responses, or selects six columns with one repeated position
+and computes a weighted Gram, eight scores per column or a prediction.
+The design is ready before timing. Selections happen inside the timed calls.
+All numbers are small binary fractions and the dense answers are exact.
+The process high-water mark includes data creation, validation and previous
+operations. Compare it only within languages.
