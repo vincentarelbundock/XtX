@@ -124,7 +124,7 @@ xtx_from_terms <- function(terms) {
 
 ## Row i is scale[i] * x1_i + scale2[i] * x2_i, for plain designs x1 and x2
 ## (x2 optional) with the same rows and columns.
-xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
+xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL, cache = new.env(parent = emptyenv())) {
     if (
         !is.null(design2) &&
             (nrow(design2) != nrow(design) || !identical(colnames(design2), colnames(design)))
@@ -132,7 +132,7 @@ xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
         stop("The design matrices must have the same rows and columns.", call. = FALSE)
     }
     structure(
-        list(design = design, scale = scale, design2 = design2, scale2 = scale2, cache = new.env(parent = emptyenv())),
+        list(design = design, scale = scale, design2 = design2, scale2 = scale2, cache = cache),
         class = "xtx_matrix"
     )
 }
@@ -179,9 +179,8 @@ as_jac <- function(x) {
     if (xtx_is_comb(x)) {
         return(x)
     }
-    J <- xtx_combine(x)
-    J$cache <- x$cache # a design's groups are those of its plain combination
-    J
+    ## A design's groups are those of its plain combination.
+    xtx_combine(x, cache = x$cache)
 }
 
 jac_kernel_ok <- function(J) {
@@ -236,10 +235,10 @@ xtx_mult <- function(x, beta) {
     beta <- xtx_as_number(beta)
     if (is.matrix(beta)) {
         checkmate::assert_matrix(beta, mode = "numeric", nrows = p, any.missing = FALSE)
+        checkmate::assert_true(all(is.finite(beta)))
     } else {
-        checkmate::assert_numeric(beta, len = p, any.missing = FALSE)
+        checkmate::assert_numeric(beta, len = p, finite = TRUE, any.missing = FALSE)
     }
-    checkmate::assert_true(all(is.finite(beta)))
     out <- xtx_dense_product(x, beta, FALSE)
     if (!is.null(out)) {
         if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
@@ -250,39 +249,39 @@ xtx_mult <- function(x, beta) {
         B <- matrix(B, ncol = 1L)
     }
     storage.mode(B) <- "double"
-    J <- as_jac(x)
     ## Scale into a small BLAS buffer before multiplying, preserving the
     ## rounding of each scaled entry even for nearly cancelling columns.
     if (
-        is.null(J$design2) &&
-            is.double(J$scale) &&
-            identical(J$design$path, "dense") &&
-            is.double(J$design$dense) &&
-            !is.object(J$design$dense) &&
+        is.null(x$design2) &&
+            is.double(x$scale) &&
+            identical(x$design$path, "dense") &&
+            is.double(x$design$dense) &&
+            !is.object(x$design$dense) &&
             !is.object(B) &&
             identical(getOption("matprod"), "default")
     ) {
-        out <- .Call(C_xtx_scaled_dense_mult, J$design$dense, J$scale, B)
+        out <- .Call(C_xtx_scaled_dense_mult, x$design$dense, x$scale, B)
         if (!is.null(out)) {
             if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
             return(out)
         }
     }
     out <- NULL
-    if (!is.null(st <- xtx_struct_single(J, B))) {
+    if (!is.null(st <- xtx_struct_single(x, B))) {
         ## (the scale is applied after the product: within the bounds no
         ## order overflows, see xtx_safe_product())
         out <- xtx_struct_mult(st$design, B)
         if (!is.null(st$scale)) out <- st$scale * out
     }
-    if (!is.null(out)) {
-        ## done
-    } else if (!jac_kernel_ok(J)) {
-        out <- xtx_jac_matrix(J) %*% B
-    } else {
-        g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
-        out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
-        if (!is.null(g)) out <- out[g$map, , drop = FALSE]
+    if (is.null(out)) {
+        J <- as_jac(x)
+        if (!jac_kernel_ok(J)) {
+            out <- xtx_jac_matrix(J) %*% B
+        } else {
+            g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
+            out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
+            if (!is.null(g)) out <- out[g$map, , drop = FALSE]
+        }
     }
     out <- unname(out)
     if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
@@ -309,12 +308,11 @@ xtx_crossprod <- function(x, w) {
         dimnames(out) <- list(colnames(x), colnames(w))
         return(out)
     }
-    J <- as_jac(x)
     W <- w
     if (!is.double(W)) {
         storage.mode(W) <- "double"
     }
-    st <- xtx_struct_single(J, W)
+    st <- xtx_struct_single(x, W)
     out <- NULL
     if (!is.null(st)) {
         ## The scale moves to the weights within the existing bounds.
@@ -326,15 +324,11 @@ xtx_crossprod <- function(x, w) {
         }
         out <- xtx_struct_xty(st$design, sW)
     }
-    if (is.null(out) && !is.matrix(W)) {
-        dim(W) <- c(n, 1L)
+    if (is.null(out)) {
+        J <- as_jac(x)
+        if (!is.matrix(W)) dim(W) <- c(n, 1L)
+        out <- if (jac_kernel_ok(J)) xtx_crossprod_kernel(J, W) else crossprod(xtx_jac_matrix(J), W)
     }
-    out <- out %||%
-        if (jac_kernel_ok(J)) {
-            xtx_crossprod_kernel(J, W)
-        } else {
-            crossprod(xtx_jac_matrix(J), W)
-        }
     dimnames(out) <- list(colnames(x), colnames(w))
     out
 }
@@ -479,7 +473,7 @@ xtx_col_sums <- function(x) {
     ## a structured design sums its columns in place (one pass over each
     ## variable): unscaled, without a vector of ones to read; scaled, with
     ## its scale as the other operand (s * x, as t(s * X) %*% 1 has it)
-    st <- xtx_struct_single(as_jac(x))
+    st <- xtx_struct_single(x)
     if (!is.null(st)) {
         out <- xtx_struct_xty(st$design, xtx_row_vector(st$scale, nrow(x)))[, 1L]
         names(out) <- colnames(x)
@@ -1639,13 +1633,14 @@ xtx_gram_matrix <- function(x, y, weights, n) {
 ## (moving the scale outside the product is safe), as list(design, scale),
 ## or NULL.
 xtx_struct_single <- function(J, operand = NULL) {
-    if (!is.null(J$design2) || !xtx_struct_ok(J$design, sums = TRUE)) {
+    d <- J[["design"]] %||% J
+    if (!is.null(J$design2) || !xtx_struct_ok(d, sums = TRUE)) {
         return(NULL)
     }
     if (!xtx_can_fold(J$scale, operand = operand)) {
         return(NULL)
     }
-    list(design = J$design, scale = J$scale)
+    list(design = d, scale = J$scale)
 }
 
 ## The core checks the two parts together with the optional operand.

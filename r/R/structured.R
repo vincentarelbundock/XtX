@@ -21,13 +21,12 @@ xtx_struct_ok <- function(d, sums = FALSE) {
     if (!isTRUE(getOption("xtx.structured", TRUE))) {
         return(FALSE)
     }
-    if (xtx_is_comb(d) || !kernel_ok(d)) {
-        return(FALSE)
-    }
+    if (xtx_is_comb(d)) return(FALSE)
     cache <- d$cache
     if (!is.null(cache) && !is.null(cache$struct_ok)) {
         return(if (sums) cache$struct_sums else cache$struct_ok)
     }
+    if (!kernel_ok(d)) return(FALSE)
     r <- .Call(C_xtx_struct_ok, d, the$table_cap, if (!is.null(cache)) cache$struct_scan)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]

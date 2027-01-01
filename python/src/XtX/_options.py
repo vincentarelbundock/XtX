@@ -37,7 +37,9 @@ def _resolve_threads(n: float) -> int:
 def n_threads() -> int:
     """The number of threads in use (by default, the core's choice)."""
     cur = _STATE["threads"]
-    return _core.threads(math.nan, _max_threads()) if cur is None else _resolve_threads(cur)
+    # options() already resolved the count. A fork can still lower the cap.
+    limit = _max_threads()
+    return _core.threads(math.nan, limit) if cur is None else min(cur, limit)
 
 
 def _non_negative(x: Any, what: str) -> int | float:

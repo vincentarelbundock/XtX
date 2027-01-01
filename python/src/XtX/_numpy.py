@@ -22,6 +22,9 @@ def unwrap(x: Any) -> Any:
 def floats(x: Any, what: str = "The operand") -> np.ndarray:
     """An operand in float64, with NaN for a masked value. What is not a real number is refused: NumPy would drop
     imaginary parts, read numbers in text and count the days of dates."""
+    # Array subclasses can carry masks, labels or conversion rules.
+    if type(x) is np.ndarray and x.dtype == np.float64:
+        return x
     from ._remote_columns import RemoteColumn
 
     if isinstance(x, RemoteColumn):
