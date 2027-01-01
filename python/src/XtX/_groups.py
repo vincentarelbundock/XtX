@@ -537,9 +537,11 @@ class Groups:
         if None not in tokens:  # Recheck live indexes on every use.
             self._aligned = tokens
 
-    def _bind(self, n, orders):
+    def _bind(self, n, orders, *, with_labels=True):
         self._check_rows(n, orders)
         codes = self._sum_codes()
+        if not with_labels:
+            return codes, self.G, None
         if self._labels is None:
             labels = _group_labels(self._levels)
             self._labels = _objects(labels) if isinstance(labels, list) else labels

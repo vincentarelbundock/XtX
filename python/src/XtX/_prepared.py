@@ -28,7 +28,11 @@ def _names(value, what):
     return tuple(value)
 
 
-def _column(value, length, name):
+def _column(value, length, name, anchor=None):
+    if anchor is not None:
+        from ._row_sql import column_sql
+
+        return column_sql(anchor, value)
     if isinstance(value, (np.ndarray, tuple, list)):
         a = np.asanyarray(value)
         if a.dtype.kind in "biuf" and a.ndim == 1 and (length is None or a.size == length):
@@ -361,17 +365,22 @@ class _CompiledRows(_CompiledFields):
         if then is not None and by is None:
             raise ValueError("then requires a grouping supplied with by.")
         slots, finish = (self.slots, None) if then is None else _finish(self, then)
-        # Capture every design a later output selection can read. A
+        # Capture everything a later output selection can read. A
         # second stage can leave entire first-stage tables unreachable.
         records = self.program.results
         if finish is not None:
             records = records[list(finish.designs), :]
-        active, _ = self.program.dependencies(records)
+        active, live = self.program.dependencies(records)
         needed = {self.designs[-1 - i] for i, use in zip(self.program.designs, active) if use}
-        if isinstance(X, _OwnedRows) and fixed is None and len(needed) == len(self.designs):
+        # External slots count down from -1 in declaration order.
+        used = {-1 - i for i, use in zip(self.program.inputs, live) if use}
+        offset = len(self.designs) + len(self.coefficients)
+        needed_fixed = {k for i, k in enumerate(self.fixed, offset) if i in used}
+        if (isinstance(X, _OwnedRows) and fixed is None and len(needed) == len(self.designs)
+                and len(needed_fixed) == len(self.fixed)):
             data = X
         else:
-            data = _OwnedRows(X, fixed, needed=needed)
+            data = _OwnedRows(X, fixed, needed=needed, needed_fixed=needed_fixed)
         return data._bind(self, by, slots, finish)
 
 
@@ -433,15 +442,14 @@ class _OwnedRows(_LiveBinding):
 
     __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor", "__orders")
 
-    def __init__(self, X, fixed, *, local=False, needed=None):
+    def __init__(self, X, fixed, *, local=False, needed=None, needed_fixed=None):
         fixed = _fixed_inputs(fixed)
         keys = _names(tuple(fixed), "Fixed inputs")
         self.__unnamed = X.__unnamed if isinstance(X, _OwnedRows) else not isinstance(X, Mapping)
         if self.__unnamed and needed:
             needed = {"X"}
         if isinstance(X, _OwnedRows):
-            if X.__fixed.keys() & fixed.keys():
-                raise ValueError("Cannot replace a fixed input in an owned snapshot.")
+            X._check_extra(fixed)
             self.__anchor, self.__n = None, X.n
             self.__designs, self.__widths, self.__orders = X.__designs, X.__widths, X.__orders
             if needed is not None and len(needed) < len(self.__designs):
@@ -449,7 +457,8 @@ class _OwnedRows(_LiveBinding):
                 # sum needs only the dimensions of its row-count anchor.
                 self.__designs = {k: d if k in needed else (self.n, self.__widths[k])
                                   for k, d in self.__designs.items()}
-            self.__fixed = X.__fixed.copy()
+            self.__fixed = {k: v if needed_fixed is None or k in needed_fixed else None
+                            for k, v in X.__fixed.items()}
         else:
             sources = {"X": X} if self.__unnamed else X
             names = _names(tuple(sources), "Designs")
@@ -464,7 +473,7 @@ class _OwnedRows(_LiveBinding):
                 if not all(isinstance(x, RemoteDesign) for x in matrices):
                     raise TypeError("Use all local or all remote designs.")
                 validate(matrices)
-                self.__anchor = matrices[0]
+                self.__anchor, self.__n = matrices[0], None
             else:
                 from ._groups import _row_orders
 
@@ -481,7 +490,12 @@ class _OwnedRows(_LiveBinding):
             self.__fixed = {}
         if local and self.__designs.keys() & fixed.keys():
             raise ValueError("Designs and fixed inputs must have distinct names.")
-        self.__fixed.update((k, self._column(fixed[k], k, freeze=True)) for k in keys)
+        for k in keys:
+            # Even a dormant declaration must have the right type and length.
+            a = _column(fixed[k], self.n, k, self.__anchor)
+            if self.__anchor is None:
+                a = _freeze(a) if needed_fixed is None or k in needed_fixed else None
+            self.__fixed[k] = a
 
     @property
     def n(self):
@@ -491,40 +505,43 @@ class _OwnedRows(_LiveBinding):
         names = ("X",) if self.__unnamed and len(plan.designs) == 1 else plan.designs
         if self.__designs.keys() != set(names) or self.__fixed.keys() != set(plan.fixed):
             raise ValueError("Supply exactly the declared design and fixed input names.")
+        # Leave alignment snapshots on the reusable owner. Once checked,
+        # the evaluator needs only the row count or live database anchor.
+        n, anchor = self.n, self.__anchor
         matrices = tuple(self.__designs[k] for k in names)
         frozen = tuple(self.__fixed[k] for k in plan.fixed)
         program = plan.program
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         dynamic = plan.coefficients + plan.rows
         grouped = by is not None
-        shapes = () if self.__anchor is not None else tuple(
-            (self.n, self.__widths[names[-1 - i]]) for i in program.designs)
+        shapes = () if anchor is not None else tuple(
+            (n, self.__widths[names[-1 - i]]) for i in program.designs)
         labels = tuple(slots)
         aliases = len(set(slots.values())) < len(labels)
         groups = ()
         if grouped:
             if finish is None and "keys" in labels:
                 raise ValueError("The output name 'keys' is reserved for group labels.")
-            if self.__anchor is not None:
+            if anchor is not None:
                 from ._row_sql import group_key
 
-                groups = group_key(self.__anchor, by)
+                groups = group_key(anchor, by)
             else:
                 from ._groups import Groups, _by_codes
 
                 if isinstance(by, Groups):
-                    codes, count, levels = by._bind(self.n, self.__orders)
+                    codes, count, levels = by._bind(n, self.__orders, with_labels=finish is None)
                 else:
                     if isinstance(by, str):
                         raise ValueError("Supply a grouping vector without missing values.")
                     codes, count, levels = _by_codes(by, self, self.__orders)
                     # Pin one immutable membership for every execution.
                     codes = _freeze(codes)
-                groups = (codes, int(count), levels, tuple(p for _, p in shapes))
-        elif self.__anchor is None:
+                groups = (codes, int(count), levels if finish is None else None, tuple(p for _, p in shapes))
+        elif anchor is None:
             from ._groups import _check_orders
 
-            _check_orders(self.__orders, self.n)
+            _check_orders(self.__orders, n)
         # Only a native term layout can have shared offsets.
         structural = any(isinstance(d, _CoreDesign) for d in selected_designs)
         keys = ("keys",) if grouped and finish is None else ()
@@ -541,10 +558,10 @@ class _OwnedRows(_LiveBinding):
             names, selected = select(outputs)
             unique = list(dict.fromkeys(selected)) if aliases else selected
             betas = tuple(_column(values[k], None, k) for k in plan.coefficients)
-            inputs = tuple(self._column(values[k], k) for k in plan.rows)
+            inputs = tuple(_column(values[k], n, k, anchor) for k in plan.rows)
             outside = matrices + betas + frozen + inputs + plan.literals
             # All declared row owners must agree, including unused inputs.
-            sources = () if self.__anchor is None else matrices + tuple(x._design for x in frozen + inputs)
+            sources = () if anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
                                      unique, groups, finish, sources=sources, shapes=shapes,
                                      layout_cache=plan._layout_cache() if structural else None)
@@ -561,18 +578,16 @@ class _OwnedRows(_LiveBinding):
                 out[label] = value.copy() if isinstance(value, np.ndarray) else value
             return out
 
-        return _BoundStep(step, select, "duckdb" if self.__anchor is not None else "memory", grouped, program, finish)
+        return _BoundStep(step, select, "duckdb" if anchor is not None else "memory", grouped, program, finish)
 
-    def _column(self, value, name, freeze=False):
-        if self.__anchor is not None:
-            from ._row_sql import column_sql
+    def _check_extra(self, fixed):
+        if self.__fixed.keys() & fixed.keys():
+            raise ValueError("Cannot replace a fixed input in an owned snapshot.")
 
-            return column_sql(self.__anchor, value)
-        a = _column(value, self.n, name)
-        return _freeze(a) if freeze else a
-
-    def _declarations(self):
-        return tuple(self.__designs), tuple(self.__fixed)
+    def _declarations(self, fixed):
+        extra = _fixed_inputs(fixed)
+        self._check_extra(extra)
+        return tuple(self.__designs), (*self.__fixed, *extra)
 
 
 def design_own(X, fixed=None):
@@ -617,7 +632,7 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         can be reused across bindings.
     fixed : mapping, optional
         Argument names mapped to numeric row vectors. Snapshot local fixed
-        inputs and every design used by a selectable result. All supplied
+        inputs and designs used by any selectable result. All supplied
         designs must align. For DuckDB, use numeric column names
         or direct column references and keep the source available.
     coefficients, rows : str or sequence of str
@@ -654,9 +669,7 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         result = step(b=[0., 0.])
     """
     if isinstance(X, _OwnedRows):
-        if fixed is not None:
-            X, fixed = _OwnedRows(X, fixed), None
-        designs, keys = X._declarations()
+        designs, keys = X._declarations(fixed)
     else:
         designs = tuple(X) if isinstance(X, Mapping) else ("X",)
         keys = tuple(_fixed_inputs(fixed))
