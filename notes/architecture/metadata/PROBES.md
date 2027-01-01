@@ -1,5 +1,39 @@
 # Grouping diagnostics
 
+## Recorded layouts
+
+[layouts.tsv](results/layouts.tsv) contains all 56 calls at `fb426043` and
+the eight mixed-contrast calls at `0695f1a0`. Each used the mapped reducer
+and matched its independent dense reference exactly on small signed integer
+inputs. All 4,096 rows were loaded and decoded once, with no retries.
+R and Python produced identical counters. For treatment and sum contrasts,
+direct blocks and formulas used the same cells and passes. The prepared
+treatment formula reused a layout, saving 72 scratch bytes.
+
+| Operation | Cells per worker | Peak scratch bytes, 4 threads requested |
+|---|---:|---:|
+| Mixed Gram before → after | 4,353 → 257 | 220,292 → 23,772 |
+| 64 levels, score + Gram, shared `g` | 256 + 640 | 47,936 |
+| 64 levels, score + Gram, shuffled `h` | 8,192 + 12,288 | 987,968 |
+| 256 levels, score, shared `g` | 1,024 | 101,840 |
+| 256 levels, score, shuffled `h` | 131,072 | 12,586,448 |
+
+The mixed design uses treatment contrasts for `f` and sum contrasts for
+`x:f`. Both terms read the same level on each row. Aligning their levels
+in `91cfbe44` removed a 63 × 64 rectangle and allowed reuse of another
+64 sums. This leaves three scalar sums, two sets of 63 and two sets of 64.
+
+Grouping by the original membership `g` fixes the active level within
+each group. Shuffling into `h` preserves group sizes but requires separate
+level totals and 4,096 additional code checks. Both return the same shapes.
+
+`requested_threads` is the setting. `worker_slots` counts allocated slots,
+two at 64 levels and four at 256 when requesting four, otherwise one.
+Peak scratch covers the reducer across all slots, excluding outputs and
+retained layouts. See the counter definitions below.
+
+## Reproducing the counts
+
 Use a fresh archive under `.arch/study` and run [probe.py](probe.py) **before**
 `make sync` and both package builds there. The script instruments the disposable
 core only. Use this build for counts, never for timings. From the repository root,

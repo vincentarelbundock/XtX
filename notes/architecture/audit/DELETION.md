@@ -1,23 +1,23 @@
 # What the consolidation removed
 
-At `38938e6f`, XtX has **1,184 fewer maintained production lines than
-main**. The metadata work added **2,170** since `3d540ce7`, giving back
+At `fb426043`, XtX has **1,133 fewer maintained production lines than
+main**. The metadata work added **2,221** since `3d540ce7`, giving back
 about two thirds of the earlier reduction. Retiring block capture
 simplified execution. Handling ownership, groups and direct blocks in
 both bindings accounts for much of the subsequent growth.
 
 ## Source count
 
-| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `38938e6f` | Δ vs main | Δ vs start |
+| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `fb426043` | Δ vs main | Δ vs start |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| C core | 19,624 | 18,783 | 19,167 | −457 | +384 |
-| R and native binding | 24,520 | 22,673 | 23,672 | −848 | +999 |
-| Python and native binding | 16,140 | 15,474 | 16,261 | +121 | +787 |
-| **Total** | **60,284** | **56,930** | **59,100** | **−1,184** | **+2,170** |
+| C core | 19,624 | 18,783 | 19,187 | −437 | +404 |
+| R and native binding | 24,520 | 22,673 | 23,697 | −823 | +1,024 |
+| Python and native binding | 16,140 | 15,474 | 16,267 | +127 | +793 |
+| **Total** | **60,284** | **56,930** | **59,151** | **−1,133** | **+2,221** |
 
 Direct tree comparisons with `git diff --no-renames --numstat` give
-12,505 additions and 13,689 deletions against main, or 3,634 additions
-and 1,464 deletions against the start. The [inventory](inventory.py)
+12,593 additions and 13,726 deletions against main, or 3,745 additions
+and 1,524 deletions against the start. The [inventory](inventory.py)
 counts physical lines including comments in `.c`, `.h`, `.R` and `.py`
 files immediately under `c/src`, `c/include`, `r/R`, `r/src`,
 `r/inst/include` and `python/src/XtX`. Nested synchronized copies, tests,
@@ -27,7 +27,7 @@ Nine deleted files account for 5,069 lines on main. These were the C
 fusion scheduler (1,459), R's two fuse and three graph files (2,276)
 and Python's recording, graph and compressed graph files (1,334).
 Their replacements also cost code. [reduce.c](../../../c/src/reduce.c)
-now contains 1,717 lines. Since the start, the R and Python block
+now contains 1,737 lines. Since the start, the R and Python block
 constructor files alone grew by 358 and 245 lines respectively.
 
 ## Where execution is shared
@@ -37,12 +37,12 @@ constructor files alone grew by 358 and 245 lines respectively.
   also defines ordinary primitives. Matching ordered operands and row
   instructions can share a reduction. Different outputs can still
   share projections and factor decoding.
-- **Ownership.** Local bindings resolve the inputs used across both
-  stages before copying borrowed buffers. Unused designs can supply
-  shape alone. Private storage can be reused. R ties its dense snapshot
-  to the validated buffer. Python also caches owned dense handles.
-  `design_own()` snapshots all supplied inputs up front for reuse.
-  Cached moment offsets require a fresh structural match at execution.
+- **Ownership.** Local bindings check dimensions and row alignment for
+  all designs. They snapshot the inputs needed by any result across both
+  stages, even if a call requests fewer outputs. Private columns can be
+  shared. Borrowed buffers are copied. Dense snapshots can be reused
+  for the same owned storage. `design_own()` pays for all supplied inputs
+  up front. Binding a column subset requires a dense matrix.
 - **Ordered scales.** [rows.c](../../../c/src/rows.c) rounds each scale
   in order and applies an outer scale after combining entries.
   Scaling `2^600` twice by `2^-600` leaves `2^-600`. Folding the scales
@@ -50,12 +50,15 @@ constructor files alone grew by 358 and 245 lines respectively.
   entries. Otherwise, when whole-row scale counts differ, the last
   multiplier on the longer side supplies the weight. Buffer identity
   can enable symmetry but never decides where rounding happens.
-- **Factor moments.** An indicator and slope with the same one-hot
-  encoding overlap only at matching levels. With the intercept traded
-  for the reference level, 64 indicators face 63 slopes. The pair needs
-  at most 63 cells per group across 4,032 positions. A factor fixed by
-  the grouping needs just one bucket on that axis. Equal dimensions
-  alone never establish shared membership.
+- **Factor moments.** For one shared membership, full indicators, treatment
+  coding that drops the first level and signed tables can use one
+  bucket per level. A reordered map shares only with an identical map.
+  Cached offsets require a fresh match of these relationships at each
+  execution. When two treatment terms share 64 levels and the intercept
+  replaces the omitted indicator, their 64 × 63 block needs just 63
+  cells per group. Pairing full indicators with 63 treatment slopes
+  retains all 64 buckets for reuse. Grouping by the factor itself
+  fixes the level and reduces that axis to one bucket.
 - **Signed contrasts.** Eligible tables of zeros and ±1 use full level
   buckets. The reducer merges the signed sums and corrections before
   rounding each answer. Prediction visits the nonzero coefficients
@@ -72,8 +75,10 @@ constructor files alone grew by 358 and 245 lines respectively.
   in [chol.c](../../../c/src/chol.c). A sample can suggest a shift.
   The terms and contrasts must support it, including separate indicators
   in `0 + f + f:x`. The core declines shifts whose required nonzero
-  coefficients lose range. Rank decisions, refinement and local
-  fallback remain part of the solve.
+  coefficients lose range. Both local bindings decline centering
+  across successive row scales because intermediate rounding can
+  invalidate the transform. QR can then correct the factor from the
+  actual rows. Rank decisions and refinement remain separate.
 
 ## Remaining deletions worth pursuing
 

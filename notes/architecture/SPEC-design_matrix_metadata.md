@@ -83,7 +83,9 @@ and `C₆ − aC₄`. This gives a triangular change of basis.
 A sample may suggest the shift. Local and remote structured QR require
 the column identities to hold over **every legal level**, including
 absent levels. If the core cannot establish the transformation, it
-declines the shift.
+declines the shift. Both local bindings also decline to center through
+successive row scales. Intermediate rounding can change the basis
+even if all final values are finite.
 
 ## Three separate questions about rows
 
@@ -101,7 +103,10 @@ declines the shift.
    one partition. Sharing a decoder permits separate maps. Identical
    one-hot maps over the full domain justify a diagonal of column pairs.
    Signed contrasts can share a diagonal of *level* pairs while producing
-   a dense block of column products.
+   a dense block of column products. A treatment map dropping only the first
+   level aligns with the full natural order. In that pair, the full decoder
+   selects the row's level, then the treatment column skips the first bucket.
+   Reordered maps must match over their whole domain to share an axis.
 
 A grouping acts like an indicator matrix G. Gᵀx sums within groups,
 Gv broadcasts group values and GᵀH counts intersections. One local
@@ -194,7 +199,7 @@ per group per worker, even with many contrast columns. The reducer
 applies the group's map or signs when writing the full output. Only
 the workspace shrinks. Equal group counts alone give no such reduction.
 
-On every binding, the live columns establish which encodings and numeric
+On every binding, the live columns establish which level orders and numeric
 buffers are shared. The reducer numbers those equivalence classes in
 column order. It compares the full sequence of local numbers, accumulator
 widths, signed-table flags, intercept presence and reference-level
@@ -226,7 +231,7 @@ or what it allocated.
 | --- | --- |
 | 1. Construct, project, apply signed weights and justify QR from blocks | Both direct constructors cover the example. Each direct block accepts one partition and optional numeric columns. A product of independent partitions still needs a joint key, separate columns or an adapter. |
 | 2. Match independent dense values, labels and order in both languages and DuckDB | [Reference cases](metadata/REFERENCES.md) cover treatment, sum and mixed contrasts, absent levels and reordered rows. Python’s remote sum contrasts use SQL expressions. That checks the resulting columns and leaves general remote contrast translation open. |
-| 3. Same descriptors and constraints, same backend decision regardless of origin | The local reducer routes eligible ordinary and prepared products. Host fallbacks and SQL still have separate entry conditions. Route equivalence across all adapters remains unproved. |
+| 3. Same descriptors and constraints, same backend decision regardless of origin | The local reducer routes eligible ordinary and prepared products. [Instrumented calls](metadata/PROBES.md) matched across R, Python, direct blocks and formulas for treatment and sum contrasts. Host fallbacks and SQL still have separate entry conditions. |
 | 4. Separate membership identity from encoding support | The mapped reducer checks partition identity separately from the map or signed supports. [R](../../r/inst/tinytest/test_signed_contrasts.R) and [Python](../../python/tests/test_signed_contrasts.py) include dense and cancellation references. Nonunit contrasts still require row arithmetic. |
 | 5. Reuse compatible structure without stale row facts or mutable saved results | Local bindings capture reachable borrowed inputs and can reuse private buffer checks and layout offsets. R replacement can retain the schema and symbolic QR proof while recomputing shifts. Signed extrema describe finite numeric buffers checked by the structured scan. Arbitrary constant columns still lack a general compact representation. |
 | 6. Separate construction plus one operation from repeated use and count retained and temporary memory | [Profiling](metadata/PROFILING.md) separates these workloads. Host retention estimates omit some native memory. [Narrow codes](metadata/NARROW.md) remain an isolated experiment. Adoption requires replacing the original storage and accounting for conversion and peak workspace. |
