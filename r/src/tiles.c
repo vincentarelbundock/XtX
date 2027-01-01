@@ -318,7 +318,14 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
         enum tile_mode mode = !use.design[i] ? TILE_SHAPE :
             direct && nr == 1 && r[2] >= 0 ? TILE_PRODUCT : TILE_ROWS;
-        if (!tile_design(x,mode,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
+        /* A plain column already has the storage of an n by 1 matrix.
+           Attaching dimensions in R could copy the entire input. */
+        if (direct && nd == 1 && nr == 1 && r[1] == 0 && r[2] == -1 &&
+            isReal(x) && !isObject(x) && !isArray(x) && XLENGTH(x)) {
+            d[i] = (xtx_row_design){.n = XLENGTH(x), .p = 1, .matrix = REAL_RO(x),
+                                    .order = XTX_ROWS_SEQUENTIAL};
+        } else if (!tile_design(x,mode,d+i,contexts+i,&np)) goto decline;
+        if (d[i].n != d[0].n) goto decline;
     }
     for (int i = 0; i < nc; i++) if (use.input[i]) {
         SEXP v = PROTECT(VECTOR_ELT(columns,i)); np++;
