@@ -253,15 +253,23 @@ class _LocalMatrix(MatrixProtocol):
         return crossprod(self, other, weights, by, groups, max_size)
 
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column sums (axis=0, weighted by `weights`) or row sums (axis=1). For the sums of each group, see
-        :func:`design_statistic`."""
+        """Column sums (axis=0) or row sums (axis=1).
+
+        ``D.sum(weights=w)`` computes a checked dot product of each column
+        with ``w``. In ``(w * D).sum()``, each product rounds before summation.
+        For sums by group, see :func:`design_statistic`.
+        """
         if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
         return _rows.totals(self, weights=_as_weights(weights, self.n, self))
 
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column means (axis=0, weighted by `weights`) or row means (axis=1). For the means of each group, see
-        :func:`design_statistic`."""
+        """Column means (axis=0) or row means (axis=1).
+
+        ``D.mean(weights=w)`` divides each checked dot product by the sum
+        of the weights. ``(w * D).mean()`` averages the rounded products
+        over all rows. For means by group, see :func:`design_statistic`.
+        """
         if _reduction_axis(axis, weights) == 1:
             return self.sum(axis=1) / self.p
         if weights is None:
@@ -1152,11 +1160,6 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         :func:`design_groups`. Remote expressions can be reused in successive
         grouped reductions without collecting their rows.
     stat
-        Local column sums and the sums used in means share the checked
-        arithmetic of the group indicator product ``g.T @ x``. With fixed
-        inputs and execution settings, each finite sum repeats bit for bit.
-        Changing the thread count or platform can change rounding while
-        preserving the same accuracy target.
         For columns use ``"sum"``, ``"mean"``, ``"var"``, ``"sd"``, ``"min"``, ``"max"``, ``"nobs"`` or
         ``"varying"``. Variance and standard deviation use the sample denominator n - 1
         and are NaN for fewer than two observations. Missing values propagate except
@@ -1188,10 +1191,21 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         (also an ENUM), or a :class:`RemoteGroups` made by
         :func:`design_groups` on this design.
     weights
-        Optional row weights w: ``"sum"`` is sum(w x) and ``"mean"`` is
-        sum(w x) / sum(w). For ``"var"`` and ``"sd"``, weights are finite nonnegative
-        integer frequencies. A row of weight zero is ignored. The other column
-        statistics do not accept weights.
+        One weight per row. For ``"sum"`` and ``"mean"``, weights may have
+        either sign. In memory, ``weights=w`` computes a checked dot product
+        of each column with ``w``. Scaling the design first (``w * D``) rounds
+        each product before summation. The totals can differ when terms
+        cancel or a product overflows.
+
+        Within each group, ``design_statistic(D, "mean", by=g, weights=w)``
+        divides by the sum of the group's weights. With a zero divisor,
+        a zero total gives NaN and a nonzero finite total gives signed
+        infinity in memory. ``design_statistic(w * D, "mean", by=g)`` divides
+        by the group size. Without ``by``, the same rules use all rows.
+
+        For ``"var"`` and ``"sd"``, weights are finite nonnegative integer
+        frequencies. A zero frequency excludes the row, even if its value
+        is missing. The other column statistics do not accept weights.
 
     Returns
     -------
@@ -1208,6 +1222,13 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     return arrays of group results. Weighted means outside DuckDB
     can also use the ordinary array path.
 
+    Notes
+    -----
+    Local sums and the sums used in means share the cancellation checks
+    of ``g.T @ x``. With fixed inputs and execution settings, each finite
+    sum repeats bit for bit. Changing the thread count or platform can
+    change rounding while preserving the same accuracy target.
+
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
@@ -1220,12 +1241,20 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     >>> s.index.tolist(), s["x"]
     (['a', 'b'], array([2.        , 2.66666667]))
 
-    The sums of the scores ``e[i] * x[i]`` within the clusters of a covariance matrix:
+    Sum scores within clusters using a dot product with the residuals.
 
     >>> e = np.array([1.0, -1, 0, 1])
-    >>> XtX.design_statistic(e * D, "sum", by="firm").values
+    >>> XtX.design_statistic(D, "sum", by="firm", weights=e).values
     array([[-1., -2.],
            [ 2.,  5.]])
+
+    A weighted mean and the mean of scaled rows use different divisors.
+
+    >>> w = np.array([1., 2., 1., 2.])
+    >>> XtX.design_statistic(D, "mean", by="firm", weights=w)["x"]
+    array([2., 3.])
+    >>> XtX.design_statistic(w * D, "mean", by="firm")["x"]
+    array([4., 4.])
     """
     x = unwrap(x)
     from ._groups import Groups, GroupStatistics, _group_diagnostic, _local_partition, _row_orders

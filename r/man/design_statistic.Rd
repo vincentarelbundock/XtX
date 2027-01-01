@@ -79,9 +79,11 @@ contains missing values, or if there are no observations.
 
 \section{Weights versus scaling}{
 
-For \code{"sum"} and \code{"mean"}, weights may have either sign. Scaling the design
-by \code{w} and using \code{weights = w} both give the total \code{sum(w * x)}, up to
-rounding. The means use different divisors within each group.
+For \code{"sum"} and \code{"mean"}, weights may have either sign. In memory,
+\code{weights = w} computes a dot product of each column with \code{w}. Writing
+\code{w * D} rounds each product before summation. The totals can differ
+when large terms cancel or a product overflows. The means also use
+different divisors within each group.
 \itemize{
 \item \code{design_statistic(w * D, "mean", by = g)} divides by the group size.
 \item \code{design_statistic(D, "mean", by = g, weights = w)} divides by \code{sum(w)}.

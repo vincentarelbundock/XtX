@@ -433,9 +433,13 @@ class Groups:
     * ``g1.T @ g2``: the number of rows in each pair of groups, a SciPy
       sparse ``G1 x G2`` matrix (CSR);
     * ``g1.T @ (w * g2)``: the corresponding sparse sums of row weights;
-    * ``design_statistic(D, "sum", by=g)``: sums or means (optionally
-      weighted) of the columns of a design, a :class:`GroupStatistics`
-      with one row per group.
+    * ``design_statistic(D, "sum", by=g)`` or ``"mean"``: a :class:`GroupStatistics`
+      with one row per group and one column per design column.
+
+    ``g.T @ (w * D)`` sums the rounded products. Use
+    ``design_statistic(D, "sum", by=g, weights=w)`` for a checked dot product
+    with ``w`` in each group. For means, only the ``weights`` argument changes
+    the divisor from the group size to the sum of its weights.
 
     Attributes
     ----------

@@ -194,7 +194,9 @@ ignores empty levels.
 (a numeric vector in memory, a remote column remotely), for
 \code{crossprod()}: \code{crossprod(w * g, x)} is the weighted sums
 \code{design_statistic(x, "sum", by = g, weights = w)} and \code{crossprod(g1, w * g2)}
-the sums of the weights in each pair of groups.
+the sums of the weights in each pair of groups. In memory,
+\code{crossprod(w * g, x)} takes dot products with \code{w}, while
+\code{crossprod(g, w * x)} rounds each scaled entry before summation.
 }
 }
 

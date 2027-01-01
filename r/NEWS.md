@@ -15,6 +15,9 @@
   arithmetic checks, including on selected columns. A group containing
   `2^60, 1, -2^60` now sums to 1. Group labels and order are preserved.
   Database arithmetic depends on the database engine.
+* In local sums and means, `design_statistic(D, weights = w)` evaluates
+  a dot product with the weights. Explicitly scaling the rows first
+  rounds each scaled entry, which can change the result after cancellation.
 * Local cross-products of selected columns, grouped products and
   Gram diagonals use the same arithmetic checks as full products.
 * Dense formula matrices match the values and attributes of

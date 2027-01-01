@@ -4,7 +4,7 @@
 
 For local data, the dense matrix matches [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()` on column names, order and finite entries, including the sign of zero. NaNs and signed infinities are preserved. XtX uses float64 for interactions of narrow integers or `float32` columns, so those entries can differ.
 
-Local grouped sums, means and indicator products share the same rounding checks. Changing the thread count, calculation method or database can change rounding.
+Local sums, means and group indicator products share the same cancellation checks. Changing the thread count, calculation method or database can change rounding.
 
 The gain comes from factors, and grows with the number of rows and of dummy columns. With a few numeric columns, or a few thousand rows, expect about the speed of NumPy on the dense matrix.
 
@@ -135,6 +135,11 @@ counts raw codes and column positions from 0. `XtX.column_stack([B, y])`
 adds a numeric column while keeping the group codes. The
 [guide](https://vincentarelbundock.github.io/XtX/python.html#columns-from-groups)
 shows how to give one grouping different encodings.
+
+For a local weighted sum, `XtX.design_statistic(D, "sum", by=g, weights=w)`
+computes a checked dot product with `w` in each group. Writing `g.T @ (w * D)`
+rounds each product first. For `"mean"`, supplying `weights=w` divides by the
+group's sum of weights. Scaling the rows alone keeps the group size as divisor.
 
 The data decide where the rows stay. Those of a DuckDB table, a query or Parquet files stay there, and the database computes the products:
 

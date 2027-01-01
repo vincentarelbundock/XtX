@@ -24,6 +24,8 @@ name of a model or a caller gives no such guarantee.
 * Keep the rounding boundaries of the expression. A completed scale rounds
   before the next scale. See [weights and row scales](ARITHMETIC.md#row-scales-and-weights)
   for the distinction between a design entry and a factor in a product.
+  In a local statistic, a separate weight enters the checked dot product.
+  An explicit row scale produces a rounded entry before the sum.
 * A grouping fixes membership, row alignment, empty groups, labels and
   presentation order. Local grouped sums and products with the corresponding
   indicator use the same checked sum. For a group containing
