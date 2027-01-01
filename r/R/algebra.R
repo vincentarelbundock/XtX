@@ -377,23 +377,6 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
     .Call(C_xtx_jac_crossprod, J, W, codes, G, design_threads())
 }
 
-## The codes 1..G of a vector of groups, in the order of rowsum(): the
-## sorted values that occur. Integer codes 1..G with every code present are
-## their own codes: no unique(), sort() or match(), and their counts (rows
-## per group) come with them.
-xtx_vector_codes <- function(group) {
-    n <- length(group)
-    if (is.integer(group) && n > 0L) {
-        r <- range(group, na.rm = FALSE)
-        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n) {
-            counts <- tabulate(group, nbins = r[2L])
-            if (all(counts > 0L)) return(list(codes = group, levels = seq_len(r[2L]), counts = counts))
-        }
-    }
-    ugroup <- sort(unique(group), na.last = TRUE, method = "quick")
-    list(codes = xtx_match_values(group, ugroup), levels = ugroup)
-}
-
 ## match() compares dates and times by their text, which loses the fraction
 ## of a day (or a second): compare the numbers.
 xtx_match_values <- function(x, table) {

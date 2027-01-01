@@ -386,7 +386,6 @@ xtx_vector_groups <- function(x, by) {
     if (length(by) != n) {
         stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
     }
-    if (anyNA(by)) stop(xtx_groups_na_msg("by"), call. = FALSE)
     if (xtx_is_any_design(x)) xtx_groups_design(xtx_unsub(x), NULL)
     xtx_vector_codes(by)
 }
