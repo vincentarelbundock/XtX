@@ -8,9 +8,8 @@ d <- data.frame(a = gl(5, 10, n), b = gl(3, 50, n), g = gl(4, 150, n), x = rnorm
 w <- runif(n)
 w[seq(1, n, 7)] <- 0
 y <- rnorm(n)
-# Joint cell mappings belong to the design. Reweighting reuses the mapping,
-# while disabling joint cells leaves both the existing mapping and the
-# previously computed operator unchanged.
+# Changing the weights or disabling joint cells must leave the first
+# operator unchanged. Compare each call with the dense calculation.
 local({
     D <- design_matrix(~ a + b + x, d)
     M <- as.matrix(D)
@@ -18,18 +17,21 @@ local({
     first <- gram_operator(D, w, rhs = y)
     expect_true(first$compact)
     expect_equal(first$cells, 15)
-    plan <- D$cache$gram_plan2
-    expect_equal(plan[1:3], c(1L, 15L, ncol(D)))
+    before <- first$mult(v)
+    expected <- drop(crossprod(M, w * (M %*% v)))
+    rhs <- drop(crossprod(M, y))
+    expect_equal(before, expected)
+    expect_equal(first$transpose, rhs)
     rows <- gram_operator(D, w, rhs = y, cells = FALSE)
     expect_false(rows$compact)
     expect_null(rows$cells)
-    expect_equal(rows$mult(v), first$mult(v))
-    expect_equal(rows$transpose, first$transpose)
+    expect_equal(rows$mult(v), expected)
+    expect_equal(rows$transpose, rhs)
     second <- gram_operator(D, 1 - w, rhs = y)
     expect_true(second$compact)
-    expect_identical(D$cache$gram_plan2, plan)
+    expect_identical(first$mult(v), before)
     expect_equal(second$mult(v), drop(crossprod(M, (1 - w) * (M %*% v))))
-    expect_equal(first$mult(v), drop(crossprod(M, w * (M %*% v))))
+    expect_equal(second$transpose, rhs)
     # Subsets, row scales and data replacements have different layouts.
     for (Z in list(D[1:100, ], D[, 1:3], w * D, within(D, x <- x + 1))) {
         op <- gram_operator(Z)
