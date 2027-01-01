@@ -412,7 +412,8 @@ class Design(_LocalMatrix):
         return dict(self.__dict__, _cache={})
 
     def __setstate__(self, state):
-        if "_row_origin" not in state or "_row_selection" not in state:
+        origin = state.get("_row_origin")
+        if type(origin) is not bytes or len(origin) != 16 or "_row_selection" not in state:
             raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
         self.__dict__.update(state)
         if self._dense is not None and not self._shared:

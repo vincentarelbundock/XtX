@@ -842,11 +842,11 @@ as_design <- function(x) {
     xtx_dense_design(x)
 }
 
-xtx_dense_design <- function(X) {
+xtx_dense_design <- function(X, alignment = xtx_row_source()) {
     ## Detach externally backed ALTREP storage, as for structured variables.
     X <- .Call(C_xtx_unwrap_vars, list(X), NULL, NULL)[[1L]][[1L]]
     out <- list(setup = NULL, vars = NULL, contrasts = xtx_own_contrasts(attr(X, "contrasts")), n = nrow(X), dense = X, path = "dense",
-                cache = new.env(parent = emptyenv()), alignment = xtx_row_source())
+                cache = new.env(parent = emptyenv()), alignment = alignment)
     out["dense"] <- list(X) # keep the element even when X is NULL
     class(out) <- "xtx_matrix"
     out

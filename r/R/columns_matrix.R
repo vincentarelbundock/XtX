@@ -122,10 +122,8 @@ xtx_cbind_designs <- function(ds) {
 ## Combining columns preserves the row views of all local operands.
 ## Ordinary columns contribute values by position and carry no identity.
 xtx_dense_columns <- function(values, designs) {
-    out <- xtx_dense_design(values)
     views <- lapply(designs, function(d) xtx_group_views(xtx_unsub(d)))
-    out$alignment <- xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE))
-    out
+    xtx_dense_design(values, alignment = xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE)))
 }
 
 ## cbind() of designs and columns: the same function for each class, as R

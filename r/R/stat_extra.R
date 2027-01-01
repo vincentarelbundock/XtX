@@ -59,11 +59,7 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
         codes <- xtx_membership(by, native = TRUE)
         G <- by$G
     } else {
-        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n) {
-            stop("`by` must have one value per row of `x`.", call. = FALSE)
-        }
-        if (anyNA(by)) stop(xtx_groups_na_msg("by"), call. = FALSE)
-        groups <- xtx_vector_codes(by)
+        groups <- xtx_vector_groups(x, by)
         codes <- groups$codes
         G <- length(groups$levels)
     }

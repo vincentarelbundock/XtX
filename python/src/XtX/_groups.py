@@ -254,7 +254,20 @@ def _key_parts(key: Any, n: int, orders=None):
 
 def _copy_labels(labels):
     """Return detached results, including the objects inside composite keys."""
-    return deepcopy(labels) if labels.dtype.hasobject else labels.copy()
+    if not labels.dtype.hasobject:
+        return labels.copy()
+    # Keys must still find the same dictionary entry after a snapshot.
+    error = ("Group labels and row indexes must preserve equality and hashes when copied. "
+             "Use stable values such as strings or numbers.")
+    try:
+        result = deepcopy(labels)
+        stable = all(a is b or (a == b and b == a and hash(a) == hash(b))
+                     for a, b in zip(labels.flat, result.flat))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(error) from exc
+    if not stable:
+        raise ValueError(error)
+    return result
 
 
 def _snapshot_index(index):
@@ -422,13 +435,16 @@ class Groups:
         return dict(_codes=self._codes, G=self.G, _levels=self._levels, design=self.design, _orders=self._orders)
 
     def __setstate__(self, state):
-        if "_codes" not in state or "_levels" not in state:
+        # Old identity tokens lose their connection to separately saved designs.
+        orders = state.get("_orders")
+        if ("_codes" not in state or "_levels" not in state or orders is None or any(
+                o.origin is not None and (type(o.origin) is not bytes or len(o.origin) != 16) for o in orders)):
             raise ValueError("Obsolete grouping layout. Recreate it with design_groups().")
         # Derive counts and completeness from the restored codes. Keep the
         # captured order even if the live design's labels have changed.
         self.__init__(state["_codes"], state["G"], state["_levels"], None)
         self.design = state["design"]
-        self._orders = tuple(order.snapshot() for order in state["_orders"])
+        self._orders = tuple(order.snapshot() for order in orders)
 
     @property
     def levels(self):
@@ -627,6 +643,8 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     supply values in the same row order. Local groups retain their codes
     and level order. Rebinding to the same owned rows can reuse the last
     alignment check. Live observation labels are checked on each use.
+    Custom key values and row labels must preserve equality and hashes
+    when copied.
 
     The groups are the combinations of key values that occur, sorted by the
     first key variable, then the second, and so on: numbers in increasing

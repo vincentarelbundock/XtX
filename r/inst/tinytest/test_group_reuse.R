@@ -61,11 +61,25 @@ local({
     }
     expect_error(bind(a[, 1L] + b[4:1, 2L], by = gb), "row selections")
 
+    # Group-to-group comparisons use all contributing views, in any order.
+    gab <- design_groups(ab, key)
+    gba <- design_groups(cbind(b[, 2L], a[, 1L]), key)
+    expect_equal(as.vector(as.matrix(crossprod(gab, gba))), c(2, 0, 0, 2))
+    expect_true(design_statistic(gab, "nested", by = design_groups(b + a, key)))
+    expect_error(crossprod(gab, ga), "different designs")
+    expect_error(crossprod(gab, design_groups(a + b[4:1, ], key)), "row selections")
+    expect_equal(sums(ab, key), sums(ab, gab))
+
     # A gather must keep overlapping views shared and conflicting views distinct.
     together <- (ab + a)[4:1, ]
     expect_equal(sums(together, design_groups(together, key)), c(14, 6, 45, 33))
     conflict <- cbind(a[, 1L], a[4:1, 2L])[4:1, ]
     expect_error(sums(conflict, design_groups(m, key)), "row selections")
+    for (stat in c("sum", "mean", "min", "var", "nobs")) {
+        expect_error(design_statistic(conflict, stat, by = key), "row selections")
+    }
+    expect_error(design_statistic(conflict[, 2L], "sd", by = key), "row selections")
+    expect_error(design_statistic(a + a[4:1, ], "mean", by = key, weights = rep(1, 4)), "row selections")
 })
 
 local({

@@ -355,9 +355,6 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
     if (inherits(x, "xtx_remote")) {
         stop("For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.", call. = FALSE)
     }
-    if (!is.atomic(g) || !is.null(dim(g))) {
-        stop("`by` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
-    }
     if (is.character(x) || inherits(x, "SQL")) {
         stop("Columns given by name need a grouping made by design_groups(), not a vector `by`.", call. = FALSE)
     }
@@ -370,19 +367,28 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         }
         x <- as_design(if (is.matrix(x)) x else matrix(as.double(x), ncol = 1L))
     }
-    if (length(g) != nrow(x)) {
-        stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", nrow(x), length(g)), call. = FALSE)
-    }
-    if (anyNA(g)) {
-        stop(xtx_groups_na_msg("by"), call. = FALSE)
-    }
-    gc <- xtx_vector_codes(g)
+    gc <- xtx_vector_groups(x, g)
     S <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
     dimnames(S) <- list(as.character(gc$levels), colnames(x))
     if (mean) {
         S <- S / as.double(gc$counts %||% tabulate(gc$codes, nbins = length(gc$levels)))
     }
     S
+}
+
+## Bare keys are positional, but the design itself can contain conflicting
+## selections of the same rows. Check before extracting a dense matrix.
+xtx_vector_groups <- function(x, by) {
+    if (!is.atomic(by) || !is.null(dim(by))) {
+        stop("`by` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
+    }
+    n <- NROW(x)
+    if (length(by) != n) {
+        stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
+    }
+    if (anyNA(by)) stop(xtx_groups_na_msg("by"), call. = FALSE)
+    if (xtx_is_any_design(x)) xtx_groups_design(xtx_unsub(x), NULL)
+    xtx_vector_codes(by)
 }
 
 ## the number of rows in each group of g (as the rows of xtx_group_sums(x, g))
@@ -800,15 +806,19 @@ xtx_groups_same <- function(g1, g2) {
     }
     same <- if (r1) {
         identical(g1$design$id, g2$design$id)
+    } else if (!isTRUE(g1$n == g2$n)) {
+        FALSE
     } else {
-        t1 <- xtx_row_alignment(g1$design)$view
-        t2 <- xtx_row_alignment(g2$design)$view
-        isTRUE(g1$n == g2$n) && (is.null(t1) || is.null(t2) || identical(t1, t2))
+        ## Check conflicting selections before comparing the contributing
+        ## views. Reordering columns or adding operands in reverse is harmless.
+        left <- xtx_group_views(g1$design)
+        right <- xtx_group_views(g2$design)
+        xtx_groups_aligned(g1, g2$n, right)
+        is.null(left) || is.null(right) || setequal(xtx_row_views(left)$view, xtx_row_views(right)$view)
     }
     if (!same) {
         stop("The groupings are of different designs.", call. = FALSE)
     }
-    if (!r1) xtx_groups_aligned(g1, g2$n, xtx_group_views(g2$design))
     invisible(TRUE)
 }
 

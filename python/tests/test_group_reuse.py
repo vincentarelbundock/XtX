@@ -1,7 +1,7 @@
 """Storage reuse requires proof of both membership and row alignment."""
 
 import pickle
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pytest
@@ -110,10 +110,34 @@ class _Label:
     value: int
 
 
+class _IdentityHash(_Label):
+    __hash__ = object.__hash__
+
+
+@pytest.mark.parametrize("label", [object(), _IdentityHash(1)])
+def test_labels_must_keep_equality_and_hash_when_copied(label):
+    X = np.eye(2)
+    key = np.array([label, label], dtype=object)
+    with pytest.raises(ValueError, match="equality and hashes"):
+        XtX.design_groups(X, key)
+    with pytest.raises(ValueError, match="equality and hashes"):
+        XtX.design_compile(_score, coefficients=None, rows="u").bind(X, by=key)
+
+
+def test_identity_only_pandas_index_is_rejected_during_snapshot():
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"x": [1., 2.]}, index=[object(), object()])
+    with pytest.raises(ValueError, match="equality and hashes"):
+        XtX.design_groups(frame, [1, 2])
+    with pytest.raises(ValueError, match="equality and hashes"):
+        XtX.design_own(XtX.from_array(frame))
+
+
 def test_mutable_keys_are_detached_at_capture_and_result_boundaries():
     X = np.array([[1.], [2.], [4.]])
     key = np.array([_Label(2), _Label(1), _Label(2)])
     g = XtX.design_groups(X, {"id": key})
+    np.testing.assert_array_equal(XtX.design_groups(X, key, levels=g.levels).codes, g.codes)
     pair = XtX.design_groups(X, {"id": key, "year": [3, 4, 3]})
     plan = XtX.design_compile(_score, coefficients=None, rows="u")
     vector = plan.bind(X, by=key)
@@ -147,6 +171,18 @@ def test_alignment_snapshots_detach_python_objects():
     with pytest.raises(ValueError, match="row"):
         plan.bind(owned, by=XtX.design_groups(X, [1, 2]))
     np.testing.assert_array_equal(plan.bind(owned, by=g)(u=np.ones(2))["score"], [[1.], [2.]])
+
+
+@pytest.mark.parametrize("origin", [object(), b"short", bytearray(16)])
+def test_restore_rejects_obsolete_row_origins(origin):
+    X = XtX.from_array(np.eye(3))[[2, 0]]
+    g = XtX.design_groups(X, [1, 2])
+    g._orders = (replace(g._orders[0], origin=origin),)
+    with pytest.raises(ValueError, match="grouping layout"):
+        pickle.loads(pickle.dumps(g))
+    X._row_origin = origin
+    with pytest.raises(ValueError, match="design layout"):
+        pickle.loads(pickle.dumps(X))
 
 
 def test_separate_pickle_retains_origin_and_rebuilds_group_state():
