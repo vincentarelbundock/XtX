@@ -1,6 +1,71 @@
 # Complete logistic fits with one and two factors
 
-**Prepared fits beat main in 4 of 16 comparisons.** They were faster in R
+**Prepared fits had lower median times than main in 4 of 16 cases.**
+All four used R with 200,000 observations. At five million rows main
+had lower medians in both languages, with both formulas, at one and
+four threads. Much of the difference remained after setup.
+
+## Revision `b70041bd` against main
+
+[Elapsed milliseconds](results/current-fits.tsv) include construction,
+setup and all Newton steps through convergence. Main (`4f94fb5e`) uses
+a block. Ordinary calls and prepared functions use `b70041bd`. The table
+uses the default OpenBLAS timeout. Each cell is a median of six fits
+over two rounds in opposite build order.
+
+| Language | Rows | Factors | Main 1T | Ordinary 1T | Prepared 1T | Main 4T | Ordinary 4T | Prepared 4T |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| R | 200k | 1 | 86.6 | 107.5 | 73.6 | 38.5 | 92.7 | 23.5 |
+| R | 200k | 2 | 99.8 | 136.1 | 94.0 | 45.6 | 108.5 | 33.0 |
+| R | 5M | 1 | 1512.4 | 3450.2 | 1712.0 | 475.1 | 2997.7 | 533.7 |
+| R | 5M | 2 | 1865.2 | 4325.1 | 2297.7 | 607.9 | 3580.1 | 709.4 |
+| Python | 200k | 1 | 47.9 | 66.0 | 63.4 | 49.7 | 74.7 | 61.7 |
+| Python | 200k | 2 | 60.0 | 57.7 | 83.4 | 47.6 | 61.1 | 146.1 |
+| Python | 5M | 1 | 1071.3 | 1322.9 | 1452.5 | 684.5 | 1299.5 | 944.9 |
+| Python | 5M | 2 | 1347.9 | 1848.1 | 1949.1 | 896.9 | 1628.6 | 1214.6 |
+
+- **Setup and solve.** At five million rows with two factors and four
+  threads, the prepared R fit spent 19.2 ms building, 48.1 ms setting up
+  and 633.6 ms solving. Main spent 13.5, 26.7 and 569.3 ms. In Python
+  those stages took 39.2, 31.4 and 1,142.7 ms prepared versus 25.1,
+  9.9 and 862.5 ms on main. Stage medians need not add to total medians.
+- **Memory.** In that case the process high-water mark was 761 MiB
+  prepared and 628 MiB on main in R. Python used 559 and 483 MiB.
+  This includes the runtime, data creation and warmup. See
+  [the smaller fit study](OPERATIONS.md) for separate heap measurements.
+- **Thread settings.** Repeating just the four-thread, 200k, two-factor
+  case with `OPENBLAS_THREAD_TIMEOUT=1` changed Python's prepared median
+  from 146.1 to 27.3 ms and main's from 47.6 to 26.1 ms. R went from
+  33.0 to 32.7 ms prepared and 45.6 to 58.3 ms on main. These runs
+  demonstrate sensitivity to the execution environment. They cannot
+  assign the entire difference to the timeout or to numerical checks.
+- **Accuracy.** The 288 timed fits and 36 additional fits in the timeout
+  comparison followed the same trial sequence for each fixture. One
+  factor took five accepted steps, two factors took six and both rejected
+  two trials. The largest absolute coefficient gap was below 7.8 × 10⁻¹⁶
+  and the largest scaled loss gap was below 2.2 × 10⁻¹⁶ against the first
+  Python block fit on that fixture. See the independent sparse checks
+  [below](#reproduce-the-comparison).
+
+Use [the matching installations](PROFILING.md#repeat-the-current-comparison).
+The commands below reproduce this table. Each worker uses the same
+XtX and BLAS thread limit.
+
+```sh
+ulimit -c 0
+set -eu
+driver=notes/architecture/metadata/fits.py
+unset OPENBLAS_THREAD_TIMEOUT
+for n in 4 1
+do
+    python/.venv/bin/python "$driver" designP --threads "$n" --reps 3 --rounds 2
+done
+OPENBLAS_THREAD_TIMEOUT=1 python/.venv/bin/python "$driver" designP --threads 4 --rows 200000 --factors 2 --reps 3 --rounds 2
+```
+
+## Earlier comparison
+
+**Prepared fits were faster than main in 4 of 16 earlier comparisons.** They were faster in R
 at 200,000 rows with either factor count and either thread setting. Main
 was faster in Python and in every five-million-row case. Compared with the
 metadata starting point, prepared fit times fell by 26–73% across the 16 cases.
@@ -36,7 +101,7 @@ in R with two factors and four threads, the prepared fit took 19 ms to build,
 47 ms to set up and 747 ms to solve. Main took 13, 26 and 547 ms respectively.
 Peak RSS was 762 MiB prepared, 628 MiB on main and 1,390 MiB ordinary.
 
-## OpenBLAS sensitivity
+### OpenBLAS sensitivity in the earlier comparison
 
 A separate four-thread run set `OPENBLAS_THREAD_TIMEOUT=1` with `0c6a32c8`.
 The intervening change to Gram diagonals does not enter this fit.
@@ -47,7 +112,7 @@ These separate runs cannot isolate a cause for the timing changes.
 
 ## Reproduce the comparison
 
-Start at the repository root. Use the archived installations under
+To reproduce the earlier comparison, start at the repository root. Use the archived installations under
 `.arch/study/` from [the study build script](../study/build.sh). Use the
 build names `main`, `meta0`, `designG` and `designF` for the four revisions
 listed above, in that order. The last command repeats the comparison
