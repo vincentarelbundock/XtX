@@ -43,6 +43,9 @@ fold = true
   target = "operations.typ"
 
   [[sidebar.section.item]]
+  target = "recipes.typ"
+
+  [[sidebar.section.item]]
   target = "explorer/index.typ"
 
   [[sidebar.section.item]]
@@ -61,34 +64,10 @@ title = "Topics"
   target = "out-of-core.typ"
 
   [[sidebar.section.item]]
-  target = "performance.typ"
-
-  [[sidebar.section.item]]
   target = "terminology.typ"
 
   [[sidebar.section.item]]
   target = "architecture.typ"
-
-[[sidebar.section]]
-title = "Recipes"
-
-  [[sidebar.section.item]]
-  target = "recipes/least_squares.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/prediction.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/standard_errors.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/m_estimation.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/demeaning.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/algebra.typ"
 
 [[sidebar.section]]
 title = "Reference: R"

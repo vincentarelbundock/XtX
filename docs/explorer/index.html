@@ -1,52 +1,52 @@
 
 
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Performance</title>
-
-
-
+    
+    
+    
     <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-
-
-
+    
+    
+    
     <meta property="og:site_name" content="XtX: fast operations on design matrices in R and Python">
-
-
-
-
-
-
+    
+    
+    
+    
+    
+    
     <meta property="og:title" content="Performance | XtX: fast operations on design matrices in R and Python">
     <meta name="twitter:title" content="Performance | XtX: fast operations on design matrices in R and Python">
-
-
+    
+    
     <meta property="og:type" content="article">
-
+    
     <meta name="twitter:card" content="summary">
-
-
+    
+    
     <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/explorer/">
     <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/explorer/">
-
-
+    
+    
     <link rel="icon" href="../.calepin/favicon.svg">
-
-
+    
+    
     <meta name="color-scheme" content="light dark">
-
-
-
-
-
-
-
-
-
-
-
-
-
+    
+    
+      
+    
+      
+    
+      
+    
+      
+    
+      
+    
+      
     <script
       data-calepin-theme-storage-key="calepin-website-theme"
       data-calepin-theme-param="theme">
@@ -85,10 +85,10 @@
 })();
 
     </script>
-
-
-
-
+      
+    
+      
+    
 
     <style>
 @charset "UTF-8";/*!
@@ -2842,31 +2842,31 @@ html:not([data-theme]) {
     <header class="calepin-website-topbar calepin-site-topbar">
         <nav class="calepin-site-nav">
             <ul>
-
+                
                 <li>
                     <button class="calepin-website-nav-toggle calepin-nav-toggle outline secondary" type="button" aria-expanded="false" aria-controls="calepin-website-sidebar" aria-label="Toggle navigation menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg></button>
                 </li>
-
+                
                 <li>
                                 <a class="calepin-site-brand contrast" href="../index.html" aria-label="XtX: fast operations on design matrices in R and Python home">
-
+                
                 <span class="calepin-site-brand-text">XtX: fast operations on design matrices in R and Python</span>
-
+                
             </a>
                 </li>
             </ul>
             <ul>
-
-
+                
+                
                                 <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-
+                
                 <li class="calepin-website-theme-item">
-
-
+                    
+                    
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                 </li>
-
-
+                
+                
                 <li class="calepin-website-search-item">
                     <form class="calepin-website-search" role="search" data-calepin-search-form>
                         <input class="calepin-website-search-input" type="search" placeholder="Search" aria-label="Search documentation" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" spellcheck="false" data-calepin-search-input>
@@ -2876,8 +2876,8 @@ html:not([data-theme]) {
                 <li class="calepin-website-mobile-search-item">
                     <button class="calepin-website-mobile-search-button outline secondary" type="button" aria-label="Search documentation" title="Search" data-calepin-mobile-search-trigger><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
                 </li>
-
-
+                
+                
             </ul>
         </nav>
     </header>
@@ -2887,59 +2887,63 @@ html:not([data-theme]) {
             <nav class="calepin-website-mobile-drawer-nav" aria-label="Site navigation">
                 <p><strong>Site</strong></p>
                 <ul>
-
-
+                    
+                    
                                     <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-
+                    
                 </ul>
                 <div class="calepin-website-mobile-drawer-actions" aria-label="Site controls">
-
-
+                    
+                    
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
-
-
+                    
+                    
                 </div>
             </nav>
             <nav aria-label="Documentation">
-
-
-
+                
+                    
+                    
 
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../index.html" aria-label="Introduction">Introduction</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../r.html" aria-label="R">R</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python.html" aria-label="Python">Python</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../recipes.html" aria-label="Recipes">Recipes</a></li>
 
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="index.html" aria-label="Performance" class="active" aria-current="page">Performance</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../performance-why.html" aria-label="Performance (why?)">Performance (why?)</a></li>
 
-
+    
 </ul>
 
 
 
 
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -2947,31 +2951,27 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../saving-work.html" aria-label="Computing less">Computing less</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
 
-
-
-<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Benchmark details">Benchmark details</a></li>
-
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../architecture.html" aria-label="Architecture">Architecture</a></li>
 
-
+    
 </ul>
 
 
@@ -2979,49 +2979,8 @@ html:not([data-theme]) {
 </details>
 
 
-
-
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Recipes</summary>
-
-
-<ul>
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/least_squares.html" aria-label="Least squares">Least squares</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/prediction.html" aria-label="Predictions">Predictions</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/m_estimation.html" aria-label="M-estimation">M-estimation</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/demeaning.html" aria-label="Demeaning">Demeaning</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="../recipes/algebra.html" aria-label="Algebra">Algebra</a></li>
-
-
-</ul>
-
-
-
-</details>
-
-
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3029,71 +2988,71 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_cells.html" aria-label="design_cells">design_cells</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-
+    
 </ul>
 
 
@@ -3101,8 +3060,8 @@ html:not([data-theme]) {
 </details>
 
 
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3110,135 +3069,135 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.Design.html" aria-label="Design">Design</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.Groups.html" aria-label="Groups">Groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteColumn.html" aria-label="RemoteColumn">RemoteColumn</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteDesign.html" aria-label="RemoteDesign">RemoteDesign</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.column_stack.html" aria-label="column_stack">column_stack</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_own.html" aria-label="design_own">design_own</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.options.html" aria-label="options">options</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.qr.html" aria-label="qr">qr</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.where.html" aria-label="where">where</a></li>
 
-
+    
 </ul>
 
 
@@ -3246,499 +3205,457 @@ html:not([data-theme]) {
 </details>
 
 
-
-
+                    
+                
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h1 id="performance">Performance</h1><link rel="stylesheet" href="app.css"><div id="xtx-explorer">Compare speedup, time and memory use for XtX and base R or NumPy, with or without matrix construction. <a href="results.csv">Download the measurements.</a></div><script src="results.js" defer="defer"></script><script src="app.js" defer="defer"></script>
         </main>
-
+                
     </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    
+    
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+            
+            
+        
+        
+        
+    
+        
+        
+            
+            
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+
+    
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
-
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="../operations.html" role="button">
+        
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="../recipes.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">R vs. Python</span>
+            <span class="calepin-website-page-nav-title">Recipes</span>
           </span>
         </a>
+        
 
-
-
+        
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="../performance-why.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
@@ -3746,41 +3663,41 @@ html:not([data-theme]) {
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
-
+        
       </div>
     </footer>
+    
+    
 
 
 
-
-
-
+  
   <footer class="calepin-site-footer" aria-label="Site footer">
     <div class="calepin-site-footer-inner">
       <ul class="calepin-site-footer-links" aria-label="Footer links">
-
+  
 
   <li>
-
+      
       <span>© 2026 Vincent Arel-Bundock</span>
-
+      
   </li>
 
+  
 
-
-
+  
 
   <li>
-
+      
       <a href="https://vincentarelbundock.github.io/calepin" aria-label="Made with Calepin.">Made with Calepin.</a>
-
+      
   </li>
 
-
+  
       </ul>
     </div>
   </footer>
-
+  
 
 
     <pagefind-modal></pagefind-modal>
@@ -3906,7 +3823,7 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -3991,7 +3908,7 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4070,7 +3987,7 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4442,7 +4359,7 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4510,7 +4427,7 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
     <script>
 /* Calepin website behaviour, consolidated.
  *
@@ -4935,5 +4852,5 @@ html:not([data-theme]) {
 })();
 
     </script>
-
+    
 </body></html>

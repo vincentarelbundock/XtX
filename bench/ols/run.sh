@@ -17,7 +17,7 @@
 # Writes bench/ols/results.csv (and machine.txt) only when every measurement
 # succeeded.
 #
-# BENCH_SIZE=quick (make bench-quick): two widths per family and 3 timed
+# BENCH_SIZE=quick: two widths per family and 3 timed
 # calls per method, to check the scripts. Quick results never go to
 # bench/ols/: they go to $BENCH_OUT/ols (default
 # ${TMPDIR:-/tmp}/xtx-bench-quick/ols), printed at the end.

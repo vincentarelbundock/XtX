@@ -1,5 +1,5 @@
 # Run at the repo root with the build to measure first on R_LIBS.
-src <- readLines("website/benchmarks/dev/dbreg.R")
+src <- readLines("notes/optimization-study/dbreg.R")
 eval(parse(text=src[seq_len(grep("^benchmark <-",src)-1)]))
 
 compare <- function(n = 1e7, rounds = 9L) {

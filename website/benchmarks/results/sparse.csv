@@ -1,5 +1,0 @@
-"expression","min","median","mem_alloc"
-"base_sparse(sfo, big)","68.8ms","73.8ms","159MB"
-"fast_sparse(sfo, big)","18.1ms","20.9ms"," 25.1MB"
-"Matrix::sparse.model.matrix(sfo, big)","64.7ms","71.2ms","227.8MB"
-"MatrixModels::model.Matrix(sfo, big, sparse = TRUE)","59.7ms","63.9ms","227.9MB"

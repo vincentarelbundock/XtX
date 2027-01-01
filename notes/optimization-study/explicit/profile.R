@@ -1,5 +1,5 @@
 # From the repository root, with the R build under test on R_LIBS.
-src <- readLines("website/benchmarks/dev/dbreg.R")
+src <- readLines("notes/optimization-study/dbreg.R")
 src <- src[seq_len(grep("^benchmark <-", src)-1)]
 eval(parse(text=src))
 variant <- function(expr) {
