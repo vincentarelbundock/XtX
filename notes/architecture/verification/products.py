@@ -1,10 +1,11 @@
 """Warm local products. Run from the worktree root, for example:
-python/.venv/bin/python notes/architecture/verification/products.py unify0 unifyA unifyL unifyC --reps 7
+python/.venv/bin/python notes/architecture/verification/products.py main freezeA --reps 7 --rounds 2
 
 Each worker validates a warm call against dyadic dense arithmetic before timing.
 For quadratic diagonals the reference covers 513 rows spanning the full input.
 All timings include every row. Raw matrices are column-major except quad_raw_c.
 Exclude data generation, selection, binding and first use of fixed inputs.
+Skip only the four prepared calls per layout on main, which predates that API.
 Use --rounds 2 to pool two batches in opposite build order.
 """
 import argparse
@@ -63,9 +64,11 @@ def worker(reps):
         B = ((np.arange(p * 8) * 13 % 31 - 15) / 16).reshape((p, 8), order="F")
         b, j = B[:, 0], [p - 1, 1, 2]
         S, A = X[:, j], M[:, j]
-        owner = XtX.design_own(X)
-        prepared = XtX.design_prepare(gram, owner, coefficients=None, rows="w")
-        bind = XtX.design_compile(score, coefficients=None, fixed="u").bind
+        compiled = hasattr(XtX, "design_compile")
+        if compiled:
+            owner = XtX.design_own(X)
+            prepared = XtX.design_prepare(gram, owner, coefficients=None, rows="w")
+            bind = XtX.design_compile(score, coefficients=None, fixed="u").bind
 
         def measure(op, call, ref, rows=None):
             actual = call()
@@ -87,14 +90,16 @@ def worker(reps):
         for label, weight in (("signed", w), ("negative", neg)):
             G = M.T @ (weight[:, None] * M)
             measure(label + "_gram", lambda: X.T @ (weight[:, None] * X), G)
-            measure(label + "_prepared", lambda: prepared(w=weight)["value"], G)
+            if compiled:
+                measure(label + "_prepared", lambda: prepared(w=weight)["value"], G)
         measure("score3", lambda: S.T @ u, A.T @ u)
         measure("signed_gram3", lambda: S.T @ (w[:, None] * S), A.T @ (w[:, None] * A))
         measure("predict1", lambda: X @ b, M @ b)
         measure("predict8", lambda: X @ B, M @ B)
-        for label, response in (("int", y), ("double", y.astype(float))):
-            step = bind(owner, fixed={"u": response})
-            measure("fixed_" + label, lambda: step()["value"], M.T @ y)
+        if compiled:
+            for label, response in (("int", y), ("double", y.astype(float))):
+                step = bind(owner, fixed={"u": response})
+                measure("fixed_" + label, lambda: step()["value"], M.T @ y)
 
         # Match R's symmetric matrix and sample, including both endpoints.
         V = np.asfortranarray(B @ B.T + np.eye(p))
@@ -126,8 +131,8 @@ def driver():
     args = parser.parse_args()
     if min(args.reps, args.rounds) < 1 or len(args.builds) != len(set(args.builds)):
         parser.error("Choose positive counts and distinct builds")
-    if any(b == "main" or not b.replace("-", "").replace("_", "").isalnum() for b in args.builds):
-        parser.error("Supply archived architecture builds")
+    if any(not b.replace("-", "").replace("_", "").isalnum() for b in args.builds):
+        parser.error("Supply archived study builds")
     versions = {b: (ROOT / b / "rev").read_text().strip()[:8] for b in args.builds}
     script = Path(__file__).resolve()
     commands = {"Python": [PY, script, "--worker"], "R": ["Rscript", "--vanilla", script.with_suffix(".R")]}
@@ -151,7 +156,9 @@ def driver():
                         if checksums.setdefault((layout, op), float(checksum)) != float(checksum):
                             raise ValueError(f"Different fixture for {lang} {layout} {op}")
                         batches.setdefault((build, layout, n, p, op), []).extend(map(float, ms))
-            assert len(batches) == len(versions) * (3 * 15 + int(lang == "Python"))
+            for build in versions:
+                nops = 11 if build == "main" else 15
+                assert sum(b == build for b, *_ in batches) == 3 * nops + int(lang == "Python")
             for (build, *key), ms in batches.items():
                 assert len(ms) == count
                 print(lang, t, build, versions[build], *key, median(ms), *ms, sep="\t", flush=True)

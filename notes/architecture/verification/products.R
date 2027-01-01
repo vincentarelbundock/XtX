@@ -37,9 +37,12 @@ bench <- function(layout) {
     j <- c(p, 2L, 3L)
     S <- X[, j]
     A <- M[, j]
-    owner <- design_own(X)
-    prepared <- design_prepare(gram, owner, coefficients = NULL, rows = "w")
-    bind <- design_compile(score, coefficients = NULL, fixed = "u")
+    compiled <- "design_compile" %in% getNamespaceExports("XtX")
+    if (compiled) {
+        owner <- design_own(X)
+        prepared <- design_prepare(gram, owner, coefficients = NULL, rows = "w")
+        bind <- design_compile(score, coefficients = NULL, fixed = "u")
+    }
 
     measure <- function(op, fn, ref, rows = NULL) {
         ## Products and all partial sums on these dyadic values fit in a double.
@@ -68,13 +71,13 @@ bench <- function(layout) {
         weight <- if (label == "signed") w else neg
         G <- crossprod(M, M * weight)
         measure(paste0(label, "_gram"), function() crossprod(X, X * weight), G)
-        measure(paste0(label, "_prepared"), function() prepared(w = weight)$value, G)
+        if (compiled) measure(paste0(label, "_prepared"), function() prepared(w = weight)$value, G)
     }
     measure("score3", function() crossprod(S, u), crossprod(A, u))
     measure("signed_gram3", function() crossprod(S, S * w), crossprod(A, A * w))
     measure("predict1", function() X %*% b, M %*% b)
     measure("predict8", function() X %*% B, M %*% B)
-    for (label in c("int", "double")) {
+    if (compiled) for (label in c("int", "double")) {
         response <- if (label == "int") y else as.double(y)
         step <- bind(owner, fixed = list(u = response))
         measure(paste0("fixed_", label), function() step()$value, crossprod(M, y))
