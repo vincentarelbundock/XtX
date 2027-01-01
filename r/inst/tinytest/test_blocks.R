@@ -77,6 +77,23 @@ local({
     g$codes[] <- 1L
     check(B, cbind(A = +(f == "A"), B = +(f == "B"), C = +(f == "C")) * 1.0)
 
+    ## Three encodings can require more than one schema slot. The slots
+    ## share one private buffer only when the original vector was shared.
+    sets <- list(f, f, f, XtX:::xtx_copy_column(f), f[c(2L, 1L, 3:8)])
+    encodings <- list(c(1, 0, -1), c(0, 2, 1), c(2, 0, -3), c(1, 0, -1), c(1, 0, -1))
+    specs <- Map(function(i, key, col) list(names = letters[i], codes = key, encoding = matrix(col)),
+                 seq_along(sets), sets, encodings)
+    many <- design_blocks(specs, length(f))
+    full <- do.call(cbind, Map(function(key, col) col[as.integer(key)], sets, encodings))
+    colnames(full) <- letters[seq_along(sets)]
+    check(many, full)
+    membership <- vars(many)[many$setup$schema$slot + 1L]
+    expect_false(same(membership[[1L]], f))
+    expect_true(same(membership[[1L]], membership[[2L]]))
+    expect_true(same(membership[[1L]], membership[[3L]]))
+    expect_false(same(membership[[1L]], membership[[4L]]))
+    expect_false(same(membership[[1L]], membership[[5L]]))
+
     ## A composed design keeps its factor columns, including general
     ## contrasts, terms projected out of order and repeated selections.
     d <- data.frame(x = x, f = f, g = gl(2, 1, 8), row.names = letters[1:8])

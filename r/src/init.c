@@ -122,6 +122,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_frame_vars", (DL_FUNC) &xtx_frame_vars, 1},
     {"xtx_numeric_frame", (DL_FUNC) &xtx_numeric_frame, 1},
     {"xtx_layout", (DL_FUNC) &xtx_layout, 1},
+    {"xtx_kernel_ok", (DL_FUNC) &xtx_kernel_ok, 1},
     {"xtx_layout_bytes", (DL_FUNC) &xtx_layout_bytes, 1},
     {"xtx_seal_layout", (DL_FUNC) &xtx_seal_layout, 1},
     {"xtx_public_vars", (DL_FUNC) &xtx_public_vars, 1},

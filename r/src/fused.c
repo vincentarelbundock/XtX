@@ -3,6 +3,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <string.h>
+#include <limits.h>
 #include "xtx.h"
 
 /* xtx_c_ifelse() in memory: `no` (recycled) with `yes` (recycled) where test
@@ -191,6 +192,10 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
     SEXP owned = PROTECT(allocVector(VECSXP, nv));
     /* Even a frame of borrowed columns has its own list of references. */
     SEXP out = PROTECT(shallow_duplicate(vars));
+    /* Several encodings may reference one membership buffer. Match the
+       original objects before copying, never the contents or labels. */
+    SEXP ids = PROTECT(nv > 1 && nv <= INT_MAX && !ALTREP(vars) ? xtx_slot_ids(vars) : R_NilValue);
+    const int *first = isNull(ids) ? NULL : INTEGER_RO(ids);
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
@@ -207,6 +212,14 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
             borrowed = 1;
             continue;
         }
+        if (first && first[j] - 1 < j) {
+            SEXP copy = VECTOR_ELT(owned, first[j] - 1);
+            if (!isNull(copy)) {
+                SET_VECTOR_ELT(out, j, copy);
+                SET_VECTOR_ELT(owned, j, copy);
+                continue;
+            }
+        }
 	R_xlen_t n = XLENGTH(v);
 	SEXP c = PROTECT(allocVector(t, n));
 	size_t sz = t == REALSXP ? sizeof(double) : sizeof(int);
@@ -221,7 +234,7 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
     SET_VECTOR_ELT(res,0,out);
     SET_VECTOR_ELT(res,1,owned);
     SET_VECTOR_ELT(res,2,ScalarLogical(borrowed));
-    UNPROTECT(3);
+    UNPROTECT(4);
     return res;
 }
 

@@ -447,6 +447,7 @@ if (requireNamespace("data.table", quietly = TRUE)) local({
     data.table::set(holder, i = 2L, j = "v", value = 1L)
     a$vars <- list(frame$x, frame$m[, 1L])
     expect_error(fill(a), "compiled variable dimensions")
+    expect_error(.Call(XtX:::C_xtx_struct_info, a), "compiled variable dimensions")
 
     b <- design_matrix(~ f, frame)
     invisible(fill(b))
@@ -459,6 +460,19 @@ if (requireNamespace("data.table", quietly = TRUE)) local({
     data.table::setattr(m, "dimnames", NULL)
     data.table::setattr(m, "dim", rev(dim(m)))
     expect_error(fill(c), "contrast")
+})
+
+# The intercept and f each contribute one cell, m and m:f each
+# contribute two. Structural queries do not validate individual values.
+local({
+    frame <- data.frame(f = gl(3L, 2L))
+    frame$m <- matrix(1:12, 6L)
+    x <- design_matrix(~ m * f, frame)
+    expect_true(XtX:::kernel_ok(x))
+    expect_true(layout_bytes(x) > 0)
+    expect_identical(.Call(XtX:::C_xtx_struct_info, x), 6)
+    expect_identical(cached_scans(x), list(NULL, NULL))
+    expect_identical(.Call(XtX:::C_xtx_struct_info, x[integer(), ]), 6)
 })
 
 # Keep the owned vector scan when a neighbouring matrix is borrowed.

@@ -109,6 +109,7 @@ SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
 SEXP xtx_frame_vars(SEXP);
 SEXP xtx_numeric_frame(SEXP);
 SEXP xtx_layout(SEXP);
+SEXP xtx_kernel_ok(SEXP);
 SEXP xtx_layout_bytes(SEXP);
 SEXP xtx_seal_layout(SEXP);
 SEXP xtx_public_vars(SEXP);

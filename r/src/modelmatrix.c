@@ -693,12 +693,8 @@ static void select_terms(xtx_design *D, const int *cols, int k, int *at)
     for (int j = 0; j < k; j++) at[j] = cols[j] - shift[at[j]];
 }
 
-/* The frame may change across calls, even when the schema is shared.
-   Recheck active buffer shapes here. Factor codes outside their levels
-   still give NA in xtx_core_fill(). */
-static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
+static const xtx_schema *read_schema(xtx_design *D, SEXP owner)
 {
-    SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
     SEXP setup = D->setup = xtx_layout(owner);
     if (TYPEOF(setup) != VECSXP || XLENGTH(setup) != XTX_SETUP_LEN) bad_design("no set-up");
     int nv = D->nvar = *setup_ints(setup, XTX_SETUP_NVAR, 1);
@@ -716,6 +712,26 @@ static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
     D->p = s->p; D->nterms = s->nterms; D->block = s->block;
     D->max_components = s->max_components; D->nrefs = s->nrefs;
     D->used = s->used; D->terms = NULL;
+    return s;
+}
+
+/* This is a limit on term arity only. Every reader still checks the
+   active frame, including after replacement or a fresh row selection. */
+SEXP xtx_kernel_ok(SEXP owner)
+{
+    if (isNull(owner)) return ScalarLogical(FALSE);
+    const xtx_schema *s = cached_schema(owner);
+    xtx_design D;
+    if (!s) s = read_schema(&D, owner);
+    return ScalarLogical(s->max_components < SMAXC);
+}
+
+/* Factor codes outside their levels still give NA in xtx_core_fill(). */
+static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
+{
+    SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
+    const xtx_schema *s = read_schema(D, owner);
+    int nv = D->nvar;
     if (cols) select_terms(D, cols, k, at);
     SEXP frame = xtx_field(x, "vars");
     SEXP vars = D->vars = xtx_frame_vars(frame);

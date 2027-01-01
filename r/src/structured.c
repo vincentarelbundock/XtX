@@ -119,11 +119,16 @@ void xtx_bind_terms(sctx *S, const xtx_design *D, SEXP variable)
     }
 }
 
+static void read_kernel_design(xtx_design *D, SEXP x)
+{
+    xtx_read_design(D, x);
+    if (D->max_components >= SMAXC) error("internal error: term with too many variables");
+}
+
 SEXP build_sctx(sctx *S, SEXP x)
 {
     xtx_design D;
-    xtx_read_design(&D, x);
-    if (D.max_components >= SMAXC) error("internal error: term with too many variables");
+    read_kernel_design(&D, x);
     SEXP variable = PROTECT(xtx_design_vars(&D));
     xtx_bind_terms(S, &D, variable);
     UNPROTECT(1);
@@ -221,11 +226,12 @@ SEXP xtx_gsum_fits(SEXP x, SEXP G)
    Structured eligibility has already checked the term dimensions. */
 SEXP xtx_struct_info(SEXP x)
 {
-    sctx S;
-    PROTECT(build_sctx(&S, x));
+    /* Check borrowed shapes without converting or binding observations. */
+    xtx_design D;
+    read_kernel_design(&D, x);
     double width = 0;
-    for (int t = 0; t < S.nt; t++) width += S.t[t].ns;
-    UNPROTECT(1);
+    for (int t = 0; t < D.nterms; t++)
+        if (D.block[t].count) width += D.block[t].ns;
     return ScalarReal(width);
 }
 

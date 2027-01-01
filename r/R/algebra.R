@@ -158,14 +158,8 @@ xtx_comb_dense <- function(x) {
     J
 }
 
-## Can the C kernels handle this object? Otherwise use dense algebra.
-kernel_ok <- function(d) {
-    s <- xtx_layout(d)
-    if (is.null(s)) return(FALSE)
-    ## Only terms with output columns become native terms.
-    xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
-             all(diff(s$schema$offset)[s$count > 0L] <= 31L))
-}
+## Only the compiled term widths determine whether the native kernels fit.
+kernel_ok <- function(d) .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
 ## (NULL: not kept). For values that are never NULL.
