@@ -135,7 +135,7 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 
 ## Benchmarks
 
-`make bench` (R, website results) and `make bench-py` (Python) save the results the site reads; `make bench-quick` and `make bench-py-quick` run small grids outside the repository. Run them on a quiet machine.
+`make bench` measures the operations of the Performance page and saves the results it reads, in `website/explorer`. `make bench BENCH_ARGS=--smoke` is a quick check that publishes nothing. Run it on a quiet machine; `website/benchmarks/profile/README.md` gives the setup.
 
 ## Releasing the R package
 

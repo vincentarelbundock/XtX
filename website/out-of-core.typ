@@ -110,7 +110,7 @@ What differs from DuckDB:
 
 = Larger data
 
-The example is in R. It uses a Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.
+The example is in R. It uses a Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process.
 
 ```r
 pq <- file.path(tempdir(), "big.parquet")
@@ -135,50 +135,6 @@ drop(solve(XtX, crossprod(D, "y")))
 design_statistic(D, "sum", by = "year")
 ```
 
-The time each one takes on the 100 million rows, on the machine that built this page:
-
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 2.6,
-  fig-alt-text: "Bar chart of the time taken by crossprod(), by the least squares coefficients and by sums by year, on a Parquet file with 100 million rows.",
-)[
-```r
-source(file.path("benchmarks", "chart.R"))
-elapsed <- function(expr) system.time(expr)[["elapsed"]]
-bench_bars(data.frame(
-    command = c("crossprod(D)", 'solve(crossprod(D), crossprod(D, "y"))', 'design_statistic(D, "sum", by = "year")'),
-    ms = c(elapsed(crossprod(D)), elapsed(solve(crossprod(D), crossprod(D, "y"))),
-           elapsed(design_statistic(D, "sum", by = "year"))),
-    xtx = TRUE), time = "Time, seconds")
-```
-]
-
-#calepin.chunk(echo: false, results: "hide")[
-```r
-# peak memory of a fresh R process (R and DuckDB) during X'X and X'y, from
-# /proc on Linux: a computation run after another in the same process would
-# reuse memory that the allocator kept
-peak <- callr::r(function(pq) {
-    suppressMessages(library(XtX))
-    mb <- function(key) as.numeric(gsub("[^0-9]", "", grep(key, readLines("/proc/self/status"), value = TRUE))) / 1024
-    start <- mb("VmRSS")
-    D <- design_matrix(y ~ x1 + x2 + x3, pq)
-    solve(crossprod(D), crossprod(D, "y"))
-    mb("VmHWM") - start
-}, list(pq))
-```
-]
-
-#calepin.chunk(echo: false, results: "typst")[
-```r
-gb <- function(mb) if (mb >= 1024) sprintf("%.1f GB", mb / 1024) else sprintf("%s MB", format(round(mb), big.mark = ","))
-cat(sprintf("Run on its own, the least squares computation raised the memory of the R process (R and DuckDB) by %s at its peak.\n", gb(peak)))
-```
-]
-
 DuckDB may use up to 80% of the RAM by default. On a small or busy machine, cap it with `memory_limit` on a connection of your own, and pass the files as a view: `DBI::dbExecute(con, "CREATE TEMP VIEW big AS SELECT * FROM read_parquet('big.parquet')")`, then `design_matrix(f, con, table = "big")`. DuckDB then spills to a folder in R's temporary directory when it needs to, which needs free disk space (`temp_directory` chooses another).
 
 When the data fit comfortably in memory, a data frame is faster: an in-memory computation needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded.
@@ -195,4 +151,4 @@ con.close()
 ```
 ]
 
-The recipes show a whole estimator on a database: #link("recipes/standard_errors.html#on-a-database")[robust standard errors]. How the SQL is built is in #link("architecture.html#out-of-core-data")[Architecture].
+The recipes show whole estimators on a #link("recipes.html#databases")[database]. How the SQL is built is in #link("architecture.html#out-of-core-data")[Architecture].

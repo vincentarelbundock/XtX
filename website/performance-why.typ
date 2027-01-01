@@ -42,7 +42,7 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 
 = Compute only what you need
 
-- *Diagonals without the matrix.* #link("recipes/prediction.html")[`quadratic_diagonal()`] returns the $n$ variances in the diagonal of $X V X^top$. The full matrix would have $n^2$ entries: 10 billion for 100,000 rows.
+- *Diagonals without the matrix.* #link("recipes.html#intervals")[`quadratic_diagonal()`] returns the $n$ variances in the diagonal of $X V X^top$. The full matrix would have $n^2$ entries: 10 billion for 100,000 rows.
 - *Two methods for those variances.* Most designs use tables by level and matrix products on blocks of rows. Wide designs with few non-zero entries per row read just those entries.
 - *Diagonal of $X^top W X$.* `gram_diagonal()` returns $p$ values without the $p times p$ matrix.
 - *Selected columns.* Select columns before taking a cross-product to compute just the block you need.
@@ -104,7 +104,7 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 - *No needless copies of the data.* _(R)_ When no row has missing values, the data frame is not copied. Factors that already have the right levels are not encoded again.
 - *Levels without expansion.* _(Python)_ formulaic learns the names and coding of a factor from zero rows, and XtX supplies the codes.
 - *Only the columns in the formula.* _(Python)_ A Polars lazy frame loads only the columns the formula uses.
-- *Fast dense matrices.* When you do need the full matrix, indicator columns are filled with zeros, then one entry is written per row. Blocks of rows are filled in parallel. See the #link("performance.html")[benchmark details] for the comparison with `model.matrix()`.
+- *Fast dense matrices.* When you do need the full matrix, indicator columns are filled with zeros, then one entry is written per row. Blocks of rows are filled in parallel.
 
 = Solve least squares
 
@@ -130,7 +130,7 @@ See #link("out-of-core.html")[Databases and Parquet files] for how to use these 
 - *Filters that skip data.* _(R, DuckDB)_ In `design_cells()`, the filter for missing values applies to the stored column itself, so DuckDB can skip blocks of rows from their stored statistics.
 - *Overflow protection on demand.* Slower formulas for extreme values run only if the scan finds such values.
 - *Prediction variances as a sum of squares.* `quadratic_diagonal()` decomposes $V$ once in memory. The database then adds the squares of at most $p$ columns, instead of $p^2$ products.
-- *Group totals that stay remote.* With #link("recipes/demeaning.html")[`design_groups(lazy = )`], sums by group stay in the database. A clustered variance returns a $p times p$ matrix, even with millions of clusters.
+- *Group totals that stay remote.* With #link("recipes.html#lazy-demeaning")[`design_groups(lazy = )`], sums by group stay in the database. A clustered variance returns a $p times p$ matrix, even with millions of clusters.
 - *Group mean and standard deviation together.* _(R)_ Standardizing within groups takes one grouped query, not two.
 - *Totals by distinct row.* _(DuckDB)_ `design_cells()` returns one row per combination of predictor values, with counts and sums. A model can then be fitted on this smaller table.
 - *Batches for everything else.* `design_reduce()` applies your own function to batches of rows (250,000 by default) read by a single query, and adds up the results. With `compress`, identical rows are first grouped together.

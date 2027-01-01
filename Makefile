@@ -1,4 +1,4 @@
-.PHONY: sync sync-check fuzz-plan hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check fuzz-plan hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases install-fit reference website serve bench
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
@@ -80,8 +80,8 @@ py-test-databases: ## Run the Python tests of the databases (after databases-up)
 # The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
 # but are excluded from the build (calepin.toml), and their benchmarks
-# (lm, glm, fixed_effects, bootstrap, bench/ols) run only when named, with
-# xtx.fit installed: make install-fit bench B=lm.
+# (lm, glm, fixed_effects, bootstrap, bench/ols) run by hand, with xtx.fit
+# installed: make install-fit, then Rscript website/benchmarks/run.R lm.
 XTX_FIT_DIR ?= ../xtx.fit
 
 install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
@@ -90,28 +90,10 @@ install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
 reference: ## Reference pages with typst-doc: r/man into website/reference/r, python/src/XtX into website/reference/python
 	./website/reference.sh
 
-# Benchmarks never run when the site builds: the pages read saved results.
-# BENCH_SIZE=full (default) saves the published results; BENCH_SIZE=quick
-# runs small grids and saves them in $BENCH_OUT/website and $BENCH_OUT/ols
-# (default BENCH_OUT: $TMPDIR/xtx-bench-quick), never over the
-# published ones. The fixed-effects data cache is outside the repository too
-# (FE_BENCH_CACHE, see website/benchmarks/fixed_effects.R).
-BENCH_SIZE ?= full
-
-bench: install ## Run website benchmarks (all, or B="crossprod qr"; BENCH_SIZE=quick|full)
-	BENCH_SIZE=$(BENCH_SIZE) Rscript website/benchmarks/run.R $(B)
-
-bench-ols: install ## Run the least squares comparison (fresh process per method; BENCH_SIZE=quick|full)
-	BENCH_SIZE=$(BENCH_SIZE) ./bench/ols/run.sh
-
-bench-quick: install ## Quick check of every published benchmark; results outside the repository
-	BENCH_SIZE=quick Rscript website/benchmarks/run.R $(B)
-
-bench-py: py-install ## Run the Python benchmarks (all, or B=operations; BENCH_SIZE=quick|full)
-	BENCH_SIZE=$(BENCH_SIZE) $(PYTHON) website/benchmarks/python/run.py $(B)
-
-bench-py-quick: py-install ## Quick check of the Python benchmarks; results outside the repository
-	BENCH_SIZE=quick $(PYTHON) website/benchmarks/python/run.py $(B)
+# Building the site never runs a benchmark: the Performance page reads saved
+# results. website/benchmarks/profile/README.md gives what the run needs.
+bench: ## Measure the Performance page again, into website/explorer (Linux; BENCH_ARGS=--smoke for a quick check)
+	$(PYTHON) website/benchmarks/profile/run.py $(or $(BENCH_ARGS),--full)
 
 # DUCKDB_R_HOME: duckdb's own default folder, named explicitly so that it
 # does not print a notice about it (with its path) in the output of the pages.
@@ -123,6 +105,9 @@ website: install py-install reference ## Build the site into docs/ (GitHub Pages
 	mkdir -p docs/explorer
 	cp $(addprefix website/explorer/,app.css app.js results.js results.csv) docs/explorer/
 	mkdir -p docs/python && cp website/redirects/formulaic.html docs/python/ # (an address that is in public posts)
+	cp website/redirects/performance.html docs/
+	mkdir -p docs/recipes && for p in algebra demeaning least_squares m_estimation prediction standard_errors; do \
+	  cp website/redirects/recipes.html docs/recipes/$$p.html; done # (the recipes were one page each)
 
 serve: ## Serve the built site
 	calepin serve docs --open

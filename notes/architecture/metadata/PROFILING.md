@@ -5,6 +5,9 @@ point (`3d540ce7`). Append the candidate's R library and Python study directory
 to the respective commands. R needs microbenchmark and Matrix. Python needs
 NumPy, pandas and Formulaic. Keep other heavy jobs off the machine.
 
+The two launchers are no longer in the tree: `git checkout 38938e6f -- bench`
+restores them.
+
 ```sh
 ulimit -c 0
 set -eu
@@ -18,8 +21,8 @@ for t in 1 4; do
 done
 ```
 
-[The R launcher](../../../bench/grouped.R) and
-[the Python launcher](../../../bench/grouped.py) run each build in a fresh
+[The R launcher](https://github.com/vincentarelbundock/XtX/blob/38938e6f/bench/grouped.R) and
+[the Python launcher](https://github.com/vincentarelbundock/XtX/blob/38938e6f/bench/grouped.py) run each build in a fresh
 process with matching XtX and BLAS limits. They reverse build order every
 other round and read commits from each study's `rev` file. Omit the paths to
 use the installed package and supply `XTX_REVISION`. Run prototypes separately

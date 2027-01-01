@@ -46,7 +46,7 @@
 # killed, or skipped: a smaller size was stopped); max_coef_diff compares
 # each fit with it.
 #
-# BENCH_SIZE=quick (make bench-quick) runs a small preset instead: n = 1e3,
+# BENCH_SIZE=quick runs a small preset instead: n = 1e3,
 # 1e4, 1e5, lm_xtx and feols, main grid only, marked provisional;
 # run.R then saves the results outside results/ (BENCH_RESULTS). Environment
 # variables also shrink the grid; the results are then marked provisional:

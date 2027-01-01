@@ -12,7 +12,7 @@ $X$ has $n$ observations and $p$ columns. Row $i$ is $x_i^top$, $y$ is the respo
 
 For example, `y ~ x * g` with groups A and B and reference level A gives the columns `(Intercept)`, `x`, `gB`, and `x:gB`. At $x=3$, the row is $(1,3,0,0)$ for A and $(1,3,1,3)$ for B. Multiplying either row by $beta$ gives its fitted value in a linear model.
 
-See the guides for #link("r.html")[R] and #link("python.html")[Python] for the syntax, and #link("recipes/algebra.html")[Algebra] for worked examples.
+See the guides for #link("r.html")[R] and #link("python.html")[Python] for the syntax, and #link("recipes.html")[Recipes] for worked examples.
 
 #let glossary(..cells) = table(
   columns: (auto, 1fr, 1fr),

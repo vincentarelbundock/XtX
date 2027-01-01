@@ -11,62 +11,56 @@
 - [R vs. Python](https://vincentarelbundock.github.io/XtX/operations.html): This page gives the call for each operation in both languages. The guides for R and Python explain them, with examples.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a database. Only the data argument of the design changes. The rows stay where they are, the database computes the products, and small results come back. The guides for R and Python show the operations. This…
 - [Performance (why?)](https://vincentarelbundock.github.io/XtX/performance-why.html): XtX is fast because it avoids work: zeros it never multiplies, columns it never builds, results it never computes twice. This page lists the optimizations by category.
-- [Benchmark details](https://vincentarelbundock.github.io/XtX/performance.html): The usual way to compute anything from a regression model is to build the model matrix X from a formula and a data frame, then do some algebra on it. XtX replaces the first step: design_matrix() builds a design D that never materializes X, and the same algebra runs on D.
 - [Python](https://vincentarelbundock.github.io/XtX/python.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the Python package…
 - [R](https://vincentarelbundock.github.io/XtX/r.html): XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…
-- [Algebra](https://vincentarelbundock.github.io/XtX/recipes/algebra.html): A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how XtX handles repeated rows. The guides for…
-- [Demeaning](https://vincentarelbundock.github.io/XtX/recipes/demeaning.html): Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the groupings of XtX, the group…
-- [Least squares](https://vincentarelbundock.github.io/XtX/recipes/least_squares.html): Least squares coefficients need only $X^top X$ and $X^top y$, and XtX computes both from the factor codes and the numeric variables, without forming the dense matrix. This page starts with a complete least squares fit, lmXtX(), checks it against lm(), and compares it with other…
-- [M-estimation](https://vincentarelbundock.github.io/XtX/recipes/m_estimation.html): An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the…
-- [Predictions](https://vincentarelbundock.github.io/XtX/recipes/prediction.html): A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions and counterfactual predictions, without forming…
-- [Standard errors](https://vincentarelbundock.github.io/XtX/recipes/standard_errors.html): Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors (heteroskedasticity-consistent and clustered), products of the design scaled by the residuals and sums of its rows within clusters. XtX…
-- [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html)
+- [Recipes](https://vincentarelbundock.github.io/XtX/recipes.html): Each recipe does one task with XtX, and its code runs on its own. The guides for R and Python explain the functions.
+- [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html): def column(self, expr: str)
 - [DesignBatches](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignBatches.html)
-- [DesignColumns](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignColumns.html)
-- [DesignCombination](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignCombination.html)
-- [DesignQR](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignQR.html)
+- [DesignColumns](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignColumns.html): def tonumpy(self)
+- [DesignCombination](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignCombination.html): def tonumpy(self)
+- [DesignQR](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignQR.html): def coef(self, y: Any)
 - [FormulaicMaterializer](https://vincentarelbundock.github.io/XtX/reference/python/XtX.FormulaicMaterializer.html)
-- [GroupStatistics](https://vincentarelbundock.github.io/XtX/reference/python/XtX.GroupStatistics.html)
-- [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html)
-- [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html)
-- [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html)
-- [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html)
-- [RemoteScaled](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html)
-- [column_stack](https://vincentarelbundock.github.io/XtX/reference/python/XtX.column_stack.html)
-- [design_cells](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_cells.html)
-- [design_compile](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_compile.html)
-- [design_explain](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_explain.html)
-- [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html)
-- [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html)
-- [design_own](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_own.html)
-- [design_prepare](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_prepare.html)
-- [design_reduce](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html)
-- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html)
-- [design_sweep](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_sweep.html)
-- [from_array](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_array.html)
-- [from_batches](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_batches.html)
-- [from_blocks](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_blocks.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html)
-- [gram_operator](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_operator.html)
-- [options](https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html)
-- [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html)
-- [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html)
-- [design_blocks](https://vincentarelbundock.github.io/XtX/reference/r/design_blocks.html)
-- [design_cells](https://vincentarelbundock.github.io/XtX/reference/r/design_cells.html)
-- [design_compile](https://vincentarelbundock.github.io/XtX/reference/r/design_compile.html)
-- [design_explain](https://vincentarelbundock.github.io/XtX/reference/r/design_explain.html)
-- [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html)
-- [design_groups](https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html)
-- [design_matrices](https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html)
-- [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html)
-- [Base R methods](https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html)
-- [design_parts](https://vincentarelbundock.github.io/XtX/reference/r/design_parts.html)
-- [design_reduce](https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html)
-- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html)
-- [design_sweep](https://vincentarelbundock.github.io/XtX/reference/r/design_sweep.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html)
-- [gram_operator](https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html)
+- [GroupStatistics](https://vincentarelbundock.github.io/XtX/reference/python/XtX.GroupStatistics.html): def index(self)
+- [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html): def codes(self)
+- [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html): def arrayfunction( self, func: Any, types: Any, args: Any, kwargs: Any
+- [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html): def column(self, column: str)
+- [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html): def matmul(self, values: Any)
+- [RemoteScaled](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html): def column(self, column: str)
+- [column_stack](https://vincentarelbundock.github.io/XtX/reference/python/XtX.column_stack.html): def columnstack(tup: Any)
+- [design_cells](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_cells.html): def designcells(D, , by=None, columns)
+- [design_compile](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_compile.html): def designcompile( fun, designs=("X",), coefficients="b", fixed=(), rows=()
+- [design_explain](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_explain.html): def designexplain(step, outputs=None)
+- [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
+- [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups( x: Any, key: Any, levels: Any = None,
+- [design_own](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_own.html): def designown(X, fixed=None)
+- [design_prepare](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_prepare.html): def designprepare( fun, X, fixed=None, coefficients="b", rows=(),
+- [design_reduce](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html): def designreduce( x: Any, FUN: Callable | None = None,
+- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html): def designstatistic( x: Any, stat: str = "sum", by: Any = None,
+- [design_sweep](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_sweep.html): def designsweep(x, stats, op="-")
+- [from_array](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_array.html): def fromarray(X: Any, , names: Any = None)
+- [from_batches](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_batches.html): def frombatches( design: Any, data: Any,
+- [from_blocks](https://vincentarelbundock.github.io/XtX/reference/python/XtX.from_blocks.html): def fromblocks(blocks, , n: int | None = None, valid=None)
+- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html): def gramdiagonal(x: Any, , weights: Any = None)
+- [gram_operator](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_operator.html): def gramoperator( x: Any,
+- [options](https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html): def options(kwargs: Any)
+- [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html): def qr(x: Any, tol: float = 1e-7, , y: Any = None)
+- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html): def quadraticdiagonal(x: Any, V: Any)
+- [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html): def where(condition: Any, x: Any, y: Any)
+- [design_blocks](https://vincentarelbundock.github.io/XtX/reference/r/design_blocks.html): designblocks(blocks, n = NULL, valid = NULL)
+- [design_cells](https://vincentarelbundock.github.io/XtX/reference/r/design_cells.html): designcells(D, ..., by = NULL)
+- [design_compile](https://vincentarelbundock.github.io/XtX/reference/r/design_compile.html): designcompile( fun, designs = "X", coefficients = "b", fixed = character(), rows = character()
+- [design_explain](https://vincentarelbundock.github.io/XtX/reference/r/design_explain.html): designexplain(step, outputs = NULL)
+- [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html): designfinite(x)
+- [design_groups](https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html): designgroups(x, key, levels = NULL, lazy = NULL)
+- [design_matrices](https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html): designmatrices( formula, data, weights, offset, subset, na.action, contrasts.arg = NULL, table = NULL, engine = NULL, chunksize = NULL, include = NULL
+- [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html): designmatrix( object, data = environment(object), contrasts.arg = NULL, xlev = NULL, na.action = stats::na.pass, ..., newdata = NULL, table = NULL, output = c("design", "plan", "matrix"), fallback = FALSE, nchunks = NULL, prototype = NULL
+- [Base R methods](https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html): Ops(e1, e2)
+- [design_parts](https://vincentarelbundock.github.io/XtX/reference/r/design_parts.html): designparts(model, ...)
+- [design_reduce](https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html): designreduce(x, FUN = NULL, ..., compress = FALSE, merge = NULL)
+- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html): designstatistic(x, stat = "sum", by = NULL, weights = NULL)
+- [design_sweep](https://vincentarelbundock.github.io/XtX/reference/r/design_sweep.html): designsweep(x, stats, op = "-")
+- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html): gramdiagonal(x, weights = NULL)
+- [gram_operator](https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html): gramoperator( x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NULL, cells = TRUE
+- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html): quadraticdiagonal(x, V)
 - [Computing less](https://vincentarelbundock.github.io/XtX/saving-work.html): Each cell of a cross-product is a sum over the rows of the data. Two savings follow: leave out the cells that nobody reads, and compute the others in one pass over the rows.
 - [Terminology](https://vincentarelbundock.github.io/XtX/terminology.html): This page explains the notation and terms used in XtX, from formula coding to matrix operations and estimation.

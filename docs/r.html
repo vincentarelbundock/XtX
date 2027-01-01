@@ -75,52 +75,52 @@ mover[accent="true" i] > :not(:first-child) {
   math-style: inherit;
   math-shift: inherit;
 }</style>
-
-
-
+    
+    
+    
     <meta name="description" content="XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…">
     <meta property="og:description" content="XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…">
     <meta name="twitter:description" content="XtX computes with the model matrix $X$ of a formula without building it: $X^top X$, $X beta$, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The…">
-
-
-
+    
+    
+    
     <meta property="og:site_name" content="XtX: fast operations on design matrices in R and Python">
-
-
-
-
-
-
+    
+    
+    
+    
+    
+    
     <meta property="og:title" content="R | XtX: fast operations on design matrices in R and Python">
     <meta name="twitter:title" content="R | XtX: fast operations on design matrices in R and Python">
-
-
+    
+    
     <meta property="og:type" content="article">
-
+    
     <meta name="twitter:card" content="summary">
-
-
+    
+    
     <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/r.html">
     <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/r.html">
-
-
+    
+    
     <link rel="icon" href=".calepin/favicon.svg">
-
-
+    
+    
     <meta name="color-scheme" content="light dark">
-
-
-
-
-
-
-
-
-
-
-
-
-
+    
+    
+      
+    
+      
+    
+      
+    
+      
+    
+      
+    
+      
     <script
       data-calepin-theme-storage-key="calepin-website-theme"
       data-calepin-theme-param="theme">
@@ -159,10 +159,10 @@ mover[accent="true" i] > :not(:first-child) {
 })();
 
     </script>
-
-
-
-
+      
+    
+      
+    
 
     <style>
 @charset "UTF-8";/*!
@@ -2916,31 +2916,31 @@ html:not([data-theme]) {
     <header class="calepin-website-topbar calepin-site-topbar">
         <nav class="calepin-site-nav">
             <ul>
-
+                
                 <li>
                     <button class="calepin-website-nav-toggle calepin-nav-toggle outline secondary" type="button" aria-expanded="false" aria-controls="calepin-website-sidebar" aria-label="Toggle navigation menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg></button>
                 </li>
-
+                
                 <li>
                                 <a class="calepin-site-brand contrast" href="index.html" aria-label="XtX: fast operations on design matrices in R and Python home">
-
+                
                 <span class="calepin-site-brand-text">XtX: fast operations on design matrices in R and Python</span>
-
+                
             </a>
                 </li>
             </ul>
             <ul>
-
-
+                
+                
                                 <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-
+                
                 <li class="calepin-website-theme-item">
-
-
+                    
+                    
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                 </li>
-
-
+                
+                
                 <li class="calepin-website-search-item">
                     <form class="calepin-website-search" role="search" data-calepin-search-form>
                         <input class="calepin-website-search-input" type="search" placeholder="Search" aria-label="Search documentation" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" spellcheck="false" data-calepin-search-input>
@@ -2950,8 +2950,8 @@ html:not([data-theme]) {
                 <li class="calepin-website-mobile-search-item">
                     <button class="calepin-website-mobile-search-button outline secondary" type="button" aria-label="Search documentation" title="Search" data-calepin-mobile-search-trigger><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
                 </li>
-
-
+                
+                
             </ul>
         </nav>
     </header>
@@ -2961,59 +2961,63 @@ html:not([data-theme]) {
             <nav class="calepin-website-mobile-drawer-nav" aria-label="Site navigation">
                 <p><strong>Site</strong></p>
                 <ul>
-
-
+                    
+                    
                                     <li><a href="https://github.com/vincentarelbundock/XtX" aria-label="GitHub"><span class="calepin-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></g></svg></span></a></li>
-
+                    
                 </ul>
                 <div class="calepin-website-mobile-drawer-actions" aria-label="Site controls">
-
-
+                    
+                    
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
-
-
+                    
+                    
                 </div>
             </nav>
             <nav aria-label="Documentation">
-
-
-
+                
+                    
+                    
 
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="index.html" aria-label="Introduction">Introduction</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="r.html" aria-label="R" class="active" aria-current="page">R</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="python.html" aria-label="Python">Python</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="operations.html" aria-label="R vs. Python">R vs. Python</a></li>
 
+    
+    
+<li class="calepin-website-sidebar-link"><a href="recipes.html" aria-label="Recipes">Recipes</a></li>
 
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="explorer/index.html" aria-label="Performance">Performance</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="performance-why.html" aria-label="Performance (why?)">Performance (why?)</a></li>
 
-
+    
 </ul>
 
 
 
 
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3021,31 +3025,27 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="saving-work.html" aria-label="Computing less">Computing less</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="out-of-core.html" aria-label="Out-of-core data">Out-of-core data</a></li>
 
-
-
-<li class="calepin-website-sidebar-link"><a href="performance.html" aria-label="Benchmark details">Benchmark details</a></li>
-
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="terminology.html" aria-label="Terminology">Terminology</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="architecture.html" aria-label="Architecture">Architecture</a></li>
 
-
+    
 </ul>
 
 
@@ -3053,49 +3053,8 @@ html:not([data-theme]) {
 </details>
 
 
-
-
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Recipes</summary>
-
-
-<ul>
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/least_squares.html" aria-label="Least squares">Least squares</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/prediction.html" aria-label="Predictions">Predictions</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/m_estimation.html" aria-label="M-estimation">M-estimation</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/demeaning.html" aria-label="Demeaning">Demeaning</a></li>
-
-
-
-<li class="calepin-website-sidebar-link"><a href="recipes/algebra.html" aria-label="Algebra">Algebra</a></li>
-
-
-</ul>
-
-
-
-</details>
-
-
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3103,71 +3062,71 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_blocks.html" aria-label="design_blocks">design_blocks</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_cells.html" aria-label="design_cells">design_cells</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_compile.html" aria-label="design_compile">design_compile</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_explain.html" aria-label="design_explain">design_explain</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_parts.html" aria-label="design_parts">design_parts</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-
+    
 </ul>
 
 
@@ -3175,8 +3134,8 @@ html:not([data-theme]) {
 </details>
 
 
-
-
+                    
+                    
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
@@ -3184,135 +3143,135 @@ html:not([data-theme]) {
 
 
 <ul>
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.Design.html" aria-label="Design">Design</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.Groups.html" aria-label="Groups">Groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.RemoteColumn.html" aria-label="RemoteColumn">RemoteColumn</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.RemoteDesign.html" aria-label="RemoteDesign">RemoteDesign</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.column_stack.html" aria-label="column_stack">column_stack</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_cells.html" aria-label="design_cells">design_cells</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_compile.html" aria-label="design_compile">design_compile</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_explain.html" aria-label="design_explain">design_explain</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_groups.html" aria-label="design_groups">design_groups</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_own.html" aria-label="design_own">design_own</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.options.html" aria-label="options">options</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.qr.html" aria-label="qr">qr</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
-
-
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.where.html" aria-label="where">where</a></li>
 
-
+    
 </ul>
 
 
@@ -3320,13 +3279,14 @@ html:not([data-theme]) {
 </details>
 
 
-
-
+                    
+                
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h1 id="r">R</h1><p><code>XtX</code> computes with the model matrix <math><mi>𝑋</mi></math> of a formula without building it: <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, <math><mi>𝑋</mi><mi>𝛽</mi></math>, the standard errors of predictions, sums by group, least squares. The rows can be in a data frame, in Parquet files or in a database. This page is a complete tour of the R package. The <a href="python.html">guide for Python</a> does the same for that language, and a <a href="operations.html">table</a> puts the two side by side.</p><h2 id="installation">Installation</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> install.packages("remotes")</span>
-remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">vincentarelbundock/XtX/r</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><p>Parquet files and databases also need the packages DBI and duckdb.</p><p>The examples use the wages of 2,000 workers in 100 firms:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(XtX)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
+remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">vincentarelbundock/XtX/r</span><span class="calepin-syntax-scope-4">"</span>)
+</code></pre></div><p>Parquet files and databases also need the packages DBI and duckdb.</p><p>The examples use the wages of 2,000 workers in 100 firms:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(XtX)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 n <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-23">2000</span>
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(
     <span class="calepin-syntax-scope-28">id</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">seq_len</span>(n)<span class="calepin-syntax-scope-26">,</span>
@@ -3348,17 +3308,20 @@ attr(,"contrasts")$educ
 [1] "contr.treatment"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(wage <span class="calepin-syntax-scope-6">~</span> hours <span class="calepin-syntax-scope-24">*</span> educ<span class="calepin-syntax-scope-26">,</span> d)
 D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(fit<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">newdata</span> <span class="calepin-syntax-scope-27">=</span> new)</code></pre></div><p>When new data come in many batches, prepare the coding once with <code>spec &lt;- design_matrix(fit, output = "plan")</code>, then call <code>design_matrix(spec, new)</code> for each batch.</p><p><strong>Without a formula.</strong> <code>design_matrix(X)</code> wraps a dense numeric matrix. If you have group codes and numeric columns, <a href="reference/r/design_blocks.html"><code>design_blocks()</code></a> can build a compact design. See <a href="#columns-from-groups">Columns from groups</a>.</p><h2 id="products">Products</h2><p>The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. <code>weights</code> holds one number per row.</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>D %*% b</code></td><td><math><mi>𝑋</mi><mi>𝑏</mi></math>, for a vector or a matrix <code>b</code></td></tr><tr><td><code>crossprod(D)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math></td></tr><tr><td><code>crossprod(D, y)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑦</mi></math>, for a vector or a matrix <code>y</code></td></tr><tr><td><code>crossprod(D, weights = w)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math></td></tr><tr><td><code>crossprod(w * D, y)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑦</mi></math></td></tr><tr><td><code>crossprod(D, Z)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑍</mi></math>, for two designs on the same rows</td></tr><tr><td><code>crossprod(D[, 1:2], D[, "hours"])</code></td><td>a block of <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, without the rest</td></tr><tr><td><code>crossprod(D, by = g)</code></td><td><math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math> within each group, a <math><mi>𝑝</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝑝</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝐺</mi></math> array</td></tr><tr><td><code>colSums(D)</code>, <code>colMeans(D)</code>, <code>rowSums(D)</code>, <code>rowMeans(D)</code></td><td>sums and means</td></tr><tr><td><code>gram_diagonal(D, weights = w)</code></td><td>the diagonal of <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math></td></tr><tr><td><code>quadratic_diagonal(D, V)</code></td><td>the diagonal of <math><mi>𝑋</mi><mi>𝑉</mi><msup><mi>𝑋</mi><mi>⊤</mi></msup></math></td></tr><tr><td><code>design_finite(D)</code></td><td>whether every entry is finite</td></tr></table><p>With <code>by</code>, <code>groups</code> selects some of the groups by their number, and <code>max_size</code> limits the number of values of the result (default <math><msup><mn>10</mn><mn>8</mn></msup></math>).</p><h2 id="predictions-and-standard-errors">Predictions and standard errors</h2><p>The variance of the prediction <math><msubsup><mi>𝑥</mi><mi>𝑖</mi><mi>⊤</mi></msubsup><mi>𝛽</mi></math> is <math><msubsup><mi>𝑥</mi><mi>𝑖</mi><mi>⊤</mi></msubsup><mi>𝑉</mi><msub><mi>𝑥</mi><mi>𝑖</mi></msub></math>, with <math><mi>𝑉</mi></math> the covariance matrix of the coefficients. <a href="reference/r/quadratic_diagonal.html"><code>quadratic_diagonal()</code></a> computes it for every row:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">yhat <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(D_new <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">coef</span>(fit))
 se <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D_new<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">vcov</span>(fit)))
-<span class="calepin-syntax-scope-21">cbind</span>(yhat<span class="calepin-syntax-scope-26">,</span> se)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         yhat        se
+<span class="calepin-syntax-scope-21">cbind</span>(yhat<span class="calepin-syntax-scope-26">,</span> se)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         yhat        se
 [1,] 15.79260 0.1929263
 [2,] 18.15572 0.1223543</code></pre></div><p><code>within()</code> gives new values to the variables of a design. Transformations of these variables, such as <code>poly(hours, 2)</code>, are computed again with their first parameters. The difference of two designs is a design as well, so the effect of ten more hours for each worker and its standard error are:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">effect <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">within</span>(D<span class="calepin-syntax-scope-26">,</span> hours <span class="calepin-syntax-scope-27">&lt;-</span> hours <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">10</span>) <span class="calepin-syntax-scope-24">-</span> D
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(effect <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">coef</span>(fit))
 se <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(effect<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">vcov</span>(fit)))
-<span class="calepin-syntax-scope-21">head</span>(<span class="calepin-syntax-scope-21">cbind</span>(b<span class="calepin-syntax-scope-26">,</span> se)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            b        se
+<span class="calepin-syntax-scope-21">head</span>(<span class="calepin-syntax-scope-21">cbind</span>(b<span class="calepin-syntax-scope-26">,</span> se)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            b        se
 [1,] 2.099051 0.1863613
 [2,] 2.140693 0.1929903
-[3,] 2.099051 0.1863613</code></pre></div><p>See <a href="recipes/prediction.html">Predictions</a> for average effects.</p><h2 id="least-squares">Least squares</h2><p><code>qr()</code> gives the QR decomposition from <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, with the pivoting rule of <code>lm()</code>. The functions of base R take the result: <code>qr.coef()</code>, <code>qr.fitted()</code>, <code>qr.resid()</code>, <code>qr.qty()</code>, <code>qr.qy()</code>, <code>qr.Q()</code>, <code>qr.R()</code> and <code>solve()</code>.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">q <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">qr</span>(D)
+[3,] 2.099051 0.1863613</code></pre></div><p>See <a href="recipes.html#average-effects">Average effects</a> for the average over the rows.</p><h2 id="least-squares">Least squares</h2><p><code>qr()</code> gives the QR decomposition from <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑋</mi></math>, with the pivoting rule of <code>lm()</code>. The functions of base R take the result: <code>qr.coef()</code>, <code>qr.fitted()</code>, <code>qr.resid()</code>, <code>qr.qty()</code>, <code>qr.qy()</code>, <code>qr.Q()</code>, <code>qr.R()</code> and <code>solve()</code>.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">q <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">qr</span>(D)
 q<span class="calepin-syntax-scope-6">$</span>rank</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 6</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">beta <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">qr.coef</span>(q<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>wage)
-<span class="calepin-syntax-scope-21">all.equal</span>(beta<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(fit))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>A redundant column has the coefficient <code>NA</code>, as in <code>lm()</code>. <code>qr.Q()</code> and <code>qr.qty()</code> return the first <code>rank</code> columns or rows, and the signs of <math><mi>𝑄</mi></math> and <math><mi>𝑅</mi></math> can differ from those of <code>qr(as.matrix(D))</code>. For weighted least squares, scale the rows of both sides by the square root of the weights: <code>qr.coef(qr(sqrt(w) * D), sqrt(w) * y)</code>.</p><p>When no column is redundant, <code>solve(crossprod(D), crossprod(D, y))</code> gives the same coefficients. Prefer <code>qr()</code> when columns are nearly collinear. See <a href="recipes/least_squares.html">Least squares</a>.</p><h2 id="sums-by-group">Sums by group</h2><p><a href="reference/r/design_statistic.html"><code>design_statistic()</code></a> gives one number per column, or per group and column. The statistics are <code>"sum"</code>, <code>"mean"</code>, <code>"var"</code>, <code>"sd"</code>, <code>"min"</code>, <code>"max"</code>, <code>"nobs"</code> (values that are not missing) and <code>"varying"</code> (whether the column varies within groups). <code>by</code> has one value per row:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>educ<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>w)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         (Intercept)    hours educgraduate educschool hours:educgraduate
+<span class="calepin-syntax-scope-21">all.equal</span>(beta<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(fit))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>A redundant column has the coefficient <code>NA</code>, as in <code>lm()</code>. <code>qr.Q()</code> and <code>qr.qty()</code> return the first <code>rank</code> columns or rows, and the signs of <math><mi>𝑄</mi></math> and <math><mi>𝑅</mi></math> can differ from those of <code>qr(as.matrix(D))</code>. For weighted least squares, scale the rows of both sides by the square root of the weights: <code>qr.coef(qr(sqrt(w) * D), sqrt(w) * y)</code>.</p><p>When no column is redundant, <code>solve(crossprod(D), crossprod(D, y))</code> gives the same coefficients. Prefer <code>qr()</code> when columns are nearly collinear. See <a href="recipes.html#estimation">Estimation</a> for weights, missing values and wide factors.</p><h2 id="sums-by-group">Sums by group</h2><p><a href="reference/r/design_statistic.html"><code>design_statistic()</code></a> gives one number per column, or per group and column. The statistics are <code>"sum"</code>, <code>"mean"</code>, <code>"var"</code>, <code>"sd"</code>, <code>"min"</code>, <code>"max"</code>, <code>"nobs"</code> (values that are not missing) and <code>"varying"</code> (whether the column varies within groups). <code>by</code> has one value per row:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>educ<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>w)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         (Intercept)    hours educgraduate educschool hours:educgraduate
 college            1 38.01447            0          0            0.00000
 graduate           1 37.63482            1          0           37.63482
 school             1 38.06745            0          1            0.00000
@@ -3367,9 +3330,10 @@ college           0.00000
 graduate          0.00000
 school           38.06745</code></pre></div><p>The sums of the scores <math><msub><mi>𝑒</mi><mi>𝑖</mi></msub><msub><mi>𝑥</mi><mi>𝑖</mi></msub></math> by firm give the standard errors clustered by firm:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">scores <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-21">residuals</span>(fit) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>firm)
 bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D))
-<span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">diag</span>(bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(scores) <span class="calepin-syntax-scope-24">%*%</span> bread))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>       (Intercept)              hours       educgraduate         educschool
-        0.76157350         0.01950651         1.15470139         1.01746669
-hours:educgraduate   hours:educschool
+<span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">diag</span>(bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(scores) <span class="calepin-syntax-scope-24">%*%</span> bread))
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>       (Intercept)              hours       educgraduate         educschool 
+        0.76157350         0.01950651         1.15470139         1.01746669 
+hours:educgraduate   hours:educschool 
         0.02930116         0.02629578</code></pre></div><p><strong>Groupings.</strong> <a href="reference/r/design_groups.html"><code>design_groups()</code></a> sorts the rows into groups once, for several uses, from one or more key variables. It stands for the matrix with one indicator column per group:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>])
 g</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;design_groups: 100 groups of firm; 2,000 rows, in memory>
     firm
@@ -3379,9 +3343,10 @@ g</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
   4    4
   5    5
   6    6
-  ... (94 more)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">crossprod</span>(g<span class="calepin-syntax-scope-26">,</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>The key is a data frame, a list, or a vector that is not character: a character vector names variables of the formula. A grouping has these operations:</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>crossprod(g, x)</code></td><td>sums by group of a design or of columns</td></tr><tr><td><code>crossprod(w * g, x)</code></td><td>weighted sums</td></tr><tr><td><code>g %*% values</code></td><td>the value of its group for each row</td></tr><tr><td><code>crossprod(g1, g2)</code></td><td>the number of rows of each pair of groups, sparse</td></tr><tr><td><code>design_statistic(g, "counts")</code></td><td>the number of rows of each group</td></tr><tr><td><code>g$levels</code>, <code>g$codes</code>, <code>g$G</code></td><td>the groups, the number of the group of each row, how many groups</td></tr></table><p>By default, XtX sorts numbers by value, factors in level order and text in the C locale, with upper case before lower case. A text vector given as <code>by</code> follows the locale of the session instead, as in <code>rowsum()</code>.</p><p>Missing keys normally raise an error. To match new observations to an existing grouping, supply <code>levels = g$levels</code> to <code>design_groups()</code>. Missing and unknown keys then get code <code>NA</code>. With any missing codes, only lookups such as <code>g %*% values</code> are available.</p><p>To subtract the means of the groups, write <code>y - g %*% design_statistic(y, "mean", by = g)</code>. See <a href="recipes/demeaning.html">Demeaning</a> for fixed effects.</p><h3 id="columns-from-groups">Columns from groups</h3><p>Suppose the college group’s slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">edu <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">educ</span><span class="calepin-syntax-scope-4">"</span>)
+  ... (94 more)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">crossprod</span>(g<span class="calepin-syntax-scope-26">,</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>The key is a data frame, a list, or a vector that is not character: a character vector names variables of the formula. A grouping has these operations:</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>crossprod(g, x)</code></td><td>sums by group of a design or of columns</td></tr><tr><td><code>crossprod(w * g, x)</code></td><td>weighted sums</td></tr><tr><td><code>g %*% values</code></td><td>the value of its group for each row</td></tr><tr><td><code>crossprod(g1, g2)</code></td><td>the number of rows of each pair of groups, sparse</td></tr><tr><td><code>design_statistic(g, "counts")</code></td><td>the number of rows of each group</td></tr><tr><td><code>g$levels</code>, <code>g$codes</code>, <code>g$G</code></td><td>the groups, the number of the group of each row, how many groups</td></tr></table><p>By default, XtX sorts numbers by value, factors in level order and text in the C locale, with upper case before lower case. A text vector given as <code>by</code> follows the locale of the session instead, as in <code>rowsum()</code>.</p><p>Missing keys normally raise an error. To match new observations to an existing grouping, supply <code>levels = g$levels</code> to <code>design_groups()</code>. Missing and unknown keys then get code <code>NA</code>. With any missing codes, only lookups such as <code>g %*% values</code> are available.</p><p>To subtract the means of the groups, write <code>y - g %*% design_statistic(y, "mean", by = g)</code>. See <a href="recipes.html#fixed-effects">Fixed effects</a>.</p><h3 id="with-sandwich">With sandwich</h3><p>The <code>sandwich</code> package computes these estimators from a fitted model, through its estimating functions: <code>estfun()</code>, the residuals times the rows of the model matrix, a dense <math><mi>𝑛</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝑘</mi></math> matrix. A model class can return a design scaled by the residuals instead (<code>e * D</code>). With <code>sandwich</code> 3.1, <code>vcovOPG()</code> and the HAC estimators with a fixed lag or fixed weights (<code>vcovHAC(weights = )</code>, <code>NeweyWest(lag = , prewhite = FALSE)</code>) then run without forming the dense matrix; <code>meat()</code>, <code>sandwich()</code>, <code>vcovCL()</code> and <code>vcovPL()</code> give the same results but form it (they call <code>as.matrix()</code> or <code>apply()</code> on the estimating functions); <code>vcovHC()</code> and the clustered HC2 and HC3 stop, because they recover the residuals by dividing the estimating functions by the model matrix elementwise. Prewhitening and automatic bandwidths fit autoregressions to the columns with <code>ar()</code>, on the dense matrix. On a database, <code>sandwich</code> needs the residuals, and the cluster or time variable, as vectors in R with one value per row, which a remote design does not have: compute the estimators as in <a href="recipes.html#duckdb">DuckDB</a>.</p><h3 id="columns-from-groups">Columns from groups</h3><p>Suppose the college group’s slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">edu <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">educ</span><span class="calepin-syntax-scope-4">"</span>)
 h <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>hours
-<span class="calepin-syntax-scope-21">crossprod</span>(edu<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">count</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours</span> <span class="calepin-syntax-scope-27">=</span> h<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours2</span> <span class="calepin-syntax-scope-27">=</span> h<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         count hours  hours2
+<span class="calepin-syntax-scope-21">crossprod</span>(edu<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">count</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours</span> <span class="calepin-syntax-scope-27">=</span> h<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours2</span> <span class="calepin-syntax-scope-27">=</span> h<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>))
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         count hours  hours2
 college    649 24673  962961
 graduate   672 25270  977034
 school     679 25878 1012274</code></pre></div><p>The same grouping that gave the counts and sums now supplies two indicators and a contrast. <code>positions</code> selects the indicators. <code>encoding</code> gives the multiplier of <code>h</code> in each group. R counts both positions and raw codes from 1.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_blocks</span>(<span class="calepin-syntax-scope-8">list</span>(
@@ -3390,7 +3355,8 @@ school     679 25878 1012274</code></pre></div><p>The same grouping that gave th
     <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">names</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">hours:contrast</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">codes</span> <span class="calepin-syntax-scope-27">=</span> edu<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">values</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(h)<span class="calepin-syntax-scope-26">,</span>
          <span class="calepin-syntax-scope-28">encoding</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">matrix</span>(<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">1</span>)))
 )<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n</span> <span class="calepin-syntax-scope-27">=</span> n)
-B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">cbind</span>(B<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours</span> <span class="calepin-syntax-scope-27">=</span> h)</code></pre></div><p>Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">grad <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>educ <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">graduate</span><span class="calepin-syntax-scope-4">"</span>
+B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">cbind</span>(B<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">hours</span> <span class="calepin-syntax-scope-27">=</span> h)
+</code></pre></div><p>Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">grad <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>educ <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">graduate</span><span class="calepin-syntax-scope-4">"</span>
 school <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>educ <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">school</span><span class="calepin-syntax-scope-4">"</span>
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> grad<span class="calepin-syntax-scope-26">,</span> school<span class="calepin-syntax-scope-26">,</span> h <span class="calepin-syntax-scope-24">*</span> (grad <span class="calepin-syntax-scope-24">-</span> school)<span class="calepin-syntax-scope-26">,</span> h)
 s <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">ifelse</span>(h <span class="calepin-syntax-scope-24">&lt;</span> <span class="calepin-syntax-scope-23">38</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>)
@@ -3400,7 +3366,8 @@ est <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synt
     <span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">crossprod</span>(B<span class="calepin-syntax-scope-26">,</span> B <span class="calepin-syntax-scope-24">*</span> s))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">*</span> s)))<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">unname</span>(est)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">qr.coef</span>(<span class="calepin-syntax-scope-21">qr</span>(X)<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>wage)))
 )
-<span class="calepin-syntax-scope-21">round</span>(est<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>     intercept       graduate         school hours:contrast          hours
+<span class="calepin-syntax-scope-21">round</span>(est<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>     intercept       graduate         school hours:contrast          hours 
          9.088          5.618         -0.272         -0.013          0.220</code></pre></div><h2 id="rows-columns-and-scales">Rows, columns and scales</h2><p>Each of these gives a design:</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>D[i, ]</code></td><td>some rows, by number or logical vector</td></tr><tr><td><code>D[, j]</code></td><td>some columns, by number, name or logical vector</td></tr><tr><td><code>w * D</code>, <code>D / w</code>, <code>-D</code></td><td>rows multiplied by a number, or by one number per row</td></tr><tr><td><code>D1 - D0</code>, <code>s1 * D1 + s0 * D0</code></td><td>the sum or difference of two designs with the same columns</td></tr><tr><td><code>within(D, hours &lt;- 0)</code></td><td>new values of variables</td></tr></table><p><code>cbind(D, y)</code> adds numeric columns to a local design while keeping its factor codes. Selections can reorder or repeat columns. Keep the original formula design for <code>within()</code> and prediction on new data. A combination holds at most two designs.</p><p><a href="reference/r/design_sweep.html"><code>design_sweep(D, stats)</code></a> subtracts one number per column. It returns a dense matrix, as does <code>rbind(D1, D2)</code>.</p><h2 id="several-results-at-once">Several results at once</h2><p>Write the residual calculation as a function. Use <code>design_prepare()</code> to reuse it at other coefficients. The sum of squares and the middle matrix for robust standard errors share the residuals.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">residuals_at</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>) {
     e <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">as.vector</span>(X <span class="calepin-syntax-scope-24">%*%</span> b)
     w <span class="calepin-syntax-scope-27">&lt;-</span> e <span class="calepin-syntax-scope-24">*</span> e
@@ -3408,15 +3375,17 @@ est <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synt
 }
 run <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_prepare</span>(residuals_at<span class="calepin-syntax-scope-26">,</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">fixed</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>wage))
 z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">run</span>(<span class="calepin-syntax-scope-28">b</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">as.vector</span>(beta))
-<span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">diag</span>(bread <span class="calepin-syntax-scope-24">%*%</span> z<span class="calepin-syntax-scope-6">$</span>meat <span class="calepin-syntax-scope-24">%*%</span> bread))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>       (Intercept)              hours       educgraduate         educschool
-        0.74172808         0.01934659         1.06936112         1.02825476
-hours:educgraduate   hours:educschool
+<span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">diag</span>(bread <span class="calepin-syntax-scope-24">%*%</span> z<span class="calepin-syntax-scope-6">$</span>meat <span class="calepin-syntax-scope-24">%*%</span> bread))
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>       (Intercept)              hours       educgraduate         educschool 
+        0.74172808         0.01934659         1.06936112         1.02825476 
+hours:educgraduate   hours:educschool 
         0.02786368         0.02674715</code></pre></div><p>Use <code>design_compile()</code> to bind the function to different datasets. See <a href="fused-operations.html">Fused operations</a>.</p><p><a href="reference/r/design_reduce.html"><code>design_reduce()</code></a> calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that needs ordinary R control flow. Here <code>read(i)</code> returns the <code>i</code>-th piece, and <code>prototype</code> holds some rows with every level of the factors:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">read</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">i</span>) d[(<span class="calepin-syntax-scope-23">500</span> <span class="calepin-syntax-scope-24">*</span> i <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">499</span>)<span class="calepin-syntax-scope-6">:</span>(<span class="calepin-syntax-scope-23">500</span> <span class="calepin-syntax-scope-24">*</span> i)<span class="calepin-syntax-scope-26">,</span> ]
 s <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> hours <span class="calepin-syntax-scope-24">*</span> educ<span class="calepin-syntax-scope-26">,</span> read<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n_chunks</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">prototype</span> <span class="calepin-syntax-scope-27">=</span> d)
 z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_reduce</span>(s<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>) {
     <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xtx</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xty</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(X<span class="calepin-syntax-scope-26">,</span> y))
 }<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">wage</span><span class="calepin-syntax-scope-4">"</span>)
-<span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(z<span class="calepin-syntax-scope-6">$</span>xtx<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-6">$</span>xty))<span class="calepin-syntax-scope-26">,</span> beta)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>For iterative solvers on wide designs, <a href="reference/r/gram_operator.html"><code>gram_operator()</code></a> multiplies <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math> by a vector without storing it: <code>A &lt;- gram_operator(D, weights = w)</code>, then <code>A$mult(v)</code>.</p><h2 id="databases-and-parquet-files">Databases and Parquet files</h2><p>Give a path, or a connection and the name of a table, in place of the data frame. The rows stay where they are, and the database computes the products:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
+<span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(z<span class="calepin-syntax-scope-6">$</span>xtx<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-6">$</span>xty))<span class="calepin-syntax-scope-26">,</span> beta)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>For iterative solvers on wide designs, <a href="reference/r/gram_operator.html"><code>gram_operator()</code></a> multiplies <math><msup><mi>𝑋</mi><mi>⊤</mi></msup><mi>𝑊</mi><mi>𝑋</mi></math> by a vector without storing it: <code>A &lt;- gram_operator(D, weights = w)</code>, then <code>A$mult(v)</code>.</p><h2 id="databases-and-parquet-files">Databases and Parquet files</h2><p>Give a path, or a connection and the name of a table, in place of the data frame. The rows stay where they are, and the database computes the products:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
 DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">workers</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
 R <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(wage <span class="calepin-syntax-scope-6">~</span> hours <span class="calepin-syntax-scope-24">*</span> educ<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">workers</span><span class="calepin-syntax-scope-4">"</span>)
 R</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;remote design_matrix: 2,000 rows x 6 columns>
@@ -3434,517 +3403,477 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
   hours:educschool
 1        10.521462
 2         8.981005
-3        10.806033</code></pre></div><p>Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, <code>log()</code>, <code>exp()</code>, <code>ifelse()</code>, <code>pmin()</code>, <code>pmax()</code>, <code>pnorm()</code>, <code>plogis()</code>, <code>%in%</code> and other functions, comparisons of dates, <code>sum()</code>, <code>mean()</code>, <code>min()</code> and <code>max()</code>. In memory, <code>with(D, wage)</code> is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.</p><p>An expression that pairs several values of R with the rows works in memory, and is an error here: <code>with(R, wage * d$wage)</code>, or the term <code>I(hours * v)</code> with a vector <code>v</code>. The same holds for the response, <code>weights</code>, <code>offset</code> and <code>subset</code> of <code>design_matrices()</code>. Store the values in a column of the table first. Single numbers, lookups and parameters work: <code>with(R, wage %in% v)</code>, <code>with(R, tab[firm])</code>, the term <code>cut(hours, breaks = v)</code>.</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>as.vector(e)</code></td><td>the values, in the order in which the database sends them</td></tr><tr><td><code>as.data.frame(e, keep = "id")</code></td><td>the values, with columns that identify the rows</td></tr><tr><td><code>with(R, wage^2, compute = TRUE)</code></td><td>a column stored in a temporary table, or in a permanent one with <code>compute = "name"</code>. If that table exists, it is an error, unless <code>overwrite = TRUE</code> (see <a href="out-of-core.html#what-to-know-about-remote-rows">Stored columns</a>)</td></tr><tr><td><code>R[with(R, hours > 40), ]</code></td><td>a design of the rows that satisfy a condition</td></tr><tr><td><code>with(R, w) * R</code></td><td>a design with scaled rows</td></tr><tr><td><code>cbind(R, y)</code></td><td>columns side by side, with <code>crossprod()</code>, <code>%*%</code> and <code>colSums()</code></td></tr><tr><td><code>design_groups(R, "firm")</code></td><td>a grouping by one or more columns of the table</td></tr><tr><td><code>design_matrix(fit, con, table = "workers")</code></td><td>the design of a model fitted in R, to predict in the database</td></tr><tr><td><code>as.matrix(R)</code></td><td>the matrix, up to 100,000 rows unless <code>force = TRUE</code></td></tr></table><p>What differs from a data frame:</p><ul><li>SQL computes numeric columns, factors, <code>factor()</code> of whole numbers, interactions, arithmetic, <code>log()</code>, <code>exp()</code>, <code>sqrt()</code> and <code>abs()</code>. With DuckDB, R evaluates other terms, such as <code>poly()</code> or <code>cut()</code>, on every row, and stores them in a temporary table. <code>summary(R)</code> shows which terms these are, and <code>engine = "sql"</code> makes them an error. <code>addNA()</code> is always an error.</li><li><code>qr.fitted()</code>, <code>qr.resid()</code>, <code>qr.qy()</code> and <code>qr.Q()</code> make a temporary view (a temporary table on MySQL and MariaDB), which <code>as.data.frame()</code> reads. XtX does not drop it: it stays until the connection closes. <code>with(R, wage - R %*% beta)</code> gives the residuals without a view. <code>qr(R, y = "wage")</code> saves the query of <code>qr.coef()</code>.</li><li>Every statistic has its groups in the same order: numbers by value, text in the C locale, and a DuckDB <code>ENUM</code> as its type declares it. When R would round a key, such as a <code>BIGINT</code> from <math><msup><mn>2</mn><mn>53</mn></msup></math>, the levels are text with all the digits.</li><li>These need a design in memory: rows by number, <code>within()</code>, <code>rbind()</code>, <code>D1 - D0</code>, <code>crossprod()</code> of two designs or with <code>by</code>, <code>gram_operator()</code> and <code>design_finite()</code>.</li><li>The table must <a href="out-of-core.html#what-to-know-about-remote-rows">stay the same</a> while the design is in use.</li></ul><h2 id="options">Options</h2><p><code>options(xtx.threads = 4)</code> sets an option, and <code>NULL</code> restores its default.</p><table><tr><td><strong>Option</strong></td><td><strong>Default</strong></td><td><strong>Meaning</strong></td></tr><tr><td><code>xtx.threads</code></td><td>half of the threads</td><td>The number of threads: a count, <code>0</code> for all, or a fraction. The default is lower in a container with a smaller CPU limit. See <a href="performance.html#threads">Threads</a>.</td></tr><tr><td><code>xtx.dedup</code></td><td><code>"auto"</code></td><td>Whether products are computed once for equal rows: <code>"auto"</code>, <code>TRUE</code> or <code>FALSE</code>. The results are the same.</td></tr><tr><td><code>xtx.structured</code></td><td><code>TRUE</code></td><td><code>FALSE</code> computes products row by row, without the methods that use the structure of the columns.</td></tr><tr><td><code>xtx.chunk_size</code></td><td><code>250000</code></td><td>Rows per batch when R evaluates variables of a database in batches.</td></tr><tr><td><code>xtx.remote_max_rows</code></td><td><code>1e5</code></td><td>The most rows that <code>as.matrix()</code> reads from a database without <code>force = TRUE</code>.</td></tr><tr><td><code>xtx.remote_compress_max</code></td><td><code>1e6</code></td><td>The most distinct rows that <code>design_reduce(compress = TRUE)</code> may have.</td></tr></table><h2 id="what-the-r-package-does-not-have">What the R package does not have</h2><ul><li>The rows of a query without a view.</li><li>Formulas other than those of R. The Python package uses formulaic, whose column names and transformations differ, so that the same formula can give another matrix.</li></ul>
+3        10.806033</code></pre></div><p>Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, <code>log()</code>, <code>exp()</code>, <code>ifelse()</code>, <code>pmin()</code>, <code>pmax()</code>, <code>pnorm()</code>, <code>plogis()</code>, <code>%in%</code> and other functions, comparisons of dates, <code>sum()</code>, <code>mean()</code>, <code>min()</code> and <code>max()</code>. In memory, <code>with(D, wage)</code> is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.</p><p>An expression that pairs several values of R with the rows works in memory, and is an error here: <code>with(R, wage * d$wage)</code>, or the term <code>I(hours * v)</code> with a vector <code>v</code>. The same holds for the response, <code>weights</code>, <code>offset</code> and <code>subset</code> of <code>design_matrices()</code>. Store the values in a column of the table first. Single numbers, lookups and parameters work: <code>with(R, wage %in% v)</code>, <code>with(R, tab[firm])</code>, the term <code>cut(hours, breaks = v)</code>.</p><table><tr><td><strong>Call</strong></td><td><strong>Result</strong></td></tr><tr><td><code>as.vector(e)</code></td><td>the values, in the order in which the database sends them</td></tr><tr><td><code>as.data.frame(e, keep = "id")</code></td><td>the values, with columns that identify the rows</td></tr><tr><td><code>with(R, wage^2, compute = TRUE)</code></td><td>a column stored in a temporary table, or in a permanent one with <code>compute = "name"</code>. If that table exists, it is an error, unless <code>overwrite = TRUE</code> (see <a href="out-of-core.html#what-to-know-about-remote-rows">Stored columns</a>)</td></tr><tr><td><code>R[with(R, hours > 40), ]</code></td><td>a design of the rows that satisfy a condition</td></tr><tr><td><code>with(R, w) * R</code></td><td>a design with scaled rows</td></tr><tr><td><code>cbind(R, y)</code></td><td>columns side by side, with <code>crossprod()</code>, <code>%*%</code> and <code>colSums()</code></td></tr><tr><td><code>design_groups(R, "firm")</code></td><td>a grouping by one or more columns of the table</td></tr><tr><td><code>design_matrix(fit, con, table = "workers")</code></td><td>the design of a model fitted in R, to predict in the database</td></tr><tr><td><code>as.matrix(R)</code></td><td>the matrix, up to 100,000 rows unless <code>force = TRUE</code></td></tr></table><p>What differs from a data frame:</p><ul><li>SQL computes numeric columns, factors, <code>factor()</code> of whole numbers, interactions, arithmetic, <code>log()</code>, <code>exp()</code>, <code>sqrt()</code> and <code>abs()</code>. With DuckDB, R evaluates other terms, such as <code>poly()</code> or <code>cut()</code>, on every row, and stores them in a temporary table. <code>summary(R)</code> shows which terms these are, and <code>engine = "sql"</code> makes them an error. <code>addNA()</code> is always an error.</li><li><code>qr.fitted()</code>, <code>qr.resid()</code>, <code>qr.qy()</code> and <code>qr.Q()</code> make a temporary view (a temporary table on MySQL and MariaDB), which <code>as.data.frame()</code> reads. XtX does not drop it: it stays until the connection closes. <code>with(R, wage - R %*% beta)</code> gives the residuals without a view. <code>qr(R, y = "wage")</code> saves the query of <code>qr.coef()</code>.</li><li>Every statistic has its groups in the same order: numbers by value, text in the C locale, and a DuckDB <code>ENUM</code> as its type declares it. When R would round a key, such as a <code>BIGINT</code> from <math><msup><mn>2</mn><mn>53</mn></msup></math>, the levels are text with all the digits.</li><li>These need a design in memory: rows by number, <code>within()</code>, <code>rbind()</code>, <code>D1 - D0</code>, <code>crossprod()</code> of two designs or with <code>by</code>, <code>gram_operator()</code> and <code>design_finite()</code>.</li><li>The table must <a href="out-of-core.html#what-to-know-about-remote-rows">stay the same</a> while the design is in use.</li></ul><h2 id="options">Options</h2><p><code>options(xtx.threads = 4)</code> sets an option, and <code>NULL</code> restores its default.</p><table><tr><td><strong>Option</strong></td><td><strong>Default</strong></td><td><strong>Meaning</strong></td></tr><tr><td><code>xtx.threads</code></td><td>half of the threads</td><td>The number of threads: a count, <code>0</code> for all, or a fraction. The default is lower in a container with a smaller CPU limit. <a href="explorer/index.html">Performance</a> compares one and four threads.</td></tr><tr><td><code>xtx.dedup</code></td><td><code>"auto"</code></td><td>Whether products are computed once for equal rows: <code>"auto"</code>, <code>TRUE</code> or <code>FALSE</code>. The results are the same.</td></tr><tr><td><code>xtx.structured</code></td><td><code>TRUE</code></td><td><code>FALSE</code> computes products row by row, without the methods that use the structure of the columns.</td></tr><tr><td><code>xtx.chunk_size</code></td><td><code>250000</code></td><td>Rows per batch when R evaluates variables of a database in batches.</td></tr><tr><td><code>xtx.remote_max_rows</code></td><td><code>1e5</code></td><td>The most rows that <code>as.matrix()</code> reads from a database without <code>force = TRUE</code>.</td></tr><tr><td><code>xtx.remote_compress_max</code></td><td><code>1e6</code></td><td>The most distinct rows that <code>design_reduce(compress = TRUE)</code> may have.</td></tr></table><h2 id="what-the-r-package-does-not-have">What the R package does not have</h2><ul><li>The rows of a query without a view.</li><li>Formulas other than those of R. The Python package uses formulaic, whose column names and transformations differ, so that the same formula can give another matrix.</li></ul>
         </main>
-
+                
         <aside class="calepin-website-toc is-floating">
             <p class="calepin-website-toc-title">On this page</p>
             <nav aria-label="On this page">
                 <ul>
-
+                    
                     <li class="level-2"><a href="#installation">Installation</a></li>
-
+                    
                     <li class="level-2"><a href="#making-a-design">Making a design</a></li>
-
+                    
                     <li class="level-2"><a href="#products">Products</a></li>
-
+                    
                     <li class="level-2"><a href="#predictions-and-standard-errors">Predictions and standard errors</a></li>
-
+                    
                     <li class="level-2"><a href="#least-squares">Least squares</a></li>
-
+                    
                     <li class="level-2"><a href="#sums-by-group">Sums by group</a></li>
-
+                    
+                    <li class="level-3"><a href="#with-sandwich">With sandwich</a></li>
+                    
                     <li class="level-3"><a href="#columns-from-groups">Columns from groups</a></li>
-
+                    
                     <li class="level-2"><a href="#rows-columns-and-scales">Rows, columns and scales</a></li>
-
+                    
                     <li class="level-2"><a href="#several-results-at-once">Several results at once</a></li>
-
+                    
                     <li class="level-2"><a href="#databases-and-parquet-files">Databases and Parquet files</a></li>
-
+                    
                     <li class="level-2"><a href="#options">Options</a></li>
-
+                    
                     <li class="level-2"><a href="#what-the-r-package-does-not-have">What the R package does not have</a></li>
-
+                    
                 </ul>
             </nav>
         </aside>
-
+        
     </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    
+    
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+            
+            
+        
+        
+        
+    
+        
+        
+            
+            
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+
+    
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
-
+        
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="index.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
@@ -3952,9 +3881,9 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
             <span class="calepin-website-page-nav-title">Introduction</span>
           </span>
         </a>
+        
 
-
-
+        
         <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="python.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
@@ -3962,41 +3891,41 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
-
+        
       </div>
     </footer>
+    
+    
 
 
 
-
-
-
+  
   <footer class="calepin-site-footer" aria-label="Site footer">
     <div class="calepin-site-footer-inner">
       <ul class="calepin-site-footer-links" aria-label="Footer links">
-
+  
 
   <li>
-
+      
       <span>© 2026 Vincent Arel-Bundock</span>
-
+      
   </li>
 
+  
 
-
-
+  
 
   <li>
-
+      
       <a href="https://vincentarelbundock.github.io/calepin" aria-label="Made with Calepin.">Made with Calepin.</a>
-
+      
   </li>
 
-
+  
       </ul>
     </div>
   </footer>
-
+  
 
 
     <pagefind-modal></pagefind-modal>
@@ -4122,7 +4051,7 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4207,7 +4136,7 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4286,7 +4215,7 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4658,7 +4587,7 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
     <script>
 (() => {
   "use strict";
@@ -4726,7 +4655,7 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
     <script>
 /* Calepin website behaviour, consolidated.
  *
@@ -5151,5 +5080,5 @@ z<span class="calepin-syntax-scope-6">$</span>rss</code></pre></div><div class="
 })();
 
     </script>
-
+    
 </body></html>

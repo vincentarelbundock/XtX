@@ -21,7 +21,7 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 `XtX` keeps a design instead: a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. From the design, it computes cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C code.
 
-- *Fast.* On a typical task (least squares, cluster-robust standard errors and predictions, from the formula and the data frame, with the same algebra on both sides), `XtX` is about 2 to 5 times faster than base R at 10,000 rows and 6 to 15 times faster at 1,000,000 rows, where it allocates 13 to 47 times less memory; in Python, it is 1.6 to 10 times faster than formulaic and NumPy at 1,000,000 rows. The gain is largest on models with many factors and smallest on those with few factors or none. See #link("performance.html")[Benchmark details].
+- *Fast.* The work and the memory grow with the codes and the numeric variables, not with the full matrix. The gain is largest on models with many factors and smallest on those with few factors or none. #link("explorer/index.html")[Performance] compares `XtX` with base R and NumPy by operation, design and size.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python (with #link("python.html#differences-from-formulaic")[one exception] for narrow integers and `float32`).
 - *In or out of core.* The data can be a data frame, Parquet files or a database table. The database then computes the products, and the rows stay there. See #link("out-of-core.html")[Out-of-core data].
 
@@ -105,7 +105,7 @@ np.allclose(D.crossprod(), X.T @ X)           # up to rounding
   ]
 ]
 
-The guides start with the installation, and the recipes write whole estimators.
+The guides start with the installation, and the #link("recipes.html")[recipes] write whole estimators.
 
 = Guarantees
 

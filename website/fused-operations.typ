@@ -233,7 +233,7 @@ S = h.T @ W
   ]
 ]
 
-See #link("recipes/demeaning.html")[Demeaning] for regressions with fixed effects.
+See #link("recipes.html#fixed-effects")[Fixed effects] for regressions.
 
 = Batches of rows
 

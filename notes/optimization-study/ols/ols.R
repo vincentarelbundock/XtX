@@ -1,5 +1,5 @@
 # Run from XtX root using installed XtX and dbreg. In-memory DuckDB, complete doubles.
-src <- readLines("website/benchmarks/dev/dbreg.R")
+src <- readLines("notes/optimization-study/dbreg.R")
 eval(parse(text=src[seq_len(grep("^benchmark <-",src)-1)]))
 main <- function(n=1e7, rounds=8) {
     con <- DBI::dbConnect(duckdb::duckdb())

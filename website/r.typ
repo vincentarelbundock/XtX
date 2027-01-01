@@ -117,7 +117,7 @@ se <- sqrt(quadratic_diagonal(effect, vcov(fit)))
 head(cbind(b, se), 3)
 ```
 
-See #link("recipes/prediction.html")[Predictions] for average effects.
+See #link("recipes.html#average-effects")[Average effects] for the average over the rows.
 
 = Least squares
 
@@ -132,7 +132,7 @@ all.equal(beta, coef(fit))
 
 A redundant column has the coefficient `NA`, as in `lm()`. `qr.Q()` and `qr.qty()` return the first `rank` columns or rows, and the signs of $Q$ and $R$ can differ from those of `qr(as.matrix(D))`. For weighted least squares, scale the rows of both sides by the square root of the weights: `qr.coef(qr(sqrt(w) * D), sqrt(w) * y)`.
 
-When no column is redundant, `solve(crossprod(D), crossprod(D, y))` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
+When no column is redundant, `solve(crossprod(D), crossprod(D, y))` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes.html#estimation")[Estimation] for weights, missing values and wide factors.
 
 = Sums by group
 
@@ -176,7 +176,11 @@ By default, XtX sorts numbers by value, factors in level order and text in the C
 
 Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels = g$levels` to `design_groups()`. Missing and unknown keys then get code `NA`. With any missing codes, only lookups such as `g %*% values` are available.
 
-To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
+To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes.html#fixed-effects")[Fixed effects].
+
+== With sandwich
+
+The `sandwich` package computes these estimators from a fitted model, through its estimating functions: `estfun()`, the residuals times the rows of the model matrix, a dense $n times k$ matrix. A model class can return a design scaled by the residuals instead (`e * D`). With `sandwich` 3.1, `vcovOPG()` and the HAC estimators with a fixed lag or fixed weights (`vcovHAC(weights = )`, `NeweyWest(lag = , prewhite = FALSE)`) then run without forming the dense matrix; `meat()`, `sandwich()`, `vcovCL()` and `vcovPL()` give the same results but form it (they call `as.matrix()` or `apply()` on the estimating functions); `vcovHC()` and the clustered HC2 and HC3 stop, because they recover the residuals by dividing the estimating functions by the model matrix elementwise. Prewhitening and automatic bandwidths fit autoregressions to the columns with `ar()`, on the dense matrix. On a database, `sandwich` needs the residuals, and the cluster or time variable, as vectors in R with one value per row, which a remote design does not have: compute the estimators as in #link("recipes.html#duckdb")[DuckDB].
 
 == Columns from groups
 
@@ -333,7 +337,7 @@ DBI::dbDisconnect(con, shutdown = TRUE)
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
+  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. #link("explorer/index.html")[Performance] compares one and four threads.],
   [`xtx.dedup`], [`"auto"`], [Whether products are computed once for equal rows: `"auto"`, `TRUE` or `FALSE`. The results are the same.],
   [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
   [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],

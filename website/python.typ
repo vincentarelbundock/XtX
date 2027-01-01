@@ -143,7 +143,7 @@ pd.Series(beta, index=D.columns).round(3)
 
 A redundant column has the coefficient `nan`, and then all of `D @ beta` is `nan`: use `q.fitted(y)`, or `D @ np.nan_to_num(beta)`. `Q()` and `qty()` return the first `rank` columns or rows, and `pivot` counts from 0. For weighted least squares, scale the rows of both sides by the square root of the weights: `XtX.qr(np.sqrt(w) * D).coef(np.sqrt(w) * y)`.
 
-When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
+When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes.html#estimation")[Estimation] for weights, missing values and wide factors.
 
 = Predictions and standard errors
 
@@ -167,7 +167,7 @@ se = np.sqrt(XtX.quadratic_diagonal(effect, V))
 pd.DataFrame({"b": b, "se": se}).head(3)
 ```
 
-See #link("recipes/prediction.html")[Predictions] for average effects.
+See #link("recipes.html#average-effects")[Average effects] for the average over the rows.
 
 = Sums by group
 
@@ -211,7 +211,7 @@ By default, XtX sorts numeric keys by value and text with upper case before lowe
 
 Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels=g.levels` to `design_groups()`. Missing and unknown keys then get code 0. Looking up group values gives `NaN` for those rows. Exclude them before computing group sums.
 
-To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
+To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes.html#fixed-effects")[Fixed effects].
 
 == Columns from groups
 
@@ -388,7 +388,7 @@ con.close()
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
+  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. #link("explorer/index.html")[Performance] compares one and four threads.],
   [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_reduce(compress=True)` may have.],
 )
 
