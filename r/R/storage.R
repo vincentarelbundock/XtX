@@ -81,25 +81,41 @@ xtx_store_vars <- function(x, vars, storage = NULL, prior = NULL) {
     x$cache <- new.env(parent = emptyenv())
     x$cache$owner <- owner
     x$cache$layout <- .subset2(x, "setup")
+    if (is.null(x$alignment)) x$alignment <- xtx_row_source()
     x
 }
 
-## Row selections keep the source and get a fresh view. Neither token
-## retains the parent design or any row values.
+## A design and its grouping can be serialized separately before either
+## participates in a product. Give each source and selection a value at
+## construction. tempfile() supplies a session label without creating a
+## file or touching R's RNG. The PID distinguishes forks of one session.
+xtx_row_token <- function() {
+    if (is.null(the$row_session)) {
+        the$row_session <- paste(basename(tempdir()), basename(tempfile("xtx")), sep = "-")
+        the$row_sequence <- 0
+    }
+    the$row_sequence <- the$row_sequence + 1
+    sprintf("%s-%d-%.0f", the$row_session, Sys.getpid(), the$row_sequence)
+}
+
+xtx_row_source <- function() {
+    id <- xtx_row_token()
+    list(source = id, view = id)
+}
+
+## Row identity detects incompatible selections. It confers no authority
+## to reuse validation or assume two inputs share a numerical buffer.
 xtx_row_alignment <- function(x) {
     if (!inherits(x, "xtx_matrix")) return(NULL)
     if (xtx_is_comb(x)) x <- x$design
-    if (!is.null(x$alignment)) return(x$alignment)
-    cache <- x$cache
-    if (is.null(cache$alignment)) {
-        id <- new.env(parent = emptyenv())
-        cache$alignment <- list(source = id, view = id)
-    }
-    cache$alignment
+    a <- x$alignment
+    if (!is.character(a$source) || !is.character(a$view))
+        stop("Missing row identity. Rebuild the design with design_matrix().", call. = FALSE)
+    a
 }
 
 xtx_row_selection <- function(x) {
-    list(source = xtx_row_alignment(x)$source, view = new.env(parent = emptyenv()))
+    list(source = xtx_row_alignment(x)$source, view = xtx_row_token())
 }
 
 ## Only cache properties of immutable inputs. A scaled view can borrow
@@ -136,7 +152,6 @@ xtx_freeze <- function(x) {
         return(xtx_combine(first, .Call(C_xtx_snapshot, x$scale),
                            second, .Call(C_xtx_snapshot, x$scale2)))
     }
-    x$alignment <- xtx_row_alignment(x)
     if (!is.null(x$dense)) {
         x$dense <- xtx_freeze(x$dense)
         x$cache <- new.env(parent = emptyenv())
@@ -174,7 +189,7 @@ xtx_own_design <- function(X) {
             cache$struct_sums <- X$cache$struct_sums
             setup <- cache$layout <- .subset2(X, "setup")
             X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
-                                cache = cache), class = "xtx_matrix")
+                                alignment = X$alignment, cache = cache), class = "xtx_matrix")
         } else stop("Unsupported structured design layout or product range.")
     } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
         stop("Expected a plain local design or numeric matrix.")

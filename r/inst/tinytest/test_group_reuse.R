@@ -3,6 +3,36 @@ library(XtX)
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
+    restore <- function(x) unserialize(serialize(x, NULL))
+    seed <- function() get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+    before <- seed()
+    d <- data.frame(x = c(2, 3, 5, 7))
+    M <- matrix(d$x, ncol = 1L)
+    key <- c(1L, 1L, 2L, 2L)
+    bind <- design_compile(function(X, u) list(s = crossprod(X, u)), coefficients = NULL, rows = "u")
+    for (X in list(design_matrix(M), design_matrix(~ 0 + x, d))) {
+        # Save independently, before any operation asks for row identity.
+        copy <- restore(X)
+        g <- restore(design_groups(X, key))
+        expect_equal(as.vector(design_statistic(copy, "sum", by = g)), c(5, 12))
+        reverse <- copy[4:1, ]
+        expect_error(design_statistic(reverse, "sum", by = g), "row selections")
+        expect_error(bind(restore(design_own(reverse)), by = g), "row selections")
+
+        # The same saved view stays compatible. A separate selection,
+        # even one containing the same set of rows, is a different view.
+        h <- restore(design_groups(reverse, key))
+        expect_equal(as.vector(bind(restore(reverse), by = h)(u = rep(1, 4))$s), c(12, 5))
+        expect_error(bind(X, by = h), "row selections")
+        expect_error(bind(X[c(2, 1, 3, 4), ], by = h), "row selections")
+        expect_equal(as.vector(design_statistic(design_matrix(M), "sum", by = h)), c(5, 12))
+    }
+    expect_identical(seed(), before)
+})
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
     same <- function(x, y) .Call(XtX:::C_xtx_same_storage, list(x), list(y))
     raw_codes <- function(g) XtX:::xtx_membership(g, native = TRUE)
     owner <- function(g) unclass(g)$codes
