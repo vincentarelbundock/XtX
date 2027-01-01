@@ -135,6 +135,25 @@ for (cols in list(1L, p, c(3L, 3L, 1L), p:1, c(p, 2L, 7L), integer())) {
     expect_identical(.Call(ns$C_xtx_fill, D, cols, 1L), X1[, cols, drop = FALSE])
 }
 
+# Matrix slots keep both dimensions and their column order on a row
+# gather. The new frame owns the result, including repeated or empty rows.
+local({
+    source <- ns$xtx_vars(D)$m
+    for (rows in list(c(8L, 1L, 8L), 2L, integer())) {
+        gathered <- D[rows, ]
+        owner <- ns$xtx_frame_owner(gathered)
+        expect_true(.Call(ns$C_xtx_same_storage, owner, owner))
+        expect_false(.Call(ns$C_xtx_same_storage, owner, ns$xtx_frame_owner(D)))
+        expect_identical(ns$xtx_vars(gathered)$m, source[rows, , drop = FALSE])
+        expect_identical(as.vector(as.matrix(gathered)), as.vector(X1[rows, , drop = FALSE]))
+        for (k in 0:2) {
+            m <- source[, seq_len(k), drop = FALSE]
+            rownames(m) <- letters[seq_len(nrow(m))]
+            expect_identical(ns$xtx_var_rows(m, rows), m[rows, , drop = FALSE])
+        }
+    }
+})
+
 # integers are read as they are, and a missing one is NA
 local({
     e <- data.frame(f = gl(3, 5))

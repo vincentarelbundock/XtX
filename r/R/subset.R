@@ -160,7 +160,8 @@ xtx_rows <- function(x, rows, dup) {
 xtx_var_rows <- function(v, rows) {
     att <- attributes(v)
     if (length(att[["dim"]]) == 2L) {
-        y <- .subset(v, rows, , drop = FALSE)
+        ## .subset() bypasses class methods and requires both indices.
+        y <- .subset(v, rows, seq_len(att[["dim"]][[2L]]), drop = FALSE)
         dn <- att[["dimnames"]]
         if (!is.null(dn[[1L]])) {
             dn[[1L]] <- dn[[1L]][rows]
