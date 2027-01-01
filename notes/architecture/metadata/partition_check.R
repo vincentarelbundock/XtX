@@ -109,6 +109,47 @@ audit <- function(f) {
     cat("PASS. Checked grouping order, empty groups, broadcasts, selection and binding.\n")
 }
 
+## The same factor in two terms has a declared order different from
+## first occurrence. Inspect storage independently of numerical equality.
+named_keys <- function() {
+    domain <- c("c", "a", "b")
+    f <- c("b", "c", "a", "b", "a", "c")
+    x <- c(3, -1, 4, 0, 7, 2)
+    d <- data.frame(x, f = factor(f, levels = domain))
+    X <- design_matrix(~ x * f, d)
+    A <- cbind(1, x, f == "a", f == "b", x * (f == "a"), x * (f == "b"))
+    score <- design_compile(function(X, u) list(s = crossprod(X, u)), coefficients = NULL, rows = "u")
+    g0 <- design_groups(X, "f")
+    selections <- list(original = 1:6, reordered = c(3L, 1L, 2L, 6L, 4L, 5L), absent = c(4L, 6L, 1L, 2L))
+    for (case in names(selections)) {
+        take <- selections[[case]]
+        D <- if (case == "original") X else X[take, ]
+        if (case == "reordered") reject(score(D, by = g0))
+        ids <- f[take]
+        native <- XtX:::xtx_vars(D)$f
+        same(as.integer(native), match(ids, domain))
+        same(as.matrix(D), A[take, ])
+        for (order in c("named", "first")) {
+            keys <- if (order == "named") domain[domain %in% ids] else c(unique(ids), "empty")
+            g <- if (order == "named") design_groups(D, "f") else design_groups(D, "f", levels = data.frame(f = keys))
+            shared <- .Call(XtX:::C_xtx_same_storage, list(native), list(XtX:::xtx_membership(g, native = TRUE)))
+            cat("R formula", case, order, "shares membership", shared, "\n")
+            stopifnot(shared == (order == "named" && length(keys) == length(domain)))
+            G <- outer(ids, keys, "==") * 1
+            same(g$levels$f, keys)
+            same(g$codes, match(ids, keys))
+            same(design_statistic(g, "counts"), colSums(G))
+            same(crossprod(g, D), crossprod(G, A[take, ]))
+            step <- score(D, by = g)
+            got <- step(u = x[take])
+            same(got$keys, keys)
+            same(got$s, crossprod(G, A[take, ] * x[take]))
+            same(g %*% got$s, G %*% got$s)
+        }
+    }
+}
+
+named_keys()
 warm <- fixture(31L)
 inputs <- fixture(2^18L + 1L)
 audit(inputs)

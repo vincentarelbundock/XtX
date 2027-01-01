@@ -79,6 +79,61 @@ def unexpected(*args, **kwargs):
     raise AssertionError("Recoded or rescanned rows while binding the same owned inputs")
 
 
+def named_score(X, u):
+    return dict(s=X.T @ u)
+
+
+def named_keys():
+    """Compare the named factor to its native one-based membership as a control."""
+    domain = np.array(["c", "a", "b"])
+    f = np.array(list("bcabac"))
+    x = np.array([3., -1., 4., 0., 7., 2.])
+    data = pd.DataFrame(dict(x=x, f=pd.Categorical(f, categories=domain),
+                             h=pd.Categorical(f[::-1], categories=domain)))
+    X = XtX.from_array(model_matrix("~ x * f", data, materializer=XtX.FormulaicMaterializer))
+    A = np.column_stack((np.ones(len(x)), x, f == "a", f == "b", x * (f == "a"), x * (f == "b")))
+    plan = XtX.design_compile(named_score, coefficients=None, rows="u")
+    g0 = XtX.design_groups(X, "f")
+    selections = dict(original=np.arange(6), reordered=[2, 0, 1, 5, 3, 4], absent=[3, 5, 0, 1])
+    for case, take in selections.items():
+        D = X if case == "original" else X[take]
+        if case == "reordered":
+            reject(lambda: plan.bind(D, by=g0))
+        ids = f[take]
+        main, slope = [c for t in D._structure.terms for c in t.components if c.kind == "f"]
+        native = main.codes
+        assert np.shares_memory(native, slope.codes)
+        same(native, (ids[:, None] == domain).argmax(axis=1) + 1)
+        same(np.asarray(D), A[take])
+        # An already immutable one-based input can survive coding unchanged.
+        # Losing the interior level forces the surviving level 3 to become 2.
+        control = XtX.design_groups(D, native)
+        same(control.levels["key"], np.unique(native))
+        assert np.shares_memory(control.codes, native) == (case != "absent")
+        # A second source column has the same domain but a different membership.
+        if case == "original":
+            other = XtX.design_groups(D, "h")
+            assert not np.shares_memory(other._sum_codes(), native)
+            same(other.T @ D, (f[::-1, None] == domain).T @ A)
+        for order in ("named", "first"):
+            keys = domain[np.isin(domain, ids)] if order == "named" else np.array([*dict.fromkeys(ids), "empty"])
+            levels = None if order == "named" else dict(f=keys)
+            g = XtX.design_groups(D, "f", levels=levels)
+            shared = np.shares_memory(g._sum_codes(), native)
+            print("Python formula", case, order, "shares membership", shared)
+            if order == "first" or case == "absent":
+                assert not shared
+            G = (ids[:, None] == keys).astype(float)
+            same(g.levels["f"], keys)
+            same(g.codes, G.argmax(axis=1) + 1)
+            same(g.counts, G.sum(axis=0))
+            same(g.T @ D, G.T @ A[take])
+            got = plan.bind(D, by=g)(u=x[take])
+            same(got["keys"], keys)
+            same(got["s"], G.T @ (A[take] * x[take, None]))
+            same(g @ got["s"], G @ got["s"])
+
+
 def audit():
     if not __debug__:
         raise RuntimeError("Run without -O so the audit assertions are active.")
@@ -153,4 +208,5 @@ def audit():
 
 
 if __name__ == "__main__":
+    named_keys()
     audit()
