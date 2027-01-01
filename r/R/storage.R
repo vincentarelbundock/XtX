@@ -27,7 +27,7 @@ xtx_design_data <- function(X, designs, own) {
         }
         return(list(X = X, remote = TRUE))
     }
-    X <- lapply(X, xtx_own_design, private = own)
+    X <- lapply(X, xtx_own_design)
     sizes <- vapply(X, `[[`, 0, "n")
     n <- sizes[[1L]]
     if (any(sizes != n)) stop("All designs must have the same number of rows.")
@@ -81,25 +81,25 @@ xtx_freeze <- function(x) {
         x$dense <- xtx_freeze(x$dense)
         x$cache <- new.env(parent = emptyenv())
     } else {
-        storage <- .Call(C_xtx_unwrap_vars, x$vars, x$cache$owned_vars, TRUE)
+        ## A by-reference write to a column in the source design preserves
+        ## its address. A retained calculation needs its own numerical data.
+        storage <- .Call(C_xtx_unwrap_vars, x$vars, NULL, TRUE)
         x$vars <- storage[[1L]]
-        if (is.null(xtx_data_cache(x))) x$cache <- xtx_column_cache(x$vars, storage)
+        x$cache <- xtx_column_cache(x$vars, storage)
     }
     x
 }
 
 ## Bindings need only the checked numerical payload and its layout.
-## Reuse the design's own scans and integer conversions across bindings.
-## Explicit ownership also detaches from the source design's private data.
-xtx_own_design <- function(X, private = FALSE) {
+## An xtx_owned handle reuses this payload and its validation across bindings.
+xtx_own_design <- function(X) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
     if (inherits(X, "xtx_matrix")) {
-        if (private) X$cache <- NULL
         ## Give a borrowed single block directly to the dense snapshot.
         ## It copies and validates the matrix in one constructor.
-        if (is.null(xtx_data_cache(X))) X <- X$dense %||% xtx_matrix_term(X) %||% X
+        X <- X$dense %||% xtx_matrix_term(X) %||% X
     }
     if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
@@ -112,11 +112,7 @@ xtx_own_design <- function(X, private = FALSE) {
             X <- structure(list(setup = .Call(C_xtx_snapshot, X$setup), vars = vars,
                                 n = X$n, path = X$path, cache = cache), class = "xtx_matrix")
             attr(X$setup, "xtx_shared") <- new.env(parent = emptyenv())
-        } else {
-            ## A single matrix may satisfy the wider dense product bounds.
-            X <- xtx_matrix_term(X)
-            if (is.null(X)) stop("Unsupported structured design layout or product range.")
-        }
+        } else stop("Unsupported structured design layout or product range.")
     } else if (!is.matrix(X) || is.object(X) || !(is.numeric(X) || is.logical(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }

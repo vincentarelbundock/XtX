@@ -777,6 +777,13 @@ deparse2 <- function(x) {
     paste(deparse(x, width.cutoff = 500L, backtick = !is.symbol(x) && is.language(x)), collapse = " ")
 }
 
+## Preserve the original contrast names and matrix attributes for
+## design reuse, independently of the numeric setup used by the kernels.
+xtx_own_contrasts <- function(x) {
+    if (!is.list(x) || !any(vapply(x, is.matrix, NA))) return(x)
+    .Call(C_xtx_unwrap_vars, x, NULL, TRUE)[[1L]]
+}
+
 ## `vars` is the list given to R's C routine. xtx_setup() runs every check,
 ## contrast evaluation and warning of that routine, in the same order.
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
@@ -797,7 +804,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
     out <- list(
         setup = setup,
         vars = vars,
-        contrasts = contrasts,
+        contrasts = xtx_own_contrasts(contrasts),
         n = NROW(.subset2(vars, 1L)),
         dense = NULL,
         path = path,
@@ -841,7 +848,7 @@ as_design <- function(x) {
 xtx_dense_design <- function(X) {
     ## Detach externally backed ALTREP storage, as for structured variables.
     X <- .Call(C_xtx_unwrap_vars, list(X), NULL, NULL)[[1L]][[1L]]
-    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense",
+    out <- list(setup = NULL, vars = NULL, contrasts = xtx_own_contrasts(attr(X, "contrasts")), n = nrow(X), dense = X, path = "dense",
                 cache = new.env(parent = emptyenv()))
     out["dense"] <- list(X) # keep the element even when X is NULL
     class(out) <- "xtx_matrix"

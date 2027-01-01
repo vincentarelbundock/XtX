@@ -8,7 +8,7 @@
 #' Supplying `rhs` builds the state immediately. Reusing the design
 #' across calls reuses its layout, even when weights change.
 #' The operator captures its design, weights and penalty at construction.
-#' It shares owned design columns and copies borrowed inputs.
+#' It copies the numerical inputs and can reuse the design's layout.
 #'
 #' For treatment-coded factors with an intercept and main
 #' effects, the plan groups observations by their factor levels. Each
@@ -90,6 +90,8 @@ gram_operator <- function(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NUL
         if (any(ridge < 0)) stop("Supply nonnegative ridge.")
     }
     if (!is.null(rhs)) rhs <- xtx_rhs_arg(rhs, nrow(x))
+    ## Reuse only the layout. The retained operator has its own values.
+    layouts <- if (inherits(x, "xtx_matrix") && !xtx_is_comb(x)) xtx_data_cache(x)
     x <- xtx_freeze(x)
     if (!is.null(weights)) weights <- .Call(C_xtx_snapshot, weights)
     if (!missing(ridge)) ridge <- .Call(C_xtx_snapshot, ridge)
@@ -98,8 +100,8 @@ gram_operator <- function(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NUL
     state <- NULL
     build <- function() {
         if (is.null(state)) {
-            state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
-            rhs <<- NULL
+            state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L, layouts)
+            layouts <<- rhs <<- NULL
             if (state$compact) x <<- weights <<- ridge <<- NULL
         }
         state
@@ -160,17 +162,17 @@ xtx_rhs_result <- function(z, v, cn) {
 ## The plan of the core (src/core/cells.c), which depends on the design
 ## alone and is cached with it. moments: 0 to read the rows, 1 to use sums by
 ## level of a single factor, 2 also by combination or pair of levels.
-xtx_gram_plan <- function(x, moments) {
+xtx_gram_plan <- function(x, moments, layouts) {
     terms <- inherits(x, "xtx_matrix") && !xtx_is_comb(x) && !is.null(x$setup) && kernel_ok(x)
     if (!terms) return(.Call(C_xtx_gop_plan, NULL, ncol(x), 0L))
     if (moments && !xtx_struct_ok(x, sums = TRUE)) moments <- 0L
     key <- paste0("gram_plan", moments)
-    xtx_memo(xtx_data_cache(x), key, .Call(C_xtx_gop_plan, x, ncol(x), moments))
+    xtx_memo(layouts, key, .Call(C_xtx_gop_plan, x, ncol(x), moments))
 }
 
-xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
+xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments, layouts) {
     if (!design_finite(x)) stop("Supply a nonempty finite design.")
-    plan <- xtx_gram_plan(x, moments)
+    plan <- xtx_gram_plan(x, moments, layouts)
     rows <- plan[1L] == 0L
     d <- NULL
     if (rows) {
@@ -180,7 +182,7 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     ridge <- rep_len(as.double(ridge), ncol(x))
     solver <- if (!is.null(weights) && min(weights) < 0) 0L else if (blocks) 2L else 1L
     s <- .Call(C_xtx_gop_build, plan, if (!rows) x, solver, weights, ridge, rhs, d)
-    if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L))
+    if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L, layouts))
     if (!is.null(rhs)) {
         product <- s[[3L]] %||% crossprod(x, rhs)
         product <- xtx_rhs_result(product, rhs, colnames(x))

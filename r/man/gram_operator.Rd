@@ -52,7 +52,7 @@ information builds the full state once. Later products reuse that state.
 Supplying \code{rhs} builds the state immediately. Reusing the design
 across calls reuses its layout, even when weights change.
 The operator captures its design, weights and penalty at construction.
-It shares owned design columns and copies borrowed inputs.
+It copies the numerical inputs and can reuse the design's layout.
 }
 \details{
 For treatment-coded factors with an intercept and main

@@ -188,7 +188,7 @@ xtx_new_plan <- function(
         list(
             terms = ttx,
             xlevels = xlevels,
-            contrasts = contrasts,
+            contrasts = xtx_own_contrasts(contrasts),
             fast = NULL,
             lazy = NULL,
             drop_intercept = drop_intercept,
