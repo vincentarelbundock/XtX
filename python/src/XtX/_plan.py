@@ -111,7 +111,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), allow_overflow=False):
+                *, sources=(), ordinary=False):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -128,7 +128,7 @@ class RowProgram(NamedTuple):
             inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        extra = (None, 1, True) if allow_overflow and not groups else groups[:2]
+        extra = (None, 1, True) if ordinary and not groups else groups[:2]
         values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
@@ -143,7 +143,7 @@ def primitive_matrices(matrices, op, value, threads, groups=()):
     if op == "quadratic":
         value = value.ravel(order="F")
     ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups,
-                                  allow_overflow=op in ("weighted", "mixed"))
+                                  ordinary=True)
     return None if ans is None else ans[0]
 
 

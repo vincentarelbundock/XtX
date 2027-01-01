@@ -595,9 +595,9 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
 /* Both bindings can return a fully populated ordinary product that
    overflowed. A prepared program requires all live results to be finite. */
-static inline int xtx_row_accepted(int status, int allow_overflow)
+static inline int xtx_row_accepted(int status, int ordinary)
 {
-    return status == XTX_ROW_OK || (allow_overflow && status == XTX_ROW_OVERFLOW);
+    return status == XTX_ROW_OK || (ordinary && status == XTX_ROW_OVERFLOW);
 }
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,

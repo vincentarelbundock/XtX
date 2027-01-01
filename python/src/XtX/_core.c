@@ -3679,14 +3679,14 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     PyObject *designs, *columns, *out = NULL, *results = NULL;
     PyArrayObject *ops, *records, *codes = NULL;
     PyObject *groups = Py_None;
-    int threads, allow_overflow = 0;
+    int threads, ordinary = 0;
     held refs = {0};
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
     if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oip", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &allow_overflow)) return NULL;
+                          &groups, &job.G, &ordinary)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3755,7 +3755,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
         }
     }
-    if (run_core(do_rows, &job) < 0 || !xtx_row_accepted(job.status, allow_overflow)) goto done;
+    if (run_core(do_rows, &job) < 0 || !xtx_row_accepted(job.status, ordinary)) goto done;
     for (int i = 0; i < job.nr; i++)
         if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
     out = results;
