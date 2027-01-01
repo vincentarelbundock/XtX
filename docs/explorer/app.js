@@ -15,14 +15,6 @@
           </fieldset>
         </div>
       </div>
-      <div class="topics" role="radiogroup" aria-label="Topic">
-        <label><input name="family" type="radio" value="All" checked><span>All</span></label>
-        <label><input name="family" type="radio" value="Products"><span>Products</span></label>
-        <label><input name="family" type="radio" value="Matrices"><span>Predictions & matrices</span></label>
-        <label><input name="family" type="radio" value="Groups"><span>Groups</span></label>
-        <label><input name="family" type="radio" value="Reuse"><span>Reuse</span></label>
-        <label><input name="family" type="radio" value="Fits"><span>Fits</span></label>
-      </div>
     </form>
     <div class="chart-head">
       <div class="key"><span id="legend"></span><span id="guide"></span></div>
@@ -210,33 +202,20 @@
     }
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape") hideTiming(); });
-  const topics = form.querySelector(".topics");
-  function revealTopic() {
-    const tab = topics.querySelector(":checked").parentNode;
-    if (tab.offsetLeft < topics.scrollLeft) topics.scrollLeft = tab.offsetLeft;
-    if (tab.offsetLeft + tab.offsetWidth > topics.scrollLeft + topics.clientWidth) {
-      topics.scrollLeft = tab.offsetLeft + tab.offsetWidth - topics.clientWidth;
-    }
-  }
-  window.addEventListener("resize", () => {
-    hideTiming();
-    revealTopic();
-  });
+  window.addEventListener("resize", hideTiming);
 
   function render() {
     hideTiming();
     const state = new FormData(form);
-    const {lang, mode, family} = Object.fromEntries(state);
+    const {lang, mode} = Object.fromEntries(state);
     const referenceKey = lang === "python" ? "numpy" : "base-r";
     baseline = lang === "python" ? "NumPy" : "Base R";
     xtx = lang === "python" ? "XtX Python" : "XtX R";
     const data = rows.filter(r => r.mode === mode && (r.method === referenceKey || r.method === "xtx-" + lang));
-    const visible = operations.filter(op => family === "All" || op.family === family ||
-      (family === "Matrices" && op.family === "Predictions"));
-    $("summary").textContent = visible.length + " operations, " + xtx + " speedup vs " + baseline;
+    $("summary").textContent = operations.length + " operations, " + xtx + " speedup vs " + baseline;
     $("legend").innerHTML = `<span class="reference">${baseline}</span><span class="series">${xtx}</span>`;
     $("guide").textContent = "Speedup vs " + baseline + " (×) · log scale";
-    grid.innerHTML = visible.map(op => panels(op, data.filter(r => r.op === op.id), referenceKey)).join("");
+    grid.innerHTML = operations.map(op => panels(op, data.filter(r => r.op === op.id), referenceKey)).join("");
     try {
       const current = new URL(location.href);
       current.search = new URLSearchParams(state).toString();
@@ -250,10 +229,7 @@
   }
   form.addEventListener("change", render);
   form.hidden = false;
-  topics.addEventListener("change", revealTopic);
   render();
-  revealTopic();
-  document.fonts.ready.then(revealTopic);
 
   const run = [
     meta.box, meta.platform,

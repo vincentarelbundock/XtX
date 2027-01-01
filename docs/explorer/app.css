@@ -24,7 +24,7 @@
   flex-wrap: wrap;
   gap: .35em 1em;
 }
-#xtx-explorer .explorer-heading { justify-content: space-between; margin-bottom: .35em; }
+#xtx-explorer .explorer-heading { justify-content: space-between; padding-bottom: .65em; border-bottom: 1px solid var(--rule); }
 #xtx-explorer .explorer-heading h1 { margin: 0; }
 #xtx-explorer .segments {
   display: inline-flex;
@@ -60,30 +60,6 @@
 #xtx-explorer input:focus-visible + span {
   outline: 2px solid var(--calepin-color-focus);
   outline-offset: -2px;
-}
-#xtx-explorer .topics {
-  display: flex;
-  position: relative;
-  gap: 1.4em;
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
-}
-#xtx-explorer .topics label { position: relative; flex: none; }
-#xtx-explorer .topics span {
-  display: block;
-  padding: .5em 0;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-}
-#xtx-explorer .topics span:hover { color: var(--accent); }
-#xtx-explorer .topics input:checked + span {
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
 }
 #xtx-explorer .toolbar { column-gap: .85em; }
 #xtx-explorer .chart-head {
@@ -201,7 +177,6 @@
   }
   #xtx-explorer .operation { grid-area: auto / 1 / auto / -1; text-align: center; font-weight: 600; }
   #xtx-explorer figcaption { display: block; text-align: center; font-size: .9em; color: var(--muted); }
-  #xtx-explorer .topics { column-gap: 1em; }
 }
 @container (max-width: 420px) {
   #xtx-explorer .toolbar { column-gap: .6em; }
