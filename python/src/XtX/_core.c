@@ -4183,17 +4183,58 @@ static void stat_free(PyObject *cap)
     PyMem_Free(s);
 }
 
+/* The core validates codes before using them as indices without the GIL.
+   Reuse immutable memberships and snapshot any writable source once. */
+static int stat_codes(held *h, PyObject *by, xtx_len n, const int **codes)
+{
+    if (by == Py_None) return 0;
+    PyArrayObject *a = (PyArrayObject *)by;
+    if (!PyArray_CheckExact(by) || PyArray_NDIM(a) != 1 || PyArray_SIZE(a) != n ||
+        !PyTypeNum_ISINTEGER(PyArray_TYPE(a))) {
+        PyErr_SetString(PyExc_ValueError, "Expected one integer group index per row");
+        return -1;
+    }
+    a = index_buffer(by, 1);
+    if (!a || hold(h, a) < 0) return -1;
+    *codes = PyArray_DATA(a);
+    return 0;
+}
+
 typedef struct {
     const sctx *s;
-    int op, G, threads, ok;
+    const double *x, *w;
+    xtx_len n;
+    int p, op, G, threads, ok;
     const int *codes;
     double *out;
-} stat_design_job;
+} stat_columns_job;
 
-static void do_stat_design(void *v)
+static void do_stat_columns(void *v)
 {
-    stat_design_job *a = v;
-    a->ok = xtx_stat_design(a->s, a->op, a->codes, a->G, a->threads, NAN, a->out);
+    stat_columns_job *a = v;
+    a->ok = a->s ? xtx_stat_design(a->s, a->op, a->codes, a->G, a->threads, NAN, a->out)
+                 : xtx_stat_dense(a->op, a->x, a->n, a->p, a->codes, a->G, a->w, a->threads, NAN, a->out);
+}
+
+static PyObject *stat_columns(stat_columns_job *job, const char *name, PyObject *by)
+{
+    job->op = xtx_stat_code(name);
+    if (job->op < 0 || (job->w && job->op != XTX_STAT_VAR && job->op != XTX_STAT_SD) ||
+        job->G < 0 || (!job->G && job->n) || (by == Py_None && job->G != 1))
+        return PyErr_Format(PyExc_ValueError, "Invalid statistic or group count");
+    job->threads = threads_of(job->threads);
+    held h = {0};
+    PyObject *out = NULL;
+    npy_intp dims[] = {job->G, job->p};
+    if (stat_codes(&h, by, job->n, &job->codes) < 0) goto done;
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto done;
+    job->out = PyArray_DATA((PyArrayObject *)out);
+    if (run_core(do_stat_columns, job) < 0) Py_CLEAR(out);
+    else if (!job->ok) Py_SETREF(out, Py_NewRef(Py_None));
+done:
+    release(&h);
+    return out;
 }
 
 static PyObject *py_stat_design(PyObject *self, PyObject *args)
@@ -4201,20 +4242,38 @@ static PyObject *py_stat_design(PyObject *self, PyObject *args)
     const design *d;
     const char *name;
     PyObject *by;
-    held h = {0};
-    stat_design_job job = {0};
+    stat_columns_job job = {0};
     if (!PyArg_ParseTuple(args, "O&sOii", a_design, &d, &name, &by, &job.G, &job.threads)) return NULL;
     job.s = &d->S;
-    job.op = xtx_stat_code(name);
-    npy_intp dims[] = {job.G, job.s->p};
-    PyObject *out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) return NULL;
-    job.out = (double *) PyArray_DATA((PyArrayObject *)out);
-    if (integers(&h, by, job.s->n, "codes", &job.codes, NULL) < 0 ||
-        run_core(do_stat_design, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) Py_SETREF(out, Py_NewRef(Py_None));
-    release(&h);
-    return out;
+    job.n = job.s->n;
+    job.p = job.s->p;
+    return stat_columns(&job, name, by);
+}
+
+/* The argument tuple pins the matrix and frequency views for all passes.
+   Never normalize a full matrix here. The host converts panels as needed. */
+static PyObject *py_stat_dense(PyObject *self, PyObject *args)
+{
+    const char *name;
+    PyArrayObject *x;
+    PyObject *by, *weights;
+    stat_columns_job job = {0};
+    if (!PyArg_ParseTuple(args, "O!sOiOi", &PyArray_Type, &x, &name, &by, &job.G, &weights, &job.threads))
+        return NULL;
+    if (!PyArray_CheckExact(x) || PyArray_NDIM(x) != 2 || PyArray_DIM(x, 1) > INT_MAX ||
+        PyArray_TYPE(x) != NPY_DOUBLE || !PyArray_ISFARRAY_RO(x))
+        return PyErr_Format(PyExc_ValueError, "Expected an aligned native column-major double matrix");
+    job.x = PyArray_DATA(x);
+    job.n = PyArray_DIM(x, 0);
+    job.p = (int)PyArray_DIM(x, 1);
+    if (weights != Py_None) {
+        PyArrayObject *w = (PyArrayObject *)weights;
+        if (!PyArray_CheckExact(weights) || PyArray_NDIM(w) != 1 || PyArray_SIZE(w) != job.n ||
+            PyArray_TYPE(w) != NPY_DOUBLE || !PyArray_ISCARRAY_RO(w))
+            return PyErr_Format(PyExc_ValueError, "Expected one aligned native double weight per row");
+        job.w = PyArray_DATA(w);
+    }
+    return stat_columns(&job, name, by);
 }
 
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
@@ -4284,7 +4343,7 @@ static PyObject *py_stat_add(PyObject *self, PyObject *args)
     stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
     if (!s) return NULL;
     job.s = s;
-    if (integers(&h, codes, job.m, "codes", &job.codes, NULL) == 0 &&
+    if (stat_codes(&h, codes, job.m, &job.codes) == 0 &&
         doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 &&
         stat_matrix(&job, &h, X_o) == 0 && run_core(do_stat_add, &job) == 0)
         out = Py_NewRef(Py_None);
@@ -4378,6 +4437,7 @@ static PyMethodDef methods[] = {
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
     {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
+    {"stat_dense", py_stat_dense, METH_VARARGS, "Reduce contiguous columns within groups."},
     {"stat_design", py_stat_design, METH_VARARGS, "Reduce mapped design columns within groups."},
     {"stat_new", py_stat_new, METH_VARARGS, "Start a reduction within groups over blocks of rows."},
     {"stat_add", py_stat_add, METH_VARARGS, "Add a block of rows."},

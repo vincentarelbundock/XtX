@@ -985,9 +985,16 @@ enum { XTX_STAT_MIN, XTX_STAT_MAX, XTX_STAT_VARYING, XTX_STAT_NOBS, XTX_STAT_VAR
 typedef struct xtx_stat xtx_stat;
 int xtx_stat_code(const char *name);  /* the op of a name, or -1 */
 size_t xtx_stat_size(int op, int G, int p);
+/* Simultaneous columns allowed by worker and workspace limits, or zero
+   if one column alone needs more than the reduction budget. */
+int xtx_stat_width(int op, int G, xtx_len n, int p, int threads);
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
 void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads);
 int xtx_stat_next(xtx_stat *A);
+/* Contiguous columns can be processed one per worker. Returns zero if
+   even one column exceeds the working memory budget. */
+int xtx_stat_dense(int op, const double *x, xtx_len n, int p, const int *codes,
+                   int G, const double *w, int threads, double na, double *out);
 /* Unweighted moments of a validated design, or 0 to stream ordinary panels. */
 int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads, double na, double *out);
 /* After the results: the same rows and groups again, for p other columns (at

@@ -40,9 +40,16 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SE
     if (weighted && (op < XTX_STAT_VAR || XLENGTH(weights) != n || (!isNumeric(weights) && !isLogical(weights))))
         error("Invalid frequency weight dimensions.");
     SEXP ans = PROTECT(allocMatrix(REALSXP, G, p));
-    /* Several columns at a time, or the memory of one when there are many groups. */
-    int k = G <= 4096 ? 16 : 1;
-    if (k > p) k = p;
+    if (TYPEOF(x) == REALSXP && (!weighted || TYPEOF(weights) == REALSXP) &&
+        xtx_stat_dense(op, REAL_RO(x), n, p, isNull(codes) ? NULL : INTEGER_RO(codes),
+                       G, weighted ? REAL_RO(weights) : NULL, nt, NA_REAL, REAL(ans))) {
+        UNPROTECT(1);
+        return ans;
+    }
+    /* Typed conversions use the same column budget as native buffers.
+       A single column is the minimum workspace even above the budget. */
+    int k = xtx_stat_width(op, G, n, p, nt);
+    if (!k) k = 1;
     double *buf = (double *) R_alloc(((size_t) k + 1) * ROWS, sizeof(double));
     double *memory = (double *) R_alloc(xtx_stat_size(op, G, k) / sizeof(double) + 1, sizeof(double));
     xtx_stat *A = NULL;

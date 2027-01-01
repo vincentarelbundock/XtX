@@ -28,29 +28,70 @@ def test_statistic_borrows_whole_native_columns(monkeypatch, block):
         d = XtX.from_array(a)
     matrix = d._matrix_view()
     groups = XtX.design_groups(d, i % 13)
-    w = i % 4
+    w = (i % 4).astype(float)
     # Scaled designs take the bounded panel route. Neither grouping nor
     # frequency weights should change the update order between routes.
     panels = XtX.design_statistic(d * 1., "var", by=groups, weights=w)
-    original = _core.stat_add
-    sizes = []
+    original = _core.stat_dense
+    calls = []
 
-    def record(state, n, codes, x, weights):
+    def record(x, stat, codes, G, weights, threads):
         assert x is not matrix and np.shares_memory(x, matrix)
-        sizes.append(n)
-        return original(state, n, codes, x, weights)
+        assert np.shares_memory(weights, w)
+        calls.append((stat, G, threads))
+        return original(x, stat, codes, G, weights, threads)
 
-    monkeypatch.setattr(_core, "stat_add", record)
+    monkeypatch.setattr(_core, "stat_dense", record)
+    monkeypatch.setattr(_core, "stat_new", lambda *args: pytest.fail("Unexpected streamed accumulator"))
     result = XtX.design_statistic(d, "var", by=groups, weights=w)
-    assert len(sizes) >= 2 and set(sizes) == {len(i)}
+    assert calls == [("var", 13, 1)]
     np.testing.assert_array_equal(result.values, panels.values)
     for k in range(13):
         mask = i % 13 == k
-        ref = np.repeat(a[mask], w[mask], axis=0).var(axis=0, ddof=1)
+        ref = np.repeat(a[mask], w[mask].astype(int), axis=0).var(axis=0, ddof=1)
         np.testing.assert_allclose(result.values[k], ref, rtol=1e-12)
 
 
-@pytest.mark.parametrize("kind", ["unaligned", "row_major", "swapped", "unaligned_weights"])
+def test_dense_columns_match_streaming_with_retries_and_empty_groups():
+    i = np.arange(8195)
+    x = np.where(i % 2, -1., 1.)
+    a = np.asfortranarray(np.column_stack((x, x * 1e-180, x * 1e160, 1e15 + x, i % 5)))
+    a[0] = [np.nan, np.inf, -np.inf, 3., -0.]
+    a.flags.writeable = False
+    codes = (1 + i % 3).astype(np.int32)
+    for stat in ("min", "max", "nobs", "varying", "var", "sd"):
+        w = (i % 4).astype(float) if stat in ("var", "sd") else None
+        state = _core.stat_new(stat, 4, a.shape[1], 1)
+        expected = None
+        while expected is None:
+            for start in range(0, len(i), 1000):
+                sl = slice(start, start + 1000)
+                _core.stat_add(state, len(a[sl]), codes[sl], a[sl], None if w is None else w[sl])
+            expected = _core.stat_next(state)
+        for threads in (1, 4):
+            got = _core.stat_dense(a, stat, codes, 4, w, threads)
+            np.testing.assert_array_equal(got, expected)
+
+
+def test_native_statistic_validates_inputs():
+    a = np.ones((3, 2), order="F")
+    for bad in (a.ravel(), a.T, a.astype(np.int32), a.astype(np.dtype("f8").newbyteorder("S"))):
+        with pytest.raises(ValueError, match="matrix"):
+            _core.stat_dense(bad, "var", None, 1, None, 1)
+    for bad in (np.ones(2), np.ones((3, 1)), np.ones(3, dtype=np.int32)):
+        with pytest.raises(ValueError, match="weight"):
+            _core.stat_dense(a, "sd", None, 1, bad, 1)
+    with pytest.raises(ValueError, match="group count"):
+        _core.stat_dense(a, "var", None, 0, None, 1)
+    for bad in (np.ones(2, dtype=np.int32), np.ones(3), np.ones((3, 1), dtype=np.int32)):
+        with pytest.raises(ValueError, match="group index"):
+            _core.stat_dense(a, "max", bad, 1, None, 1)
+    for invalid in (0, 3):
+        with pytest.raises(RuntimeError, match="group index"):
+            _core.stat_dense(a, "max", np.array([1, invalid, 2], np.int32), 2, None, 1)
+
+
+@pytest.mark.parametrize("kind", ["unaligned", "row_major", "swapped", "unaligned_weights", "declined"])
 def test_conversion_stays_panel_bounded(monkeypatch, kind):
     limit = min(_core.DENSE_CHUNK, _core.block_rows(2))
     n = limit + 1
@@ -59,6 +100,10 @@ def test_conversion_stays_panel_bounded(monkeypatch, kind):
         a = np.empty((n, 2), order="F")
         w = np.ndarray(n, dtype="f8", buffer=bytearray(n * 8 + 1), offset=1)
         w.fill(1.)
+    elif kind == "declined":
+        # Simulate a dense result that exceeds the native scratch budget.
+        a = np.empty((n, 2), order="F")
+        monkeypatch.setattr(_core, "stat_dense", lambda *args: None)
     elif kind == "unaligned":
         a = np.ndarray((n, 2), dtype="f8", order="F", buffer=bytearray(n * 16 + 1), offset=1)
     elif kind == "swapped":

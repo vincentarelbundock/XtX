@@ -154,9 +154,13 @@ int xtx_stat_code(const char *name)
 #define STAT_HEAD ((sizeof(xtx_stat) + 7) / 8 * 8)
 size_t xtx_stat_size(int op, int G, int p)
 {
-    size_t cells = (size_t) G * (size_t) p, size = STAT_HEAD;
-    if (op >= XTX_STAT_VAR) size += (size_t) G * sizeof(double) + cells * sizeof(stat_cell);
-    return op == XTX_STAT_NOBS ? size : size + cells;
+    if (op == XTX_STAT_NOBS) return STAT_HEAD;
+    size_t count = op >= XTX_STAT_VAR ? sizeof(double) : 0;
+    size_t cell = op >= XTX_STAT_VAR ? sizeof(stat_cell) + 1 : 1;
+    if ((size_t)p > (SIZE_MAX-count)/cell) return SIZE_MAX;
+    size_t row = count + (size_t)p*cell;
+    if (row && (size_t)G > (SIZE_MAX-STAT_HEAD)/row) return SIZE_MAX;
+    return STAT_HEAD + (size_t)G*row;
 }
 
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out)
@@ -259,10 +263,9 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
     }
 }
 
-void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
+static void stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
 {
     int G = A->G;
-    if (m && (codes ? !xtx_codes_in_range(codes, m, G, 0) : G != 1)) xtx_error("Invalid group index.");
     if (A->count && !A->pass && !A->counted)
 	for (xtx_len i = 0; i < m; i++) A->count[codes ? codes[i] - 1 : 0] += w ? w[i] : 1;
     /* Codes and counts are shared. A column has its own accumulator and
@@ -287,6 +290,15 @@ void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx
 	else if (!A->squares) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 1);
 	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->squares > 1);
     }
+}
+
+/* A caller supplying successive panels can change codes at every
+   call. The dense path owns a single binding for all panels and passes. */
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
+{
+    if (m && (codes ? !xtx_codes_in_range(codes,m,A->G,0) : A->G != 1))
+        xtx_error("Invalid group index.");
+    stat_add(A,codes,m,X,ld,w,threads);
 }
 
 int xtx_stat_next(xtx_stat *A)
@@ -339,6 +351,51 @@ int xtx_stat_next(xtx_stat *A)
 	else A->out[g] = A->op == XTX_STAT_SD ? sqrt(v) * scale : v * scale * scale;
     }
     return 0;
+}
+
+int xtx_stat_width(int op, int G, xtx_len n, int p, int threads)
+{
+    if (!p) return 0;
+    size_t shared = xtx_stat_size(op,G,0);
+    size_t one = xtx_stat_size(op,G,1);
+    if (one > XTX_RED_MAX_BYTES) return 0;
+    size_t extra = one - shared;
+    int width = xtx_reduce_threads(threads,p,(double)n*p,0);
+    if (extra && width > (XTX_RED_MAX_BYTES-shared)/extra)
+        width = (int)((XTX_RED_MAX_BYTES-shared)/extra);
+    return width;
+}
+
+/* Whole columns need no worker merge. All workers see the same counts
+   and every column retains its serial update order, including retries. */
+int xtx_stat_dense(int op, const double *x, xtx_len n, int p, const int *codes,
+                   int G, const double *w, int threads, double na, double *out)
+{
+    if (G < 0 || p < 0 || n < 0 || (n && !G)) xtx_error("Invalid statistic dimensions.");
+    if (!p || !G) return 1;
+    int width = xtx_stat_width(op,G,n,p,threads);
+    if (!width) return 0;
+    if (n && (codes ? !xtx_codes_in_range(codes,n,G,0) : G != 1))
+        xtx_error("Invalid group index.");
+    void *mark = xtx_mark();
+    void *memory = xtx_alloc(xtx_stat_size(op,G,width),1);
+    xtx_stat *state = xtx_stat_start(memory,op,G,width,na,out);
+    for (int j = 0; j < p;) {
+        int cols = p-j < width ? p-j : width;
+        if (j) xtx_stat_columns(state,cols,out+(xtx_len)j*G);
+        do {
+            for (xtx_len i = 0; i < n;) {
+                xtx_len m = n-i;
+                if (xtx_check_interrupt && m > XTX_OUTPUT_CHUNK) m = XTX_OUTPUT_CHUNK;
+                stat_add(state,codes ? codes+i : NULL,m,x+n*j+i,n,w ? w+i : NULL,cols);
+                i += m;
+                if (xtx_check_interrupt) xtx_check_interrupt();
+            }
+        } while (xtx_stat_next(state));
+        j += cols;
+    }
+    xtx_release(mark);
+    return 1;
 }
 
 /* ------------------------------------------------------------------------
