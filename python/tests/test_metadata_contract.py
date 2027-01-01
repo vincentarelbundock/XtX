@@ -166,8 +166,49 @@ def test_group_batch_preserves_the_range_of_a_single_scale():
     Z = XtX.from_array(np.array([[2.**-200], [16.]]))
     grouped = XtX.design_groups(X, np.array([1, 2]))
     coded = grouped.codes
+    assert isinstance(coded.base, bytes) and coded.base is grouped.codes.base
+    with pytest.raises(AttributeError):
+        coded.base.dtype = np.int16
     coded.dtype = np.int16
-    scaled = np.array([[2.**900], [1.]]) * X
-    full = scaled.crossprod(Z, by=grouped)
-    assert_array_equal(full[:, 0, 0], [2.**900, 128.])
-    assert_array_equal(scaled.crossprod(Z, by=grouped, groups=[0]), full[:1])
+    assert_array_equal(grouped.codes, [1, 2])
+    for other in (1., np.nan):
+        scaled = np.array([[2.**900], [other]]) * X
+        full = scaled.crossprod(Z, by=grouped)
+        assert_array_equal(full[:, 0, 0], [2.**900, 128. * other])
+        assert_array_equal(scaled.crossprod(Z, by=grouped, groups=[0]), full[:1])
+
+
+def test_exceptional_group_keeps_other_groups_compensated():
+    X = XtX.from_blocks([dict(names=["Intercept"])], n=4)
+    by = XtX.design_groups(X, [1, 2, 2, 2])
+    w = np.array([np.nan, 2.**60, 1., -2.**60])
+    full = X.crossprod(by=by, weights=w)
+    assert_array_equal(full[:, 0, 0], [np.nan, 1.])
+    assert_array_equal(X.crossprod(by=by, weights=w, groups=[1]), full[1:])
+
+
+def test_unused_design_retains_shape_and_alignment_only():
+    def scores(X, Z, u):
+        return dict(z=Z.T @ u, s=X.T @ u)
+
+    def meat(s):
+        return dict(G=s.T @ s)
+
+    def total(X, Z, u):
+        return dict(t=np.sum(u))
+
+    X = XtX.from_array(np.array([[1.], [2.], [3.]]))
+    Z = np.full((3, 2), np.nan)
+    u = np.ones(3)
+    plan = XtX.design_compile(scores, designs=("X", "Z"), coefficients=None, rows="u")
+    # Z is the first compiled slot but the second stage never reads it.
+    step = plan.bind({"Z": Z, "X": X}, by=[1, 2, 1], then=meat)
+    assert_array_equal(step(u=u)["G"], [[20.]])
+    with pytest.raises(ValueError):
+        plan.bind({"Z": Z, "X": X})  # Z would be selectable.
+
+    # Even the sole row-count anchor can be dormant, but all rows must align.
+    step = XtX.design_prepare(total, {"X": Z, "Z": X}, coefficients=None, rows="u")
+    assert step(u=u)["t"] == 3.
+    with pytest.raises(ValueError, match="rows"):
+        XtX.design_prepare(total, {"X": X, "Z": X[::-1]}, coefficients=None, rows="u")

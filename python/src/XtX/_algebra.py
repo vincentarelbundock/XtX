@@ -699,7 +699,7 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     return _core.cross(_core_design(x), _core_design(y), w, n_threads())
 
 
-def _full_product(x, y, w, groups=()):
+def _full_product(x, y, w, groups=(), *, omit_zero=False):
     """Translate complete products to the same operations as prepared functions."""
     original = x, y, w
     if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
@@ -725,7 +725,7 @@ def _full_product(x, y, w, groups=()):
             op = "gram" if y is None else "cross"
         else:
             op = "weighted" if y is None else "mixed"
-        out = primitive(x, op, w, y, groups=groups)
+        out = primitive(x, op, w, y, groups=groups, omit_zero=omit_zero)
         if out is not None:
             if groups:
                 return grouped_product(out, x.p, x.p if y is None else y.p)
@@ -817,7 +817,7 @@ def crossprod(x, other, weights, by, groups, max_size):
         recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
     if m and cx is None and cy is None:
-        return _full_product(X, Y, w, (codes, m))
+        return _full_product(X, Y, w, (codes, m), omit_zero=groups is not None)
     out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
     return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out
 

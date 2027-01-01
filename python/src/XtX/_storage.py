@@ -64,9 +64,11 @@ def freeze_design(x, *, copies=None):
     return out
 
 
-def _dense_snapshot(x, copies):
+def _dense_snapshot(x, copies, *, active=True):
     if x.ndim != 2 or x.dtype.kind not in "biuf" or not all(x.shape):
         raise ValueError("X must be a nonempty numeric matrix.")
+    if not active:
+        return x.shape
     if np.ma.isMaskedArray(x) and np.any(np.ma.getmask(x)):
         raise ValueError("X has missing entries.")
     matrix = np.asarray(x)
@@ -76,15 +78,17 @@ def _dense_snapshot(x, copies):
     return copies[key]
 
 
-def _snapshot(X, *, copies):
-    """Validated native descriptor, row count and width. Retain no source frame."""
+def _snapshot(X, *, copies, active=True):
+    """Keep data only if a selectable result needs them. Always keep the shape."""
     x = unwrap(X)
     if isinstance(x, np.ndarray):
-        return _dense_snapshot(x, copies), *x.shape
+        return _dense_snapshot(x, copies, active=active), *x.shape
     if not isinstance(x, Design) or x._scale is not None:
         raise TypeError("Expected a plain local design or numeric matrix.")
     if not x.n or not x.p:
         raise ValueError("X must have at least one row and one column.")
+    if not active:
+        return (x.n, x.p), x.n, x.p
 
     # A single numeric term is a dense block. Its native handle validates
     # the dense range once and retains immutable bytes without a value copy.

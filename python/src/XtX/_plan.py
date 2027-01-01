@@ -105,6 +105,10 @@ class RowProgram(NamedTuple):
     results: np.ndarray
     ops: np.ndarray
 
+    def dependencies(self, records):
+        """Live design and input slots for these reductions."""
+        return _core.row_dependencies(len(self.designs), len(self.inputs), self.ops, records)
+
     def products(self, selected):
         """Number just the grouped tables used by the selected outer products."""
         records = self.results[selected, :]
@@ -116,7 +120,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), ordinary=False):
+                *, sources=(), shapes=(), ordinary=False, omit_zero=False):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -126,15 +130,17 @@ class RowProgram(NamedTuple):
 
             return execute(self.ops, matrices, tuple(get(i) for i in self.inputs), records,
                            groups, finish, sources)
-        # Keep the original slots and widths so numerical block boundaries
-        # stay fixed. A dormant column needs no double buffer.
-        if self.inputs and len(records) < len(self.results):
-            _, live = _core.row_dependencies(len(matrices), len(self.inputs), self.ops, records)
+        # Retain every slot and width so output selection cannot move
+        # numerical block boundaries. Only live operands supply data.
+        if len(records) < len(self.results):
+            active, live = self.dependencies(records)
+            if shapes:
+                matrices = tuple(x if use else shape for x, use, shape in zip(matrices, active, shapes))
             inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         extra = groups[:2] or (None, 1)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, omit_zero)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
@@ -143,18 +149,20 @@ class RowProgram(NamedTuple):
         return unpack(records, widths, levels.copy(), values)
 
 
-def primitive_matrices(matrices, op, value, threads, groups=()):
+def primitive_matrices(matrices, op, value, threads, groups=(), *, omit_zero=False):
     """A single instruction on already bound matrices."""
     if op == "quadratic":
         value = value.ravel(order="F")
     ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups,
-                                  ordinary=True)
+                                  ordinary=True, omit_zero=omit_zero)
     return None if ans is None else ans[0]
 
 
-def primitive(X, op, value, Y=None, *, groups=()):
+def primitive(X, op, value, Y=None, *, groups=(), omit_zero=False):
     matrices = _borrow((X,) if Y is None else (X, Y))
-    return None if matrices is None else primitive_matrices(matrices, op, value, n_threads(), groups)
+    if matrices is None:
+        return None
+    return primitive_matrices(matrices, op, value, n_threads(), groups, omit_zero=omit_zero)
 
 
 def decode_rows(ids):

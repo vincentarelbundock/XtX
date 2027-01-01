@@ -341,7 +341,21 @@ class _CompiledRows(NamedTuple):
         matrices and returns a dictionary of unweighted crossproducts.
         Output selection applies to the final dictionary.
         """
-        return _own_rows(X, fixed)._bind(self, by, then)
+        if then is not None and by is None:
+            raise ValueError("then requires a grouping supplied with by.")
+        slots, finish = (self.slots, None) if then is None else _finish(self, then)
+        if isinstance(X, _OwnedRows):
+            data = X if fixed is None else _OwnedRows(X, fixed)
+        else:
+            # Capture every design a later output selection can read. A
+            # second stage can leave entire first-stage tables unreachable.
+            records = self.program.results
+            if finish is not None:
+                records = records[list(finish.designs), :]
+            active, _ = self.program.dependencies(records)
+            needed = {self.designs[-1 - i] for i, use in zip(self.program.designs, active) if use}
+            data = _OwnedRows(X, fixed, needed=needed)
+        return data._bind(self, by, slots, finish)
 
 
 class _BoundStep:
@@ -372,15 +386,21 @@ def design_explain(step, outputs=None):
                 reductions=reductions, stages=step.stages)
 
 
+def _fixed_inputs(fixed):
+    if fixed is None:
+        return {}
+    if not isinstance(fixed, Mapping):
+        raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
+    return fixed
+
+
 class _OwnedRows:
     """Keep local snapshots or remote references reusable across functions."""
 
     __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor", "__orders")
 
-    def __init__(self, X, fixed, *, local=False):
-        fixed = {} if fixed is None else fixed
-        if not isinstance(fixed, Mapping):
-            raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
+    def __init__(self, X, fixed, *, local=False, needed=None):
+        fixed = _fixed_inputs(fixed)
         keys = _names(tuple(fixed), "Fixed inputs")
         if isinstance(X, _OwnedRows):
             if X.__fixed.keys() & fixed.keys():
@@ -409,7 +429,11 @@ class _OwnedRows:
 
                 self.__orders = tuple(order.snapshot() for x in matrices for order in _row_orders(x))
                 copies = {}
-                matrices, counts, widths = zip(*(_snapshot(x, copies=copies) for x in matrices))
+                if self.__unnamed and needed:
+                    needed = {"X"}
+                matrices, counts, widths = zip(*(
+                    _snapshot(x, copies=copies, active=needed is None or name in needed)
+                    for name, x in zip(names, matrices)))
                 self.__widths = dict(zip(names, widths))
                 if len(set(counts)) != 1:
                     raise ValueError("All designs must have the same number of rows.")
@@ -424,7 +448,7 @@ class _OwnedRows:
     def n(self):
         return self.__n
 
-    def _bind(self, plan, by, then):
+    def _bind(self, plan, by, slots, finish):
         names = ("X",) if self.__unnamed and len(plan.designs) == 1 else plan.designs
         if self.__designs.keys() != set(names) or self.__fixed.keys() != set(plan.fixed):
             raise ValueError("Supply exactly the declared design and fixed input names.")
@@ -434,9 +458,8 @@ class _OwnedRows:
         selected_designs = tuple(matrices[-1 - i] for i in program.designs)
         dynamic = plan.coefficients + plan.rows
         grouped = by is not None
-        if then is not None and not grouped:
-            raise ValueError("then requires a grouping supplied with by.")
-        slots, finish = (plan.slots, None) if then is None else _finish(plan, then)
+        shapes = () if self.__anchor is not None else tuple(
+            (self.n, self.__widths[names[-1 - i]]) for i in program.designs)
         labels = tuple(slots)
         aliases = len(set(slots.values())) < len(labels)
         groups = ()
@@ -456,8 +479,11 @@ class _OwnedRows:
                     if isinstance(by, str):
                         raise ValueError("Supply a grouping vector without missing values.")
                     codes, count, levels = _by_codes(by, self, self.__orders)
-                widths = tuple(self.__widths[names[-1 - i]] for i in program.designs)
-                groups = (codes, int(count), levels, widths)
+                groups = (codes, int(count), levels, tuple(p for _, p in shapes))
+        elif self.__anchor is None:
+            from ._groups import _check_orders
+
+            _check_orders(self.__orders, self.n)
         keys = ("keys",) if grouped and finish is None else ()
 
         def select(outputs):
@@ -477,7 +503,7 @@ class _OwnedRows:
             # All declared row owners must agree, including unused inputs.
             sources = () if self.__anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish, sources=sources)
+                                     unique, groups, finish, sources=sources, shapes=shapes)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")
@@ -501,13 +527,8 @@ class _OwnedRows:
         a = _column(value, self.n, name)
         return _freeze(a) if freeze else a
 
-    def _prepare(self, fun, coefficients, rows, by, then):
-        plan = design_compile(fun, tuple(self.__designs), coefficients, tuple(self.__fixed), rows)
-        return self._bind(plan, by, then)
-
-
-def _own_rows(X, fixed):
-    return X if isinstance(X, _OwnedRows) and fixed is None else _OwnedRows(X, fixed)
+    def _declarations(self):
+        return tuple(self.__designs), tuple(self.__fixed)
 
 
 def design_own(X, fixed=None):
@@ -547,8 +568,9 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         with the same connection, source and rows. A design_own snapshot
         can be reused across bindings.
     fixed : mapping, optional
-        Argument names mapped to numeric row vectors. Local designs and
-        fixed inputs are snapshotted. For DuckDB, use numeric column names
+        Argument names mapped to numeric row vectors. Snapshot local fixed
+        inputs and every design used by a selectable result. All supplied
+        designs must align. For DuckDB, use numeric column names
         or direct column references and keep the source available.
     coefficients, rows : str or sequence of str
         Dynamic coefficient and row arguments. Supply one-dimensional
@@ -580,4 +602,12 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})
         result = step(b=[0., 0.])
     """
-    return _own_rows(X, fixed)._prepare(fun, coefficients, rows, by, then)
+    if isinstance(X, _OwnedRows):
+        if fixed is not None:
+            X, fixed = _OwnedRows(X, fixed), None
+        designs, keys = X._declarations()
+    else:
+        designs = tuple(X) if isinstance(X, Mapping) else ("X",)
+        keys = tuple(_fixed_inputs(fixed))
+    plan = design_compile(fun, designs, coefficients, keys, rows)
+    return plan.bind(X, fixed, by=by, then=then)

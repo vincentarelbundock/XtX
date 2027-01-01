@@ -3646,7 +3646,7 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, status, G, ordinary;
+    int nd, nc, nodes, nr, threads, status, G, ordinary, omit_zero;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
@@ -3659,7 +3659,7 @@ static void do_rows(void *v)
     rows_job *a = v;
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
                                 a->nr, a->results, a->out, a->threads,
-                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->ordinary));
+                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->omit_zero));
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3782,9 +3782,9 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oip", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oipp", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &job.ordinary)) return NULL;
+                          &groups, &job.G, &job.ordinary, &job.omit_zero)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3806,7 +3806,13 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             if (!x) goto done;
             d->validated = 1;
         }
-        if (PyArray_Check(x)) {
+        if (PyTuple_CheckExact(x)) {
+            /* Dormant slot. xtx_reduce_rows rejects a live slot without
+               data, but still uses these dimensions for its row budget. */
+            Py_ssize_t n;
+            if (!PyArg_ParseTuple(x, "ni", &n, &d->p)) goto done;
+            d->n = n;
+        } else if (PyArray_Check(x)) {
             PyArrayObject *a = as_array(x, NPY_FLOAT64, 1, 2);
             if (!a || hold(&refs, a) < 0) goto done;
             if (PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) > INT_MAX) goto done;
