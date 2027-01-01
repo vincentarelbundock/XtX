@@ -482,9 +482,33 @@ static PyArrayObject *immutable_view(PyArrayObject *a, int ndim, npy_intp *dims,
     return view;
 }
 
+/* Only immutable, contiguous buffers have reusable scans. Keep the
+   proof with its byte owner and numeric interpretation, independent of
+   any one design, slot number, encoding or row view. */
+typedef struct {
+    PyObject_HEAD
+    PyObject *owner;
+    int type;
+    xtx_scan facts;
+} buffer_scan;
+
+static void scan_dealloc(PyObject *self)
+{
+    Py_XDECREF(((buffer_scan *) self)->owner);
+    Py_TYPE(self)->tp_free(self);
+}
+
+static PyTypeObject ScanType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "XtX._core.BufferScan",
+    .tp_basicsize = sizeof(buffer_scan),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_dealloc = scan_dealloc,
+};
+
 typedef struct {
     PyArrayObject *array;  /* held in the native terms */
-    xtx_scan scan;
+    buffer_scan *scan;
     int owned;
     int domain;            /* legal code count, independent of contrast width */
 } input_buffer;
@@ -499,6 +523,7 @@ typedef struct {
 
 static void design_free(design *D)
 {
+    if (D->buffers) for (int i = 0; i < D->nvar; i++) Py_XDECREF(D->buffers[i].scan);
     PyMem_Free(D->buffers);
     PyMem_Free(D->S.t);
     D->S.t = NULL;
@@ -776,19 +801,50 @@ static void design_dealloc(PyObject *self)
     Py_TYPE(self)->tp_free(self);
 }
 
+/* Supply or receive one scan handle per slot. No host-provided numbers
+   are trusted. Recheck the exact byte owner and dtype on every binding.
+   Shape and encoding can change because facts describe the full buffer. */
+static int design_scans(design *D, PyObject *scans)
+{
+    if (scans && (!PyList_CheckExact(scans) || PyList_GET_SIZE(scans) < D->nvar)) {
+        PyErr_SetString(PyExc_TypeError, "Expected one validation slot per design variable");
+        return -1;
+    }
+    for (int i = 0; i < D->nvar; i++) {
+        input_buffer *b = &D->buffers[i];
+        PyObject *old = scans ? PyList_GET_ITEM(scans, i) : Py_None;
+        if (old != Py_None) {
+            buffer_scan *s = (buffer_scan *) old;
+            if (!b->owned || Py_TYPE(old) != &ScanType || s->owner != PyArray_BASE(b->array)
+                    || s->type != PyArray_TYPE(b->array)) {
+                PyErr_SetString(PyExc_ValueError, "Validation does not belong to this input buffer");
+                return -1;
+            }
+            b->scan = (buffer_scan *) Py_NewRef(old);
+        } else if (b->owned) {
+            b->scan = (buffer_scan *) ScanType.tp_alloc(&ScanType, 0);
+            if (!b->scan) return -1;
+            b->scan->owner = Py_NewRef(PyArray_BASE(b->array));
+            b->scan->type = PyArray_TYPE(b->array);
+            if (scans && PyList_SetItem(scans, i, Py_NewRef(b->scan)) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
 static PyObject *design_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
     Py_ssize_t n;
     int p;
-    PyObject *terms;
+    PyObject *terms, *scans = NULL;
     if (kwargs && PyDict_GET_SIZE(kwargs)) { PyErr_SetString(PyExc_TypeError, "Design(n, p, terms)"); return NULL; }
-    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
+    if (!PyArg_ParseTuple(args, "niO|O", &n, &p, &terms, &scans)) return NULL;
     py_design *self = (py_design *) type->tp_alloc(type, 0);
     if (!self) return NULL;
     PyObject *cache = PyDict_New();
     int status = cache ? design_build(&self->D, n, p, terms, cache) : -1;
     Py_XDECREF(cache);
-    if (status < 0) { Py_DECREF(self); return NULL; }
+    if (status < 0 || design_scans(&self->D, scans) < 0) { Py_DECREF(self); return NULL; }
     return (PyObject *) self;
 }
 
@@ -973,11 +1029,12 @@ static PyObject *py_struct_ok(PyObject *self, PyObject *args)
     if (!scans) { PyErr_NoMemory(); goto fail; }
     /* Keep the shared cache under the GIL. The kernel only writes to
        call-local scans while other threads can use the same design. */
-    for (int i = 0; i < D->nvar; i++) scans[i] = D->buffers[i].scan;
+    for (int i = 0; i < D->nvar; i++)
+        if (D->buffers[i].scan) scans[i] = D->buffers[i].scan->facts;
     ok_job job = {&D->S, cap, scans, 0};
     if (run_core(do_ok, &job) < 0) goto fail;
     for (int i = 0; i < D->nvar; i++)
-        if (D->buffers[i].owned && scans[i].state) D->buffers[i].scan = scans[i];
+        if (D->buffers[i].scan && scans[i].state) D->buffers[i].scan->facts = scans[i];
     ok = job.ok;
     PyMem_Free(scans);
     return PyLong_FromLong(ok);
@@ -4287,7 +4344,8 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *m = PyModule_Create(&module);
     if (!m) return NULL;
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
-    if (!max_cells || PyType_Ready(&DesignType) < 0 || PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
+    if (!max_cells || PyType_Ready(&ScanType) < 0 || PyType_Ready(&DesignType) < 0 ||
+        PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
         PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
         PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {

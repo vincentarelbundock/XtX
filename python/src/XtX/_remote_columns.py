@@ -852,21 +852,26 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
 
 
 def column_stack(tup: Any) -> Any:
-    """Columns side by side: :func:`numpy.column_stack` for remote columns.
+    """Place columns side by side, preserving the structure of local designs.
 
-    With a :class:`RemoteColumn` or a remote design (scaled or not) in ``tup``, all must be columns of the same
-    design: the result is a lazy column with the columns of each, in order, and nothing is read.  Without one, this
-    is ``np.column_stack(tup)``, which gives a design in memory by its dense matrix.  (A function rather than
-    ``np.column_stack`` itself, which would read the values.)
+    With a local design, numeric vectors and matrices become numeric blocks.
+    Factor encodings and their membership arrays remain separate. Row indexes
+    must agree when supplied. The result has no source data or formula.
+    The input arrays can share storage, as with :func:`from_array`. Use
+    ``np.column_stack`` to request an ordinary dense matrix.
+
+    With a :class:`RemoteColumn` or remote design, all inputs must be
+    columns of the same remote design. The result is a lazy column and
+    nothing is read. For arrays alone this is ``np.column_stack(tup)``.
 
     Parameters
     ----------
-    tup : sequence of RemoteColumn, RemoteDesign, RemoteScaled, or of array_like
-        Vectors, matrix columns and designs.
+    tup : sequence of columns, designs or array_like
+        Vectors, matrices and designs in output order.
 
     Returns
     -------
-    RemoteColumn or numpy.ndarray
+    Design, DesignColumns, RemoteColumn or numpy.ndarray
 
     Examples
     --------
@@ -892,7 +897,9 @@ def column_stack(tup: Any) -> Any:
 
     xs = [unwrap(x) for x in tup]
     if not any(isinstance(x, RemoteColumn) or _is_design(x) for x in xs):
-        return np.column_stack(xs)
+        from ._blocks import _column_stack
+
+        return _column_stack(xs)
     # Repeated designs share their factor projection and its column names.
     projected = {}
     cols = []

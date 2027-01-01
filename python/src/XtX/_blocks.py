@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from itertools import groupby
 from operator import index as integer
 
 import numpy as np
 
-from ._design import Design
+from ._design import Design, _LocalMatrix
 from ._numpy import floats
 from ._storage import _view
-from ._structure import Builder, _immutable
+from ._structure import Builder, Component, Structure, Term, _byte_backed, _immutable
 
 
 def _runs(positions, width):
@@ -250,3 +251,110 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     if orders:
         result._inherit_orders(orders, index if len(index) != n else None)
     return result
+
+
+def _numeric(a, names, *, owned=False):
+    """Keep an aligned float64 block, sharing payloads but not array metadata."""
+    if owned or _byte_backed(a) or not (a.flags.f_contiguous and a.flags.aligned):
+        a, owned = _immutable(a), True
+    else:
+        a = a.view()
+    return Component("n", 0, "", names, values=a, borrowed=not owned, dtypes=[a.dtype] * len(names))
+
+
+def _parts(d, scale):
+    """Use the same product order as the source matrix, including outer scales."""
+    if d._structure is None:
+        terms = [Term(0, d.columns, [_numeric(d._dense, d.columns, owned=not d._shared)])] if d.p else []
+    else:
+        terms = d._structure.terms
+    if scale is None:
+        yield from terms
+        return
+    multiplier = _numeric(scale[:, None], [""])
+    for t in terms:
+        # Formulaic multiplies multi-column and scalar components separately.
+        # Appending a scalar to a mixed term could change the rounded value
+        # or make an implicit zero multiply an overflow. Resolve only that
+        # term, in its original order, before applying the row multiplier.
+        mixed = len({len(c.names) == 1 for c in t.components}) > 1
+        if mixed or len(t.components) >= 31:  # SMAXC - 1 in the core
+            block = replace(d._structure, terms=[replace(t, off=0)], names=t.names, spec=None)
+            a = Design(structure=block).to_numpy()
+            a *= scale[:, None]
+            yield Term(t.off, t.names, [_numeric(a, t.names, owned=True)])
+        else:
+            yield Term(t.off, t.names, [*t.components, multiplier])
+
+
+def _column_stack(xs):
+    """Bind existing blocks to one position space without expanding their columns."""
+    from ._algebra import DesignColumns, _subset
+    from ._groups import _check_orders, _row_orders
+
+    design = next((x for x in xs if isinstance(x, _LocalMatrix)), None)
+    if design is None:
+        return np.column_stack(xs)
+    n = design.n
+    orders = tuple(o for x in xs for o in _row_orders(x))
+    _check_orders(orders, n)
+    parents = [x._parent if isinstance(x, DesignColumns) else x for x in xs]
+    selected = [] if any(x is not d for x, d in zip(xs, parents)) else None
+    # An outer scale common to every supplied block can stay outside.
+    common = getattr(parents[0], "_scale", None)
+    if common is not None and not all(isinstance(d, Design) and d._scale is not None
+                                      and _view(d._scale) == _view(common) for d in parents):
+        common = None
+
+    names, terms = [], []
+    for x, parent in zip(xs, parents):
+        if isinstance(parent, Design):
+            width = parent.p
+            if parent.n != n:
+                raise ValueError("Every block must have the same number of rows.")
+            columns = x._cols if x is not parent else None
+            parts = _parts(parent, None if common is not None else parent._scale)
+        else:
+            # A sum of designs has no product decomposition. Resolve only
+            # that operand, leaving every other input in its own layout.
+            a = floats(x, "column_stack()")
+            if a.ndim == 1:
+                a = a[:, None]
+            if a.ndim != 2 or a.shape[0] != n:
+                raise ValueError("Every block must have the same number of rows.")
+            width, columns = a.shape[1], None
+            labels = getattr(x, "columns", None)
+            if labels is None and width == 1 and getattr(x, "name", None) is not None:
+                labels = [x.name]
+            if labels is None:
+                labels = [f"x{j}" for j in range(len(names), len(names) + width)]
+            labels = list(map(str, labels))
+            c = _numeric(a, labels, owned=isinstance(x, (_LocalMatrix, list, tuple)) or np.ma.isMaskedArray(x))
+            parts = [Term(0, labels, [c])] if width else []
+        if selected is not None:
+            selected.append(len(names) + (np.arange(width) if columns is None else columns))
+        for t in parts:
+            terms.append(Term(len(names), list(t.names), t.components))
+            names.extend(t.names)
+
+    # Slot numbers are local to each input. Rebase by live buffer view
+    # and code domain, never by equal values, equal labels, or slot number.
+    bindings, components = {}, {}
+
+    def bind(c):
+        if id(c) not in components:
+            factor = c.kind == "f"
+            a = c.codes if factor else c.values
+            key = (c.kind, _view(a), c.nrc if factor else None, c.borrowed)
+            v, held = bindings.setdefault(key, (len(bindings), a))
+            components[id(c)] = replace(c, var=v, **({"codes": held} if factor else {"values": held}))
+        return components[id(c)]
+
+    bound = [replace(t, components=[bind(c) for c in t.components]) for t in terms]
+    sources = {id(b.array): b for d in parents if isinstance(d, Design) and d._structure is not None
+               for b in d._structure.buffers.values()}
+    shared = {v: sources[id(a)] for v, a in bindings.values() if id(a) in sources}
+    out = Design(structure=Structure(bound, names, n, len(bindings), spec=None, index=None, buffers=shared))
+    out._inherit_orders(orders)
+    out._scale = common
+    return out if selected is None else _subset(out, np.concatenate(selected))

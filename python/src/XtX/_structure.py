@@ -157,9 +157,11 @@ class _Block(NamedTuple):
     inputs: tuple[tuple[_Slot, _Encoding | None], ...]  # ordered row product, empty for a constant
 
 
-class _Buffer(NamedTuple):
+@dataclass(eq=False)
+class _Buffer:
     array: np.ndarray
     borrowed: bool
+    scan: Any = field(default=None, repr=False)  # opaque, only for immutable bytes
 
 
 class Schema(NamedTuple):
@@ -237,7 +239,7 @@ class Structure:
     context: Any = None  # the extra names of the formula, which D.column() expressions see
 
     schema: Schema | None = field(default=None, repr=False)
-    buffers: dict[int, _Buffer] = field(init=False, repr=False)
+    buffers: dict[int, _Buffer] = field(default_factory=dict, repr=False)
     borrowed: bool = field(init=False)
 
     def __post_init__(self):
@@ -247,7 +249,7 @@ class Structure:
             self.index = _immutable(self.index)
         if self.kept is not None and not _byte_backed(self.kept):
             self.kept = _immutable(self.kept)
-        self.buffers = {}
+        previous, self.buffers = self.buffers, {}
         sources = {}
         for t in self.terms:
             for c in t.components:
@@ -259,7 +261,10 @@ class Structure:
                     sources[v] = a
                     if not c.borrowed and not _byte_backed(a):
                         a = _immutable(a)
-                    self.buffers[v] = _Buffer(a, c.borrowed)
+                    old = previous.get(v)
+                    if old is None or a is not old.array or c.borrowed != old.borrowed:
+                        old = _Buffer(a, c.borrowed)
+                    self.buffers[v] = old
                 buf = self.buffers[v]
                 if a is not sources[v] and a is not buf.array:
                     raise ValueError("One variable cannot bind different input buffers.")
@@ -273,6 +278,19 @@ class Structure:
     def core(self, rows=None):
         return self.schema.core(self.buffers, rows)
 
+    def native(self):
+        """Keep numerical facts with the buffers shared across descriptors."""
+        from . import _core
+
+        scans = [None] * self.nvar
+        for v, buf in self.buffers.items():
+            scans[v] = buf.scan
+        descriptor = _core.Design(self.n, len(self.names), self.core(), scans)
+        for v, buf in self.buffers.items():
+            if not buf.borrowed:
+                buf.scan = scans[v]
+        return descriptor
+
     def map_buffers(self, transform, **metadata):
         """Gather or capture each input once. The result owns its buffers."""
         arrays = {v: transform(b) for v, b in self.buffers.items()}
@@ -284,11 +302,16 @@ class Structure:
 
         return self.map_components(mapped, **metadata)
 
+    def __getstate__(self):
+        # Terms already contain the arrays. Native scans belong only to
+        # the current immutable bindings and must not cross serialization.
+        return dict(self.__dict__, buffers={})
+
     def __setstate__(self, state):
         if not isinstance(state.get("schema"), Schema):
             raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
         # Pickling an array need not preserve its immutable backing.
-        self.__dict__.update(state)
+        self.__dict__.update(state, buffers={})
         self.__post_init__()
 
     def map_components(self, transform, **metadata):

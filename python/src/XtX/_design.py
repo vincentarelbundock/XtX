@@ -506,7 +506,7 @@ class Design(_LocalMatrix):
         """The design as the kernels read it, checked when it is made."""
         core = self._cache.get("core")
         if core is None:
-            core = _core.Design(self.n, self.p, self._structure.core())
+            core = self._structure.native()
             self._cache["core"] = core
         return core
 

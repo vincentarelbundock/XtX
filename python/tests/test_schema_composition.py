@@ -81,3 +81,123 @@ def test_explicit_group_order_complete_domain_and_row_gather():
 def test_invalid_encoding(block):
     with pytest.raises(ValueError, match="encoding"):
         XtX.from_blocks([dict(names=["a"], **block)], n=2)
+
+
+def test_column_stack_reuses_blocks_without_expanding(monkeypatch):
+    g = np.array([2, 0, 1, 0])
+    x = np.arange(4.)
+    d = XtX.from_blocks([dict(names=["g1", "g2"], codes=g, positions=[1, 2])], n=4)
+    z = np.asfortranarray([[2., 3.], [1., 4.], [0., 1.], [2., -1.]])
+    expected = np.column_stack([g == 1, g == 2, z, x, g == 1, g == 2])
+    with monkeypatch.context() as m:
+        def fail(*args, **kwargs):
+            pytest.fail("Unexpected dense conversion of encoded columns")
+
+        m.setattr(XtX.Design, "to_numpy", fail)
+        out = XtX.column_stack([d, z, x, d])
+    assert isinstance(out, XtX.Design)
+    assert [(s.kind, s.width) for s in out._structure.schema.slots] == [("f", 3), ("n", 2), ("n", 1)]
+    assert out._structure.buffers[0].array is d._structure.buffers[0].array
+    assert np.shares_memory(z, out._structure.buffers[1].array)
+    np.testing.assert_array_equal(np.asarray(out), expected)
+    np.testing.assert_array_equal(out.crossprod(), expected.T @ expected)
+    np.testing.assert_array_equal(np.asarray(out[[1, 0, 1]]), expected[[1, 0, 1]])
+    z[0, 1] = np.nan
+    assert not out.structured and np.isnan(np.asarray(out)[0, 3])
+    assert isinstance(XtX.column_stack([x, x]), np.ndarray)
+    assert isinstance(np.column_stack([d, x]), np.ndarray)
+
+
+def test_column_stack_selection_repeats_group_alignment_and_mask():
+    left = XtX.from_array(np.arange(8.).reshape(4, 2))
+    right = XtX.from_array(np.arange(8., 16.).reshape(4, 2))
+    group = XtX.design_groups(right, np.array([1, 2, 1, 2]))
+    rows = [3, 2, 1, 0]
+    out = XtX.column_stack([left[:, [1, 1, 0]], right])
+    ref = np.column_stack([np.asarray(left)[:, [1, 1, 0]], np.asarray(right)])
+    np.testing.assert_array_equal(np.asarray(out), ref)
+    np.testing.assert_array_equal(out.T @ out, ref.T @ ref)
+    np.testing.assert_array_equal(out @ np.arange(5.), ref @ np.arange(5.))
+    sub = pickle.loads(pickle.dumps(out[rows]))
+    np.testing.assert_array_equal(np.asarray(sub), ref[rows])
+    with pytest.raises(ValueError, match="same rows"):
+        group._check_design(sub)
+    with pytest.raises(ValueError, match="same rows"):
+        XtX.column_stack([right, sub])
+    masked = np.ma.array(np.arange(4), mask=[False, True, False, False])
+    np.testing.assert_array_equal(np.asarray(XtX.column_stack([left, masked]))[:, 2], [0., np.nan, 2., 3.])
+
+
+def test_column_stack_names_and_row_labels():
+    data = pd.DataFrame({"x": np.arange(4.)}, index=list("abcd"))
+    d = XtX.from_array(data)
+    out = XtX.column_stack([d, data.x.rename("x2")])
+    assert out.columns == ["x", "x2"] and out.index.equals(data.index)
+    with pytest.raises(ValueError, match="indexes"):
+        XtX.column_stack([d, data.x.iloc[::-1]])
+    with pytest.raises(ValueError, match="same number"):
+        XtX.column_stack([d, np.arange(5.)])
+
+
+def test_column_stack_scaled_terms_preserve_rounding_and_nonfinite_zeros():
+    x = np.array([1e308, 1., 2., 3., 1e-300])
+    g = np.array([2, 1, 0, 1, 0])
+    d = XtX.from_blocks([dict(names=["g1", "g2"], codes=g, positions=[1, 2]),
+                         dict(names=["xg1", "xg2"], codes=g, positions=[1, 2], values=[x])], n=5)
+    scale = np.array([2., np.inf, np.nan, -1., 1e-100])
+    ref = np.column_stack([g == 1, g == 2, (g == 1)*x, (g == 2)*x])
+    with np.errstate(invalid="ignore", over="ignore", under="ignore"):
+        out = XtX.column_stack([d * scale, x])
+        expected = np.column_stack([ref * scale[:, None], x])
+        np.testing.assert_array_equal(np.asarray(out), expected)
+        np.testing.assert_array_equal(out.T @ np.ones(5), expected.T @ np.ones(5))
+        out = XtX.column_stack([d * scale, d * scale])
+        assert out._scale is not None
+        np.testing.assert_array_equal(np.asarray(out), np.tile(expected[:, :4], (1, 2)))
+
+
+def test_mixed_descriptors_share_only_private_scans():
+    from XtX._storage import freeze_design
+
+    x = np.arange(5.)
+    g = np.array([2, 0, 1, 0, 2])
+    z = np.frombuffer((x + 1).tobytes())
+    d = XtX.from_blocks([dict(names=["g1", "g2"], codes=g, positions=[1, 2]),
+                         dict(names=["x"], values=[x]), dict(names=["z"], values=[z])], n=5)
+    joined = XtX.column_stack([XtX.from_array(np.ones((5, 1))), d])
+    captured = freeze_design(d)
+    assert d.structured and joined.structured and captured.structured
+    for v in (0, 2):
+        buf = d._structure.buffers[v]
+        assert buf.scan is not None
+        assert captured._structure.buffers[v] is buf
+        assert joined._structure.buffers[v + 1] is buf
+    assert d._structure.buffers[1].scan is None
+    assert joined._structure.buffers[2].scan is None
+    assert captured._structure.buffers[1].scan is not None
+    x[0] = np.nan
+    assert not d.structured and not joined.structured and captured.structured
+    gathered = captured[[4, 1, 4]]
+    for new in (gathered, pickle.loads(pickle.dumps(captured))):
+        assert all(b.scan is None for b in new._structure.buffers.values())
+        assert new.structured
+        assert all(b.scan is not None for b in new._structure.buffers.values())
+    x[0] = 0.
+    assert d.structured and joined.structured
+
+
+def test_native_proofs_reject_changed_owner_dtype_or_borrowing():
+    from XtX import _core
+
+    a = np.frombuffer(np.arange(4.).tobytes())
+    checks = [None]
+    native = _core.Design(4, 1, [(0, 1, [("n", 0, a)])], checks)
+    assert _core.struct_ok(native, _core.TABLE_CAP) and checks[0] is not None
+    for other in (np.frombuffer(a.tobytes()), a.copy()):
+        with pytest.raises(ValueError, match="Validation"):
+            _core.Design(4, 1, [(0, 1, [("n", 0, other)])], checks)
+    codes = np.frombuffer(a.base, dtype=np.int32)
+    with pytest.raises(ValueError, match="Validation"):
+        _core.Design(8, 1, [(0, 1, [("f", 0, codes, np.ones((1, 1)))])], checks)
+    with pytest.raises(ValueError, match="Validation"):
+        _core.Design(4, 1, [(0, 1, [("n", 0, a)])], [object()])
