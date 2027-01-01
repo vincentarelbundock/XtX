@@ -1140,12 +1140,13 @@ xtx_p_quad <- function(x, V) {
         ## Preserve the structured kernel's cancellation of skew-symmetric
         ## entries before multiplication when V is nonsymmetric.
         if (!is.null(st) && xtx_safe_product(V)) {
-            q <- if (xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) {
+            if (xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) {
                 return(.Call(C_xtx_jac_quad, J, NULL, V, NULL, design_threads()))
-            } else if (xtx_struct_ok(st$design)) {
-                xtx_struct_quad(st$design, V)
             }
-            if (!is.null(q) && xtx_all_finite(q)) return(q)
+            if (xtx_struct_ok(st$design)) {
+                q <- xtx_struct_quad(st$design, V)
+                if (!is.null(q) && xtx_all_finite(q)) return(q)
+            }
         }
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
         q <- .Call(C_xtx_jac_quad, J, NULL, V, if (is.null(g)) NULL else g$first, design_threads())

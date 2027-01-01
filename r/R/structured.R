@@ -2,12 +2,10 @@
 ##
 ## Term t of the design has X_t[i, colmap_t[u, k]] = N_t(i)[u] C_t[F_t(i), k],
 ## with F_t(i) the combined level of its factors, N_t(i) the products of its
-## numerics and C_t the Kronecker product of its contrasts. Products with the
-## design are sums of N's within levels (computed in C), followed by small
-## dense products with the C_t (here). Used only when every input is finite
-## and no product can overflow; the results then agree with the dense
-## computation up to rounding. Option `xtx.structured = FALSE`
-## turns these kernels off (the row kernels are used instead).
+## numerics and C_t the Kronecker product of its contrasts.
+## The C kernels can sum within levels and apply the contrasts separately
+## when the input ranges permit. Option `xtx.structured = FALSE` forces
+## the general row kernels.
 
 ## The eligibility verdict depends on the whole design. Its component
 ## scans belong to individual immutable buffers in the native frame.
