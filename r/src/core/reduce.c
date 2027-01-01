@@ -1897,8 +1897,16 @@ static int dense_projection(const xtx_row_design *d, const double *b, int k,
         for (int t = 0; t < p; t++) magnitude += maxima[t]*fabs(beta.real[t]);
         if (!magnitude) continue;
         long double bound = (p+2.)*DBL_EPSILON*magnitude;
-        for (int i = 0; i < n; i++) if (!xtx_dot_accepted(z[i],bound))
-            z[i] = exact_projection(d,NULL,p,&beta,0,i);
+        /* The same acceptance interval applies to every row. With
+           regular operands and p <= INT_MAX, a nonzero bound exceeds
+           DBL_MIN and is smaller than one ulp at DBL_MAX. A strict
+           comparison is conservative even if the cast rounds down. */
+        double cutoff = (double)(bound/XTX_DOT_RELATIVE);
+        for (int i = 0; i < n; i++) {
+            double value = fabs(z[i]);
+            if (!(value > cutoff && value < DBL_MAX))
+                z[i] = exact_projection(d,NULL,p,&beta,0,i);
+        }
     }
     xtx_release(mark);
     return 1;

@@ -140,10 +140,11 @@ static inline void xtx_dot_operands(const double **a, const double **b, const do
    remaining room to overflow. Half of sqrt(eps) leaves slack for the
    distinction between the reported and true magnitudes, and rounding
    the bound itself. Subnormal candidates go to exact arithmetic. */
+#define XTX_DOT_RELATIVE (0.5*sqrt(DBL_EPSILON))
 static inline int xtx_dot_accepted(double value, long double bound)
 {
     double z = fabs(value);
-    return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < (0.5*sqrt(DBL_EPSILON))*z;
+    return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < XTX_DOT_RELATIVE*z;
 }
 
 /* The risk sum and the high sum follow the same merge tree.
