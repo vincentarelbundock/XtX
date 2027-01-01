@@ -56,8 +56,11 @@ static SEXP group_keys(keycols K, int n)
     int *ids = INTEGER(map), *first;
     /* Missing or zero-based codes still group by their exact bits. */
     R_xlen_t U = -2;
-    if (n && K.nint && !K.ndbl)
-	U = xtx_code_groups(K.nint, K.ic, K.levels, n, n, &ids, &first);
+    if (n && K.nint && !K.ndbl) {
+        xtx_partition *axes = (xtx_partition *) R_alloc(K.nint,sizeof(*axes));
+        for (int j = 0; j < K.nint; j++) axes[j] = xtx_group_membership(K.ic[j],n,K.levels[j],0);
+        U = xtx_code_groups(K.nint,axes,n,n,&ids,&first,NULL);
+    }
     if (U == -2) U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, n, ids, &first);
     SEXP fst = PROTECT(allocVector(INTSXP, U));
     if (U > 0) memcpy(INTEGER(fst), first, sizeof(int) * (size_t) U);

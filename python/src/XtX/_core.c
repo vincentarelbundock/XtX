@@ -1184,28 +1184,25 @@ typedef struct {
 static xtx_len factor_groups(const sctx *S, int **ids, int **first)
 {
     if (S->n <= 1 || S->n > INT_MAX) return 0;
-    const int *codes[SMAXC];
-    int levels[SMAXC], k = 0, size = 1;
+    xtx_partition axes[SMAXC];
+    int k = 0;
     for (int t = 0; t < S->nt; t++) {
         const sterm *T = &S->t[t];
         if (T->nn) return 0;
         for (int f = 0; f < T->nf; f++) {
-            int L = T->nrc[f], j = 0;
-            if (T->adj[f] || L < 1) return 0;
-            while (j < k && codes[j] != T->code[f]) j++;
-            if (j < k) {
-                if (levels[j] != L) return 0;
-                continue;
-            }
-            if (k == SMAXC || size > S->n / 2 / L) return 0;
-            size *= L;
-            codes[k] = T->code[f];
-            levels[k++] = L;
+            xtx_partition axis = xtx_membership(T,f,S->n);
+            int j = 0;
+            while (j < k && !xtx_same_partition(axes[j],axis)) j++;
+            if (j < k) continue;
+            if (k == SMAXC || axis.domain < 1) return 0;
+            axes[k++] = axis;
         }
     }
     if (!k) return 0;
-    *ids = xtx_alloc(S->n, sizeof(int));
-    return xtx_code_groups(k, codes, levels, S->n, size, ids, first);
+    int size = xtx_grid_size(k,axes,(int)S->n/2);
+    if (!size) return 0;
+    *ids = xtx_alloc(S->n,sizeof(int));
+    return xtx_code_groups(k,axes,(int)S->n,size,ids,first,NULL);
 }
 
 static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int threads, double *q)

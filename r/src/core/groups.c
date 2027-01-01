@@ -672,24 +672,27 @@ xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *c
     return U;
 }
 
-/* Group 1-based integer codes in first-appearance order. Use a direct
-   lookup if the product of levels fits cap, otherwise hash as above.
-   Supply n ints at *ids for row ids. With *ids NULL the product must
-   fit and the returned ids index the full grid, first factor fastest.
-   Return -1 on exceeding cap or -2 for a code outside a direct lookup.
-   Hashing compares raw integers and does not require in-range codes. */
-xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n,
-                        int cap, int **ids, int **first)
+/* Group equal levels in first-appearance order. For a per-row map
+   supply n ints at *ids and NULL for span. For a compact map, span
+   receives the size of the first-axis-fastest grid, or n for raw row
+   IDs. Hashing treats codes as keys, including out-of-domain codes.
+   Return -1 on exceeding cap or -2 for an invalid grid index. */
+xtx_len xtx_code_groups(int k, const xtx_partition *axes, int n, int cap,
+                        int **ids, int **first, int *span)
 {
     if (k < 1 || cap < 1 || cap > n) xtx_error("invalid number of cells");
-    xtx_partition *axes = xtx_alloc(k,sizeof(*axes));
-    for (int j = 0; j < k; j++) axes[j] = xtx_group_membership(codes[j],n,levels[j],0);
+    for (int j = 0; j < k; j++) if (axes[j].n != n) xtx_error("invalid factor length");
     int size = xtx_grid_size(k,axes,cap);
-    /* When the Cartesian product fits the search range, level codes
-       provide a collision-free index. Allocate ids only for seen cells. */
+    if (span) {
+        *span = size ? size : n;
+        *ids = *span < n ? NULL : xtx_alloc(n,sizeof(int));
+    }
     int *map = *ids;
-    if (!size && !map) xtx_error("cell table exceeds capacity");
-    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, cap, map, first);
+    if (!size) {
+        const int **codes = xtx_alloc(k,sizeof(*codes));
+        for (int j = 0; j < k; j++) codes[j] = axes[j].codes;
+        return xtx_group_rows(k,codes,0,NULL,n,cap,map,first);
+    }
     int m = 0, *slot = (int *) xtx_alloc(size, sizeof(int)), *rows = (int *) xtx_alloc(size, sizeof(int));
     memset(slot, 0, size * sizeof(int));
     for (int i = 0; i < n; i++) {

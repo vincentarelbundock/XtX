@@ -1031,14 +1031,13 @@ static inline int xtx_grid_index(int k, const xtx_partition *axes, xtx_len row)
     return index;
 }
 
-/* Group 1-based integer codes in first-appearance order. Use a direct
-   lookup if the product of levels fits cap, otherwise hash as above.
-   Supply n ints at *ids for row ids. With *ids NULL the product must
-   fit and the returned ids index the full grid, first factor fastest.
-   Return -1 on exceeding cap or -2 for a code outside a direct lookup.
-   Hashing compares raw integers and does not require in-range codes. */
-xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n,
-                        int cap, int **ids, int **first);
+/* Group equal levels in first-appearance order. For a per-row map
+   supply n ints at *ids and NULL for span. For a compact map, span
+   receives the size of the first-axis-fastest grid, or n for raw row
+   IDs. Hashing treats codes as keys, including out-of-domain codes.
+   Return -1 on exceeding cap or -2 for an invalid grid index. */
+xtx_len xtx_code_groups(int k, const xtx_partition *axes, int n, int cap,
+                        int **ids, int **first, int *span);
 /* One-pass bounded pattern table across batches. Keys are copied by
    value. Add returns zero on reaching either limit with a new key; then
    discard the table. The host must free the table even after an unwind.
