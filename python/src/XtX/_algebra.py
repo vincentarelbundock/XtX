@@ -13,12 +13,8 @@ product: those with the same values in both designs, whose joint entries are
 exactly +0, and those without a selected column.
 
 ``D[:, j]`` is a :class:`DesignColumns`: the parent and the positions of its
-columns. Results that are column by column (``.T @``, ``crossprod``, column
-sums) are those of the parent at the columns; products that mix the columns
-of a row (``@``, row sums) take coefficients
-padded with zeros, and the rows where a column left out is not finite (0 *
-Inf is NaN) are computed from their dense rows, found once and kept.
-Quadratic forms use the selected entries directly.
+columns. The row kernels use these positions directly. Repeated columns
+keep each coefficient, and omitted entries cannot affect a prediction.
 """
 
 from __future__ import annotations
@@ -45,15 +41,6 @@ def _core_design(D: Design) -> Any:
     if D._structure is not None:
         return D._core_design()
     return D._owned_cache("core", _rows.dense_core, D._dense)
-
-
-def _shared_storage(x: Any) -> bool:
-    """Can the caller change the data or any of the row scales?"""
-    if isinstance(x, DesignColumns):
-        return _shared_storage(x._parent)
-    if isinstance(x, DesignCombination):
-        return x._outer is not None or any(s is not None or _shared_storage(d) for d, s in x._parts)
-    return x._scale is not None or not x._owns_storage()
 
 
 def _bounded(x: Any) -> bool:
@@ -402,16 +389,9 @@ class DesignColumns(_LocalMatrix):
     The parent (a :class:`Design` or a :class:`DesignCombination`) and the
     positions of the selected columns, in the requested order, repeats
     allowed. The products are those of ``np.asarray(D)[:, j]``, computed
-    from the parent. Transpose products and cross-products operate on
-    the requested columns. Products that mix the columns of a row
-    (``x @ B``, row sums) are the parent's
-    with coefficients that are zero for the other columns (and summed over
-    a repeated column), the rows where a column left out is not finite
-    (where 0 * Inf would give NaN) computed from their dense rows, a block
-    at a time. Quadratic forms operate on the selected row entries directly.
-    For matrix products with a repeated column and coefficients or entries that are
-    not finite or beyond about ``1e100``, where summing coefficients could
-    overflow or lose a NaN, every row is computed from its dense row. Rows
+    from the parent. For ``x @ B``, each occurrence has its own row of
+    coefficients in ``B``. NaN and infinity in omitted columns do not
+    contribute to the product. Rows
     (``x[i]``), columns of columns (``x[:, k]``), scales (``s * x``) and
     ``x1 - x0`` of two subsets with the same columns
     (``(D1 - D0)[:, j]``) are subsets again. A selection of all the columns
@@ -441,59 +421,21 @@ class DesignColumns(_LocalMatrix):
         if "index" in vars(parent):
             self.index = parent.index
         self.model_spec = parent.model_spec
-        self._bad_rows: np.ndarray | None = None
 
     def __repr__(self) -> str:
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         kind = type(self._parent).__name__
         return f"<XtX.DesignColumns: {self.n} x {self.p} (of the {self._parent.p} columns of a {kind}): {cols}>"
 
-    def _blocks(self, rows: np.ndarray, output_width: int = 0):
+    def _blocks(self, rows: np.ndarray):
         """The dense rows `rows` of the parent, a block of about 2 MiB at a time: (positions, matrix)."""
-        step = _core.block_rows(max(self.p, self._parent.p, output_width), True)
+        step = _core.block_rows(max(self.p, self._parent.p), True)
         for k in range(0, len(rows), step):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
 
-    def _bad(self) -> np.ndarray:
-        """The rows where a column of the parent that is not selected is not finite (their products are
-        computed from their dense rows). Found once, unless the parent reads storage the caller can change."""
-        if self._bad_rows is not None:
-            return self._bad_rows
-        P = self._parent
-        out = np.flatnonzero(~_rows_finite(P))
-        if out.size:
-            other = np.setdiff1d(np.arange(P.p), self._cols)
-            out = np.concatenate([r[~np.isfinite(Xc)[:, other].all(axis=1)] for r, Xc in self._blocks(out)])
-        if not _shared_storage(P):
-            self._bad_rows = out
-        return out
-
-    def _dense_only(self, operand: np.ndarray, quad: bool = False) -> bool:
-        """Must every row be computed from its dense row? With a repeated column, the parent's product sums
-        its coefficients first: only when that cannot overflow or change a NaN. Within :func:`_bounded`, the
-        scaled entries are within 1e+-150 (1e+-200 with the outer scale of a combination) and x b within
-        1e+-300; the quadratic diagonal (``quad``) squares them, so it also needs s^2 |V| within
-        [1e-100, 1e100], for x s V s x within 1e+-300."""
-        if len(np.unique(self._cols)) == self.p:
-            return False
-        if not _bounded(self._parent):
-            return True
-        if quad:
-            return not _core.safe_product(operand, _scale_range(self._parent))
-        return not _core.safe_product(operand)
-
-    def _pad(self, b: np.ndarray) -> np.ndarray:
-        return _core.collapse(self._parent.p, self._cols.astype(np.int32, copy=False), b, False)
-
     def _matmul(self, b: np.ndarray) -> np.ndarray:
-        if self._dense_only(b):
-            out, rows = np.empty((self.n, b.shape[1])), np.arange(self.n)
-        else:
-            out, rows = np.array(self._parent @ self._pad(b), dtype=np.float64), self._bad()
-        for r, Xc in self._blocks(rows, b.shape[1]):
-            out[r] = Xc[:, self._cols] @ b
-        return out
+        return _rows.mult(self, b)
 
     def _tmatmul(self, y: np.ndarray) -> np.ndarray:
         return _rows.crossprod(self, y)
@@ -517,7 +459,8 @@ class DesignColumns(_LocalMatrix):
             return np.zeros(self.n)
         # Combining different columns changes the order of cancellation
         # even with moderate coefficients. Only reduce a single repeated column.
-        if self.p > 1 and np.all(cols == cols[0]) and not self._dense_only(V, quad=True):
+        if (self.p > 1 and np.all(cols == cols[0]) and _bounded(parent)
+                and _core.safe_product(V, _scale_range(parent))):
             V = _core.collapse(1, np.zeros(self.p, dtype=np.int32), V, True)
             cols = cols[:1]
         return _core.quad_sel(_jspec(parent, cols), V, n_threads())

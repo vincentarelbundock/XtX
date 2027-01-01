@@ -49,7 +49,7 @@ xtx_scales xtx_scale_operands(SEXP s, xtx_len n)
     return (xtx_scales){items, count};
 }
 
-/* A dense Gram operand is one numeric term. This view borrows the
+/* A dense operand is one numeric term. This view borrows the
    checked matrix for this call, including when selecting columns. */
 static SEXP jac_part(sctx *S, SEXP x)
 {
@@ -128,6 +128,20 @@ static int *selected_cols(SEXP cols, int p)
         c[j] = src[j] - 1;
     }
     return c;
+}
+
+/* J[,cols] %*% B. The selected width includes repeated columns. */
+SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP nthreads_)
+{
+    rjac R;
+    PROTECT(build_jac(&R, x));
+    const int *selected = selected_cols(cols, R.J.p);
+    int k = LENGTH(cols);
+    if (!isMatrix(B) || !isReal(B) || nrows(B) != k) error("non-conformable arguments");
+    SEXP out = PROTECT(allocMatrix(REALSXP, R.J.n, ncols(B)));
+    xtx_rows_project(&R.J, selected, k, REAL_RO(B), ncols(B), asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return out;
 }
 
 /* t(J[,cols]) %*% W, W is n x K; with `group` (codes 1..G), sums within groups:

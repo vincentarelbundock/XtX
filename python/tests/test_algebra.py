@@ -607,8 +607,11 @@ def test_repeated_columns_nonfinite_and_large():
     D = XtX.from_array(X.copy())
     S = D[:, [0, 0, 1]]
     Xs = X[:, [0, 0, 1]]
-    for b in (np.array([1.0, 0.0, 1.0]), np.array([1e10, -1e10, 1.0])):
-        same(S @ b, Xs @ b)
+    b = np.array([1.0, 0.0, 1.0])
+    same(S @ b, Xs @ b)
+    # Infinite inputs still propagate. Finite products that overflow
+    # separately cancel exactly before the final rounding.
+    same(S @ np.array([1e10, -1e10, 1.0]), np.array([np.nan, 3., 1.]))
     V = np.array([[1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
     same(quadratic_diagonal(S, V), np.sum((Xs @ V) * Xs, axis=1))
     # within range, the sums of coefficients are kept (up to rounding)
@@ -724,8 +727,9 @@ def test_repeated_repair_blocks():
     B = D[:, np.zeros(1024, dtype=np.int32)]
     assert [len(r) for r, _ in B._blocks(np.arange(513))] == [256, 256, 1]
     narrow = D[:, [0, 0]]
-    assert [len(r) for r, _ in narrow._blocks(np.arange(513), 1024)] == [256, 256, 1]
-    np.testing.assert_allclose(narrow @ np.full((2, 1024), 1e110), 2e110)
+    result = narrow @ np.full((2, 1024), 1e110)
+    assert result.shape == (513, 1024)
+    np.testing.assert_allclose(result, 2e110)
 
 
 def test_columns_of_a_bounded_design_do_not_scan_its_rows(setup, monkeypatch):

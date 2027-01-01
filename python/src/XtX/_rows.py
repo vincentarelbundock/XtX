@@ -30,7 +30,7 @@ def call(D, op, a=None, grp=None, G=1):
 
 
 def mult(D, B):
-    """X B for a p x K matrix B (any values)."""
+    """X B with one row of B per selected column, including repeats."""
     return call(D, _MULT, np.asfortranarray(B, dtype=np.float64))
 
 

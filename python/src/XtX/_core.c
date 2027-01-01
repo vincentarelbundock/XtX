@@ -1226,7 +1226,7 @@ static void jspec_rows(const jspec *A, xtx_jrows *J)
 /* The row-entry kernels (xtx_rows_*), for designs the structured kernels
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
-   rows (jspec) with every column except for ops 1 and 6: op 0 X B, 1 X' W
+   rows (jspec) with every column except for ops 0, 1 and 6: op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
    each row's entries are finite, 5 the dense matrix, 6
    diag(X' diag(w) X) at the selected columns (w None for ones). */
@@ -1282,22 +1282,20 @@ static void do_rows_op(void *v)
     xtx_len n = a->X->n;
     xtx_jrows J;
     jspec_rows(a->X, &J);
+    const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
+    int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
-    case 0: xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *) a->out); break;
-    case 1: {
-        const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
-        int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
+    case 0:
+        if (a->X->cols) xtx_rows_project(&J, cols, k, a->A, a->K, a->T, (double *)a->out);
+        else xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *)a->out);
+        break;
+    case 1:
         xtx_rows_crossprod(&J, cols, k, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
         break;
-    }
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
-    case 6: {
-        const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
-        xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out);
-        break;
-    }
+    case 6: xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -1311,15 +1309,19 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "iOOOii", &op, &spec, &A_o, &grp_o, &G, &nthreads)) return NULL;
     if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (jspec_build(&X, spec) < 0) goto fail;
-    if (X.cols && op != 1 && op != 6) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
+    if (X.cols && op != 0 && op != 1 && op != 6) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
     Py_ssize_t n = X.n;
     int p = X.cols ? (int)PyArray_SIZE(X.cols) : X.p;
     int K = 1;
     npy_intp dims[2] = {0, 0};
     int nd = 2, type = NPY_FLOAT64;
     if (op == 0 || op == 1) {
-	A = as_array(A_o, NPY_FLOAT64, 1, 1);
+	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
+	if (PyArray_NDIM(A) == 2 && PyArray_DIM(A, 1) > INT_MAX) {
+	    PyErr_SetString(PyExc_ValueError, "too many right-hand sides");
+	    goto fail;
+	}
 	K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
 	if (op == 0 && PyArray_DIM(A, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row per column of the design"); goto fail; }
 	if (op == 1 && PyArray_DIM(A, 0) != n) { PyErr_SetString(PyExc_ValueError, "one row per row of the design"); goto fail; }
