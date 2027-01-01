@@ -33,14 +33,10 @@ def crossprod(x, W, codes=None, G=1):
     return _product(x, _CROSSPROD, W, codes, G)
 
 
-def _product(x, op, W, codes=None, G=1):
-    from ._algebra import DesignCombination, _unsub
-    from ._design import Design, _take_scales
-    from ._numpy import floats
+def conversion(parent):
+    """Return unscaled sources for packing only if a numeric part needs conversion."""
+    from ._algebra import DesignCombination
 
-    if W is not None:
-        W = np.asfortranarray(W, dtype=np.float64)
-    parent, cols = _unsub(x)
     parts = parent._parts if isinstance(parent, DesignCombination) else ((parent, parent._scale),)
     matrices = []
     convert = False
@@ -51,8 +47,21 @@ def _product(x, op, W, codes=None, G=1):
                 raise ValueError("The stored matrix no longer matches the design dimensions.")
             convert |= a.dtype != np.float64 or not a.flags.f_contiguous or not a.flags.aligned
         matrices.append(a)
-    if not convert:
+    return (parts, matrices) if convert else None
+
+
+def _product(x, op, W, codes=None, G=1):
+    from ._algebra import DesignCombination, _unsub
+    from ._design import Design, _take_scales
+    from ._numpy import floats
+
+    if W is not None:
+        W = np.asfortranarray(W, dtype=np.float64)
+    parent, cols = _unsub(x)
+    sources = conversion(parent)
+    if sources is None:
         return call(x, op, W, codes, G)
+    parts, matrices = sources
     if not x.n or not x.p:
         # An empty selection need not convert its nonempty parent.
         return call(Design(dense=np.empty(x.shape)), op, W, codes, G)

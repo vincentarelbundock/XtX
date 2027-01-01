@@ -25,7 +25,7 @@ import numpy as np
 
 from . import _core, _rows
 from ._design import Design, _LocalMatrix, _append_scale, _as_weights, _check_labels, _take_scales
-from ._numpy import unwrap
+from ._numpy import floats, unwrap
 from ._options import n_threads
 
 
@@ -495,16 +495,35 @@ def _gram_sel(x: Any, cx: Any, y: Any, cy: Any, w: Any = None, codes: Any = None
     # and column selections. No borrowed handle survives the product.
     bases = []
 
-    def bind(d):
-        for base, handle in bases:
-            if d._same_base(base):
+    def bind(d, take=None):
+        for base, selected, handle in bases:
+            if d._same_base(base) and (take is selected or np.array_equal(take, selected)):
                 return handle
-        handle = _core_design(d)
-        bases.append((d, handle))
+        if take is None:
+            handle = _core_design(d)
+        else:
+            # Both parts of a sum use the same column map. Its structured
+            # companion, if any, is unscaled and expands only the kept columns.
+            raw = d if d._scale is None else d._unscaled()
+            matrix = raw._matrix_view()
+            data = matrix[:, take] if matrix is not None else np.asarray(raw[:, take])
+            handle = _rows.dense_core(floats(data))
+        bases.append((d, take, handle))
         return handle
 
-    a = _jspec(x, cx, bind)
-    b = None if y is None else _jspec(y, cy, bind)
+    def spec(parent, cols):
+        if cols is not None and _rows.conversion(parent) is not None:
+            # Pack each distinct unscaled column once, then let C read
+            # the original order, repeats and scale chains as usual.
+            take, order = np.unique(cols, return_inverse=True)
+            if take.size and (take[0] < 0 or take[-1] >= parent.p):
+                raise IndexError("column index out of range")
+            if len(take) < parent.p:
+                return _jspec(parent, order, lambda d: bind(d, take))
+        return _jspec(parent, cols, bind)
+
+    a = spec(x, cx)
+    b = None if y is None else spec(y, cy)
     out = _core.gram_sel(a, b, w, codes, int(G), n_threads())
     return out.swapaxes(-2, -1)
 
