@@ -2,6 +2,36 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Matched thread budgets at df0764c3
+
+The [Performance page](../../../docs/explorer/index.html) compares XtX with base R or NumPy using the same thread budget for both sides. Each row below counts how often the **baseline was faster** out of 184 continuous cases. A small difference counts as much as a large one. The [full CSV](../../../website/explorer/results.csv) includes the individual batches.
+
+| Baseline | Threads | Run | Build + Run | Run at 2,048 rows only, out of 58 |
+|---|---:|---:|---:|---:|
+| Base R | 1 | 97 | 23 | 44 |
+| Base R | 4 | 71 | 13 | 44 |
+| NumPy | 1 | 111 | 63 | 41 |
+| NumPy | 4 | 90 | 44 | 42 |
+
+With four threads, all 13 build-inclusive R losses occurred at 2,048 rows. In Python there were also 14 at 20,000 and seven at 100,000. The [harness](../../../website/benchmarks/profile/README.md) runs the formula materializer in both Python methods. The cost difference between the two ways to build a matrix depends on the host.
+
+### Which operations still favor ordinary matrices?
+
+These are **Run** medians in milliseconds at 100,000 rows and 128 continuous columns. Each pair gives the baseline first, then XtX.
+
+| Operation | R, 1 thread | R, 4 threads | Python, 1 thread | Python, 4 threads |
+|---|---:|---:|---:|---:|
+| One prediction | 5.05 / 8.69 | 3.94 / 2.97 | 2.15 / 4.07 | 1.75 / 3.39 |
+| Eight predictions | 10.40 / 9.26 | 5.76 / 3.12 | 12.62 / 7.25 | 6.20 / 2.44 |
+| One response | 4.52 / 11.41 | 3.91 / 3.30 | 2.16 / 10.76 | 1.66 / 3.14 |
+| Weighted Gram | 84.37 / 46.78 | 48.93 / 12.84 | 67.00 / 48.94 | 24.07 / 13.41 |
+| Least squares | 41.15 / 49.39 | 17.42 / 15.87 | 38.42 / 51.12 | 16.58 / 18.97 |
+| Logistic fit | 286.17 / 204.93 | 182.11 / 63.57 | 216.90 / 196.08 | 88.96 / 61.68 |
+
+NumPy retains a clear advantage for single vectors on this design. XtX preserves the order of a single prediction and compensates the transpose product. The timings measure the entire call, including validation. They do not isolate a price for accuracy. Multiple prediction columns can share the same matrix multiply. The full logistic fit also benefits from repeatedly using the weighted Gram kernel.
+
+Each process was pinned to one or four physical cores. Separate probes verified the XtX settings and the live OpenBLAS counts for R, NumPy and SciPy at both budgets. The [runner](../../../website/benchmarks/profile/run.py) lets idle workers yield to other pools after preliminary Python timings showed stalls near 6 ms. We applied the same settings to every method. The two budgets cover 73,272 timed batches. The largest scaled difference from the corresponding pre-built base R result was below 8.70 × 10⁻¹².
+
 ## Dense predictions and small calls at df0764c3
 
 A matrix term already has the columns in formula order. The old multi-column prediction copied them into a temporary panel for every block of 2,048 rows. [The shared kernel](../../../c/src/contract.c) now reads the input and coefficients directly, using the same block boundaries and BLAS multiply. Other formulas still get the general treatment. Single-vector prediction keeps its existing addition order, including under cancellation.

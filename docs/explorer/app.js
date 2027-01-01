@@ -13,6 +13,10 @@
             <label><input name="lang" type="radio" value="r" checked><span>R</span></label>
             <label><input name="lang" type="radio" value="python"><span>Python</span></label>
           </fieldset>
+          <fieldset class="segments" aria-label="Thread budget">
+            <label><input name="threads" type="radio" value="1"><span>1 thread</span></label>
+            <label><input name="threads" type="radio" value="4" checked><span>4 threads</span></label>
+          </fieldset>
         </div>
       </div>
     </form>
@@ -27,7 +31,7 @@
       <details id="setup">
         <summary>How we measured</summary>
         <div id="notes"></div>
-        <p class="source"><a href="https://github.com/vincentarelbundock/XtX/tree/d4a5219bc57de9e7fa004a46a8b36769c92c9793/website/benchmarks/profile">Benchmark code and reproduction instructions ↗</a></p>
+        <p class="source"><a href="https://github.com/vincentarelbundock/XtX/tree/5e19abe2c8f9872f731d2b3e5af63d51c43069cc/website/benchmarks/profile">Benchmark code and reproduction instructions ↗</a></p>
       </details>
       <a href="./results.csv" download>Download CSV</a>
     </div>
@@ -207,12 +211,14 @@
   function render() {
     hideTiming();
     const state = new FormData(form);
-    const {lang, mode} = Object.fromEntries(state);
+    const {lang, mode, threads} = Object.fromEntries(state);
     const referenceKey = lang === "python" ? "numpy" : "base-r";
     baseline = lang === "python" ? "NumPy" : "Base R";
     xtx = lang === "python" ? "XtX Python" : "XtX R";
-    const data = rows.filter(r => r.mode === mode && (r.method === referenceKey || r.method === "xtx-" + lang));
-    $("summary").textContent = operations.length + " operations, " + xtx + " speedup vs " + baseline;
+    const data = rows.filter(r => r.mode === mode && r.threads === Number(threads) &&
+      (r.method === referenceKey || r.method === "xtx-" + lang));
+    $("summary").textContent = operations.length + " operations, " + xtx + " speedup vs " + baseline +
+      " using " + threads + (threads === "1" ? " thread" : " threads");
     $("legend").innerHTML = `<span class="reference">${baseline}</span><span class="series">${xtx}</span>`;
     $("guide").textContent = "Speedup vs " + baseline + " (×) · log scale";
     grid.innerHTML = operations.map(op => panels(op, data.filter(r => r.op === op.id), referenceKey)).join("");
@@ -247,20 +253,21 @@
       the fastest, the median uses nine batches for both modes.
       The two modes are timed independently, so noise can make either one faster.
       Speedup divides the reference median (base R or NumPy) by the XtX median
-      for the same design, size and timing mode. The dashed line marks equal times.
+      for the same design, size, timing mode and thread budget. The dashed line marks equal times.
       A value of 2× means XtX took half as long. Hover or tap a point to see both medians.
       Use Tab to focus a chart and the left and right arrow keys to move between row counts.</p>
     <p><strong>Designs.</strong> Width counts columns after expanding factors. Mixed combines an intercept,
       a continuous variable, a binary variable and a factor. Factor interaction gives each level its own
       intercept and slope. Continuous uses a matrix of independent normal columns as a single formula term.
       Grouped operations use ${escape(meta.groups ?? 64)} groups. Five operations extend to one million rows. Each set of six plots shares a vertical scale.</p>
-    <p><strong>Environment.</strong> The runner requested ${escape(meta.threads ?? 4)} XtX workers and
-      ${escape(meta.blas ?? 1)} BLAS thread${Number(meta.blas ?? 1) === 1 ? "" : "s"}.
+    <p><strong>Environment.</strong> Each process had access to one or four physical cores.
+      XtX, OpenMP and BLAS used the selected thread limit, including BLAS in base R and NumPy.
+      Individual operations may use fewer threads.
       These measurements describe one machine. Results can differ on other systems.
       ${run ? '<br><small>' + escape(run) + '</small>' : ""}</p>
     <p>See <a href="https://github.com/vincentarelbundock/XtX/blob/experiment/architecture/notes/architecture/study/continuous.md">when base R wins on continuous designs</a>
       for paired measurements and the effect of matrix construction.</p>
-    <p><strong>Accuracy.</strong> The runner compared each warm-up result with base R on identical inputs.
+    <p><strong>Accuracy.</strong> The runner compared each warm-up result with pre-built base R on identical inputs with the same thread budget.
       Across all entries, the largest value of <code>|result − reference| / (1 + |reference|)</code> was ${number(meta.maxError)}.
       The horizontal axis uses equally spaced row counts. The CSV includes the error and all batch timings for each point.</p>
     <p><strong>Full fits.</strong> Logistic and Poisson regression use ordinary products and Newton updates from zero with a unit ridge

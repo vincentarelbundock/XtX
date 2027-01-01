@@ -26,6 +26,8 @@
 }
 #xtx-explorer .explorer-heading { justify-content: space-between; padding-bottom: .65em; border-bottom: 1px solid var(--rule); }
 #xtx-explorer .explorer-heading h1 { margin: 0; }
+#xtx-explorer .toolbar { column-gap: .75em; }
+#xtx-explorer .toolbar .segments { flex-shrink: 0; }
 #xtx-explorer .segments {
   display: inline-flex;
   width: fit-content;
@@ -178,7 +180,7 @@
   #xtx-explorer .operation { grid-area: auto / 1 / auto / -1; text-align: center; font-weight: 600; }
   #xtx-explorer figcaption { display: block; text-align: center; font-size: .9em; color: var(--muted); }
 }
-@container (max-width: 420px) {
+@container (max-width: 520px) {
   #xtx-explorer .toolbar { column-gap: .6em; }
   #xtx-explorer .segments span { padding: 0 .75em; }
 }
