@@ -201,3 +201,57 @@ def test_native_proofs_reject_changed_owner_dtype_or_borrowing():
         _core.Design(8, 1, [(0, 1, [("f", 0, codes, np.ones((1, 1)))])], checks)
     with pytest.raises(ValueError, match="Validation"):
         _core.Design(4, 1, [(0, 1, [("n", 0, a)])], [object()])
+
+
+def test_labeled_inputs_retain_the_order_that_supplied_the_index():
+    data = pd.DataFrame({"x": np.arange(4.)}, index=list("aabb"))
+    labeled = XtX.from_array(data)
+    raw = XtX.from_array(np.arange(4.)[:, None])
+    grouped = XtX.design_groups(labeled, np.array([0, 1, 1, 0]))
+    out = XtX.column_stack([raw, labeled])
+    grouped._check_design(out)
+    assert out._row_origin == labeled._row_origin
+    values = data.x
+    kept = XtX.from_blocks([dict(names=["x"], values=[values])], valid=[True, False, True, True])
+    assert kept.index.tolist() == ["a", "b", "b"]
+    with pytest.raises(ValueError, match="indexes"):
+        XtX.from_blocks([dict(names=["x"], values=[values.iloc[::-1]], codes=grouped)], n=4)
+    with pytest.raises(ValueError, match="indexes"):
+        XtX.from_blocks([dict(names=["x"], values=[values])], valid=(values > 0).iloc[::-1])
+
+
+def test_column_stack_materialized_product_freezes_related_inputs():
+    x = np.arange(4.)
+    scale = np.arange(1., 5.)
+    g = np.array([0, 1, 2, 0])
+    d = XtX.from_blocks([dict(names=["x"], values=[x]),
+                         dict(names=["xg1", "xg2"], codes=g, positions=[1, 2], values=[x])], n=4)
+    fixed = np.frombuffer(np.ones(4).tobytes())
+    out = XtX.column_stack([d * scale, fixed])
+    ref = np.column_stack([x*scale, (g == 1)*x*scale, (g == 2)*x*scale, fixed])
+    assert out._owns_storage()
+    x[:] = np.nan
+    scale[:] = 0.
+    np.testing.assert_array_equal(np.asarray(out), ref)
+    np.testing.assert_array_equal(out.crossprod(), ref.T @ ref)
+
+
+def test_prepared_stack_detaches_borrowed_inputs():
+    def products(X, w):
+        return dict(gram=X.T @ (w[:, None] * X), score=X.T @ w)
+
+    g = np.array([0, 1, 2, 0, 1])
+    x = np.arange(5.)
+    z = np.asfortranarray(np.column_stack([x, 2*x + 1]))
+    d = XtX.from_blocks([dict(names=["a", "b"], codes=g), dict(names=["x"], values=[x])], n=5)
+    joined = XtX.column_stack([d, z, d])
+    block = np.column_stack([g == 0, g == 1, x])
+    w = np.array([1., 0., 2., -3., 4.])
+    expected = products(np.column_stack([block, z, block]), w)
+    step = XtX.design_prepare(products, joined, coefficients=None, rows=["w"])
+    z[:] = np.nan
+    x[:] = np.inf
+    assert not joined.structured
+    result = step(w=w)
+    for key in expected:
+        np.testing.assert_array_equal(result[key], expected[key])

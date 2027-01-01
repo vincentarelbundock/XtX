@@ -468,9 +468,13 @@ class Design(_LocalMatrix):
                 selection = rows if selection is None else selection[rows]
             sources[order.origin] = _RowOrder(order.origin, _snapshot_index(selection), None, order.source)
         if sources:
-            main, *others = sources.values()
+            # Keep labels attached to their original positional identity,
+            # including when unlabelled columns preceded them in a stack.
+            primary = next((o.origin for o in orders if o.index is not None and o.origin is not None),
+                           next(iter(sources)))
+            main = sources.pop(primary)
             self._row_origin, self._row_selection, self._row_source = main.origin, main.selection, main.source
-            self._other_orders = tuple(others)
+            self._other_orders = tuple(sources.values())
 
     def _owns_storage(self) -> bool:
         """Is the unscaled matrix independent of caller-supplied arrays?"""

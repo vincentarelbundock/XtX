@@ -69,8 +69,10 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     """Build a design from compact blocks without parsing a formula or expanding indicators.
 
     Supply the input row count ``n`` or a boolean vector ``valid`` selecting rows.
-    The design's index records the retained zero-based positions. Each block is
-    a mapping with ``names`` in output order and these optional entries (any other is an error):
+    Row indexes, when supplied, must agree. The design keeps the selected
+    labels or, for unlabelled inputs, the retained zero-based positions.
+    Each block is a mapping with ``names`` in output order and these optional
+    entries (any other is an error):
 
     * ``values``: a sequence of numeric vectors, one per numeric column.
     * ``codes``: one nonnegative integer per row identifying its level,
@@ -120,6 +122,9 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                 raise
             return v.cast(pl.Float64).to_numpy()
 
+    from ._groups import Groups, _check_orders, _row_orders
+
+    indexed = {id(o.index): o for o in _row_orders(valid)} if valid is not None else {}
     if valid is not None:
         if np.ma.isMaskedArray(valid) and np.ma.is_masked(valid):
             raise ValueError("`valid` must not contain masked entries.")
@@ -131,13 +136,14 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     if n is None or not 0 <= integer(n) <= np.iinfo(np.int32).max:
         raise ValueError("Give the number of rows, `n`, or the rows to keep as a boolean vector, `valid`.")
     index = np.arange(n) if valid is None or valid.all() else np.flatnonzero(valid)
-    from ._groups import Groups
-
     builder = Builder(len(index))
     buffers, requests, domains, extents, grouped = {}, [], {}, {}, set()
     orders = ()
 
     def register(vector, kinds, what):
+        # Several columns of the same frame usually carry one index.
+        for order in _row_orders(vector):
+            indexed[id(order.index)] = order
         a = array(vector)
         if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
             raise ValueError(f"{what} per row ({n}), not {a.dtype} values of shape {a.shape}.")
@@ -192,7 +198,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             codes._check_rows(n, orders)
             if extent is not None and codes.G != extent:
                 raise ValueError(f"`blocks[{k}]`: `encoding` must have one row per group.")
-            code_key = ("groups", register(codes._sum_codes(), "iu", "`codes` must hold one integer"))
+            code_key = ("groups", register(codes._sum_codes(), "iu", "`codes` must hold one integer"), codes.G)
             extent = codes.G
             if codes not in grouped:
                 grouped.add(codes)
@@ -216,6 +222,9 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                 raise ValueError("Different encodings of one partition must have the same number of levels.")
         requests.append((labels, positions, values, code_key, encoding))
 
+    if indexed:
+        orders += tuple(indexed.values())
+        _check_orders(orders, n)
     partitions = {key: _partition(kept(key[1]), levels, extents.get(key), key[0] == "groups")
                   for key, levels in domains.items()}
 
@@ -253,8 +262,16 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     return result
 
 
+def _column(a):
+    if _byte_backed(a):
+        return np.ndarray((a.size, 1), dtype=a.dtype, buffer=a.base, order="F")
+    return a[:, None]
+
+
 def _numeric(a, names, *, owned=False):
     """Keep an aligned float64 block, sharing payloads but not array metadata."""
+    if a.dtype != np.float64:
+        a, owned = floats(a), True
     if owned or _byte_backed(a) or not (a.flags.f_contiguous and a.flags.aligned):
         a, owned = _immutable(a), True
     else:
@@ -271,14 +288,22 @@ def _parts(d, scale):
     if scale is None:
         yield from terms
         return
-    multiplier = _numeric(scale[:, None], [""])
-    for t in terms:
-        # Formulaic multiplies multi-column and scalar components separately.
-        # Appending a scalar to a mixed term could change the rounded value
-        # or make an implicit zero multiply an overflow. Resolve only that
-        # term, in its original order, before applying the row multiplier.
-        mixed = len({len(c.names) == 1 for c in t.components}) > 1
-        if mixed or len(t.components) >= 31:  # SMAXC - 1 in the core
+    # Formulaic multiplies multi-column and scalar components separately.
+    # Appending a scalar to a mixed term could change the rounded value
+    # or make an implicit zero multiply an overflow. Resolve only that
+    # term, in its original order, before applying the row multiplier.
+    resolve = [len(t.components) >= 31 or  # SMAXC - 1 in the core
+               len({len(c.names) == 1 for c in t.components}) > 1 for t in terms]
+    if any(resolve):
+        # All terms of this operand must observe the same input values.
+        # Never mix a saved interaction with a live copy of its main effect.
+        from ._storage import freeze_design
+
+        d = freeze_design(d)
+        terms, scale = d._structure.terms, d._scale
+    multiplier = _numeric(_column(scale), [""])
+    for t, dense in zip(terms, resolve):
+        if dense:
             block = replace(d._structure, terms=[replace(t, off=0)], names=t.names, spec=None)
             a = Design(structure=block).to_numpy()
             a *= scale[:, None]
@@ -319,7 +344,7 @@ def _column_stack(xs):
             # that operand, leaving every other input in its own layout.
             a = floats(x, "column_stack()")
             if a.ndim == 1:
-                a = a[:, None]
+                a = _column(a)
             if a.ndim != 2 or a.shape[0] != n:
                 raise ValueError("Every block must have the same number of rows.")
             width, columns = a.shape[1], None
