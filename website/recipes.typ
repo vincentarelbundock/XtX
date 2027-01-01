@@ -1061,6 +1061,98 @@ dict(zip(D.columns, np.sqrt(np.diag(B @ M @ B)).round(4).tolist()))
   ]
 ]
 
+== Bootstrap
+
+Draw rows with replacement and refit the model 999 times. The number of times each row is drawn is its weight, so the design is built only once.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/sandwich/PetersenCL.csv"
+d <- read.csv(url)
+D <- design_matrix(~ x, d)
+n <- nrow(D)
+set.seed(1)
+b <- replicate(999, {
+    w <- tabulate(sample(n, replace = TRUE), n)
+    drop(solve(crossprod(D, weights = w), crossprod(D, w * d$y)))
+})
+apply(b, 1, sd)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/sandwich/PetersenCL.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+y = d["y"].to_numpy()
+rng = np.random.default_rng(1)
+
+def draw():
+    w = np.bincount(rng.integers(0, D.n, D.n), minlength=D.n)
+    return np.linalg.solve(D.crossprod(weights=w), D.T @ (w * y))
+
+b = np.array([draw() for _ in range(999)])
+dict(zip(D.columns, b.std(axis=0, ddof=1).round(4).tolist()))
+```
+  ]
+]
+
+== Cluster bootstrap
+
+Draw whole firms instead of rows. Compute one cross-product per firm, then add up those of the firms drawn: no replicate reads the rows again.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(XtX)
+url <- "https://vincentarelbundock.github.io/Rdatasets/csv/sandwich/PetersenCL.csv"
+d <- read.csv(url)
+D <- design_matrix(~ x, d)
+g <- design_groups(d, "firm")
+A <- matrix(crossprod(D, by = g), ncol = g$G)   # one column per firm
+c <- design_statistic(d$y * D, "sum", by = g)   # one row per firm
+set.seed(1)
+b <- replicate(999, {
+    w <- tabulate(sample(g$G, replace = TRUE), g$G)
+    drop(solve(matrix(A %*% w, ncol(D)), crossprod(c, w)))
+})
+setNames(apply(b, 1, sd), colnames(D))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import polars as pl
+import XtX
+from formulaic import model_matrix
+
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/sandwich/PetersenCL.csv"
+d = pl.read_csv(url)
+D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+g = XtX.design_groups(d, "firm")
+A = D.crossprod(by=g)                           # one matrix per firm
+c = g.T @ (d["y"].to_numpy() * D)               # one row per firm
+rng = np.random.default_rng(1)
+
+def draw():
+    w = np.bincount(rng.integers(0, g.G, g.G), minlength=g.G)
+    return np.linalg.solve(np.tensordot(w, A, axes=1), w @ c)
+
+b = np.array([draw() for _ in range(999)])
+dict(zip(D.columns, b.std(axis=0, ddof=1).round(4).tolist()))
+```
+  ]
+]
+
 = Fixed effects
 
 == Demeaning
