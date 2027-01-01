@@ -27,10 +27,10 @@ from scipy.linalg import solve_triangular
 
 from ._numpy import unwrap
 from . import _core, _ops, _qr_remote
-from ._design import Design, _as_float_matrix, _scale_entries, design_finite, from_array
-from ._remote import RemoteDesign
+from ._algebra import DesignColumns
+from ._design import Design, _LocalMatrix, _as_float_matrix, _scale_entries, design_finite, from_array
+from ._remote import _RemoteRows
 from ._remote_columns import RemoteColumn
-from ._remote_scaled import RemoteScaled
 from ._storage import freeze_design
 
 __all__ = ["DesignQR", "qr"]
@@ -48,8 +48,23 @@ def _bs(R11: np.ndarray, rhs: np.ndarray, trans: bool = False) -> np.ndarray:
     return solve_triangular(R11, rhs, lower=False, trans="T" if trans else "N", check_finite=False)
 
 
-def _min_nonzero(x: Design) -> float:
-    """The smallest absolute value of a non-zero entry (inf: none)."""
+def _capture(x: _LocalMatrix) -> _LocalMatrix:
+    """Share owned inputs and capture only the selected part of a borrowed matrix."""
+    if isinstance(x, DesignColumns) and x.p < x._parent.p:
+        parent = x._parent
+        if isinstance(parent, Design) and not parent._owns_storage():
+            matrix = parent._unscaled()._matrix_view()
+            if matrix is not None:
+                # Advanced indexing makes a private copy before any row scales.
+                values = np.asarray(matrix)[:, x._cols].astype(np.float64, copy=False)
+                return Design._owned_dense(_scale_entries(values, parent._scale), names=x.columns, index=parent._labels)
+    return freeze_design(x)
+
+
+def _min_nonzero(x: _LocalMatrix) -> float:
+    """Lower bound for a nonzero entry. Zero asks the core to recheck zero norms."""
+    if not isinstance(x, Design):
+        return 0.0
     out = np.inf
     for _, _, X in _ops.dense_chunks(x):
         a = np.abs(X)
@@ -67,16 +82,14 @@ def _min_nonzero(x: Design) -> float:
 def _shifted_variables(base: Design) -> dict:
     """The numeric variables (one column) of a structured design whose mean
     is large compared with their spread, with that mean: {variable: mean}."""
-    vals = {}
-    for t in base._structure.terms:
-        for c in t.components:
-            if c.kind == "n" and c.values.shape[1] == 1 and c.var not in vals:
-                vals[c.var] = c.values[:, 0]
+    s = base._structure
     shift = {}
-    for v, a in vals.items():
-        mu = _core.center_shift(a)
+    for slot in s.schema.slots:
+        if slot.kind != "n" or slot.width != 1:
+            continue
+        mu = _core.center_shift(s.buffers[slot.var].array[:, 0])
         if mu:
-            shift[v] = mu
+            shift[slot.var] = mu
     return shift
 
 
@@ -84,16 +97,16 @@ def _term_shift(base: Design, shift: dict):
     return _core.center_terms(base._core_design(), list(shift), list(shift.values()))
 
 
-def _centering(x: Design):
+def _centering(x: _LocalMatrix):
     """T and the design X~ = X T with its numeric variables shifted: for a
     structured design, the variables whose mean is large compared with
     their spread are shifted, as in R (None when there are none, or no such
     T exists); for a dense design (no variables), every column but the
     intercept (the first, all ones) is shifted by its weighted mean, an
     exact transform in real arithmetic. Decline successive row scales."""
-    # Intermediate rounding can scale the intercept and the predictor
-    # differently. As in R, let QR correct the factor from the actual rows.
-    if isinstance(x._scale, tuple):
+    # A selection can drop required columns. A difference or successive
+    # scales can round differently. Correct these factors from the rows.
+    if not isinstance(x, Design) or isinstance(x._scale, tuple):
         return None
     base = x._unscaled() if x._scale is not None else x
     if base._structure is not None:
@@ -111,7 +124,7 @@ def _centering(x: Design):
 
         xs = Design(structure=base._structure.map_components(centered))
     else:
-        X = base.to_numpy()
+        X = base._matrix_view()
         if not np.all(X[:, 0] == 1.0):
             return None
         if x._scale is None:
@@ -127,10 +140,9 @@ def _centering(x: Design):
         if not np.all(np.isfinite(c)):
             return None
         c[0] = 0.0
-        X -= c  # (a copy)
         T = np.eye(x.p)
         T[0] -= c
-        xs = from_array(X)
+        xs = from_array(np.subtract(X, c, order="F"))
     xs._scale = x._scale
     return T, xs
 
@@ -143,13 +155,13 @@ def _centering(x: Design):
 class _Products:
     """The products with the design `x` that the C core asks for while it
     factors it (``xtx_qr_ask`` in c/include/xtx_core.h). It keeps what the
-    factorization needs later: the shifted design X~ = X T (`xs`, `T`), its
-    X~'X~ (`Gs`) and, for a remote design, X'Y and X~'Y for the responses `Y`
+    factorization needs later: the shifted design X~ = X T (`xs`, `T`) and,
+    for a remote design, X~'X~ (`Gs`), X'Y and X~'Y for the responses `Y`
     (`xty`, by design), from the scan that sums X'X."""
 
     def __init__(self, x: Any, Y: RemoteColumn | None = None):
         self.x, self.Y = x, Y
-        self.remote = not isinstance(x, Design)
+        self.remote = isinstance(x, _RemoteRows)
         self.xs = self.T = self.Gs = None
         self.xty: dict = {}
 
@@ -157,7 +169,9 @@ class _Products:
         shifted = what.startswith("shifted")
         x = self.xs if shifted else self.x
         if what.endswith("gram"):
-            G, self.xty[shifted] = _qr_remote.moments(x, self.Y) if self.remote else (x.crossprod(), None)
+            if not self.remote:
+                return x.crossprod()
+            G, self.xty[shifted] = _qr_remote.moments(x, self.Y)
             if shifted:
                 self.Gs = G
             return G
@@ -363,7 +377,7 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     Parameters
     ----------
     x
-        A :class:`Design`, a remote design (:class:`RemoteDesign`), or a numeric matrix (which
+        A local design (including selections and combinations), a remote design, or a numeric matrix (which
         :func:`from_array` wraps as a dense design). Weights are a row scale: ``qr(D * np.sqrt(w))``,
         and ``qr(np.sqrt(D.column("w")) * D)`` for a remote design (whose responses are scaled too,
         ``np.sqrt(D.column("w")) * D.column("y")``).
@@ -384,15 +398,15 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
 
     Notes
     -----
-    The factor comes from X'X computed by the structured kernels, so a fit
-    never forms X. ``rank`` and ``pivot`` are those of ``lm()`` (and of R's
+    The factor comes from X'X. Local selections and combinations use their
+    own rows for corrections. ``rank`` and ``pivot`` are those of ``lm()`` (and of R's
     ``qr()`` of the same design), and the coefficients are refined to the
     accuracy of a dense QR. So is the factor, hence standard errors: when
     X'X has lost too many digits (nearly collinear columns, powers of a
     variable), one or two more passes over the rows correct the few columns
     concerned. A pass costs about as much as ``coef()`` with a response per
-    such column. A design whose squares overflow or underflow is factored with
-    its columns scaled by powers of two.
+    such column. If squares overflow or underflow, QR forms a dense local
+    matrix with its columns scaled by powers of two.
 
     The rows of a remote design stay in the database. ``qr()`` reads a sample of 2000 rows of the numeric
     variables to choose shifts. The terms must establish an exact change of basis for all rows. When a
@@ -438,14 +452,10 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     array([-0.1,  1.1,  nan])
     """
     x = unwrap(x)
-    remote = isinstance(x, (RemoteDesign, RemoteScaled))
+    remote = isinstance(x, _RemoteRows)
     if y is not None and not remote:
         raise TypeError("`y` is for remote designs: give the response of a design in memory to the methods, as in "
                         "`qr(x).coef(y)`.")
-    if not remote:
-        x = from_array(x)
-        if not isinstance(x, Design):  # (a combination of designs or a column subset: its dense matrix)
-            x = from_array(x.to_numpy(), names=x.columns)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
@@ -455,7 +465,7 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
             raise ValueError("NA/NaN/Inf in 'x'" if out == -1 else "The columns of the design are too nearly collinear "
                              "for a factor of X'X, or the squares of some entries underflow.")
         return out
-    D = freeze_design(x)
+    D = _capture(from_array(x))
     out = _factor(D, tol)
     if not isinstance(out, int):
         return out
@@ -466,7 +476,7 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     # relative to each column's norm, so the pivots are those of X), and
     # undo the scaling in the results. The exponents are kept, not 2^-e,
     # which can overflow (entries near 1e-310).
-    X = D._fill_rows(0, D.n)  # (read only)
+    X = D._fill_rows(0, D.n) if isinstance(D, Design) else D.to_numpy()  # read only
     mx = np.max(np.abs(X), axis=0) if D.n else np.zeros(D.p)
     e = np.zeros(D.p, dtype=np.int64)
     nz = mx > 0
