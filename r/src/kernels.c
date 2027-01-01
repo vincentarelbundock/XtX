@@ -93,18 +93,17 @@ SEXP xtx_jac_mult(SEXP x, SEXP B, SEXP rows_, SEXP nthreads_)
 /* t(J) %*% W, W is n x K; with `group` (codes 1..G), sums within groups:
    returns p x (K * G), column k + K * g.  A row with a non-finite weight
    lists every column (0 * NA is NA in the dense product). */
-SEXP xtx_jac_crossprod(SEXP x, SEXP W, SEXP group, SEXP G_, SEXP rows_,
-		      SEXP nthreads_)
+SEXP xtx_jac_crossprod(SEXP x, SEXP W, SEXP group, SEXP G_, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, x));
-    R_xlen_t n = nrows_of(rows_, R.J.n);
+    R_xlen_t n = R.J.n;
     int p = R.J.p, K = ncols(W), G = asInteger(G_);
     if (nrows(W) != n) error("non-conformable arguments");
-    const int *grp = isNull(group) ? NULL : INTEGER(group);
+    const int *grp = isNull(group) ? NULL : INTEGER_RO(group);
     if (grp && XLENGTH(group) != n) error("'group' must have one value per row");
     SEXP out = PROTECT(allocMatrix(REALSXP, p, (R_xlen_t) K * G));
-    xtx_rows_crossprod(&R.J, rows_ptr(rows_), n, REAL_RO(W), K, grp, G,
+    xtx_rows_crossprod(&R.J, REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
@@ -230,39 +229,6 @@ SEXP xtx_jac_finite(SEXP x, SEXP nthreads_)
     return out;
 }
 
-SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb)
-{
-    return ScalarLogical(xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb)));
-}
-
-SEXP xtx_large_groups(SEXP codes, SEXP G)
-{
-    return ScalarLogical(xtx_gram_large_groups(XLENGTH(codes), asInteger(G)));
-}
-
-SEXP xtx_gram_partition(SEXP p, SEXP na, SEXP nb, SEXP codes, SEXP G_, SEXP W)
-{
-    int G = asInteger(G_);
-    if (!xtx_gram_candidate(XLENGTH(codes), asInteger(p), asInteger(na), asInteger(nb), G))
-	return R_NilValue;
-    int n = LENGTH(codes);
-    const int *grp = INTEGER_RO(codes);
-    const double *w = isNull(W) ? NULL : REAL_RO(W);
-    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
-    SEXP cuts = PROTECT(allocVector(INTSXP, G + 1));
-    if (!xtx_gram_counts(n, grp, G, w, INTEGER(cuts))) {
-	UNPROTECT(1);
-	return R_NilValue;
-    }
-    SEXP order = PROTECT(allocVector(INTSXP, INTEGER(cuts)[G]));
-    xtx_gram_order(n, grp, G, INTEGER(cuts), INTEGER(order), 1);
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(out, 0, order);
-    SET_VECTOR_ELT(out, 1, cuts);
-    UNPROTECT(3);
-    return out;
-}
-
 /* 0-based columns of p from R's. */
 static int *selected_cols(SEXP cols, int p)
 {
@@ -291,7 +257,7 @@ SEXP xtx_jac_quad(SEXP x, SEXP cols, SEXP V, SEXP rows_, SEXP nthreads_)
     if (isNull(cols))
         xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
     else
-        xtx_rows_quad_sel(&R.J, selected_cols(cols, R.J.p), p, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
+        xtx_rows_quad_sel(&R.J, selected_cols(cols, R.J.p), p, REAL_RO(V), asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
 }
@@ -311,14 +277,22 @@ SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
    ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
    is NULL too).  w, grp: NULL or one value per computed row.  Returns an
    na x nb matrix, or an na x nb x G array with grp. */
-SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP rows_, SEXP grp_, SEXP G_, SEXP nthreads_)
+SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP grp_, SEXP G_, SEXP nthreads_)
 {
     rjac A, B;
     PROTECT(build_jac(&A, a));
     int same = isNull(b);
     PROTECT(same ? R_NilValue : build_jac(&B, b));
     if (!same && B.J.n != A.J.n) error("non-conformable arguments");
-    R_xlen_t n = nrows_of(rows_, A.J.n);
+    /* Two wrappers can share a pinned base despite different scales.
+       Pass that identity to the same symmetry test as the other binding. */
+    if (!same) {
+        SEXP ax = xtx_field(a,"design"), bx = xtx_field(b,"design");
+        if ((isNull(ax) ? a : ax) == (isNull(bx) ? b : bx)) B.J.d[0] = A.J.d[0];
+        if (A.J.nd == 2 && B.J.nd == 2 && xtx_field(a,"design2") == xtx_field(b,"design2"))
+            B.J.d[1] = A.J.d[1];
+    }
+    R_xlen_t n = A.J.n;
     const double *w = isNull(W) ? NULL : REAL_RO(W);
     if (w && XLENGTH(W) != n) error("internal error: one weight per row");
     const int *grp = isNull(grp_) ? NULL : INTEGER_RO(grp_);
@@ -337,7 +311,7 @@ SEXP xtx_jac_gram_sel(SEXP a, SEXP b, SEXP ca_, SEXP cb_, SEXP W, SEXP rows_, SE
     } else {
 	out = PROTECT(allocMatrix(REALSXP, na, nb));
     }
-    xtx_rows_gram_sel(&A.J, ca, na, same ? NULL : &B.J, cb, nb, rows_ptr(rows_), n, w,
+    xtx_rows_gram_sel(&A.J, ca, na, same ? NULL : &B.J, cb, nb, w,
 		      grp, G, asInteger(nthreads_), REAL(out));
     UNPROTECT(4);
     return out;

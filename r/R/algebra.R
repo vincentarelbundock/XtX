@@ -352,17 +352,11 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
     if (!is.double(W)) {
         storage.mode(W) <- "double"
     }
-    st <- xtx_struct_single(x, W)
-    out <- NULL
+    ## A scaled design must round its own entries before the dot product.
+    st <- if (is.null(x$scale)) xtx_struct_single(x, W)
     if (!is.null(st)) {
-        ## The scale moves to the weights within the existing bounds.
-        ## C accepts a vector directly. Preserve reshaping for classed
-        ## inputs and arrays with non-matrix dimensions.
-        sW <- if (is.null(st$scale)) W else st$scale * W
-        if (!is.matrix(sW) && (is.object(sW) || !is.null(dim(sW)))) {
-            dim(sW) <- c(n, 1L)
-        }
-        out <- xtx_struct_xty(st$design, sW)
+        if (!is.matrix(W) && (is.object(W) || !is.null(dim(W)))) dim(W) <- c(n, 1L)
+        out <- xtx_struct_xty(st$design, W)
     }
     if (is.null(out)) {
         J <- as_jac(x)
@@ -379,14 +373,8 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
 
 ## With group codes, accumulate each column of W separately for each group.
 xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
-    g <- xtx_dedup_groups(J, codes, cost = xtx_row_cost(J) * ncol(W))
-    first <- NULL
-    if (!is.null(g)) {
-        W <- rowsum(W, g$map, reorder = TRUE)
-        first <- g$first
-        if (!is.null(codes)) codes <- .subset(codes, first)
-    }
-    .Call(C_xtx_jac_crossprod, J, W, codes, G, first, design_threads())
+    ## Summing responses before multiplication can erase a residual.
+    .Call(C_xtx_jac_crossprod, J, W, codes, G, design_threads())
 }
 
 ## The codes 1..G of a vector of groups, in the order of rowsum(): the
@@ -657,7 +645,7 @@ xtx_dense_quad <- function(x, V) {
 ## without groups, only slower. Groups derived from those of the designs
 ## (xtx_groups_from_designs(), no search) are used when they are below the
 ## limit.
-xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
+xtx_dedup_groups <- function(J, cost = Inf) {
     mode <- getOption("xtx.dedup", "auto")
     if (isFALSE(mode)) {
         return(NULL)
@@ -680,12 +668,6 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
             names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
-    }
-    if (!is.null(group)) {
-        ## patterns within groups: combine the cached ids with the group codes
-        group <- xtx_plain_codes(group)
-        if (anyNA(group)) group[is.na(group)] <- 0L
-        g <- xtx_regroup(g$map, length(g$first), group, max(1L, group))
     }
     g
 }
@@ -1107,17 +1089,20 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
             call. = FALSE
         )
     }
-    cg <- if (identical(groups, seq_len(G))) codes else match(xtx_plain_codes(codes), groups, nomatch = 0L)
-    s <- xtx_gram_sides(x, y)
-    out <- NULL
-    if (m && is.null(s$cx) && is.null(s$cy)) {
-        by <- list(codes = cg, keys = seq_len(m), omit_zero = m < G)
-        out <- xtx_gram_matrix(s$X, s$Y, weights, n, by)
-        if (!is.null(out)) dim(out) <- c(p, q, m)
+    if (!m) {
+        out <- array(0, c(p, q, 0L))
+    } else {
+        cg <- if (identical(groups, seq_len(G))) codes else match(xtx_plain_codes(codes), groups, nomatch = 0L)
+        s <- xtx_gram_sides(x, y)
+        if (is.null(s$cx) && is.null(s$cy)) {
+            by <- list(codes = cg, keys = seq_len(m), omit_zero = m < G)
+            out <- xtx_gram_matrix(s$X, s$Y, weights, n, by)
+            dim(out) <- c(p, q, m)
+        } else {
+            out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
+        }
+        if (anyNA(out)) out <- xtx_missing_reductions(out, x, y, weights, codes = cg)
     }
-    out <- out %||% xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
-        xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
-    if (anyNA(out)) out <- xtx_missing_reductions(out, x, y, weights, codes = cg)
     dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
     out
 }
@@ -1184,54 +1169,13 @@ xtx_gram_sides <- function(x, y) {
     list(X = X, Y = Y, cx = cx, cy = cy)
 }
 
-## t(X) %*% diag(w) %*% Y of designs in memory or columns of them (y NULL:
-## x), w one value per row (NULL: 1): a block from the selected columns when
-## that pays (xtx_sel_pays()), else the columns of the full product, as
-## crossprod(X, w * Y) computes it.
+## Supply the requested columns directly to the row reader.
 xtx_gram_block <- function(x, y, w = NULL) {
     if (!xtx_is_sub(x) && !xtx_is_sub(y)) return(xtx_gram(x, y, w))
     s <- xtx_gram_sides(x, y)
-    px <- s$cx %||% seq_len(ncol(s$X))
-    py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
-    if (xtx_sel_pays(s$X, s$Y, length(px), length(py))) {
-        out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
-        if (anyNA(out)) out <- xtx_missing_reductions(out, x, y %||% x, w)
-        dimnames(out) <- list(colnames(x), colnames(y %||% x))
-        return(out)
-    }
-    xtx_gram(s$X, if (!is.null(y)) xtx_unsub(y), w)[px, py, drop = FALSE]
-}
-
-## A grouped structured product uses a stable row partition from the
-## core. NULL delegates the product to the selected-column row kernel.
-xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
-    if (!.Call(C_xtx_large_groups, codes, G)) {
-        return(NULL)
-    }
-    n <- nrow(x)
-    if (!is.null(y) || xtx_is_comb(x) || !xtx_struct_ok(x)) return(NULL)
-    w <- xtx_row_vector(weights, n)
-    if (is.null(cx)) {
-        cx <- seq_len(ncol(x))
-    }
-    if (is.null(cy)) {
-        cy <- cx
-    }
-    plan <- .Call(C_xtx_gram_partition, ncol(x), length(cx), length(cy), codes, G, w)
-    if (is.null(plan)) {
-        return(NULL)
-    }
-    rows <- plan[[1L]]
-    cuts <- plan[[2L]]
-    out <- array(0, c(length(cx), length(cy), G))
-    for (k in seq_len(G)) {
-        if (cuts[k] == cuts[k + 1L]) {
-            next
-        }
-        r <- rows[seq.int(cuts[k] + 1L, cuts[k + 1L])]
-        Gk <- xtx_gram_matrix(x[r, ], NULL, w[r], length(r))
-        out[,, k] <- Gk[cx, cy, drop = FALSE]
-    }
+    out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
+    if (anyNA(out)) out <- xtx_missing_reductions(out, x, y %||% x, w)
+    dimnames(out) <- list(colnames(x), colnames(y %||% x))
     out
 }
 
@@ -1438,25 +1382,14 @@ xtx_crossprod_sparse <- function(W, X) {
     S
 }
 
-## t(X[, cx]) %*% Y[, cy] for designs in memory (y NULL: X), from the row
-## entries of the selected columns only (xtx_rows_gram_sel()): cx, cy
-## columns in any order, repeats allowed (NULL: all). With `codes` (one per
-## row, 1..G; 0 for a row left out) the G blocks, an array, from one pass
-## over the rows. Identical rows (of the same group) are grouped when both
-## sides are rows of one design. Unnamed.
+## Keep selections in the requested order, including repeated columns.
+## Each row retains its original weight and group through the reduction.
 xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L, weights = NULL) {
     n <- nrow(x)
     if (!is.null(y) && nrow(y) != n) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
     w <- xtx_row_vector(weights, n)
-    xtx_gram_entries(x, y, w, cx, cy, codes, G)
-}
-
-## All remaining products use these same row entries. Keep the full
-## symmetric BLAS call (and its rounding) when no selection is needed.
-xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L) {
-    n <- nrow(x)
     full <- is.null(cx) && is.null(cy)
     na <- if (is.null(cx)) ncol(x) else length(cx)
     nb <- if (is.null(cy)) ncol(y %||% x) else length(cy)
@@ -1468,26 +1401,31 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
     A <- as_jac(x)
     B <- if (is.null(y)) NULL else as_jac(y)
     if (!jac_kernel_ok(A) || (!is.null(B) && !jac_kernel_ok(B))) {
-        XA <- xtx_jac_matrix(A)
-        XB <- if (is.null(B)) XA else xtx_jac_matrix(B)
-        if (full && identical(getOption("matprod"), "default") && G > 0L &&
-            !is.object(XA) && !is.object(XB) && is.double(XA) && is.double(XB)) {
+        ## Dense operands have no native term layout. Gather just the
+        ## requested columns and keep a lone scale for the checked reducer.
+        checked <- identical(getOption("matprod"), "default") && G > 0L
+        parts <- if (checked) xtx_gram_parts(x, y, w, n)
+        if (!is.null(parts)) {
+            x <- parts$a
+            y <- parts$b
+            w <- parts$w
+            sym <- parts$same && identical(cx, cy)
+        }
+        columns <- function(d, j) if (is.null(j)) xtx_jac_matrix(as_jac(d)) else xtx_p_columns(d, as.integer(j))
+        XA <- columns(x, cx)
+        XB <- if (sym) XA else columns(y %||% x, cy)
+        left <- isTRUE(parts$left)
+        if (checked && !is.object(XA) && !is.object(XB) && is.double(XA) && is.double(XB)) {
             by <- if (!is.null(codes)) list(codes = codes, keys = seq_len(G), omit_zero = TRUE)
-            product <- xtx_complete_product(XA, if (!is.null(B)) XB, w, by)
+            product <- xtx_complete_product(XA, if (!sym) XB, w, by, left)
             if (!is.null(product)) {
                 if (!is.null(by)) dim(product) <- c(na, nb, G)
                 return(product)
             }
         }
         if (full && is.null(codes) && is.null(B) && is.null(w)) return(unname(crossprod(XA)))
-        if (!is.null(cx)) {
-            XA <- XA[, cx, drop = FALSE]
-        }
-        if (!is.null(cy)) {
-            XB <- XB[, cy, drop = FALSE]
-        }
         if (!is.null(w)) {
-            XB <- w * XB
+            if (left) XA <- w * XA else XB <- w * XB
         }
         if (is.null(codes)) {
             return(unname(crossprod(XA, XB)))
@@ -1500,39 +1438,9 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
         }
         return(out)
     }
-    rows <- NULL
-    ## The direct path reads only the selection. Avoid scanning the whole
-    ## parent for duplicates unless explicitly requested.
-    direct <- is.null(B) && (!is.null(cx) || !is.null(cy)) && xtx_direct_numeric(x) &&
-        !isTRUE(getOption("xtx.dedup"))
-    ## Summing signed weights before multiplying can lose a residual.
-    ## Full products keep the original inputs for the checked reducer.
-    if (is.null(B) && is.null(w) && !direct && (!is.null(cx) || !is.null(cy))) {
-        cost <- xtx_row_cost(A)
-        work <- cost * cost * na * nb / max(1, ncol(x))^2 + cost
-        g <- xtx_dedup_groups(A, codes, cost = work)
-        if (!is.null(g)) {
-            w <- as.double(tabulate(g$map, nbins = length(g$first)))
-            rows <- g$first
-            if (!is.null(codes)) codes <- .subset(codes, rows)
-        }
-    }
     ## Code zero denotes an excluded row in both native product paths.
     .Call(C_xtx_jac_gram_sel, A, B, if (is.null(cx)) NULL else as.integer(cx),
-          if (sym || is.null(cy)) NULL else as.integer(cy), w, rows, codes, as.integer(G), design_threads())
-}
-
-xtx_direct_numeric <- function(x) {
-    !xtx_is_comb(x) && kernel_ok(x) && !any(xtx_layout(x)$nlevs > 0L) &&
-        all(diff(xtx_layout(x)$schema$offset) <= 1L)
-}
-
-## Avoid checking the entire parent when a full product would be oversized.
-xtx_sel_pays <- function(x, y, na, nb) {
-    pp <- as.double(ncol(x)) * ncol(y %||% x)
-    if (.Call(C_xtx_gram_select_plan, pp, na, nb)) return(TRUE)
-    if (xtx_is_comb(x) || xtx_is_comb(y) || !xtx_struct_ok(x)) return(TRUE)
-    !is.null(y) && (any(xtx_layout(x)$nlevs > 0L) || any(xtx_layout(y)$nlevs > 0L) || !xtx_struct_ok(y))
+          if (sym || is.null(cy)) NULL else as.integer(cy), w, codes, as.integer(G), design_threads())
 }
 
 ## t(X) %*% Y for two design matrices in memory, with Y = X by default.
@@ -1550,20 +1458,24 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 
 ## A single row scale acts as a weight. With more than one scale,
 ## preserve the rounded entries of each operand even in the safe range.
-xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
+xtx_gram_parts <- function(x, y, weights, n) {
     right <- y %||% x
     scales <- sum(!is.null(weights), !is.null(x$scale), !is.null(right$scale))
-    if (scales <= 1L && is.null(x$design2) && is.null(right$design2)) {
-        a <- x[["design"]] %||% x
-        b <- right[["design"]] %||% right
-        same <- identical(a$cache, b$cache) && identical(a, b)
-        if (identical(getOption("matprod"), "default") || !identical(a$path, "dense")) {
-            w <- weights %||% x$scale %||% right$scale
-            out <- xtx_complete_product(a, if (!same) b, xtx_row_vector(w, n), by, !is.null(x$scale))
-            if (!is.null(out)) return(out)
-        }
+    if (scales > 1L || !is.null(x$design2) || !is.null(right$design2)) return(NULL)
+    a <- x[["design"]] %||% x
+    b <- right[["design"]] %||% right
+    w <- weights %||% x$scale %||% right$scale
+    list(a = a, b = b, w = xtx_row_vector(w, n), left = !is.null(x$scale),
+         same = identical(a$cache, b$cache) && identical(a, b))
+}
+
+xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
+    parts <- xtx_gram_parts(x, y, weights, n)
+    if (!is.null(parts) && (identical(getOption("matprod"), "default") || !identical(parts$a$path, "dense"))) {
+        out <- xtx_complete_product(parts$a, if (!parts$same) parts$b, parts$w, by, parts$left)
+        if (!is.null(out)) return(out)
     }
-    xtx_gram_entries(x, y, weights, codes = by$codes, G = if (is.null(by)) 1L else length(by$keys))
+    xtx_gram_sel(x, y, weights = weights, codes = by$codes, G = if (is.null(by)) 1L else length(by$keys))
 }
 
 xtx_complete_product <- function(a, b, w, by, scale_left = FALSE) {

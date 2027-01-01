@@ -175,6 +175,11 @@ def test_zeros_with_a_sign(monkeypatch):
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     assert left_out(J, _DENSE) == {0, 2}
     check_skip_bits(monkeypatch, J)
+    # A cancelled +0 becomes -0 under a negative scale of the joint row.
+    outer = np.array([-1., 1., -2.])
+    expected = outer[:, None] * np.asarray(J)
+    assert np.signbit(expected[0, [0, 2]]).all()
+    same_bits(np.asarray(outer * J), expected)
     s = np.array([0.0, 1.0, 1.0])
     Z = XtX.DesignCombination([(design_matrix(D, d), s), (design_matrix(D, d), np.array([0.0, -1.0, -1.0]))])
     assert not left_out(Z, _DENSE)

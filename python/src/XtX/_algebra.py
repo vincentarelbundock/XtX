@@ -57,12 +57,12 @@ def _shared_storage(x: Any) -> bool:
 
 
 def _bounded(x: Any) -> bool:
-    """Are the entries of a design or a combination, and their row scales, within the range where products
-    can be regrouped (scales applied after a product, coefficients of repeated columns summed) without
-    overflow, underflow or a change of NaN? A structured design (its variables within the structured
-    kernels' bounds) or a dense one with non-zero magnitudes in [1e-100, 1e100], with safe scales."""
+    """Can a combination form its joint row before applying the outer scale?
+    The range check protects against overflow. It does not justify regrouping
+    rounded operands in a reduction."""
     if isinstance(x, DesignCombination):
-        return x._fold()
+        (left, s), (right, t) = x._parts
+        return _bounded(left) and _bounded(right) and _core.can_fold(s, t, x._outer)
     if isinstance(x, DesignColumns):
         return _bounded(x._parent)
     if x._scale is not None and not _core.safe_scale(x._scale):
@@ -366,83 +366,29 @@ class DesignCombination(_LocalMatrix):
             return self
         return DesignCombination([(d, o if sc is None else sc * o) for d, sc in self._parts], _checked=True)
 
-    def _fold(self, operand: Any = None, weights: Any = None) -> bool:
-        """Can the outer scale be applied to a product of the joint rows? (The rule of a scaled Design.)"""
-        (left, s), (right, t) = self._parts
-        return (_bounded(left) and _bounded(right)
-                and _core.can_fold(s, t, self._outer, weights, operand))
-
-    def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
-        return _core.rows(op, _jspec(self, None), A, grp, G, n_threads())
-
     def _matmul(self, b: np.ndarray) -> np.ndarray:
-        if self.p == 0:
-            out = np.zeros((self.n, b.shape[1]))
-        elif self._outer is None:
-            out = self._call(_MULT, b)
-        elif self._fold(b):
-            out = self._outer[:, None] * self._call(_MULT, b)
-        else:
-            out = self._distributed()._call(_MULT, b)
-        return out
+        return _rows.mult(self, b) if self.p else np.zeros((self.n, b.shape[1]))
 
     def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        if self._outer is None:
-            out = self._call(_CROSSPROD, y)
-        elif self._fold(y):
-            out = self._call(_CROSSPROD, np.asfortranarray(self._outer[:, None] * y))
-        else:
-            out = self._distributed()._call(_CROSSPROD, y)
-        return out
+        return _rows.crossprod(self, y)
 
     def _gram(self, w, op=_GRAM):
-        """Keep the same outer-scale arithmetic for a Gram and its diagonal."""
-        if self._outer is None:
-            return self._call(op, w)
-        if self._fold(weights=w):
-            return self._call(op, _core.scale_product(self._outer, self._outer, w))
-        return self._distributed()._call(op, w)
+        return _rows.call(self, op, w)
 
     def to_numpy(self) -> np.ndarray:
-        """The dense matrix (n x p, float64): ``s1[:, None] * X1 + s2[:, None] * X2``
-        (times ``s[:, None]`` for ``s * (D1 - D0)``)."""
+        """The dense matrix with any outer scale applied to the joint rows."""
         if self.p == 0 or self.n == 0:
             return np.zeros((self.n, self.p))
-        if self._outer is None:
-            return self._call(_DENSE)
-        if not _bounded(self):
-            return self._distributed()._call(_DENSE)
-        out = self._call(_DENSE)
-        out *= self._outer[:, None]
-        return out
+        return _rows.call(self, _DENSE)
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
-        if self.p == 0:
-            return np.zeros(self.n)
-        V = np.asfortranarray(V)
-        if self._outer is None:
-            return self._call(_QUAD, V)
-        if self._fold(V):
-            return self._outer**2 * self._call(_QUAD, V)
-        return self._distributed()._call(_QUAD, V)
+        return _rows.quad(self, V) if self.p else np.zeros(self.n)
 
     def _finite(self) -> np.ndarray:
-        """For each row of ``np.asarray(J)``, are all its entries finite?"""
-        if self._outer is None:
-            return self._call(_FINITE).astype(bool)
-        if _bounded(self):  # (finite entries and scales whose products cannot overflow)
-            return self._call(_FINITE).astype(bool) & np.isfinite(self._outer)
-        return self._distributed()._call(_FINITE).astype(bool)
+        return _rows.finite(self) if self.p else np.ones(self.n, dtype=bool)
 
     def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
-        x = self
-        if self._outer is not None:
-            if self._fold(weights=wv):
-                wv = self._outer if wv is None else _core.scale_product(self._outer, wv)
-            else:
-                x = self._distributed()
-        W = np.ones((self.n, 1)) if wv is None else wv.reshape(-1, 1)
-        return x._call(_CROSSPROD, np.asfortranarray(W), np.ascontiguousarray(codes, dtype=np.int32), G).T
+        return _rows.group_sums(self, codes, G, wv)
 
     def _take_rows(self, rows: np.ndarray) -> "DesignCombination":
         return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
@@ -591,13 +537,7 @@ class DesignColumns(_LocalMatrix):
         if self.p > 1 and np.all(cols == cols[0]) and not self._dense_only(V, quad=True):
             V = _core.collapse(1, np.zeros(self.p, dtype=np.int32), V, True)
             cols = cols[:1]
-        outer = None
-        if isinstance(parent, DesignCombination) and parent._outer is not None:
-            if _bounded(parent):
-                outer = parent._outer
-            else:
-                parent = parent._distributed()
-        return _core.quad_sel(_jspec(parent, cols), V, outer, n_threads())
+        return _core.quad_sel(_jspec(parent, cols), V, n_threads())
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)
@@ -633,52 +573,22 @@ def _unsub(x: Any) -> tuple:
 
 
 def _jspec(x: Any, cols: Any) -> tuple:
-    """The joint rows of a design or a combination (without its outer scale) as the kernels of the rows
-    take them: (design, scale, second design, its scale, columns)."""
+    """Describe row arithmetic once for all kernels, independent of the
+    response, weights, groups and requested columns."""
     c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
     if isinstance(x, DesignCombination):
+        if x._outer is not None and not _bounded(x):
+            x = x._distributed()
         (d1, s1), (d2, s2) = x._parts
-        return (_core_design(d1), s1, _core_design(d2), s2, c)
-    (d, s), = _parts(x)
-    return (_core_design(d), s, None, None, c)
+        return (_core_design(d1), s1, _core_design(d2), s2, c, x._outer)
+    return (_core_design(x), x._scale, None, None, c)
 
 
 def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
               G: int = 1) -> np.ndarray:
     """X[:, cx]' diag(w) Y[:, cy] (y None: X; cx, cy None: all the columns) for designs or combinations in
     memory, from the row entries of the selected columns only (core/rows.c, ``xtx_rows_gram_sel``); with
-    ``codes`` (int32, one per row, 1..G; 0 leaves a row out) the G blocks, a (G, nx, ny) array. The outer
-    scale of a combination becomes a weight when that cannot change the result (as ``crossprod``)."""
-    def fold(z):
-        nonlocal w
-        if isinstance(z, DesignCombination) and z._outer is not None:
-            if z._fold(weights=w):
-                return z, z._outer
-            return z._distributed(), None
-        return z, None
-    # The selected kernel scales its left columns. Compute (wY)'X and
-    # transpose the result so X'(wY) keeps its original multiplication order.
-    transpose = (w is None and (cx is not None or cy is not None)
-                 and isinstance(x, Design) and isinstance(y, Design)
-                 and x._scale is None and y._scale is not None and x._same_base(y))
-    if transpose:
-        w, y = y._scale, None
-        cx, cy = cy, cx if cx is not None else np.arange(x.p, dtype=np.int32)
-    # (y and cy None: the symmetric product X[:, cx]' W X[:, cx])
-    sym = y is None and (cy is None or (cx is not None and np.array_equal(cx, cy)))
-    if sym and transpose:
-        # Mirroring can move a scale across 0 * Inf after underflow.
-        sym = _core.safe_scale(w) and _bounded(x)
-    x, ox = fold(x)
-    oy = ox
-    if y is not None:
-        y, oy = fold(y)
-    if ox is not None and oy is not None:
-        # Preserve the selected kernel's original (w * ox) * oy order.
-        w = _core.scale_product(ox, oy) if w is None else _core.scale_product(w, ox, oy)
-    elif ox is not None or oy is not None:
-        o = ox if ox is not None else oy
-        w = o if w is None else _core.scale_product(w, o)
+    ``codes`` (int32, one per row, 1..G, 0 leaves a row out) the G blocks, a (G, nx, ny) array."""
     a = _jspec(x, cx)
     if isinstance(x, Design) and isinstance(y, Design) and x._same_base(y):
         # Keep the base identity even when borrowing creates a new native
@@ -687,11 +597,15 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         b = (a[0], y._scale, None, None, cols)
     else:
         b = None if y is None else _jspec(y, cy)
-    cb = None if (y is not None or sym or cy is None) else np.ascontiguousarray(cy, dtype=np.int32)
+    # With one design the right side uses the same columns unless
+    # the caller selected a different block.
+    cb = None
+    if y is None and cy is not None and not np.array_equal(cx, cy):
+        cb = np.ascontiguousarray(cy, dtype=np.int32)
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
     out = _core.gram_sel(a, b, wv, grp, int(G), n_threads(), cb)
-    return out if transpose else out.swapaxes(-2, -1)
+    return out.swapaxes(-2, -1)
 
 
 def _full_product(x, y, w, groups=(), *, omit_zero=False):
@@ -721,13 +635,6 @@ def _full_product(x, y, w, groups=(), *, omit_zero=False):
     if out is None:
         return _gram_sel(x, None, y, None, w, *groups)
     return grouped_product(out, a.p, a.p if b is None else b.p) if groups else out
-
-
-def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
-    """Avoid checking the entire parent when a full product would be oversized."""
-    return (_core.gram_select_plan(float(x.p) * x.p, na, nb)
-            or not isinstance(x, Design) or x._scale is not None or not x.structured
-            or (w is not None and not _core.all_finite(w)))
 
 
 def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
@@ -776,9 +683,6 @@ def crossprod(x, other, weights, by, groups, max_size):
     if by is None:
         if cx is None and cy is None:
             return _full_product(X, Y, w)
-        if Y is None and not _sel_pays(X, nx, ny, w):
-            G = X.crossprod(weights=w)
-            return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         return _gram_sel(X, cx, Y, cy, w)
     if groups is None:
         m = G
@@ -803,27 +707,4 @@ def crossprod(x, other, weights, by, groups, max_size):
         codes = recode[codes]
     if m and cx is None and cy is None:
         return _full_product(X, Y, w, (codes, m), omit_zero=groups is not None)
-    out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
-    return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out
-
-
-def _gram_groups_loop(X: Any, Y: Any, cx: Any, cy: Any, w: Any, codes: np.ndarray, G: int) -> Any:
-    """Use the core's stable partition for a structured product or return None for the row kernel."""
-    if (Y is not None or not _core.large_groups(X.n, G) or not isinstance(X, Design)
-            or X._scale is not None or not X.structured):
-        return None
-    na = X.p if cx is None else len(cx)
-    nb = na if cy is None else len(cy)
-    plan = _core.gram_partition(X.p, na, nb, codes, G, w)
-    if plan is None:
-        return None
-    order, cuts = plan
-    a = np.arange(X.p) if cx is None else cx
-    b = a if cy is None else cy
-    out = np.zeros((G, na, nb))
-    for k in range(G):
-        r = order[cuts[k]:cuts[k + 1]]
-        if r.size:
-            Gk = X._rows(r).crossprod(weights=None if w is None else w[r])
-            out[k] = Gk[np.ix_(a, b)]
-    return out
+    return _gram_sel(X, cx, Y, cy, w, codes, m)

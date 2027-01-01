@@ -76,7 +76,6 @@ near(crossprod(Dd, Dd[, J]), crossprod(X, X[, J]))
 local({
     for (p in c(63L, 128L)) {
         x <- design_matrix(~ ., as.data.frame(matrix(rnorm(4096L * (p - 1L)), 4096L)))
-        expect_true(XtX:::xtx_sel_pays(x, NULL, 2L, 2L))
         near(crossprod(x[, c(1L, p)]), crossprod(as.matrix(x)[, c(1L, p)]))
     }
 })
@@ -94,8 +93,6 @@ local({
         h = factor(sample(5, m, TRUE))
     )
     W <- design_matrix(y ~ x + h + f, dw)
-    expect_true(XtX:::xtx_sel_pays(W, NULL, 8, 8))
-    expect_false(XtX:::xtx_sel_pays(W, NULL, ncol(W), ncol(W)))
     K <- c(1, 2, 3, ncol(W), 100, 2, 400)
     XK <- as.matrix(W[, K])
     near(crossprod(W[, K]), crossprod(XK))
@@ -233,8 +230,7 @@ expect_error(crossprod(D, matrix(1, n, 2), by = gr), "designs in memory")
 ## names in any order
 near(crossprod(by = gr, x = D), G)
 
-## few large groups: the structured product of each group's rows (the
-## same values as the pass of the row kernels)
+## Large groups preserve the order and multiplicity of selected columns.
 local({
     set.seed(11)
     m <- 9000
@@ -242,7 +238,6 @@ local({
     Dl <- design_matrix(y ~ x * f, dl)
     Xl <- as.matrix(Dl)
     wl <- runif(m)
-    expect_false(is.null(XtX:::xtx_gram_groups_loop(Dl, NULL, NULL, NULL, dl$g, 3L)))
     near(crossprod(Dl, by = dl$g), blocks(Xl, Xl, dl$g))
     near(crossprod(Dl, wl * Dl, by = dl$g), blocks(Xl, Xl, dl$g, wl))
     near(crossprod(Dl[, c(4, 2, 4)], wl * Dl[, c(1, 3)], by = dl$g), blocks(Xl[, c(4, 2, 4)], Xl[, c(1, 3)], dl$g, wl))
@@ -250,24 +245,27 @@ local({
     near(crossprod(Dl, by = dl$g), XtX:::xtx_gram_sel(Dl, NULL, codes = dl$g, G = 3L))
 })
 
-## Empty middle group, dropped rows, stable order at the batch threshold.
+## An empty level and an omitted group in a reordered batch.
 local({
-    codes <- rep(c(3L, 1L, 0L), 3072)
-    plan <- .Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)
-    expect_identical(plan[[1L]], c(seq.int(2L, 9216L, 3L), seq.int(1L, 9216L, 3L)))
-    expect_identical(plan[[2L]], c(0L, 3072L, 3072L, 6144L))
-    codes[1L] <- 0L
-    expect_true(is.null(.Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)))
+    g <- rep_len(c(3L, 1L, 4L), nrow(D))
+    by <- design_groups(D, data.frame(g = g), levels = data.frame(g = 1:4))
+    a <- c(4L, 2L, 4L)
+    b <- c(1L, 3L)
+    subset <- c(3L, 2L, 1L)
+    got <- crossprod(D[, a], D[, b], by = by, groups = subset)
+    expect_identical(dimnames(got), list(colnames(X)[a], colnames(X)[b], as.character(subset)))
+    near(got, blocks(X[, a], X[, b], g, lv = subset))
+    expect_identical(dim(crossprod(D[, a], D[, b], by = by, groups = integer())), c(3L, 2L, 0L))
+    expect_identical(dim(crossprod(D, by = by, groups = integer())), c(p, p, 0L))
 })
 
-## A narrow block of a wide parent and a batch with few selected rows.
+## A narrow request on a wide parent may only allocate its own output.
 local({
     codes <- rep(1L, 2048)
     D <- design_matrix(~ 0 + f, data.frame(f = factor(rep(1:512, 4))))
-    expect_true(is.null(XtX:::xtx_gram_groups_loop(D, NULL, 1L, 1L, codes, 1L)))
     near(crossprod(D[, 1], by = codes, max_size = 1), array(4, c(1, 1, 1)))
-    codes[-1] <- 0L
-    expect_true(is.null(XtX:::xtx_gram_groups_loop(D, NULL, NULL, NULL, codes, 1L)))
+    codes[-1] <- 2L
+    near(crossprod(D[, 1], by = codes, groups = 1L, max_size = 1), array(1, c(1, 1, 1)))
 })
 
 ## remote designs: clear errors

@@ -482,23 +482,6 @@ int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
         && (!operand.v || xtx_core_safe_product(operand.v, operand.n));
 }
 
-void xtx_core_scale_product(xtx_operand a, xtx_operand b, xtx_operand w, xtx_len n, double *out)
-{
-    /* Keep the multiplication order of the folded Gram. The common
-       vector case reads the weights once and needs no squared temporary. */
-    if (a.n == n && b.n == n && (!w.v || w.n == n)) {
-        if (w.v)
-            for (xtx_len i = 0; i < n; i++) out[i] = (a.v[i] * b.v[i]) * w.v[i];
-        else
-            for (xtx_len i = 0; i < n; i++) out[i] = a.v[i] * b.v[i];
-        return;
-    }
-    for (xtx_len i = 0; i < n; i++) {
-        double ab = a.v[a.n == 1 ? 0 : i] * b.v[b.n == 1 ? 0 : i];
-        out[i] = w.v ? ab * w.v[w.n == 1 ? 0 : i] : ab;
-    }
-}
-
 /* The scan of one variable (see xtx_scan), which depends on its values
    only.  Each term's check is a function of these and of the set-up, so a
    host can keep them (with the variables they were read from) and a design
@@ -690,7 +673,7 @@ int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, 
    non-zero entries; the last such contraction adds straight into G.  For
    s < t the block is added both above and below the diagonal, by the
    same operations in the same order (so G is exactly symmetric). */
-static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M,
+static void gram_block(const sterm *A, const sterm *B, int same, const double *M,
 		       int nx, const int *xpos, double *G, int p, double *work)
 {
     int ns = A->ns, nt = B->ns;
@@ -704,7 +687,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, int mirror, con
 		if (x == 0.0) continue;
 		xtx_len row = A->off + u, col = B->off + v;
 		G[row + p * col] += x;
-		if (mirror) G[col + p * row] += x;
+		if (!same) G[col + p * row] += x;
 	    }
 	return;
     }
@@ -804,7 +787,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, int mirror, con
 		    v *= c;
 		    xtx_len row = rb + sr0[a], col = cbs + sc0c[a];
 		    G[row + p * col] += v;
-		    if (mirror) G[col + p * row] += v;
+		    if (!same) G[col + p * row] += v;
 		}
 	    }
 	    int d = 0;
@@ -962,8 +945,8 @@ static void gram_block(const sterm *A, const sterm *B, int same, int mirror, con
 		double c = Am[a + (xtx_len) l * i] * bj;
 		xtx_len ri = ma[m] ? 0 : (xtx_len) sa[m] * i,
 		    ci = cj + (ma[m] ? (xtx_len) sa[m] * i : 0);
-		double *g = G + ri + p * ci, *gt = mirror ? G + ci + p * ri : NULL;
-		if (!mirror) {
+		double *g = G + ri + p * ci, *gt = !same ? G + ci + p * ri : NULL;
+		if (same) {
 		    for (xtx_len r = 0; r < R; r++) g[ro[r] + p * co[r]] += x[r] * c;
 		} else {
 		    for (xtx_len r = 0; r < R; r++) {
@@ -1546,7 +1529,7 @@ void xtx_gram_sum_end(xtx_gram_sum *q, double *Gout)
 	    } else {
 		M = pair_moments(&q->G, own, A, B, i++, nx, xpos);
 	    }
-	    gram_block(A, B, s == t, s != t, M, nx, xpos,
+	    gram_block(A, B, s == t, M, nx, xpos,
                        Gout, (int) pa, &cwork);
 	    xtx_release(mark);
 	}
@@ -1558,7 +1541,7 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p)
 {
     double work = 0;
-    gram_block(A, B, same, !same, M, nx, xpos, G, p, &work);
+    gram_block(A, B, same, M, nx, xpos, G, p, &work);
     if (xtx_check_interrupt) xtx_check_interrupt();
 }
 

@@ -1039,18 +1039,18 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
 }
 
 /* The joint rows of one or two designs: a Design, or (design, scale, design2,
-   scale2, columns), row i being scale[i] x1_i + scale2[i] x2_i, a scale None or
+   scale2, columns[, outer]), with outer applied after summing the two entries. A scale is None or
    one number per row, and the selected columns 0-based int32, or None for all. */
 typedef struct {
     const design *D, *D2;    /* D2: NULL for one design */
     Py_ssize_t n;
     int p;
-    PyArrayObject *s, *s2, *cols;
+    PyArrayObject *s, *s2, *cols, *outer;
 } jspec;
 
 static void jspec_free(jspec *J)
 {
-    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols);
+    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols); Py_XDECREF(J->outer);
 }
 
 static PyArrayObject *row_scale(PyObject *o, Py_ssize_t n)
@@ -1063,12 +1063,35 @@ static PyArrayObject *row_scale(PyObject *o, Py_ssize_t n)
     return s;
 }
 
+/* Both passes of the native scatter must see the same indices even
+   while the caller can mutate a NumPy view on another thread. */
+static PyArrayObject *column_selection(PyObject *cols, int p)
+{
+    PyArrayObject *a = (PyArrayObject *)PyArray_FromAny(cols,PyArray_DescrFromType(NPY_INT32),
+        1,1,NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY,NULL);
+    if (!a) return NULL;
+    if (PyArray_SIZE(a) > INT_MAX) {
+        Py_DECREF(a);
+        PyErr_SetString(PyExc_ValueError,"too many selected columns");
+        return NULL;
+    }
+    const int *indices = (const int *)PyArray_DATA(a);
+    for (npy_intp i = 0; i < PyArray_SIZE(a); i++) {
+        if (indices[i] < 0 || indices[i] >= p) {
+            Py_DECREF(a);
+            PyErr_SetString(PyExc_IndexError,"column index out of range");
+            return NULL;
+        }
+    }
+    return a;
+}
+
 static int jspec_build(jspec *J, PyObject *spec)
 {
-    PyObject *s_o = Py_None, *s2_o = Py_None, *cols_o = Py_None;
+    PyObject *s_o = Py_None, *s2_o = Py_None, *cols_o = Py_None, *outer_o = Py_None;
     memset(J, 0, sizeof(*J));
     if (PyTuple_Check(spec)) {
-	if (!PyArg_ParseTuple(spec, "O&OO&OO", a_design, &J->D, &s_o, optional_design, &J->D2, &s2_o, &cols_o)) return -1;
+	if (!PyArg_ParseTuple(spec, "O&OO&OO|O", a_design, &J->D, &s_o, optional_design, &J->D2, &s2_o, &cols_o, &outer_o)) return -1;
     } else if (!a_design(spec, &J->D)) return -1;
     J->n = J->D->S.n;
     J->p = J->D->S.p;
@@ -1078,13 +1101,8 @@ static int jspec_build(jspec *J, PyObject *spec)
     }
     if (s_o != Py_None && !(J->s = row_scale(s_o, J->n))) return -1;
     if (s2_o != Py_None && !(J->s2 = row_scale(s2_o, J->n))) return -1;
-    if (cols_o != Py_None) {
-	J->cols = as_array(cols_o, NPY_INT32, 0, 1);
-	if (!J->cols) return -1;
-	const int *c = (const int *) PyArray_DATA(J->cols);
-	for (npy_intp k = 0; k < PyArray_SIZE(J->cols); k++)
-	    if (c[k] < 0 || c[k] >= J->p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); return -1; }
-    }
+    if (outer_o != Py_None && !(J->outer = row_scale(outer_o,J->n))) return -1;
+    if (cols_o != Py_None && !(J->cols = column_selection(cols_o, J->p))) return -1;
     return 0;
 }
 
@@ -1095,6 +1113,7 @@ static void jspec_rows(const jspec *A, xtx_jrows *J)
     xtx_rows *R2 = A->D2 ? xtx_rows_new(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
     xtx_jrows_init(J, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, A->n,
                    R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, A->n);
+    J->outer = A->outer ? (const double *)PyArray_DATA(A->outer) : NULL;
 }
 
 /* The row-entry kernels (xtx_rows_*), for designs the structured kernels
@@ -1144,7 +1163,7 @@ static xtx_len factor_groups(const sctx *S, int **ids, int **first)
 static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int threads, double *q)
 {
     int *ids = NULL, *first = NULL;
-    xtx_len m = X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
+    xtx_len m = X->outer || X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
     xtx_rows_quad(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q);
     /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
     if (m > 0) for (xtx_len i = X->n; i-- > 0;) q[i] = q[ids[i] - 1];
@@ -1158,8 +1177,8 @@ static void do_rows_op(void *v)
     jspec_rows(a->X, &J);
     switch (a->op) {
     case 0: xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *) a->out); break;
-    case 1: xtx_rows_crossprod(&J, NULL, n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
-    case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, n, a->A, NULL, 1, a->T, (double *) a->out); break;
+    case 1: xtx_rows_crossprod(&J, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
+    case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, a->A, a->T, (double *) a->out); break;
@@ -1240,73 +1259,6 @@ fail:
     return NULL;
 }
 
-static PyObject *py_gram_select_plan(PyObject *self, PyObject *args)
-{
-    double pp;
-    int na, nb;
-    if (!PyArg_ParseTuple(args, "dii", &pp, &na, &nb)) return NULL;
-    return PyBool_FromLong(xtx_gram_select(pp, na, nb));
-}
-
-static PyObject *py_large_groups(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int G;
-    if (!PyArg_ParseTuple(args, "ni", &n, &G)) return NULL;
-    return PyBool_FromLong(xtx_gram_large_groups(n, G));
-}
-
-static PyObject *py_gram_partition(PyObject *self, PyObject *args)
-{
-    int p, na, nb, G, use;
-    PyObject *codes, *weights;
-    if (!PyArg_ParseTuple(args, "iiiOiO", &p, &na, &nb, &codes, &G, &weights)) return NULL;
-    PyArrayObject *grp = as_array(codes, NPY_INT32, 0, 1), *w = NULL;
-    PyObject *out = NULL, *cuts = NULL, *order = NULL;
-    if (!grp) return NULL;
-    if (!xtx_gram_candidate(PyArray_SIZE(grp), p, na, nb, G)) goto skip;
-    int n = (int) PyArray_SIZE(grp);
-    if (weights != Py_None) {
-	w = as_array(weights, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp len = G + 1;
-    cuts = PyArray_SimpleNew(1, &len, NPY_INT32);
-    if (!cuts) goto done;
-    int *ptr = PyArray_DATA((PyArrayObject *) cuts);
-    /* Groups.codes is writable. Both passes must see identical codes
-       even if another Python thread changes the original array. */
-    PyArrayObject *snapshot = (PyArrayObject *) PyArray_NewCopy(grp, NPY_CORDER);
-    if (!snapshot) goto done;
-    Py_DECREF(grp);
-    grp = snapshot;
-    const int *c = PyArray_DATA(grp);
-    const double *v = w ? PyArray_DATA(w) : NULL;
-    Py_BEGIN_ALLOW_THREADS
-    use = xtx_gram_counts(n, c, G, v, ptr);
-    Py_END_ALLOW_THREADS
-    if (!use) goto skip;
-    len = ptr[G];
-    order = PyArray_SimpleNew(1, &len, NPY_INT32);
-    if (!order) goto done;
-    int *rows = PyArray_DATA((PyArrayObject *) order);
-    Py_BEGIN_ALLOW_THREADS
-    xtx_gram_order(n, c, G, ptr, rows, 0);
-    Py_END_ALLOW_THREADS
-    out = PyTuple_Pack(2, order, cuts);
-    goto done;
-skip:
-    Py_INCREF(Py_None);
-    out = Py_None;
-done:
-    Py_DECREF(grp);
-    Py_XDECREF(w);
-    Py_XDECREF(cuts);
-    Py_XDECREF(order);
-    return out;
-}
-
 /* gram_sel(a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
    row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b: joint
    rows and the selected columns (jspec); b
@@ -1317,7 +1269,6 @@ done:
 typedef struct {
     jspec *A, *B;
     int na, nb, G, T;
-    Py_ssize_t n;
     const double *w;
     const int *grp, *cb;  /* cb: other columns of A (B NULL), or NULL */
     double *out;
@@ -1358,7 +1309,7 @@ typedef struct {
     int p, k, m, square, threads;
     Py_ssize_t n;
     const int *cols;
-    const double *b, *outer;
+    const double *b;
     double *out;
 } subset_job;
 
@@ -1368,7 +1319,7 @@ static void do_subset(void *v)
     if (a->design) {
         xtx_jrows J;
         jspec_rows(a->design, &J);
-        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out);
+        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->threads, a->out);
     } else {
         double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
         xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
@@ -1380,30 +1331,19 @@ static PyObject *py_subset(PyObject *args, int quad)
     jspec J = {0};
     subset_job job = {0};
     PyObject *spec, *cols, *b, *out = NULL;
-    PyArrayObject *B = NULL, *c = NULL, *outer = NULL;
+    PyArrayObject *B = NULL, *c = NULL;
     if (quad) {
-        PyObject *o;
-        if (!PyArg_ParseTuple(args, "OOOi", &spec, &b, &o, &job.threads)) return NULL;
+        if (!PyArg_ParseTuple(args, "OOi", &spec, &b, &job.threads)) return NULL;
         if (jspec_build(&J, spec) < 0) goto done;
         job.n = J.n;
-        if (o != Py_None) {
-            outer = as_array(o, NPY_FLOAT64, 0, 1);
-            if (!outer) goto done;
-            if (PyArray_SIZE(outer) != job.n) {
-                PyErr_SetString(PyExc_ValueError, "one outer scale per row");
-                goto done;
-            }
-            job.outer = PyArray_DATA(outer);
-        }
         job.design = &J;
         job.threads = threads_of(job.threads);
-        cols = J.cols ? (PyObject *) J.cols : Py_None;
+        if (!J.cols) { PyErr_SetString(PyExc_ValueError, "expected selected columns"); goto done; }
+        c = (PyArrayObject *)Py_NewRef(J.cols);
     } else {
         if (!PyArg_ParseTuple(args, "iOOp", &job.p, &cols, &b, &job.square)) return NULL;
+        c = column_selection(cols, job.p);
     }
-    /* The two passes over the index map must see the same data. */
-    c = (PyArrayObject *) PyArray_FromAny(cols, PyArray_DescrFromType(NPY_INT32),
-                                          1, 1, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY, NULL);
     if (!c) goto done;
     B = as_array(b, NPY_FLOAT64, 1, 3);
     if (!B) goto done;
@@ -1423,7 +1363,7 @@ static PyObject *py_subset(PyObject *args, int quad)
     job.out = PyArray_DATA((PyArrayObject *) out);
     if (run_core(do_subset, &job) < 0) Py_CLEAR(out);
 done:
-    Py_XDECREF(c); Py_XDECREF(B); Py_XDECREF(outer);
+    Py_XDECREF(c); Py_XDECREF(B);
     jspec_free(&J);
     return out;
 }
@@ -1441,7 +1381,7 @@ static void do_gram_sel(void *v)
     const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
     xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
 		      B ? &JB : NULL, cb, a->nb,
-		      NULL, a->n, a->w, a->grp, a->G, a->T, a->out);
+		      a->w, a->grp, a->G, a->T, a->out);
 }
 
 static PyObject *py_gram_sel(PyObject *self, PyObject *args)
@@ -1462,11 +1402,8 @@ static PyObject *py_gram_sel(PyObject *self, PyObject *args)
     }
     /* b None with other columns of A (cb_o): the same rows, not symmetric */
     if (!hasB && cb_o != Py_None) {
-	cb = as_array(cb_o, NPY_INT32, 0, 1);
-	if (!cb) goto fail;
-	const int *c = (const int *) PyArray_DATA(cb);
-	for (npy_intp k = 0; k < PyArray_SIZE(cb); k++)
-	    if (c[k] < 0 || c[k] >= A.p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); goto fail; }
+        cb = column_selection(cb_o, A.p);
+        if (!cb) goto fail;
     }
     if (w_o != Py_None) {
 	w = as_array(w_o, NPY_FLOAT64, 0, 1);
@@ -1487,7 +1424,7 @@ static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 	   matrix; transposed back by the caller */
 	out = grp ? PyArray_EMPTY(3, dims3, NPY_FLOAT64, 0) : PyArray_EMPTY(2, dims2, NPY_FLOAT64, 0);
 	if (!out) goto fail;
-	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads), n,
+	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads),
 			    w ? (const double *) PyArray_DATA(w) : NULL,
 			    grp ? (const int *) PyArray_DATA(grp) : NULL,
 			    cb ? (const int *) PyArray_DATA(cb) : NULL,
@@ -2153,37 +2090,6 @@ static PyObject *py_can_fold(PyObject *self, PyObject *args)
     out = PyBool_FromLong(ok);
 done:
     for (int i = 0; i < 5; i++) Py_XDECREF(arrays[i]);
-    return out;
-}
-
-static PyObject *py_scale_product(PyObject *self, PyObject *args)
-{
-    PyObject *obj[3] = {NULL, NULL, Py_None};
-    PyArrayObject *arrays[3] = {NULL};
-    xtx_operand v[3] = {{NULL, 0}};
-    PyObject *out = NULL;
-    npy_intp n = 1;
-    if (!PyArg_ParseTuple(args, "OO|O", obj, obj+1, obj+2)) return NULL;
-    for (int i = 0; i < 3; i++) {
-        if (i == 2 && obj[i] == Py_None) break;
-        arrays[i] = as_array(obj[i], NPY_FLOAT64, 0, 1);
-        if (!arrays[i]) goto done;
-        v[i].n = PyArray_SIZE(arrays[i]);
-        v[i].v = PyArray_DATA(arrays[i]);
-        if (v[i].n == 1) continue;
-        if (n != 1 && n != v[i].n) {
-            PyErr_SetString(PyExc_ValueError, "Inconsistent scale lengths.");
-            goto done;
-        }
-        n = v[i].n;
-    }
-    out = PyArray_EMPTY(1, &n, NPY_DOUBLE, 0);
-    if (!out) goto done;
-    Py_BEGIN_ALLOW_THREADS
-    xtx_core_scale_product(v[0], v[1], v[2], n, PyArray_DATA((PyArrayObject *) out));
-    Py_END_ALLOW_THREADS
-done:
-    for (int i = 0; i < 3; i++) Py_XDECREF(arrays[i]);
     return out;
 }
 
@@ -4283,7 +4189,6 @@ static PyMethodDef methods[] = {
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
-    {"scale_product", py_scale_product, METH_VARARGS, "Compose checked scales and optional weights."},
     {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
@@ -4294,9 +4199,6 @@ static PyMethodDef methods[] = {
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
-    {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Use selected columns if the full temporary is oversized."},
-    {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
-    {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
     {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},

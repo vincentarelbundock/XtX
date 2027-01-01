@@ -157,10 +157,8 @@ class _LocalMatrix(MatrixProtocol):
             :func:`design_groups` on this design, or the name of a variable
             of the data or one label per row
             (sorted labels, as :func:`design_statistic`). Then the Gram
-            matrices X_g' diag(w_g) Y_g of every group, from one pass over
-            the rows (a few large groups of one structured design,
-            averaging 2,048 rows or more: the structured product of each
-            group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
+            matrices X_g' diag(w_g) Y_g of every group as an array of
+            shape ``(G, p, q)`` (group ``g`` at
             ``out[g]``, in the order of ``by.levels``). Every group keeps
             all the columns: a group without a factor level has zeros in
             its rows and columns. R: ``crossprod(X, Z, weights = w, by = g)``.
@@ -660,19 +658,11 @@ class Design(_LocalMatrix):
     # ------------------------------------------------------------------
 
     def _tmatmul(self, y: np.ndarray) -> np.ndarray:
-        if self._scale is not None and self._can_fold_scale(y, sums=True):
-            return self._unscaled().T @ np.asfortranarray(self._scale[:, None] * y)
         if self._dense is not None and self._scale is None:
-            out = self._dense.T @ y
-        elif self._scale is None and self._verdict() and _core.all_finite(y):
-            out = _ops.xty(self, y)
-        elif self._structure is not None:
-            out = _rows.crossprod(self, y)
-        else:
-            out = np.zeros((self.p, y.shape[1]))
-            for i0, i1, X in _ops.dense_chunks(self):
-                out += X.T @ y[i0:i1]
-        return out
+            return self._dense.T @ y
+        if self._scale is None and self._verdict() and _core.all_finite(y):
+            return _ops.xty(self, y)
+        return _rows.crossprod(self, y)
 
     def _can_fold_scale(self, operand=None, *, sums=False):
         """Only regroup products when all factors are in the core's safe range."""
@@ -1150,37 +1140,28 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
 
 
 def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
-    """Sums of the rows of a design within groups (G x p): `codes` 1..G, one
-    per row; `wv` optional weights, which multiply the row scale of `x`."""
+    """Group sums (G x p) with codes 1..G. Weights multiply the resolved row entries."""
     if not isinstance(x, Design):  # (a combination of designs or a column subset)
         return x._group_sums(codes, G, wv)
-    if x._scale is not None and x._can_fold_scale(wv):
-        wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
-        x = x._unscaled()
+    if x._scale is not None:
+        return _rows.group_sums(x, codes, G, wv)
     # Keep the row order of np.add.at, including across partial-sum boundaries.
     if wv is None:
         data = x._matrix_view()
         if data is not None and data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
             return _core.group_sum(codes, G, data, n_threads(), True)
-    if wv is not None and x._scale is None and G:
+    if wv is not None and G:
         # Same grouped transpose product as a prepared score.
         from ._plan import primitive
 
         S = primitive(x, "transpose", wv, groups=(codes, int(G)))
         if S is not None:
             return S
-    if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
+    if x.structured and (wv is None or _core.all_finite(wv)):
         S = _ops.gsum(x, codes, G, wv)
         if S is not None:
             return S
-    if x._structure is not None:
-        W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
-        return _rows.crossprod(x, W, codes, G).T
-    S = np.zeros((G, x.p))
-    for i0, i1, X in _ops.dense_chunks(x):
-        Xw = X if wv is None else X * wv[i0:i1, None]
-        np.add.at(S, codes[i0:i1] - 1, Xw)
-    return S
+    return _rows.group_sums(x, codes, G, wv)
 
 
 def design_finite(x: Design) -> bool:

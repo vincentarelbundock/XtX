@@ -81,11 +81,4 @@ local({
     expect_identical(regroup(integer(), 0L), list(map = integer(), first = integer()))
     expect_identical(regroup(c(2L, 1L, 2L, NA, 0L, NA), 2L),
                      list(map = c(1L, 2L, 1L, 3L, 4L, 3L), first = c(1L, 2L, 4L, 5L)))
-    D <- design_matrix(~ f, data.frame(f = factor(a)))
-    J <- XtX:::as_jac(D)
-    old <- options(xtx.dedup = TRUE)
-    on.exit(options(old))
-    expect_identical(XtX:::xtx_dedup_groups(J, b), ref)
-    expect_identical(XtX:::xtx_dedup_groups(J, rep(0L, length(a))), J$cache$groups)
-    expect_identical(XtX:::xtx_dedup_groups(J, rep(NA_integer_, length(a))), J$cache$groups)
 })

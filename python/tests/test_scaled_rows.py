@@ -32,6 +32,52 @@ def test_row_kernels_apply_scales():
     np.testing.assert_array_equal(_rows.finite(design * [1., np.nan, 2.]), [True, False, True])
 
 
+def test_outer_scale_preserves_the_same_gram_residual_within_a_group():
+    zero = XtX.from_array(np.zeros((2, 1)))
+    J = np.array([3., 1.]) * (XtX.from_array(np.ones((2, 1))) - zero)
+    e = np.finfo(float).eps
+    w = np.array([1 + e, -(9 + 8 * e)])
+    # The exact sum is 9 * (1 + e) - (9 + 8e). Precomputing s² * w gives
+    # zero, while (w * s) * s gives 8e. Both discard part of the input.
+    np.testing.assert_array_equal(J.crossprod(weights=w), [[e]])
+    np.testing.assert_array_equal(J.crossprod(weights=w, by=[1, 1]), [[[e]]])
+    np.testing.assert_array_equal(XtX.gram_diagonal(J, weights=w), [e])
+    # With only one outer scale, it is the weight in a three-factor product.
+    X = XtX.from_array(np.array([[3.], [1.]])) - zero
+    np.testing.assert_array_equal(X.T @ (w * X), [[e]])
+    np.testing.assert_array_equal((w * X).T @ X, [[e]])
+
+
+def test_transpose_weights_multiply_resolved_rows():
+    d, residual = 2.**-27, 2.**-53
+    x = np.array([1 + d, -(1 - d - residual)])
+    scale = np.array([1 - d, 1.])
+    data = pd.DataFrame({"x": x})
+    dense = XtX.from_array(x[:, None])
+    formula = design_matrix("~ 0 + x", data)
+    difference = dense - XtX.from_array(np.zeros((2, 1)))
+    for D in (dense, formula, difference):
+        A = scale * D
+        # The first scaled entry rounds to 1 before multiplying by the response.
+        np.testing.assert_array_equal(A.T @ scale, [residual])
+        np.testing.assert_array_equal(A.T @ np.column_stack((scale, -scale)), [[residual, -residual]])
+        sums = XtX.design_statistic(A, by=[1, 1], weights=scale)
+        np.testing.assert_array_equal(sums.to_numpy(), [[residual]])
+
+
+def test_large_weights_do_not_change_the_difference():
+    # 3 * ((2^52 + 1) - 2^52) is 3. Scaling each operand first gives 4.
+    big = 2.**52
+    J = 3 * (XtX.from_array([[big + 1]]) - XtX.from_array([[big]]))
+    w = np.array([2.**200])
+    np.testing.assert_array_equal(J.T @ w, 3 * w)
+    np.testing.assert_array_equal(XtX.gram_diagonal(J, weights=w), 9 * w)
+    np.testing.assert_array_equal(J.crossprod(weights=w), [[9 * w[0]]])
+    repeated = J[:, [0, 0]]
+    np.testing.assert_array_equal(repeated.crossprod(weights=w), np.full((2, 2), 9 * w[0]))
+    np.testing.assert_array_equal(quadratic_diagonal(repeated, np.eye(2)), [18.])
+
+
 def test_scale_planning():
     from XtX import _core
 
@@ -44,8 +90,3 @@ def test_scale_planning():
         args[i] = np.array([1e-101])
         assert not _core.can_fold(*args)
     assert not _core.can_fold(None, None, None, None, np.array([np.nan]))
-    np.testing.assert_array_equal(_core.scale_product(s, s, w), (s * s) * w)
-    np.testing.assert_array_equal(_core.scale_product(s, np.array([2.])), s * 2)
-    assert _core.scale_product(s[:0], w[:1]).size == 0
-    with np.testing.assert_raises(ValueError):
-        _core.scale_product(s, w[:2])

@@ -44,7 +44,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
         "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
         "contract_quad": (D, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, joint, w, None, 1, 1),
-        "quad_sel": ((D, None, None, None, [1]), V[:1, :1], None, 1),
+        "quad_sel": ((D, None, None, None, [1]), V[:1, :1], 1),
         "needed_terms": (joint, 1.0), "gram_many": (joint, w, b, 1),
         "gop_plan": (D, 5, 2), "gop_build": (D, plan, 1, w, b, None, b),
         "rows_quad": (3, joint, V, None, 1, 1),
@@ -55,7 +55,8 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
         kernel(*args)
         for k, a in enumerate(args):
             others = [None, TERMS, "D", small] if a is D else [TERMS, (small, *joint[1:]), (D, w[1:], *joint[2:]), (D, None, small, None, None),
-                                                               (D, None, None, w, None), joint[:4]] if a is joint else []
+                                                               (D, None, None, w, None), (D, None, D, None, None, w[1:]),
+                                                               joint[:4]] if a is joint else []
             if name == "needed_terms" and a is joint:  # (no operand to disagree with)
                 others.remove((small, *joint[1:]))
             for other in others:

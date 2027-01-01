@@ -35,7 +35,7 @@ gram_diagonal <- function(x, weights = NULL) {
         return(xtx_remote_gram_diag(x, weights))
     }
     if (!inherits(x, "xtx_matrix")) {
-        checkmate::assert_matrix(x, mode = "numeric")
+        checkmate::assert_matrix(x, mode = if (is.logical(x) && !is.object(x)) "logical" else "numeric")
     }
     n <- nrow(x)
     if (!is.null(weights)) {
@@ -63,6 +63,8 @@ gram_diagonal <- function(x, weights = NULL) {
 
 ## Keep matrix-free callers bounded to one column of temporary products.
 xtx_dense_gram_diagonal <- function(x, weights) {
+    ## Promote before multiplying so a finite sum can survive overflowing terms.
+    if (!is.object(x) && (is.integer(x) || is.logical(x))) storage.mode(x) <- "double"
     host <- function(j) {
         v <- as.double(x[, j])
         sum(v * (if (is.null(weights)) v else weights * v))

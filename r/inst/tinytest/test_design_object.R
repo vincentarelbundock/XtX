@@ -29,18 +29,18 @@ kernels <- list(
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
     jac_mult = function(x) .Call(ns$C_xtx_jac_mult, x, V, NULL, 1L),
-    jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, matrix(w), NULL, 1L, NULL, 1L),
+    jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, matrix(w), NULL, 1L, 1L),
     jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, w, 1L),
-    gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, NULL, 1L, 1L),
-    cross = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, NULL, NULL, w, NULL, NULL, 1L, 1L),
+    gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, 1L, 1L),
+    cross = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, NULL, NULL, w, NULL, 1L, 1L),
     jac_gram_mult = function(x) .Call(ns$C_xtx_jac_gram_mult, x, w, V, 1L),
     jac_sparse = function(x) .Call(ns$C_xtx_jac_sparse, x, 1L),
     jac_dense = function(x) .Call(ns$C_xtx_jac_dense, x, 1L),
     jac_entries = function(x) .Call(ns$C_xtx_jac_entries_mean, x, 5L),
     jac_finite = function(x) .Call(ns$C_xtx_jac_finite, x, 1L),
     jac_quad = function(x) .Call(ns$C_xtx_jac_quad, x, NULL, V, NULL, 1L),
-    gram_sel = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, 1:2, 2:3, w, NULL, NULL, 1L, 1L),
-    gram_sel2 = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, 1:2, 2:3, w, NULL, NULL, 1L, 1L)
+    gram_sel = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, 1:2, 2:3, w, NULL, 1L, 1L),
+    gram_sel2 = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, 1:2, 2:3, w, NULL, 1L, 1L)
 )
 X <- replace(unclass(D), c("vars", "setup"), list(D$vars, D$setup))
 with_setup <- function(...) {
@@ -101,7 +101,7 @@ for (x in list(other(scale = w[-1L]), other(scale = 1L), other(scale2 = w[-1L]),
 for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.Call(ns$C_xtx_row_groups, x))
 
 # columns outside the design
-expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, NULL, 1L, 1L), "out of range")
+expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, 1L, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_jac_quad, D, p + 1L, matrix(1), NULL, 1L), "out of range")
 expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")

@@ -1274,6 +1274,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (d[j].n != n || d[j].p <= 0 ||
             (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries && !d[j].composite) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
+            (d[j].composite && (d[j].composite->n != n || xtx_jrows_width(d[j].composite) != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {

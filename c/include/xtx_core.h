@@ -469,10 +469,6 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
 typedef struct { const double *v; xtx_len n; } xtx_operand;
 int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
                       xtx_operand weights, xtx_operand operand);
-/* Compose already checked row scales as (a * b) * w. All inputs have
-   length n or one. w may be absent. */
-void xtx_core_scale_product(xtx_operand a, xtx_operand b, xtx_operand w, xtx_len n, double *out);
-
 int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 
@@ -845,6 +841,8 @@ typedef struct xtx_jrows {
     const xtx_rows *d[2];
     const double *s[2];
     int scalar[2];
+    const double *outer;   /* applied after the two terms have been combined */
+    const struct xtx_colsel *selection; /* logical columns for the reducer */
     int nd, p;
     xtx_len n;
 } xtx_jrows;
@@ -872,7 +870,7 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 		   int nthreads, double *o);
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
-void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
+void xtx_rows_crossprod(const xtx_jrows *J, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 double xtx_quad_row(const int *, const double *, int, const double *, int);
@@ -891,44 +889,29 @@ typedef struct xtx_jwork xtx_jwork;
 xtx_jwork *xtx_jwork_new(const xtx_jrows *J);
 int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals);
 xtx_row_design xtx_row_view(const xtx_jrows *J);
+int xtx_jrows_width(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* Use the selected kernel to avoid a large full temporary (pp entries)
-   for a requested block of na by nb entries. */
-int xtx_gram_select(double pp, int na, int nb);
-/* Grouped product of a single structured design. First check dimensions,
-   then count the rows in groups 1..G (0 or invalid codes are omitted).
-   A false result at either stage selects the row kernel. Otherwise
-   cuts[G+1] holds cumulative ends for xtx_gram_order, which fills order
-   (cuts[G] integers) stably and converts cuts to zero-based offsets.
-   base = 0 or 1 for the host's row indices. */
-int xtx_gram_large_groups(xtx_len n, int G);
-int xtx_gram_candidate(xtx_len n, int p, int na, int nb, int G);
-int xtx_gram_counts(int n, const int *codes, int G, const double *w, int *cuts);
-void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int base);
 /* Aggregate a k x m coefficient matrix by destination rows (cols,
    zero-based). For square forms, collapse both dimensions to p x p,
    using p doubles of scratch. Matrices are column-major. */
 void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
                   double *tmp, double *out);
-/* The same for the k selected columns J[, cols], each row times outer[i]
-   unless outer is NULL. */
+/* The same for the k selected columns J[, cols]. */
 void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out);
+                       const double *V, int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never
    counts).  ca: na 0-based columns of A, in any order, repeats allowed
    (NULL: all of them, na = p of A); the same for cb.  B NULL: B = A, and
-   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows: see
-   above; w: NULL or n weights, one per computed row; grp (NULL: G = 1): one code per computed row,
+   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  w: NULL or one weight per row; grp (NULL: G = 1): one code per computed row,
    the block of group g (1 .. G) at o + na nb (g - 1), a row whose code is
    outside 1 .. G left out. */
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
-		       const int *rows, xtx_len n, const double *w,
-		       const int *grp, int G, int nthreads, double *o);
+		       const double *w, const int *grp, int G, int nthreads, double *o);
 /* Compressed sparse columns of J (exact zeros dropped, NaN kept), in
    O(n + nnz + p), on up to nthreads threads (the same result for any
    number): xtx_rows_sparse_count() fills the column pointers cp (p + 1;
