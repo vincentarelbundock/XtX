@@ -53,7 +53,14 @@ def test_products_read_the_array_of_the_caller_again():  # _algebra.py:56, 86
 def test_gram_that_overflows_with_both_signs():  # _design.py:508
     d = pd.DataFrame({"x": [1e200, 1e200], "z": [1e200, -1e200]})
     G = model_matrix("~ 0 + x + z", d, materializer=M).crossprod()
-    np.testing.assert_array_equal(G, [[np.inf, np.nan], [np.nan, np.inf]])  # (inf - inf in the sum of the rows)
+    # The inputs are all finite. Each diagonal overflows, while the
+    # two opposite cross terms cancel exactly before final rounding.
+    np.testing.assert_array_equal(G, [[np.inf, 0.], [0., np.inf]])
+    d.loc[0, "x"] = np.inf
+    d.loc[0, "z"] = 0.
+    H = model_matrix("~ 0 + x + z", d, materializer=M).crossprod()
+    # An actual nonfinite input retains the host's Inf * 0 behavior.
+    assert np.isnan(H[0, 1]) and np.isnan(H[1, 0])
 
 
 def test_solves_with_different_matrices():
