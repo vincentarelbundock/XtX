@@ -106,8 +106,11 @@
 #'   list with one matrix or vector per grouping.
 #'   With a remote grouping made by [design_groups()] with `lazy = TRUE`,
 #'   the matrix can be a lazy `xtx_group_stat`. Use `as.matrix()` to read it.
+#'   Calling `colSums()` on that result with its default arguments sums the
+#'   groups in SQL and returns just the column totals.
 #'   Later sweeps can share the preceding rows through common table expressions.
 #'   Weighted means outside DuckDB return an ordinary matrix.
+#' @aliases colSums,xtx_group_stat-method
 #' @seealso [design_groups()] for groupings, and the section *Rows, designs
 #'   and backends* there for the columns and groups of each backend.
 #' @examples

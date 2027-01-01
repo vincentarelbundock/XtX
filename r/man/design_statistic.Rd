@@ -2,6 +2,7 @@
 % Please edit documentation in R/statistic.R
 \name{design_statistic}
 \alias{design_statistic}
+\alias{colSums,xtx_group_stat-method}
 \title{Column statistics of a design and grouping diagnostics}
 \usage{
 design_statistic(x, stat = "sum", by = NULL, weights = NULL)
@@ -48,6 +49,8 @@ even with a grouping. With \code{by} a list of groupings the result is a
 list with one matrix or vector per grouping.
 With a remote grouping made by \code{\link[=design_groups]{design_groups()}} with \code{lazy = TRUE},
 the matrix can be a lazy \code{xtx_group_stat}. Use \code{as.matrix()} to read it.
+Calling \code{colSums()} on that result with its default arguments sums the
+groups in SQL and returns just the column totals.
 Later sweeps can share the preceding rows through common table expressions.
 Weighted means outside DuckDB return an ordinary matrix.
 }
