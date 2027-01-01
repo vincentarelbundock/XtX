@@ -42,16 +42,23 @@ xtx_sub <- function(x, cols) {
 ## as.matrix.xtx_sub() binds just the terms containing those columns.
 xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
     P <- xtx_unsub(x)
-    cols <- xtx_sub_cols(x)
-    ## Selected readers can bypass as.matrix.xtx_matrix() before BLAS.
-    if (!is.null(cols)) design_threads()
+    raw <- is.matrix(x)
+    cols <- if (!raw) xtx_sub_cols(x)
+    ## Raw and selected readers can bypass as.matrix.xtx_matrix() before BLAS.
+    if (raw || !is.null(cols)) design_threads()
     direct <- !is.null(cols) && !is.null(P$dense) && !is.object(P$dense)
     width <- if (direct) ncol(x) else max(ncol(P), ncol(x))
     step <- .Call(C_xtx_repair_rows, max(width, output_width))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]
-        X <- if (direct) P$dense[r, cols, drop = FALSE] else as.matrix(x[r, ])
+        X <- if (raw) {
+            x[r, , drop = FALSE]
+        } else if (direct) {
+            P$dense[r, cols, drop = FALSE]
+        } else {
+            as.matrix(x[r, ])
+        }
         f(r, unname(X), pos)
     }
 }
@@ -82,27 +89,6 @@ xtx_sub_mult <- function(x, B) {
         return(xtx_p_mult(P, padded, select = TRUE))
     }
     xtx_project(x, B)
-}
-
-xtx_sub_quad <- function(x, V) {
-    P <- xtx_sub_of(x)
-    cols <- xtx_sub_cols(x)
-    storage.mode(V) <- "double"
-    if (xtx_is_remote(P)) {
-        return(xtx_column_label(xtx_remote_quad(x, V), ".quad"))
-    }
-    if (!length(cols)) {
-        return(numeric(nrow(P)))
-    }
-    J <- as_jac(P)
-    if (jac_kernel_ok(J)) {
-        return(.Call(C_xtx_jac_quad, J, cols, V, NULL, design_threads()))
-    }
-    q <- numeric(nrow(P))
-    xtx_sub_blocks(x, seq_len(nrow(P)), function(r, X, pos) {
-        q[r] <<- rowSums((X %*% V) * X)
-    })
-    q
 }
 
 ## A statistic of the parent (a vector, a G x p matrix or a list of them) at

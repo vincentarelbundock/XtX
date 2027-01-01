@@ -205,12 +205,9 @@ def test_quadratic_diagonal_dense(n, p):
 
 
 def test_quadratic_diagonal_dense_out_of_bounds():
-    from XtX import _core
-
     X = np.asfortranarray(np.random.default_rng(1).normal(size=(50, 3)))
     X[2, 0], X[3, 1] = np.nan, np.inf
     V = np.eye(3) + 0.1
-    assert _core.dense_quad(X, V, 1) is None
     with np.errstate(invalid="ignore"):
         want = np.sum((X @ V) * X, axis=1)
         for x in (X, XtX.from_array(X)):

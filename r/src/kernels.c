@@ -215,20 +215,6 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows
     return out;
 }
 
-/* Exact value symmetry for the finite double matrices passed to the
-   quadratic kernels. Avoid allocating a transpose just to choose a kernel. */
-SEXP xtx_symmetric(SEXP V)
-{
-    int p = ncols(V);
-    if (nrows(V) != p) return ScalarLogical(0);
-    const double *v = REAL_RO(V);
-    for (int j = 0; j < p; j++)
-        for (int i = 0; i < j; i++)
-            if (v[i + (R_xlen_t) j * p] != v[j + (R_xlen_t) i * p])
-                return ScalarLogical(0);
-    return ScalarLogical(1);
-}
-
 /* Use one reusable column of doubles for a plain integer or logical
    matrix. Convert missing values before the checked product, and leave
    ALTREP inputs lazy when they support element access. */

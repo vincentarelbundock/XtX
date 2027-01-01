@@ -38,24 +38,23 @@ expect_equal(quadratic_diagonal(X, matrix(1L, 2, 2)), rep(4, n))
 expect_error(quadratic_diagonal(X, diag(3)))
 expect_error(quadratic_diagonal(X, diag(c(Inf, 1))))
 
-## Force the C tables with and without index maps. A nonsymmetric V checks
+## Read the same contrasts with and without index maps. A nonsymmetric V checks
 ## both directions of the gather, including multi-column numeric products
 ## interleaved with factors and rows at a dropped reference level.
 local({
     old <- options(xtx.implicit_contrasts = TRUE, xtx.dedup = FALSE)
     on.exit(options(old))
-    tables <- function(x, V) XtX:::xtx_struct_quad(XtX:::xtx_struct_single(XtX:::as_jac(x))$design, V)
     rows <- c(1L, 12L, 1L, 202L, 13L)
     for (fo in list(~ 0 + f:g, ~ f * g * poly(x, 2) + z)) {
         options(xtx.implicit_contrasts = TRUE)
         mapped <- design_matrix(fo, d)
         options(xtx.implicit_contrasts = FALSE)
         explicit <- design_matrix(fo, d)
-        M <- as.matrix(mapped)
+        M <- model.matrix(fo, d)
         V <- matrix(rnorm(ncol(M)^2), ncol(M))
-        q <- tables(mapped, V)
+        q <- quadratic_diagonal(mapped, V)
         expect_equal(q, unname(rowSums((M %*% V) * M)))
-        expect_identical(q, tables(explicit, V))
-        expect_equal(q[rows], tables(mapped[rows, ], V))
+        expect_identical(q, quadratic_diagonal(explicit, V))
+        expect_equal(q[rows], quadratic_diagonal(mapped[rows, ], V))
     }
 })

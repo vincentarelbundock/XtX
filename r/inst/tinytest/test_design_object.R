@@ -36,8 +36,6 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
-    quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
-    quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
     grouped = function(x) .Call(ns$C_xtx_jac_crossprod, x, NULL, NULL, codes, 2L, NULL, 1L),
     gop_plan = function(x) .Call(ns$C_xtx_gop_plan, x, p, 2L),
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
@@ -53,6 +51,7 @@ kernels <- list(
     jac_entries = function(x) .Call(ns$C_xtx_jac_entries_mean, x, 5L),
     jac_finite = function(x) .Call(ns$C_xtx_jac_finite, x, 1L),
     jac_quad = function(x) .Call(ns$C_xtx_jac_quad, x, NULL, V, NULL, 1L),
+    jac_quad_sel = function(x) .Call(ns$C_xtx_jac_quad, x, rev(seq_len(p)), V, NULL, 1L),
     gram_sel = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, 1:2, 2:3, w, NULL, 1L, 1L),
     gram_sel2 = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, 1:2, 2:3, w, NULL, 1L, 1L)
 )

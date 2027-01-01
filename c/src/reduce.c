@@ -816,17 +816,16 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
         }
     }
     int length = x->support ? d->p : terms;
-    double scale = (length+2.0)*DBL_EPSILON;
     /* Screen a panel at once, then revisit only uncertain rows. */
     int retry = 0;
 #if defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(|:retry)
 #endif
     for (int i = 0; i < m; i++)
-        retry |= !xtx_dot_accepted(z[i],scale*magnitude[i]+length*DBL_MIN);
+        retry |= !xtx_projection_accepted(z[i],xtx_projection_bound(length,magnitude[i]));
     if (!retry) return;
     for (int i = 0; i < m; i++) {
-        if (xtx_dot_accepted(z[i],scale*magnitude[i]+length*DBL_MIN)) continue;
+        if (xtx_projection_accepted(z[i],xtx_projection_bound(length,magnitude[i]))) continue;
         z[i] = exact_projection(d,x->columns,terms,b,first,i);
     }
 }

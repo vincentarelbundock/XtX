@@ -42,7 +42,6 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
     calls = {
         "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6),
         "rows_sum": (1, joint, None, ones, 1, 1), "rows_xty": (1, joint, w, None, 1, 1),
-        "contract_quad": (D, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, joint, w, None, 1, 1),
         "rows_selected_quad": (3, (D, None, None, None, [1]), V[:1, :1], None, 1, 1),
         "needed_terms": (joint, 1.0), "gram_many": (joint, w, b, 1),
@@ -61,7 +60,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
                 others.remove((small, *joint[1:]))
             for other in others:
                 if other is None and name in ("gop_plan", "gop_build") or a is D and other is small and name in (
-                        "fill", "sparse", "struct_ok", "contract_quad_sparse"):
+                        "fill", "sparse", "struct_ok"):
                     continue
                 with pytest.raises((TypeError, ValueError)):
                     kernel(*args[:k], other, *args[k + 1:])

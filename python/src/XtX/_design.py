@@ -1018,10 +1018,6 @@ def from_array(X: Any, *, names: Any = None) -> Any:
     return Design._owned_dense(A, names=names, index=index)
 
 
-def _is_symmetric(V: np.ndarray) -> bool:
-    return bool(np.array_equal(V, V.T))
-
-
 def quadratic_diagonal(x: Any, V: Any) -> Any:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
@@ -1054,43 +1050,20 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     x, V = unwrap(x), floats(V, "`V`")
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
         return x._remote_quad(V)
-    if hasattr(x, "_quad"):  # (a combination of designs or a column subset)
-        if V.shape != (x.p, x.p):
-            raise ValueError(f"`V` must be {x.p} x {x.p}.")
-        if not np.all(np.isfinite(V)):
-            raise ValueError("`V` must be finite.")
-        return x._quad(V)
-    if not isinstance(x, Design):
-        X = floats(np.asanyarray(x), "`x`")
-        if X.ndim != 2:
+    if not isinstance(x, _LocalMatrix):
+        # Borrow ordinary numeric arrays. The row reader converts only
+        # the current panel if the type, alignment or strides require it.
+        a = np.asanyarray(x)
+        if a.dtype.kind not in "biuf" or np.ma.isMaskedArray(a):
+            a = floats(a, "`x`")
+        if a.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
-        if V.shape != (X.shape[1], X.shape[1]) or not np.all(np.isfinite(V)):
-            raise ValueError(f"`V` must be a finite {X.shape[1]} x {X.shape[1]} matrix.")
-        # (the core reads columns: a copy in that order would cost more than it saves)
-        out = _core.dense_quad(X, V, n_threads()) if X.flags.f_contiguous else None
-        return np.sum((X @ V) * X, axis=1) if out is None else out
+        x = Design(dense=np.asarray(a))
     if V.shape != (x.p, x.p):
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
     if not np.all(np.isfinite(V)):
         raise ValueError("`V` must be finite.")
-    if x._scale is not None:
-        return _rows.quad(x, V)
-    if x._structure is not None:
-        # Pair tables need the full range and size proof. Prefer the row
-        # kernel for sparse symmetric forms and use it for any fallback.
-        if (x.structured and _core.safe_product(V)
-                and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))):
-            out = _ops.quad(x, V)
-            if out is not None and _core.all_finite(out):
-                return out
-        return _rows.quad(x, V)
-    out = _core.dense_quad(x._dense, V, x._threads())
-    if out is not None:
-        return out
-    out = np.empty(x.n)
-    for i0, i1, X in _ops.dense_chunks(x):
-        out[i0:i1] = np.sum((X @ V) * X, axis=1)
-    return out
+    return _rows.quad(x, V)
 
 
 def _statistic_matrix(x):

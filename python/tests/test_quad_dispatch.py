@@ -12,7 +12,6 @@ from formulaic import model_matrix
 
 import XtX
 from XtX import quadratic_diagonal
-from XtX import _ops, _rows
 
 
 def _data(n=4000):
@@ -39,10 +38,16 @@ def _reference(X, V, *, exact=False):
     number = Fraction.from_float if exact else float
     for row in X:
         active = [(i, number(float(row[i]))) for i in np.flatnonzero(row)]
-        terms = [x * number(float(V[i, j])) * y for i, x in active for j, y in active]
-        count.append(len(terms))
-        value.append(float(sum(terms)) if exact else fsum(terms))
-        magnitude.append(fsum(map(abs, terms)))
+        terms, bounds = [], []
+        for j, y in active:
+            column = [x * number(float(V[i, j])) for i, x in active]
+            # Round both X V and its entrywise product with X to binary64.
+            projected = float(sum(column)) if exact else fsum(column)
+            terms.append(projected * float(y))
+            bounds.append(fsum(abs(v * y) for v in column))
+        count.append(len(active)**2)
+        value.append(fsum(terms))
+        magnitude.append(fsum(bounds))
     return np.array(value), np.array(magnitude), np.array(count)
 
 
@@ -54,8 +59,7 @@ def test_quadratic_forms_on_factor_interactions(formula, sym):
     X = model_matrix(formula, d).rhs.to_numpy(dtype=float)
     V = _V(D.p, sym=sym)
     ref = _reference(X, V)
-    for evaluate in (quadratic_diagonal, _rows.quad, _ops.quad):
-        assert_within_roundoff(evaluate(D, V), *ref)
+    assert_within_roundoff(quadratic_diagonal(D, V), *ref)
 
 
 def test_exact_signed_residual_after_diagonal_cancellation():
@@ -63,8 +67,7 @@ def test_exact_signed_residual_after_diagonal_cancellation():
     D = design_matrix("~ x", pd.DataFrame({"x": x}))
     V = np.array([[2.**51, .5], [.5, -2.**51]])
     # The two diagonal contributions cancel and the cross terms sum to x.
-    for evaluate in (quadratic_diagonal, _rows.quad, _ops.quad):
-        np.testing.assert_array_equal(evaluate(D, V), x)
+    np.testing.assert_array_equal(quadratic_diagonal(D, V), x)
 
 
 @pytest.mark.parametrize("sym", [True, False])
@@ -78,10 +81,9 @@ def test_extreme_covariance_entries(sym):
     for k in (1e-120, -1e-120, 1e120, -1e120):
         V[0, 0] = k
         ref = _reference(X, V, exact=True)
-        for evaluate in (quadratic_diagonal, _rows.quad):
-            got = evaluate(D, V)
-            assert got[0] == k
-            assert_within_roundoff(got, *ref)
+        got = quadratic_diagonal(D, V)
+        assert got[0] == k
+        assert_within_roundoff(got, *ref)
 
 
 @pytest.mark.parametrize("k", [0., 1e-101, 1e-100, -1e100, -1e101])
@@ -121,8 +123,7 @@ def test_quadratic_overflow_is_local_and_signed(sign):
     for weight, large in ((2.**-200, 2.**840), (1., np.inf)):
         V[i, i] = sign * weight
         expected = sign * np.resize([0., 4 * weight, large, large], D.n)
-        for evaluate in (quadratic_diagonal, _rows.quad):
-            np.testing.assert_array_equal(evaluate(D, V), expected)
+        np.testing.assert_array_equal(quadratic_diagonal(D, V), expected)
 
 
 def test_quadratic_forms_leave_out_terms_without_changing_them():

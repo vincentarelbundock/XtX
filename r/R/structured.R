@@ -58,27 +58,3 @@ xtx_contr_rows <- function(m, i) {
     out
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
-
-## For wide designs with few nonzeros per row the row kernel avoids
-## building large dense contrast products. Use the maximum support over
-## all levels: dispatch must be the same on a subset or deduplicated rows.
-xtx_quad_sparse_rows <- function(d) {
-    xtx_memo(attr(xtx_layout(d), "xtx_shared") %||% d$cache, "quad_sparse",
-             .Call(C_xtx_contract_quad_sparse, d))
-}
-
-## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
-## when the tables would hold more than `cap` numbers (the caller then uses
-## the row kernel). The columns of the design split into its dense part
-## (the terms with one level: the intercept and the products of numeric
-## variables, which are non-zero in every row) and its terms with factors,
-## which have a few non-zero entries per row. The dense part goes through a
-## matrix product, block of rows by block of rows; the terms with factors
-## read small tables: the symmetric part of V contracted with their
-## contrasts (see xtx_core_quad() in src/contract.c). The split follows
-## from the terms of the formula, not from a threshold on the density of
-## the rows.
-xtx_struct_quad <- function(d, V, cap = the$table_cap) {
-    storage.mode(V) <- "double"
-    .Call(C_xtx_contract_quad, d, V, cap, design_threads())
-}

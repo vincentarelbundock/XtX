@@ -112,8 +112,8 @@
 ##   xtx_p_columns(x, cols)     the columns `cols` of X as a column (in memory
 ##                            a matrix; remotely a node, each column the
 ##                            expression of its term)
-##   xtx_p_quad(x, V)           rowSums((X V) * X), V p x p symmetric positive
-##                            semi-definite, as a column (remotely nodes)
+##   xtx_p_quad(x, V)           rowSums((X V) * X) for finite p x p V, as a
+##                            column (remotely nodes)
 ##   xtx_design_with(x, cols)   the design with the nodes of the columns of a
 ##                            list in its source, so that their SQL reads
 ##                            it; in memory x
@@ -1114,39 +1114,40 @@ xtx_p_columns <- function(x, cols) {
     out
 }
 
+## Each projection rounds before the final sum, even for nonsymmetric V.
+## Raw matrices supply a dense buffer. Designs keep their scales and
+## selected positions at the row reader, including repeated columns.
 xtx_p_quad <- function(x, V) {
-    if (!inherits(x, "xtx_remote")) {
-        J <- as_jac(x)
-        storage.mode(V) <- "double"
-        if (!jac_kernel_ok(J)) {
-            return(xtx_dense_quad(xtx_jac_matrix(J), V))
-        }
-        ## A plain design within the bounds of the structured kernels: its
-        ## dense columns through a triangular matrix product by blocks of
-        ## rows, its factors through tables (xtx_struct_quad()). Its cost
-        ## per row is small next to hashing a row, so it computes every
-        ## row and does not search for identical rows. The row kernel
-        ## below costs the square of the entries of each row, which is
-        ## fine for a few factor levels and several times slower than the
-        ## dense computation for numeric variables: it uses the groups of
-        ## identical rows when they pay.
-        st <- xtx_struct_single(J)
-        ## Preserve the structured kernel's cancellation of skew-symmetric
-        ## entries before multiplication when V is nonsymmetric.
-        if (!is.null(st) && xtx_safe_product(V)) {
-            if (xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) {
-                return(.Call(C_xtx_jac_quad, J, NULL, V, NULL, design_threads()))
-            }
-            if (xtx_struct_ok(st$design)) {
-                q <- xtx_struct_quad(st$design, V)
-                if (!is.null(q) && xtx_all_finite(q)) return(q)
-            }
-        }
-        g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
-        q <- .Call(C_xtx_jac_quad, J, NULL, V, if (is.null(g)) NULL else g$first, design_threads())
-        return(if (is.null(g)) q else q[g$map])
+    if (xtx_is_remote(x)) return(xtx_remote_quad(x, V))
+    if (!nrow(x) || !ncol(x)) return(numeric(nrow(x)))
+    if (!is.double(V)) storage.mode(V) <- "double"
+    default <- identical(getOption("matprod"), "default") && !is.object(V)
+    P <- xtx_unsub(x)
+    q <- NULL
+    if (default && is.matrix(x) && !is.object(x)) {
+        if (!is.double(x)) storage.mode(x) <- "double"
+        q <- .Call(C_xtx_dense_quad, x, V, design_threads())
+    } else if (default && !is.matrix(x) && jac_kernel_ok(P, dense = TRUE)) {
+        cols <- xtx_sub_cols(x)
+        g <- xtx_projection_groups(P, cols, xtx_row_cost(P)^2)
+        q <- .Call(C_xtx_jac_quad, P, cols, V, g$first, design_threads())
+        if (!is.null(g)) q <- q[g$map]
     }
-    xtx_remote_quad(x, V)
+    native <- !is.null(q)
+    if (native) {
+        if (!anyNA(q)) return(q)
+        rows <- which(is.na(q))
+    } else {
+        q <- numeric(nrow(x))
+        rows <- seq_len(nrow(x))
+    }
+    xtx_sub_blocks(x, rows, function(r, X, pos) {
+        host <- rowSums((X %*% V) * X)
+        ## For checked rows R resolves only NA versus NaN.
+        take <- !native | is.na(host)
+        q[r[take]] <<- host[take]
+    })
+    q
 }
 
 ## A column subset needs only its small eigendecomposition. xtx_p_mult()

@@ -138,14 +138,14 @@ typedef void (*dgemv_t)(char *, int *, int *, double *, double *, int *, double 
 			double *, double *, int *);
 typedef void (*dsyrk_t)(char *, char *, int *, int *, double *, double *, int *, double *,
 			double *, int *);
-typedef void (*dtrmm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
-			int *, double *, int *); /* (and dtrsm) */
+typedef void (*dtrsm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
+			int *, double *, int *);
 typedef void (*dpotrf_t)(char *, int *, double *, int *, int *);
 
 static dgemm_t blas_dgemm;
 static dgemv_t blas_dgemv;
 static dsyrk_t blas_dsyrk;
-static dtrmm_t blas_dtrmm, blas_dtrsm;
+static dtrsm_t blas_dtrsm;
 static dpotrf_t lapack_dpotrf;
 
 void xtx_dgemm(const char *transa, const char *transb, int m, int n, int k,
@@ -172,15 +172,6 @@ void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 {
     int threads = accelerate_begin();
     blas_dsyrk((char *) uplo, (char *) trans, &n, &k, &alpha, (double *) A, &lda, &beta, C, &ldc);
-    accelerate_end(threads);
-}
-
-void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
-	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
-{
-    int threads = accelerate_begin();
-    blas_dtrmm((char *) side, (char *) uplo, (char *) transa, (char *) diag, &m, &n, &alpha,
-	       (double *) A, &lda, B, &ldb);
     accelerate_end(threads);
 }
 
@@ -340,8 +331,7 @@ static int load_blas(void)
     blas_dgemm = (dgemm_t) blas_pointer(capi, "dgemm");
     blas_dgemv = blas_dgemm ? (dgemv_t) blas_pointer(capi, "dgemv") : NULL;
     blas_dsyrk = blas_dgemv ? (dsyrk_t) blas_pointer(capi, "dsyrk") : NULL;
-    blas_dtrmm = blas_dsyrk ? (dtrmm_t) blas_pointer(capi, "dtrmm") : NULL;
-    blas_dtrsm = blas_dtrmm ? (dtrmm_t) blas_pointer(capi, "dtrsm") : NULL;
+    blas_dtrsm = blas_dsyrk ? (dtrsm_t) blas_pointer(capi, "dtrsm") : NULL;
     Py_DECREF(capi);
     if (!blas_dtrsm || !(mod = PyImport_ImportModule("scipy.linalg.cython_lapack"))) return -1;
     capi = PyObject_GetAttrString(mod, "__pyx_capi__");
@@ -1177,14 +1167,10 @@ static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
     J->validated = A->validated;
 }
 
-/* The row-entry kernels (xtx_rows_*), for designs the structured kernels
-   decline: the entries of each row in formulaic's order of products, a
-   missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
-   rows (jspec) with every column except for ops 0, 1 and 6: op 0 X B, 1 X' W
-   (W None for a column of ones, by group when grp is given),
-   3 diag(X V X'), 4 whether
-   each row's entries are finite, 5 the dense matrix, 6
-   diag(X' diag(w) X) at the selected columns (w None for ones). */
+/* rows(op, spec, ...) keeps formulaic's order of products and reads
+   missing codes as NaN. Ops 0 X B, 1 X' W (W None for ones, optionally
+   grouped), 3 diag(X V X') and 6 diag(X' diag(w) X) accept selections.
+   Ops 4 row finiteness and 5 dense expansion take all columns. */
 typedef struct {
     const jspec *X;
     int op, K, G, T;
@@ -1482,19 +1468,6 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
     xtx_len old = xtx_red_min_rows;
     if (rows >= 0) xtx_set_min_chunk_rows((xtx_len) rows);
     return PyLong_FromSsize_t((Py_ssize_t) old);
-}
-
-/* ------------------------------------------------------------------------
-   Finished products (the contraction is in core/contract.c)
-   ------------------------------------------------------------------------ */
-
-/* contract_quad_sparse(design): is the row kernel better than the
-   tables for diag(X V X')? The same predicate as R's xtx_quad_sparse_rows(). */
-static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
-{
-    design *D;
-    if (!PyArg_ParseTuple(args, "O&", a_design, &D)) return NULL;
-    return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S));
 }
 
 /* ------------------------------------------------------------------------
@@ -3630,68 +3603,6 @@ done:
     return out;
 }
 
-/* diag(X V X') from a dense matrix or from the tables of a design. */
-typedef struct {
-    const sctx *S;
-    const double *X, *V;
-    double cap, *out;
-    npy_intp n;
-    int p, T, ok;
-} quad_job;
-
-static void do_quad(void *v)
-{
-    quad_job *a = v;
-    a->ok = a->S ? xtx_core_quad(a->S, a->V, a->cap, a->T, a->out)
-                 : xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out);
-}
-
-static PyObject *quad(PyObject *args, int dense)
-{
-    PyObject *X_o, *V_o, *out = NULL;
-    PyArrayObject *X = NULL, *V = NULL;
-    quad_job job = {0};
-    int threads;
-    if (dense) {
-        if (!PyArg_ParseTuple(args, "OOi", &X_o, &V_o, &threads)) return NULL;
-        X = as_array(X_o, NPY_FLOAT64, 1, 1);
-        if (!X) return NULL;
-        if (PyArray_NDIM(X) != 2 || PyArray_DIM(X, 1) > INT_MAX) {
-            PyErr_SetString(PyExc_ValueError, "Expected a matrix");
-            goto done;
-        }
-        job.X = (const double *)PyArray_DATA(X);
-        job.n = PyArray_DIM(X, 0);
-        job.p = (int)PyArray_DIM(X, 1);
-    } else {
-        design *D;
-        if (!PyArg_ParseTuple(args, "O&Odi", a_design, &D, &V_o, &job.cap, &threads)) return NULL;
-        job.S = &D->S;
-        job.n = D->S.n;
-        job.p = D->S.p;
-    }
-    V = as_array(V_o, NPY_FLOAT64, 1, 1);
-    if (!V) goto done;
-    if (PyArray_NDIM(V) != 2 || PyArray_DIM(V, 0) != job.p || PyArray_DIM(V, 1) != job.p) {
-        PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
-        goto done;
-    }
-    out = PyArray_EMPTY(1, &job.n, NPY_FLOAT64, 0);
-    if (!out) goto done;
-    job.V = (const double *)PyArray_DATA(V);
-    job.T = threads_of(threads);
-    job.out = (double *)PyArray_DATA((PyArrayObject *)out);
-    if (run_core(do_quad, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) Py_SETREF(out, Py_NewRef(Py_None));
-done:
-    Py_XDECREF(X);
-    Py_XDECREF(V);
-    return out;
-}
-
-static PyObject *py_dense_quad(PyObject *self, PyObject *args) { (void)self; return quad(args, 1); }
-static PyObject *py_contract_quad(PyObject *self, PyObject *args) { (void)self; return quad(args, 0); }
-
 /* gram_many(spec, w, B, threads): X' diag(w) X B (p x K), a row at a time (every column of spec). */
 typedef struct { jspec *J; const double *w, *B; int k, T; double *out; } many_job;
 static void do_many(void *v)
@@ -4150,8 +4061,6 @@ static PyMethodDef methods[] = {
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
 
-    {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
@@ -4162,7 +4071,6 @@ static PyMethodDef methods[] = {
     {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
     {"layout_cache", py_layout_cache, METH_NOARGS, "Hold structural offsets for a compiled function."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
-    {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X') from tables, or None."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},
     {"gop_plan", py_gop_plan, METH_VARARGS, "gram_operator(): what depends on the design alone."},
     {"gop_build", py_gop_build, METH_VARARGS, "gram_operator(): the numbers for given weights."},

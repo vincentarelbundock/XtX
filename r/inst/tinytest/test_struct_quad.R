@@ -1,9 +1,5 @@
-## quadratic_diagonal() and grouped column sums through the structured
-## kernels: the dense columns (intercept, numeric variables) and the terms
-## with factors are handled separately (xtx_struct_quad(), and the kernel
-## of design_statistic(, by =)). Results agree with the
-## dense computation and with the row kernels up to rounding, and a row's
-## result does not depend on the other rows.
+## Compare row-wise quadratics and grouped sums with independent dense
+## references for numeric terms, factors and their interactions.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -46,11 +42,7 @@ for (contr in c("contr.treatment", "contr.sum")) {
         p <- ncol(X)
         V <- matrix(rnorm(p * p), p) # any finite matrix: not symmetric
         ref <- quad_reference(X, V)
-        st <- XtX:::xtx_struct_single(XtX:::as_jac(D))
-        expect_false(is.null(st))
-        expect_true(within_roundoff(XtX:::xtx_struct_quad(st$design, V), ref))
         expect_true(within_roundoff(quadratic_diagonal(D, V), ref))
-        expect_true(within_roundoff(rows_kernel(function() quadratic_diagonal(D, V)), ref))
         expect_true(within_roundoff(quadratic_diagonal(w * D, V), quad_reference(w * X, V)))
         ## Check both settings against base R, including group order and names.
         weighted <- group_reference(w * X, g)
@@ -65,16 +57,14 @@ for (contr in c("contr.treatment", "contr.sum")) {
     options(oc)
 }
 
-## a row's position in a block of rows can change its last bits (the dense
-## part is a matrix product by block of rows); so can one thread against
-## several when the BLAS runs on threads of its own (see below)
+## Subsetting rows leaves the full-design basis and contrasts intact.
 f <- y ~ poly(x, 3) * f1 + z:f2 + z
 D <- design_matrix(f, d)
 V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
 i <- sample(n, 700)
 expect_true(within_roundoff(quadratic_diagonal(D[i, ], V), quad_reference(model.matrix(f, d)[i, ], V)))
 dm <- cbind(d, matrix(rnorm(n * 20), n, dimnames = list(NULL, paste0("v", 1:20))))
-many <- reformulate(c(paste0("v", 1:20), "f1"), "y") # enough dense columns for the BLAS
+many <- reformulate(c(paste0("v", 1:20), "f1"), "y")
 Dm <- design_matrix(many, dm)
 Vm <- crossprod(matrix(rnorm(ncol(Dm)^2), ncol(Dm))) / ncol(Dm)
 Xm <- model.matrix(many, dm)
@@ -89,20 +79,18 @@ for (nt in 1:3) {
 }
 options(ot)
 
-## identical rows: computed every one, with no search for groups
+## An explicit request to reuse identical rows must preserve row order.
 dd <- d[sample(60, n, TRUE), ]
-Dd <- design_matrix(f, dd)
+fd <- y ~ x * f1 + z:f2 + z
+Dd <- XtX:::xtx_freeze(design_matrix(fd, dd))
+Vd <- diag(ncol(Dd))
 options(xtx.dedup = TRUE)
-q_on <- XtX:::quadratic_diagonal(Dd, V)
-expect_null(Dd$cache$groups)
+q_on <- quadratic_diagonal(Dd, Vd)
+expect_true(length(Dd$cache$groups$first) > 0L && length(Dd$cache$groups$first) <= 60L)
 options(xtx.dedup = FALSE)
-ref <- quad_reference(model.matrix(f, dd), V)
+ref <- quad_reference(model.matrix(fd, dd), Vd)
 expect_true(within_roundoff(q_on, ref))
-expect_true(within_roundoff(quadratic_diagonal(design_matrix(f, dd), V), ref))
-
-## tables too large for the cap: NULL, and the row kernel answers
-st <- XtX:::xtx_struct_single(XtX:::as_jac(D))
-expect_null(XtX:::xtx_struct_quad(st$design, V, cap = 10))
+expect_true(within_roundoff(quadratic_diagonal(Dd, Vd), ref))
 
 ## non-finite values are left to the row kernel: NaN where the dense
 ## computation has them
@@ -111,7 +99,7 @@ dn$x[5] <- Inf
 Dn <- design_matrix(y ~ x * f1, dn)
 Xn <- model.matrix(y ~ x * f1, dn)
 Vn <- diag(ncol(Xn))
-expect_identical(is.nan(XtX:::quadratic_diagonal(Dn, Vn)), unname(is.nan(rowSums((Xn %*% Vn) * Xn))))
+expect_identical(is.nan(quadratic_diagonal(Dn, Vn)), unname(is.nan(rowSums((Xn %*% Vn) * Xn))))
 expect_equal(design_statistic(Dn, "sum", by = g), rowsum(Xn, g), check.attributes = FALSE)
 options(op)
 

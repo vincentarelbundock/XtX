@@ -6,7 +6,6 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import _ops
 
 FORMULAS = [
     "y ~ x + z",
@@ -61,18 +60,11 @@ def test_contracted_products_match_dense(data, formula):
     assert close(D.sum(), X.sum(axis=0))
     assert close(D @ B, X @ B)
     assert close(D @ B[:, :1], X @ B[:, :1])
-    assert close(_ops.quad(D, V), np.sum((X @ V) * X, axis=1))
+    assert close(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
     for ww in (None, w):
         Xw = X if ww is None else X * ww[:, None]
         expected = np.vstack([Xw[grp == g].sum(axis=0) for g in range(1, 8)])
         assert close(XtX.design_statistic(D, "sum", by=grp, weights=ww).values, expected)
-
-
-def test_quad_over_the_cap_is_none(data, monkeypatch):
-    D = design_matrix("y ~ g * h + x", data)
-    V = np.eye(D.p)
-    monkeypatch.setattr(_ops, "QUAD_CAP", -1)
-    assert _ops.quad(D, V) is None
 
 
 def test_contracted_products_threads(data):

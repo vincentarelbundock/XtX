@@ -147,6 +147,21 @@ static inline int xtx_dot_accepted(double value, long double bound)
     return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < XTX_DOT_RELATIVE*z;
 }
 
+/* A sum of m products, allowing a subnormal rounding at each step.
+   For m > 0 the bound is at least DBL_MIN. The relative test then
+   implies the lower normal-range test in xtx_dot_accepted. Keep these
+   already-binary64 bounds in their working precision for SIMD lanes. */
+static inline double xtx_projection_bound(int m, double magnitude)
+{
+    return (m+2.)*DBL_EPSILON*magnitude + m*DBL_MIN;
+}
+
+static inline int xtx_projection_accepted(double value, double bound)
+{
+    double z = fabs(value);
+    return (bound < XTX_DOT_RELATIVE*z) & (bound < DBL_MAX-z);
+}
+
 /* The risk sum and the high sum follow the same merge tree.
    See notes/architecture/ARITHMETIC.md for the depth bound. */
 static inline long double xtx_dot_error_scale(ptrdiff_t n)
@@ -173,21 +188,27 @@ static inline double xtx_dot_value(const xtx_dot *s, long double scale)
 /* A row and a column of coefficients, in the row reader's order.
    Each position is a distinct coefficient, even for a repeated input
    column. Only actual nonfinite operands use ordinary arithmetic. */
-static inline double xtx_project_entries(int m, const int *col, const double *value,
-                                         const double *real, const int *integer)
+static inline double xtx_project_strided(int m, const int *col, const double *value,
+                                         ptrdiff_t stride, const double *real, const int *integer)
 {
     xtx_dot sum = {0};
     for (int t = 0; t < m; t++)
-        xtx_dot_pair(&sum,value[t],real ? real[col[t]] : integer[col[t]]);
+        xtx_dot_pair(&sum,value[stride*t],real ? real[col ? col[t] : t] : integer[col[t]]);
     double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
     if (!isnan(z)) return z;
     xtx_exact dot = {0};
     for (int t = 0; t < m; t++)
-        xtx_exact_add(&dot,1,value[t],real ? real[col[t]] : integer[col[t]]);
+        xtx_exact_add(&dot,1,value[stride*t],real ? real[col ? col[t] : t] : integer[col[t]]);
     if (!dot.invalid) return xtx_exact_value(&dot);
     z = 0;
-    for (int t = 0; t < m; t++) z += value[t]*(real ? real[col[t]] : integer[col[t]]);
+    for (int t = 0; t < m; t++) z += value[stride*t]*(real ? real[col ? col[t] : t] : integer[col[t]]);
     return z;
+}
+
+static inline double xtx_project_entries(int m, const int *col, const double *value,
+                                         const double *real, const int *integer)
+{
+    return xtx_project_strided(m,col,value,1,real,integer);
 }
 
 static inline double xtx_sum_abs(int n, const double *x)

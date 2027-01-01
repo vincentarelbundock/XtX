@@ -226,6 +226,15 @@ xtx_mult <- function(x, beta) {
     xtx_project(x, beta)
 }
 
+## Reuse identical full rows for combinations and on explicit request.
+## The grouping keys describe structured designs only. Selections bind
+## just their active terms, so a full-row search could read unused inputs.
+xtx_projection_groups <- function(x, cols, cost) {
+    if (is.null(cols) && (xtx_is_comb(x) || isTRUE(getOption("xtx.dedup"))) && jac_kernel_ok(x)) {
+        xtx_dedup_groups(as_jac(x), cost)
+    }
+}
+
 ## Full and selected columns use one projection. Keep repeated positions
 ## separate and let R resolve the missing payload of exceptional rows.
 xtx_project <- function(x, B) {
@@ -234,13 +243,7 @@ xtx_project <- function(x, B) {
     default <- identical(getOption("matprod"), "default")
     rows <- NULL
     if ((default || is.null(cols)) && jac_kernel_ok(P, dense = default)) {
-        ## Direct designs need no preliminary search for repeated rows.
-        ## The row reader can still reuse combinations and explicit groups.
-        g <- NULL
-        if (is.null(cols) && (xtx_is_comb(P) || isTRUE(getOption("xtx.dedup"))) && jac_kernel_ok(P)) {
-            J <- as_jac(P)
-            g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * NCOL(B))
-        }
+        g <- xtx_projection_groups(P, cols, xtx_row_cost(P) * NCOL(B))
         out <- .Call(C_xtx_jac_project, P, cols, B, g$first, design_threads())
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
         if (anyNA(out)) rows <- which(rowSums(is.na(out)) > 0)
@@ -412,17 +415,12 @@ setMethod("rowSums", "xtx_matrix", xtx_summary_method("rowSums"))
 #' @export
 setMethod("rowMeans", "xtx_matrix", xtx_summary_method("rowMeans"))
 
-## V is finite and need not be symmetric. The dense
-## columns go through a triangular matrix product by blocks of rows, and the
-## factors through tables of their levels: the dense computation up to
-## rounding, with NA and NaN in the same places. A row's last bits can
-## depend on its place in a block, and on the threads of the BLAS. For a
-## remote design, a lazy column.
 #' Diagonal of a row-wise quadratic form
 #'
 #' Compute the diagonal of X V X' without constructing the square result.
 #' @param x A design or numeric matrix.
 #' @param V A finite square numeric matrix with one row per column of `x`.
+#'   It need not be symmetric.
 #' @return A numeric vector, or a lazy column for a remote design.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
@@ -435,20 +433,8 @@ quadratic_diagonal <- function(x, V) {
     p <- ncol(x)
     checkmate::assert_matrix(V, mode = "numeric", nrows = p, ncols = p, any.missing = FALSE)
     checkmate::assert_true(all(is.finite(V)))
-    if (xtx_is_sub(x)) return(xtx_sub_quad(x, V))
-    ## a plain matrix: the dense computation, without wrapping
-    if (is.matrix(x)) {
-        storage.mode(V) <- "double"
-        return(xtx_dense_quad(x, V))
-    }
     q <- xtx_p_quad(x, V)
-    if (inherits(x, "xtx_remote")) xtx_column_label(q, ".quad") else as.vector(q)
-}
-
-## diag(x V x') of a matrix: the core's product by blocks of rows, or, for
-## values out of its bounds, the products as written.
-xtx_dense_quad <- function(x, V) {
-    .Call(C_xtx_dense_quad, x, V, design_threads()) %||% unname(rowSums((x %*% V) * x))
+    if (xtx_is_remote(x)) xtx_column_label(q, ".quad") else as.vector(q)
 }
 
 ## Groups of identical rows (same bits in every input of the row), or NULL.
@@ -537,7 +523,7 @@ xtx_groups_from_designs <- function(J) {
 ## confirming the match, and expanding the results by the map) when U rows
 ## are distinct, in units of the `cost` that callers of xtx_dedup_groups()
 ## give: the entries of the row kernels (xtx_row_cost()), squared for
-## quadratic_diagonal() and the Gram product. It grows with the hash table
+## quadratic_diagonal(). It grows with the hash table
 ## (U) as it leaves the caches. Measured in December 2026 on one core of
 ## an x86-64 machine (taskset, one thread, little other load), with 1e6
 ## rows and U from 50 to 1e6, against the quadratic row kernel
@@ -1195,31 +1181,12 @@ xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
     out
 }
 
-## Structured quadratic forms operate on an unscaled design. A row
-## scale must round each entry before the quadratic form.
-xtx_struct_single <- function(J) {
-    if (!is.null(J$design2) || !is.null(J$scale) || !is.null(J$outer)) return(NULL)
-    if (xtx_struct_ok(J[["design"]] %||% J, sums = TRUE)) as_jac(J)
-}
-
 ## A magnitude check for a single scale. It does not permit reordering.
 xtx_safe_scale <- function(s) {
     if (is.null(s)) {
         return(TRUE)
     }
     !is.list(s) && .Call(C_xtx_safe_scale, as.double(s))
-}
-
-## The structured kernels regroup products; with inputs within the bounds
-## that xtx_struct_ok() enforces (1e-50 to 1e50 per factor), row scales
-## within xtx_safe_scale() and the other operand of a product within
-## [1e-100, 1e100], no intermediate leaves 1e+-300, so regrouping cannot
-## overflow or underflow.
-xtx_safe_product <- function(x) {
-    if (!is.double(x)) {
-        storage.mode(x) <- "double"
-    }
-    .Call(C_xtx_safe_product, x)
 }
 
 ## Are all values of a numeric vector or matrix finite? (No allocation.)

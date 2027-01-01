@@ -77,8 +77,6 @@ void xtx_dgemv(const char *trans, int m, int n, double alpha, const double *A,
 	       int lda, const double *x, int incx, double beta, double *y, int incy);
 void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 	       const double *A, int lda, double beta, double *C, int ldc);
-void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
-	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb);
 void xtx_dtrsm(const char *side, const char *uplo, const char *transa, const char *diag,
 	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb);
 int xtx_dpotrf(const char *uplo, int n, double *A, int lda);
@@ -521,20 +519,6 @@ void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e);
 void xtx_row_pass_xty(xtx_row_pass *q, int t, xtx_len from, int m, const double *g);
 void xtx_row_pass_end(xtx_row_pass *q, double *g);
 
-/* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
-   Sdd (qd x qd, dense upper triangle with doubled off-diagonals),
-   A[t] [qd, L_t, ns_t], Mself[t]
-   [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
-   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. */
-void xtx_core_struct_quad(const sctx *S, const double *Sdd, const double *const *A,
-			  const double *const *Mself, int np, const int *pairs,
-			  const double *const *Mpair, int nthreads, double *o);
-
-/* The columns of the dense part (terms with one level), in the order the
-   quadratic kernel expects Sdd: returns qd and writes their global 0-based
-   columns to cols (p ints) when not NULL. */
-int xtx_core_dense_columns(const sctx *S, int *cols);
-
 /* A tile plan borrows a term context or a column-major matrix. Callback
    input starts at row first. Write each requested derivative (non-NULL
    output) and return the tile sum. A NULL callback requests prediction.
@@ -757,31 +741,9 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
 /* ------------------------------------------------------------------------
    Contraction: finished products from the moments (contract.c) (3fya).
    ------------------------------------------------------------------------ */
-/* begin 3fya */
-/* Finished products from the moments of the kernels above: each calls the
-   moment kernel and contracts its result with the factors' contrast
-   matrices (sterm.cm), one Kronecker mode at a time.  Scratch is
-   xtx_alloc()ed.  A matrix is column-major. */
-
-/* o = diag(X V X') (n), V p x p finite.
-   Returns 0, leaving o untouched, when the tables of the factors' terms would hold more than `cap` doubles
-   (the caller then uses a row kernel). */
-int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
-
-/* o = diag(X V X') (n) of a dense n x p matrix, V p x p finite, by blocks of rows.
-   Returns 0 when V is out of the bounds of the structured kernels or a result is
-   not finite (the host then computes the products as written). */
-int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o);
-
-/* Is the design wide with few non-zeros per row, so that a row kernel
-   beats xtx_core_quad()?  The maximum support over all levels, so that
-   the answer is the same on a subset of rows. */
-int xtx_core_quad_sparse_rows(const sctx *S);
-
 /* Contract the per-level tables from SQL (ldm x G) into a G x p
    matrix of grouped sums. The first row holds the group weights. */
 void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
-/* end 3fya */
 
 /* ------------------------------------------------------------------------
    Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg).
@@ -869,6 +831,12 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
                         const int *gather, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
+/* Row-wise quadratic forms share a checked projection and a sum
+   of rounded products. A panel takes (p+2)*m scratch doubles. */
+void xtx_quad_panel(const double *X, int m, int p, const double *V, double vmax,
+                    double *scratch, double *out);
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V,
+                        int threads, double *out);
 double xtx_quad_row(const int *, const double *, int, const double *, int);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);

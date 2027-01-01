@@ -34,24 +34,22 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         D <- design_matrix(f, d)
         X <- unname(model.matrix(f, d))
         p <- ncol(X)
-        st <- XtX:::xtx_struct_single(XtX:::as_jac(D))$design
         Y1 <- rnorm(n)
         Y3 <- matrix(rnorm(3 * n), n)
         B <- matrix(rnorm(2 * p), p)
         V <- matrix(rnorm(p * p), p)
         ## X'Y: a vector, K = 3, and the column sums
-        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, Y1), crossprod(X, Y1)))
-        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, Y3), crossprod(X, Y3)))
-        expect_true(close_rel(XtX:::xtx_crossprod_kernel(st, NULL), crossprod(X, rep(1, n))))
+        expect_true(close_rel(crossprod(D, Y1), crossprod(X, Y1)))
+        expect_true(close_rel(crossprod(D, Y3), crossprod(X, Y3)))
+        expect_true(close_rel(colSums(D), colSums(X)))
         ## X B, and with no column of B
-        expect_true(close_rel(st %*% B, X %*% B))
-        expect_equal(dim(st %*% B[, integer(), drop = FALSE]), c(n, 0L))
-        ## diag(X V X'), V not symmetric; NULL beyond the cap (a negative one: always)
-        expect_true(close_rel(XtX:::xtx_struct_quad(st, V), rowSums((X %*% V) * X)))
-        expect_null(XtX:::xtx_struct_quad(st, V, cap = -1))
+        expect_true(close_rel(D %*% B, X %*% B))
+        expect_equal(dim(D %*% B[, integer(), drop = FALSE]), c(n, 0L))
+        ## Nonsymmetric V exercises both directions of each interaction.
+        expect_true(close_rel(quadratic_diagonal(D, V), rowSums((X %*% V) * X)))
         ## grouped sums, unweighted and weighted
         for (ww in list(NULL, w)) {
-            S <- unname(design_statistic(st, "sum", by = g, weights = ww))
+            S <- unname(design_statistic(D, "sum", by = g, weights = ww))
             Xw <- if (is.null(ww)) X else ww * X
             expect_true(close_rel(S, unname(rowsum(Xw, g))))
         }
@@ -59,20 +57,19 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
     options(oc)
 }
 
-## the sparse-rows predicate: wide designs with few non-zeros per row
+## Wide and narrow treatment designs have only a few active columns.
 dw <- data.frame(y = rnorm(n), a = factor(sample(300, n, TRUE)), b = factor(sample(5, n, TRUE)))
-Dw <- design_matrix(y ~ a + b, dw)
-expect_true(XtX:::xtx_quad_sparse_rows(XtX:::xtx_struct_single(XtX:::as_jac(Dw))$design))
-Dn <- design_matrix(y ~ b, dw)
-expect_false(XtX:::xtx_quad_sparse_rows(XtX:::xtx_struct_single(XtX:::as_jac(Dn))$design))
+for (fo in list(y ~ a + b, y ~ b)) {
+    X <- model.matrix(fo, dw)
+    expect_identical(quadratic_diagonal(design_matrix(fo, dw), diag(ncol(X))), unname(rowSums(X^2)))
+}
 
 ## threads: the same bits for a given number
 f <- y ~ poly(x, 3) * f1 + z:f2 + f3
 D <- design_matrix(f, d)
-st <- XtX:::xtx_struct_single(XtX:::as_jac(D))$design
 Y <- matrix(rnorm(2 * n), n)
 options(xtx.threads = 2L)
-a <- XtX:::xtx_crossprod_kernel(st, Y)
-b <- XtX:::xtx_crossprod_kernel(st, Y)
+a <- crossprod(D, Y)
+b <- crossprod(D, Y)
 expect_identical(a, b)
 options(op)

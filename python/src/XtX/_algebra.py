@@ -325,9 +325,6 @@ class DesignCombination(_LocalMatrix):
             return np.zeros((self.n, self.p))
         return _rows.call(self, _rows._DENSE)
 
-    def _quad(self, V: np.ndarray) -> np.ndarray:
-        return _rows.quad(self, V) if self.p else np.zeros(self.n)
-
     def _finite(self) -> np.ndarray:
         return _rows.finite(self) if self.p else np.ones(self.n, dtype=bool)
 
@@ -417,9 +414,6 @@ class DesignColumns(_LocalMatrix):
             i1 = min(self.n, i0 + step)
             out[i0:i1] = np.asarray(self._parent[i0:i1])[:, self._cols]
         return out
-
-    def _quad(self, V: np.ndarray) -> np.ndarray:
-        return _rows.quad(self, V)
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)

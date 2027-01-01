@@ -66,23 +66,23 @@ def _product(x, op, W, codes=None, G=1):
         # An empty selection need not convert its nonempty parent.
         return call(Design(dense=np.empty(x.shape)), op, W, codes, G)
 
-    # Convert only complete rows for X B, complete columns for X' W.
+    # Convert complete rows for X B and diag(X V X'), complete columns for X' W.
     # No dot product is split across panels. Keep all scales on their
     # original operands, including the outer scale of a sum.
-    project = op == _MULT
-    size = x.n if project else x.p
-    width = _core.block_rows(max(parent.p, x.p) if project else x.n)
+    by_row = op != _CROSSPROD
+    size = x.n if by_row else x.p
+    width = _core.block_rows(max(parent.p, x.p) if by_row else x.n)
 
     def panel(window):
-        rows = window if project else slice(None)
-        j = slice(None) if project else window
+        rows = window if by_row else slice(None)
+        j = slice(None) if by_row else window
         columns = j if cols is None else cols[j]
 
         def block(i):
             a = matrices[i]
             if a is not None:
                 data = a[rows, columns]
-            elif project:
+            elif by_row:
                 data = parts[i][0]._fill_rows(rows.start, rows.stop)[:, columns]
             else:
                 data = np.asarray(parts[i][0][:, columns])
@@ -99,8 +99,11 @@ def _product(x, op, W, codes=None, G=1):
 
     if size <= width:
         return panel(slice(0, size))
-    k = 1 if W is None or W.ndim == 1 else W.shape[1]
-    out = np.empty((size, G * k), order="F")
+    if op == _QUAD:
+        out = np.empty(size)
+    else:
+        k = 1 if W is None or W.ndim == 1 else W.shape[1]
+        out = np.empty((size, G * k), order="F")
     for i in range(0, size, width):
         window = slice(i, min(i + width, size))
         out[window] = panel(window)
@@ -141,7 +144,9 @@ def mean(x, *, rows=False, codes=None, counts=None):
 
 def quad(D, V):
     """diag(X V X') for a finite p x p matrix V."""
-    return call(D, _QUAD, np.asfortranarray(V, dtype=np.float64))
+    if not D.n or not D.p:
+        return np.zeros(D.n)
+    return _product(D, _QUAD, V)
 
 
 def finite(D):

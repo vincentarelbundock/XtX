@@ -52,6 +52,14 @@ for (name in names(operations)) {
     expect_equal(after[1L], threads, info = name)
 }
 
+# A mixed factor design can evaluate rows without using the BLAS.
+# Its caller must still see the original thread setting.
+mixed <- data.frame(x = d$V1, f = gl(3L, 1L, n))
+F <- design_matrix(~ x * f, mixed)
+q <- quadratic_diagonal(F, diag(ncol(F)))
+expect_equal(state()[1L], threads)
+expect_equal(q, unname(rowSums(model.matrix(~ x * f, mixed)^2)))
+
 # Check the BLAS limit and restoration directly. Compute the reference
 # afterwards so it cannot alter the observed state.
 several <- operations$quadratic_diagonal()

@@ -73,7 +73,7 @@ expect_equal(
 ## Wide treatment-coded predictions give the same answer on a subset
 ## even when some levels are absent.
 d <- data.frame(f = factor(rep(1:130, 4)), x = rnorm(520))
-D <- design_matrix(~ x + f, d)
+D <- design_matrix(~ x + f, d, contrasts.arg = list(f = "contr.treatment"))
 p <- ncol(D)
 V <- crossprod(matrix(rnorm(p^2), p))
 q <- quadratic_diagonal(D, V)
@@ -87,7 +87,11 @@ q <- quadratic_diagonal(D, V)
 V[1L, 3L] <- 2^60
 V[3L, 1L] <- -2^60
 expect_identical(q, rep(1, nrow(D)))
-expect_identical(quadratic_diagonal(D, V), q)
+## X V rounds before the final product. Where the indicator is one,
+## 1 - 2^60 rounds to -2^60, which cancels the other projection.
+## Symmetrizing V first would incorrectly return one on those rows.
+expected <- unname(1 - X[, 3L])
+for (A in list(X, design_matrix(X), D)) expect_identical(quadratic_diagonal(A, V), expected)
 
 ## A small independent perturbation can be above or below the QR rank
 ## threshold although the Gram matrix admits a Cholesky factor.

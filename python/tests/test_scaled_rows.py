@@ -4,21 +4,22 @@ import pandas as pd
 
 import XtX
 from XtX import quadratic_diagonal
-from XtX import _ops, _rows
+from XtX import _rows
 
 
 def test_scaled_sparse_quad(monkeypatch):
     data = pd.DataFrame({"f": pd.Categorical(np.arange(160))})
     base = design_matrix("0 + f", data)
-    # Simulate the structured table cap without allocating a huge covariance.
-    monkeypatch.setattr(XtX._core, "TABLE_CAP", 0)
     scale = np.arange(base.n, dtype=float) - 50
     design = base * scale
 
     def no_dense(*args, **kwargs):
         raise AssertionError("a sparse quadratic form should use the row kernel")
 
-    monkeypatch.setattr(_ops, "dense_chunks", no_dense)
+    monkeypatch.setattr(XtX.Design, "_fill_rows", no_dense)
+    monkeypatch.setattr(XtX._core, "fill", no_dense)
+    monkeypatch.setattr(_rows, "dense_core", no_dense)
+    np.testing.assert_array_equal(quadratic_diagonal(base, np.eye(base.p)), np.ones(base.n))
     np.testing.assert_array_equal(quadratic_diagonal(design, np.eye(base.p)), scale**2)
 
 

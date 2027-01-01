@@ -199,11 +199,6 @@ SEXP xtx_safe_scale(SEXP x)
     return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
 }
 
-SEXP xtx_safe_product(SEXP x)
-{
-    return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));
-}
-
 SEXP xtx_response_split(SEXP y)
 {
     if (!isMatrix(y) || !isReal(y)) error("Expected a double response matrix.");
@@ -234,30 +229,6 @@ SEXP xtx_response_restore(SEXP a, SEXP mask)
         error("Invalid QR response bands.");
     UNPROTECT(1);
     return out;
-}
-
-/* diag(X V X') for a finite p x p double V, or NULL when the tables
-   would hold more than cap doubles. */
-SEXP xtx_contract_quad(SEXP x, SEXP V, SEXP cap, SEXP threads)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    if (!isReal(V) || !isMatrix(V) || nrows(V) != S.p || ncols(V) != S.p)
-        error("Invalid quadratic form arguments");
-    SEXP out = PROTECT(allocVector(REALSXP, S.n));
-    int ok = xtx_core_quad(&S, REAL_RO(V), asReal(cap), asInteger(threads), REAL(out));
-    UNPROTECT(2);
-    return ok ? out : R_NilValue;
-}
-
-/* Is the row kernel better than the tables for diag(X V X')? */
-SEXP xtx_contract_quad_sparse(SEXP x)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    int r = xtx_core_quad_sparse_rows(&S);
-    UNPROTECT(1);
-    return ScalarLogical(r);
 }
 
 /* diag(X V X') of a double matrix, or NULL when the core declines. */

@@ -26,6 +26,7 @@ struct xtx_tiles {
     const xtx_reductions *fused; /* extra products gathered with the upper triangle */
     const double *V;
     double *quadratic;
+    double vmax;
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
@@ -218,7 +219,7 @@ int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads,
 static void size_panel(plan *a)
 {
     xtx_len width = 1+a->order;
-    if (a->V) width++;
+    if (a->V) width += a->sparse ? 1 : 3;
     if (!a->group && !a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
     a->rows = a->pass ? BLOCK : xtx_block_rows(width,XTX_BLAS_PANEL);
     if (a->rows > a->n) a->rows = (int)a->n;
@@ -229,6 +230,8 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
 {
     a->V = V;
     a->quadratic = out;
+    for (xtx_len j = 0; j < (xtx_len)a->p*a->p; j++)
+        if (fabs(V[j]) > a->vmax) a->vmax = fabs(V[j]);
     if (a->group || a->indexed)
         a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
@@ -326,12 +329,7 @@ static double *quadratic_tile(const plan *a, xtx_len first, int m, double *e,
     double *q = e + (1+a->order+extra_h(a)+(X ? (xtx_len)p : 0))*m;
     double *tmp = q + m;
     if (X) {
-        xtx_dgemm("N","N",m,p,p,1,X,m,a->V,p,0,tmp,m);
-        xtx_zero(q,m);
-        for (int j = 0; j < p; j++) {
-            xtx_len k = (xtx_len)j*m;
-            for (int i = 0; i < m; i++) q[i] += X[k+i]*tmp[k+i];
-        }
+        xtx_quad_panel(X,m,p,a->V,a->vmax,tmp,q);
     } else {
         xtx_rows_quad_block(a->sparse,first,m,a->V,a->cols,tmp,q);
     }

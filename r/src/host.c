@@ -170,15 +170,6 @@ void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
     accelerate_end(threads);
 }
 
-void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
-	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
-{
-    int threads = accelerate_begin();
-    F77_CALL(dtrmm)(side, uplo, transa, diag, &m, &n, &alpha, A, &lda, B, &ldb
-		    FCONE FCONE FCONE FCONE);
-    accelerate_end(threads);
-}
-
 void xtx_dtrsm(const char *side, const char *uplo, const char *transa, const char *diag,
 	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
 {
