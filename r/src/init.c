@@ -91,7 +91,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_scans", (DL_FUNC) &xtx_struct_scans, 1},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 1},
     {"xtx_dense_quad", (DL_FUNC) &xtx_dense_quad, 3},
-    {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 2},
     /* 3fya */
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 3},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 3},
@@ -108,9 +107,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},
-    {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
-    {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 5},
     {"xtx_key_groups", (DL_FUNC) &xtx_c_key_groups, 1},
     {"xtx_key_match", (DL_FUNC) &xtx_c_key_match, 2},
     {"xtx_fe_nested", (DL_FUNC) &xtx_fe_nested, 3},

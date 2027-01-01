@@ -437,21 +437,6 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
 typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
 static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
 
-typedef struct {
-    const sctx *S; const int *codes; int G; const double *w;
-    int T, fits; double *out;
-} gsum_job;
-static void do_gsum_fits(void *v)
-{
-    gsum_job *a = v;
-    a->fits = xtx_core_gsum_fits(a->S, 1, &a->G);
-}
-static void do_gsum(void *v)
-{
-    gsum_job *a = v;
-    xtx_core_group_sums(a->S, 1, &a->codes, &a->G, a->w, a->T, &a->out);
-}
-
 /* ------------------------------------------------------------------------
    The design of the kernels, _core.Design(n, p, terms): an sctx from a list
    of terms (first column, columns, components), a component ("n", variable,
@@ -1049,40 +1034,6 @@ fail:
     return NULL;
 }
 
-static PyObject *py_gsum(PyObject *self, PyObject *args)
-{
-    int G, nthreads;
-    PyObject *codes_o, *w_o, *out = NULL;
-    PyArrayObject *w = NULL, *codes = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&OiOi", a_design, &D, &codes_o, &G, &w_o, &nthreads)) return NULL;
-    if (G < 0) return PyErr_Format(PyExc_ValueError, "G must be non-negative");
-    Py_ssize_t n = D->S.n;
-    codes = index_buffer(codes_o, 2);
-    if (!codes) goto done;
-    if (PyArray_SIZE(codes) != n) { PyErr_SetString(PyExc_ValueError, "one code per row"); goto done; }
-    const int *c = (const int *) PyArray_DATA(codes);
-    for (Py_ssize_t i = 0; i < n; i++)
-	if (c[i] < 1 || c[i] > G) { PyErr_SetString(PyExc_ValueError, "group codes must be in 1..G"); goto done; }
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    gsum_job job = {&D->S, c, G, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads), 0, NULL};
-    if (run_core(do_gsum_fits, &job) < 0) goto done;
-    if (!job.fits) { out = Py_NewRef(Py_None); goto done; }
-    npy_intp dims[2] = {G, D->S.p};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out || !G || !D->S.p) goto done;
-    job.out = (double *) PyArray_DATA((PyArrayObject *) out);
-    if (run_core(do_gsum, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(codes);
-    Py_XDECREF(w);
-    return out;
-}
-
 static PyObject *py_all_finite(PyObject *self, PyObject *args)
 {
     PyObject *x_o;
@@ -1227,7 +1178,8 @@ static void jspec_rows(const jspec *A, xtx_jrows *J)
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
    rows (jspec) with every column except for ops 0, 1 and 6: op 0 X B, 1 X' W
-   (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
+   (W None for a column of ones, by group when grp is given),
+   2 X' diag(w) X, 3 diag(X V X'), 4 whether
    each row's entries are finite, 5 the dense matrix, 6
    diag(X' diag(w) X) at the selected columns (w None for ones). */
 typedef struct {
@@ -1316,19 +1268,24 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     npy_intp dims[2] = {0, 0};
     int nd = 2, type = NPY_FLOAT64;
     if (op == 0 || op == 1) {
-	A = as_array(A_o, NPY_FLOAT64, 1, 2);
-	if (!A) goto fail;
-	if (PyArray_NDIM(A) == 2 && PyArray_DIM(A, 1) > INT_MAX) {
-	    PyErr_SetString(PyExc_ValueError, "too many right-hand sides");
-	    goto fail;
-	}
-	K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
-	if (op == 0 && PyArray_DIM(A, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row per column of the design"); goto fail; }
-	if (op == 1 && PyArray_DIM(A, 0) != n) { PyErr_SetString(PyExc_ValueError, "one row per row of the design"); goto fail; }
+        if (op == 0 || A_o != Py_None) {
+            A = as_array(A_o, NPY_FLOAT64, 1, 2);
+            if (!A) goto fail;
+            if (PyArray_NDIM(A) == 2 && PyArray_DIM(A, 1) > INT_MAX) {
+                PyErr_SetString(PyExc_ValueError, "too many right-hand sides");
+                goto fail;
+            }
+            K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
+            if (PyArray_DIM(A, 0) != (op == 0 ? p : n)) {
+                PyErr_SetString(PyExc_ValueError, op == 0 ? "one row per column of the design" :
+                                                       "one row per row of the design");
+                goto fail;
+            }
+        }
 	if (op == 0) { dims[0] = n; dims[1] = K; }
 	else {
 	    if (grp_o != Py_None) {
-		grp = as_array(grp_o, NPY_INT32, 0, 1);
+		grp = index_buffer(grp_o, 2);
 		if (!grp) goto fail;
 		if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
 		if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
@@ -1677,7 +1634,7 @@ static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
 }
 
 /* ------------------------------------------------------------------------
-   Groupings (a2yq): grouped sums, crosstabs, lookups, nesting, codes.
+   Groupings (a2yq): crosstabs, lookups, nesting, codes.
    Codes are int32 arrays with values 1..G (the host's conversions are
    here, the loops in core/groups.c).
    ------------------------------------------------------------------------ */
@@ -1687,39 +1644,6 @@ static PyObject *grp_new_array(int nd, npy_intp *dims, int type, int fortran)
     return PyArray_EMPTY(nd, dims, type, fortran);
 }
 #define grp_ARR_DATA(o) PyArray_DATA((PyArrayObject *) (o))
-
-typedef struct { const int *codes; npy_intp n; int G, k, nt, row_major, ordered; const double *W; double *out; } grp_gsum_job;
-static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->row_major, a->ordered, a->nt, a->out); }
-
-/* group_sum(codes, G, W, nthreads, ordered=False): G x k sums of the columns of W (a
-   vector gives a vector of length G). */
-static PyObject *py_group_sum(PyObject *self, PyObject *args)
-{
-    PyObject *c_o, *W_o, *out = NULL;
-    int G, nt = 1, ordered = 0;
-    if (!PyArg_ParseTuple(args, "OiO|ip", &c_o, &G, &W_o, &nt, &ordered)) return NULL;
-    int row_major = PyArray_Check(W_o) && PyArray_IS_C_CONTIGUOUS((PyArrayObject *) W_o);
-    PyArrayObject *c = as_array(c_o, NPY_INT32, 0, 1), *W = as_array(W_o, NPY_FLOAT64, !row_major, 2);
-    if (!c || !W) goto fail;
-    if (PyArray_NDIM(c) != 1 || PyArray_DIM(W, 0) != PyArray_DIM(c, 0)) {
-	PyErr_SetString(PyExc_ValueError, "non-conformable arguments");
-	goto fail;
-    }
-    {
-	int vec = PyArray_NDIM(W) == 1, k = vec ? 1 : (int) PyArray_DIM(W, 1);
-	npy_intp dims[2] = {G, k};
-	out = grp_new_array(vec ? 1 : 2, dims, NPY_FLOAT64, 1);
-	if (!out) goto fail;
-	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt, row_major, ordered,
-			(const double *) PyArray_DATA(W), (double *) grp_ARR_DATA(out)};
-	if (run_core(grp_do_gsum, &job) < 0) goto fail;
-    }
-    Py_DECREF(c); Py_DECREF(W);
-    return out;
-fail:
-    Py_XDECREF(c); Py_XDECREF(W); Py_XDECREF(out);
-    return NULL;
-}
 
 typedef struct {
     const int *a, *b; npy_intp n; int Ga, Gb, nt; const double *w;
@@ -4394,7 +4318,6 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
-    {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
     {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
@@ -4416,7 +4339,6 @@ static PyMethodDef methods[] = {
     {"patterns_add", py_patterns_add, METH_VARARGS, "Add a batch: the rows of its new patterns, or None when full."},
     {"patterns_totals", py_patterns_totals, METH_VARARGS, "Counts and sums of the patterns."},
     /* a2yq */
-    {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},
     {"crosstab", py_crosstab, METH_VARARGS, "A weighted crosstab of two codes, as compressed sparse rows."},
     {"group_lookup", py_group_lookup, METH_VARARGS, "values[codes], NaN outside 1..G."},
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},

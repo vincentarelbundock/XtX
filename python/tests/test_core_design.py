@@ -41,7 +41,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
     ones = np.ones(N, dtype=np.int32)
     calls = {
         "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6),
-        "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
+        "rows_sum": (1, joint, None, ones, 1, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
         "contract_quad": (D, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, joint, w, None, 1, 1),
         "quad_sel": ((D, None, None, None, [1]), V[:1, :1], 1),
@@ -83,21 +83,20 @@ def test_row_program_requires_a_valid_design_and_matching_input():
             run(invalid)
 
 
-def test_group_sums_return_columns_and_validate_group_bounds():
+def test_grouped_transpose_accepts_implicit_ones_and_checks_membership():
     D = _core.Design(N, 5, TERMS)
-    w = np.array([1., -2., 3., 4.])
-    got = _core.gsum(D, CODES, 4, w, 1)
-    want = np.zeros((4, 5))
-    np.add.at(want, CODES - 1, w[:, None] * _core.fill(D, 1))
-    assert got.flags.f_contiguous
-    np.testing.assert_array_equal(got, want)
-    for codes, G in ((CODES, 0), (CODES, 2), (CODES - 1, 3), (CODES[:-1], 3)):
-        with pytest.raises(ValueError):
-            _core.gsum(D, codes, G, None, 1)
+    X = _core.fill(D, 1)
+    for w in (None, np.array([1., -2., 3., 4.])):
+        got = _core.rows(1, D, w, CODES, 4, 1)
+        want = np.zeros((4, 5))
+        np.add.at(want, CODES - 1, X if w is None else w[:, None] * X)
+        np.testing.assert_array_equal(got.T, want)
+    np.testing.assert_array_equal(_core.rows(1, D, None, None, 1, 1)[:, 0], X.sum(0))
+    for codes, G in ((CODES, 2), (CODES - 1, 3), (CODES[:-1], 3), (CODES, -1)):
+        with pytest.raises((ValueError, RuntimeError)):
+            _core.rows(1, D, None, codes, G, 1)
     empty = _core.Design(0, 1, [(0, 1, [])])
-    assert _core.gsum(empty, CODES[:0], 0, None, 1).shape == (0, 1)
-    with pytest.raises(ValueError):
-        _core.gsum(empty, CODES[:0], -1, None, 1)
+    assert _core.rows(1, empty, None, CODES[:0], 0, 1).shape == (1, 0)
 
 
 def test_a_design_keeps_what_it_checked():

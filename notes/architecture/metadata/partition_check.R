@@ -7,7 +7,7 @@ options(xtx.threads = threads, contrasts = c("contr.treatment", "contr.poly"))
 suppressPackageStartupMessages(library(XtX))
 if (!capabilities("profmem")) stop("This audit needs R configured with memory profiling.")
 
-## The two local group kernels allocate scratch through R_alloc in
+## The checked row reducer allocates scratch through R_alloc in
 ## r/src/host.c. Count all recorded vector bytes, including native scratch,
 ## even if an operation releases it before returning. Each complete int32
 ## list of row positions would itself require at least 4*n bytes.
@@ -73,18 +73,24 @@ audit <- function(f) {
     stopifnot(allocated(function() integer(n))$bytes >= limit)
     ## The small fixture warms the instrumented functions, never the
     ## membership or the inputs used for the allocation check.
-    for (D in warm$inputs) invisible(design_statistic(D, "sum", by = warm$g))
+    for (D in warm$inputs) {
+        invisible(design_statistic(D, "sum", by = warm$g))
+        invisible(crossprod(warm$g, D))
+    }
     invisible(bind(design_own(warm$inputs), by = warm$g))
 
     for (k in names(f$inputs)) {
         D <- f$inputs[[k]]
         ref <- crossprod(f$G, f$expected[[k]])
-        call <- function() design_statistic(D, "sum", by = g)
-        read <- allocated(call)
-        cat(k, "first sum allocated", read$bytes, "bytes. One row list requires", limit, "\n")
-        stopifnot(read$bytes < limit, identical(rownames(read$value), as.character(f$keys)))
-        same(read$value, ref)
-        same(g %*% read$value, f$G %*% ref)
+        calls <- list(sum = function() design_statistic(D, "sum", by = g),
+                      indicator = function() crossprod(g, D))
+        for (op in names(calls)) {
+            read <- allocated(calls[[op]])
+            cat(k, op, "allocated", read$bytes, "bytes. One row list requires", limit, "\n")
+            stopifnot(read$bytes < limit, identical(rownames(read$value), as.character(f$keys)))
+            same(read$value, ref)
+            same(g %*% read$value, f$G %*% ref)
+        }
     }
     same(design_statistic(g, "counts"), colSums(f$G))
     owned <- design_own(f$inputs)
@@ -149,7 +155,50 @@ named_keys <- function() {
     }
 }
 
+## A row-ordered sum loses the unit in group 1. Scaling the first
+## value of group 2 rounds (1+d)*(1-d) to 1 before the checked sum.
+checked_values <- function() {
+    d <- 2^-27
+    X <- design_matrix(cbind(x = c(2^60, 1, -2^60, 1 + d, -1),
+                             y = c(1, 2, 3, Inf, 4), z = 1))
+    g <- design_groups(X, data.frame(key = c(1, 1, 1, 2, 2)), levels = data.frame(key = c(2, 3, 1)))
+    S <- X[, c(1L, 2L, 1L)]
+    ref <- rbind(c(d, Inf, d), c(0, 0, 0), c(1, 6, 1))
+    same(design_statistic(S, "sum", by = g), ref)
+    same(crossprod(g, S), ref)
+    means <- design_statistic(S, "mean", by = g)
+    stopifnot(all(is.nan(means[2L, ])))
+    same(means[c(1L, 3L), ], ref[c(1L, 3L), ] / c(2, 3))
+    ref[1L, c(1L, 3L)] <- 0
+    same(design_statistic(S * c(1, 1, 1, 1 - d, 1), "sum", by = g), ref)
+}
+
+## Measuring the result shape alone would miss computing the parent first.
+## Even one such double matrix would exceed the measured allocation limit.
+selected <- function() {
+    n <- 8192L
+    G <- 4096L
+    p <- 512L
+    i <- seq_len(n) - 1L
+    f <- 1L + (i + 3L * (i %/% G)) %% p
+    key <- 1L + i %% G
+    X <- design_blocks(list(list(names = paste0("f", seq_len(p)), codes = f)), n = n)
+    g <- design_groups(X, key)
+    j <- c(p, 2L, p)
+    ref <- base::rowsum(outer(f, j, "==") * 1, key)
+    calls <- list(sum = function() design_statistic(X[, j], "sum", by = g),
+                  indicator = function() crossprod(g, X[, j]))
+    for (op in names(calls)) {
+        result <- allocated(calls[[op]])
+        cat("selected", op, "allocated", result$bytes, "bytes. Parent result requires", 8 * G * p, "\n")
+        stopifnot(result$bytes < 8 * G * p)
+        same(result$value, ref)
+    }
+}
+
 named_keys()
+checked_values()
+selected()
 warm <- fixture(31L)
 inputs <- fixture(2^18L + 1L)
 audit(inputs)

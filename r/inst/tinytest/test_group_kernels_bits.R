@@ -1,6 +1,3 @@
-# The grouping kernels (core groups.c, through the wrappers of src/fe.c)
-# give the bits of the plain R sums: one thread adds each group's rows in
-# row order, as rowsum() does.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -10,10 +7,6 @@ set.seed(7)
 n <- 3000
 G <- 40L
 codes <- sample.int(G, n, TRUE)
-W <- cbind(rnorm(n) * 1e8, rnorm(n), runif(n) / 3)
-s1 <- .Call(ns$C_xtx_fe_gsum, codes, G, W, 1L)
-expect_identical(s1, unname(rowsum(W, codes, reorder = TRUE)))
-
 # crosstab entries: sums in row order, rows by level of a, sorted columns
 b <- sample.int(7L, n, TRUE)
 w <- runif(n)
@@ -54,15 +47,23 @@ local({
     }
 })
 
-# Whole-column partitioning leaves the original one-worker partial sums intact.
-for (width in c(1L, 7L)) {
-    raw <- matrix(rnorm(65539L * width), 65539L)
-    raw[c(1L, 2049L, 2050L), 1L] <- c(1e16, -1e16, 1)
-    key <- as.integer(seq_len(nrow(raw)) %% 4L == 0L)
-    X <- design_matrix(raw)
-    group <- design_groups(X, key)
-    original <- .Call(ns$C_xtx_fe_gsum, group$codes, group$G, raw, 1L)
-    old <- options(xtx.threads = 4L)
-    got <- tryCatch(design_statistic(X, "sum", by = group), finally = options(old))
-    expect_identical(unname(got), original)
-}
+# Long columns keep small residuals across blocks and workers.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    for (width in c(1L, 7L)) {
+        raw <- matrix(0, 65539L, width)
+        raw[c(1L, 2049L, 65537L), ] <- c(2^60, 1, -2^60)
+        key <- as.integer(seq_len(nrow(raw)) %% 4L == 0L)
+        X <- design_matrix(raw)
+        group <- design_groups(X, key)
+        for (threads in c(1L, 4L)) {
+            options(xtx.threads = threads)
+            ref <- matrix(c(1, 0), 2L, width)
+            expect_identical(unname(design_statistic(X, by = group)), ref)
+            for (j in list(1L, c(width, 1L, width))) {
+                expect_identical(unname(rowsum(X[, j], group)), ref[, j, drop = FALSE])
+            }
+        }
+    }
+})

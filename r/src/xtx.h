@@ -75,7 +75,6 @@ SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP);
 SEXP xtx_struct_scans(SEXP);
 SEXP xtx_struct_info(SEXP);
-SEXP xtx_gsum_fits(SEXP, SEXP);
 SEXP xtx_dense_quad(SEXP, SEXP, SEXP);
 /* 3fya */
 SEXP xtx_contract_xty(SEXP, SEXP, SEXP);
@@ -93,9 +92,7 @@ SEXP xtx_response_restore(SEXP, SEXP);
 SEXP xtx_codes_ok(SEXP, SEXP);
 SEXP xtx_int_unique(SEXP);
 SEXP xtx_str_unique(SEXP);
-SEXP xtx_fe_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_key_groups(SEXP);
 SEXP xtx_c_key_match(SEXP, SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
@@ -126,7 +123,6 @@ SEXP xtx_omp_max_threads(void);
 void xtx_find_blas_threads(void);
 SEXP xtx_blas_state(void);
 /* error unless the integer vector codes is in 1..G (no NA), fe.c */
-void xtx_check_codes(SEXP codes, int G);
 /* 3x7y */
 SEXP xtx_remote_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_xty(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

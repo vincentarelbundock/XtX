@@ -386,18 +386,18 @@ def test_terms_without_a_level_or_a_column_are_refused():
 
 
 @pytest.mark.parametrize("p", [1, 7])
-def test_dense_group_order_at_partial_boundaries(p):
+def test_dense_group_cancellation_at_partial_boundaries(p):
     n = 65539
     x = np.zeros((n, p), order="F")
-    x[[0, 2048, 2049]] = np.array([1e16, -1e16, 1.0])[:, None]
+    x[[0, 2048, 2049]] = np.array([1e16, 1.0, -1e16])[:, None]
     x[3::4, -1] = np.nan
     design = XtX.from_array(x)
     codes = np.zeros(n, dtype=np.int32)
     codes[3::4] = 1
     groups = XtX.design_groups(design, codes)
     expected = np.zeros((2, p))
-    np.add.at(expected, codes, x)
-    assert expected[0, 0] == 1
+    expected[0, :] = 1.
+    expected[1, -1] = np.nan
     old = XtX.options(threads=1)
     try:
         for t in (1, 4):

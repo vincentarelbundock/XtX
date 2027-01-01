@@ -45,13 +45,12 @@ D0 <- design_matrix(~ x * f, d[0, ])
 expect_identical(colSums(D0), colSums(model.matrix(~ x * f, d[0, ])))
 expect_identical(dim(design_statistic(D0, "sum", by = integer(0))), c(0L, ncol(D0)))
 
-# Dense fallback, including combinations, delegates grouping to base; a
-# missing group is an error.
+# Dense designs and combinations preserve labels and reject missing groups.
 dense <- design_matrix(lm(x ~ f, d))
 fgn <- fg
 fgn[1L] <- NA
 for (J in list(dense, -dense, w * dense, dense - w * dense)) {
-    expect_identical(design_statistic(J, "sum", by = fg), rowsum(as.matrix(J), fg))
+    expect_equal(design_statistic(J, "sum", by = fg), rowsum(as.matrix(J), fg), tolerance = 1e-13)
     expect_error(design_statistic(J, "sum", by = fgn), "missing values")
 }
 expect_equal(design_statistic(-D, "sum", by = d$g), rowsum(-X, d$g))
@@ -73,20 +72,6 @@ expect_identical(dim(design_statistic(D0, "mean", by = integer())), c(0L, ncol(D
 
 ## rowsum() on a design: design_statistic(D, "sum", by = group)
 expect_equal(rowsum(D, d$g), design_statistic(D, "sum", by = d$g))
-
-# ---- the bound of the structured grouped sums (xtx_colsums_struct_ok()):
-# relative to the G x p output, so that a grouping with millions of levels
-# (a fixed effect at 5 million levels) keeps the structured kernel; the
-# check allocates nothing
-local({
-    dat <- as.data.frame(matrix(rnorm(50), 5, 10))
-    dat$y <- rnorm(5)
-    D <- design_matrix(reformulate(paste0("V", 1:10), "y"), dat)
-    ok <- getFromNamespace("xtx_colsums_struct_ok", "XtX")
-    expect_true(ok(D, 1e6))
-    expect_true(ok(D, 5e6))
-    expect_true(ok(D, c(5e6, 10)))
-})
 
 ## grouped sums of a combination of two designs (the Jacobian of a
 ## contrast): the sum of the scaled parts, structured or not

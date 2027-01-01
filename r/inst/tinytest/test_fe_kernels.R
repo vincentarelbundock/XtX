@@ -88,10 +88,7 @@ expect_identical(nrow(unique(ct$levels)), ct$G)
 expect_identical(ct$n, tabulate(ct$codes, ct$G))
 expect_equal(unname(as.list(ct$levels)), unname(as.list(lv)), check.attributes = FALSE)
 
-# ---- sums of the FE fits on several threads (xtx_fe_gsum(),
-# xtx_fe_struct_gsum(), xtx_fe_crosstabs()), with
-# scheduling scale lowered to 64 rows (XtX:::xtx_min_chunk_rows(), 8192 by default;
-# the structured sums split the rows in blocks of 2048 rows: 4 blocks)
+# ---- weighted cross-tabs and checked sums on several threads ----
 old_threads <- design_threads()
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
 set.seed(7)
@@ -145,36 +142,16 @@ for (wt in list(NULL, fd$w)) {
     }
 }
 X <- design_matrix(~ x1 + x2, fd)
-# grouped sums: one thread as rowsum(); a given number of threads repeats
-W <- cbind(fd$x1, fd$w)
-g1 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 1L)
-expect_equal(g1, unname(rowsum(W, cds$id$codes)), tolerance = 1e-13)
-g4 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 4L)
-expect_true(strict_identical(g4, .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 4L)))
-expect_equal(g4, g1, tolerance = 1e-12)
+by <- lapply(cds, function(group) design_groups(X, group$codes))
 for (design in list(X, fd$w * X)) {
     design_threads(4)
-    a <- ns$xtx_p_colsums_groups(design, cds)
-    b <- ns$xtx_p_colsums_groups(design, cds)
-    expect_true(strict_identical(a, b))
+    a <- design_statistic(design, by = by)
+    expect_true(strict_identical(a, design_statistic(design, by = by)))
     design_threads(1)
-    c1 <- ns$xtx_p_colsums_groups(design, cds)
-    expect_equal(a, c1, tolerance = 1e-12)
+    expect_equal(a, design_statistic(design, by = by), tolerance = 1e-12)
+    for (j in seq_along(by)) {
+        expect_equal(a[[j]], rowsum(as.matrix(design), cds[[j]]$codes), tolerance = 1e-12)
+    }
 }
 design_threads(old_threads)
-
-## grouped sums of several columns with many groups: one column per thread,
-## the sums of the single-threaded pass
-local({
-    set.seed(2)
-    n <- 500
-    X <- matrix(rnorm(n * 6), n)
-    codes <- sample.int(500, n, TRUE)
-    one <- .Call(XtX:::C_xtx_fe_gsum, codes, 500L, X, 1L)
-    expect_identical(.Call(XtX:::C_xtx_fe_gsum, codes, 500L, X, 4L), one)
-    r <- rowsum(X, codes)
-    ref <- matrix(0, 500L, 6L)
-    ref[as.integer(rownames(r)), ] <- r
-    expect_equal(one, ref)
-})
 XtX:::xtx_min_chunk_rows(old_chunk)

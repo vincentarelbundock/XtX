@@ -3,8 +3,8 @@
 ulimit -c 0; python notes/architecture/metadata/partition_check.py
 
 tracemalloc covers Python and NumPy buffers, not the native malloc arena.
-The probes below witness the exact buffers at the two C entry points.
-Run partition_check.R alongside this script to observe those kernels'
+The probes below witness the exact membership buffer at the shared
+row reducer. Run partition_check.R alongside this script to observe
 scratch allocations through the R host.
 """
 
@@ -134,13 +134,52 @@ def named_keys():
             same(g @ got["s"], G @ got["s"])
 
 
+def checked_values():
+    # Group 1 loses a unit in input order. In group 2 the row product
+    # (1+d)*(1-d) must round to 1 before it enters the checked sum.
+    d = 2.**-27
+    X = XtX.from_array(np.array([[2.**60, 1., 1.], [1., 2., 1.], [-2.**60, 3., 1.],
+                                [1. + d, np.inf, 1.], [-1., 4., 1.]]))
+    g = XtX.design_groups(X, dict(key=[1, 1, 1, 2, 2]), levels=dict(key=[2, 3, 1]))
+    S = X[:, [0, 1, 0]]
+    ref = np.array([[d, np.inf, d], [0., 0., 0.], [1., 6., 1.]])
+    same(XtX.design_statistic(S, "sum", by=g).values, ref)
+    same(g.T @ S, ref)
+    with np.errstate(invalid="ignore"):
+        same(XtX.design_statistic(S, "mean", by=g).values, ref / np.array([[2], [0], [3]]))
+    ref[0, [0, 2]] = 0
+    same(XtX.design_statistic(S * np.array([1., 1., 1., 1. - d, 1.]), "sum", by=g).values, ref)
+
+
+def selected():
+    """Reject a parent-width NumPy output even if it is immediately sliced."""
+    n, G, p = 8192, 4096, 512
+    i = np.arange(n)
+    f = (i + 3 * (i // G)) % p
+    key = i % G
+    X = XtX.from_blocks([dict(names=[f"f{j}" for j in range(p)], codes=f)], n=n)
+    g = XtX.design_groups(X, key)
+    cols = [p - 1, 1, p - 1]
+    ref = np.zeros((G, len(cols)))
+    np.add.at(ref, key, f[:, None] == cols)
+    for op, fn in (("sum", lambda: XtX.design_statistic(X[:, cols], "sum", by=g).values),
+                   ("indicator", lambda: g.T @ X[:, cols])):
+        result, size = peak(fn)
+        print("selected", op, "peak traced bytes", size, "parent result requires", 8 * G * p)
+        assert size < 8 * G * p
+        same(result, ref)
+
+
 def audit():
     if not __debug__:
         raise RuntimeError("Run without -O so the audit assertions are active.")
+    checked_values()
+    selected()
     plan = XtX.design_compile(scores, designs=("X", "Z", "M"), coefficients=None, rows="u")
     warm, _, small, _, _ = fixture(31)
     for D in warm.values():
         XtX.design_statistic(D, "sum", by=small)
+        _ = small.T @ D
     plan.bind(XtX.design_own(warm), by=small)
 
     inputs, expected, g, G, keys = fixture(2**18 + 1)
@@ -158,18 +197,20 @@ def audit():
             return result
         return checked
 
-    with (patch.object(_core, "group_sum", track(_core.group_sum)),
-          patch.object(_core, "gsum", track(_core.gsum)),
+    with (patch.object(_core, "tile_expr", track(_core.tile_expr)),
           patch.object(_core, "key_groups", unexpected)):
         for name, D in inputs.items():
-            count = len(observed)
-            result, size = peak(lambda: XtX.design_statistic(D, "sum", by=g))
-            print(name, "first sum peak traced bytes", size, "one int32 row list", limit)
-            assert size < limit and len(observed) > count
             ref = G.T @ expected[name]
-            same(result.index, keys)
-            same(result.values, ref)
-            same(g @ result, G @ ref)
+            for op, fn in (("sum", lambda: XtX.design_statistic(D, "sum", by=g)),
+                           ("indicator", lambda: g.T @ D)):
+                count = len(observed)
+                result, size = peak(fn)
+                print(name, op, "peak traced bytes", size, "one int32 row list", limit)
+                assert size < limit and len(observed) == count + 1
+                if op == "sum":
+                    same(result.index, keys)
+                same(np.asarray(result), ref)
+                same(g @ result, G @ ref)
         same(g.counts, G.sum(axis=0))
         print("Observed ordinary kernels", observed)
 

@@ -98,10 +98,7 @@
 ##   xtx_p_min_nonzero(x)       a lower bound on the non-zero entries (0 if none)
 ##   xtx_c_codes(codes, G)      a grouping as integer codes 1..G: grouped sums
 ##                            then return all G groups in code order, without
-##                            labels, from one-pass C kernels in memory
-##   xtx_p_colsums_groups(x, groups)
-##                            column sums in memory, one G x p matrix per
-##                            coded grouping
+##                            labels, from checked transposes in memory
 ##   xtx_c_groupsums(col, groups)
 ##                            sums of col within each coded grouping: a G x k
 ##                            matrix each, as xtx_p_groupsum(), in one query
@@ -1258,7 +1255,7 @@ xtx_sql_macros <- function(D, family) {
 
 ## Codes are integers 1..G (remotely a lookup). Grouped sums with coded
 ## groups return all G groups in code order (zeros for empty groups),
-## without labels, and use one-pass C kernels in memory (src/fe.c).
+## without labels. In memory each grouping uses a checked transpose.
 xtx_c_codes <- function(codes, G) {
     if (typeof(codes) != "integer" && !xtx_is_column(codes)) {
         codes <- as.integer(codes)
@@ -1281,12 +1278,7 @@ xtx_codes_query <- function(codes, cols) {
 xtx_p_groupsum <- function(col, group) {
     G <- group$G
     if (!xtx_is_column(col) && !xtx_is_column(group$codes)) {
-        ## (the kernel takes a vector as one column: no copy of a double)
-        W <- col
-        if (!is.double(W)) {
-            storage.mode(W) <- "double"
-        }
-        return(.Call(C_xtx_fe_gsum, group$codes, G, W, design_threads()))
+        return(xtx_p_checked_sums(col, group))
     }
     res <- xtx_codes_query(list(group$codes), col)
     k <- xtx_ncols(col)
@@ -1376,106 +1368,72 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## X'1 within each group. Ordinary results contain p consecutive
-## entries per group. Expose groups as rows even when G differs from p.
-xtx_checked_group_transpose <- function(x, group) {
-    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
-    if (!design || (!xtx_is_sub(x) && !xtx_is_comb(x))) {
-        S <- xtx_primitive(x, "transpose", 1, by = group)
-        if (!is.null(S)) {
-            if (nrow(S) == 1L || ncol(S) == 1L) return(S)
-            dim(S) <- rev(dim(S))
-            return(t(S))
-        }
-    }
-    ## The row reader finishes scales and combinations before the same
-    ## checked reduction. It also accepts designs outside the mapped range.
-    if (design && jac_kernel_ok(as_jac(xtx_unsub(x)), dense = TRUE)) {
-        return(t(xtx_crossprod_kernel(x, matrix(1, nrow(x), 1L), group$codes, group$G)))
-    }
-    NULL
-}
-
-## Preserve R's NA versus NaN payloads only where needed. Never
-## replace a checked finite neighbour with an ordered group sum.
-xtx_checked_sum_column <- function(x, group) {
-    if (!is.double(x)) storage.mode(x) <- "double"
-    S <- xtx_primitive(x, "transpose", 1, by = group)
-    if (!is.null(S) && !anyNA(S)) return(S)
-    host <- if (!is.null(group)) xtx_p_groupsum(x, group) else if (is.matrix(x)) colSums(x) else sum(x)
-    if (is.null(S)) return(host)
-    bad <- is.na(S)
-    S[bad] <- host[bad]
-    S
-}
-
-## Reuse one membership descriptor across columns. Multiply a fresh
-## slice before binding it so R can reuse its storage. Each entry must
-## round as in x * w before the checked sum.
+## Sum completed entries as a checked transpose against a constant one.
+## The native selection and the ordinary primitive both return p entries
+## per group. R exposes groups as rows and an ungrouped total as a vector.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
-    if (!is.null(group)) group$keys <- seq_len(group$G)
-    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
-    if (design) {
-        x <- xtx_p_scale(x, weights)
-        if (is.null(group) && jac_kernel_ok(as_jac(xtx_unsub(x)))) return(xtx_col_sums(x))
+    n <- NROW(x)
+    p <- NCOL(x)
+    G <- group$G %||% 1L
+    design <- xtx_is_any_design(x)
+    if (!is.null(weights) && (design || p == 1L)) {
+        x <- if (design) xtx_p_scale(x, weights) else x * weights
         weights <- NULL
-    } else if (!is.matrix(x) || ncol(x) == 1L) {
-        return(xtx_checked_sum_column(if (is.null(weights)) x else x * weights, group))
     }
-    S <- if (!is.null(group) && is.null(weights)) xtx_checked_group_transpose(x, group)
-    if (!is.null(S) && !anyNA(S)) return(S)
-    out <- S %||% matrix(0, group$G %||% 1L, ncol(x))
-    for (j in seq_len(ncol(x))) {
-        if (!is.null(weights)) {
-            out[, j] <- xtx_checked_sum_column(x[, j] * weights, group)
-        } else if (is.null(S)) {
-            out[, j] <- xtx_checked_sum_column(if (design) xtx_p_columns(x, j) else x[, j], group)
-        } else if (anyNA(S[, j])) {
+    S <- NULL
+    if (!n || !p) {
+        S <- matrix(0, p, G)
+    } else if (is.null(weights) && (!design || (!xtx_is_sub(x) && !xtx_is_comb(x)))) {
+        if (!design) {
+            if (is.object(x)) x <- unclass(x)
+            if (!is.double(x)) storage.mode(x) <- "double"
+        }
+        if (!is.null(group)) group$keys <- seq_len(G)
+        S <- xtx_primitive(x, "transpose", 1, by = group)
+    }
+    ## Selections and scales use the row reader for the same operation.
+    if (is.null(S) && design && jac_kernel_ok(as_jac(xtx_unsub(x)), dense = TRUE)) {
+        S <- xtx_crossprod_kernel(x, NULL, group$codes, G)
+    }
+    if (is.null(S)) {
+        if (!design && is.null(weights)) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
+        ## An unsupported design or a weighted raw matrix needs only
+        ## one temporary column. Each multiplication rounds before summing.
+        S <- matrix(0, G, p)
+        for (j in seq_len(p)) {
             column <- if (design) xtx_p_columns(x, j) else x[, j]
+            S[, j] <- xtx_p_checked_sums(column, group, weights)
+        }
+        if (!is.null(group)) return(S)
+        return(stats::setNames(S[1L, ], colnames(x)))
+    }
+    if (p == 1L || G == 1L) {
+        dim(S) <- c(G, p)
+    } else {
+        dim(S) <- c(p, G)
+        S <- t(S)
+    }
+    ## Only R can decide which NA or NaN survives. Replay just those
+    ## cells, preserving checked finite sums in the very same column.
+    if (anyNA(S)) {
+        if (!is.null(group)) {
+            codes <- xtx_plain_codes(group$codes)
+            observed_groups <- unique(codes)
+        }
+        for (j in seq_len(p)) {
             bad <- is.na(S[, j])
-            out[bad, j] <- xtx_p_groupsum(column, group)[bad, 1L]
+            if (!any(bad)) next
+            column <- if (design) xtx_p_columns(x, j) else if (is.matrix(x)) x[, j, drop = FALSE] else x
+            if (is.null(group)) {
+                S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
+            } else {
+                observed <- base::rowsum(column, codes, reorder = FALSE)
+                S[bad, j] <- observed[match(which(bad), observed_groups), 1L]
+            }
         }
     }
-    if (!is.null(group)) return(out)
-    stats::setNames(out[1L, ], colnames(x))
-}
-
-## One or several groupings share the same row semantics. Only plain
-## designs can use the column and structured shortcuts. A scaled entry
-## must round before the sum, and a combination must finish both terms.
-xtx_p_colsums_groups <- function(x, groups) {
-    G <- vapply(groups, function(g) g$G, 1L)
-    codes <- lapply(groups, function(g) g$codes)
-    J <- as_jac(x)
-    if (is.null(J$design2) && is.null(J$scale)) {
-        D <- J$design
-        X <- D$dense %||% xtx_matrix_term(D)
-        if (is.double(X) && !is.object(X)) {
-            nt <- if (ncol(X) > 1L) design_threads() else 1L
-            return(Map(function(c, g) .Call(C_xtx_fe_gsum, c, g, X, nt), codes, G))
-        }
-        if (xtx_colsums_struct_ok(D, G)) {
-            return(.Call(C_xtx_fe_struct_gsum, D, NULL, codes, as.integer(G), design_threads()))
-        }
-    }
-    if (jac_kernel_ok(J)) {
-        one <- matrix(1, nrow(x), 1L)
-        return(Map(function(c, g) t(xtx_crossprod_kernel(J, one, c, g)), codes, G))
-    }
-    ## Dense combinations have no native term reader. Finish one column
-    ## at a time so a scale need not allocate a second full matrix.
-    out <- lapply(G, function(g) matrix(0, g, ncol(x)))
-    for (j in seq_len(ncol(x))) {
-        X <- xtx_p_columns(x, j)
-        for (i in seq_along(G)) {
-            if (G[i]) out[[i]][, j] <- xtx_p_checked_sums(X, groups[[i]])
-        }
-    }
-    out
-}
-
-xtx_colsums_struct_ok <- function(D, G) {
-    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D, as.integer(G))
+    if (!is.null(group)) return(S)
+    stats::setNames(S[1L, ], colnames(x))
 }
 
 ## ---- more column functions (requested by the GLM work) ----

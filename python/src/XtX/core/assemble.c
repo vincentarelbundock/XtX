@@ -459,9 +459,8 @@ void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, do
     D->ndense = D->ndirect = 0;
     if (ni <= 0 || G <= 0) return;
     void *mark = xtx_mark();
-    /* one table for all the terms and groups, in the layout of
-       xtx_core_group_sums(): per group, the sum of the weights, then the
-       cells of each term with a component, [L, ns] */
+    /* Each group has a weight sum followed by an [L, ns] table
+       for every term that has a component. */
     int dense = 1;
     double Q = 1.0;
     for (int t = 0; t < D->nt; t++) {

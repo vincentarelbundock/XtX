@@ -64,7 +64,7 @@ for (fo in formulas) {
         info = paste(lab, "weighted grouped sums")
     )
     expect_true(close(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / cnt), info = paste(lab, "grouped means"))
-    # two groupings in one pass
+    # two groupings on the same design
     two <- design_statistic(w * D, "sum", by = list(design_groups(D, d["g"]), design_groups(D, d["h"])))
     expect_true(close(two[[1L]], rowsum(w * X, d$g)), info = paste(lab, "two groupings, first"))
     expect_true(close(two[[2L]], rowsum(w * X, d$h)), info = paste(lab, "two groupings, second"))
@@ -76,7 +76,7 @@ for (fo in formulas) {
     expect_true(close(design_statistic(w * D, "sum", by = d$g), rk), info = paste(lab, "structured vs row kernel"))
 }
 
-# a column summed in place, by group, in row order: the exact sums of a
+# a column summed in place, by group: the exact sums of a
 # variable whose values sum exactly (multiples of 1/8), however the rows
 # are grouped
 d$q <- sample(-40:40, n, TRUE) / 8

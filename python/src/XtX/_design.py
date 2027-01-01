@@ -169,9 +169,6 @@ class _LocalMatrix(MatrixProtocol):
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
-    def _column_sums(self, w):
-        return self.T @ (np.ones(self.n) if w is None else w)
-
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
         if copy is False:
             raise ValueError("Cannot convert this design without a copy")
@@ -260,7 +257,7 @@ class _LocalMatrix(MatrixProtocol):
         :func:`design_statistic`."""
         if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
-        return self._column_sums(_as_weights(weights, self.n, self))
+        return _rows.totals(self, weights=_as_weights(weights, self.n, self))
 
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1). For the means of each group, see
@@ -269,10 +266,8 @@ class _LocalMatrix(MatrixProtocol):
             return self.sum(axis=1) / self.p
         if weights is None:
             return self.sum() / self.n
-        from ._groups import _array_totals
-
         w = _as_weights(weights, self.n, self)
-        return self._column_sums(w) / _array_totals(w)
+        return _rows.totals(self, weights=w) / _rows.totals(w)
 
     def __getitem__(self, i: Any) -> Any:
         """Select rows, as numpy does: ``D[i]`` is the design of the rows
@@ -798,24 +793,6 @@ class Design(_LocalMatrix):
         # The scales belong to the entries, before projection and summation.
         return _rows.mult(self, b)
 
-    def _column_sums(self, w):
-        if self._scale is not None:
-            return self.T @ (np.ones(self.n) if w is None else w)
-        if w is None:
-            if self._verdict():
-                return _ops.xty(self, None)[:, 0]
-            if self._structure is not None:
-                return _rows.crossprod(self, np.ones((self.n, 1)))[:, 0]
-            out = np.zeros(self.p)
-            for _, _, X in _ops.dense_chunks(self):
-                out += X.sum(axis=0)
-            return out
-        # A row-major borrowed block would otherwise bypass the checked
-        # transpose used for the denominator of a weighted mean.
-        if self._dense is not None and not self._dense.flags.f_contiguous:
-            return _rows.crossprod(self, w[:, None])[:, 0]
-        return self.T @ w
-
     def column(self, expr: str) -> np.ndarray:
         """An expression of the variables of the data, one value per row of the design (R's ``with(D, expr)``).
 
@@ -1140,16 +1117,28 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     return out
 
 
+def _statistic_matrix(x):
+    """Borrow numerical arrays for one reduction, converting only the active panel."""
+    if type(x) in (list, tuple):
+        x = np.asanyarray(x)
+    if not isinstance(x, _LocalMatrix) and np.ndim(x) == 1:
+        x = x.to_frame() if hasattr(x, "to_frame") else np.asanyarray(x)[:, None]
+    if type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "biuf" and np.can_cast(x.dtype, np.float64):
+        return Design(dense=x.view())
+    return from_array(x)
+
+
 def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
     """Column statistics, or grouping diagnostics.
 
     Parameters
     ----------
     x
-        A design, array of columns, remote column expression or grouping made by
+        A design, vector, array of columns, remote column expression or grouping made by
         :func:`design_groups`. Remote expressions can be reused in successive
         grouped reductions without collecting their rows.
     stat
+        Local sums and means use the same checked transpose as ``g.T @ x``.
         For columns use ``"sum"``, ``"mean"``, ``"var"``, ``"sd"``, ``"min"``, ``"max"``, ``"nobs"`` or
         ``"varying"``. Variance and standard deviation use the sample denominator n - 1
         and are NaN for fewer than two observations. Missing values propagate except
@@ -1221,7 +1210,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
            [ 2.,  5.]])
     """
     x = unwrap(x)
-    from ._groups import Groups, GroupStatistics, _array_totals, _group_diagnostic, _local_partition, _row_orders
+    from ._groups import Groups, GroupStatistics, _group_diagnostic, _local_partition, _row_orders
     from ._remote_groups import RemoteGroups
 
     if isinstance(x, (Groups, RemoteGroups)):
@@ -1250,7 +1239,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
             values = by._statistic(x._base, stat, weights, x._s)
             return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
         return x._statistic(stat, by, weights)
-    x = from_array(x)
+    x = _statistic_matrix(x)
     orders = _row_orders(x) + _row_orders(weights) if by is not None else ()
     if by is None:
         return x.mean(weights=weights) if stat == "mean" else x.sum(weights=weights)
@@ -1258,42 +1247,12 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     codes, G, levels, counts = _local_partition(by, x, orders, need_counts=stat == "mean" and wv is None)
-    S = _group_sums(x, codes, G, wv)
+    S = _rows.totals(x, codes, G, wv)
     if stat == "mean":
-        tot = counts if wv is None else _array_totals(wv, codes, G)
+        tot = counts if wv is None else _rows.totals(wv, codes, G)
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
     return GroupStatistics(S, x.columns, levels)
-
-
-def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
-    """Group sums (G x p) with codes 1..G. Weights multiply the resolved row entries."""
-    if not isinstance(x, Design):  # (a combination of designs or a column subset)
-        return x._group_sums(codes, G, wv)
-    if x._scale is not None:
-        return _rows.group_sums(x, codes, G, wv)
-    # Keep the row order of np.add.at, including across partial-sum boundaries.
-    if wv is None:
-        data = x._matrix_view()
-        if data is not None and data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
-            return _core.group_sum(codes, G, data, n_threads(), True)
-        if x.structured:
-            S = _ops.gsum(x, codes, G)
-            if S is not None:
-                return S
-        return _rows.group_sums(x, codes, G, None)
-    return _group_transpose(x, codes, G, wv)
-
-
-def _group_transpose(x: _LocalMatrix, codes: np.ndarray, G: int, wv: np.ndarray | None = None) -> np.ndarray:
-    """Indicator products and weighted scores use the checked transpose."""
-    from ._plan import primitive
-
-    if G:
-        S = primitive(x, "transpose", 1.0 if wv is None else wv, groups=(codes, int(G)))
-        if S is not None:
-            return S
-    return _rows.group_sums(x, codes, G, wv)
 
 
 def design_finite(x: Design) -> bool:

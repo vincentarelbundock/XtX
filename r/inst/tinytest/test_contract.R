@@ -1,5 +1,5 @@
 ## The contraction of the core's moments with the contrasts into finished
-## products (src/contract.c): X'Y, X B, diag(X V X') and the grouped sums,
+## products (src/contract.c): X'Y, X B and diag(X V X'),
 ## against the dense matrix, for several contrasts, weights and K > 1.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -52,7 +52,7 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         expect_null(XtX:::xtx_struct_quad(st, V, cap = -1))
         ## grouped sums, unweighted and weighted
         for (ww in list(NULL, w)) {
-            S <- .Call(XtX:::C_xtx_fe_struct_gsum, st, ww, list(g), 7L, 1L)[[1L]]
+            S <- unname(design_statistic(st, "sum", by = g, weights = ww))
             Xw <- if (is.null(ww)) X else ww * X
             expect_true(close_rel(S, unname(rowsum(Xw, g))))
         }

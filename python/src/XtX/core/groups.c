@@ -1,5 +1,5 @@
 /*
- *  XtX core: groupings: codes, grouped sums, crosstabs, lookups, nesting (Kata a2yq; see xtx_core.h).
+ *  XtX core: groupings: codes, grouped statistics, crosstabs, lookups, nesting (Kata a2yq; see xtx_core.h).
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
@@ -38,86 +38,6 @@ int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
 void xtx_codes_check(const int *c, xtx_len n, int G)
 {
     if (!xtx_codes_in_range(c, n, G, 0)) xtx_error("internal error: codes outside 1..G");
-}
-
-/* ------------------------------------------------------------------------
-   Grouped sums of the columns of a matrix
-   ------------------------------------------------------------------------ */
-
-/* G x k sums of W (n x k) within codes 1..G. Workers own disjoint
-   columns, or fixed row chunks combined in order for k = 1. */
-static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
-		      xtx_len i0, xtx_len i1, double *o)
-{
-    xtx_partition p = xtx_group_membership(codes,n,G,0);
-    /* Contiguous row-major inputs can be read in place. Partitions of
-       columns retain the original row stride. */
-    if (stride) {
-        for (xtx_len i = i0; i < i1; i++) {
-            double *row = o + xtx_group_at(p,i);
-            for (int j = 0; j < k; j++) row[(xtx_len) j * G] += w[i * stride + j];
-        }
-        return;
-    }
-    for (int j = 0; j < k; j++) {
-	const double *wj = w + (xtx_len) j * n;
-	double *oj = o + (xtx_len) j * G;
-	for (xtx_len i = i0; i < i1; i++) oj[xtx_group_at(p,i)] += wj[i];
-    }
-}
-
-typedef struct {
-    const int *codes;
-    const double *w;
-    double *out;
-    xtx_len n;
-    int G, k, stride, columns;
-    xtx_sums sums;
-} group_job;
-
-static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
-{
-    group_job *jobs = ctx;
-    int count = jobs->columns, j;
-    if (first && t > 0) xtx_zero(jobs[t].out, jobs[t].G);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(count) schedule(static) if(count > 1)
-#endif
-    for (j = 0; j < count; j++) {
-        group_job *p = &jobs[t + j];
-        for (xtx_len i = start, m; i < end; i += m) {
-            m = xtx_sums_room(&p->sums, end - i);
-            gsum_rows(p->codes, p->n, p->G, p->k, p->w, p->stride, i, i + m, p->out);
-            xtx_sums_add(&p->sums, m);
-        }
-        if (last) xtx_sums_end(&p->sums);
-    }
-}
-
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int row_major, int ordered, int nt, double *o)
-{
-    xtx_codes_check(codes, n, G);
-    xtx_len len = (xtx_len) G * k;
-    memset(o, 0, sizeof(double) * (size_t) len);
-    if (!n || !k) return;
-    /* Prefer disjoint columns: workers write straight to the output
-       and use no private copies. Split rows for a single column. */
-    int T = xtx_reduce_threads(nt, k == 1 && !ordered ? n : k, (double) n * k, k == 1 ? G : 0);
-    int rows = k == 1 ? T : 1, cols = k == 1 ? 1 : T;
-    double **acc = rows > 1 ? xtx_chunk_acc(o, rows, len) : &o;
-    group_job *jobs = (group_job *) xtx_alloc(T, sizeof(group_job));
-    for (int t = 0; t < T; t++) {
-        int r = rows == 1 ? 0 : t, c = cols == 1 ? 0 : t;
-        xtx_len col = xtx_chunk_start(k, cols, c, 1);
-        int width = (int) (xtx_chunk_start(k, cols, c + 1, 1) - col);
-        xtx_len size = (xtx_len) width * G;
-        xtx_len nr = xtx_chunk_start(n, rows, r + 1, 1) - xtx_chunk_start(n, rows, r, 1);
-        jobs[t] = (group_job) { codes, w + col * (row_major ? 1 : n), acc[r] + col * G,
-                                n, G, width, row_major ? k : 0, cols, {0} };
-        if (!ordered) xtx_sums_init(&jobs[t].sums, nr, width, 1, &jobs[t].out, &size);
-    }
-    xtx_reduce_batches(n, rows, 1, 1, xtx_block_count(k, cols), group_batch, jobs);
-    xtx_combine(acc, rows, len);
 }
 
 /* ------------------------------------------------------------------------

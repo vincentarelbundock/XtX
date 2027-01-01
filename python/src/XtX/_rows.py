@@ -35,15 +35,56 @@ def mult(D, B):
 
 
 def crossprod(D, W, codes=None, G=1):
-    """X' W for an n x K matrix W (any values); with `codes` (1-based, one
-    per row), sums within the G groups: p x (K G), column k + K g."""
-    return call(D, _CROSSPROD, np.asfortranarray(W, dtype=np.float64), codes, G)
+    """X' W, with None for a column of ones. Groups occupy successive blocks of columns."""
+    if W is not None:
+        W = np.asfortranarray(W, dtype=np.float64)
+    return call(D, _CROSSPROD, W, codes, G)
 
 
-def group_sums(D, codes, G, weights):
-    """Weight each row after resolving its scales and any combination."""
-    w = np.ones((D.n, 1)) if weights is None else weights.reshape(-1, 1)
-    return crossprod(D, w, np.ascontiguousarray(codes, dtype=np.int32), G).T
+def totals(x, codes=None, G=1, weights=None):
+    """Column totals, indicator products and mean denominators share one checked transpose."""
+    from ._algebra import _unsub
+    from ._design import Design
+    from ._plan import primitive
+
+    vector = isinstance(x, np.ndarray) and x.ndim == 1
+    if isinstance(x, np.ndarray):
+        x = Design(dense=x[:, None] if vector else x.view())
+    groups = () if codes is None else (codes, int(G))
+
+    def total(d):
+        result = primitive(d, "transpose", 1.0 if weights is None else weights, groups=groups)
+        if result is None:
+            # Selections, scales and sums of designs resolve their row entries
+            # before applying a separate weight. Unit weights need no array.
+            return crossprod(d, weights, codes, G).T
+        return result.reshape(G, d.p)
+
+    parent, cols = _unsub(x)
+    a = parent._matrix_view() if isinstance(parent, Design) else None
+    if a is not None and a.shape != parent.shape:
+        raise ValueError("The stored matrix no longer matches the design dimensions.")
+    if not x.n or not x.p:
+        out = np.zeros((G, x.p))
+    elif a is None or (a.dtype == np.float64 and a.flags.f_contiguous and a.flags.aligned):
+        out = total(x)
+    else:
+        # Convert at most one dense block or one whole column at a time.
+        width = _core.block_rows(x.n)
+
+        def panel(j):
+            data = a[:, j if cols is None else cols[j]]
+            return total(Design(dense=np.require(data, dtype=np.float64, requirements=("F", "A"))))
+
+        if x.p <= width:
+            out = panel(slice(None))
+        else:
+            out = np.empty((G, x.p))
+            for j in range(0, x.p, width):
+                out[:, j:j+width] = panel(slice(j, j+width))
+    if vector:
+        out = out[:, 0]
+    return out[0] if codes is None else out
 
 
 def quad(D, V):

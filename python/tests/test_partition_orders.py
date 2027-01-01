@@ -70,7 +70,7 @@ def test_grouping_column_subsets_and_combinations_retains_all_orders():
         XtX.design_groups(selected - X[[0, 2, 3]], [1, 2, 1])
 
 
-def test_ordered_raw_sums_agree_with_a_wrapped_matrix():
+def test_checked_raw_sums_agree_with_a_wrapped_matrix():
     n = 65539
     X = np.zeros((n, 2))
     X[[0, 2048, 2049]] = [[1e16, 3.], [-1e16, 4.], [1., 5.]]
@@ -204,8 +204,8 @@ def test_indicator_product_keeps_small_terms_on_borrowed_and_mapped_designs(thre
         for x in (raw, dense, mapped):
             np.testing.assert_array_equal(g.T @ x, expected)
             np.testing.assert_array_equal(g.T @ x[:, cols], expected[:, cols])
-        # Unweighted descriptive statistics retain their ordered dense sum.
-        assert XtX.design_statistic(dense, "sum", by=g).values[2, 0] == 0.
+            np.testing.assert_array_equal(XtX.design_statistic(x, "sum", by=g).values, expected)
+            np.testing.assert_array_equal(XtX.design_statistic(x[:, cols], by=g).values, expected[:, cols])
 
     raw[3, 0] = np.inf
     expected[0, 0] = np.inf
@@ -243,7 +243,7 @@ def test_selected_transposes_pass_only_requested_columns(monkeypatch):
         np.testing.assert_array_equal(spec[4], cols)
         out = rows(op, spec, *args)
         assert out.shape[0] == len(cols)
-        calls.append(out.shape)
+        calls.append((out.shape[1], args[0] is None))
         return out
 
     with monkeypatch.context() as guard:
@@ -255,8 +255,9 @@ def test_selected_transposes_pass_only_requested_columns(monkeypatch):
         expected = [[0., -3., -3.], [0., 0., 0.], [3., 1., 1.]]
         np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g, weights=u).values, expected)
         np.testing.assert_array_equal(g.T @ (selected * u), expected)
-    assert calls == [(3, 1), (3, 2), (3, 3), (3, 3), (3, 3)]
-    np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g).values[2], [3., 0., 0.])
+        np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g).values[2], [3., 1., 1.])
+    # Unit sums pass no fabricated vector of ones.
+    assert calls == [(1, False), (2, False), (3, True), (3, False), (3, True), (3, True)]
     assert (g.T @ d[:, []]).shape == (3, 0)
     assert (d[:, []].T @ u).shape == (0,)
 

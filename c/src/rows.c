@@ -1748,13 +1748,13 @@ static xtx_partition product_groups(const int *codes, xtx_len n, int G, int scor
     return xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,1);
 }
 
-static void reduce_product(xtx_row_design d[2], int same, xtx_row_input w, int order,
+static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
                            xtx_partition by, int threads, double *out)
 {
     int weighted = w.real != NULL;
     int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
-    int product[] = {0,0,!same,0};
-    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&w,1,input,1,product,&out,threads,
+    int product[] = {0,0,right,0};
+    int status = xtx_reduce_rows(right == 1 ? 2 : 1,d,weighted,&w,1,input,1,product,&out,threads,
                                  by,order,NULL);
     if (!xtx_row_accepted(status,1)) xtx_error("invalid row product");
 }
@@ -1787,8 +1787,8 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     xtx_release(mark);
 }
 
-/* A response multiplies the completed design entries. Keeping it as
-   a second matrix also gives all right-hand sides the same group order. */
+/* A column sum is a transpose product with the implicit unit column.
+   An explicit response multiplies the completed design entries. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
                        const double *w, int K, const int *grp, int G,
                        int threads, double *out)
@@ -1804,7 +1804,8 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     xtx_jrows x = *J;
     colsel selection;
     xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=J->n,.p=K}};
-    reduce_product(d,0,(xtx_row_input){0},XTX_ROW_ORDINARY,by,threads,out);
+    if (!w && K != 1) xtx_error("a unit response has one column");
+    reduce_product(d,w ? 1 : -1,(xtx_row_input){0},XTX_ROW_ORDINARY,by,threads,out);
     xtx_release(mark);
 }
 
@@ -1886,6 +1887,6 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     colsel left, right;
     xtx_row_design d[2] = {select_view(&x,&left,ca,na)};
     if (!same) d[1] = select_view(&y,&right,cb,nb);
-    reduce_product(d,same,weight,order,product_groups(grp,n,G,0),threads,out);
+    reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,out);
     xtx_release(mark);
 }

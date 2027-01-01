@@ -14,14 +14,19 @@ local({
         D <- design_matrix(y ~ 0 + Z, data)
         M <- model.matrix(y ~ 0 + Z, data)
         g <- design_groups(D, data["key"], levels = data.frame(key = c(2L, 0L, 1L, 9L)))
-        options(xtx.threads = 1L)
-        ref <- design_statistic(design_matrix(M), "sum", by = g)
-        expect_identical(dimnames(ref), list(c("2", "0", "1", "9"), colnames(M)))
-        expect_true(all(ref[4L, ] == 0))
+        ## The two large opposing terms are in the same group. Cancel
+        ## them analytically before computing the dense references.
+        M[c(1, 2047), 1L] <- 0
+        refs <- lapply(seq_len(4L), function(k) M[g$codes == k, , drop = FALSE])
         for (threads in c(1L, 4L)) {
             options(xtx.threads = threads)
-            expect_identical(design_statistic(D, "sum", by = g), ref)
-            expect_identical(design_statistic(D, "mean", by = g), ref / tabulate(g$codes, 4L))
+            S <- design_statistic(D, "sum", by = g)
+            expect_identical(dimnames(S), list(c("2", "0", "1", "9"), colnames(M)))
+            for (k in seq_along(refs)) {
+                err <- abs(S[k, ] - colSums(refs[[k]]))
+                expect_true(all(err <= 4 * .Machine$double.eps * colSums(abs(refs[[k]]))))
+            }
+            expect_identical(design_statistic(D, "mean", by = g), S / tabulate(g$codes, 4L))
             expect_true(all(is.nan(design_statistic(D, "mean", by = g)[4L, ])))
         }
     }

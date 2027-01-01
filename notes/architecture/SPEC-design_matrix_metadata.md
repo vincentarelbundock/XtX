@@ -117,11 +117,17 @@ order. A reference level still belongs to a group even when every contrast
 is zero. Missing keys are invalid for grouped sums. A selected group batch
 can explicitly exclude rows using code zero.
 
-For a local vector, matrix or design, `crossprod(g, x)` and `g.T @ x`
-use the checked transpose product. A group containing 2⁶⁰, 1 and −2⁶⁰
-sums to 1. Unweighted descriptive sums can retain the addition order of
-`rowsum()` or `np.add.at` and lose the unit. Sparse crosstabs and SQL
-aggregates have separate arithmetic.
+Local grouped sums, means and indicator products (`crossprod(g, x)`
+or `g.T @ x`) share the [checked reduction](ARITHMETIC.md#grouped-sums-and-means)
+for finite inputs. A group containing 2⁶⁰, 1 and −2⁶⁰ has sum 1 and
+mean ⅓. This applies to vectors, matrices and designs, including
+reordered or repeated column selections.
+
+Preserve membership, group order and labels independently of the order
+of additions. At a fixed configuration, repeating a call or requesting
+another output must preserve each existing result. Respect explicit
+multiplication rounding and each host's missing and infinite values.
+Variance, sparse crosstabs and SQL aggregates have separate contracts.
 
 ## Ownership and reuse
 

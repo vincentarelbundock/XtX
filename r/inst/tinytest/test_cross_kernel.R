@@ -76,12 +76,3 @@ none <- crossprod(D[0L, ], designs[[5L]][0L, ])
 expect_equal(dim(none), c(ncol(D), ncol(designs[[5L]])))
 expect_true(all(none == 0))
 expect_error(crossprod(D, designs[[5L]][-1L, ]))
-
-# Sums by group: the core declines tables that are much larger than the sums
-fits <- function(D, G) .Call(XtX:::C_xtx_gsum_fits, D, G)
-expect_true(fits(D, 10L))
-expect_true(fits(design_matrix(~x, d), 2000000000L)) # (as large as the sums themselves)
-two <- as.data.frame(lapply(c(a = 1, b = 2, c = 3, e = 4), function(k) factor(rep_len(rep(1:2, each = k), n))))
-cells <- design_matrix(~ a * b * c * e, two)
-expect_true(fits(cells, 1000L))
-expect_false(fits(cells, 1000000L))

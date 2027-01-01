@@ -208,16 +208,6 @@ SEXP xtx_struct_scans(SEXP x)
     return out;
 }
 
-/* Does the core sum the columns by groups of G[k] levels from tables? */
-SEXP xtx_gsum_fits(SEXP x, SEXP G)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    int ok = xtx_core_gsum_fits(&S, LENGTH(G), INTEGER_RO(G));
-    UNPROTECT(1);
-    return ScalarLogical(ok);
-}
-
 /* The entries of a row, used for sparse crossproducts.
    Structured eligibility has already checked the term dimensions. */
 SEXP xtx_struct_info(SEXP x)

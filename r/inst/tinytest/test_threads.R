@@ -247,21 +247,6 @@ local({
     }
 })
 
-# Direct grouped sums with two workers split one column by rows and two
-# columns by column. Both paths end with a partial batch at chunk = 2.
-direct_sums <- function(chunk, k) {
-    saved <- XtX:::xtx_min_chunk_rows(chunk)
-    on.exit(XtX:::xtx_min_chunk_rows(saved))
-    i <- seq_len(13001L)
-    .Call(XtX:::C_xtx_fe_gsum, d$g[i], 40L, Y[i, seq_len(k), drop = FALSE], 2L)
-}
-for (k in 1:2) {
-    ref <- direct_sums(128, k)
-    expect_true(strict_identical(direct_sums(2, k), ref))
-    i <- seq_len(13001L)
-    expect_equal(ref, unname(rowsum(Y[i, seq_len(k), drop = FALSE], d$g[i])), tolerance = 1e-12)
-}
-
 # With fewer rows than one block, only the last worker owns any rows.
 # The other workers must contribute zeros to every sum.
 if (.Call(XtX:::C_xtx_omp_max_threads) >= 3L) {
@@ -278,17 +263,20 @@ if (.Call(XtX:::C_xtx_omp_max_threads) >= 3L) {
 design_threads(old_threads)
 options(old_opts)
 
-# Numeric columns and factor moments share the same grouped accumulator.
-# Check both groupings, including the implicit weight sum and a partial block.
+# Check several groupings, including a partial row block.
 local({
     i <- seq_len(13001L)
     D <- design_matrix(~ x + f2 + y + z + x:f2, d[i, ])
     codes <- list(d$g[i], as.integer(d$f1[i]))
+    by <- lapply(codes, function(key) design_groups(D, key))
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
     for (weight in list(NULL, w[i])) {
         X <- as.matrix(D)
         if (!is.null(weight)) X <- weight * X
         for (nt in c(1L, 4L)) {
-            M <- .Call(XtX:::C_xtx_fe_struct_gsum, D, weight, codes, c(40L, 12L), nt)
+            options(xtx.threads = nt)
+            M <- design_statistic(D, by = by, weights = weight)
             for (k in seq_along(codes)) {
                 expect_equal(unname(M[[k]]), unname(rowsum(X, codes[[k]])), tolerance = 1e-12)
             }

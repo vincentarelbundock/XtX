@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 import XtX
-from XtX import _core
 
 
 def _fit(D, y):
@@ -120,6 +119,11 @@ def test_group_sums_memory_order(threads, width):
     rng = np.random.default_rng(4)
     x = rng.normal(size=(36000, width))
     codes = rng.integers(1, 50, size=len(x), dtype=np.int32)
-    expected = _core.group_sum(codes, 49, np.asfortranarray(x), threads)
-    np.testing.assert_array_equal(_core.group_sum(codes, 49, x, threads), expected)
-    np.testing.assert_array_equal(_core.group_sum(codes, 49, x[:, ::-1], threads), expected[:, ::-1])
+    g = XtX.design_groups(x, codes)
+    old = XtX.options(threads=threads)
+    try:
+        expected = g.T @ np.asfortranarray(x)
+        np.testing.assert_array_equal(XtX.design_statistic(x, by=g).values, expected)
+        np.testing.assert_array_equal(g.T @ x[:, ::-1], expected[:, ::-1])
+    finally:
+        XtX.options(**old)

@@ -104,21 +104,17 @@ def test_explicit_weights_multiply_the_scaled_entries():
     np.testing.assert_array_equal((w * B).T @ A, [[residual]])
 
 
-def test_sums_by_group_decline(data):
-    """Tables much larger than the sums: the row entries give the same sums."""
+def test_grouped_transpose_with_many_empty_levels():
+    """Selections of interactions keep unobserved levels, in the declared order."""
+    import XtX
+
     two = pd.DataFrame({k: pd.Categorical((np.arange(N) // m) % 2) for m, k in enumerate("abce", 1)})
     D = design_matrix("~ a * b * c * e", two)
-    codes = np.arange(1, N + 1, dtype=np.int32)
-    X = np.asarray(D)
-    for G in (1000, 1_000_000):
-        sums = _core.gsum(D._core_design(), codes, G, None, 1)
-        assert (sums is None) == (G == 1_000_000)
-        from XtX._design import _group_sums
-
-        S = _group_sums(D, codes, G, None)
-        if sums is not None:
-            np.testing.assert_array_equal(sums, S)
-        np.testing.assert_array_equal(S[:N], X)
+    g = XtX.design_groups(D, np.arange(N), levels={"key": np.arange(1000)})
+    for design in (D, D[:, [D.p - 1, 0]]):
+        S = XtX.design_statistic(design, by=g).values
+        assert S.shape == (g.G, design.p)
+        np.testing.assert_array_equal(S[:N], np.asarray(design))
         assert not S[N:].any()
 
 

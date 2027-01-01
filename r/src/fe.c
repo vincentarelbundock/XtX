@@ -1,14 +1,11 @@
 /*
- *  xtx: kernels for groupings and grouped sums (R/primitives.R,
+ *  xtx: kernels for groupings and crosstabs (R/primitives.R,
  *  R/primitives_lookup.R, R/groups_public.R), on which fits with fixed
  *  effects are built (package xtx.fit).
  *
- *  xtx_fe_gsum():       group sums of the columns of a matrix (codes 1..G);
  *  xtx_fe_crosstabs():  weighted crosstabs of a code vector with others, as
  *                      the compressed rows of G_a x G_b sparse matrices
  *                      with sorted, unique column indices;
- *  xtx_fe_struct_gsum(): grouped sums of the design columns for every
- *                      grouping in one pass over the rows;
  *  xtx_c_key_groups(), xtx_c_key_match(): the groups of the rows from the
  *                      values of a key (the core's keys.c).
  *
@@ -23,29 +20,6 @@
 #include <R.h>
 #include <Rinternals.h>
 #include "xtx.h"
-#include "structured.h"
-
-/* The kernels that index by code (accumulators, ranks, markers) check
-   the codes first: an integer vector with every value in 1..G (no NA).
-   The loops are in the core (groups.c); the functions here unpack the
-   R objects, check their shapes and allocate the results. */
-void xtx_check_codes(SEXP codes_, int G)
-{
-    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    xtx_codes_check(INTEGER_RO(codes_), XLENGTH(codes_), G);
-}
-
-SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
-{
-    R_xlen_t n = XLENGTH(codes_);
-    int G = asInteger(G_), k = ncols(W);
-    if (nrows(W) != n) error("non-conformable arguments");
-    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    SEXP out = PROTECT(allocMatrix(REALSXP, G, k));
-    xtx_group_sum(INTEGER_RO(codes_), n, G, k, REAL_RO(W), 0, 0, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1);
-    return out;
-}
 
 /* Weighted crosstabs of a with each of b_1, ..., b_K: for each k,
    list(p, j, x), see xtx_crosstab_begin() in the core. */
@@ -110,35 +84,6 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
     SEXP out = PROTECT(mat ? allocMatrix(REALSXP, n, K) : allocVector(REALSXP, n));
     xtx_group_lookup(REAL_RO(values_), G, K, INTEGER_RO(codes_), n, NA_REAL, REAL(out));
     UNPROTECT(1);
-    return out;
-}
-
-/* Structured grouped sums: one G x p matrix per code vector. */
-SEXP xtx_fe_struct_gsum(SEXP x, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    R_xlen_t n = S.n;
-    if (TYPEOF(codes_) != VECSXP) error("internal error: expected a list of code vectors");
-    int nk = LENGTH(codes_);
-    if (TYPEOF(G_) != INTSXP || XLENGTH(G_) != nk) error("internal error: one G per code vector");
-    const int *G = INTEGER_RO(G_);
-    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
-    if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
-    for (int k = 0; k < nk; k++) {
-	SEXP ck = VECTOR_ELT(codes_, k);
-	if (XLENGTH(ck) != n) error("internal error: one code per row");
-	xtx_check_codes(ck, G[k]);
-	codes[k] = INTEGER_RO(ck);
-    }
-    SEXP out = PROTECT(allocVector(VECSXP, nk));
-    double **mats = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
-    for (int k = 0; k < nk; k++) {
-	mats[k] = REAL(SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, G[k], S.p)));
-    }
-    xtx_core_group_sums(&S, nk, codes, G, w, asInteger(nthreads_), mats);
-    UNPROTECT(2);
     return out;
 }
 

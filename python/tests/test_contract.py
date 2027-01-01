@@ -66,7 +66,7 @@ def test_contracted_products_match_dense(data, formula):
     for ww in (None, w):
         Xw = X if ww is None else X * ww[:, None]
         expected = np.vstack([Xw[grp == g].sum(axis=0) for g in range(1, 8)])
-        assert close(_ops.gsum(D, grp, 7, ww), expected)
+        assert close(XtX.design_statistic(D, "sum", by=grp, weights=ww).values, expected)
 
 
 def test_quad_over_the_cap_is_none(data, monkeypatch):

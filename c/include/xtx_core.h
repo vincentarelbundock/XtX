@@ -766,16 +766,6 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    a missing integer. */
 void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
-/* Weighted column sums for nk groupings. Each codes[k] has n entries
-   in 1..G[k]. Write G[k] by p column-major results to out[k]. The
-   intermediate tables are private scratch. Check their budget first. */
-void xtx_core_group_sums(const sctx *S, int nk, const int *const *codes, const int *G,
-                         const double *w, int nthreads, double **out);
-/* Can all Q x G[k] tables together fit the scratch budget or the size
-   of the largest grouped result including a column of weights?
-   Worker accumulators are budgeted separately by xtx_reduce_threads. */
-int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
-
 /* ------------------------------------------------------------------------
    Contraction: finished products from the moments (contract.c) (3fya).
    ------------------------------------------------------------------------ */
@@ -806,9 +796,8 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
-/* o = the G x p sums of the design's columns within groups, from the
-   Q x G cells in xtx_core_group_sums() (M, leading dimension ldm >= Q;
-   the rows after those of the terms, the sums of Y, are ignored). */
+/* Contract the per-level tables from SQL (ldm x G) into a G x p
+   matrix of grouped sums. The first row holds the group weights. */
 void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
 /* end 3fya */
 
@@ -884,7 +873,8 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
                       const double *B, int K, int threads, double *out);
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. Non-NULL
-   cols narrows p to k zero-based positions, including repetitions. */
+   cols narrows p to k zero-based positions, including repetitions.
+   A NULL W with K = 1 requests the implicit unit column. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
@@ -964,11 +954,6 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
 int xtx_codes_in_range(const int *codes, xtx_len n, int G, int na_ok);
 /* xtx_error() unless every code is in 1..G (no NA). */
 void xtx_codes_check(const int *codes, xtx_len n, int G);
-
-/* Sums of the columns of W (n x k, column-major unless row_major) within groups: out is
-   G x k, column-major, filled here. With ordered set, accumulate each
-   column in input order without row partitions or partial sums. */
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int ordered, int nthreads, double *out);
 
 /* Reductions of columns within groups that need more than sums.  Rows arrive
    in blocks of any size, so that a host never forms the whole matrix, and the

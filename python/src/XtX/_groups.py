@@ -3,7 +3,7 @@
 A :class:`Groups` gives each row of a design the number of its group, from
 the values of one or more key variables: int32 codes ``1..G``, one per level
 of the key. Grouped sums, lookups of a value per group and crosstabs work
-from the codes with the kernels of the C core (core/groups.c), without
+from the codes with the kernels of the C core, without
 forming the ``n x G`` indicator matrix.
 """
 
@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ._numpy import _is_operand, as_row_scale, floats, length_error, unwrap
-from . import _core
+from . import _core, _rows
 from ._optional import F, pd
 from ._structure import _byte_backed, _immutable
 
@@ -594,44 +594,6 @@ class Groups:
         return _core.group_lookup(np.asfortranarray(v), self._codes)
 
 
-def _array_totals(y, codes=None, G=1):
-    """Checked column totals for raw indicator products and mean denominators."""
-    from . import _rows
-    from ._design import from_array
-    from ._options import n_threads
-    from ._plan import primitive_matrices
-
-    matrix = y[:, None] if y.ndim == 1 else y
-    n, p = matrix.shape
-    groups = () if codes is None else (codes, int(G))
-    threads = n_threads()
-
-    # A native matrix needs no conversion. For other layouts or numeric
-    # types, convert at most one dense block (or one whole column).
-    native = matrix.dtype == np.float64 and matrix.flags.f_contiguous and matrix.flags.aligned
-    width = p if native else _core.block_rows(n)
-
-    def total(panel):
-        if not native:
-            panel = np.require(panel, dtype=np.float64, requirements=("F", "A"))
-        result = primitive_matrices((panel,), "transpose", 1.0, threads, groups)
-        if result is None:
-            result = _rows.crossprod(from_array(panel), np.ones((n, 1)), codes, G).T
-        return result.reshape(G, panel.shape[1])
-
-    if not matrix.size:
-        out = np.zeros((G, p))
-    elif p <= width:
-        out = total(matrix)
-    else:
-        out = np.empty((G, p))
-        for j in range(0, p, width):
-            out[:, j:j+width] = total(matrix[:, j:j+width])
-    if y.ndim == 1:
-        out = out[:, 0]
-    return out[0] if codes is None else out
-
-
 class GroupsT:
     """The transpose of a :class:`Groups`: ``g.T @ D``, ``g.T @ Y``, ``g1.T @ g2``."""
 
@@ -651,7 +613,7 @@ class GroupsT:
         return (self.groups.G, self.groups.n)
 
     def __matmul__(self, other: Any) -> Any:
-        from ._design import _LocalMatrix, _group_transpose
+        from ._design import _LocalMatrix
         from ._options import n_threads
 
         g, other = self.groups, unwrap(other)
@@ -671,7 +633,7 @@ class GroupsT:
         codes = g._sum_codes()
         if isinstance(other, _LocalMatrix):
             g._check_design(other)
-            return _group_transpose(other, codes, g.G)
+            return _rows.totals(other, codes, g.G)
         if isinstance(other, GroupsT):
             raise TypeError("Use `g1.T @ g2`: the product of two transposed groupings is not defined.")
         from ._remote import RemoteDesign
@@ -685,7 +647,7 @@ class GroupsT:
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise length_error("`Y` must have one row", g.n, y)
         g._check_rows(y.shape[0], _row_orders(other))
-        return _array_totals(y, codes, g.G)
+        return _rows.totals(y, codes, g.G)
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:

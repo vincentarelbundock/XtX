@@ -355,9 +355,6 @@ class DesignCombination(_LocalMatrix):
     def _finite(self) -> np.ndarray:
         return _rows.finite(self) if self.p else np.ones(self.n, dtype=bool)
 
-    def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
-        return _rows.group_sums(self, codes, G, wv)
-
     def _take_rows(self, rows: np.ndarray) -> "DesignCombination":
         return DesignCombination([(d._rows(rows), _take_scales(s, rows)) for d, s in self._parts],
                                  _take_scales(self._outer, rows), _checked=True)
@@ -470,14 +467,6 @@ class DesignColumns(_LocalMatrix):
         for r, Xc in self._blocks(np.flatnonzero(~fin)):
             fin[r] = np.isfinite(Xc[:, self._cols]).all(axis=1)
         return fin
-
-    def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
-        from ._design import _group_sums
-
-        if wv is not None or isinstance(self._parent, DesignCombination) or self._parent._scale is not None:
-            return _rows.group_sums(self, codes, G, wv)
-        # Keep the parent's summation order for plain descriptive statistics.
-        return _group_sums(self._parent, codes, G, None)[:, self._cols]
 
     def _take_rows(self, rows: np.ndarray) -> "DesignColumns":
         return DesignColumns(self._parent[rows], self._cols)

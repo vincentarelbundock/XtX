@@ -144,7 +144,7 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP nthreads_)
     return out;
 }
 
-/* t(J[,cols]) %*% W, W is n x K; with `group` (codes 1..G), sums within groups:
+/* t(J[,cols]) %*% W, W is n x K or NULL for a column of ones. Within groups
    returns k x (K * G), with k = length(cols) or p for NULL. A non-finite weight
    lists every column (0 * NA is NA in the dense product). */
 SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP nthreads_)
@@ -152,15 +152,15 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP nthr
     rjac R;
     PROTECT(build_jac(&R, x));
     R_xlen_t n = R.J.n;
-    if (!isMatrix(W) || !isReal(W) || nrows(W) != n) error("non-conformable arguments");
+    if (!isNull(W) && (!isMatrix(W) || !isReal(W) || nrows(W) != n)) error("non-conformable arguments");
     if (!isNull(group) && (TYPEOF(group) != INTSXP || XLENGTH(group) != n))
         error("'group' must have one integer per row");
     const int *grp = isNull(group) ? NULL : INTEGER_RO(group);
-    int k = isNull(cols) ? R.J.p : LENGTH(cols), K = ncols(W), G = grp ? asInteger(G_) : 1;
+    int k = isNull(cols) ? R.J.p : LENGTH(cols), K = isNull(W) ? 1 : ncols(W), G = grp ? asInteger(G_) : 1;
     const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
     if (G < 0 || K < 0 || (K && G > INT_MAX / K)) error("invalid grouped output width");
     SEXP out = PROTECT(allocMatrix(REALSXP, k, K * G));
-    xtx_rows_crossprod(&R.J, selected, k, REAL_RO(W), K, grp, G,
+    xtx_rows_crossprod(&R.J, selected, k, isNull(W) ? NULL : REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;

@@ -64,7 +64,12 @@ static void record_team(const char *route)
     }
 }
 '''
-s = after(s, "static void accumulate_rows(", 'if (first && start < end) record_team("row");')
+s = after(s, "static void accumulate_rows(", r'''if (first && start < end) {
+        const row_batch *job = ctx;
+        int route = job->pass->route[job->begin];
+        record_team(job->limit != job->begin+1 ? "batch" :
+                    route == MAPPED ? "mapped" : route == DENSE_SCORE ? "dense" : "row");
+    }''')
 
 
 # Track scratch lifetimes in the disposable core, including helper calls
@@ -166,6 +171,3 @@ for name in ("structured", "tiles", "rows", "cells", "contract"):
     helper.write_text(arena(helper.read_text()))
 
 reduce.write_text(team + "extern long long diagnostic_terms,diagnostic_cells;\nstatic long long repairs;\n" + s)
-gsum = root / "c/src/gsum.c"
-gsum.write_text(team + after(gsum.read_text(), "static void gsum_batch(",
-                            'if (first && start < end) record_team("structured");'))

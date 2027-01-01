@@ -50,17 +50,16 @@ def test_readonly_borrowed_column():
 
 
 @pytest.mark.parametrize("threads_count", [1, 4])
-def test_grouped_matrix_term_keeps_dense_row_order(threads_count):
+def test_grouped_matrix_term_keeps_cancellation_and_missing_values(threads_count):
     XtX.options(threads=threads_count)
     z = np.zeros((65539, 4))
-    z[[0, 2048, 2049]] = np.array([1e16, -1e16, 1.])[:, None]
+    z[[0, 2048, 2049]] = np.array([1e16, 1., -1e16])[:, None]
     z[3::4, 2] = np.nan
     z[3, 3] = np.inf
     key = (np.arange(len(z)) % 4 == 3).astype(int)
     X = matrix_term(z)
     groups = XtX.design_groups(X, key)
-    sums = np.zeros((2, 4))
-    np.add.at(sums, key, z)
+    sums = np.array([[1., 1., 1., 1.], [0., 0., np.nan, np.inf]])
     np.testing.assert_array_equal(groups.T @ X, sums)
     np.testing.assert_array_equal(XtX.design_statistic(X, "mean", by=groups).values,
                                   sums / np.bincount(key)[:, None])

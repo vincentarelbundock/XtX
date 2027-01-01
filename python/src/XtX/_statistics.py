@@ -70,19 +70,12 @@ def _stream(x, stat, codes, G, w, threads):
 
 
 def _local(x, stat, by, weights):
-    from ._design import Design, _as_weights, from_array
+    from ._design import Design, _as_weights, _statistic_matrix
     from ._remote_groups import RemoteGroups
 
     # Both observations and weights can lose labels during conversion.
     orders = _row_orders(x) + _row_orders(weights) if by is not None or weights is not None else ()
-    if np.ndim(x) == 1:
-        x = np.asanyarray(x)[:, None]
-    # A plain numeric buffer only needs to live through this operation.
-    # Convert its dtype or strides one panel at a time in stat_add.
-    if type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "biuf" and np.can_cast(x.dtype, np.float64):
-        x = Design(dense=x.view())
-    else:
-        x = from_array(x)
+    x = _statistic_matrix(x)
     if isinstance(by, RemoteGroups):
         raise TypeError("A remote grouping cannot be used with in-memory columns.")
     if by is not None:

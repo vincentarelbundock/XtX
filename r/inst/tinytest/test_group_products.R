@@ -17,14 +17,19 @@ local({
     scaled <- ref * c(4, 0, -2)
     j <- c(4L, 2L, 4L, 1L)
 
-    ## A grouped product recovers the residual lost by ordered addition.
+    ## The same residual survives every spelling of the grouped sum.
     one <- design_groups(matrix(x[1:3]), rep(1L, 3L))
     expect_identical(as.vector(crossprod(one, x[1:3])), 1)
-    expect_identical(as.vector(design_statistic(x[1:3], "sum", by = one)), 0)
-    expect_identical(rowsum(design_matrix(M), key), rowsum(M, key))
+    expect_identical(as.vector(design_statistic(x[1:3], "sum", by = one)), 1)
+    expect_identical(rowsum(design_matrix(M), key), ref[c(3L, 1L), ])
     expect_identical(crossprod(g, "x"), ref[, "x", drop = FALSE])
+    indicator <- Matrix::sparseMatrix(i = seq_along(key), j = g$codes, x = 1,
+                                      dims = c(length(key), g$G))
+    expect_identical(unname(crossprod(indicator, X)), unname(ref))
     expect_error(crossprod(g, X[6:1, ][, j]), "row selections")
     for (D in list(M, design_matrix(M), X)) {
+        expect_identical(design_statistic(D, by = g), ref)
+        expect_identical(design_statistic(D, "mean", by = g), ref / c(3, 0, 3))
         expect_identical(crossprod(g, D), ref)
         expect_identical(crossprod(g, D[, j]), ref[, j])
         expect_identical(crossprod(g, D * w), scaled)

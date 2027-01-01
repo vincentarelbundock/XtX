@@ -413,7 +413,7 @@ expect_equal(rowsum(D, d$firm), rowsum(X, d$firm))
 expect_equal(rowsum(d$w * D, d$f), rowsum(d$w * X, d$f))
 expect_equal(rowsum(D, design_groups(D, d["firm"])), design_statistic(D, "sum", by = design_groups(D, d["firm"])))
 ## reorder = FALSE: the groups in the order of their first row, as base R
-expect_identical(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE))
+expect_equal(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE), tolerance = 1e-13)
 expect_identical(rownames(rowsum(D, d$firm, reorder = FALSE)), unique(d$firm))
 expect_equal(rowsum(d$w * D, d$f, reorder = FALSE), rowsum(d$w * X, d$f, reorder = FALSE))
 ff <- factor(d$firm, levels = c("d", "c", "b", "a", "zz")) # factor, unused level

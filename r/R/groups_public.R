@@ -299,7 +299,7 @@ xtx_public_membership <- function(value) {
 ## The sums within the groups of g (see design_statistic()): a G x k matrix,
 ## or a list of them for a list of groupings. A weighted mean reuses the
 ## same partition for both totals.
-xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL, checked = !is.null(weights)) {
+xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
     ## A list of groupings gives one result per membership.
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) {
@@ -324,22 +324,20 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL, checked = !is.nul
             u <- unique(first)
             return(stats::setNames(xtx_group_sums(x, g[u], mean, weights)[match(first, u)], names(g)))
         }
-        if (!is.null(weights) || inherits(x, "xtx_remote")) {
+        ## Local calls validate each membership before any row can be
+        ## omitted. Only remote columns share one grouping-sets query.
+        if (!is.null(weights) || xtx_is_any_design(x) ||
+            !all(vapply(g, function(gi) inherits(gi$design, "xtx_remote"), NA))) {
             return(lapply(g, function(gi) xtx_group_sums(x, gi, mean, weights)))
-        }
-        if (xtx_is_design(x)) {
-            for (gi in g) xtx_groups_design(x, gi)
-            S <- xtx_p_colsums_groups(x, lapply(g, xtx_group_codes))
-            return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, colnames(x)), S, g))
         }
         cn <- xtx_groups_colnames(x)
         x <- xtx_groups_col(x, g[[1L]], "x")
         S <- xtx_c_groupsums(x, lapply(g, xtx_group_codes))
-        return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, cn), S, g))
+        return(Map(function(gi, Si) xtx_groups_dimnames(Si, gi, cn), g, S))
     }
     if (inherits(g, "xtx_groups")) {
         remote <- inherits(g$design, "xtx_remote")
-        if (remote && !xtx_is_design(x)) {
+        if (remote && !xtx_is_any_design(x)) {
             return(as.matrix(xtx_group_stat(g, "sum", xtx_groups_key(g), xtx_groups_col(x, g, "x"), NULL, xtx_groups_colnames(x))))
         }
         if (!remote) xtx_groups_check(g, "by")
@@ -361,20 +359,14 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL, checked = !is.nul
             stop("Columns given by name need a grouping made by design_groups(), not a vector `by`.", call. = FALSE)
         }
         if (is.data.frame(x)) x <- as.matrix(x)
-        if (!xtx_is_design(x) && (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))) {
+        if (!xtx_is_any_design(x) && (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))) {
             stop("`x` must be a design, a numeric vector or matrix, or a grouping's column.", call. = FALSE)
         }
         cn <- colnames(x)
         gc <- xtx_vector_groups(x, g)
         group <- xtx_c_codes(gc$codes, length(gc$levels))
     }
-    S <- if (checked) {
-        xtx_p_checked_sums(x, group, weights)
-    } else if (xtx_is_design(x)) {
-        xtx_p_colsums_groups(x, list(group))[[1L]]
-    } else {
-        xtx_p_groupsum(x, group)
-    }
+    S <- xtx_p_checked_sums(x, group, weights)
     if (mean) {
         n <- if (!is.null(weights)) {
             xtx_p_checked_sums(weights, group)[, 1L]
@@ -409,8 +401,6 @@ xtx_groups_counts <- function(g) {
     if (!inherits(g$design, "xtx_remote")) return(xtx_membership_counts(g))
     xtx_group_sums(1, g)[, 1L]
 }
-
-xtx_is_design <- function(x) inherits(x, "xtx_matrix") || inherits(x, "xtx_remote")
 
 ## A linear combination can reference two designs with different sources.
 xtx_group_views <- function(x) {
@@ -952,9 +942,8 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   in code order. The within (demeaning) transformation of a column `y` is
 #'   `y - g %*% design_statistic(y, "mean", by = g)`.
 #' * `crossprod(g, x)`: the sums of the columns of `x` within each group, a
-#'   `G x k` matrix (`x` a design or columns). In memory the product checks
-#'   for cancellation and can recover small residuals lost by the ordered
-#'   sums in `design_statistic(x, "sum", by = g)`.
+#'   `G x k` matrix (`x` a design or columns). This is equivalent to
+#'   `design_statistic(x, "sum", by = g)`.
 #' * `crossprod(g1, g2)`: the number of rows in each pair of groups, a sparse
 #'   `G1 x G2` [Matrix::dgCMatrix-class] (pairs with no row are not
 #'   stored). To check whether each observed group of `g1` lies within one
@@ -1018,11 +1007,6 @@ crossprod.xtx_groups <- xtx_crossprod_method(function(x, y) {
         return(group_crosstab(x, y, w))
     }
     x$weights <- NULL
-    ## An indicator product uses the checked transpose. Leave unweighted
-    ## grouped statistics and rowsum() on their ordered summation path.
-    if (is.null(w) && !inherits(x$design, "xtx_remote")) {
-        return(xtx_group_sums(y, x, checked = TRUE))
-    }
     design_statistic(y, "sum", by = x, weights = w)
 })
 

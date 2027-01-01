@@ -5,48 +5,23 @@ import pandas as pd
 import pytest
 from _frames import design_matrix
 
+import XtX
 from XtX import _core
 
 
-def test_group_sum_matches_rowsum_bits():
-    rng = np.random.default_rng(1)
-    n, G = 3000, 40
-    codes = rng.integers(1, G + 1, n).astype(np.int32)
-    W = np.asfortranarray(np.column_stack([rng.normal(size=n) * 1e8, rng.normal(size=n)]))
-    s = _core.group_sum(codes, G, W, 1)
-    ref = np.zeros((G, 2))
-    for i in range(n):  # row order, as one thread adds
-        ref[codes[i] - 1] += W[i]
-    assert s.shape == (G, 2)
-    assert np.array_equal(s.view(np.int64), ref.view(np.int64))
-    assert np.allclose(_core.group_sum(codes, G, W, 4), ref)
-    assert _core.group_sum(codes, G, W[:, 0].copy(), 1).shape == (G,)
-    with pytest.raises(RuntimeError, match="outside 1..G"):
-        _core.group_sum(codes, G - 1, W, 1)
-
-
-@pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("width", [2, 7])
-def test_group_sum_column_partitions(order, width):
-    # Unequal column slices must keep the full row stride. Each column
-    # visits rows in serial order across multiple partial sums.
-    rng = np.random.default_rng(42)
-    codes = rng.integers(1, 18, 40003, dtype=np.int32)
-    w = np.array(rng.normal(size=(codes.size, width)), order=order)
-    expected = np.column_stack([
-        _core.group_sum(codes, 17, col.copy(), 1) for col in w.T
-    ])
-    np.testing.assert_array_equal(_core.group_sum(codes, 17, w, 4), expected)
-
-
-@pytest.mark.parametrize("groups", [65535, 65536, 65537])
-def test_group_sum_chunk_order(groups):
-    # Four equal chunks of one column. Cancellation distinguishes a left
-    # fold from pairwise addition, including in the last partial slice.
+@pytest.mark.parametrize("groups", [1, 17, 4097])
+def test_group_sum_cancellation_across_chunks(groups):
+    # Each large pair surrounds four units. A second four units follow.
     codes = np.tile(np.arange(1, groups + 1, dtype=np.int32), 16)
     w = np.repeat([2.0**56, 1., -(2.0**56), 1.], 4 * groups)
-    result = _core.group_sum(codes, groups, w, 4)
-    np.testing.assert_array_equal(result, np.full(groups, 4.))
+    old = XtX.options(threads=4)
+    try:
+        g = XtX.design_groups(w[:, None], codes)
+        result = g.T @ w
+        np.testing.assert_array_equal(result, np.full(groups, 8.))
+        np.testing.assert_array_equal(XtX.design_statistic(w[:, None], by=g).values[:, 0], result)
+    finally:
+        XtX.options(**old)
 
 
 @pytest.mark.parametrize("width", [1, 32, 33])
@@ -139,8 +114,6 @@ def test_sparse_factor_key_order(last):
 
 def test_mixed_structured_sums_and_gram():
     """Simple and compound factor terms together, including a partial final block."""
-    import XtX
-
     rng = np.random.default_rng(19)
     n = 4101
     data = pd.DataFrame(dict(f=pd.Categorical(rng.integers(4, size=n)),

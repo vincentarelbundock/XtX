@@ -37,8 +37,9 @@ It is **not a package-wide accuracy guarantee**.
   require finite active inputs, intermediates and outputs.
   Unrequested expressions are inactive.
 - Full and selected local products can use this reducer, including with
-  group codes. Specialized grouped statistics, table-based quadratic
-  forms, host fallbacks, SQL, QR and user callbacks need separate checks.
+  group codes. Variance and standard deviation, sparse crosstabs,
+  table-based quadratic forms, host fallbacks, SQL, QR and user
+  callbacks need separate checks.
   A well-conditioned dot product also says little about the conditioning
   of an entire regression.
 
@@ -67,6 +68,26 @@ of ¼ and 2 with weight `m` is `m/2`. Rounding `m * 2` first gives infinity.
 - A column sum of `w * X` uses the rounded entries of `w * X`. A score
   `(w * X)' u` against a response vector does too. Here `w` belongs to
   the design, even if moving it into the response would avoid overflow.
+
+### Grouped sums and means
+
+For each group and requested column, a local grouped sum and the
+corresponding indicator product reduce the same members under the
+finite-cell target above. This includes `rowsum()` on a design in R,
+`design_statistic()` in both languages, `crossprod(g, X)` and `g.T @ X`.
+A mean divides the checked sum by the group count. A weighted mean
+uses the checked sum of weighted entries and the checked sum of weights.
+The target applies to each sum before division. Explicit row products
+retain their rounding before summation. For 2⁶⁰, 1 and −2⁶⁰ in one group,
+the sum is 1 and the mean rounds to the binary64 value of ⅓.
+
+The grouping fixes row membership, labels and group order. A column
+selection fixes column order and multiplicity. Within these constraints
+the reducer can choose the order of additions. With inputs and execution
+settings fixed, repeated calls and changes to the other requested outputs
+must preserve the bits of each common finite result. Ordinary calls keep
+the host's rules for missing values and infinities within each group,
+including the distinction between `NA` and `NaN` in R.
 
 ### Scores and Gram diagonals
 

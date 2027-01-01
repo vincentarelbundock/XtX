@@ -213,8 +213,13 @@ def test_repeated_group_sums_on_several_threads():
     codes = rng.integers(1, 50, size=n, dtype=np.int32)
     x = np.asfortranarray(rng.normal(size=(n, 2)))
     ref = np.column_stack([np.bincount(codes - 1, x[:, j], 49) for j in range(2)])
-    for _ in range(4):
-        np.testing.assert_allclose(_core.group_sum(codes, 49, x, 4), ref, atol=1e-8)
+    g = XtX.design_groups(x, codes)
+    old = XtX.options(threads=4)
+    try:
+        for _ in range(4):
+            np.testing.assert_allclose(g.T @ x, ref, atol=1e-8)
+    finally:
+        XtX.options(**old)
 
 
 # the shift of a variable is its mean only when the mean is larger than the standard deviation

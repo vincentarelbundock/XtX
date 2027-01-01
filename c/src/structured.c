@@ -309,7 +309,7 @@ static dpart dense_part(const sctx *S, const int *skip)
 }
 
 /* A single factor, alone or times one numeric column: its codes and values
-   are in the input (as simple_factor() in gsum.c). */
+   are in the input. */
 static inline int simple_term(const sterm *t)
 {
     return t->nf == 1 && t->ns == 1 && (t->nn == 0 || (t->nn == 1 && t->nnc[0] == 1));

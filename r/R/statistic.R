@@ -37,9 +37,9 @@
 #'   In memory, a zero divisor gives `NaN` for a zero total and `Inf` or
 #'   `-Inf` for a nonzero finite total.
 #'
-#' In memory, weighted sums and `crossprod(g, x)` check for cancellation.
-#' An unweighted grouped sum can lose a small residual when adding in row
-#' order. See [design_groups()].
+#' In memory, grouped sums and means use the same cancellation checks
+#' as `crossprod(g, x)`. Results can differ from `base::rowsum()` when
+#' large terms nearly cancel. See [design_groups()].
 #'
 #' For `"var"` and `"sd"`, weights are frequencies. They must be finite
 #' nonnegative integers. Zero weights exclude a row, even when its value is
@@ -173,7 +173,7 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
         by$lazy <- NULL
     }
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
-    if (xtx_is_sub(x) && (!is.null(by) || !is.null(weights))) {
+    if (xtx_is_sub(x) && xtx_is_remote(x) && (!is.null(by) || !is.null(weights))) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
     if (xtx_is_group_name(by)) {
@@ -188,7 +188,6 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (is.null(by)) {
         return(xtx_stat_columns(x, stat))
     }
-    ## (bare codes go straight to their kernel, unchecked, from here)
     if (stat == "sum") {
         return(xtx_group_sums(x, by))
     }
@@ -328,8 +327,8 @@ xtx_stat_names <- function(S, cn) {
 ## order).
 xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
-    if (xtx_is_design(x)) {
-        w <- xtx_stat_design_weights(x, w)
+    if (xtx_is_any_design(x)) {
+        w <- xtx_stat_design_weights(xtx_unsub(x), w)
         if (inherits(x, "xtx_remote") && (is.null(by) || inherits(by, "xtx_groups"))) {
             return(xtx_remote_colsums(x, by, stat == "mean", weights = w))
         }
@@ -363,7 +362,7 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         }
         return(xtx_stat_names(out, cn))
     }
-    xw <- if (xtx_is_design(x)) xtx_p_scale(x, w) else x * w
+    xw <- if (xtx_is_any_design(x)) xtx_p_scale(x, w) else x * w
     if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
         return(xtx_stat_ratio(xw, w, by, cn))
     }

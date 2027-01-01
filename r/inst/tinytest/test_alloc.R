@@ -29,16 +29,13 @@ expect_identical(ns$xtx_c_ifelse(test, 2L, w), r_ifelse(test, 2L, w))
 
 G <- c(7L, 4L)
 codes <- list(sample.int(7L, n, TRUE), sample.int(4L, n, TRUE))
-zz <- rnorm(n)
 
 ## codes are checked before a kernel indexes by them (out of 1..G, NA)
 for (bad in list(c(codes[[1L]][-1L], 8L), c(codes[[1L]][-1L], 0L), c(codes[[1L]][-1L], NA))) {
-    expect_error(.Call(cl("xtx_fe_gsum"), bad, 7L, zz, 1L), "outside 1..G")
     expect_error(.Call(cl("xtx_fe_crosstabs"), bad, list(codes[[2L]]), NULL, 7L, 4L, 1L), "outside 1..G")
     expect_error(.Call(cl("xtx_fe_crosstabs"), codes[[2L]], list(bad), NULL, 4L, 7L, 1L), "outside 1..G")
     expect_error(.Call(cl("xtx_fe_nested"), codes[[2L]], bad, 7L), "outside 1..G")
 }
-expect_error(.Call(cl("xtx_fe_gsum"), codes[[1L]] + 0, 7L, zz, 1L), "integer")
 
 ## unused factor levels, and ALTREP variables copied once
 f <- factor(c("a", "b", NA), levels = c("a", "b", "c"))

@@ -1,11 +1,31 @@
 # Grouping diagnostics
 
+## Checking the grouped result
+
+Use the [local arithmetic contract](../ARITHMETIC.md#grouped-sums-and-means)
+for sums, means and indicator products. In a single group, `2^60, 1, -2^60`
+must give sum 1 and mean `1/3`. Use these known values as the reference.
+Adding the three doubles in input order can lose the unit. Repeat with
+selected and repeated columns, a second group and a retained empty level.
+Check labels, group order and membership independently of the numbers.
+At fixed settings, repeat the call and vary the other requested outputs
+to check that common finite results keep their bits.
+
+To isolate multiplication rounding, take `d = 2^-27` and two entries
+`1 + d` and `−1` with explicit row scales `1 − d` and `1`. The first
+product rounds to 1, so the grouped sum of these scaled entries is 0.
+A residual of `−2^-54` would reveal that the reduction crossed the
+rounding boundary. Separately check that a missing or infinite value
+in one group leaves the other groups' finite results intact.
+
 ## Recorded layouts
 
 [layouts.tsv](results/layouts.tsv) contains all 56 calls at `fb426043` and
 the eight mixed-contrast calls at `0695f1a0`. Each used the mapped reducer
 and matched its independent dense reference exactly on small signed integer
-inputs. All 4,096 rows were loaded and decoded once, with no retries.
+inputs. These historical counts describe layout and decoding. The small
+integers cannot distinguish summation methods. All 4,096 rows were loaded
+and decoded once, with no retries.
 R and Python produced identical counters. For treatment and sum contrasts,
 direct blocks and formulas used the same cells and passes. The prepared
 treatment formula reused a layout, saving 72 scratch bytes.

@@ -64,11 +64,6 @@ def quad_sparse_rows(D):
     return ok
 
 
-def gsum(D, codes, G, w=None):
-    """Sums of the columns of X by group (G x p), weighted by w; None when the core prefers the row entries."""
-    return _core.gsum(D._core_design(), codes, G, w, D._threads())
-
-
 def dense_chunks(D, chunk=CHUNK):
     """The dense matrix, chunk by chunk of rows: (start, stop, X)."""
     # Bound each materialized block to about 8 MiB (or one wide row).

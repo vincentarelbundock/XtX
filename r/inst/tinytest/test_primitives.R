@@ -96,17 +96,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 
 ## ---- contract extensions: coded groups, subsets, arguments ----
 xtx_c_codes <- XtX:::xtx_c_codes
-xtx_p_colsums_groups <- XtX:::xtx_p_colsums_groups
 xtx_p_resolve <- XtX:::xtx_p_resolve
 xtx_c_cbind <- XtX:::xtx_c_cbind
 cg <- xtx_c_codes(d$g, 7L)
 cf <- xtx_c_codes(match(d$f, c("a", "b", "c")), 3L)
 expect_true(same(xtx_p_groupsum(cbind(d$y, d$w), cg), rowsum(cbind(d$y, d$w), d$g)))
 expect_true(same(as.vector(as.matrix(xtx_p_crosstab(cf, cg, d$w))), as.vector(xtabs(w ~ f + g, d))))
-gs <- xtx_p_colsums_groups(xtx_p_scale(D, d$w), list(cg, cf))
+gs <- XtX:::xtx_c_groupsums(xtx_p_scale(D, d$w), list(cg, cf))
 expect_true(same(gs[[1]], rowsum(d$w * X, d$g)))
 expect_true(same(gs[[2]], rowsum(d$w * X, d$f)))
-expect_true(same(xtx_p_colsums_groups(D, list(cg))[[1]], rowsum(X, d$g)))
+expect_true(same(xtx_p_groupsum(D, cg), rowsum(X, d$g)))
 keep <- d$x > 0
 expect_true(same(c(as.matrix(D[keep, ])), c(X[keep, ])))
 expect_true(same(c(as.matrix(D[, 2:1][keep, ])), c(X[keep, 2:1])))

@@ -335,7 +335,7 @@ xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = F
 }
 
 ## t(X) %*% W: a p x K matrix.
-xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
+xtx_crossprod <- function(x, w, reverse = FALSE) {
     n <- nrow(x)
     w <- xtx_as_number(w)
     if (is.matrix(w)) {
@@ -347,7 +347,7 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
     out <- if (!selected) xtx_dense_product(x, w, TRUE)
     if (!is.null(out)) {
         if (anyNA(out)) {
-            out <- xtx_missing_reductions(out, x, if (!sums) as.matrix(w), reverse = reverse)
+            out <- xtx_missing_reductions(out, x, as.matrix(w), reverse = reverse)
         }
         dimnames(out) <- list(colnames(x), colnames(w))
         return(out)
@@ -369,8 +369,8 @@ xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
         out <- if (kernel) xtx_crossprod_kernel(x, W) else {
             crossprod(if (selected) as.matrix(x) else xtx_jac_matrix(J), W)
         }
-        if ((kernel || sums || reverse) && anyNA(out)) {
-            out <- xtx_missing_reductions(out, x, if (!sums) W, reverse = reverse)
+        if ((kernel || reverse) && anyNA(out)) {
+            out <- xtx_missing_reductions(out, x, W, reverse = reverse)
         }
     }
     dimnames(out) <- list(colnames(x), colnames(w))
@@ -391,13 +391,6 @@ xtx_match_values <- function(x, table) {
     if (identical(class(x), class(table))) match(number(x), number(table)) else match(x, table)
 }
 
-## The G x p sums of the columns of design x (an xtx_matrix: plain, scaled,
-## or a combination of two) within the groups of codes 1..G (no
-## NA), without dimension names; groups without rows are zero.
-xtx_group_sums_codes <- function(x, codes, G) {
-    unname(xtx_p_colsums_groups(x, list(xtx_c_codes(codes, G)))[[1L]])
-}
-
 xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     if (!isFALSE(na.rm)) {
         stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
@@ -407,19 +400,7 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     }
 }
 
-xtx_col_sums <- function(x) {
-    ## Only an unscaled column can omit the vector of ones. A row scale
-    ## belongs to the entry, including any overflow before the sum.
-    st <- if (!xtx_is_sub(x) && is.null(x$scale)) xtx_struct_single(x)
-    if (!is.null(st)) {
-        out <- xtx_struct_xty(st$design, NULL)[, 1L]
-        names(out) <- colnames(x)
-        return(out)
-    }
-    out <- xtx_crossprod(x, rep(1, nrow(x)), sums = TRUE)[, 1L]
-    names(out) <- colnames(x)
-    out
-}
+xtx_col_sums <- function(x) xtx_p_checked_sums(x)
 
 ## Extra arguments to colSums() and friends of a design are an error, never
 ## ignored: colSums(D, group = g) was once a grouped sum.
@@ -1216,7 +1197,7 @@ xtx_crossprod_sparse_only <- function(...) {
 ## feed several results (W with several entries in a row). The k-th entry
 ## of each row of W (its "layer") assigns that row to at most one column of
 ## W: a weighted grouping of the rows of the design, whose grouped sums
-## come from the kernels of xtx_p_colsums_groups(), without the dense n x p
+## come from the same checked transpose, without the dense n x p
 ## matrix. Rows without a k-th entry go to a group of their own, with
 ## weight 0, which is dropped. Each layer is a pass over all the rows, at
 ## the design's cost per row (the products the structured kernel adds per
@@ -1275,7 +1256,7 @@ xtx_crossprod_sparse <- function(W, X) {
             w[i[k]] <- W@x[k]
             ## Apply the layer's scales before grouping the completed rows.
             Xw <- xtx_scale(X, w)
-            S <- S + xtx_group_sums_codes(Xw, codes, G + 1L)[seq_len(G), , drop = FALSE]
+            S <- S + xtx_p_checked_sums(Xw, xtx_c_codes(codes, G + 1L))[seq_len(G), , drop = FALSE]
         }
     }
     dimnames(S) <- list(colnames(W), colnames(X))

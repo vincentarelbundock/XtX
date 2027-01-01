@@ -29,13 +29,12 @@ kernels <- list(
     fill_columns = function(x) .Call(ns$C_xtx_fill, x, seq_len(p), 1L),
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
-    gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
     xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),
     mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
     quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
-    fe_gsum = function(x) .Call(ns$C_xtx_fe_struct_gsum, x, w, list(codes), 2L, 1L),
+    grouped = function(x) .Call(ns$C_xtx_jac_crossprod, x, NULL, NULL, codes, 2L, 1L),
     gop_plan = function(x) .Call(ns$C_xtx_gop_plan, x, p, 2L),
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
@@ -118,16 +117,14 @@ expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")
 
 # Every grouping must match the design, including the last of several.
-grouped <- function(groups, G, weights = w) .Call(ns$C_xtx_fe_struct_gsum, D, weights, groups, G, 1L)
-expect_equal(kernels$fe_gsum(D)[[1L]], unname(rowsum(w * as.matrix(D), codes)))
-expect_error(grouped(list(codes), 2L, w[-1L]), "one weight per row")
-expect_error(grouped(list(codes, codes), 2L), "one G per code vector")
-expect_error(grouped(list(codes, codes[-1L]), c(2L, 2L)), "one code per row")
-expect_error(grouped(list(as.double(codes)), 2L), "codes must be integer")
+expect_equal(t(kernels$grouped(D)), unname(rowsum(as.matrix(D), codes)))
+g <- design_groups(D, codes)
+expect_error(design_statistic(D, by = list(g, g), weights = w[-1L]), "one value per row")
 for (invalid in c(0L, 3L, NA_integer_)) {
-    expect_error(grouped(list(codes, replace(codes, n, invalid)), c(2L, 2L)), "codes outside")
+    other <- g
+    other$codes <- replace(codes, n, invalid)
+    expect_error(design_statistic(D, by = list(g, other)), "within 1..G")
 }
-
 # one column reads only its term: a wrong `assign` is an error there too, and no address outside the design
 for (j in seq_len(p)) {
     wrong <- with_setup(assign = replace(s$assign, j, (s$assign[j] + 1L) %% 3L))
