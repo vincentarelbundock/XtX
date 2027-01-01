@@ -41,10 +41,16 @@ bench <- function(layout) {
     prepared <- design_prepare(gram, owner, coefficients = NULL, rows = "w")
     bind <- design_compile(score, coefficients = NULL, fixed = "u")
 
-    measure <- function(op, fn, ref) {
+    measure <- function(op, fn, ref, rows = NULL) {
         ## Products and all partial sums on these dyadic values fit in a double.
         ref <- as.double(ref)
-        if (!identical(as.double(fn()), ref)) stop("Incorrect result for ", layout, " ", op)
+        actual <- as.double(fn())
+        if (!is.null(rows)) {
+            stopifnot(length(actual) == n)
+            actual <- actual[rows]
+        }
+        if (!identical(actual, ref)) stop("Incorrect result for ", layout, " ", op)
+        actual <- NULL
         ms <- numeric(reps)
         for (k in seq_len(reps)) {
             start <- now()
@@ -73,6 +79,18 @@ bench <- function(layout) {
         step <- bind(owner, fixed = list(u = response))
         measure(paste0("fixed_", label), function() step()$value, crossprod(M, y))
     }
+
+    ## Form the reference only on the sample, but time every row.
+    V <- tcrossprod(B) + diag(p)
+    V3 <- V[j, j]
+    rows <- (0:512 * (n - 1L)) %/% 512L + 1L
+    sample <- M[rows, ]
+    ref <- rowSums((sample %*% V) * sample)
+    narrow <- sample[, j]
+    ref3 <- rowSums((narrow %*% V3) * narrow)
+    measure("quad_raw", function() quadratic_diagonal(M, V), ref, rows)
+    measure("quad", function() quadratic_diagonal(X, V), ref, rows)
+    measure("quad3", function() quadratic_diagonal(S, V3), ref3, rows)
 }
 
 for (layout in c("dense", "mixed", "interaction")) bench(layout)

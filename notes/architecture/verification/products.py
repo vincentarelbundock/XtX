@@ -2,6 +2,8 @@
 python/.venv/bin/python notes/architecture/verification/products.py unify0 unifyA unifyL unifyC --reps 7
 
 Each worker validates a warm call against dyadic dense arithmetic before timing.
+For quadratic diagonals the reference covers 513 rows spanning the full input.
+All timings include every row. Raw matrices are column-major except quad_raw_c.
 Exclude data generation, selection, binding and first use of fixed inputs.
 Use --rounds 2 to pool two batches in opposite build order.
 """
@@ -65,8 +67,13 @@ def worker(reps):
         prepared = XtX.design_prepare(gram, owner, coefficients=None, rows="w")
         bind = XtX.design_compile(score, coefficients=None, fixed="u").bind
 
-        def measure(op, call, ref):
-            np.testing.assert_array_equal(call(), ref, err_msg=op)
+        def measure(op, call, ref, rows=None):
+            actual = call()
+            if rows is not None:
+                assert actual.shape == (n,), op
+                actual = actual[rows]
+            np.testing.assert_array_equal(actual, ref, err_msg=op)
+            del actual
             ms = []
             for _ in range(reps):
                 start = perf_counter_ns()
@@ -88,6 +95,24 @@ def worker(reps):
         for label, response in (("int", y), ("double", y.astype(float))):
             step = bind(owner, fixed={"u": response})
             measure("fixed_" + label, lambda: step()["value"], M.T @ y)
+
+        # Match R's symmetric matrix and sample, including both endpoints.
+        V = np.asfortranarray(B @ B.T + np.eye(p))
+        V3 = np.asfortranarray(V[np.ix_(j, j)])
+        rows = np.arange(513) * (n - 1) // 512
+        sample = M[rows]
+        ref = ((sample @ V) * sample).sum(axis=1)
+        narrow = sample[:, j]
+        ref3 = ((narrow @ V3) * narrow).sum(axis=1)
+        raw = np.asfortranarray(M)
+        measure("quad_raw", lambda: XtX.quadratic_diagonal(raw, V), ref, rows)
+        measure("quad", lambda: XtX.quadratic_diagonal(X, V), ref, rows)
+        measure("quad3", lambda: XtX.quadratic_diagonal(S, V3), ref3, rows)
+        del raw
+        if layout == "dense":
+            raw_c = np.ascontiguousarray(M)
+            measure("quad_raw_c", lambda: XtX.quadratic_diagonal(raw_c, V), ref, rows)
+            del raw_c
 
 
 def driver():
@@ -122,11 +147,11 @@ def driver():
                     for line in output.splitlines():
                         layout, n, p, op, checksum, *ms = line.split("\t")
                         assert len(ms) == args.reps
-                        # In addition to the full result checks, catch fixture drift between hosts.
+                        # In addition to the result checks, catch fixture drift between hosts.
                         if checksums.setdefault((layout, op), float(checksum)) != float(checksum):
                             raise ValueError(f"Different fixture for {lang} {layout} {op}")
                         batches.setdefault((build, layout, n, p, op), []).extend(map(float, ms))
-            assert len(batches) == len(versions) * 3 * 12
+            assert len(batches) == len(versions) * (3 * 15 + int(lang == "Python"))
             for (build, *key), ms in batches.items():
                 assert len(ms) == count
                 print(lang, t, build, versions[build], *key, median(ms), *ms, sep="\t", flush=True)

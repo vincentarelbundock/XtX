@@ -118,18 +118,19 @@ def check(host, threads, text, targets):
             raise ValueError(label)
         for i, (z, (t, scale)) in enumerate(zip(actual, targets[key])):
             cells += 1
-            strict = not key.startswith("routine.") or not scale
+            # Each public call screens its final scalar. The isolated
+            # tie-breaking dot can round one ulp away. After cancellation
+            # the full break_tie result must retain the exact residual.
+            strict = (not t or abs(t) < sys.float_info.min or
+                      (not key.startswith("routine.") and
+                       key not in ("break_tie.projection0", "break_tie.product0")))
             exact += strict
             if not math.isfinite(z):
                 raise ArithmeticError((host, label, i, z))
             err = abs(F(z)-t)
             if scale:
                 worst[stage] = max(worst[stage], float(err/scale))
-            # A projection can vary by delta. Allow a rounding on each
-            # product, then delta on the sum of those perturbed terms.
-            propagated = (delta + F(4, 2**53))*scale
-            budget = (1+delta)*propagated + delta*abs(t) if stage == "sum" else propagated
-            ok = z == float(t) if strict else err <= budget
+            ok = z == float(t) if strict else err <= delta*abs(t)
             if not ok:
                 raise AssertionError((host, threads, label, i, z.hex(), float(t).hex()))
     if pending:

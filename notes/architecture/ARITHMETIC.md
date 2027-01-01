@@ -26,8 +26,8 @@ Its scope is limited to the checked paths below.
   entries and row expressions as inputs. Rounding in an interaction,
   a link function or a previous operation has already happened.
 - A sufficient bound certifies a fast answer. Doubtful dense products
-  get a compensated dot, then exact replay if needed. Screened projections
-  go directly to exact replay on failure. Finite operands and disjoint
+  get a compensated dot, then exact replay if needed. Ordinary projection screens in
+  `reduce.c` go directly to exact replay on failure. Finite operands and disjoint
   support can establish a structural zero without replay.
 - Ordinary products can replay exceptional cells in operand order,
   including implicit zeros. Final rounding can produce infinity alongside
@@ -35,8 +35,7 @@ Its scope is limited to the checked paths below.
   intermediates and outputs. Unrequested expressions are inactive.
 - Full and selected local products can use this reducer, including with
   group codes. Variance and standard deviation, sparse crosstabs,
-  table-based quadratic forms, host fallbacks, SQL, QR and user
-  callbacks need separate checks.
+  host fallbacks, SQL, QR and user callbacks need separate checks.
   A well-conditioned dot product also says little about the conditioning
   of an entire regression.
 
@@ -48,8 +47,9 @@ projection rows with `%*%` in bounded blocks and missing reductions with
 can likewise replay through `sum`, `colSums` or `rowsum`. This preserves
 host handling of `NA` and `NaN`. The result can depend on `matprod`.
 [Python](../../python/src/XtX/_rows.py) leaves exceptional products to
-the native reader. It converts designs in whole rows for `X B` or whole
-columns for `Xᵀ W`, keeping each dot within a single block.
+the native reader. It converts designs in whole rows for `X B` and
+quadratic diagonals or whole columns for `Xᵀ W`, keeping each dot within
+a single block.
 
 ### Row scales and weights
 
@@ -156,15 +156,38 @@ and converts missing values before reduction.
 
 ### Row quadratic diagonals
 
-For `diag(X V Xᵀ)` the [row evaluator](../../c/src/rows.c) checks each
-projection of row x against a column of V. Each selected position,
-including a repeat, retains its own column. The evaluator multiplies
-each binary64 projection by its matching entry of x, rounds again and
-checks the sum of those rounded terms. Exact replay of that sum preserves
-both earlier rounding steps. Nonfinite terms use ordinary addition.
-This argument covers `xtx_quad_row`. Table contractions, dense block
-quadratics, the selected dense BLAS path and R or NumPy expressions
-have their own arithmetic. Range checks alone cannot certify cancellation.
+For `diag(X V Xᵀ)` the target applies to **one final scalar per row**.
+After applying row scales, let x be the requested entries, including a
+separate position for each repeat. Write fl for binary64 rounding.
+For finite V the staged reference is
+
+    zⱼ = fl(Σᵢ xᵢ Vᵢⱼ)
+    t  = Σⱼ fl(xⱼ zⱼ).
+
+Both sums here are real sums. The two roundings matter. For example,
+`(1 − 2⁻²⁷)(1 + 2⁻²⁷)` rounds to one, so adding −1 afterwards gives
+zero. The [local evaluator](../../c/src/rows.c) screens the whole row.
+Dense panels use BLAS. Sparse rows visit only the listed positions in
+both sums. Individual intermediate projections have no separate accuracy
+promise in a successful fast evaluation.
+
+A failed screen replays the row. Round each exact inner dot once,
+round its product with the matching entry, then sum the rounded terms
+exactly and round once. If a projection might overflow, replay includes
+all target positions, even those whose entry is an implicit zero.
+Zero times infinity gives NaN. Nonfinite terms use ordinary addition.
+
+The [tie-breaking fixture](verification/quadratics.py) shows why replay
+starts at the inner dots. For x = (1, 1, 1), take the columns of V to be
+`(1, 2⁻⁵³, 2⁻¹⁰⁷)`, `(−1, 0, 0)` and zero. The last addend of the first
+dot breaks a tie, giving `1 + 2⁻⁵²` after rounding and `2⁻⁵²` after
+cancellation. Rounding the low part to `2⁻⁵³` first loses the tie breaker.
+Even an exact outer sum then gives zero.
+
+[R](../../r/R/primitives.R) uses host arithmetic for unsupported inputs
+or nondefault `matprod`. With native answers it revisits missing rows
+only to resolve `NA` versus `NaN`. The argument covers local quadratic
+diagonals. The rest of a tile callback or a SQL query needs its own checks.
 
 ## The common decision
 
@@ -291,20 +314,27 @@ coefficients first can erase a small residual before scaling.
 ### Projections
 
 The [column loop and dense BLAS projection](../../c/src/reduce.c) use
-the same acceptance test and replay doubtful cells from the original
+the common criteria and replay doubtful cells from the original
 row and coefficient vector with `exact_projection`.
 
 - For dense or mapped rows the loop sums absolute rounded contributions
   M alongside each answer. With k terms it allows
   `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers underflow
   in individual products. Signed contrasts use the full column count.
+  For k positive this bound is at least `DBL_MIN`. The relative test
+  implies the lower normal-range check, so `xtx_projection_accepted`
+  needs only the relative and overflow comparisons in binary64.
 - For several dense directions, the BLAS eligibility scan gives each
   column maximum. One long-double estimate per direction b,
   `M = Σⱼ maxᵢ |Xᵢⱼ| |bⱼ|`, covers every row. The allowance is
   `(p + 2) DBL_EPSILON M` for p columns. The input range checks keep
   nonzero products normal, so M = 0 proves every term is zero.
-  Ineligible directions can run through the ordinary row executor in
-  bounded batches.
+  For nonzero M the bound B exceeds `DBL_MIN` and is far smaller
+  than one ulp at `DBL_MAX` under these range checks and `p ≤ INT_MAX`.
+  All rows share the strict interval `fl(B / δ) < |z| < DBL_MAX`.
+  Even if the lower cutoff rounds down, the next binary64 number
+  exceeds the unrounded cutoff. Rounding up can cause an extra replay.
+  Ineligible inputs can run through the row executor in bounded batches.
 
 A conventional binary64 dot has at most k + 2 rounding steps per
 contribution. Where this screen can accept, the factor of two between
@@ -316,6 +346,37 @@ replay. Selection retains every requested position. With three copies
 of a column and coefficients 2⁶⁰, 1, −2⁶⁰, summing coefficients first
 could lose the entire column. Ordinary exceptional replay also preserves
 the selected order.
+
+### One screen for a quadratic row
+
+Let d count the positions visited, p for dense panels. Put `s = Σ |xᵢ|`
+and `a = max |Vᵢⱼ|`. Every partial projection has absolute mass at most
+`s a` and the sum of absolute triple products is at most `M = (s a) s`.
+The code forms these scales in binary64 and requires both computed
+products below `DBL_MAX / 16`. This leaves room for rounding along the
+whole path. A zero row or zero V then gives zero. Otherwise apply
+`xtx_projection_accepted` to the final scalar with
+
+    B = (2d + 6) DBL_EPSILON M + 2d DBL_MIN (s + 1).
+
+Under the BLAS assumptions below each contribution crosses at most
+`2d + 2` roundings through both sums and products. The staged reference
+has two. Comparing both to the real quadratic form and adding the errors
+gives a relative-rounding contribution at most
+`(γ(2d + 2) + γ(2)) M`. For `d ≤ INT_MAX` with 32-bit ints,
+`(2d + 2) u < 5 × 10⁻⁷`. The leading allowance `(4d + 12) u M` thus
+also covers using the rounded s twice in M and rounding the scale itself.
+
+Under gradual underflow each product or FMA can add at most
+`η = u DBL_MIN` of absolute rounding error beyond its relative charge.
+Inner errors are multiplied by the corresponding `|xⱼ|` and sum to at
+most `d η s` before further rounding. Outer products add at most `d η`.
+Binary64 additions in the subnormal range are exact. Counting both
+evaluations and subsequent rounding leaves less than `4d η (s + 1)`.
+The much larger second allowance in B also covers underflow in forming
+the two scale products, whose absolute errors contribute at most
+`η (s + 1)` before propagation. For positive d it implies the normal-range
+floor used by the projection screen.
 
 ### Dense contractions
 
