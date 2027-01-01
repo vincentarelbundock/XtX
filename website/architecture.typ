@@ -19,7 +19,7 @@ This page explains how that idea becomes a library: what a design is, how a prod
 
 The middle of the diagram is the heart of XtX. Your code is split into a few primitive operations, and the plan looks for work that can be avoided.
 
-An ordinary product, such as `crossprod(D)` or `D.T @ y`, is a plan with a single result. To plan several results together, as in the diagram, give XtX the whole function with `design_prepare()`. Prepared functions run in memory or on DuckDB. Ordinary products also run on the other databases.
+An ordinary product, such as `crossprod(D)` or `D.T @ y`, is a plan with a single result. To plan several results together, give XtX the whole function with `design_prepare()`. Prepared functions run in memory or on DuckDB. Ordinary products also run on the other databases.
 
 = Designs
 
