@@ -15,8 +15,8 @@ check_cap <- function(D, levels, numeric_width, contrasts) {
     expect_true(ok(cap))
     # sums and products with vectors need the cells of each term only
     sums <- sum(width) + sum(levels * contrasts)
-    expect_false(scan(sums - 1)[[3L]])
-    expect_true(scan(sums)[[3L]])
+    expect_false(scan(sums - 1)[[2L]])
+    expect_true(scan(sums)[[2L]])
     expect_true(ok(Inf))
     size <- XtX:::xtx_struct_info(D)
     expect_equal(size$width, sum(numeric_width))

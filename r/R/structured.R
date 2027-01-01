@@ -27,11 +27,14 @@ xtx_struct_ok <- function(d, sums = FALSE) {
     r <- .Call(C_xtx_struct_ok, d, the$table_cap, TRUE)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
-        cache$struct_sums <- r[[3L]]
-        cache$struct_scan <- list(cache$owner, r[[2L]])
+        cache$struct_sums <- r[[2L]]
     }
-    if (sums) r[[3L]] else r[[1L]]
+    if (sums) r[[2L]] else r[[1L]]
 }
+
+## Row programs check their own workspaces. They need safe individual
+## terms even when a full table for every pair of terms would not fit.
+xtx_row_layout_ok <- function(x) xtx_struct_ok(x, sums = TRUE)
 
 ## A contrast of the set-up is a matrix, or an index map (xtx#1qr7): for
 ## the contrasts of stats::contr.treatment() and contrasts(x, FALSE), an

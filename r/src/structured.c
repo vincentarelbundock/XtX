@@ -153,12 +153,9 @@ SEXP xtx_cross(SEXP x, SEXP y, SEXP w, SEXP cap, SEXP threads)
     return ok ? out : R_NilValue;
 }
 
-/* list(ok, scans): the verdict and the scans of the variables it read (a
-   list by variable, NULL for those not read): for a factor, the smallest
-   and largest code (integer); for a numeric variable, its range (double),
-   or a double of length 0 when a value is not finite. Each owned
-   buffer carries its own scan, even in a partially borrowed frame.
-   Passing NULL for reuse requests a fresh diagnostic scan. */
+/* Return eligibility for pairs of terms and for individual terms.
+   Each owned buffer carries its own scan, even in a partially borrowed
+   frame. Passing NULL for reuse bypasses the cache in both directions. */
 SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 {
     sctx S;
@@ -185,9 +182,10 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 	}
     }
     int ok = xtx_core_struct_ok(&S, asReal(cap_), scans);
-    SEXP res = PROTECT(allocVector(VECSXP, nVar));
-    for (int i = 0; i < nVar; i++) {
-	SEXP r = R_NilValue;
+    if (!isNull(slots)) for (int i = 0; i < nVar; i++) {
+	SEXP slot = VECTOR_ELT(slots, i);
+	if (isNull(slot) || !isNull(VECTOR_ELT(slot, XTX_SLOT_SCAN))) continue;
+	SEXP r;
 	if (scans[i].state == 1) {
 	    r = allocVector(INTSXP, 2);
 	    INTEGER(r)[0] = scans[i].imin;
@@ -195,20 +193,28 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 	} else if (scans[i].state == 2) {
 	    r = allocVector(REALSXP, scans[i].finite ? 2 : 0);
 	    if (scans[i].finite) { REAL(r)[0] = scans[i].lo; REAL(r)[1] = scans[i].hi; }
-	}
-	SET_VECTOR_ELT(res, i, r);
-	/* Public range summaries are diagnostic copies only. */
-	if (!isNull(slots) && !isNull(r)) {
-	    SEXP slot = VECTOR_ELT(slots, i);
-	    if (!isNull(slot) && isNull(VECTOR_ELT(slot, XTX_SLOT_SCAN)))
-		SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, duplicate(r));
-	}
+	} else continue;
+	SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, r);
     }
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SET_VECTOR_ELT(out, 0, ScalarLogical(ok == 1));
-    SET_VECTOR_ELT(out, 1, res);
-    SET_VECTOR_ELT(out, 2, ScalarLogical(ok > 0));
-    UNPROTECT(3);
+    SEXP out = PROTECT(allocVector(LGLSXP, 2));
+    LOGICAL(out)[0] = ok == 1;
+    LOGICAL(out)[1] = ok > 0;
+    UNPROTECT(2);
+    return out;
+}
+
+/* Diagnostics only. Report existing scans without validating the design,
+   filling empty slots or exposing private buffers to R. */
+SEXP xtx_struct_scans(SEXP x)
+{
+    SEXP slots = xtx_frame_slots(xtx_field(x, "vars"));
+    if (isNull(slots)) return R_NilValue;
+    SEXP out = PROTECT(allocVector(VECSXP, XLENGTH(slots)));
+    for (R_xlen_t i = 0; i < XLENGTH(slots); i++) {
+	SEXP slot = VECTOR_ELT(slots, i);
+	if (!isNull(slot)) SET_VECTOR_ELT(out, i, duplicate(VECTOR_ELT(slot, XTX_SLOT_SCAN)));
+    }
+    UNPROTECT(1);
     return out;
 }
 

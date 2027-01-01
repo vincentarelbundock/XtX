@@ -175,7 +175,7 @@ static const char *setup_names[XTX_SETUP_LEN + 1] = {
     [XTX_SETUP_SCHEMA] = "schema", [XTX_SETUP_CONTR1] = "contr1",
     [XTX_SETUP_CONTR2] = "contr2", [XTX_SETUP_NLEVS] = "nlevs",
     [XTX_SETUP_COLUMNS] = "columns", [XTX_SETUP_COUNT] = "count",
-    [XTX_SETUP_RHS_RESPONSE] = "rhs_response", [XTX_SETUP_INTERCEPT] = "intercept",
+    [XTX_SETUP_INTERCEPT] = "intercept",
     [XTX_SETUP_XNAMES] = "xnames", [XTX_SETUP_ASSIGN] = "assign",
     [XTX_SETUP_NVAR] = "nVar", [XTX_SETUP_NTERMS] = "nterms",
     [XTX_SETUP_LEN] = ""
@@ -476,7 +476,6 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     SET_VECTOR_ELT(out, XTX_SETUP_NLEVS, nlevs);
     SET_VECTOR_ELT(out, XTX_SETUP_COLUMNS, columns);
     SET_VECTOR_ELT(out, XTX_SETUP_COUNT, count);
-    SET_VECTOR_ELT(out, XTX_SETUP_RHS_RESPONSE, ScalarInteger(rhs_response));
     SET_VECTOR_ELT(out, XTX_SETUP_INTERCEPT, ScalarInteger(intrcept));
     SET_VECTOR_ELT(out, XTX_SETUP_XNAMES, xnames);
     SET_VECTOR_ELT(out, XTX_SETUP_ASSIGN, assign);

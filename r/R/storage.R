@@ -166,12 +166,12 @@ xtx_own_design <- function(X) {
     }
     if (inherits(X, "xtx_matrix")) {
         X <- xtx_freeze(X)
-        if (length(xtx_vars(X)) && xtx_struct_ok(X)) {
+        if (length(xtx_vars(X)) && xtx_row_layout_ok(X)) {
             vars <- .Call(C_xtx_numeric_frame, X)
             cache <- new.env(parent = emptyenv())
             cache$owner <- vars
-            cache$struct_ok <- cache$struct_sums <- TRUE
-            cache$struct_scan <- list(vars, X$cache$struct_scan[[2L]])
+            cache$struct_ok <- X$cache$struct_ok
+            cache$struct_sums <- X$cache$struct_sums
             setup <- cache$layout <- .subset2(X, "setup")
             X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
                                 cache = cache), class = "xtx_matrix")

@@ -16,7 +16,6 @@ enum {
     XTX_SETUP_NLEVS,
     XTX_SETUP_COLUMNS,
     XTX_SETUP_COUNT,
-    XTX_SETUP_RHS_RESPONSE,
     XTX_SETUP_INTERCEPT,
     XTX_SETUP_XNAMES,
     XTX_SETUP_ASSIGN,
@@ -76,6 +75,7 @@ SEXP xtx_call_qr_factor(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
 /* xrtg */
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP);
+SEXP xtx_struct_scans(SEXP);
 SEXP xtx_struct_info(SEXP);
 SEXP xtx_gsum_fits(SEXP, SEXP);
 SEXP xtx_dense_quad(SEXP, SEXP, SEXP);

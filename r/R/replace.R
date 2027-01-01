@@ -80,14 +80,6 @@ design_replace <- function(x, values) {
     out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = .subset2(x, "setup"), path = x$path,
                           owned = xtx_frame_owner(x), n = n)
     out$alignment <- xtx_row_alignment(x)
-    ## Keep only the public summaries for unchanged variables. Their
-    ## numerical buffers and private scans were shared at construction.
-    scan <- xtx_data_cache(x)$struct_scan
-    if (!is.null(scan)) {
-        summaries <- scan[[2L]]
-        summaries[match(nms, names(vars))] <- list(NULL)
-        out$cache$struct_scan <- list(out$cache$owner, summaries)
-    }
     for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) {
         if (!is.null(x[[f]])) out[[f]] <- x[[f]]
     }

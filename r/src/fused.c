@@ -115,9 +115,10 @@ SEXP xtx_seal_vars(SEXP vars, SEXP marks, SEXP prior)
    after serialization. The frame alone holds the storage identity. */
 SEXP xtx_seal_layout(SEXP layout)
 {
+    layout = xtx_layout(layout);
     if (TYPEOF(layout) != VECSXP || XLENGTH(layout) != XTX_SETUP_LEN)
         error("Invalid matrix schema.");
-    return R_MakeExternalPtr(NULL, install("xtx_layout"), xtx_layout(layout));
+    return R_MakeExternalPtr(NULL, install("xtx_layout"), layout);
 }
 
 SEXP xtx_layout(SEXP x)
@@ -126,8 +127,10 @@ SEXP xtx_layout(SEXP x)
         if (R_ExternalPtrTag(x) != install("xtx_layout")) error("Invalid matrix schema.");
         x = R_ExternalPtrProtected(x);
     }
-    if (TYPEOF(x) == VECSXP && XLENGTH(x) == XTX_SETUP_LEN &&
-        TYPEOF(VECTOR_ELT(x, XTX_SETUP_SCHEMA)) == INTSXP)
+    /* Older setups stored a redundant response index. Earlier versions
+       also used a dense integer matrix in place of the sparse schema. */
+    if (TYPEOF(x) == VECSXP && (XLENGTH(x) == XTX_SETUP_LEN + 1 ||
+        (XLENGTH(x) == XTX_SETUP_LEN && TYPEOF(VECTOR_ELT(x, XTX_SETUP_SCHEMA)) == INTSXP)))
         error("Obsolete XtX design format. Rebuild the design or plan with design_matrix().");
     return x;
 }
