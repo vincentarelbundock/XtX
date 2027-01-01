@@ -1309,6 +1309,26 @@ static int completed(row_pass *p, int status)
     return status != XTX_ROW_DECLINED;
 }
 
+/* Give a rectangular product the same rounding-depth bound as a
+   weighted Gram. A fresh result tile is essential: beta = 1 would
+   allow BLAS to carry the previous sum through every row again.
+   Keep at most one panel of scratch, even for very wide outputs. */
+static xtx_len rectangular_product(const xtx_row_design *a, const xtx_row_design *b, double *out)
+{
+    int n = (int)a->n, p = a->p, q = b->p;
+    xtx_len cells = (xtx_len)p*q;
+    int rows = xtx_block_rows((xtx_len)p+q,XTX_BLAS_PANEL);
+    if (rows >= n || cells > XTX_BLAS_PANEL) rows = n;
+    double *part = rows < n ? xtx_alloc(cells,sizeof(*part)) : NULL;
+    for (xtx_len i = 0; i < n; i += rows) {
+        int m = n-i < rows ? (int)(n-i) : rows;
+        xtx_dgemm("T","N",p,q,m,1,a->matrix+i,n,b->matrix+i,n,0,i ? part : out,p);
+        if (i) for (xtx_len j = 0; j < cells; j++) out[j] += part[j];
+        if (xtx_check_interrupt) xtx_check_interrupt();
+    }
+    return (rows-1) + xtx_block_count(n,rows);
+}
+
 /* Column pairs that cannot start with BLAS start with compensation.
    Their row order is independent of other products in the program. */
 static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const double *w,
@@ -1340,9 +1360,7 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
             if (a == b) {
                 xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
                 xtx_mirror_upper(out,a->p);
-            } else {
-                xtx_dgemm("T","N",a->p,b->p,n,1,a->matrix,n,b->matrix,n,0,out,a->p);
-            }
+            } else depth = rectangular_product(a,b,out);
         }
     }
     check_product(a,b,w,out,left,right,ready,threads,depth);
