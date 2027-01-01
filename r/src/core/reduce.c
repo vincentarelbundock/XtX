@@ -831,24 +831,65 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
     return norm;
 }
 
+/* A dot with enough cancellation to defeat a BLAS error estimate can
+   still be well resolved by compensation. Independent cells may run in
+   parallel. Always read original operands, never a scaled BLAS panel. */
+typedef struct {
+    const xtx_row_design *a, *b;
+    const double *w;
+    double *out;
+    long double scale;
+    xtx_len *cell;
+} dense_repairs;
+
+static void repair_cells(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
+{
+    (void)worker; (void)first; (void)last;
+    dense_repairs *r = ctx;
+    xtx_len n = r->a->n, p = r->a->p;
+    for (xtx_len k = start; k < end; k++) {
+        xtx_len pos = r->cell[k], i = pos%p, j = pos/p;
+        const double *x = r->a->matrix+i*n, *y = r->b->matrix+j*n;
+        xtx_dot sum = {0};
+        for (xtx_len t = 0; t < n; t++)
+            xtx_dot_add(&sum,r->w ? r->w[t] : 1,x[t],y[t]);
+        double z = xtx_dot_value(&sum,r->scale);
+        if (isnan(z)) z = xtx_exact_dot(r->w,x,y,n);
+        r->out[pos] = z;
+        if (r->a == r->b) r->out[j+i*p] = z;
+    }
+}
+
+static void repair_batch(dense_repairs *r, int count, int threads)
+{
+    int T = xtx_reduce_threads(threads,count,(double)r->a->n*count,0);
+    xtx_reduce_batches(count,T,1,1,r->a->n,repair_cells,r);
+}
+
 static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out,
-                          const long double *left, const long double *right)
+                          const long double *left, const long double *right, int ready, int threads)
 {
     xtx_len n = a->n;
-    if (a == b) left = right = column_norms(a,w,out);
+    if (ready && a == b) left = right = column_norms(a,w,out);
     long double tol = ((long double)n+2)*DBL_EPSILON;
-    /* A sum of n individually underflowing products may be representable.
-       Check that absolute range as well as the relative cancellation bound. */
+    /* A sum of n individually underflowing products may be representable. */
     double tiny = w ? n * DBL_MIN : 0;
-    double work = 0;
+    xtx_len cells[EXPR_VALUES];
+    dense_repairs batch = {a,b,w,out,xtx_dot_error_scale(n),cells};
+    int count = 0;
     for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
-        double *cell = out+k+j*a->p;
-        if ((!left[k] || !right[j]) && *cell == 0) continue;
-        if (xtx_dot_accepted(*cell,tol*left[k]*right[j]+tiny)) continue;
-        *cell = xtx_exact_dot(w,a->matrix+k*n,b->matrix+j*n,n);
-        xtx_contraction_work(&work,n);
-        if (a == b) out[j+k*a->p] = *cell;
+        xtx_len pos = k+j*a->p;
+        if (ready) {
+            if ((!left[k] || !right[j]) && out[pos] == 0) continue;
+            if (xtx_dot_accepted(out[pos],tol*left[k]*right[j]+tiny)) continue;
+        }
+        cells[count++] = pos;
+        if (count == EXPR_VALUES) {
+            repair_batch(&batch,count,threads);
+            count = 0;
+        }
     }
+    if (count) repair_batch(&batch,count,threads);
 }
 
 /* A finite-input result may overflow when rounded. Keep all its other
@@ -868,30 +909,39 @@ static int completed(row_pass *p, int status)
     return status != XTX_ROW_DECLINED;
 }
 
-static int plain_product(const xtx_row_design *a, const xtx_row_design *b, int threads, double *out)
+/* Column pairs that cannot start with BLAS start with compensation.
+   Their row order is independent of other products in the program. */
+static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const double *w,
+                         int threads, double *out)
 {
     void *mark = xtx_mark();
     long double *left = NULL, *right = NULL;
-    int n = (int)a->n;
-    if (a != b) {
-        left = xtx_alloc(a->p,sizeof(*left));
-        right = xtx_alloc(b->p,sizeof(*right));
-    }
-    int ok = product_bounds(a,threads,left) && (a == b || product_bounds(b,threads,right));
-    if (ok) {
-        if (a == b) {
-            xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
-            xtx_mirror_upper(out,a->p);
-        } else {
-            xtx_dgemm("T","N",a->p,b->p,n,1,a->matrix,n,b->matrix,n,0,out,a->p);
+    int ready = 1;
+    if (w) {
+        if (a != b || !xtx_tile_gram(a,w,threads,out)) {
+            xtx_release(mark);
+            return XTX_ROW_DECLINED;
         }
-        check_product(a,b,NULL,out,left,right);
+    } else {
+        int n = (int)a->n;
+        if (a != b) {
+            left = xtx_alloc(a->p,sizeof(*left));
+            right = xtx_alloc(b->p,sizeof(*right));
+        }
+        ready = product_bounds(a,threads,left) && (a == b || product_bounds(b,threads,right));
+        if (ready) {
+            if (a == b) {
+                xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
+                xtx_mirror_upper(out,a->p);
+            } else {
+                xtx_dgemm("T","N",a->p,b->p,n,1,a->matrix,n,b->matrix,n,0,out,a->p);
+            }
+        }
     }
+    check_product(a,b,w,out,left,right,ready,threads);
     xtx_release(mark);
-    return ok;
+    return result_status(out,(xtx_len)a->p*b->p);
 }
-
-static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out);
 
 typedef struct {
     double metadata;
@@ -915,9 +965,8 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     if (!p->out[k] || (p->by.codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
     if (rows > PTRDIFF_MAX/(xtx_len)sizeof(double)/cols/G) return XTX_ROW_DECLINED;
     p->route[k] = GENERAL;
-    if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
-        plain_product(d+a,d+b,p->threads,p->out[k])) {
-        int status = result_status(p->out[k],rows*cols);
+    if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix) {
+        int status = dense_product(d+a,d+b,NULL,p->threads,p->out[k]);
         if (!completed(p,status)) return XTX_ROW_DECLINED;
         p->route[k] = COMPLETE;
     } else if (!p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
@@ -925,7 +974,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
            weights, broadcasts and conversions need a staging buffer. */
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
         if (w && w->real && w->length == n) {
-            int status = dense_reduction(d+a,w->real,p->threads,p->out[k]);
+            int status = dense_product(d+a,d+a,w->real,p->threads,p->out[k]);
             if (!completed(p,status)) return XTX_ROW_DECLINED;
             p->route[k] = COMPLETE;
         } else if ((double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
@@ -1021,7 +1070,7 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
     for (int k = begin; k < limit; k++) {
         if (p->weights[k]) {
             int a = p->results[XTX_RESULT_WORDS*k+1];
-            int status = dense_reduction(p->design+a,p->weights[k],p->threads,p->out[k]);
+            int status = dense_product(p->design+a,p->design+a,p->weights[k],p->threads,p->out[k]);
             if (!completed(p,status)) return XTX_ROW_DECLINED;
         } else if (p->offset[k] != p->offset[k+1]) {
             row_totals totals = {T,workers,p->offset[k]-p->offset[begin],p->error_scale};
@@ -1184,18 +1233,6 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (!completed(&p,status)) return XTX_ROW_DECLINED;
     }
     return p.status;
-}
-
-/* Supplied and computed weights share the same range screen and retry.
-   The final check repairs individual cells without reentering the executor. */
-static int dense_reduction(const xtx_row_design *d, const double *w, int threads, double *out)
-{
-    void *mark = xtx_mark();
-    int done = xtx_tile_gram(d,w,threads,out);
-    if (done) check_product(d,d,w,out,NULL,NULL);
-    xtx_release(mark);
-    if (!done) return XTX_ROW_DECLINED;
-    return result_status(out,(xtx_len)d->p*d->p);
 }
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
