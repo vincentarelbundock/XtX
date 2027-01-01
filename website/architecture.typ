@@ -19,30 +19,39 @@ A model matrix is highly redundant. A factor with 1,000 levels fills 999 columns
 + *A function describes the calculation.* Use ordinary calls for a single product. For repeated calculations, `design_compile()` records the mathematical operations once. Bind them to the design and request the outputs needed at each call.
 + *The rows determine where the work runs.* In memory, both routes use the C core. For database tables and Parquet files, XtX generates SQL. When an operation needs local rows, `design_reduce()` supplies batches.
 
-= Layers
+= Source guide
+
+The two packages translate their own formulas and supply the same C kernels with columns in the order their users expect. Start in `r/R/` or `python/src/XtX/`.
 
 #table(
-  columns: (auto, 1fr, auto),
-  [*Layer*], [*Role*], [*Source*],
-  [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
-  [Design], [Column layout, factor encodings and numeric storage], [`r/R/design_matrix.R`, `r/R/blocks.R`, `r/src/modelmatrix.c`, `python/src/XtX/_blocks.py`, `python/src/XtX/_structure.py`],
-  [Kernels], [Local products from factor codes and numeric columns. R and Python share the C core.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/reduce.c`, `c/src/rows.c`, `c/src/contract.c`],
-  [Row programs], [Function compilation, binding and reductions], [`r/R/prepared.R`, `r/R/prepared_function.R`, `python/src/XtX/_prepared.py`, `c/src/plan.c`, `c/src/reduce.c`, `c/src/sqltext.c`],
-  [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
-  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/keys.c`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
-  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`, `_qr_remote.py`],
+  columns: (auto, 1fr, 1fr),
+  [*Task*], [*R*], [*Python*],
+  [Build a design], [`design_matrix.R`, `blocks.R`], [`_formulaic.py`, `_blocks.py`, `_structure.py`],
+  [Bind local data], [`storage.R`, `structured.R`], [`_storage.py`, `_design.py`],
+  [Request a product], [`algebra.R`, `row_program.R`], [`_algebra.py`, `_plan.py`],
+  [Compile a function], [`prepared_function.R`, `prepared.R`], [`_prepared.py`],
+  [Group rows], [`groups_public.R`, `group_codes.R`], [`_groups.py`],
+  [Query a database], [`remote_sql.R`, `row_sql.R`], [`_remote.py`, `_row_sql.py`],
+  [Factor a design], [`qr.R`], [`_qr.py`, `_qr_remote.py`],
 )
 
 = Designs
 
-*Columns from groups.* A grouping answers which group each row belongs to. An encoding answers which numbers go in that group's columns. One grouping can supply both indicator columns and a contrast multiplied by hours, as in the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples. Equal group names or counts alone give no evidence that the same rows belong to each group.
+== Local layout and data
 
-`design_blocks()` and `XtX.from_blocks()` supply that layout directly. The formula interfaces build the same kind of layout. Adding numeric columns with `cbind()` or `XtX.column_stack()` keeps the existing factor codes. A product can then read the codes and apply each encoding separately.
+The *schema* records which inputs each term uses, the encoding of each factor and the order and widths of the output columns. An input has a numbered slot. For example, the terms `region` and `region:hours` can refer to the same slot for region codes and still use different contrasts. The *binding* supplies the observations for each slot. Taking a sample can keep the schema while binding new arrays in the selected row order.
+
+A *partition* records membership in groups. It can supply both a factor in a design and the groups for a calculation. Within a call the core can recognize the same code buffer with the same row count, code range and rules for excluded rows. Equal names or counts alone cannot establish this. A reference level that contributes zeros to the indicator columns is still a valid group.
+
+*Direct blocks.* `design_blocks()` and `XtX.from_blocks()` accept numeric columns, codes or a local grouping, and an optional table of contrasts. Numeric columns vary fastest within each level. Supply just names and codes to get indicators. Raw codes and column positions start at one in R and zero in Python. Adding columns with `cbind()` or `XtX.column_stack()` can retain the codes. See the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples. For new observations supply fresh blocks with the same coding.
+
+*Reuse.* A schema can survive a change of data. A check that the observations are finite belongs to the particular values checked. XtX can reuse it for immutable storage. An ordinary call on borrowed data must account for changes. Binding a prepared function takes a local snapshot, sharing immutable storage and copying borrowed values as needed. Use `design_own()` to share a snapshot across bindings.
+
+== Formulas
 
 *Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. The first design runs the installed `stats:::model.matrix.default()`, whatever its text, in an environment where its call to C returns what the C routine would have received (`r/R/prep.R`). A check on a small example confirms this. If it fails, a warning says so, and a design made from a formula is a dense matrix. `model.frame.default()` is patched at its first use, to avoid copies of the data (`r/R/frame.R`). If the installed code is not the code the patch was written for, the function of stats is used instead.
 
-*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix, and `xtx_core_fill()`, which Python uses too, fills it in R's order of multiplication. A design is the result of the setup plus the variables. Every kernel takes that object, and one function reads and checks it (`xtx_read_design()` in R, `_core.Design` in Python).
+*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix, and `xtx_core_fill()`, which Python uses too, fills it in R's order of multiplication. The native reader resolves the slots against the current variables (`r/src/structured.c`). The reusable schema stores no pointers into those variables.
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
@@ -62,29 +71,41 @@ $ (X' W X)_(s t) = C_s ' M_(s t) C_t, quad M_(s t) [a, b] = sum_(i : F_s (i) = a
 
 $M_(s t)$ is a weighted crosstab. For example, a treatment-coded factor and its interaction with a numeric variable use the same level on each row. With finite inputs, only matching levels can contribute to their product. XtX can store one sum per level.
 
-*In memory.* Ordinary and prepared weighted products share a C reducer. It can multiply dense blocks, accumulate sums by level or read individual row entries. The same code handles selected columns, group codes and scaled scores.
-
-*Rounding.* The reducer checks each result against an estimate of its rounding error. It can retry a doubtful BLAS result with a compensated sum, then accumulate the products exactly if needed. This check starts from the supplied matrix entries and weights. It cannot recover digits already lost in a transformation.
-
-*In a database.* For an ordinary weighted product, SQL sums the numeric products by factor levels. XtX applies the contrasts to the returned sums in memory. The database controls the summation order and precision.
-
 #site-diagram("crossprod")
+
+== How local products run
+
+An ordinary product such as `crossprod(X, X * w)` in R or `X.T @ (w[:, None] * X)` in Python uses a small program with one result. The C compiler in `plan.c` defines these primitives for both languages. A prepared function can ask for several results in the same program.
+
+Each result identifies a row expression and up to two designs. For a row expression $u$, the three reductions are $sum_i u_i$, $X' u$ and $X' "diag"(u) Z$. A projection $X b$ can feed another expression or return one value per row. A grouping assigns contributions to separate results.
+
+For each requested product, `reduce.c` chooses how to read the operands and accumulate the answer.
+
+- Dense matrices can use blocked BLAS products. A dense score $X' u$ can read contiguous columns.
+- For indicator terms the core can skip structural zeros and accumulate only the relevant level pairs. A compiled function can reuse the positions of these sums in scratch space. Each call computes fresh sums.
+- General rows supply individual entries. When the worker accumulators would exceed the scratch budget, the core can process the output in sections.
+
+*Selection and scaling.* A column selection narrows the operand and preserves order and repetitions. A Gram diagonal needs only the matching pairs. For a weighted Gram matrix the reducer computes one triangle and mirrors it after checking the entries.
+
+The order of multiplications matters. Let $D$ be $X$ scaled by $s$. In `crossprod(D, D * w)`, the outer $w$ supplies the weight on two already scaled entries. Earlier scales apply in order. For example, multiplying $2^600$ by $2^(-600)$ twice gives $2^(-600)$. Combining the scales first would give zero. For a difference of designs the row reader applies each side's scales before subtraction and any outer scale afterwards.
+
+*Rounding.* For finite local sums of products, the reducer checks each answer against a bound on its rounding error. A doubtful BLAS result can trigger a compensated sum and, if needed, exact accumulation of that cell. The check starts at the supplied entries and weights. It cannot recover digits lost in a transformation. Ordinary calls can propagate exceptional values. Prepared calls require finite active inputs, intermediates and results. Rowwise quadratic forms, QR, callbacks and database aggregates have their own arithmetic.
 
 == Compression
 
-Some predictions and quadratic forms in R can reuse the answer for identical design rows (`xtx.dedup`). Two identical rows can have different weights or responses. For scores and Gram products the reducer keeps each contribution with its row.
+Some predictions and quadratic forms in R can reuse the answer for identical design rows (`xtx.dedup`). Two identical rows can have different weights or responses. For scores and Gram products the reducer keeps each contribution with its row. On DuckDB, `design_cells()` explicitly groups by predictor values and optionally one more key. It returns a local dense design of the cells, their counts and the requested totals. This is useful when many observations share predictors and the cells fit in memory.
 
 *Threads.* Set `options(xtx.threads = 4)` in R or `XtX.options(threads=4)` in Python to use up to four XtX threads.
 
 See #link("operations.html#products-and-sums")[R vs. Python] for the calls and #link("performance.html")[Performance] for benchmarks.
 
-== Fused operations
+== Prepared functions
 
 A #link("fused-operations.html")[prepared function] describes the calculations for each row and the sums or products to return. `design_compile()` translates an ordinary function once. Bind it to local data or a DuckDB design. `design_prepare()` combines these two steps. `design_explain()` inspects a bound function for the requested outputs without executing it.
 
 The compiler shares repeated arithmetic. If two outputs use the same designs in the same order and the same weight instruction, it computes the product once. Distinct reductions can also share a pass over the rows. For example, a logistic regression can use the same predictor for the loss, gradient and Hessian. A caller requesting only the loss skips work needed solely by the derivatives.
 
-The local executor accumulates the products in C. For DuckDB, XtX uses the same instructions to generate a query. DuckDB chooses the number of scans. Separate ordinary operations send separate queries. With `by`, XtX reduces each group separately. An optional `then` function computes cross-products of those grouped sums or scores.
+With `by`, XtX reduces each group separately. An optional `then` function computes cross-products of those grouped sums or scores. For example, a clustered covariance calculation can return just the sum of the outer products of the cluster scores.
 
 Streaming callbacks have their own arithmetic. `design_reduce()` calls user code on batches of rows. The native `xtx_tile_evaluator()` in `xtx_tiles.h` supplies predictors, optional quadratic forms and derivative buffers. Its callback returns a sum per tile, must be safe on worker threads and must avoid the R API.
 
@@ -117,7 +138,7 @@ The C core (`c/include/xtx_core.h` and `c/src/`) has no dependency on R or Pytho
   columns: (auto, 1fr, auto),
   [*Host*], [*Hooks*], [*Source*],
   [R], [`R_alloc()`, `Rf_error()`, R's BLAS. The terms come from R's set-up list.], [`r/src/host.c`, `r/src/structured.c`],
-  [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/XtX/_core.c`, `python/src/XtX/_formulaic.py`],
+  [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from the bound schema.], [`python/src/XtX/_core.c`, `python/src/XtX/_formulaic.py`],
 )
 
 The core divides rows among workers. Where supported, XtX asks BLAS to use one thread per worker. Results can differ in the last digits across BLAS libraries and thread counts. QR has its own checks for rank and convergence.
@@ -128,19 +149,13 @@ Each package must build from its own directory, so `r/src/core/` and `python/src
 
 A remote design is made from the table or view of a database, or from Parquet files, which DuckDB reads. The rows stay there. Statements are written for DuckDB, and `c/src/dialect.c` translates them just before they are sent to another database. How to use it is in #link("out-of-core.html")[Out-of-core data].
 
-== Primitives
+== Ordinary and prepared queries
 
-`r/R/primitives.R` defines a small set of operations on a *design* and on *columns*. A column holds one value per row of a design.
+Ordinary calls use the SQL operations available for the source. A filter limits the rows before aggregation. Separate calls that request results send separate queries. A remote grouping can keep intermediate results in the database with `lazy = TRUE` in R or `lazy=True` in Python.
 
-#table(
-  columns: (auto, 1fr, 1fr),
-  [], [*In memory*], [*Remote*],
-  [Design], [Class `xtx_matrix`], [Class `xtx_remote`: a source, a plan, and how to compute each variable in SQL],
-  [Column], [Numeric vector or matrix], [Class `xtx_column`, made by `with()` and products: SQL expressions over the rows of the design],
-  [Method], [C kernels], [SQL sent to the database],
-)
+A prepared function on DuckDB uses the same row instructions and requested outputs as its local counterpart. All designs must refer to compatible rows of the same source. The SQL generator in `sqltext.c` emits a query for the active calculations, including any grouped second stage. DuckDB chooses how many times to scan the rows and how to sum the products. The local error checks do not apply to SQL aggregates.
 
-The calls are listed in #link("operations.html")[R vs. Python].
+See #link("operations.html")[R vs. Python] for the supported calls.
 
 == Columns
 
@@ -164,11 +179,11 @@ A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memor
 
 See #link("operations.html#groups")[Groups].
 
-== SQL engine
+== Ordinary SQL products
 
-For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns. When all the factors have at most 10,000 cells together, one `GROUP BY` of all of them gives the sums by cell, and the core adds the cells up for each pair of terms. With more, one statement has a grouping set for each pair (`GROUP BY GROUPING SETS`), or a few statements do under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
+For $X' W X$, the core requests sums of numeric products by factor level. A single `GROUP BY` over all factors can supply several term pairs. The core considers the number of possible cells, the number of sums per cell and the limits of the database. If a joint table would be too large, it can request smaller tables through `GROUPING SETS` or separate statements (`c/src/sql.c`).
 
-What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
+The core applies the contrasts to the returned sums in memory (`c/src/assemble.c`). A small table can use the contraction in `contract.c`. Otherwise the core processes the returned cells individually, avoiding a table of all possible level pairs. A key unique to each observation can still produce one result per input row.
 
 The scan also counts the rows with a value too large or too small for a plain product of doubles. When there are any, the statement runs again with slower products that keep these values.
 
@@ -196,63 +211,21 @@ XtX adds columns of its own to the queries it writes, with names that start with
 
 = Least squares
 
-`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). The core takes all decisions for both packages (`xtx_qr_factor()` and `xtx_qr_solve()` in `c/src/chol.c`). It asks the package for the products that it needs, such as $X'X$ or $X' (X W)$ for a matrix $W$, which R or Python computes in memory or in the database.
+`qr()` of a design decomposes $X P = Q R$ usually without forming the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). The core takes all decisions for both packages (`xtx_qr_factor()` and `xtx_qr_solve()` in `c/src/chol.c`). It asks the package for the products that it needs, such as $X'X$ or $X' (X W)$ for a matrix $W$, which R or Python computes in memory or in the database.
 
-- $R$ is the Cholesky factor of $X'X$, from `crossprod()`. The Cholesky factor loses digits with $kappa^2$, the squared condition number, where a Householder QR loses them with $kappa$. When the estimated $kappa^2$ exceeds $10^8$, passes over the rows restore them. With $Z = X R^(-1)$, whose columns are nearly orthonormal, $Z' Z = C' C$ gives the corrected factor $C R$. This is a second Cholesky QR. The pass computes $X' Z$ only for the columns that $X'X$ cannot factor, which are few: one of two nearly equal variables, but none of the 500 levels of a factor beside them. One or two passes are enough.
-- Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them. When one of them is independent, the passes give the factor of all columns, and the rule is applied to it.
-- Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$. For a remote design, $X' r$ comes from the sums already computed, $X' y - X' X b$. When the estimated $kappa^2$ exceeds $10^6$, these sums have lost too many digits, and each step reads the rows, usually once or twice.
-- Numeric variables far from zero are centered when that is an exact linear transform of the design. This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. A design made from a numeric matrix is centered only when its first column is all ones.
+- The first factor comes from a pivoted Cholesky decomposition of $X'X$. This squares the condition number. When the estimated squared condition number of the normalized columns exceeds $10^8$, the core can correct the factor from the rows. For example, with $Z = X R^(-1)$, factoring $Z' Z = C' C$ gives the improved factor $C R$. Work can concentrate on the troublesome columns.
+- The pivot rule follows `lm()`. Near the rank tolerance the core checks residual norms against the data because $X'X$ alone may have lost the digits needed to decide.
+- The core can refine the coefficients using the residuals $y - X b$. For a remote design it can compute $X' y - X' X b$ from existing sums. When the estimated squared condition number exceeds $10^6$, refinement reads the rows again.
 
-The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, if there are any, one for $X'X$, two when columns are close to the tolerance, and one for each pass that corrects $R$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
+*When centering is safe.* A sample can suggest a useful shift. For a structured design the core must also establish that the shifted design equals $X T$ for a change of basis $T$. For example, replacing hours by hours minus a constant in a regional slope requires earlier columns that can express the corresponding regional offset. The check uses the term encodings, including levels absent from the sample. If the core cannot establish the identity or represent the coefficients safely, it declines the shift. Some valid changes of basis fall outside this check. Centering a plain numeric matrix requires a first column of ones.
 
-= Operations and representations
-
-A design supplies numeric columns, factor codes and contrasts, or a dense matrix. Selecting columns, scaling rows or combining two designs changes the entries that an operation reads.
-
-== In memory
-
-#table(
-  columns: (auto, 1fr),
-  [*Operation*], [*Calculation*],
-  [$X b$], [Compute a prediction per row. Factor terms can reuse coefficients by level.],
-  [$X' y$], [Multiply each response by the corresponding row entries, including any scale on the design.],
-  [$X' W X$, $X' W Z$], [Accumulate weighted products for the requested column pairs. A selection preserves column order and repetitions.],
-  [`crossprod(by = g)`], [Use group codes to accumulate a matrix per group. Empty groups give zero matrices.],
-  [`gram_diagonal()`], [Accumulate one weighted sum of squares per column with the same checks as a Gram product.],
-  [`quadratic_diagonal()`], [Compute $x_i' V x_i$ separately for each row $i$, using contrasts or row entries.],
-  [`design_statistic(by = g)`], [Accumulate the requested sums and counts by group.],
-  [`qr()`], [Use the Gram matrix and check the factorization against the design as needed.],
-)
-
-== Remote
-
-A filtered design uses the plain calculation on the rows that pass the filter. A dash marks an unsupported operation.
-
-#table(
-  columns: (auto, 1fr, 1fr, 1fr),
-  [*Operation*], [*Plain*], [*Scaled*], [*Filtered*],
-  [$X b$], [a lazy SQL column], [the column times the scale], [as plain],
-  [$X' y$], [SQL `GROUP BY` on the cells of the terms], [the scale as a weight], [as plain],
-  [$X' W X$], [SQL `GROUP BY`], [weights $s_x s_y w$], [as plain],
-  [sums, means], [SQL], [the scale as a weight], [as plain],
-  [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [the scale before squaring], [as plain],
-  [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
-  [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. A vector of values is an error], [R: yes. Py: —, use `weights=`], [as plain],
-  [Least squares moments], [SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
-  [`qr`], [$X'X$ from SQL, centered by a sample mean], [the scale as a weight], [as plain],
-  [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [R: scale applied after reading], [as plain],
-  [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [R: keeps the scale. Py: —], [composes],
-  [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [],
-  [$X' W Z$ of two designs, `crossprod(by =)`], [—], [], [],
-  [`D1 - D0`], [—], [], [],
-  [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
-)
+The usual factorization needs a few passes over the rows and storage of order $p^2$. Difficult cases can require more passes or a dense fallback. The factorization has separate rank and convergence checks. The accuracy of a single Gram entry says little about the conditioning of the fit.
 
 The shared fixtures in `r/inst/golden` supply the same cases to R and Python. The differential tests in each language compare results with independent dense calculations.
 
 = Costs
 
 - A full product of designs with $p$ and $q$ columns returns $p q$ values per group. A selected block returns just the requested pairs. `gram_diagonal()` needs one sum per column.
-- Rounding checks can require another pass over the rows for uncertain cells. Prepared calls require finite active inputs, intermediates and outputs.
+- Rounding checks can require another pass over the rows for uncertain cells.
 - Forming $X' X$ squares the condition number of a full-rank design. For nearly collinear columns, use `qr()` for its extra checks or center the variables.
 - Data out of core must be in a #link("out-of-core.html#other-databases")[supported database] or Parquet files.
