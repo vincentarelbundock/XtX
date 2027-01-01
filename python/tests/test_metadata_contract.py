@@ -62,6 +62,31 @@ def test_direct_formula_and_snapshot_against_hand_expansion():
     assert_array_equal(plan.bind(direct)(w=w)["G"], changed.T @ (w[:, None] * changed))
 
 
+def test_masked_block_inputs_respect_explicit_exclusions():
+    x = np.array([1, 99, 3])
+    masked = np.ma.array(x, mask=[False, True, False])
+    X = XtX.from_blocks([dict(names=["x"], values=[x]), dict(names=["m"], values=[masked])], n=3)
+    assert_array_equal(np.asarray(X), [[1., 1.], [99., np.nan], [3., 3.]])
+    direct = XtX.Design(dense=masked[:, None])
+    assert_array_equal(np.asarray(direct), [[1.], [np.nan], [3.]])
+    assert not XtX.design_finite(direct)
+    with pytest.raises(ValueError):
+        XtX.qr(direct)
+    assert not XtX.design_finite(X)
+    assert_array_equal(XtX.design_statistic(masked, "nobs"), [2])
+    assert_array_equal(XtX.design_statistic(masked, "nobs", by=[0, 0, 1]).values, [[1], [1]])
+    with pytest.raises(ValueError):
+        XtX.design_own(X)
+
+    block = dict(names=["m"], values=[masked], codes=np.ma.array([0, 1, 0], mask=masked.mask))
+    with pytest.raises(ValueError, match="codes"):
+        XtX.from_blocks([block], n=3)
+    with pytest.raises(ValueError, match="valid"):
+        XtX.from_blocks([block], valid=np.ma.array([True, False, True], mask=masked.mask))
+    kept = XtX.from_blocks([block], valid=[True, False, True])
+    assert_array_equal(np.asarray(kept), [[1.], [3.]])
+
+
 def test_same_domain_different_membership_and_support():
     # Keep C in every schema, even on a second binding without C.
     plan = XtX.design_compile(_weighted, coefficients=None, rows="w")

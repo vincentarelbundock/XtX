@@ -360,6 +360,11 @@ class Design(_LocalMatrix):
     def __init__(self, structure: Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
                  dtypes: list[np.dtype] | None = None, backend: Any = None):
+        masked = np.ma.isMaskedArray(dense)
+        if masked:
+            # Native descriptors read raw doubles. Resolve the mask here,
+            # before any operation can observe the hidden payload.
+            dense = _immutable(floats(dense, "dense"))
         self._structure = structure
         self._dense = dense
         self._dtypes = dtypes
@@ -383,7 +388,7 @@ class Design(_LocalMatrix):
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
         # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
         # constructor is, unless XtX allocated it (then marked owned)
-        self._shared = dense is not None
+        self._shared = dense is not None and not masked
         # what column() reads: (data, positions in it of the rows of the design or None for all of them, context); the
         # data by reference, not copied
         self._src: tuple | None = None

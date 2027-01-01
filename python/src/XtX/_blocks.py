@@ -9,7 +9,8 @@ from operator import index as integer
 import numpy as np
 
 from ._design import Design
-from ._structure import Builder
+from ._numpy import floats
+from ._structure import Builder, _immutable
 
 
 def _runs(positions, width):
@@ -63,6 +64,9 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
       default these are 0 through len(names) - 1. With k numeric columns,
       position j selects numeric column j % k for level j // k, zero elsewhere.
 
+    Masked numeric values become NaN. A masked code must be excluded
+    by ``valid``, and the selection itself cannot have missing values.
+
     Without codes, positions select numeric columns directly. Without values,
     use a single implicit column of ones, giving indicators or an intercept.
     Unselected levels produce zeros. Reuse arrays across blocks to share
@@ -97,6 +101,8 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             return v.cast(pl.Float64).to_numpy()
 
     if valid is not None:
+        if np.ma.isMaskedArray(valid) and np.ma.is_masked(valid):
+            raise ValueError("`valid` must not contain masked entries.")
         valid = array(valid)
         if valid.ndim != 1 or valid.dtype.kind != "b" or (n is not None and len(valid) != n):
             raise ValueError("`valid` must be a boolean vector with one value per row"
@@ -112,6 +118,14 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         a = array(vector)
         if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
             raise ValueError(f"{what} per row ({n}), not {a.dtype} values of shape {a.shape}.")
+        if np.ma.isMaskedArray(vector) and np.ma.is_masked(vector):
+            if kinds == "iu":
+                if len(index) == n or np.ma.getmaskarray(vector)[index].any():
+                    raise ValueError("Retained rows cannot have masked `codes`.")
+            else:
+                # Distinct masks over the same data represent distinct inputs.
+                # Resolve them before comparing the underlying views.
+                a = _immutable(floats(vector, what))
         # Different array wrappers can refer to the same input. Hold a
         # reference until construction finishes so addresses cannot be reused.
         key = (a.__array_interface__["data"][0], a.dtype, a.strides)
