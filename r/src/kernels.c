@@ -329,7 +329,7 @@ SEXP xtx_call_center_terms(SEXP x, SEXP vars)
     xtx_design D;
     sctx S;
     xtx_read_design(&D, x);
-    design_terms(&S, &D, D.vars);
+    xtx_bind_terms(&S, &D, D.vars);
     int nv = LENGTH(vars);
     SEXP out = PROTECT(allocVector(VECSXP, 2));
     SEXP K = PROTECT(allocMatrix(REALSXP, S.p, S.p));

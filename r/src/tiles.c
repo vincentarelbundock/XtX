@@ -128,10 +128,9 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
             /* A callback may still handle a small general interaction. */
             xtx_design design;
             xtx_read_design(&design,x);
-            for (int j = 0; j < design.nterms; j++)
-                if (design.offset[j+1]-design.offset[j] > 2) return 0;
+            if (design.max_components > 2) return 0;
             SEXP vars = PROTECT(xtx_design_vars(&design)); (*np)++;
-            design_terms(s,&design,vars);
+            xtx_bind_terms(s,&design,vars);
         } else {
             PROTECT(build_sctx(s,x)); (*np)++;
         }

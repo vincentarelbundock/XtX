@@ -385,6 +385,27 @@ expect_true(is.null(cached_scans(restored)))
 old_setup <- append(D$setup, list(rhs_response = -1L), after = 6L)
 expect_error(.Call(XtX:::C_xtx_seal_layout, old_setup), "Obsolete XtX design format")
 
+# An immutable schema is compiled on demand and reused with fresh rows.
+# Binding must not retain an unused response or the model-frame attributes.
+layout_bytes <- function(x) .Call(XtX:::C_xtx_layout_bytes, x)
+ds <- data.frame(y = 21:26, x = c(0, 1, 2, 3, 4, 5), f = gl(3, 2))
+typed <- design_matrix(y ~ x * f, ds)
+expect_identical(layout_bytes(typed), 0)
+expect_identical(as.matrix(typed), model.matrix(y ~ x * f, ds))
+expect_true(layout_bytes(typed) > 0)
+replaced <- design_replace(typed, list(x = -ds$x))
+expect_identical(.subset2(replaced, "setup"), .subset2(typed, "setup"))
+expect_identical(as.matrix(replaced), model.matrix(y ~ x * f, transform(ds, x = -x)))
+expect_identical(as.matrix(typed), model.matrix(y ~ x * f, ds))
+reloaded <- unserialize(serialize(typed, NULL))
+expect_identical(layout_bytes(reloaded), 0)
+expect_identical(as.matrix(reloaded), model.matrix(y ~ x * f, ds))
+expect_identical(layout_bytes(reloaded), layout_bytes(typed))
+captured <- XtX:::xtx_own_design(typed)$design
+expect_identical(dim(captured$vars[[1L]]), c(nrow(ds), 0L))
+expect_null(attributes(captured$vars))
+expect_equal(unname(crossprod(captured)), unname(crossprod(model.matrix(y ~ x * f, ds))))
+
 # Keep the owned vector scan when a neighbouring matrix is borrowed.
 dm <- data.frame(x = c(1, -2, 0, 3))
 dm$m <- matrix(c(1, 4, 2, 3, 5, 8, 7, 6), 4)

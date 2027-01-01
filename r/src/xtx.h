@@ -31,9 +31,9 @@ int xtx_is_cmap(SEXP m);
 int xtx_cm_ncol(SEXP m);
 /* A plain design of R, checked by xtx_read_design() (modelmatrix.c). */
 typedef struct {
-    int n, p, nvar, nterms, intercept;
-    const int *offset, *slot, *selector; /* ordered references to input slots */
-    const int *nlevs, *columns, *count;
+    int n, p, nvar, nterms, nrefs, max_components, integers;
+    const int *nlevs, *columns;
+    const sterm *block;             /* template indexed by assignment */
     SEXP slots;                    /* private per-buffer derived values */
     SEXP setup, vars, contr[3];     /* contr[1] and contr[2]: as in `factors` */
     const char *used;               /* 0 for a variable of no term that is read */
@@ -109,6 +109,7 @@ SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
 SEXP xtx_frame_vars(SEXP);
 SEXP xtx_numeric_frame(SEXP);
 SEXP xtx_layout(SEXP);
+SEXP xtx_layout_bytes(SEXP);
 SEXP xtx_seal_layout(SEXP);
 SEXP xtx_public_vars(SEXP);
 int xtx_owned_frame(SEXP);

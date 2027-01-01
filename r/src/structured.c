@@ -79,64 +79,54 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
     return out;
 }
 
-/* Terms of a plain design (the intercept is a term with no component).
-   See structured.h. */
-void design_terms(sctx *S, const xtx_design *D, SEXP variable)
+/* Copy only the headers and bind live column pointers. The component
+   indices, widths and strides stay in the immutable schema. No pointer
+   into an R vector is saved on the schema or reused by a later call. */
+void xtx_bind_terms(sctx *S, const xtx_design *D, SEXP variable)
 {
     S->n = D->n;
-    S->t = (sterm *) R_alloc((size_t) D->nterms + 1, sizeof(sterm));
-    S->nt = 0;
-    /* one block for the components of all terms, each term's part sized
-       to its components (xtx_core_term_store()) */
-    size_t total = 0;
-    for (int k = 0; k < D->nterms; k++) {
-	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
-        total += xtx_core_term_store(D->offset[k+1]-D->offset[k]);
+    S->t = (sterm *) R_alloc(D->nterms, sizeof(sterm));
+    S->nt = S->p = 0;
+    size_t nr = (size_t) D->nrefs;
+    void **ptr = (void **) R_alloc(3 * nr + 1, sizeof(void *));
+    int *adj = (int *) R_alloc(nr + 1, sizeof(int));
+    for (int t = 0; t < D->nterms; t++) {
+        if (!D->block[t].count || (D->terms && !D->terms[t])) continue;
+        sterm *T = &S->t[S->nt++];
+        *T = D->block[t];
+        T->off = S->p;
+        S->p += T->count;
+        T->code = (const int **) ptr;    ptr += T->nf;
+        T->cm = (const double **) ptr;   ptr += T->nf;
+        T->cmap = (const int **) ptr;    ptr += T->nf;
+        T->num = (const double **) ptr;  ptr += T->nn;
+        T->inum = (const int **) ptr;    ptr += T->nn;
+        T->adj = adj;                    adj += T->nf;
+        for (int f = 0; f < T->nf; f++) {
+            int i = T->fvar[f];
+            SEXP v = VECTOR_ELT(variable, i);
+            SEXP m = VECTOR_ELT(D->contr[T->fsel[f]], i);
+            T->adj[f] = isLogical(v);
+            T->code[f] = T->adj[f] ? LOGICAL_RO(v) : INTEGER_RO(v);
+            T->cm[f] = TYPEOF(m) == REALSXP ? REAL_RO(m) : NULL;
+            T->cmap[f] = TYPEOF(m) == INTSXP ? INTEGER_RO(m) : NULL;
+        }
+        for (int j = 0; j < T->nn; j++) {
+            SEXP v = VECTOR_ELT(variable, T->nvar[j]);
+            T->num[j] = TYPEOF(v) == REALSXP ? REAL_RO(v) : NULL;
+            T->inum[j] = TYPEOF(v) == INTSXP ? INTEGER_RO(v) : NULL;
+        }
     }
-    char *store = (char *) R_alloc(total > 0 ? total : 1, 1);
-    int off = 0;
-    if (D->intercept) {
-	xtx_core_term_intercept(&S->t[S->nt++], 0);
-	off = 1;
-    }
-    for (int k = 0; k < D->nterms; k++) {
-	if (D->count[k] <= 0 || (D->terms && !D->terms[k])) continue;
-	sterm *T = &S->t[S->nt++];
-        int nc = D->offset[k+1]-D->offset[k];
-        xtx_core_term_begin(T, off, D->count[k], nc, store);
-        store += xtx_core_term_store(nc);
-        off += D->count[k];
-        for (int r = D->offset[k]; r < D->offset[k+1]; r++) {
-            int i = D->slot[r], fik = D->selector[r];
-	    SEXP var_i = VECTOR_ELT(variable, i);
-	    if (D->nlevs[i] > 0) {
-		SEXP cm = VECTOR_ELT(D->contr[fik], i);
-		if (xtx_is_cmap(cm))
-		    xtx_core_term_factor_map(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
-					     INTEGER_RO(cm), LENGTH(cm), xtx_cm_ncol(cm));
-		else
-		    xtx_core_term_factor(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
-					 REAL_RO(cm), nrows(cm), ncols(cm));
-	    } else if (TYPEOF(var_i) == INTSXP) {
-		xtx_core_term_integer(T, i, INTEGER_RO(var_i), D->columns[i]);
-	    } else {
-		xtx_core_term_numeric(T, i, REAL_RO(var_i), D->columns[i]);
-	    }
-	}
-	xtx_core_term_end(T);
-    }
-    S->p = off;
 }
 
 SEXP build_sctx(sctx *S, SEXP x)
 {
     xtx_design D;
     xtx_read_design(&D, x);
+    if (D.max_components >= SMAXC) error("internal error: term with too many variables");
     SEXP variable = PROTECT(xtx_design_vars(&D));
-    design_terms(S, &D, variable);
+    xtx_bind_terms(S, &D, variable);
     UNPROTECT(1);
-    for (int t = 0; t < S->nt; t++)
-	if (S->t[t].nf + S->t[t].nn >= SMAXC) error("internal error: term with too many variables");
     return variable;
 }
 
