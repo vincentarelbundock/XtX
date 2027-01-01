@@ -285,6 +285,8 @@ class Structure:
         return self.map_components(mapped, **metadata)
 
     def __setstate__(self, state):
+        if not isinstance(state.get("schema"), Schema):
+            raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
         # Pickling an array need not preserve its immutable backing.
         self.__dict__.update(state)
         self.__post_init__()

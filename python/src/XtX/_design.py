@@ -408,6 +408,8 @@ class Design(_LocalMatrix):
         return dict(self.__dict__, _cache={})
 
     def __setstate__(self, state):
+        if "_row_origin" not in state or "_row_selection" not in state:
+            raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
         self.__dict__.update(state)
         if self._dense is not None and not self._shared:
             self._dense = _immutable(self._dense)

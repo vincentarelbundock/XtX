@@ -473,12 +473,13 @@ typedef struct {
     PyArrayObject *array;  /* held in the native terms */
     xtx_scan scan;
     int owned;
+    int domain;            /* legal code count, independent of contrast width */
 } input_buffer;
 
 typedef struct {
     sctx S;
     char *store;      /* the terms' component arrays (xtx_core_term_store()) */
-    PyObject *keep;   /* list of the arrays the terms point to */
+    PyObject *keep;   /* temporary references during construction */
     PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
     input_buffer *buffers;
     int nvar;         /* the variables are 0 .. nvar - 1 */
@@ -509,7 +510,60 @@ static PyArrayObject *as_array(PyObject *o, int type, int fortran, int ndmin)
     return a;
 }
 
-/* (the design holds the array from here on: `a` stays valid) */
+/* Normalize a source view once while binding. Distinct arrays that just
+   happen to contain the same values must remain distinct. A map's width
+   participates in its key because it bounds the destination columns. */
+static PyArrayObject *binding_array(PyObject *cache, PyObject *source, int type, int width)
+{
+    int numeric = type == NPY_FLOAT64, map = width >= 0;
+    PyArrayObject *a = (PyArrayObject *) source;
+    int array = PyArray_CheckExact(source);
+    if (!map && array && PyArray_TYPE(a) == type && PyArray_ISNOTSWAPPED(a) &&
+        (numeric ? PyArray_ISFARRAY_RO(a) : PyArray_ISCARRAY_RO(a)))
+        return as_array(source, type, numeric, numeric ? 2 : 1);
+
+    PyObject *key;
+    if (array && PyArray_NDIM(a) <= 2) {
+        int d = PyArray_NDIM(a);
+        key = Py_BuildValue("iiNOnnnn", type, width, PyLong_FromVoidPtr(PyArray_DATA(a)), PyArray_DESCR(a),
+            (Py_ssize_t) (d ? PyArray_DIM(a, 0) : -1), (Py_ssize_t) (d ? PyArray_STRIDE(a, 0) : 0),
+            (Py_ssize_t) (d == 2 ? PyArray_DIM(a, 1) : -1), (Py_ssize_t) (d == 2 ? PyArray_STRIDE(a, 1) : 0));
+    } else {
+        key = Py_BuildValue("iiN", type, width, PyLong_FromVoidPtr(source));
+    }
+    if (!key) return NULL;
+    PyObject *found = PyDict_GetItemWithError(cache, key);
+    if (found || PyErr_Occurred()) {
+        Py_DECREF(key);
+        return (PyArrayObject *) Py_XNewRef(found);
+    }
+    if (!map) {
+        a = as_array(source, type, numeric, numeric ? 2 : 1);
+    } else {
+        /* Only an immutable map can be shared. It determines write offsets. */
+        if (array && PyArray_TYPE(a) == NPY_INT32 && PyArray_NDIM(a) == 1 &&
+            PyArray_ISCARRAY_RO(a) && immutable_array(a))
+            a = (PyArrayObject *) PyArray_FromBuffer(PyArray_BASE(a), PyArray_DescrFromType(NPY_INT32),
+                                                    PyArray_SIZE(a), 0);
+        else
+            a = (PyArrayObject *) PyArray_FromAny(source, PyArray_DescrFromType(NPY_INT32), 0, 0,
+                    NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY, NULL);
+        if (a) {
+            const int *index = (const int *) PyArray_DATA(a);
+            int valid = PyArray_NDIM(a) == 1 && PyArray_SIZE(a) <= INT_MAX;
+            for (npy_intp i = 0; valid && i < PyArray_SIZE(a); i++) valid = index[i] < width;
+            if (!valid) {
+                Py_CLEAR(a);
+                PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+            }
+        }
+    }
+    if (a && PyDict_SetItem(cache, key, (PyObject *) a) < 0) Py_CLEAR(a);
+    Py_DECREF(key);
+    return a;
+}
+
+/* Hold converted arrays until they have all been installed in the terms. */
 static int keep(design *D, PyArrayObject *a)
 {
     int r = PyList_Append(D->keep, (PyObject *) a);
@@ -525,7 +579,7 @@ static int put(PyObject *tuple, Py_ssize_t i, PyObject *item)
     return 0;
 }
 
-static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
+static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObject *cache)
 {
     D->S.t = NULL;
     D->store = NULL;
@@ -596,17 +650,19 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    }
 	    kind = PyUnicode_AsUTF8(PyTuple_GET_ITEM(comp, 0));
 	    if (!kind) return -1;
-	    var = (int) PyLong_AsLong(PyTuple_GET_ITEM(comp, 1));
-	    if (var == -1 && PyErr_Occurred()) return -1;
-	    if (var < 0 || var == INT_MAX) {
+	    long id = PyLong_AsLong(PyTuple_GET_ITEM(comp, 1));
+	    if (id == -1 && PyErr_Occurred()) return -1;
+	    int factor = !strcmp(kind, "f");
+	    if (id < 0 || id >= INT_MAX || (!factor && strcmp(kind, "n")) ||
+	        PyTuple_GET_SIZE(comp) != (factor ? 4 : 3)) {
 		PyErr_SetString(PyExc_ValueError, "invalid term component");
 		return -1;
 	    }
+	    var = (int) id;
 	    if (var >= D->nvar) D->nvar = var + 1;
-	    if (kind[0] == 'f') {
-		PyObject *codes_o, *cm_o;
-		if (!PyArg_ParseTuple(comp, "siOO", &kind, &var, &codes_o, &cm_o)) return -1;
-		PyArrayObject *codes = as_array(codes_o, NPY_INT32, 0, 1);
+	    if (factor) {
+		PyObject *codes_o = PyTuple_GET_ITEM(comp, 2), *cm_o = PyTuple_GET_ITEM(comp, 3);
+		PyArrayObject *codes = binding_array(cache, codes_o, NPY_INT32, -1);
 		if (!codes) return -1;
 		if (PyArray_SIZE(codes) != n) {
 		    Py_DECREF(codes);
@@ -620,31 +676,22 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		    PyObject *map_o;
 		    int fnc;
 		    if (!PyArg_ParseTuple(cm_o, "Oi", &map_o, &fnc)) return -1;
-		    /* (a copy: the kernels write where the map says) */
-		    PyArrayObject *map = (PyArrayObject *) PyArray_FromAny(map_o, PyArray_DescrFromType(NPY_INT32), 0, 0,
-			NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY, NULL);
-		    if (!map) return -1;
-		    if (PyArray_NDIM(map) != 1 || fnc < 0) {
-			Py_DECREF(map);
-			PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-			return -1;
+		    if (fnc < 0) {
+		        PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+		        return -1;
 		    }
+		    PyArrayObject *map = binding_array(cache, map_o, NPY_INT32, fnc);
+		    if (!map) return -1;
 		    int nrc = (int) PyArray_DIM(map, 0);
 		    const int *mp = (const int *) PyArray_DATA(map);
-		    for (int a = 0; a < nrc; a++)
-			if (mp[a] >= fnc) {
-			    Py_DECREF(map);
-			    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-			    return -1;
-			}
 		    if (keep(D, map) < 0 ||
 			put(kept, c, Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) map, fnc)) < 0) return -1;
 		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
 		    continue;
 		}
-		PyArrayObject *cm = as_array(cm_o, NPY_FLOAT64, 1, 2);
+		PyArrayObject *cm = binding_array(cache, cm_o, NPY_FLOAT64, -1);
 		if (!cm) return -1;
-		if (PyArray_NDIM(cm) != 2) {
+		if (PyArray_NDIM(cm) != 2 || PyArray_DIM(cm, 0) > INT_MAX || PyArray_DIM(cm, 1) > INT_MAX) {
 		    Py_DECREF(cm);
 		    PyErr_SetString(PyExc_ValueError, "a contrast must be a matrix");
 		    return -1;
@@ -655,17 +702,17 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		    put(kept, c, Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm)) < 0) return -1;
 		xtx_core_term_factor(T, var, 1, cp, 0, cmp, nrc, fnc);
 	    } else {
-		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 2);
+		PyArrayObject *x = binding_array(cache, PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, -1);
 		if (!x) return -1;
-		int nnc = PyArray_NDIM(x) == 2 ? (int) PyArray_DIM(x, 1) : 1;
-		if (PyArray_DIM(x, 0) != n) {
+		npy_intp nnc = PyArray_NDIM(x) == 2 ? PyArray_DIM(x, 1) : 1;
+		if (PyArray_DIM(x, 0) != n || nnc > INT_MAX) {
 		    Py_DECREF(x);
 		    PyErr_SetString(PyExc_ValueError, "one value per row");
 		    return -1;
 		}
 		const double *xp = (const double *) PyArray_DATA(x);
 		if (keep(D, x) < 0 || put(kept, c, Py_BuildValue("siO", "n", var, (PyObject *) x)) < 0) return -1;
-		xtx_core_term_numeric(T, var, xp, nnc);
+		xtx_core_term_numeric(T, var, xp, (int) nnc);
 	    }
 	}
 	xtx_core_term_end(T);
@@ -678,23 +725,35 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
         PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
         return -1;
     }
+    Py_CLEAR(D->keep);
     if (!D->nvar) return 0;
     D->buffers = PyMem_Calloc(D->nvar, sizeof(input_buffer));
     if (!D->buffers) { PyErr_NoMemory(); return -1; }
     /* Each slot must identify exactly one view before any scan can
        be reused, including within a single call. */
     for (int k = 0; k < D->S.nt; k++) {
-        if (!D->S.t[k].count) continue;
         PyObject *comps = PyTuple_GET_ITEM(PyTuple_GET_ITEM(D->terms, k), 2);
         for (Py_ssize_t j = 0; j < PyTuple_GET_SIZE(comps); j++) {
             PyObject *c = PyTuple_GET_ITEM(comps, j);
             input_buffer *slot = D->buffers + PyLong_AsLong(PyTuple_GET_ITEM(c, 1));
             PyArrayObject *a = (PyArrayObject *) PyTuple_GET_ITEM(c, 2);
+            if (!D->S.t[k].count && PyTuple_GET_SIZE(c) == 3) continue;
             PyArrayObject *b = slot->array;
             if (b && (PyArray_DATA(a) != PyArray_DATA(b) || PyArray_TYPE(a) != PyArray_TYPE(b) ||
                       PyArray_SIZE(a) != PyArray_SIZE(b))) {
                 PyErr_SetString(PyExc_ValueError, "One variable must refer to one input buffer");
                 return -1;
+            }
+            /* A partition can have multiple encodings, all over the same levels. */
+            if (PyTuple_GET_SIZE(c) == 4) {
+                PyObject *cm = PyTuple_GET_ITEM(c, 3);
+                if (PyTuple_Check(cm)) cm = PyTuple_GET_ITEM(cm, 0);
+                int domain = (int) PyArray_DIM((PyArrayObject *) cm, 0);
+                if (b && slot->domain != domain) {
+                    PyErr_SetString(PyExc_ValueError, "One factor must have one code domain");
+                    return -1;
+                }
+                slot->domain = domain;
             }
             slot->array = a;
             slot->owned = (!b || slot->owned) && immutable_array(a);
@@ -723,7 +782,10 @@ static PyObject *design_new(PyTypeObject *type, PyObject *args, PyObject *kwargs
     if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
     py_design *self = (py_design *) type->tp_alloc(type, 0);
     if (!self) return NULL;
-    if (design_build(&self->D, n, p, terms) < 0) { Py_DECREF(self); return NULL; }
+    PyObject *cache = PyDict_New();
+    int status = cache ? design_build(&self->D, n, p, terms, cache) : -1;
+    Py_XDECREF(cache);
+    if (status < 0) { Py_DECREF(self); return NULL; }
     return (PyObject *) self;
 }
 
