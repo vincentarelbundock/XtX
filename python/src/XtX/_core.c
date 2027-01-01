@@ -1226,10 +1226,10 @@ static void jspec_rows(const jspec *A, xtx_jrows *J)
 /* The row-entry kernels (xtx_rows_*), for designs the structured kernels
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
-   rows (jspec) with every column: op 0 X B, 1 X' W
+   rows (jspec) with every column except for op 6: op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
    each row's entries are finite, 5 the dense matrix, 6
-   diag(X' diag(w) X) (w None for ones). */
+   diag(X' diag(w) X) at the selected columns (w None for ones). */
 typedef struct {
     const jspec *X;
     int op, K, G, T;
@@ -1288,7 +1288,11 @@ static void do_rows_op(void *v)
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
-    case 6: xtx_rows_gram_diag(&J, a->A, a->T, (double *) a->out); break;
+    case 6: {
+        const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
+        xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out);
+        break;
+    }
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -1302,7 +1306,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "iOOOii", &op, &spec, &A_o, &grp_o, &G, &nthreads)) return NULL;
     if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (jspec_build(&X, spec) < 0) goto fail;
-    if (X.cols) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
+    if (X.cols && op != 6) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
     Py_ssize_t n = X.n;
     int p = X.p;
     int K = 1;
@@ -1330,8 +1334,10 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
-	dims[0] = p; dims[1] = p;
-	if (op == 6) nd = 1;
+	if (op == 6) {
+	    K = X.cols ? (int) PyArray_SIZE(X.cols) : p;
+	    nd = 1; dims[0] = K;
+	} else dims[0] = dims[1] = p;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -1347,7 +1353,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
-    {
+    if (op != 6 || K) {
 	rows_op_job job = {&X, op, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
 			   grp ? (const int *) PyArray_DATA(grp) : NULL,

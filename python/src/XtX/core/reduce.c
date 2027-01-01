@@ -1495,7 +1495,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
 
 /* A diagonal has the shape and storage of a score. Its second factor
    is the same entry, including during exact and exceptional replay. */
-static void reduce_diagonal(xtx_row_design d, const double *w, int threads, double *out)
+void xtx_reduce_diagonal(xtx_row_design d, const double *w, int threads, double *out)
 {
     if (!d.n || !d.p) {
         xtx_clear_output(out,d.p);
@@ -1511,12 +1511,7 @@ static void reduce_diagonal(xtx_row_design d, const double *w, int threads, doub
     if (!xtx_row_accepted(status,1)) xtx_error("invalid weighted diagonal");
 }
 
-void xtx_rows_gram_diag(const xtx_jrows *J, const double *w, int threads, double *out)
-{
-    reduce_diagonal(xtx_row_view(J),w,threads,out);
-}
-
 void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int threads, double *out)
 {
-    reduce_diagonal((xtx_row_design){.matrix=x,.n=n,.p=p},w,threads,out);
+    xtx_reduce_diagonal((xtx_row_design){.matrix=x,.n=n,.p=p},w,threads,out);
 }

@@ -1,9 +1,7 @@
 """diag(X' W X), one value per column, without the product (R: r/R/diagonals.R).
 
-In memory it goes through the row kernels of the C core (core/rows.c, shared with R): the entries of each row of a
-design, or of the joint row of a combination (the two rows added before any product), are listed and multiplied, so
-that no p x p product is formed. A numeric matrix enters as one term. A column subset takes its parent's result
-at its columns.
+The C core takes an ordinary or combined design and accumulates the weighted squares of its row entries.
+A numeric matrix enters as one term. Column subsets use only the requested columns in order, with repeats.
 """
 
 from __future__ import annotations
@@ -14,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._algebra import DesignColumns, _jspec
+from ._algebra import _column_positions, _jspec, _unsub
 from ._design import Design, _LocalMatrix, _as_weights
 from ._options import n_threads
 from ._numpy import floats, unwrap
@@ -34,7 +32,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     variable at the level; for other contrasts, their values), and the row's weight times each entry squared is
     added to its column. A design with scaled rows, ``s * D``, gives the squares of the scaled entries (weights
     ``s**2 w``); a :class:`DesignCombination`, ``D1 - D0``, those of its rows, added before they are squared; a
-    :class:`DesignColumns`, its parent's values at the columns. A numeric matrix enters as one term. Weights can
+    :class:`DesignColumns`, only the requested columns in order. A numeric matrix enters as one term. Weights can
     be negative or zero, and a result is then not necessarily positive. ``w x**2`` is formed without an intermediate
     overflow or underflow where it is representable, as in ``X.T @ (w[:, None] * X)``. NaN and Inf give those of the
     dense computation (a non-finite weight meets the zeros of its row).
@@ -48,8 +46,6 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     x = unwrap(x)
     if isinstance(x, _RemoteRows):
         return _remote_gram_diag(x._base, x._weights(weights), x._s)
-    if isinstance(x, DesignColumns):
-        return gram_diagonal(x._parent, weights=weights)[x._cols]
     if not isinstance(x, _LocalMatrix):
         X = floats(np.asanyarray(x), "`x`")
         if X.ndim != 2:
@@ -58,7 +54,11 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     w = _as_weights(weights, x.n, x)
     if x.p == 0:
         return np.zeros(0)
-    return _core.rows(_GRAM_DIAG, _jspec(x, None), w, None, 1, n_threads())
+    parent, cols = _unsub(x)
+    if cols is not None:
+        # Check positions before _jspec narrows them to native int32.
+        cols = _column_positions(cols, parent.columns)
+    return _core.rows(_GRAM_DIAG, _jspec(parent, cols), w, None, 1, n_threads())
 
 
 def _remote_gram_diag(D: Any, w: Any, scale: Any) -> np.ndarray:

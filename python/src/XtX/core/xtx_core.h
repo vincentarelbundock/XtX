@@ -892,7 +892,10 @@ void xtx_rows_quad(const xtx_jrows *, const int *rows, xtx_len n, const double *
                       int nthreads, double *out);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
-void xtx_rows_gram_diag(const xtx_jrows *J, const double *w, int nthreads, double *o);
+void xtx_reduce_diagonal(xtx_row_design d, const double *w, int nthreads, double *o);
+/* cols NULL for all columns, otherwise k zero-based positions in request order. */
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *cols, int k, const double *w,
+                        int nthreads, double *o);
 void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int nthreads, double *o);
 
 /* A worker-local reader for a scaled design or a sum of two designs. */

@@ -37,7 +37,7 @@ kernels <- list(
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
     jac_mult = function(x) .Call(ns$C_xtx_jac_mult, x, V, NULL, 1L),
     jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, matrix(w), NULL, 1L, 1L),
-    jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, w, 1L),
+    jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, NULL, w, 1L),
     gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, 1L, 1L),
     cross = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, NULL, NULL, w, NULL, 1L, 1L),
     jac_gram_mult = function(x) .Call(ns$C_xtx_jac_gram_mult, x, w, V, 1L),

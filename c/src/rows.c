@@ -1804,6 +1804,17 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
     return xtx_row_view(x);
 }
 
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *cols, int k, const double *w,
+                        int threads, double *out)
+{
+    if (cols && !k) return;
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    xtx_reduce_diagonal(select_view(&x,&selection,cols,k),w,threads,out);
+    xtx_release(mark);
+}
+
 static int same_scales(xtx_scales a, xtx_scales b)
 {
     if (a.count != b.count) return 0;

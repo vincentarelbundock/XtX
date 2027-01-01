@@ -151,21 +151,61 @@ SEXP xtx_symmetric(SEXP V)
     return ScalarLogical(1);
 }
 
-/* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
-   columns, w NULL (ones) or one weight per row, any values. */
-SEXP xtx_jac_gram_diag(SEXP x, SEXP W, SEXP nthreads_)
+/* 0-based columns of p from R's. */
+static int *selected_cols(SEXP cols, int p)
+{
+    int k = LENGTH(cols);
+    const int *src = INTEGER_RO(cols);
+    int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
+    for (int j = 0; j < k; j++) {
+        if (src[j] <= 0 || src[j] > p) error("column index out of range");
+        c[j] = src[j] - 1;
+    }
+    return c;
+}
+
+/* Use one reusable column of doubles for a plain integer or logical
+   matrix. Convert missing values before the checked product, and leave
+   ALTREP inputs lazy when they support element access. */
+static void integer_gram_diag(SEXP x, xtx_len n, int p, const double *w, int threads, double *out)
+{
+    if (!n || !p) {
+        xtx_clear_output(out, p);
+        return;
+    }
+    int logical = isLogical(x);
+    const int *src = ALTREP(x) ? NULL : logical ? LOGICAL_RO(x) : INTEGER_RO(x);
+    double *column = (double *) R_alloc(n, sizeof(double));
+    for (int j = 0; j < p; j++) {
+        xtx_len offset = n * j;
+        for (xtx_len i = 0; i < n; i++) {
+            int value = src ? src[offset+i] : logical ? LOGICAL_ELT(x, offset+i) : INTEGER_ELT(x, offset+i);
+            column[i] = value == NA_INTEGER ? NA_REAL : (double) value;
+        }
+        xtx_dense_gram_diag(column, n, 1, w, threads, out+j);
+        R_CheckUserInterrupt();
+    }
+}
+
+/* Weighted sums of squares. A design can have a column selection,
+   including repeats. A plain matrix already contains its requested columns. */
+SEXP xtx_jac_gram_diag(SEXP x, SEXP cols, SEXP W, SEXP nthreads_)
 {
     rjac R;
-    int dense = isReal(x) && isMatrix(x);
+    int dense = isMatrix(x) && (isReal(x) || isInteger(x) || isLogical(x));
     PROTECT(dense ? x : build_jac(&R, x));
     xtx_len n = dense ? nrows(x) : R.J.n;
     int p = dense ? ncols(x) : R.J.p;
-    if (dense && (n < 0 || p < 0 || XLENGTH(x) != (R_xlen_t)n * p)) error("Invalid dense matrix.");
+    if (dense && (!isNull(cols) || n < 0 || p < 0 || XLENGTH(x) != (R_xlen_t)n * p))
+        error("Invalid dense matrix.");
     if (!isNull(W) && (!isReal(W) || XLENGTH(W) != n)) error("internal error: one weight per row");
     const double *w = isNull(W) ? NULL : REAL_RO(W);
-    SEXP out = PROTECT(allocVector(REALSXP, p));
-    if (dense) xtx_dense_gram_diag(REAL_RO(x), n, p, w, asInteger(nthreads_), REAL(out));
-    else xtx_rows_gram_diag(&R.J, w, asInteger(nthreads_), REAL(out));
+    int k = isNull(cols) ? p : LENGTH(cols), nt = asInteger(nthreads_);
+    const int *selected = isNull(cols) ? NULL : selected_cols(cols, p);
+    SEXP out = PROTECT(allocVector(REALSXP, k));
+    if (!dense) xtx_rows_gram_diag(&R.J, selected, k, w, nt, REAL(out));
+    else if (isReal(x)) xtx_dense_gram_diag(REAL_RO(x), n, p, w, nt, REAL(out));
+    else integer_gram_diag(x, n, p, w, nt, REAL(out));
     UNPROTECT(2);
     return out;
 }
@@ -255,19 +295,6 @@ SEXP xtx_jac_finite(SEXP x, SEXP nthreads_)
     xtx_rows_finite(&R.J, asInteger(nthreads_), LOGICAL(out));
     UNPROTECT(2);
     return out;
-}
-
-/* 0-based columns of p from R's. */
-static int *selected_cols(SEXP cols, int p)
-{
-    int k = LENGTH(cols);
-    const int *src = INTEGER_RO(cols);
-    int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        if (src[j] <= 0 || src[j] > p) error("column index out of range");
-        c[j] = src[j] - 1;
-    }
-    return c;
 }
 
 /* diag(J V t(J)) for selected columns or selected rows, with finite V.

@@ -1,6 +1,5 @@
 ## The local reducer uses the same column twice in each product.
-## It needs one sum per column. A column subset selects the sums
-## from its parent. Remote designs aggregate the squared terms in SQL.
+## It needs one sum per requested column, including repeats.
 #' Diagonal of a Gram matrix
 #'
 #' Compute one weighted or unweighted sum of squares per column without
@@ -16,15 +15,16 @@
 #' gram_diagonal(X)
 #' @export
 gram_diagonal <- function(x, weights = NULL) {
-    if (xtx_is_sub(x)) {
-        out <- gram_diagonal(xtx_sub_of(x), weights)[xtx_sub_cols(x)]
+    parent <- xtx_unsub(x)
+    cols <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+    if (inherits(parent, "xtx_remote")) {
+        out <- xtx_remote_gram_diag(parent, weights)
+        if (is.null(cols)) return(out)
+        out <- out[cols]
         names(out) <- colnames(x)
         return(out)
     }
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_gram_diag(x, weights))
-    }
-    if (!inherits(x, "xtx_matrix")) {
+    if (!inherits(parent, "xtx_matrix")) {
         checkmate::assert_matrix(x, mode = if (is.logical(x) && !is.object(x)) "logical" else "numeric")
     }
     n <- nrow(x)
@@ -36,37 +36,36 @@ gram_diagonal <- function(x, weights = NULL) {
         }
         weights <- as.double(weights)
     }
-    out <- if (is.matrix(x)) {
-        xtx_dense_gram_diagonal(x, weights)
-    } else {
-        J <- as_jac(x)
-        if (jac_kernel_ok(J)) {
-            .Call(C_xtx_jac_gram_diag, J, weights, design_threads())
-        } else {
-            xtx_dense_gram_diagonal(xtx_jac_matrix(J), weights)
-        }
-    }
-    out <- as.vector(out)
+    out <- xtx_local_gram_diagonal(parent, cols, weights)
     names(out) <- colnames(x)
     out
 }
 
-## The host fallback forms one column of products at a time. Integer
-## and logical matrices currently require a full double conversion.
-xtx_dense_gram_diagonal <- function(x, weights) {
-    ## Promote before multiplying so a finite sum can survive overflowing terms.
-    if (!is.object(x) && (is.integer(x) || is.logical(x))) storage.mode(x) <- "double"
+xtx_local_gram_diagonal <- function(x, cols, weights) {
+    default <- identical(getOption("matprod"), "default")
+    if (inherits(x, "xtx_matrix")) {
+        ## Use the dense buffer directly for a whole matrix. A selection
+        ## uses the same narrow row view as a selected cross-product.
+        if (is.null(cols) && identical(x$path, "dense")) {
+            x <- x$dense
+        } else if (!jac_kernel_ok(as_jac(x), dense = default)) {
+            x <- if (is.null(cols)) xtx_jac_matrix(as_jac(x)) else xtx_p_columns(x, cols)
+            cols <- NULL
+        }
+    }
+
+    ## R resolves NA versus NaN for individual exceptional columns.
     host <- function(j) {
-        v <- as.double(x[, j])
+        v <- as.double(if (is.matrix(x)) x[, j] else xtx_p_columns(x, j))
         sum(v * (if (is.null(weights)) v else weights * v))
     }
-    if (!is.double(x) || is.object(x) || !identical(getOption("matprod"), "default")) {
+    if (is.matrix(x) && (!default || is.object(x) || !typeof(x) %in% c("double", "integer", "logical"))) {
         return(vapply(seq_len(ncol(x)), host, 0))
     }
-    out <- .Call(C_xtx_jac_gram_diag, x, weights, design_threads())
+    out <- .Call(C_xtx_jac_gram_diag, x, cols, weights, design_threads())
     if (anyNA(out)) {
         bad <- which(is.na(out))
-        out[bad] <- vapply(bad, host, 0)
+        out[bad] <- vapply(if (is.null(cols)) bad else cols[bad], host, 0)
     }
     out
 }

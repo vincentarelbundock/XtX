@@ -49,7 +49,7 @@ xtx_scales xtx_scale_operands(SEXP s, xtx_len n);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_quad(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_gram_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_symmetric(SEXP);
 SEXP xtx_jac_sparse(SEXP, SEXP);
