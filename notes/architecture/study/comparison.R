@@ -3,9 +3,10 @@ suppressPackageStartupMessages(library(XtX))
 args <- commandArgs(TRUE)
 mode <- args[1]
 reps <- as.integer(args[2])
-options(xtx.threads = 4L, contrasts = c("contr.treatment", "contr.poly"))
+threads <- as.integer(Sys.getenv("XTX_PROFILE_THREADS", "4"))
+options(xtx.threads = threads, contrasts = c("contr.treatment", "contr.poly"))
 stopifnot(startsWith(find.package("XtX"), paste0(Sys.getenv("XTX_EXPECT"), "/")),
-          XtX:::design_threads() == 4L)
+          XtX:::design_threads() == threads)
 now <- microbenchmark::get_nanotime
 if (!reps) {
     source(Sys.getenv("XTX_HEAP_R"))

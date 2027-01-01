@@ -1,5 +1,6 @@
 """From the repo root: python/.venv/bin/python notes/architecture/study/compare.py BUILD
 
+Set XTX_PROFILE_THREADS to 1 or 4 for matched XtX and BLAS threads.
 Use the archived main and BUILD installations. Alternate process order, recording
 every post-warmup call. Ordinary products reuse a design. Fits rebuild it and
 include binding, Newton solves and objective-only backtracking from zero or b[0] = 3.
@@ -13,8 +14,11 @@ import tempfile
 from pathlib import Path
 import sys
 
+threads = int(os.environ.get("XTX_PROFILE_THREADS", "4"))
+if threads not in (1, 4):
+    raise ValueError("XTX_PROFILE_THREADS must be 1 or 4")
 for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS"):
-    os.environ[key] = "4"
+    os.environ[key] = str(threads)
 from fixtures import generate
 from launch import HERE, ROOT, PY, run
 sys.path.insert(0, str(HERE.parents[2] / "website/benchmarks/profile"))
@@ -22,8 +26,8 @@ from memory import worker_env
 
 # Keep idle BLAS and OpenMP pools from competing on the four pinned cores.
 os.environ.update(OMP_WAIT_POLICY="PASSIVE", OPENBLAS_THREAD_TIMEOUT="1",
-                  OMP_DYNAMIC="FALSE", MKL_DYNAMIC="FALSE", OMP_THREAD_LIMIT="4",
-                  NUMEXPR_NUM_THREADS="4", OPENBLAS_DEFAULT_NUM_THREADS="4")
+                  OMP_DYNAMIC="FALSE", MKL_DYNAMIC="FALSE", OMP_THREAD_LIMIT=str(threads),
+                  NUMEXPR_NUM_THREADS=str(threads), OPENBLAS_DEFAULT_NUM_THREADS=str(threads))
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build")
@@ -37,7 +41,7 @@ if not revisions["main"].startswith("4f94fb5e") or len(revisions) != 2:
     parser.error("Require archived main at 4f94fb5e and a separate candidate")
 
 commands = {"R": ["Rscript", "--vanilla", HERE / "comparison.R"], "Python": [PY, HERE / "comparison.py"]}
-out = ROOT / ("comparison-" + args.build)
+out = ROOT / ("comparison-" + args.build + ("-t1" if threads == 1 else ""))
 columns = "language build revision layout n p op".split()
 samples, memory = {}, {}
 with tempfile.TemporaryDirectory(dir=ROOT) as tmp, out.with_suffix(".tsv").open("w") as stream:
@@ -49,7 +53,7 @@ with tempfile.TemporaryDirectory(dir=ROOT) as tmp, out.with_suffix(".tsv").open(
         path = os.path.join(tmp, f"{layout}-{n}-128")
         generate(path, n, 128, layout, seed=2027, groups=64)
         paths.append(path)
-    run("main", commands["Python"] + ["reference", 0, *paths], 4, 4)
+    run("main", commands["Python"] + ["reference", 0, *paths], threads, threads)
     for path in paths:
         for i in range(args.rounds):
             for language, command in commands.items():
@@ -58,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=ROOT) as tmp, out.with_suffix(".tsv").open(
                     order.reverse()
                 for build in order:
                     mode = "block" if build == "main" else "prepared"
-                    result = run(build, command + [mode, args.reps, path], 4, 4)
+                    result = run(build, command + [mode, args.reps, path], threads, threads)
                     trajectory = {}
                     for line in result.splitlines():
                         layout, n, p, op, rep, ms, error, steps, rejects, rss = line.split("\t")
@@ -74,7 +78,7 @@ with tempfile.TemporaryDirectory(dir=ROOT) as tmp, out.with_suffix(".tsv").open(
                         raise ValueError(f"Different convergence histories for {language} {layout}")
                     stream.flush()
                     if i == 0:
-                        heap = run(build, command + [mode, 0, path], 4, 4, extra=profile)
+                        heap = run(build, command + [mode, 0, path], threads, threads, extra=profile)
                         for line in heap.splitlines():
                             layout, op, peak, allocated = line.split("\t")
                             memory[language, build, layout, op] = int(peak), int(allocated)

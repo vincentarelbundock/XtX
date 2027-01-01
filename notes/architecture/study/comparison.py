@@ -102,12 +102,13 @@ def error(got, ref):
 
 
 mode, reps, *paths = sys.argv[1:]
-XtX.options(threads=4)
+threads = int(os.environ.get('XTX_PROFILE_THREADS', '4'))
+XtX.options(threads=threads)
 if not int(reps) and mode != "reference":
     sys.path.insert(0, str(Path(os.environ["XTX_HEAP_R"]).parent))
     from memory import heap_meter
     meter = heap_meter()
-assert XtX._core.__file__.startswith(os.environ["XTX_EXPECT"] + "/") and XtX.options()["threads"] == 4
+assert XtX._core.__file__.startswith(os.environ["XTX_EXPECT"] + "/") and XtX.options()["threads"] == threads
 for path in paths:
     folder = Path(path)
     layout, n, p = folder.name.split("-")
