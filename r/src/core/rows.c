@@ -1844,25 +1844,19 @@ static xtx_scales *whole_scales(xtx_jrows *x)
     return x->nd == 1 && !x->outer.count ? &x->scale[0] : &x->outer;
 }
 
-/* An explicit weight multiplies two completed entries, regardless of
-   any shared storage. In a product written with scales the outermost
-   multiplier of a single scaled side or of a shared prefix can supply
-   that weight. Keep all earlier roundings. Only private views change. */
+/* An explicit weight multiplies two completed entries. Otherwise,
+   paired whole-row scales belong to their operands. If one side has
+   an unmatched outer multiplier, use that last factor as the weight.
+   Storage identity only enables symmetry, never a different rounding. */
 static xtx_row_input product_weight(xtx_jrows *x, xtx_jrows *y, const double *w, int *order)
 {
     if (w) return (xtx_row_input){w,NULL,x->n};
     xtx_scales *a = whole_scales(x), *b = whole_scales(y);
-    if (a->count != b->count) {
-        xtx_scales *s = a->count > b->count ? a : b;
-        int alone = !a->count || !b->count;
-        xtx_operand last = s->items[--s->count];
-        if (alone || same_parent(x,y)) {
-            if (s == a) *order = XTX_ROW_SCALE_LEFT;
-            return (xtx_row_input){last.v,NULL,last.n};
-        }
-        s->count++;
-    }
-    return (xtx_row_input){NULL,NULL,x->n};
+    if (a->count == b->count) return (xtx_row_input){NULL,NULL,x->n};
+    xtx_scales *s = a->count > b->count ? a : b;
+    if (s == a) *order = XTX_ROW_SCALE_LEFT;
+    xtx_operand last = s->items[--s->count];
+    return (xtx_row_input){last.v,NULL,last.n};
 }
 
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,

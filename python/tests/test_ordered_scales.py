@@ -136,4 +136,7 @@ def test_explicit_weight_does_not_depend_on_shared_scale_memory():
     for D in (XtX.from_array(M), XtX.from_blocks(blocks, n=2)):
         X = s * D
         for Y in (X, s.copy() * D):
-            same(X.crossprod(Y, weights=w), [[2.**601, 2.**-599], [2.**-599, 0.]])
+            G = X.crossprod(Y, weights=w)
+            same(G, [[2.**601, 2.**-599], [2.**-599, 0.]])
+            same(X.T @ (w[:, None] * Y), G)
+            same((w[:, None] * X).T @ Y, G)

@@ -128,6 +128,8 @@ for (D in list(design_matrix(M), design_matrix(~ 0 + x + y, as.data.frame(M)))) 
     X <- D * s
     for (Y in list(X, D * (s + 0))) {
         G <- crossprod(X, Y, weights = w)
+        same(crossprod(X, Y * w), G)
+        same(crossprod(X * w, Y), G)
         same(G, matrix(c(2^601, 2^-599, 2^-599, 0), 2L))
     }
 }

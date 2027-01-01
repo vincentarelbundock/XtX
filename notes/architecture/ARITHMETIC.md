@@ -30,22 +30,64 @@ It is **not a package-wide accuracy guarantee**.
   range boundary or overflow goes to exact arithmetic.
   A structural zero can bypass replay when all operands are finite and
   support proves that no term contributes.
-- Ordinary arithmetic with a missing or infinite operand goes back to
-  the host's exceptional arithmetic. An ordinary result may contain
-  infinity from final rounding alongside accurately computed finite cells.
-  Prepared calls require finite active inputs, intermediates and outputs.
+- Ordinary products with a missing or infinite operand can replay
+  exceptional cells in operand order. R also uses host arithmetic to
+  distinguish `NA` from `NaN`. Final rounding can produce infinity in one
+  cell alongside accurate finite results in others. Prepared calls
+  require finite active inputs, intermediates and outputs.
   Unrequested expressions are inactive.
-- A full or selected local product can use the same reducer, including
-  with group codes. A Gram diagonal asks for one cell per column. For
-  `X' (w * Y)` a lone whole-row multiplier can supply the third factor.
-  When both operands have scales, each entry is rounded separately.
-  In a column sum of `w * Y`, that multiplication belongs to the entry.
-  If it overflows, summing must respect the resulting infinity.
-- This target cannot undo scale folding or rounding in a combination
-  before the row reaches the reducer. Arbitrary nested scales, specialized
-  grouped statistics, table-based quadratic forms, host fallbacks, SQL,
-  QR and user callbacks need separate checks. A well-conditioned dot
-  product also says little about the conditioning of an entire regression.
+- Full and selected local products can use this reducer, including with
+  group codes. Specialized grouped statistics, table-based quadratic
+  forms, host fallbacks, SQL, QR and user callbacks need separate checks.
+  A well-conditioned dot product also says little about the conditioning
+  of an entire regression.
+
+### Row scales and weights
+
+The [local row reader](../../c/src/rows.c) applies each scale in order.
+For `(X * a) * b` it rounds each entry after multiplying by `a` and again
+after multiplying by `b`. For `(X − Y) * a` it finishes the difference
+before applying `a`. A nonfinite scale also reaches implicit zeros.
+Exact replay starts from the resulting entries and cannot undo their
+rounding, overflow or underflow.
+
+A weight supplies a third factor to a design product. The distinction
+matters even with finite inputs. With `m = DBL_MAX`, the weighted product
+of ¼ and 2 with weight `m` is `m/2`. Rounding `m * 2` first gives infinity.
+
+- An explicit `weights` argument multiplies two completed entries.
+  Any scales on those entries remain in place.
+- Without an explicit weight, pair the whole-row scales from the
+  inside out. Equal numbers of scales give two completed entries.
+  If one side has more scales, use its last multiplier as the weight.
+  Thus `(X * s)' ((Y * t) * w)` uses the two rounded entries and
+  weight `w` even if the designs or scales occupy different buffers.
+  Sharing an input can enable symmetry. It never decides which
+  multiplications round before the reduction.
+- A column sum of `w * X` uses the rounded entries of `w * X`. A score
+  `(w * X)' u` against a response vector does too. Here `w` belongs to
+  the design, even if moving it into the response would avoid overflow.
+
+### Scores and Gram diagonals
+
+[Transpose products](../../c/src/contract.c) can bind a response as a
+score `X' u`. The reducer keeps each response aligned with its original
+row. For a constant column of ones and responses `2⁶⁰, 1, −2⁶⁰`, a
+plain sum of the responses before multiplication can lose the entire
+score of 1. The checked paths retain the original responses for replay.
+
+Dense scores use compensated column sums, with a separate accumulator
+per group when grouped. Indicator columns can add a response directly
+to its level. A dense matrix of responses can instead use a checked
+rectangular product. Uncertain cells can replay the original terms.
+
+`gram_diagonal(X, weights = w)` reduces `Σᵢ wᵢ xᵢⱼ xᵢⱼ` for each requested
+column `j`, using the same completed entry twice. A selected design
+keeps column order and repeats through both fast and exact evaluation.
+The accumulator holds a vector even when the row reader needs scratch
+space for the full parent. In [R](../../r/src/kernels.c), the native
+path for plain integer and logical matrices reuses one double column
+and converts missing values before reduction.
 
 ## The common decision
 
@@ -83,7 +125,8 @@ Write fl for rounding to binary64. Decline the estimate if
 `FLT_EVAL_METHOD != 0`, n u ≥ 1/4 or the state is nonfinite.
 Here n bounds the number of contributions to this cell.
 
-Remove implicit factors of one before forming a contribution.
+A structurally omitted factor of one can be dropped before forming
+a contribution. An explicit one can still enter the longer formula.
 
 - A single value v, including the weight on an indicator, starts as
   (v, 0, 0).
@@ -98,6 +141,16 @@ Remove implicit factors of one before forming a contribution.
   With nonzero factors require both a and v normal, otherwise replay.
   Each rounding error is at most u times the rounded magnitude, so
   |v − w x y| ≤ u |v| + u |a y| ≤ (2 + u) u |v|.
+
+[Compensated blocks and mapped column products](../../c/src/reduce.c)
+request FMA and baseline versions on x86-64 with glibc and GCC 8 or
+later. A capable CPU can use hardware FMA for the explicit residual.
+Both versions use the same four-lane block order and acceptance test.
+The [R](../../r/configure) and [Python](../../python/meson.build) builds
+disable automatic contraction when supported. Otherwise
+`xtx_rounded_product` stores the product as a volatile double before
+forming the residual. The argument above requires a correctly rounded
+`fma` on every path, including library implementations.
 
 The same merge combines contributions, lanes, blocks, workers and
 levels of a factor. TwoSum gives H and h with H + h = H₁ + H₂ exactly.
@@ -165,8 +218,9 @@ from its original operands into a fresh tile sum. For m rows per tile
 and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
 more for combining them. This counts both worker-local and final merges,
 since adding a first tile to zero is exact. Updating the same accumulator
-with `beta = 1` would not establish that bound. The allowance for possible
-underflow remains n times the smallest normal value.
+with `beta = 1` would not establish that bound. The weighted path allows
+n times the smallest normal value for possible underflow. Unweighted
+BLAS products rely on range checks before multiplication.
 
 For 20,000 rows and 128 columns, m = 500 and b = 40. The longest path
 uses at most 541 rounding steps. The column norms and the acceptance
