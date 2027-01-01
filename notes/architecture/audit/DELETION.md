@@ -1,23 +1,26 @@
 # What the consolidation removed
 
-At `2c1d2930`, XtX has **1,662 fewer maintained production lines than
-main** and **1,692 more** than at the start of the metadata work. The
+At `b70041bd`, XtX has **1,605 fewer maintained production lines than
+main** and **1,749 more** than at the start of the metadata work. The
 largest deletions came from retiring block capture and separate local
 grouped sums. Both bindings gained code for ownership, groups and
 direct blocks.
 
 ## Source count
 
-| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `2c1d2930` | Δ vs main | Δ vs start |
+Main is the 31 December 2026 snapshot. The metadata baseline and
+reviewed revision both date to 1 January 2027.
+
+| Maintained code | Main `4f94fb5e` | Start `3d540ce7` | `b70041bd` | Δ vs main | Δ vs start |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| C core | 19,624 | 18,783 | 18,998 | −626 | +215 |
-| R and native binding | 24,520 | 22,673 | 23,508 | −1,012 | +835 |
-| Python and native binding | 16,140 | 15,474 | 16,116 | −24 | +642 |
-| **Total** | **60,284** | **56,930** | **58,622** | **−1,662** | **+1,692** |
+| C core | 19,624 | 18,783 | 19,018 | −606 | +235 |
+| R and native binding | 24,520 | 22,673 | 23,486 | −1,034 | +813 |
+| Python and native binding | 16,140 | 15,474 | 16,175 | +35 | +701 |
+| **Total** | **60,284** | **56,930** | **58,679** | **−1,605** | **+1,749** |
 
 Direct tree comparisons with `git diff --no-renames --numstat` give
-12,863 additions and 14,525 deletions against main, or 4,213 additions
-and 2,521 deletions against the start. The [inventory](inventory.py)
+13,018 additions and 14,623 deletions against main, or 4,392 additions
+and 2,643 deletions against the start. The [inventory](inventory.py)
 counts physical lines including comments in `.c`, `.h`, `.R` and `.py`
 files immediately under `c/src`, `c/include`, `r/R`, `r/src`,
 `r/inst/include` and `python/src/XtX`. Nested synchronized copies, tests,
@@ -26,18 +29,25 @@ benchmarks and separate documentation files are outside the count.
 Nine deleted capture and planning files account for 5,069 lines on main.
 The C fusion scheduler contributed 1,459, R's two fuse and three graph
 files 2,276 and Python's recording, graph and compressed graph files
-1,334.
-Their replacements also cost code. [reduce.c](../../../c/src/reduce.c)
-now contains 1,851 lines. Since the start, the R and Python block
-constructor files grew by 358 and 245 lines respectively. The two
+1,334. Their replacements also cost code.
+[reduce.c](../../../c/src/reduce.c) now contains 1,856 lines.
+Since the start, the R and Python block constructor files grew by
+358 and 245 lines respectively. The two
 selected-projection commits (`04239e12` and `6921e18c`) removed a net
 92 lines across the core and bindings.
 
-The previous count at `6921e18c` was 59,082. The branch shed 460 lines
-since then. In particular, `1d3b7a22` removed `c/src/gsum.c`, the plain
-matrix sum in `groups.c` and the corresponding host routes (622 lines
-net). Scheduling dense scores by column or row in `7ac8273d` added
-93 lines net. These commit counts use the same file set.
+From `6921e18c` to `2c1d2930` the count fell by 460 to 58,622.
+Removing `c/src/gsum.c`, the plain matrix sum in `groups.c` and their
+host routes saved 622 lines net (`1d3b7a22`). Scheduling dense scores
+by column or row added 93 (`7ac8273d`).
+
+From `2c1d2930` to `b70041bd` the count grew by 57 lines. Embedded
+help accounts for 46 (`2201b9bf`, `70487661`). Checking column totals
+and recovering finite means added 19 (`15623752`). Converting one R
+column at a time and sharing the missing-value code added six (`a449e01e`).
+Reading sparse row selections directly saved 19 (`d7f4152f`). Sharing
+a group check within a call added five (`58be58bb`). All changes are
+net counts.
 
 ## Where execution is shared
 
@@ -55,11 +65,23 @@ net). Scheduling dense scores by column or row in `7ac8273d` added
   `grouped_score` weighs the cost of splitting rows and merging totals
   against assigning whole columns to workers.
   Both use the same checked accumulator. Computed responses and uncertain
-  column results go through the row program.
+  column results go through the row program. A completed range check
+  of the [shared group codes](../metadata/PROBES.md#checking-shared-group-codes)
+  covers later outputs and retries within that call only.
+- **Sparse weights in R.** For `crossprod(W, X)`,
+  [R](../../../r/R/algebra.R) uses the columns of sparse `W` as groups.
+  The reducer reads the row of `X` selected by each stored entry. One
+  checked dot per result replaces the sum of rounded layers and the
+  separate dense route for frequently selected rows. A stored zero
+  multiplies its row. An absent entry skips it. Host-only designs
+  need one source column at a time.
 - **Grouped accuracy.** Local sums, means and indicator products keep
   membership, labels and group order. A group with `2^60, 1, -2^60` sums
   to 1. A separately supplied weight stays in the dot product. Explicit
-  scaling rounds each entry first. See the [arithmetic contract](../ARITHMETIC.md#grouped-sums-and-means).
+  scaling rounds each entry first. If a total overflows, unweighted
+  means retry with a common power of two applied to the contributions
+  and count. Only cells with an infinite total and finite retry change.
+  See the [arithmetic contract](../ARITHMETIC.md#grouped-sums-and-means).
 - **Ownership.** Local bindings check dimensions and row alignment for
   all designs. They snapshot the inputs needed by any result across both
   stages, even if a call requests fewer outputs. Private columns can be

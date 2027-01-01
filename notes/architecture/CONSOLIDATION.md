@@ -1,11 +1,12 @@
 # How much simpler is XtX?
 
-At `2c1d2930`, ordinary calls and prepared functions share the local
+At `b70041bd`, ordinary calls and prepared functions share the local
 reducer. The old block capture, fusion scheduler and separate local
 grouped sums have gone. The [source audit](audit/DELETION.md) counts
-58,622 maintained production lines, down 1,662 from main (`4f94fb5e`)
-and up 1,692 since `3d540ce7`. It counts C, R and Python sources and
-bindings once, including comments and excluding synchronized copies.
+58,679 maintained production lines, down 1,605 from the 31 December
+2026 main snapshot (`4f94fb5e`) and up 1,749 from the 1 January 2027
+metadata baseline (`3d540ce7`). It counts C, R and Python sources and
+bindings once, including embedded help and excluding synchronized copies.
 
 ## One local grouped reduction
 
@@ -19,13 +20,21 @@ for a group containing `2^60, 1, -2^60`.
 Removing `gsum.c` and its host routes in `1d3b7a22` put the decision in
 [reduce.c](../../c/src/reduce.c). Since `7ac8273d`, eligible dense scores
 can split by rows or whole columns. Both use the same checked arithmetic.
-SQL aggregation, sparse crosstabs and variance have separate rules.
+A [completed membership check](metadata/PROBES.md#checking-shared-group-codes)
+covers further scores and retries in that call.
+
+R also uses this reduction for `crossprod(W, X)` with sparse `W`. Each
+stored weight selects a row and each column defines a group. This
+removes a separate decision about which rows to expand. In both hosts,
+unweighted means can recover from overflow by scaling the sum and count
+together. SQL aggregation, sparse crosstabs and variance have separate
+rules.
 
 ## Earlier experiment through `a6159ccc`
 
-The measurements and checks below describe the draft while it still
-included block capture. The [following round](PLANNER.md) removed the
-separate recipe compiler and made the projection optional.
+The measurements and checks below describe the 31 December 2026 draft
+while it still included block capture. The [following round](PLANNER.md)
+removed the separate recipe compiler and made the projection optional.
 
 ### What we removed
 
@@ -70,8 +79,9 @@ reductions.
 
 Counting maintained C, R, Python, bindings and build changes once, this
 round since `b9789929` added 225 lines and removed 243. Across the whole
-draft from `bcdb4323` the counts are 1,732 and 369, a net increase of
-1,363 lines. Generated copies of the core, tests and evidence are excluded.
+draft from `bcdb4323` (30 December 2026) the counts are 1,732 and 369,
+a net increase of 1,363 lines. Generated copies of the core, tests and
+evidence are excluded.
 The numerical fix consumed most of this round's reduction in lines.
 The major remaining costs are two host translators and the existing
 block capture and planning code.
