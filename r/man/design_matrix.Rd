@@ -123,9 +123,10 @@ section Options of \link{XtX-package}.
 }
 \section{Storage in memory}{
 
-XtX keeps private copies of model-frame vectors. A matrix or matrix-valued
-term can share storage with its source. An in-place change to that source
-can affect later products. Keep it stable during each call.
+XtX keeps private copies of model-frame vectors. A matrix or row scale
+can share storage with its source. This includes matrix-valued terms
+and matrices supplied to \code{cbind()}. An in-place change to a shared source can
+affect later products. Keep each source stable during a call.
 
 A local QR factorization, \code{\link[=gram_operator]{gram_operator()}} or \code{\link[=design_prepare]{design_prepare()}} keeps
 the values it needs for future calls. It can share private columns and
@@ -283,7 +284,7 @@ With a formula, the design is learned from the remote data, as
 \itemize{
 \item Levels: those of an \code{ENUM} column (a factor in R) are its declared
 levels; those of a character column are its distinct values in the rows
-used, sorted as \code{\link[=factor]{factor()}} sorts them in R (not by SQL collation).
+used, sorted as \code{\link[base:factor]{base::factor()}} sorts them in R.
 Logical columns are factors with levels \code{FALSE} and \code{TRUE}.
 \item Rows: rows with a missing value (SQL \code{NULL}, or \code{NaN}) in any model
 variable, response included, are dropped, as \code{\link[stats:na.omit]{stats::na.omit()}} drops

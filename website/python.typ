@@ -81,6 +81,8 @@ If the formula calls functions of your own, pass them again: `get_model_matrix(n
 
 *Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] wraps a dense numeric matrix and returns an existing design unchanged. If you have group codes and numeric columns, #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] can build a compact design. See #link("#columns-from-groups")[Columns from groups].
 
+*Sharing data.* Formula designs store their own numeric columns. `from_array()` can borrow a column-major `float64` matrix, and `from_blocks()` can borrow contiguous `float64` vectors. Changes to borrowed values can affect later products. Leave the arrays unchanged during a calculation. To share a stable snapshot across prepared functions, use #link("reference/python/XtX.design_own.html")[`XtX.design_own()`].
+
 == Data frames
 
 formulaic reads data frames with #link("https://narwhals-dev.github.io/narwhals/")[Narwhals]. The data decide where the rows stay:
@@ -200,11 +202,14 @@ The key names one variable of the data or several, as `["firm", "educ"]`, or hol
   [`g.T @ (w * D)`], [weighted sums],
   [`g @ values`], [the value of its group for each row],
   [`g1.T @ g2`], [the number of rows of each pair of groups, sparse],
+  [`g1.T @ (w * g2)`], [the sum of weights for each pair of groups, sparse],
   [`g.counts`], [the number of rows of each group],
   [`g.levels`, `g.codes`, `g.G`], [the groups, the number of the group of each row (from 1), how many groups],
 )
 
-Groups are sorted: numbers by value, and text with upper case before lower case. `design_groups()` keeps the order of the categories of a categorical, while a categorical given as `by` is sorted by value. A missing key is an error, in a grouping and in `by`.
+By default, XtX sorts numeric keys by value and text with upper case before lower case. `design_groups()` keeps the category order of a categorical, while a categorical passed directly to `by` is sorted by value. Supply keys in the same row order as the design. Labeled indexes must agree.
+
+Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels=g.levels` to `design_groups()`. Missing and unknown keys then get code 0. Looking up group values gives `NaN` for those rows. Exclude them before computing group sums.
 
 To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 

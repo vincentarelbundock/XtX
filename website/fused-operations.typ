@@ -102,11 +102,12 @@ run(b = c(35, -5), outputs = "loss")
 
 bind <- design_compile(objective, fixed = "y")
 owned <- design_own(A, fixed = data)
-by_cyl <- bind(owned, by = mtcars$cyl)
+cyl <- design_groups(A, mtcars$cyl)
+by_cyl <- bind(owned, by = cyl)
 by_cyl(b = c(35, -5), outputs = "score")
 
 finish <- function(score) list(G = crossprod(score))
-clustered <- bind(owned, by = mtcars$cyl, then = finish)
+clustered <- bind(owned, by = cyl, then = finish)
 design_explain(clustered)
 clustered(b = c(35, -5))$G
 ```
@@ -132,26 +133,29 @@ run(b=[35., -5.], outputs="loss")
 
 plan = XtX.design_compile(objective, fixed="y")
 owned = XtX.design_own(A, fixed=data)
-by_cyl = plan.bind(owned, by=np.array([6, 6, 4, 6]))
+cyl = XtX.design_groups(A, np.array([6, 6, 4, 6]))
+by_cyl = plan.bind(owned, by=cyl)
 by_cyl(b=[35., -5.], outputs="score")
 
 def finish(score):
     return dict(G=score.T @ score)
 
-clustered = plan.bind(owned, by=np.array([6, 6, 4, 6]), then=finish)
+clustered = plan.bind(owned, by=cyl, then=finish)
 XtX.design_explain(clustered)
 clustered(b=[35., -5.])["G"]
 ```
   ]
 ]
 
-`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. A local binding takes a snapshot. If your design borrows a matrix that can change, each new binding must copy it again.
+`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. For local data, bind a numeric matrix or a plain, unscaled design. The binding takes a snapshot. It can share immutable columns and copies borrowed values it needs.
 
 When several functions use the same local data, call `design_own()` once. Pass the saved snapshot to `design_prepare()` or a compiled function. It keeps its own values even if you change the original matrix. Each function must use the saved input names. You can add other fixed inputs at binding time and choose different groups.
 
-For a DuckDB design, supply a column name such as `"mpg"` and keep the source available. Pass changing row inputs by declaring their names in `rows` and supplying their values at each call.
+Declare changing row inputs in `rows` and supply them at each call. With DuckDB, use source columns for fixed and changing inputs and keep the source available.
 
-With `by`, the result includes sorted `keys` and one row per group. With `then`, the argument names identify the grouped sums or scores needed for the final cross-products. Here `G` is the sum of the outer products of the group scores. The result contains just `G`.
+With `by`, the result includes `keys` and one row per group. In memory, pass one key per row or reuse a grouping as above. A grouping preserves its level order, including empty groups. For several keys, Python returns tuples and R returns a data frame. In Python, use `by=XtX.design_groups(D, "firm")` for a local design with a firm variable. Use `by="firm"` for a DuckDB design.
+
+With `then`, the argument names identify the grouped sums or scores needed for the final cross-products. Here `G` is the sum of the outer products of the group scores. The result contains just `G`.
 
 To inspect a calculation without executing a query, use `design_explain(run, outputs = "loss")` or `XtX.design_explain(run, outputs="loss")`. Omit `outputs` to inspect all results. The description reports the backend, grouping, number of stages, result names and final reductions. The clustered calculation has two stages.
 

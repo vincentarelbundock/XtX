@@ -27,10 +27,12 @@
 #' * `crossprod(x, x * w)` computes `X'WX` with `W = diag(w)`. Use
 #'   `crossprod(x, y * w)` for `X'WY`. Both expressions also work on
 #'   ordinary matrices. Supply one numeric weight per row, of either sign.
-#'   For designs, the named argument `weights = w` also applies row weights.
-#'   `crossprod(x, w)` computes `t(X) %*% w`. If `y` combines two designs,
-#'   scaling its parts separately can change rounding. [design_prepare()]
-#'   can compute several products together.
+#'   For designs, `crossprod(x, y, weights = w)` applies `w` to the product
+#'   of the two entries. In memory, if one design has more row scales than
+#'   the other and `weights` is omitted, XtX can use the last scale on that
+#'   side as a weight. This can avoid overflow from forming `y * w` first.
+#'   `crossprod(x, w)` computes `t(X) %*% w`.
+#'   [design_prepare()] can compute several products together.
 #' * `crossprod(x[, i], x[, j], weights = w)` computes a block of `X'WX`.
 #'   In memory XtX computes the requested column pairs directly, keeping
 #'   the order and repeats in `i` and `j`. On a remote design it selects
@@ -88,26 +90,31 @@
 #' designs with the same rows and columns:
 #' * `s * D`, `D * s`, `D / s` and `-D`: scale the rows of `D` by `s`, a
 #'   number, or a vector or a matrix of one column with one value per row,
-#'   such as `exp(D %*% b) * D`.
+#'   such as `exp(D %*% b) * D`. In memory, `D / s` uses the scale `1 / s`.
 #' * `D1 + D2` and `D1 - D2`: add or subtract two designs.
 #'
 #' This covers the Jacobians of delta-method standard errors: `dmu * D` for
 #' predictions with a link, `dmu1 * D1 - dmu0 * D0` for a comparison
 #' between two counterfactual data sets, and weighted designs such as
-#' `w * D` in `crossprod(D, w * D)`. Scales are combined before any product
-#' is taken: `as.matrix(s2 * (s1 * D))` is `(s2 * s1) * as.matrix(D)`. A
-#' result that would combine more than two designs is an error.
+#' `w * D` in `crossprod(D, w * D)`. Combining more than two designs is an error.
+#'
+#' In memory, `as.matrix(s2 * (s1 * D))` applies each scale in order, as in
+#' `s2 * (s1 * as.matrix(D))`. In `s * (D1 - D2)`, the subtraction comes
+#' first. Changing the order can change rounding or cause overflow.
+#' A design can share a scale vector with its source. See *Storage in memory*
+#' in [design_matrix()].
 #'
 #' With a divisor `S` of the same dimensions and more than one column,
 #' `D / S` divides each entry by the corresponding entry of `S`. This returns
 #' a matrix in memory or columns on a database.
 #'
 #' @section Subsets:
-#' `x[i, ]` keeps the rows `i`: the factor codes and numeric variables of
-#' those rows are copied, and the result is a design. For a design built by
-#' applying a plan to new data, `design_matrix(plan, data)[i, ]` is
-#' identical to `design_matrix(plan, data[i, ])`. Scaled rows and
-#' combinations of two designs keep their scales for the selected rows.
+#' In memory, `x[i, ]` copies the selected rows of the factor codes and
+#' numeric variables into a design. It keeps the computed values of terms
+#' such as `I(cumsum(x))`. Rebuilding on the selected data would recompute
+#' them. Scaled designs and combinations keep the scales of the selected rows.
+#' For grouping and prepared calculations, make the selection once and reuse
+#' it. Separate selections of the same design count as different views.
 #' `i` can be positive integers (repeats allowed), negative integers or a
 #' logical vector, without missing values. Rows of a remote design have no
 #' order: they are selected by a logical remote column or a `DBI::SQL()`
@@ -378,9 +385,11 @@
 #' @section Matrices of columns:
 #' `Z <- cbind(D, y)` adds a column to a design. In memory, bind
 #' designs, numeric or logical vectors and matrices in the same row order.
-#' A scalar supplies a constant column. The result is a design. Factor
-#' codes and contrasts can stay compact alongside numeric columns, even
-#' when selections repeat or reorder columns. For example,
+#' `cbind()` matches rows by position and can share storage with a matrix
+#' input (see *Storage in memory* in [design_matrix()]). A scalar supplies
+#' a constant column. The result is a design. Factor codes and contrasts
+#' can stay compact alongside numeric columns, even when selections repeat
+#' or reorder columns. For example,
 #' `crossprod(Z, Z * w)` includes the products with the new column.
 #' Keep the original formula design to apply its coding to new data.
 #'
@@ -398,8 +407,9 @@
 #' * `Z %*% B`, `tcrossprod(Z, B)`, `rowSums(Z)`, `rowMeans(Z)` and
 #'   arithmetic are remote columns; `Z[, j]` selects columns by number or by
 #'   name.
-#' * `D - Z` and `D + Z` are the columns of the design minus or plus `Z`
-#'   (in memory a matrix; also with a vector, one value per row).
+#' * `D - Z` and `D + Z` give the differences and sums of the columns.
+#'   In memory, two designs with matching columns give a design. Combining
+#'   a design with a numeric matrix or vector gives a matrix.
 #'
 #' With `g <- design_groups(D, "firm")`, one step of a within transformation
 #' is `Z - g %*% design_statistic(Z, "mean", by = g)`. A remote column is
@@ -445,10 +455,13 @@
 #' that record (that of a fitted model, or of a model frame) is checked
 #' instead: a variable whose values in the design the inputs do not give is
 #' an error, but a value in the environment that gives them by coincidence
-#' (`w` with `x` all 0) is taken for the column. Interactions follow their variables. The other
-#' variables are shared, not copied, so designs of the same model at many
-#' values of a few variables (counterfactual predictions over a grid, say)
-#' cost little more than the products with them.
+#' (`w` with `x` all 0) is taken for the column. Interactions follow their
+#' variables.
+#'
+#' `within()` evaluates assignments on a temporary copy of the variables.
+#' The result can share unchanged columns with the original design and keeps
+#' its row order. To change raw integer group codes, rebuild the block with
+#' [design_blocks()].
 #'
 #' @section Storing a column:
 #' `with(D, expr, project = TRUE)` assigns the expression a name inside a

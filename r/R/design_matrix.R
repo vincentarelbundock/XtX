@@ -76,9 +76,10 @@
 #'   to the training data.
 #'
 #' @section Storage in memory:
-#' XtX keeps private copies of model-frame vectors. A matrix or matrix-valued
-#' term can share storage with its source. An in-place change to that source
-#' can affect later products. Keep it stable during each call.
+#' XtX keeps private copies of model-frame vectors. A matrix or row scale
+#' can share storage with its source. This includes matrix-valued terms
+#' and matrices supplied to `cbind()`. An in-place change to a shared source can
+#' affect later products. Keep each source stable during a call.
 #'
 #' A local QR factorization, [gram_operator()] or [design_prepare()] keeps
 #' the values it needs for future calls. It can share private columns and
@@ -240,7 +241,7 @@
 #' `design_matrix(formula, data)` learns it from a data frame:
 #' * Levels: those of an `ENUM` column (a factor in R) are its declared
 #'   levels; those of a character column are its distinct values in the rows
-#'   used, sorted as [factor()] sorts them in R (not by SQL collation).
+#'   used, sorted as [base::factor()] sorts them in R.
 #'   Logical columns are factors with levels `FALSE` and `TRUE`.
 #' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
 #'   variable, response included, are dropped, as [stats::na.omit()] drops

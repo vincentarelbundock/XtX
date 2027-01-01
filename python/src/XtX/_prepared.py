@@ -597,7 +597,9 @@ class _OwnedRows(_LiveBinding):
 def design_own(X, fixed=None):
     """Snapshot local designs and fixed columns once for several evaluators.
 
-    Supply a numeric matrix, a local design or a mapping of names to them.
+    Supply a two-dimensional NumPy array, a plain, unscaled local design
+    or a mapping of names to them. For a column selection or a combination
+    of designs, use ``np.asarray`` to supply its dense matrix.
     Optional fixed inputs map names to numeric vectors of the same length.
     Immutable design columns are shared. Borrowed arrays are copied once per input.
     Pass the result as ``X`` to :func:`design_prepare` or a compiled plan's
@@ -631,7 +633,7 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
     fun : function
         A source-defined function returning named reductions.
     X : ndarray, Design, RemoteDesign or mapping
-        Plain numeric matrices or unscaled local designs, or DuckDB designs
+        Two-dimensional numeric arrays, plain unscaled local designs, or DuckDB designs
         with the same connection, source and rows. A design_own snapshot
         can be reused across bindings.
     fixed : mapping, optional

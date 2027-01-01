@@ -13,8 +13,9 @@
 #'   `design_prepare()` or `design_own()`, a named list of their values.
 #' @param rows Names of row inputs supplied at each evaluation.
 #' @param X A numeric matrix, an unscaled local design from [design_matrix()]
-#'   or [design_blocks()], or a DuckDB design. For several designs, use a
-#'   named list with the same rows in the same order in each design.
+#'   or [design_blocks()], or a DuckDB design. Convert a local column subset
+#'   to a matrix with `as.matrix(X[, j])` before binding. For several designs,
+#'   use a named list with the same rows in the same order in each design.
 #'   DuckDB designs must share a connection and source. Use only local inputs
 #'   in `design_own()`. A binding or `design_prepare()` also accepts its result.
 #' @param by One nonmissing grouping key per row, an unweighted local
@@ -25,17 +26,22 @@
 #' @details
 #' Declare each function argument once. For a single design in
 #' `design_prepare()`, name the argument `X`. Use numeric vectors with one
-#' value per row for fixed and changing row inputs. XtX takes a snapshot
-#' of local designs and fixed inputs. For DuckDB, use numeric source
-#' column names or simple column references and keep the source available.
+#' value per row for fixed and changing row inputs. For DuckDB, use numeric
+#' source column names or simple column references and keep the source available.
 #'
-#' A local binding can share private design columns. It copies borrowed
-#' values and fixed inputs. To reuse one snapshot across several functions,
-#' call `design_own()` once and pass the result as `X` to each binding.
+#' A local binding takes a snapshot of the designs and fixed inputs needed
+#' by any result. It can share private design columns and copies borrowed
+#' values. To reuse a snapshot across functions, call `design_own()` once
+#' and pass the result as `X` to each binding.
 #' You can supply additional fixed inputs under new names and choose a
 #' different `by` at each binding.
 #' Each function must declare all supplied designs and fixed inputs.
-#' Arithmetic and finite values are checked for the requested results.
+#'
+#' Binding checks the dimensions and row alignment of all local designs.
+#' For each design used by any result, it also checks that values are finite
+#' and within the supported range. `design_own()` checks all designs.
+#' At evaluation, `outputs` determines which row inputs and arithmetic XtX
+#' checks for finite values.
 #'
 #' Form row vectors with `as.vector(X %*% b)` or `drop(X %*% b)`, arithmetic,
 #' `<`, `exp`, `log`, `expm1`, `log1p`, `sqrt`, `abs`, `pmax` or `plogis`.

@@ -85,7 +85,8 @@ for its groups. The operators of base R work directly on the codes.
 \itemize{
 \item \code{design_statistic(x, "sum", by = g)}, or \code{crossprod(g, x)}: the sums of
 the columns of \code{x} (a design, without forming it, or columns) within
-each group, a \verb{G x k} matrix (one query remotely); \code{"mean"} for means.
+each group, a \verb{G x k} matrix. Rounding can differ in memory when large
+terms cancel. Use \code{"mean"} for means.
 \item \code{g \%*\% values}: the value of its group in each row. The within
 (demeaning) transformation of a column is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
@@ -133,13 +134,12 @@ session instead, as \code{\link[=rowsum]{rowsum()}} does.
 
 \section{Missing keys}{
 
-Every row of the design must have a group: a key with a missing value
-(\code{NA} or \code{NaN} in memory, SQL \code{NULL} or \code{NaN} remotely) in a row of the
-design is an error, on both backends, also in products of groupings.
-Select the rows first: for a remote design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
-the rows with a key. Missing values in the \emph{columns} are kept: as
-\code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a
-group with a missing value.
+By default every row needs a key. Missing keys (\code{NA} or \code{NaN} in memory,
+SQL \code{NULL} or \code{NaN} remotely) are errors. Select the rows with a key
+first, for example \code{D[DBI::SQL("k IS NOT NULL"), ]} on a database.
+With explicit \code{levels}, unmatched or missing keys are allowed for lookups
+only. Missing values in the columns being summed propagate within each
+group, as in \code{\link[=rowsum]{rowsum()}}.
 }
 
 \section{Rows, designs and backends}{
@@ -183,13 +183,14 @@ per group for several columns (a matrix or data frame with \code{G} rows),
 in code order. The within (demeaning) transformation of a column \code{y} is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
 \item \code{crossprod(g, x)}: the sums of the columns of \code{x} within each group, a
-\verb{G x k} matrix, as \code{design_statistic(x, "sum", by = g)} (\code{x} a design
-or columns).
+\verb{G x k} matrix (\code{x} a design or columns). In memory the product checks
+for cancellation and can recover small residuals lost by the ordered
+sums in \code{design_statistic(x, "sum", by = g)}.
 \item \code{crossprod(g1, g2)}: the number of rows in each pair of groups, a sparse
 \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} (pairs with no row are not
-stored). \code{g1} is nested in \code{g2} (each group of \code{g1} lies within one
-group of \code{g2}) when it has \code{G1} non-zero entries:
-\code{length(crossprod(g1, g2)@x) == g1$G}.
+stored). To check whether each observed group of \code{g1} lies within one
+group of \code{g2}, use \code{design_statistic(g1, "nested", by = g2)}. This
+ignores empty levels.
 \item \code{w * g} (or \code{g * w}): the grouping with weights \code{w}, one value per row
 (a numeric vector in memory, a remote column remotely), for
 \code{crossprod()}: \code{crossprod(w * g, x)} is the weighted sums

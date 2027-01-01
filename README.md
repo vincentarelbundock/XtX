@@ -1,6 +1,8 @@
 # XtX
 
-`XtX` computes with the model matrix of a formula without building it: cross-products, predictions and their standard errors, sums by group, least squares. A design keeps the factor codes, the numeric variables and the contrasts, and the results are computed from them. The data can be a data frame, Parquet files or a database table. The dense matrix, when you ask for it, is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python. Products and sums agree with the dense computation up to floating point rounding.
+`XtX` computes cross-products, predictions and their standard errors, grouped sums and least squares without building a dense model matrix. It works directly with factor codes, numeric variables and contrasts from a data frame, Parquet files or a database table. When you request the dense matrix, it is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python.
+
+Local products can recover small values lost to cancellation and finite answers lost to intermediate overflow. Rounding can differ from dense calculations. Database results also depend on the order in which rows are summed.
 
 The R and Python packages share the same C code (`c/`). Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/XtX>
 
@@ -111,8 +113,18 @@ trial = evaluate(b=beta, outputs="loss")
 
 `design_prepare()` binds a function to one dataset. Use `design_compile()`
 to bind the same function to different datasets, including DuckDB tables.
-When several functions share a local matrix, pass `design_own(X)` to the
-bindings to copy and validate that matrix once.
+
+R keeps private copies of model-frame vectors. Python stores formula
+columns in immutable buffers. R matrices and row scales, and NumPy arrays
+passed to `XtX.from_array()` or `XtX.from_blocks()`, can share storage
+with the design. Changing a shared input in place can affect later products.
+Keep it stable during each call.
+
+A local binding takes a snapshot. It shares private columns when possible
+and copies borrowed values. To share one snapshot across functions, run
+`owned <- design_own(X)` in R or `owned = XtX.design_own(X)` in Python
+once and pass `owned` to each binding.
+
 For one-off calculations, use ordinary algebra. To inspect a prepared
 function without running it, call `design_explain(evaluate)` in R or
 `XtX.design_explain(evaluate)` in Python. See

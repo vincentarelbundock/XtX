@@ -33,6 +33,7 @@ With $n$ rows and $p$ columns, the full matrix takes $n p^2$ products, or about 
   #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
+options(xtx.threads = 1)
 dat <- data.frame(
     x1 = c(1, 2, 0, 3), x2 = c(2, 1, 3, 1),
     x3 = c(2, 0, 1, 1), y = c(1, 3, 2, 1)
@@ -48,6 +49,7 @@ import pandas as pd
 import XtX
 from formulaic import model_matrix
 
+XtX.options(threads=1)
 dat = pd.DataFrame({
     "x1": [1., 2, 0, 3], "x2": [2., 1, 3, 1],
     "x3": [2., 0, 1, 1], "y": [1., 3, 2, 1],
@@ -64,25 +66,34 @@ $X^top X$ and $X^top y$ are different sums, but they use the same rows of $X$. A
 
 #animation("crossprod-reuse.html", "one pass over the rows fills two cross-products, and the diagonal is copied from the first")
 
-`design_fuse()` looks for such savings in a block of code:
+To repeat this calculation on several datasets, compile a function that returns both products. Bind it to each dataset in turn. There is no coefficient vector here, so set `coefficients` to `NULL` in R or `None` in Python.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-design_fuse({
-    G <- crossprod(X)
-    list(gram = G, response = crossprod(X, dat$y), squares = diag(G))
-})
+products <- function(X, y) {
+    list(gram = crossprod(X), response = crossprod(X, y))
+}
+bind <- design_compile(products, coefficients = NULL, fixed = "y")
+run <- bind(X, fixed = list(y = dat$y))
+out <- run()
+diag(out$gram)
 ```
   ]
   #calepin.elements.tab("Python")[
+Save this code with the first example in a Python file so XtX can inspect the function.
+
 ```python
-with XtX.design_fuse() as out:
-    G = X.T @ X
-    out.output(gram=G, response=X.T @ dat["y"].to_numpy(), squares=np.diag(G))
-dict(out)
+#| eval: false
+def products(X, y):
+    return dict(gram=X.T @ X, response=X.T @ y)
+
+plan = XtX.design_compile(products, coefficients=None, fixed="y")
+run = plan.bind(X, fixed={"y": dat["y"].to_numpy()})
+out = run()
+print(np.diag(out["gram"]))
 ```
   ]
 ]
 
-The animation shows the principle. XtX shares a pass when its kernels allow it, and otherwise computes the products one by one, with the same results up to rounding. See #link("fused-operations.html")[Fused operations] for what a block can share, in memory and in a database.
+XtX can share a pass when the two products use compatible kernels. Either way, reading the diagonal of the finished matrix costs no extra sums. See #link("fused-operations.html")[Fused operations] for examples in memory and in a database.

@@ -346,10 +346,12 @@ forming either.
 \item \code{crossprod(x, x * w)} computes \verb{X'WX} with \code{W = diag(w)}. Use
 \code{crossprod(x, y * w)} for \verb{X'WY}. Both expressions also work on
 ordinary matrices. Supply one numeric weight per row, of either sign.
-For designs, the named argument \code{weights = w} also applies row weights.
-\code{crossprod(x, w)} computes \code{t(X) \%*\% w}. If \code{y} combines two designs,
-scaling its parts separately can change rounding. \code{\link[=design_prepare]{design_prepare()}}
-can compute several products together.
+For designs, \code{crossprod(x, y, weights = w)} applies \code{w} to the product
+of the two entries. In memory, if one design has more row scales than
+the other and \code{weights} is omitted, XtX can use the last scale on that
+side as a weight. This can avoid overflow from forming \code{y * w} first.
+\code{crossprod(x, w)} computes \code{t(X) \%*\% w}.
+\code{\link[=design_prepare]{design_prepare()}} can compute several products together.
 \item \code{crossprod(x[, i], x[, j], weights = w)} computes a block of \verb{X'WX}.
 In memory XtX computes the requested column pairs directly, keeping
 the order and repeats in \code{i} and \code{j}. On a remote design it selects
@@ -411,16 +413,20 @@ designs with the same rows and columns:
 \itemize{
 \item \code{s * D}, \code{D * s}, \code{D / s} and \code{-D}: scale the rows of \code{D} by \code{s}, a
 number, or a vector or a matrix of one column with one value per row,
-such as \code{exp(D \%*\% b) * D}.
+such as \code{exp(D \%*\% b) * D}. In memory, \code{D / s} uses the scale \code{1 / s}.
 \item \code{D1 + D2} and \code{D1 - D2}: add or subtract two designs.
 }
 
 This covers the Jacobians of delta-method standard errors: \code{dmu * D} for
 predictions with a link, \code{dmu1 * D1 - dmu0 * D0} for a comparison
 between two counterfactual data sets, and weighted designs such as
-\code{w * D} in \code{crossprod(D, w * D)}. Scales are combined before any product
-is taken: \code{as.matrix(s2 * (s1 * D))} is \code{(s2 * s1) * as.matrix(D)}. A
-result that would combine more than two designs is an error.
+\code{w * D} in \code{crossprod(D, w * D)}. Combining more than two designs is an error.
+
+In memory, \code{as.matrix(s2 * (s1 * D))} applies each scale in order, as in
+\code{s2 * (s1 * as.matrix(D))}. In \code{s * (D1 - D2)}, the subtraction comes
+first. Changing the order can change rounding or cause overflow.
+A design can share a scale vector with its source. See \emph{Storage in memory}
+in \code{\link[=design_matrix]{design_matrix()}}.
 
 With a divisor \code{S} of the same dimensions and more than one column,
 \code{D / S} divides each entry by the corresponding entry of \code{S}. This returns
@@ -429,11 +435,12 @@ a matrix in memory or columns on a database.
 
 \section{Subsets}{
 
-\code{x[i, ]} keeps the rows \code{i}: the factor codes and numeric variables of
-those rows are copied, and the result is a design. For a design built by
-applying a plan to new data, \code{design_matrix(plan, data)[i, ]} is
-identical to \code{design_matrix(plan, data[i, ])}. Scaled rows and
-combinations of two designs keep their scales for the selected rows.
+In memory, \code{x[i, ]} copies the selected rows of the factor codes and
+numeric variables into a design. It keeps the computed values of terms
+such as \code{I(cumsum(x))}. Rebuilding on the selected data would recompute
+them. Scaled designs and combinations keep the scales of the selected rows.
+For grouping and prepared calculations, make the selection once and reuse
+it. Separate selections of the same design count as different views.
 \code{i} can be positive integers (repeats allowed), negative integers or a
 logical vector, without missing values. Rows of a remote design have no
 order: they are selected by a logical remote column or a \code{DBI::SQL()}
@@ -719,9 +726,11 @@ groups and weighted, in one query.
 
 \code{Z <- cbind(D, y)} adds a column to a design. In memory, bind
 designs, numeric or logical vectors and matrices in the same row order.
-A scalar supplies a constant column. The result is a design. Factor
-codes and contrasts can stay compact alongside numeric columns, even
-when selections repeat or reorder columns. For example,
+\code{cbind()} matches rows by position and can share storage with a matrix
+input (see \emph{Storage in memory} in \code{\link[=design_matrix]{design_matrix()}}). A scalar supplies
+a constant column. The result is a design. Factor codes and contrasts
+can stay compact alongside numeric columns, even when selections repeat
+or reorder columns. For example,
 \code{crossprod(Z, Z * w)} includes the products with the new column.
 Keep the original formula design to apply its coding to new data.
 
@@ -740,8 +749,9 @@ in R, one query each. For weights, \code{crossprod(Z, w * Z)}.
 \item \code{Z \%*\% B}, \code{tcrossprod(Z, B)}, \code{rowSums(Z)}, \code{rowMeans(Z)} and
 arithmetic are remote columns; \code{Z[, j]} selects columns by number or by
 name.
-\item \code{D - Z} and \code{D + Z} are the columns of the design minus or plus \code{Z}
-(in memory a matrix; also with a vector, one value per row).
+\item \code{D - Z} and \code{D + Z} give the differences and sums of the columns.
+In memory, two designs with matching columns give a design. Combining
+a design with a numeric matrix or vector gives a matrix.
 }
 
 With \code{g <- design_groups(D, "firm")}, one step of a within transformation
@@ -790,10 +800,13 @@ are inputs, so these are an error when not assigned. A design without
 that record (that of a fitted model, or of a model frame) is checked
 instead: a variable whose values in the design the inputs do not give is
 an error, but a value in the environment that gives them by coincidence
-(\code{w} with \code{x} all 0) is taken for the column. Interactions follow their variables. The other
-variables are shared, not copied, so designs of the same model at many
-values of a few variables (counterfactual predictions over a grid, say)
-cost little more than the products with them.
+(\code{w} with \code{x} all 0) is taken for the column. Interactions follow their
+variables.
+
+\code{within()} evaluates assignments on a temporary copy of the variables.
+The result can share unchanged columns with the original design and keeps
+its row order. To change raw integer group codes, rebuild the block with
+\code{\link[=design_blocks]{design_blocks()}}.
 }
 
 \section{Storing a column}{

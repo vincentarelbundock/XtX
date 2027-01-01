@@ -28,12 +28,18 @@
 #' contains missing values, or if there are no observations.
 #'
 #' @section Weights versus scaling:
-#' Scaling a design changes its data; `weights` weights the statistic. With
-#' `weights = w`, `"sum"` is `sum(w * x)`, the same value as the statistic of
-#' the scaled design `w * D` without `weights`, and `"mean"` is `sum(w * x) /
-#' sum(w)` (within each group; a zero total weight gives `NaN`). So
-#' `design_statistic(w * D, "mean", by = g)` is `sum(w * x) / n_g`, and
-#' `design_statistic(D, "mean", by = g, weights = w)` is `sum(w * x) / sum(w)`.
+#' For `"sum"` and `"mean"`, weights may have either sign. Scaling the design
+#' by `w` and using `weights = w` both give the total `sum(w * x)`, up to
+#' rounding. The means use different divisors within each group.
+#'
+#' * `design_statistic(w * D, "mean", by = g)` divides by the group size.
+#' * `design_statistic(D, "mean", by = g, weights = w)` divides by `sum(w)`.
+#'   In memory, a zero divisor gives `NaN` for a zero total and `Inf` or
+#'   `-Inf` for a nonzero finite total.
+#'
+#' In memory, weighted sums and `crossprod(g, x)` check for cancellation.
+#' An unweighted grouped sum can lose a small residual when adding in row
+#' order. See [design_groups()].
 #'
 #' For `"var"` and `"sd"`, weights are frequencies. They must be finite
 #' nonnegative integers. Zero weights exclude a row, even when its value is
@@ -42,11 +48,10 @@
 #' do not take weights.
 #'
 #' @section Missing values:
-#' Except for `"nobs"`, missing values propagate. A column (of a
-#' group) with a missing value gives `NA`. There is no `na.rm`: replace the
-#' missing values first, with `with(D, ifelse(is.na(v), 0, v))` (see
-#' [design_methods]), and count the values that are present with
-#' `!is.na(v)`. A group without rows has the mean `NaN`.
+#' Missing values can give `NA` or `NaN` in sums and means. A group without
+#' rows has mean `NaN`. Use `"nobs"` to count values that are present.
+#' There is no `na.rm` argument. To replace missing values first, use
+#' `with(D, ifelse(is.na(v), 0, v))` (see [design_methods]).
 #'
 #' @section Grouping diagnostics:
 #' For a grouping `g`, `design_statistic(g, "counts")` gives the number of

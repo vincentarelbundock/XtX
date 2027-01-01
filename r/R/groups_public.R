@@ -23,7 +23,8 @@
 #'
 #' * `design_statistic(x, "sum", by = g)`, or `crossprod(g, x)`: the sums of
 #'   the columns of `x` (a design, without forming it, or columns) within
-#'   each group, a `G x k` matrix (one query remotely); `"mean"` for means.
+#'   each group, a `G x k` matrix. Rounding can differ in memory when large
+#'   terms cancel. Use `"mean"` for means.
 #' * `g %*% values`: the value of its group in each row. The within
 #'   (demeaning) transformation of a column is
 #'   `y - g %*% design_statistic(y, "mean", by = g)`.
@@ -65,13 +66,12 @@
 #' session instead, as [rowsum()] does.
 #'
 #' @section Missing keys:
-#' Every row of the design must have a group: a key with a missing value
-#' (`NA` or `NaN` in memory, SQL `NULL` or `NaN` remotely) in a row of the
-#' design is an error, on both backends, also in products of groupings.
-#' Select the rows first: for a remote design, `D[DBI::SQL("k IS NOT NULL"), ]`; in memory, make the design from
-#' the rows with a key. Missing values in the *columns* are kept: as
-#' [rowsum()] does, `design_statistic(x, "sum", by = g)` gives `NA` for a
-#' group with a missing value.
+#' By default every row needs a key. Missing keys (`NA` or `NaN` in memory,
+#' SQL `NULL` or `NaN` remotely) are errors. Select the rows with a key
+#' first, for example `D[DBI::SQL("k IS NOT NULL"), ]` on a database.
+#' With explicit `levels`, unmatched or missing keys are allowed for lookups
+#' only. Missing values in the columns being summed propagate within each
+#' group, as in [rowsum()].
 #'
 #' @section Rows, designs and backends:
 #' In memory, columns are plain vectors (or matrices) with one value per row
@@ -957,9 +957,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   sums in `design_statistic(x, "sum", by = g)`.
 #' * `crossprod(g1, g2)`: the number of rows in each pair of groups, a sparse
 #'   `G1 x G2` [Matrix::dgCMatrix-class] (pairs with no row are not
-#'   stored). `g1` is nested in `g2` (each group of `g1` lies within one
-#'   group of `g2`) when it has `G1` non-zero entries:
-#'   `length(crossprod(g1, g2)@x) == g1$G`.
+#'   stored). To check whether each observed group of `g1` lies within one
+#'   group of `g2`, use `design_statistic(g1, "nested", by = g2)`. This
+#'   ignores empty levels.
 #' * `w * g` (or `g * w`): the grouping with weights `w`, one value per row
 #'   (a numeric vector in memory, a remote column remotely), for
 #'   `crossprod()`: `crossprod(w * g, x)` is the weighted sums

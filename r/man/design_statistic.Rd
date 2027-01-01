@@ -76,11 +76,19 @@ contains missing values, or if there are no observations.
 
 \section{Weights versus scaling}{
 
-Scaling a design changes its data; \code{weights} weights the statistic. With
-\code{weights = w}, \code{"sum"} is \code{sum(w * x)}, the same value as the statistic of
-the scaled design \code{w * D} without \code{weights}, and \code{"mean"} is \code{sum(w * x) / sum(w)} (within each group; a zero total weight gives \code{NaN}). So
-\code{design_statistic(w * D, "mean", by = g)} is \code{sum(w * x) / n_g}, and
-\code{design_statistic(D, "mean", by = g, weights = w)} is \code{sum(w * x) / sum(w)}.
+For \code{"sum"} and \code{"mean"}, weights may have either sign. Scaling the design
+by \code{w} and using \code{weights = w} both give the total \code{sum(w * x)}, up to
+rounding. The means use different divisors within each group.
+\itemize{
+\item \code{design_statistic(w * D, "mean", by = g)} divides by the group size.
+\item \code{design_statistic(D, "mean", by = g, weights = w)} divides by \code{sum(w)}.
+In memory, a zero divisor gives \code{NaN} for a zero total and \code{Inf} or
+\code{-Inf} for a nonzero finite total.
+}
+
+In memory, weighted sums and \code{crossprod(g, x)} check for cancellation.
+An unweighted grouped sum can lose a small residual when adding in row
+order. See \code{\link[=design_groups]{design_groups()}}.
 
 For \code{"var"} and \code{"sd"}, weights are frequencies. They must be finite
 nonnegative integers. Zero weights exclude a row, even when its value is
@@ -91,11 +99,10 @@ do not take weights.
 
 \section{Missing values}{
 
-Except for \code{"nobs"}, missing values propagate. A column (of a
-group) with a missing value gives \code{NA}. There is no \code{na.rm}: replace the
-missing values first, with \code{with(D, ifelse(is.na(v), 0, v))} (see
-\link{design_methods}), and count the values that are present with
-\code{!is.na(v)}. A group without rows has the mean \code{NaN}.
+Missing values can give \code{NA} or \code{NaN} in sums and means. A group without
+rows has mean \code{NaN}. Use \code{"nobs"} to count values that are present.
+There is no \code{na.rm} argument. To replace missing values first, use
+\code{with(D, ifelse(is.na(v), 0, v))} (see \link{design_methods}).
 }
 
 \section{Grouping diagnostics}{
