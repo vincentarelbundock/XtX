@@ -6,20 +6,7 @@ library(XtX)
 
 # compare numbers to rounding, with NA/NaN in the same places
 close_enough <- function(a, b, tol = 1e-10) {
-    a <- unname(as.matrix(a))
-    b <- unname(as.matrix(b))
-    if (!identical(dim(a), dim(b))) {
-        return(FALSE)
-    }
-    if (!identical(is.na(a), is.na(b))) {
-        return(FALSE)
-    }
-    ok <- !is.na(a)
-    if (!identical(a[ok] == Inf, b[ok] == Inf) || !identical(a[ok] == -Inf, b[ok] == -Inf)) {
-        return(FALSE)
-    }
-    fin <- ok & is.finite(a)
-    isTRUE(all(abs(a[fin] - b[fin]) <= tol * pmax(1, abs(b[fin]))))
+    same_numbers(as.matrix(a), as.matrix(b), tol)
 }
 
 check_design <- function(D, info) {

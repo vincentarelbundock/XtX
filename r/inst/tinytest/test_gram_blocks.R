@@ -13,8 +13,7 @@ near <- function(a, b, tol = 1e-10) expect_equal(unname(a), unname(b), tolerance
 same_na <- function(a, b) {
     a <- unname(a)
     b <- unname(b)
-    expect_identical(is.na(a), is.na(b))
-    expect_identical(is.infinite(a) & !is.na(a), is.infinite(b) & !is.na(b))
+    expect_true(same_numbers(a, b))
     ok <- is.finite(b)
     expect_equal(a[ok], b[ok], tolerance = 1e-10)
 }

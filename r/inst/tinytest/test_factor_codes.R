@@ -1,6 +1,7 @@
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
+source("helpers.R")
 library(XtX)
 
 # A factor made by hand can hold codes that are not those of a level. The
@@ -26,7 +27,8 @@ for (sum in c(FALSE, TRUE)) {
             expect_identical(M[7, !uses], good[7, !uses])
             one <- which(uses)[1:2]
             expect_identical(as.matrix(D[, one]), M[, one])
-            expect_identical(as.vector(is.na(D %*% rep(1, ncol(D)))), as.vector(is.na(M %*% rep(1, ncol(D)))))
+            b <- rep(1, ncol(D))
+            expect_true(same_numbers(D %*% b, M %*% b))
         }
     }
 }

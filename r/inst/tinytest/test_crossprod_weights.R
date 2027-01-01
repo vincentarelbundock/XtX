@@ -208,7 +208,7 @@ wn[c(3, 9, 20)] <- c(NA, Inf, NaN)
 for (obj in list(list(D, X), list(Jc, Xc), list(Dd, X))) {
     Gn <- crossprod(obj[[1L]], weights = wn)
     ref <- crossprod(obj[[2L]], wn * obj[[2L]])
-    expect_identical(unname(is.na(Gn)), unname(is.na(ref)))
+    expect_true(same_numbers(Gn, ref))
     expect_identical(Gn, crossprod(obj[[1L]], wn * obj[[1L]]))
 }
 ## (outside the safe range of a scale, a combination takes the route)

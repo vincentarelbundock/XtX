@@ -294,8 +294,32 @@ xtx_as_number <- function(x) {
     x
 }
 
+## With mixed NA, NaN and infinities, the surviving NaN payload
+## depends on evaluation order, even between colSums(X) and X'1.
+## Recompute only missing cells using the host reduction. Keep all
+## rows together and expand at most one panel and one right column.
+xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = FALSE) {
+    width <- .Call(C_xtx_repair_rows, nrow(x))
+    for (j in seq_len(ncol(out))) {
+        bad <- which(is.na(out[, j]))
+        if (!length(bad)) next
+        if (!is.null(y)) {
+            Y <- if (is.matrix(y)) y[, j, drop = FALSE] else xtx_p_columns(y, j)
+            if (!is.null(weights)) Y <- weights * Y
+        }
+        for (a in seq.int(1L, length(bad), by = width)) {
+            i <- bad[a:min(length(bad), a + width - 1L)]
+            X <- xtx_p_columns(x, i)
+            out[i, j] <- if (is.null(y)) base::colSums(X) else if (reverse) {
+                base::crossprod(Y, X)
+            } else base::crossprod(X, Y)
+        }
+    }
+    out
+}
+
 ## t(X) %*% W: a p x K matrix.
-xtx_crossprod <- function(x, w) {
+xtx_crossprod <- function(x, w, reverse = FALSE, sums = FALSE) {
     n <- nrow(x)
     w <- xtx_as_number(w)
     if (is.matrix(w)) {
@@ -327,7 +351,11 @@ xtx_crossprod <- function(x, w) {
     if (is.null(out)) {
         J <- as_jac(x)
         if (!is.matrix(W)) dim(W) <- c(n, 1L)
-        out <- if (jac_kernel_ok(J)) xtx_crossprod_kernel(J, W) else crossprod(xtx_jac_matrix(J), W)
+        kernel <- jac_kernel_ok(J)
+        out <- if (kernel) xtx_crossprod_kernel(J, W) else crossprod(xtx_jac_matrix(J), W)
+        if ((kernel || sums || reverse) && anyNA(out)) {
+            out <- xtx_missing_reductions(out, x, if (!sums) W, reverse = reverse)
+        }
     }
     dimnames(out) <- list(colnames(x), colnames(w))
     out
@@ -479,7 +507,7 @@ xtx_col_sums <- function(x) {
         names(out) <- colnames(x)
         return(out)
     }
-    out <- xtx_crossprod(x, rep(1, nrow(x)))[, 1L]
+    out <- xtx_crossprod(x, rep(1, nrow(x)), sums = TRUE)[, 1L]
     names(out) <- colnames(x)
     out
 }
@@ -918,7 +946,7 @@ crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
                 call. = FALSE
             )
         }
-        return(t(xtx_crossprod(y, x)))
+        return(t(xtx_crossprod(y, x, reverse = TRUE)))
     }
     if (is.null(y) || inherits(y, "xtx_matrix")) {
         return(xtx_gram(x, y))
@@ -1170,6 +1198,7 @@ xtx_gram_block <- function(x, y, w = NULL) {
     py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
     if (xtx_sel_pays(s$X, s$Y, length(px), length(py), w)) {
         out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
+        if (anyNA(out)) out <- xtx_missing_reductions(out, x, y %||% x, w)
         dimnames(out) <- list(colnames(x), colnames(y %||% x))
         return(out)
     }
@@ -1626,7 +1655,8 @@ xtx_gram_matrix <- function(x, y, weights, n) {
         out <- xtx_cross(x, y)
         if (!is.null(out)) return(out)
     }
-    xtx_gram_entries(x, y, w)
+    out <- xtx_gram_entries(x, y, w)
+    if (anyNA(out)) xtx_missing_reductions(out, x, y %||% x, w) else out
 }
 
 ## A plain design with row scales that the structured kernels can handle

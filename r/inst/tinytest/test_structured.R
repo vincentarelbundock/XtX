@@ -62,10 +62,10 @@ D3 <- design_matrix(y ~ x * f, data.frame(x = c(1, 2, 3, 4), f = gl(2, 2), y = 1
 expect_true(XtX:::xtx_struct_ok(D3))
 X3 <- as.matrix(D3)
 w <- c(1, NA, 2, 3)
-expect_identical(is.na(crossprod(D3, w * D3)), is.na(crossprod(X3, w * X3)))
-expect_identical(is.na(crossprod(D3, w)), is.na(crossprod(X3, w)))
+expect_identical(crossprod(D3, w * D3), crossprod(X3, w * X3))
+expect_identical(crossprod(D3, w), crossprod(X3, w))
 s <- c(1, Inf, 1, 1)
-expect_identical(unname(is.nan((s * D3) %*% c(1, 1, 1, 1))), unname(is.nan((s * X3) %*% c(1, 1, 1, 1))))
+expect_true(same_numbers((s * D3) %*% rep(1, 4), (s * X3) %*% rep(1, 4)))
 
 # the option turns the structured kernels off
 expect_false(rows_only(XtX:::xtx_struct_ok(D3)))

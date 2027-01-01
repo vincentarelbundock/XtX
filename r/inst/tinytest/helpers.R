@@ -111,6 +111,14 @@ near_each <- function(got, want, tol, least = 0) {
     ok
 }
 
+# Ordinary local algebra follows base R even when NA and NaN occur
+# together. near_each checks the missing positions and signed infinities.
+same_numbers <- function(got, want, tol = 1e-10) {
+    identical(dim(got), dim(want)) &&
+        identical(is.nan(as.numeric(got)), is.nan(as.numeric(want))) &&
+        all(near_each(got, want, tol, least = 1))
+}
+
 # Run f(), collecting warnings and the error message, if any.
 capture <- function(f) {
     w <- character()

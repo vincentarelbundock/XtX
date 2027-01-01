@@ -151,7 +151,7 @@ local({
         for (X in list(design_matrix(~ 0 + Z, d), design_matrix(Z))) {
             expect_identical(unname(crossprod(X, Y)), expected)
             Y[n, 3] <- NA_real_
-            expect_true(all(is.na(crossprod(X, Y)[, 3])))
+            expect_identical(unname(crossprod(X, Y)[, 3]), rep(NA_real_, 13))
             Y[n, 3] <- 0
         }
     }

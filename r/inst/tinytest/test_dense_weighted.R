@@ -50,8 +50,11 @@ local({
     X <- design_matrix(B)
     step <- XtX::design_prepare(products, X, rows = "w")
     bad <- c(NA_real_, 1)
-    expect_true(all(is.na(crossprod(X, X * bad))))
-    expect_true(all(is.na(crossprod(X, weights = bad))))
+    for (w in list(bad, c(NaN, 1), c(Inf, 1), c(-Inf, 1))) {
+        ref <- crossprod(B, B * w)
+        expect_identical(unname(crossprod(X, X * w)), ref)
+        expect_identical(unname(crossprod(X, weights = w)), ref)
+    }
     expect_error(step(b = c(0, 0), w = bad), "non-finite")
     expect_equal(step(b = c(0, 0), w = c(1, 1))$gram, crossprod(B))
 

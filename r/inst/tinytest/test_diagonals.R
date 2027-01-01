@@ -98,7 +98,7 @@ Dn <- design_matrix(~ x + f, data.frame(x = c(Inf, 1, 2), f = factor(c("a", "b",
 options(op)
 Xn <- unname(as.matrix(Dn))
 for (wn in list(c(0, 1, 1), c(1, Inf, 1), c(1, NA, 1), c(1, NaN, 1))) {
-    expect_identical(is.na(unname(gram_diagonal(Dn, wn))), is.na(colSums(Xn * (wn * Xn))), info = deparse(wn))
+    expect_true(same_numbers(gram_diagonal(Dn, wn), colSums(Xn * (wn * Xn))), info = deparse(wn))
 }
 expect_identical(unname(gram_diagonal(Dn, c(1, Inf, 1))), colSums(Xn * (c(1, Inf, 1) * Xn)))
 expect_error(gram_diagonal(D1, w[-1]), "weights")

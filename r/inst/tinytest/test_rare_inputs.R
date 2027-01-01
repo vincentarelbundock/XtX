@@ -6,7 +6,11 @@ if (!at_home()) {
 source("helpers.R")
 library(XtX)
 old <- options(xtx.structured = TRUE, xtx.threads = 1L)
-close_to <- function(a, b, tol = 1e-10) isTRUE(all.equal(unname(as.matrix(a)), unname(as.matrix(b)), tolerance = tol))
+close_to <- function(a, b, tol = 1e-10) {
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    same_numbers(a, b, tol) && isTRUE(all.equal(a, b, tolerance = tol))
+}
 
 # range_scan() reads four values at a time, in two SSE lanes: a
 # value that is not finite is found wherever it is (0 * NaN is NaN)
@@ -30,7 +34,7 @@ d <- data.frame(x = rnorm(40))
 # a scale that is not finite makes zeros of the design NaN
 if (requireNamespace("Matrix", quietly = TRUE)) {
     D <- design_matrix(~ f + x, data.frame(f, x = as.numeric(1:n)))
-    for (s in c(Inf, NaN, -Inf)) {
+    for (s in c(Inf, NA_real_, NaN, -Inf)) {
         s <- replace(rep(2, n), 4, s)
         S <- methods::as(s * D, "CsparseMatrix")
         expect_identical(unname(as.matrix(S)), unname(as.matrix(s * D)))
