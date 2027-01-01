@@ -128,7 +128,7 @@ class RowProgram(NamedTuple):
             inputs = tuple(_row_operand(get(i)) if needed else None for i, needed in zip(self.inputs, live))
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
-        extra = (None, 1, True) if ordinary and not groups else groups[:2]
+        extra = (*(groups[:2] or (None, 1)), True) if ordinary else groups[:2]
         values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values

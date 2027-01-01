@@ -2107,7 +2107,7 @@ static const double *extreme_scale(const xtx_jrows *B)
    both multiplicands are available. A nonfinite row declines, leaving
    the original scales in place for ordinary missing-value arithmetic. */
 static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
-                        int threads, double *out)
+                        const int *groups, int G, int threads, double *out)
 {
     if (!b) b = a;
     if (a->nd != 1 || b->nd != 1 || a->n != b->n ||
@@ -2123,7 +2123,7 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     int product[] = {0,0,!same,0};
     xtx_row_design d[] = {{.entries=a->d[0],.n=n,.p=a->p}, {.entries=b->d[0],.n=n,.p=b->p}};
     void *mark = xtx_mark();
-    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,NULL,1);
+    int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,groups,groups ? G : 1);
     xtx_release(mark);
     return xtx_row_accepted(status,1);
 }
@@ -2133,7 +2133,7 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads_req, double *o)
 {
-    if (!ca && !cb && !rows && !grp && n == A->n && full_product(A,B,w,nthreads_req,o)) return;
+    if (!ca && !cb && !rows && n == A->n && full_product(A,B,w,grp,G,nthreads_req,o)) return;
     xtx_jrows plain;
     const double *scale = B && !w && !rows ? extreme_scale(B) : NULL;
     if (scale) {

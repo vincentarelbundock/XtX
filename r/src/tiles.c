@@ -294,9 +294,9 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     }
     int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),by,G);
     if (!xtx_row_accepted(status,asLogical(ordinary) == TRUE)) goto decline;
-    /* The core stores each group contiguously. In R each row of the
-       returned matrix is one group, with products flattened by column. */
-    if (by && G > 1) for (int i = 0; i < nr; i++) {
+    /* Ordinary grouped products use the native p x q x G layout.
+       Prepared results present groups as rows of a G x (p*q) matrix. */
+    if (by && G > 1 && asLogical(ordinary) != TRUE) for (int i = 0; i < nr; i++) {
         int width = ncols(VECTOR_ELT(out,i));
         if (width == 1) continue;
         SEXP value = PROTECT(allocMatrix(REALSXP,G,width));

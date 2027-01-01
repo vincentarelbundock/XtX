@@ -10,14 +10,14 @@ xtx_row_code <- function(ids) {
          ops = ids[-seq_len(start + 4L * nr)])
 }
 
-xtx_primitive <- function(X, op, value, Y = NULL) {
+xtx_primitive <- function(X, op, value, Y = NULL, by = NULL) {
     ## A matrix term needs no structured regrouping. Its values may be
     ## within dense product bounds even when structured scans decline.
     if (inherits(X, "xtx_matrix")) X <- xtx_matrix_term(X) %||% X
     if (inherits(Y, "xtx_matrix")) Y <- xtx_matrix_term(Y) %||% Y
     designs <- if (is.null(Y)) list(X) else list(X, Y)
     code <- the$plan$primitive[[op]]
-    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), ordinary = TRUE)[[1L]]
+    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), by = by, ordinary = TRUE)[[1L]]
 }
 
 ## Selection happens once. An outer product names the grouped results
@@ -38,7 +38,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     groups <- if (is.null(by)) 1L else NROW(by$keys)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
                design_threads(), by$codes, groups, ordinary)
-    if (is.null(z) || is.null(by)) return(z)
+    if (is.null(z) || is.null(by) || ordinary) return(z)
     if (!is.null(then)) return(xtx_run_rows(then, z, list()))
     xtx_row_results(z, code$results, by$widths, by$keys)
 }

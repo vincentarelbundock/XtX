@@ -1124,7 +1124,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (a >= 0 && a == b)
             for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*rows*cols,rows);
         if (!xtx_core_all_finite(out[k],size)) {
-            if (a < 0 || b < 0 || codes) return XTX_ROW_DECLINED;
+            if (a < 0 || b < 0) return XTX_ROW_DECLINED;
             /* Finite inputs may genuinely overflow at the final rounding.
                An invalid replay still belongs to ordinary host arithmetic. */
             for (xtx_len j = 0; j < size; j++) if (isnan(out[k][j])) return XTX_ROW_DECLINED;

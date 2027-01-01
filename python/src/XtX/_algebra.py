@@ -687,7 +687,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
 
 
 def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
-    """Structured cross-product for unweighted terms or several safely folded scales."""
+    """Structured cross-product for several safely folded scales."""
     if not (x.structured and y.structured
             and _core.can_fold(x._scale, y._scale, None, w)):
         return None
@@ -699,15 +699,15 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     return _core.cross(_core_design(x), _core_design(y), w, n_threads())
 
 
-def _full_product(x, y, w):
-    """Recognize a full contraction once. The row executor chooses the weighted kernel."""
+def _full_product(x, y, w, groups=()):
+    """Translate complete products to the same operations as prepared functions."""
     original = x, y, w
     if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
-        return x._gram(w) if y is None else _gram_sel(x, None, y, None, w)
+        return x._gram(w) if y is None and not groups else _gram_sel(x, None, y, None, w, *groups)
 
     if y is None and x._scale is not None:
         if not x._can_fold_scale(weights=w):
-            return _gram_sel(x, None, w=w)
+            return _gram_sel(x, None, None, None, w, *groups)
         w = _core.scale_product(x._scale, x._scale, w)
         x = x._unscaled()
     elif y is not None and w is None:
@@ -717,36 +717,26 @@ def _full_product(x, y, w):
             w, x = x._scale, x._unscaled()
 
     if x._scale is None and (y is None or y._scale is None):
+        from ._plan import primitive
+
         if y is not None and x._same_base(y):
             y = None
-        if w is not None or (x._matrix_view() is not None and (y is None or y._matrix_view() is not None)):
-            from ._plan import primitive
-
-            if w is None:
-                op = "gram" if y is None else "cross"
-            else:
-                op = "weighted" if y is None else "mixed"
-            out = primitive(x, op, w, y)
-            # A declined input, such as a missing weight, needs ordinary
-            # row arithmetic. Completed overflows retain their finite cells.
-            if out is not None:
-                return out
-            x, y, w = original
-            return _gram_sel(x, None, y, None, w)
-
-        if y is None:
-            # Unit-weight structured products can use term moments. A packed
-            # numeric product reads the actual columns and can check its result.
-            packed = ("struct_ok" not in x._cache and x.p * (x.p + 1) <= _core.TABLE_CAP
-                      and x._structure.numeric_only)
-            if packed or x.structured:
-                gram = _core.gram(x._core_design(), None, n_threads())
-                if not packed or _core.all_finite(gram.T):
-                    return gram
-            return _rows.gram(x)
-
-    out = _cross(x, y, w)
-    return _gram_sel(x, None, y, None, w) if out is None else out
+        if w is None:
+            op = "gram" if y is None else "cross"
+        else:
+            op = "weighted" if y is None else "mixed"
+        out = primitive(x, op, w, y, groups=groups)
+        if out is not None:
+            if groups:
+                return out.reshape(groups[1], x.p if y is None else y.p, x.p).swapaxes(1, 2)
+            return out
+        # Unchecked inputs require the original scales and ordinary NaN semantics.
+        x, y, w = original
+    elif not groups:
+        out = _cross(x, y, w)
+        if out is not None:
+            return out
+    return _gram_sel(x, None, y, None, w, *groups)
 
 
 def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
@@ -826,6 +816,8 @@ def crossprod(x, other, weights, by, groups, max_size):
         # Widen before adding one at the upper limit of a narrow integer dtype.
         recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
+    if m and m == G and cx is None and cy is None:
+        return _full_product(X, Y, w, (codes, m))
     out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
     return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out
 

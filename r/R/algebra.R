@@ -205,8 +205,6 @@ xtx_matrix_term <- function(x) {
         nrow(z) == x$n && ncol(z) == length(s$xnames)) z
 }
 
-xtx_dense_layout <- function(x) identical(x$path, "dense") || !is.null(xtx_matrix_term(x))
-
 ## A dense response matrix is the right design of a rectangular product.
 ## A single coefficient vector shares the projection with prepared calls.
 xtx_dense_product <- function(x, v, transpose) {
@@ -1097,7 +1095,13 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     }
     cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
     s <- xtx_gram_sides(x, y)
-    out <- xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
+    out <- NULL
+    if (m && m == G && is.null(s$cx) && is.null(s$cy)) {
+        by <- list(codes = cg, keys = seq_len(m))
+        out <- xtx_gram_matrix(s$X, s$Y, weights, n, by)
+        if (!is.null(out)) dim(out) <- c(p, q, m)
+    }
+    out <- out %||% xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
         xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
     dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
     out
@@ -1213,7 +1217,7 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
             next
         }
         r <- rows[seq.int(cuts[k] + 1L, cuts[k + 1L])]
-        Gk <- xtx_struct_gram(xw$x[r, ], w[r])
+        Gk <- xtx_gram_matrix(xw$x[r, ], NULL, w[r], length(r))
         out[,, k] <- Gk[cx, cy, drop = FALSE]
     }
     out
@@ -1586,7 +1590,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 
 ## One scale on either operand is the same contraction as explicit
 ## weights. Preserve the original operands for R's exceptional arithmetic.
-xtx_gram_matrix <- function(x, y, weights, n) {
+xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
     right <- y %||% x
     single <- is.null(x$design2) && is.null(right$design2) &&
         sum(!is.null(x$scale), !is.null(right$scale), !is.null(weights)) <= 1L
@@ -1595,21 +1599,20 @@ xtx_gram_matrix <- function(x, y, weights, n) {
         b <- right[["design"]] %||% right
         w <- weights %||% x$scale %||% right$scale
         default <- identical(getOption("matprod"), "default")
-        use_rows <- if (is.null(w)) default && xtx_dense_layout(a) && xtx_dense_layout(b) else
-            default || !identical(a$path, "dense")
-        if (use_rows) {
+        if (default || !identical(a$path, "dense")) {
             same <- identical(a$cache, b$cache) && identical(a, b)
             op <- if (is.null(w)) {
                 if (same) "gram" else "cross"
             } else if (same) "weighted" else "mixed"
-            out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b)
+            out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b, by)
             ## A declined product needs the ordinary row entries, including
             ## R's distinction between NA and NaN. Do not retry term moments.
-            if (!is.null(out)) return(out)
+            if (!is.null(out) || !is.null(by)) return(out)
             out <- xtx_gram_sel(x, y, weights = weights)
             return(if (anyNA(out)) xtx_missing_reductions(out, x, right, weights) else out)
         }
     }
+    if (!is.null(by)) return(NULL)
     xw <- xtx_gram_weights(x, y, weights)
     x <- xw$x
     y <- xw$y
