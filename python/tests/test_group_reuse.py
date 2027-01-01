@@ -1,6 +1,7 @@
 """Storage reuse requires proof of both membership and row alignment."""
 
 import pickle
+from dataclasses import dataclass
 
 import numpy as np
 import pytest
@@ -46,6 +47,14 @@ def test_only_unchanged_immutable_membership_shares_storage():
     separate = XtX.design_groups(X, view)
     raw[:] = 1
     np.testing.assert_array_equal(separate.codes, [3, 1, 2, 1])
+
+
+def test_bound_vector_reuses_bytes_without_sharing_descriptor():
+    X = np.array([[2.], [3.], [5.]])
+    codes = np.frombuffer(np.array([1, 2, 1], dtype=np.int32).tobytes(), dtype=np.int32)
+    step = XtX.design_compile(_score, coefficients=None, rows="u").bind(X, by=codes)
+    codes.dtype = np.int16
+    np.testing.assert_array_equal(step(u=np.ones(3))["score"], [[7.], [3.]])
 
 
 def test_group_rebind_shares_only_private_snapshots(monkeypatch):
@@ -94,3 +103,65 @@ def test_factor_name_can_point_to_new_membership():
     np.testing.assert_array_equal(first.codes, [1, 2, 2])
     np.testing.assert_array_equal(second.codes, [2, 1, 2])
     np.testing.assert_array_equal(second.T @ X, [[1., 1.], [2., 1.]])
+
+
+@dataclass(order=True, unsafe_hash=True)
+class _Label:
+    value: int
+
+
+def test_mutable_keys_are_detached_at_capture_and_result_boundaries():
+    X = np.array([[1.], [2.], [4.]])
+    key = np.array([_Label(2), _Label(1), _Label(2)])
+    g = XtX.design_groups(X, {"id": key})
+    pair = XtX.design_groups(X, {"id": key, "year": [3, 4, 3]})
+    plan = XtX.design_compile(_score, coefficients=None, rows="u")
+    vector = plan.bind(X, by=key)
+    single = plan.bind(X, by=g)
+    composite = plan.bind(X, by=pair)
+    u = np.ones(3)
+
+    key[0].value = 99
+    g.levels["id"][0].value = 98
+    XtX.design_statistic(X, "sum", by=g).index[0].value = 97
+    for step in (single, vector):
+        step(u=u)["keys"][0].value = 96
+        result = step(u=u)
+        assert result["keys"].tolist() == [_Label(1), _Label(2)]
+        np.testing.assert_array_equal(result["score"], [[2.], [5.]])
+    composite(u=u)["keys"][1][0].value = 95
+    assert composite(u=u)["keys"].tolist() == [(_Label(1), 4), (_Label(2), 3)]
+    assert g.levels["id"].tolist() == [_Label(1), _Label(2)]
+
+
+def test_alignment_snapshots_detach_python_objects():
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"x": [1., 2.]}, index=[_Label(1), _Label(2)])
+    X = XtX.from_array(frame)
+    g = XtX.design_groups(X, [1, 2])
+    owned = XtX.design_own(X)
+    plan = XtX.design_compile(_score, coefficients=None, rows="u")
+    X.index[0].value = 3
+    with pytest.raises(ValueError, match="row"):
+        plan.bind(X, by=g)
+    with pytest.raises(ValueError, match="row"):
+        plan.bind(owned, by=XtX.design_groups(X, [1, 2]))
+    np.testing.assert_array_equal(plan.bind(owned, by=g)(u=np.ones(2))["score"], [[1.], [2.]])
+
+
+def test_separate_pickle_retains_origin_and_rebuilds_group_state():
+    X = XtX.from_array(np.arange(5.)[:, None])
+    selected = X[[0, 2, 4]]
+    g = XtX.design_groups(selected, [2, 1, 2])
+    plan = XtX.design_compile(_score, coefficients=None, rows="u")
+    plan.bind(selected, by=g)
+    restored = pickle.loads(pickle.dumps(g))
+    assert restored._aligned is restored._counts is restored._complete is restored._labels is None
+    assert not restored._orders[0].selection.flags.writeable
+    np.testing.assert_array_equal(restored.counts, [1, 2])
+    np.testing.assert_array_equal(restored.T @ pickle.loads(pickle.dumps(selected)), [[2.], [4.]])
+    for other in (X[[0, 1, 4]], pickle.loads(pickle.dumps(X[[4, 2, 0]]))):
+        with pytest.raises(ValueError, match="row"):
+            restored.T @ other
+        with pytest.raises(ValueError, match="row"):
+            plan.bind(other, by=restored)

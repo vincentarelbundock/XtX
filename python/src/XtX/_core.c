@@ -469,6 +469,19 @@ static int immutable_array(PyArrayObject *a)
         PyArray_BYTES(a) == PyBytes_AS_STRING(owner) && PyArray_NBYTES(a) == PyBytes_GET_SIZE(owner);
 }
 
+/* The immutable bytes survive descriptor changes by the caller. Share
+   only these bytes, with shape, dtype and strides fixed for this reader. */
+static PyArrayObject *immutable_view(PyArrayObject *a, int ndim, npy_intp *dims, int type)
+{
+    PyObject *base = PyArray_BASE(a);
+    PyArrayObject *view = (PyArrayObject *) PyArray_New(&PyArray_Type, ndim, dims, type,
+        NULL, PyBytes_AS_STRING(base), 0, NPY_ARRAY_F_CONTIGUOUS, NULL);
+    if (!view) return NULL;
+    PyArray_CLEARFLAGS(view, NPY_ARRAY_WRITEABLE);
+    if (PyArray_SetBaseObject(view, Py_NewRef(base)) < 0) { Py_DECREF(view); return NULL; }
+    return view;
+}
+
 typedef struct {
     PyArrayObject *array;  /* held in the native terms */
     xtx_scan scan;
@@ -1886,9 +1899,8 @@ static PyObject *py_key_groups(PyObject *self, PyObject *vars)
     if (run_core(grp_do_key_groups, &job) < 0) goto done;
     if (job.missing) { res = PyLong_FromLong(job.missing); goto done; }
     if (job.reuse) {
-        Py_DECREF(codes);
-        codes = PyList_GET_ITEM(keep,0);
-        Py_INCREF(codes);
+        Py_SETREF(codes, (PyObject *)immutable_view((PyArrayObject *)PyList_GET_ITEM(keep,0), 1, &n, NPY_INT32));
+        if (!codes) goto done;
     }
     npy_intp G = job.G;
     for (int j = 0; j <= job.K; j++) {
@@ -3540,16 +3552,10 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
         PyArray_DIM(a, 1) > INT_MAX || !(PyArray_TYPE(a) == NPY_BOOL ||
         PyTypeNum_ISINTEGER(PyArray_TYPE(a)) || PyTypeNum_ISFLOAT(PyArray_TYPE(a))))
         return PyErr_Format(PyExc_ValueError, "X must be a nonempty numeric matrix.");
-    /* Immutable bytes can be shared. Retain a private array descriptor
-       so replacing the caller's shape or strides cannot affect a bind. */
-    PyObject *base = PyArray_BASE(a);
     PyArrayObject *matrix;
     if (PyArray_TYPE(a) == NPY_DOUBLE && PyArray_ISFARRAY_RO(a) && immutable_array(a)) {
-        matrix = (PyArrayObject *) PyArray_New(&PyArray_Type, 2, PyArray_DIMS(a), NPY_DOUBLE,
-            NULL, PyBytes_AS_STRING(base), 0, NPY_ARRAY_F_CONTIGUOUS, NULL);
+        matrix = immutable_view(a, 2, PyArray_DIMS(a), NPY_DOUBLE);
         if (!matrix) return NULL;
-        PyArray_CLEARFLAGS(matrix, NPY_ARRAY_WRITEABLE);
-        if (PyArray_SetBaseObject(matrix, Py_NewRef(base)) < 0) { Py_DECREF(matrix); return NULL; }
     } else {
         matrix = (PyArrayObject *) PyArray_FromAny(x, PyArray_DescrFromType(NPY_DOUBLE),
             2, 2, NPY_ARRAY_IN_FARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_FORCECAST, NULL);

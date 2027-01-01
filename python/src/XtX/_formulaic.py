@@ -44,6 +44,7 @@ import itertools
 import re
 from collections.abc import Iterator, Mapping
 from typing import Any
+from uuid import uuid4
 
 import formulaic
 import numpy as np
@@ -435,7 +436,7 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
-        self._row_origin = object()
+        self._row_origin = uuid4().bytes
         try:
             return super().get_model_matrix(spec, drop_rows, **spec_overrides)
         finally:  # (formulaic keeps the materializer in a reference cycle: its columns would wait for the collector)

@@ -9,6 +9,7 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,6 +194,8 @@ def _by_codes(by: Any, x: Any, orders=None) -> tuple[np.ndarray, int, np.ndarray
     if v.shape != (n,):
         raise length_error("`by` must have one value", n, v, '`by="name"`')
     codes, G, (labels,) = factorize(["by"], [v])
+    if labels.dtype.hasobject:
+        labels = _copy_labels(labels)
     return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
 
@@ -249,13 +252,30 @@ def _key_parts(key: Any, n: int, orders=None):
     return names, cols, keys
 
 
+def _copy_labels(labels):
+    """Return detached results, including the objects inside composite keys."""
+    return deepcopy(labels) if labels.dtype.hasobject else labels.copy()
+
+
 def _snapshot_index(index):
     if index is None:
         return None
-    if _byte_backed(index):
-        # Share only the bytes. NumPy shape, strides and dtype can change.
-        return _immutable(index)
-    return index.copy(deep=True) if hasattr(index, "equals") else np.array(index, copy=True)
+    if not hasattr(index, "equals"):
+        a = np.asarray(index)
+        if not a.dtype.hasobject:
+            return _immutable(a)
+        result = _copy_labels(a)
+        result.flags.writeable = False
+        return result
+    # pandas deep copies its storage, but an object column still references
+    # the original Python values. Keep index semantics and detach those too.
+    if hasattr(index, "levels"):
+        return index.copy(deep=True).set_levels([_snapshot_index(v) for v in index.levels])
+    if hasattr(index, "categories"):
+        return index.copy(deep=True).rename_categories(_snapshot_index(index.categories))
+    if getattr(index, "dtype", None) == np.dtype(object):
+        return pd.Index(_copy_labels(index.to_numpy()), dtype=object, tupleize_cols=False)
+    return index.copy(deep=True)
 
 
 @dataclass(frozen=True, eq=False)
@@ -301,7 +321,7 @@ def _same_index(a, b):
 def _check_order(a, b, n):
     # Compare only known row positions and indexes, never independent code
     # vectors. Matching row order does not prove shared factor membership.
-    positions = (a.origin is not None and a.origin is b.origin) or (a.source and b.source)
+    positions = (a.origin is not None and a.origin == b.origin) or (a.source and b.source)
     if positions and not _same_index(a.selection, b.selection):
         left, right = (np.arange(n) if v is None else v for v in (a.selection, b.selection))
         if not np.array_equal(left, right):
@@ -329,7 +349,7 @@ def _level_snapshot(levels):
     out = {}
     for key, values in levels.items():
         a = np.asarray(values)
-        out[key] = a.copy() if a.dtype.hasobject else _immutable(a)
+        out[key] = _copy_labels(a) if a.dtype.hasobject else _immutable(a)
     return out
 
 
@@ -399,14 +419,16 @@ class Groups:
         self._orders = tuple(order.snapshot() for order in _row_orders(design))
 
     def __getstate__(self):
-        return dict(self.__dict__, _labels=None, _aligned=None)
+        return dict(_codes=self._codes, G=self.G, _levels=self._levels, design=self.design, _orders=self._orders)
 
     def __setstate__(self, state):
         if "_codes" not in state or "_levels" not in state:
             raise ValueError("Obsolete grouping layout. Recreate it with design_groups().")
-        self.__dict__.update(state)
-        self._codes = _immutable(self._codes)
-        self._levels = _level_snapshot(self._levels)
+        # Derive counts and completeness from the restored codes. Keep the
+        # captured order even if the live design's labels have changed.
+        self.__init__(state["_codes"], state["G"], state["_levels"], None)
+        self.design = state["design"]
+        self._orders = tuple(order.snapshot() for order in state["_orders"])
 
     @property
     def levels(self):

@@ -145,8 +145,10 @@ class RowProgram(NamedTuple):
             return values
         if finish is not None:
             return finish.execute(values, None, threads)
+        from ._groups import _copy_labels
+
         _, _, levels, widths = groups
-        return unpack(records, widths, levels.copy(), values)
+        return unpack(records, widths, _copy_labels(levels), values)
 
 
 def primitive_matrices(matrices, op, value, threads, groups=(), *, omit_zero=False, scale_left=False):

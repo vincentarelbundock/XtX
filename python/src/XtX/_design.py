@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 
@@ -382,7 +383,7 @@ class Design(_LocalMatrix):
             self.index = index
         # Row order is distinct from a layout or a partition. Gathers keep
         # the same token, without retaining an entire parent matrix.
-        self._row_origin = object()
+        self._row_origin = uuid4().bytes
         self._row_selection = structure.kept if structure is not None else None
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
