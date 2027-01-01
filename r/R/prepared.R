@@ -121,6 +121,11 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
         }
         return(list(X = data$X, fixed = fixed, remote = TRUE, by = by))
     }
+    ## A grouping carries its own views. With vector keys or no keys
+    ## there can still be conflicting selections among the designs.
+    if (length(data$alignment) > 1L && !inherits(by, "xtx_groups")) {
+        xtx_groups_aligned(NULL, data$n, data$alignment)
+    }
     if (length(fixed)) {
         if (any(names(fixed) %in% names(data$fixed))) stop("Supply each fixed input only once.")
         for (k in names(fixed)) xtx_recipe_column(fixed[[k]], data$n, k)
@@ -145,7 +150,6 @@ xtx_bind_groups <- function(by, data) {
         if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
             stop("Supply one nonmissing grouping key per row or a grouping from design_groups().")
         }
-        xtx_groups_aligned(NULL, data$n, data$alignment)
         part <- xtx_vector_codes(unname(by))
         keys <- part$levels
         codes <- part$codes

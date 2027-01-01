@@ -3646,7 +3646,7 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
-    int nd, nc, nodes, nr, threads, status, G, ordinary, omit_zero;
+    int nd, nc, nodes, nr, threads, status, G, ordinary, omit_zero, scale_left;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
@@ -3659,7 +3659,8 @@ static void do_rows(void *v)
     rows_job *a = v;
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
                                 a->nr, a->results, a->out, a->threads,
-                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->omit_zero));
+                                xtx_group_membership(a->codes,a->designs[0].n,a->G,a->omit_zero),
+                                a->scale_left ? XTX_ROW_SCALE_LEFT : a->ordinary ? XTX_ROW_ORDINARY : XTX_ROW_STRICT);
 }
 
 static int row_records(PyArrayObject *a, int width, int *dest)
@@ -3782,9 +3783,10 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oipp", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oippp", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &job.ordinary, &job.omit_zero)) return NULL;
+                          &groups, &job.G, &job.ordinary, &job.omit_zero, &job.scale_left)) return NULL;
+    if ((job.scale_left && !job.ordinary) || (job.omit_zero && groups == Py_None)) Py_RETURN_NONE;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;

@@ -120,7 +120,7 @@ class RowProgram(NamedTuple):
         return list(tables), self._replace(designs=tuple(tables), results=records)
 
     def execute(self, matrices, get, threads, selected=None, groups=(), finish=None,
-                *, sources=(), shapes=(), ordinary=False, omit_zero=False):
+                *, sources=(), shapes=(), ordinary=False, omit_zero=False, scale_left=False):
         """Select reductions once for both backends, including grouped products."""
         if finish is not None:
             selected, finish = finish.products(selected)
@@ -140,7 +140,7 @@ class RowProgram(NamedTuple):
         else:
             inputs = tuple(_row_operand(get(i)) for i in self.inputs)
         extra = groups[:2] or (None, 1)
-        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, omit_zero)
+        values = _core.tile_expr(matrices, inputs, self.ops, records, threads, *extra, ordinary, omit_zero, scale_left)
         if values is None or len(groups) <= 2:  # ungrouped or raw grouped matrices
             return values
         if finish is not None:
@@ -149,20 +149,20 @@ class RowProgram(NamedTuple):
         return unpack(records, widths, levels.copy(), values)
 
 
-def primitive_matrices(matrices, op, value, threads, groups=(), *, omit_zero=False):
+def primitive_matrices(matrices, op, value, threads, groups=(), *, omit_zero=False, scale_left=False):
     """A single instruction on already bound matrices."""
     if op == "quadratic":
         value = value.ravel(order="F")
     ans = _PRIMITIVES[op].execute(matrices, lambda _: value, threads, groups=groups,
-                                  ordinary=True, omit_zero=omit_zero)
+                                  ordinary=True, omit_zero=omit_zero, scale_left=scale_left)
     return None if ans is None else ans[0]
 
 
-def primitive(X, op, value, Y=None, *, groups=(), omit_zero=False):
+def primitive(X, op, value, Y=None, *, groups=(), omit_zero=False, scale_left=False):
     matrices = _borrow((X,) if Y is None else (X, Y))
     if matrices is None:
         return None
-    return primitive_matrices(matrices, op, value, n_threads(), groups, omit_zero=omit_zero)
+    return primitive_matrices(matrices, op, value, n_threads(), groups, omit_zero=omit_zero, scale_left=scale_left)
 
 
 def decode_rows(ids):

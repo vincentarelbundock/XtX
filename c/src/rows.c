@@ -2104,8 +2104,8 @@ static const double *extreme_scale(const xtx_jrows *B)
 /* A full product can arrive here because a finite column exceeded
    the bounds for structured arithmetic. Reuse its resolved row entries
    in the common compensated reducer. Keep a single weight separate until
-   both multiplicands are available. A nonfinite row declines, leaving
-   the original scales in place for ordinary missing-value arithmetic. */
+   both multiplicands are available. Preserve the original side of
+   the scale for ordinary arithmetic on nonfinite rows. */
 static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
                         const int *groups, int G, int threads, double *out)
 {
@@ -2124,7 +2124,8 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     xtx_row_design d[] = {{.entries=a->d[0],.n=n,.p=a->p}, {.entries=b->d[0],.n=n,.p=b->p}};
     void *mark = xtx_mark();
     int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,
-                                 xtx_group_membership(groups,n,groups ? G : 1,1));
+                                 xtx_group_membership(groups,n,groups ? G : 1,1),
+                                 a->s[0] ? XTX_ROW_SCALE_LEFT : XTX_ROW_ORDINARY);
     xtx_release(mark);
     return xtx_row_accepted(status,1);
 }

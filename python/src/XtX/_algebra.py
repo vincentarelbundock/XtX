@@ -725,7 +725,8 @@ def _full_product(x, y, w, groups=(), *, omit_zero=False):
             op = "gram" if y is None else "cross"
         else:
             op = "weighted" if y is None else "mixed"
-        out = primitive(x, op, w, y, groups=groups, omit_zero=omit_zero)
+        out = primitive(x, op, w, y, groups=groups, omit_zero=omit_zero,
+                        scale_left=original[0]._scale is not None and original[1] is not None)
         if out is not None:
             if groups:
                 return grouped_product(out, x.p, x.p if y is None else y.p)

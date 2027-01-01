@@ -86,11 +86,11 @@ SEXP xtx_dense_snapshot(SEXP x, SEXP owner)
 
 /* Resolve storage on the R thread. Keep the converted variables of
    each term context protected until all reductions have finished. */
-enum tile_mode { TILE_CALLBACK, TILE_ROWS };
+enum tile_mode { TILE_CALLBACK, TILE_ROWS, TILE_SHAPE };
 static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, int *np)
 {
     *d = (xtx_row_design){.order = XTX_ROWS_SEQUENTIAL};
-    if (mode == TILE_ROWS && TYPEOF(x) == EXTPTRSXP) {
+    if (mode != TILE_CALLBACK && TYPEOF(x) == EXTPTRSXP) {
         /* Serialization drops the address. A restored payload is usable,
            but must pass the same checks as any borrowed matrix. */
         void *addr = R_ExternalPtrAddr(x);
@@ -98,7 +98,7 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
         if (R_ExternalPtrTag(x) != install("xtx_dense_snapshot") ||
             (addr && addr != &dense_marker) || !isReal(payload) || !dense_shape(payload))
             error("Invalid dense snapshot. Prepare the function again.");
-        d->validated = addr == &dense_marker;
+        d->validated = mode == TILE_ROWS && addr == &dense_marker;
         x = payload;
     }
     if (isNewList(x) && inherits(x,"xtx_matrix")) {
@@ -108,10 +108,17 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
     if (isMatrix(x) && isReal(x)) {
         d->n = nrows(x);
         d->p = ncols(x);
-        d->matrix = REAL_RO(x);
+        if (mode != TILE_SHAPE) d->matrix = REAL_RO(x);
     } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(xtx_field(x,"design"))) {
         SEXP setup = xtx_layout(xtx_field(x,"setup"));
-        if (isNull(setup) || !length(xtx_frame_vars(xtx_field(x,"vars")))) return 0;
+        SEXP frame = xtx_frame_vars(xtx_field(x,"vars"));
+        if (TYPEOF(setup) != VECSXP || XLENGTH(setup) != XTX_SETUP_LEN ||
+            TYPEOF(frame) != VECSXP || !XLENGTH(frame)) return 0;
+        if (mode == TILE_SHAPE) {
+            d->n = nrows(VECTOR_ELT(frame,0));
+            d->p = LENGTH(VECTOR_ELT(setup,XTX_SETUP_XNAMES));
+            return d->n > 0 && d->p > 0;
+        }
         d->validated = namespace_int("xtx_struct_ok",x) == 1;
         if (mode == TILE_ROWS && !d->validated) return 0;
         /* Skip general interactions before constructing the term context.
@@ -249,15 +256,22 @@ SEXP xtx_snapshot(SEXP x)
    A missing design is -1. XTX_ROW_OUTPUT on the left keeps each row.
    Keep the requested order and allocate only the requested outputs. */
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
-                     SEXP codes, SEXP groups, SEXP ordinary)
+                     SEXP codes, SEXP groups, SEXP control)
 {
-    if (!xtx_row_packet(designs,columns,ops,results)) return R_NilValue;
+    if (!xtx_row_packet(designs,columns,ops,results) || !isLogical(control) ||
+        XLENGTH(control) < 1 || XLENGTH(control) > 3) return R_NilValue;
+    int direct = LOGICAL_RO(control)[0];
+    int omit_zero = XLENGTH(control) >= 2 ? LOGICAL_RO(control)[1] : FALSE;
+    int left = XLENGTH(control) == 3 ? LOGICAL_RO(control)[2] : FALSE;
+    if (direct == NA_LOGICAL || omit_zero == NA_LOGICAL || left == NA_LOGICAL ||
+        (omit_zero && isNull(codes)) || (left && !direct)) return R_NilValue;
+    int arithmetic = left ? XTX_ROW_SCALE_LEFT : direct ? XTX_ROW_ORDINARY : XTX_ROW_STRICT;
     int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/XTX_RESULT_WORDS;
     /* A pointer request can force an entire ALTREP vector. Keep the original
        slots and design widths so selection cannot change the row blocks. */
     xtx_row_selection use;
     const int *r = INTEGER_RO(results);
-    if (nc && !xtx_row_dependencies(&use,nd,nc,nodes,INTEGER_RO(ops),nr,r)) return R_NilValue;
+    if (!xtx_row_dependencies(&use,nd,nc,nodes,INTEGER_RO(ops),nr,r)) return R_NilValue;
     int np = 0;
     xtx_row_design d[XTX_EXPR_MAX];
     sctx contexts[XTX_EXPR_MAX];
@@ -265,7 +279,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     double *buffers[XTX_EXPR_MAX];
     for (int i = 0; i < nd; i++) {
         SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
-        if (!tile_design(x,TILE_ROWS,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
+        enum tile_mode mode = use.design[i] ? TILE_ROWS : TILE_SHAPE;
+        if (!tile_design(x,mode,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
     }
     for (int i = 0; i < nc; i++) if (use.input[i]) {
         SEXP v = PROTECT(VECTOR_ELT(columns,i)); np++;
@@ -292,9 +307,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
                                      : allocVector(REALSXP,shape.rows);
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
-    int direct = asLogical(ordinary) == TRUE;
-    xtx_partition partition = xtx_group_membership(by,d[0].n,G,direct);
-    int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),partition);
+    xtx_partition partition = xtx_group_membership(by,d[0].n,G,omit_zero);
+    int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),partition,arithmetic);
     if (!xtx_row_accepted(status,direct)) goto decline;
     /* Ordinary grouped products use the native p x q x G layout.
        Prepared results present groups as rows of a G x (p*q) matrix. */

@@ -640,6 +640,11 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
    an excluded observation. Grouped results contain G consecutive column-major blocks.
    Dormant designs need only n and p to preserve the worker partition.
    Results follow request order. All arrays remain owned by the caller. */
+/* Ordinary products may propagate nonfinite operands. A prepared
+   program always validates its active operands and intermediates.
+   When a single scale was originally on the left, preserve that order
+   for IEEE exceptional arithmetic. */
+enum { XTX_ROW_STRICT, XTX_ROW_ORDINARY, XTX_ROW_SCALE_LEFT };
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
 /* Both bindings can return a fully populated ordinary product that
@@ -650,7 +655,7 @@ static inline int xtx_row_accepted(int status, int ordinary)
 }
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by);
+                    xtx_partition by, int ordinary);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;

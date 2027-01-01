@@ -36,8 +36,10 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
         return(xtx_run_sql_rows(code, designs, columns, by, then, sources))
     }
     groups <- if (is.null(by)) 1L else NROW(by$keys)
+    ## Only a recoded selection uses zero for an excluded row.
+    control <- if (is.null(by)) ordinary else c(ordinary, isTRUE(by$omit_zero), isTRUE(by$scale_left))
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
-               design_threads(), by$codes, groups, ordinary)
+               design_threads(), by$codes, groups, control)
     if (is.null(z) || is.null(by) || ordinary) return(z)
     if (!is.null(then)) return(xtx_run_rows(then, z, list()))
     xtx_row_results(z, code$results, by$widths, by$keys)

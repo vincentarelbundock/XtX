@@ -343,7 +343,7 @@ xtx_groups_aligned <- function(g, n, alignments) {
     seen <- list()
     for (a in c(xtx_group_views(g$design), alignments)) if (!is.null(a)) {
         for (b in seen) if (identical(a$source, b$source) && !identical(a$view, b$view)) {
-            stop("Different row selections of the same design. Group and bind the same selection for all operands.",
+            stop("Different row selections of the same design. Use the same selection for all operands.",
                  call. = FALSE)
         }
         seen[[length(seen) + 1L]] <- a

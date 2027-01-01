@@ -292,9 +292,26 @@ xtx_as_number <- function(x) {
 
 ## With mixed NA, NaN and infinities, the surviving NaN payload
 ## depends on evaluation order, even between colSums(X) and X'1.
-## Recompute only missing cells using the host reduction. Keep all
-## rows together and expand at most one panel and one right column.
-xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = FALSE) {
+## Recompute only missing cells using the host reduction. Keep each
+## group's rows together and expand at most one panel and one right column.
+xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = FALSE, codes = NULL) {
+    if (!is.null(codes)) {
+        ## The result is p x q x G in the requested group order. Restrict
+        ## the original operands before expanding scales or selecting columns.
+        p <- nrow(out)
+        q <- ncol(out)
+        groups <- unique(ceiling(which(is.na(out)) / (as.double(p) * q)))
+        rows <- split(seq_along(codes), factor(codes, levels = groups))
+        for (k in seq_along(groups)) {
+            g <- groups[k]
+            r <- rows[[k]]
+            A <- x[r, , drop = FALSE]
+            B <- if (is.null(y)) A else y[r, , drop = FALSE]
+            block <- matrix(out[, , g], p, q)
+            out[, , g] <- xtx_missing_reductions(block, A, B, weights[r])
+        }
+        return(out)
+    }
     width <- .Call(C_xtx_repair_rows, nrow(x))
     for (j in seq_len(ncol(out))) {
         bad <- which(is.na(out[, j]))
@@ -1095,12 +1112,13 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     s <- xtx_gram_sides(x, y)
     out <- NULL
     if (m && is.null(s$cx) && is.null(s$cy)) {
-        by <- list(codes = cg, keys = seq_len(m))
+        by <- list(codes = cg, keys = seq_len(m), omit_zero = m < G)
         out <- xtx_gram_matrix(s$X, s$Y, weights, n, by)
         if (!is.null(out)) dim(out) <- c(p, q, m)
     }
     out <- out %||% xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
         xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
+    if (anyNA(out)) out <- xtx_missing_reductions(out, x, y, weights, codes = cg)
     dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
     out
 }
@@ -1578,6 +1596,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     }
     nm <- list(colnames(x), colnames(y %||% x))
     out <- xtx_gram_matrix(x, y, weights, n)
+    if (anyNA(out)) out <- xtx_missing_reductions(out, x, y %||% x, weights)
     dimnames(out) <- nm
     out
 }
@@ -1598,12 +1617,11 @@ xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
             op <- if (is.null(w)) {
                 if (same) "gram" else "cross"
             } else if (same) "weighted" else "mixed"
+            if (!is.null(by)) by$scale_left <- !is.null(x$scale)
             out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b, by)
-            ## A declined product needs the ordinary row entries, including
-            ## R's distinction between NA and NaN. Do not retry term moments.
+            ## A declined product needs the ordinary row entries. Do not retry term moments.
             if (!is.null(out) || !is.null(by)) return(out)
-            out <- xtx_gram_sel(x, y, weights = weights)
-            return(if (anyNA(out)) xtx_missing_reductions(out, x, right, weights) else out)
+            return(xtx_gram_sel(x, y, weights = weights))
         }
     }
     if (!is.null(by)) return(NULL)
@@ -1625,8 +1643,7 @@ xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
         out <- xtx_cross(x, y)
         if (!is.null(out)) return(out)
     }
-    out <- xtx_gram_entries(x, y, w)
-    if (anyNA(out)) xtx_missing_reductions(out, x, y %||% x, w) else out
+    xtx_gram_entries(x, y, w)
 }
 
 ## A plain design with row scales that the structured kernels can handle

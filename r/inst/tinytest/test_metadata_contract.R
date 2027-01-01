@@ -28,6 +28,17 @@ local({
     expect_identical(products(X, Z, w), ref)
     owned <- design_own(list(X = X, Z = Z))
     step <- bind(owned)
+    expect_error(bind(list(X = X, Z = X[6:1, ])), "row selections")
+
+    ## A dormant first design still determines row count and block width.
+    ## No row inputs are needed to choose between these two Grams.
+    grams <- function(X, Z) list(a = crossprod(X), b = crossprod(Z))
+    independent <- design_prepare(grams, list(X = X, Z = N), coefficients = NULL)
+    local({
+        saved <- options(xtx.structured = FALSE)
+        on.exit(options(saved))
+        expect_identical(independent(outputs = "b")$b, unname(crossprod(N)))
+    })
 
     ## Reorder and repeat rows, omitting B. C contributes to both sum
     ## contrast columns, but only one treatment column.
@@ -101,4 +112,24 @@ local({
     full <- crossprod(scaled, Z, by = g)
     expect_identical(as.vector(full), c(2^900, 128))
     expect_identical(crossprod(scaled, Z, by = g, groups = 1L), full[, , 1L, drop = FALSE])
+    scaled <- X * c(2^900, NaN)
+    expect_identical(as.vector(crossprod(scaled, Z, by = g)), c(2^900, NaN))
+
+    ## Repair the missing payload in its own group. The unit between
+    ## cancelling large terms in the other group must survive.
+    one <- design_matrix(matrix(1, 4, 1))
+    id <- c(1L, 2L, 2L, 2L)
+    for (missing in c(NA_real_, NaN)) {
+        w <- c(missing, 2^60, 1, -2^60)
+        expect_identical(as.vector(crossprod(one, by = id, weights = w)), c(missing, 1))
+        expect_identical(as.vector(crossprod(one, one * w, by = id, groups = 2:1)), c(1, missing))
+    }
+
+    ## Ordinary execution alone cannot turn a zero code into an omission.
+    run <- function(control) {
+        .Call(XtX:::C_xtx_graph_tiles, list(matrix(1, 2, 1)), list(c(3, 4)),
+              c(2L, 0L, -1L), c(0L, 0L, -1L, 0L), 1L, c(1L, 0L), 1L, control)
+    }
+    expect_null(run(TRUE))
+    expect_identical(as.vector(run(c(TRUE, TRUE))[[1L]]), 3)
 })
