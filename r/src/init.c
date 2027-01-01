@@ -13,6 +13,7 @@ SEXP xtx_dense_snapshot(SEXP);
 SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_rows_sql(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_sweep(SEXP, SEXP, SEXP, SEXP);
 
 static long load_pid;
 
@@ -48,6 +49,7 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 6},
+    {"xtx_sweep", (DL_FUNC) &xtx_sweep, 4},
     {"xtx_gop_plan", (DL_FUNC) &xtx_gop_plan, 3},
     {"xtx_gop_build", (DL_FUNC) &xtx_gop_build, 7},
     {"xtx_gop_apply", (DL_FUNC) &xtx_gop_apply, 4},

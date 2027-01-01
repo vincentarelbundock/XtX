@@ -61,3 +61,32 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SE
     UNPROTECT(1);
     return ans;
 }
+
+/* Write each column once. The input matrix may belong to a design. */
+SEXP xtx_sweep(SEXP x, SEXP stats, SEXP op, SEXP threads)
+{
+    if (!isMatrix(x) || !isReal(x) || !isReal(stats) || XLENGTH(stats) != ncols(x))
+        error("Invalid column sweep operands.");
+    int code = asInteger(op), p = ncols(x), j;
+    if (code < 1 || code > 4) error("Invalid sweep operation.");
+    R_xlen_t n = nrows(x);
+    SEXP out = PROTECT(allocMatrix(REALSXP, n, p));
+    const double *a = REAL_RO(x), *s = REAL_RO(stats);
+    double *b = REAL(out);
+#ifdef _OPENMP
+    int workers = xtx_reduce_threads(asInteger(threads), p, (double)n*p, 0);
+#pragma omp parallel for if(workers > 1) num_threads(workers) schedule(static)
+#endif
+    for (j = 0; j < p; j++) {
+        const double *col = a + j*n;
+        double *dest = b + j*n;
+        switch (code) {
+        case 1: for (R_xlen_t i = 0; i < n; i++) dest[i] = col[i] - s[j]; break;
+        case 2: for (R_xlen_t i = 0; i < n; i++) dest[i] = col[i] + s[j]; break;
+        case 3: for (R_xlen_t i = 0; i < n; i++) dest[i] = col[i] * s[j]; break;
+        case 4: for (R_xlen_t i = 0; i < n; i++) dest[i] = col[i] / s[j]; break;
+        }
+    }
+    UNPROTECT(1);
+    return out;
+}

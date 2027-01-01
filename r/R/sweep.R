@@ -18,7 +18,8 @@
 #' crossprod(scaled)
 #' @export
 design_sweep <- function(x, stats, op = "-") {
-    if (!is.character(op) || length(op) != 1L || !op %in% c("-", "+", "*", "/")) {
+    operations <- c("-", "+", "*", "/")
+    if (!is.character(op) || length(op) != 1L || !op %in% operations) {
         stop("`op` must be one of '-', '+', '*' or '/'.", call. = FALSE)
     }
     if (!is.numeric(stats) || !is.null(dim(stats))) {
@@ -26,12 +27,9 @@ design_sweep <- function(x, stats, op = "-") {
     }
     term <- if (inherits(x, "xtx_matrix")) xtx_matrix_term(x)
     if (!is.null(term) && ncol(term)) {
-        ## The term already has the right numbers. Work on a plain copy,
-        ## without attaching the formula's row labels to every column.
-        design_threads()
+        ## Borrow the values, but retain the formula's labels.
         labels <- dimnames(x)
         x <- term
-        attributes(x) <- list(dim = dim(x))
     } else if (xtx_is_any_design(x)) {
         x <- xtx_design_columns(x)
     }
@@ -43,14 +41,18 @@ design_sweep <- function(x, stats, op = "-") {
         stop(sprintf("`stats` must have one value per column (%d).", p), call. = FALSE)
     }
     if (!p) return(x)
-    fun <- get(op, envir = baseenv())
     stats <- as.double(stats)
+    if (is.double(x) && !is.object(x)) {
+        out <- .Call(C_xtx_sweep, x, stats, match(op, operations), design_threads())
+        if (is.null(term)) attributes(out) <- attributes(x) else dimnames(out) <- labels
+        return(out)
+    }
+    fun <- get(op, envir = baseenv())
     if (xtx_is_column(x)) {
         constants <- vapply(stats, xtx_column_operand, "")
         return(fun(x, xtx_column(unclass(x)$frame, constants)))
     }
     ## Avoid allocating a second n by p matrix of repeated statistics.
     for (j in seq_len(p)) x[, j] <- fun(x[, j], stats[j])
-    if (!is.null(term)) dimnames(x) <- labels
     x
 }

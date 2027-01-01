@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import operator
 
-
 from ._numpy import floats, unwrap
 
 
@@ -41,6 +40,7 @@ def design_sweep(x, stats, op="-"):
     array([[2., 2.],
            [2., 2.]])
     """
+    from ._design import Design
     from ._remote import _sql_double
     from ._remote_columns import RemoteColumn, _is_design, design_columns
 
@@ -54,7 +54,10 @@ def design_sweep(x, stats, op="-"):
     if stats.ndim > 1:
         raise ValueError("`stats` must be a numeric vector.")
     stats = stats.reshape(-1)
-    if _is_design(x):
+    if isinstance(x, Design):
+        # The arithmetic below creates its own output. Borrow a local block.
+        x = x._fill_rows(0, x.n)
+    elif _is_design(x):
         x = design_columns(x)
     if isinstance(x, RemoteColumn):
         p = x.k

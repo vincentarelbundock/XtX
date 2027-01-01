@@ -38,3 +38,29 @@ local({
     options(xtx.structured = FALSE)
     expect_identical(design_sweep(D, colMeans(D)), before)
 })
+
+local({
+    old <- options(xtx.structured = TRUE)
+    on.exit(options(old))
+    i <- seq_len(32771L)
+    d <- data.frame(id = i)
+    d$Z <- cbind(a = as.double(i %% 3L), b = 0, c = i / 7)
+    d$Z[c(1L, 3L, 8192L, 30000L), 1L] <- c(-0, NaN, NA_real_, Inf)
+    X <- design_matrix(~ 0 + Z, d, na.action = na.pass)
+    M <- as.matrix(X)
+    attr(M, "assign") <- NULL
+    target <- methods::as(M, "CsparseMatrix")
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        S <- methods::as(X, "CsparseMatrix")
+        expect_identical(S@p, target@p)
+        expect_identical(S@i, target@i)
+        expect_identical(S@x, target@x)
+        expect_identical(dimnames(S), dimnames(M))
+        for (op in c("-", "+", "*", "/")) {
+            v <- c(2, 0, NA_real_)
+            expect_identical(design_sweep(X, v, op), sweep(M, 2L, v, op))
+        }
+        expect_identical(as.matrix(S), M)
+    }
+})

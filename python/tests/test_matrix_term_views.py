@@ -64,3 +64,24 @@ def test_grouped_matrix_term_keeps_dense_row_order(threads_count):
     np.testing.assert_array_equal(groups.T @ X, sums)
     np.testing.assert_array_equal(XtX.design_statistic(X, "mean", by=groups).values,
                                   sums / np.bincount(key)[:, None])
+
+
+@pytest.mark.parametrize("threads_count", [1, 4])
+def test_matrix_term_sparse_and_sweep(threads_count):
+    from scipy.sparse import csc_matrix
+
+    XtX.options(threads=threads_count)
+    i = np.arange(32771)
+    z = np.column_stack((i % 3, np.zeros(len(i)), i / 7))
+    z[[0, 2, 8191, 29999], 0] = [-0., np.nan, np.inf, -np.inf]
+    X = matrix_term(z)
+    actual, expected = X.to_sparse(), csc_matrix(z)
+    for attr in ("indptr", "indices", "data"):
+        np.testing.assert_array_equal(getattr(actual, attr), getattr(expected, attr))
+    stats = np.array([2., 0., np.nan])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for op, fn in zip("-+*/", (np.subtract, np.add, np.multiply, np.divide)):
+            result = XtX.design_sweep(X, stats, op)
+            np.testing.assert_array_equal(result, fn(z, stats))
+            assert not np.shares_memory(result, X._matrix_view())
+    np.testing.assert_array_equal(np.asarray(X), z)

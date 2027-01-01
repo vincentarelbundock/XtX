@@ -1327,6 +1327,7 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 
 struct xtx_sparse {
     const xtx_jrows *J;
+    const double *matrix; /* plain matrix term already in column order */
     int T;
     scratch *work;  /* both passes enumerate the same rows */
     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
@@ -1341,9 +1342,10 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
     J = needed_terms(J, NULL, n, NULL, NULL, ALONE, nthreads_req);
     xtx_sparse *P = (xtx_sparse *) xtx_alloc(1, sizeof(xtx_sparse));
     P->J = J;
+    P->matrix = J->nd == 1 && !J->s[0] ? xtx_matrix_view(&J->d[0]->design) : NULL;
     P->T = T;
     P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
-    P->work = alloc_scratch(T, p, J->nd);
+    P->work = P->matrix ? NULL : alloc_scratch(T, p, J->nd);
     int64_t *cnt = P->cnt;
 
     int t;
@@ -1352,10 +1354,19 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
 #endif
     for (t = 0; t < T; t++) {
 	int64_t *c = cnt + (size_t) t * p;
+	xtx_len i0 = xtx_chunk_start(n, T, t, 1), i1 = xtx_chunk_start(n, T, t + 1, 1);
+	if (P->matrix) {
+	    for (int j = 0; j < p; j++) {
+		const double *x = P->matrix + j*n;
+		int64_t count = 0;
+		for (xtx_len i = i0; i < i1; i++) count += x[i] != 0;
+		c[j] = count;
+	    }
+	    continue;
+	}
 	scratch *St = &P->work[t];
 	for (int j = 0; j < p; j++) c[j] = 0;
-	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
-	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	for (xtx_len i = i0; i < i1; i++) {
 	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++)
 		if (!(St->vals[u] == 0.0)) c[St->cols[u]]++;
@@ -1394,9 +1405,21 @@ void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, 
 #endif
     for (t = 0; t < T; t++) {
 	int64_t *next = cnt + (size_t) t * p;
+	xtx_len i0 = xtx_chunk_start(n, T, t, 1), i1 = xtx_chunk_start(n, T, t + 1, 1);
+	if (P->matrix) {
+	    for (int j = 0; j < p; j++) {
+		const double *x = P->matrix + j*n;
+		int64_t k = next[j];
+		for (xtx_len i = i0; i < i1; i++) if (x[i] != 0) {
+		    if (wide) i64[k] = (int64_t) i;
+		    else i32[k] = (int32_t) i;
+		    xx[k++] = x[i];
+		}
+	    }
+	    continue;
+	}
 	scratch *St = &P->work[t];
-	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
-	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	for (xtx_len i = i0; i < i1; i++) {
 	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++) {
 		double v = St->vals[u];
