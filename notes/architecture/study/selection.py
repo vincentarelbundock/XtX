@@ -116,7 +116,7 @@ def gram(X, w):
 def route(call):
     with ExitStack() as stack:
         hooks = {k: stack.enter_context(patch.object(_core, k, wraps=getattr(_core, k)))
-                 for k in ("tile_expr", "gram", "gram_sel", "cross")}
+                 for k in ("tile_expr", "gram", "gram_sel", "cross") if k != "gram" or hasattr(_core, k)}
         value = call()
         return value, [k for k in hooks if hooks[k].called]
 

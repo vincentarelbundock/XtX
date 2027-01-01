@@ -687,8 +687,6 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     else:
         b = None if y is None else _jspec(y, cy)
     cb = None if (y is not None or sym or cy is None) else np.ascontiguousarray(cy, dtype=np.int32)
-    if y is None and not sym and cy is None:
-        cb = np.arange(x.p, dtype=np.int32)
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
     out = _core.gram_sel(a, b, wv, grp, int(G), n_threads(), cb)

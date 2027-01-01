@@ -974,10 +974,9 @@ fail:
 }
 
 typedef struct { const sctx *S; const double *w; int T; double *out; } gram_job;
-static void do_gram(void *v) { gram_job *a = v; xtx_core_struct_gram(a->S, a->w, a->T, a->out); }
 static void do_gram_diag(void *v) { gram_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
 
-static PyObject *gram(PyObject *args, int diagonal)
+static PyObject *py_gram_diag(PyObject *self, PyObject *args)
 {
     int nthreads;
     PyObject *w_o, *out = NULL;
@@ -991,19 +990,16 @@ static PyObject *gram(PyObject *args, int diagonal)
 	if (!w) goto done;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
     }
-    npy_intp dims[] = {p, p};
-    out = PyArray_EMPTY(diagonal ? 1 : 2, dims, NPY_FLOAT64, !diagonal);
+    npy_intp dims[] = {p};
+    out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
     if (!out) goto done;
     gram_job job = {&D->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
                     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(diagonal ? do_gram_diag : do_gram, &job) < 0) Py_CLEAR(out);
+    if (run_core(do_gram_diag, &job) < 0) Py_CLEAR(out);
 done:
     Py_XDECREF(w);
     return out;
 }
-
-static PyObject *py_gram(PyObject *self, PyObject *args) { (void)self; return gram(args, 0); }
-static PyObject *py_gram_diag(PyObject *self, PyObject *args) { (void)self; return gram(args, 1); }
 
 typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
 static void do_cross(void *v)
@@ -2314,24 +2310,6 @@ static PyObject *py_response_restore(PyObject *self, PyObject *args)
 done:
     Py_DECREF(a); Py_XDECREF(mask); Py_XDECREF(exp);
     return out;
-}
-
-/* Default to the same range for dense weighted entries as rows.c. */
-static PyObject *py_in_range(PyObject *self, PyObject *args)
-{
-    PyObject *x_o;
-    double lo = XTX_ENTRY_LO, hi = XTX_ENTRY_HI, mn, mx;
-    if (PyTuple_Size(args) == 1) x_o = PyTuple_GET_ITEM(args, 0);
-    else if (!PyArg_ParseTuple(args, "Odd", &x_o, &lo, &hi)) return NULL;
-    PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-							 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
-    if (!x) return NULL;
-    int ok;
-    Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_range_scan((const double *) PyArray_DATA(x), PyArray_SIZE(x), &mn, &mx);
-    Py_END_ALLOW_THREADS
-    Py_DECREF(x);
-    return PyBool_FromLong(ok && !(mx > hi) && !(mn < lo));
 }
 
 /* ------------------------------------------------------------------------
@@ -4313,7 +4291,6 @@ static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
-    {"gram", py_gram, METH_VARARGS, "X' diag(w) X."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
@@ -4321,7 +4298,6 @@ static PyMethodDef methods[] = {
     {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
-    {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},

@@ -62,15 +62,20 @@ def test_extreme_V_takes_the_row_kernel_bitwise():
             assert quadratic_diagonal(D, V).tobytes() == _rows.quad(D, V).tobytes()
 
 
-def test_in_range_matches_the_core_scan():
+def test_quadratic_product_range_guard():
     from XtX import _core
 
-    assert _core.in_range(np.array([0., 1e-200, -1e200]))
-    assert not _core.in_range(np.array([1e-201, 1e201]))
-    assert _core.in_range(np.array([0.0, 1e-100, -1e100]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1e-101]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1e101]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1.0, np.nan]), 1e-100, 1e100)
+    assert _core.safe_product(np.array([0., 1e-100, -1e100]))
+    for value in (1e-101, 1e101, np.nan, np.inf):
+        assert not _core.safe_product(np.array([1., value]))
+
+
+def test_weighted_diagonal_at_and_beyond_the_entry_bounds():
+    # Squaring first would lose every nonzero entry to underflow or overflow.
+    X = XtX.from_array(np.diag([0., 1e-200, -1e200, 1e-201, 1e201]))
+    w = np.array([1., 1e100, 1e-100, 1e100, 1e-100])
+    expected = [0., 1e-300, 1e300, 1e-302, 1e302]
+    np.testing.assert_allclose(XtX.gram_diagonal(X, weights=w), expected, rtol=1e-15, atol=0.)
 
 
 def test_overflowing_tables_fall_back_to_the_row_kernel(monkeypatch):

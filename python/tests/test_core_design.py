@@ -40,7 +40,7 @@ def test_the_kernels_take_a_design_and_operands_of_its_size():
     plan = _core.gop_plan(D, 5, 2)
     ones = np.ones(N, dtype=np.int32)
     calls = {
-        "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram": (D, w, 1), "gram_diag": (D, w, 1),
+        "fill": (D, 1), "sparse": (D,), "struct_ok": (D, 1e6), "gram_diag": (D, w, 1),
         "cross": (D, D, w, 1), "gsum": (D, ones, 1, w, 1), "contract_xty": (D, w, 1), "contract_mult": (D, b, 1),
         "contract_quad": (D, V, 1e6, 1), "contract_quad_sparse": (D,),
         "rows": (0, joint, b, None, 1, 1), "gram_sel": (joint, None, w, None, 1, 1), "quad_sel": ((D, None, None, None, [1]), V[:1, :1], None, 1),
