@@ -1,6 +1,7 @@
 """Compile source-defined row expressions and execute bound reductions."""
 from __future__ import annotations
 
+from threading import Lock
 from typing import NamedTuple
 
 import numpy as np
@@ -9,6 +10,7 @@ from . import _core
 from ._design import Design
 from ._options import n_threads
 from ._remote import RemoteDesign
+from ._structure import _immutable
 
 KIND, TYPE, _PACKETS = _core.plan_names()
 
@@ -50,9 +52,31 @@ class GraphBuilder:
         return slots, program
 
 
+class FixedColumn:
+    """A private snapshot shared by every binding of this fixed input."""
+
+    __slots__ = ("_data", "_pending")
+
+    def __init__(self, frozen):
+        self._data = frozen
+        self._pending = None if type(frozen) is np.ndarray and frozen.dtype == np.float64 else Lock()
+
+    def resolve(self):
+        # Only a requested output can trigger conversion. NumPy may release
+        # the GIL while casting, so publish the new buffer before retiring
+        # the lock and discard the original payload and mask on success.
+        pending = self._pending
+        if pending is not None:
+            with pending:
+                if self._pending is not None:
+                    self._data = _immutable(_row_operand(self._data))
+                    self._pending = None
+        return self._data
+
+
 def _row_operand(x):
     if not isinstance(x, np.ndarray):
-        return float(x)
+        return x.resolve() if isinstance(x, FixedColumn) else float(x)
     if np.ma.isMaskedArray(x):
         x = np.ma.asarray(x, dtype=np.float64).filled(np.nan)
     return np.ascontiguousarray(x, dtype=np.float64).reshape(-1)

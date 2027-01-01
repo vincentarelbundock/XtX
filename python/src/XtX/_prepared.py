@@ -15,7 +15,7 @@ from . import _core
 from ._core import Design as _CoreDesign
 from ._numpy import unwrap
 from ._options import n_threads
-from ._plan import KIND, GraphBuilder, RowProgram
+from ._plan import KIND, FixedColumn, GraphBuilder, RowProgram
 from ._remote import RemoteDesign
 from ._storage import _freeze, _snapshot
 
@@ -498,7 +498,7 @@ class _OwnedRows(_LiveBinding):
             # Even a dormant declaration must have the right type and length.
             a = _column(fixed[k], self.n, k, self.__anchor)
             if self.__anchor is None:
-                a = _freeze(a) if needed_fixed is None or k in needed_fixed else None
+                a = FixedColumn(_freeze(a)) if needed_fixed is None or k in needed_fixed else None
             self.__fixed[k] = a
 
     @property
@@ -602,6 +602,7 @@ def design_own(X, fixed=None):
     of designs, use ``np.asarray`` to supply its dense matrix.
     Optional fixed inputs map names to numeric vectors of the same length.
     Immutable design columns are shared. Borrowed arrays are copied once per input.
+    Fixed columns are converted to doubles when first requested and shared across bindings.
     Pass the result as ``X`` to :func:`design_prepare` or a compiled plan's
     ``bind`` method. Each binding uses all saved inputs and may supply
     additional fixed columns with distinct names. Grouping is set at bind time.
