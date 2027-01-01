@@ -23,17 +23,18 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
 xtx_qr_factor <- function(x, tol, center, Y = NULL) {
     checkmate::assert_number(tol, lower = 0, finite = TRUE)
     remote <- xtx_is_remote(x)
-    moments <- function(D) if (remote) xtx_remote_gram_xty(D, Y) else list(xtx = crossprod(D))
     own <- shifted <- NULL
     ask <- function(what, W) {
         switch(what,
-            gram = (own <<- moments(x))$xtx,
+            gram = if (remote) (own <<- xtx_remote_gram_xty(x, Y))$xtx else crossprod(x),
             products = crossprod(x, xtx_p_mult(x, W)),
             norms = xtx_p_colnorms(xtx_p_mult(x, W)),
             rows = nrow(x),
             smallest = xtx_p_min_nonzero(x),
             shift = (shifted <<- center())$T,
-            `shifted gram` = (shifted <<- c(shifted, moments(shifted$x)))$xtx,
+            `shifted gram` = if (remote) {
+                (shifted <<- c(shifted, xtx_remote_gram_xty(shifted$x, Y)))$xtx
+            } else crossprod(shifted$x),
             `shifted products` = crossprod(shifted$x, xtx_p_mult(shifted$x, W))
         )
     }
@@ -49,25 +50,27 @@ xtx_qr_factor <- function(x, tol, center, Y = NULL) {
         }
         return(NULL)
     }
-    key <- if (!is.null(Y)) xtx_column_key(Y)
-    if (is.null(own$xty) && !is.null(shifted$xty)) {
-        own$xty <- backsolve(shifted$T, shifted$xty, transpose = TRUE)
-    }
     fields <- list(R = out$R, rank = out$rank, pivot = out$pivot, tol = tol)
-    if (remote) {
-        fields <- c(fields, list(G = out$G, xty = own$xty, xty_of = key))
-    }
     if (!is.null(out$Rt)) {
         top <- seq_len(out$rank)
         keep <- out$pivot[top]
         fields$centered <- list(
             design = shifted$x,
             T = shifted$T[keep, keep, drop = FALSE],
-            Rt = out$Rt[top, top, drop = FALSE],
-            G = shifted$xtx,
-            xty = shifted$xty,
-            xty_of = key
+            Rt = out$Rt[top, top, drop = FALSE]
         )
+    }
+    ## Local refinement reads residuals from the rows. Only remote solves
+    ## retain the moments returned by the database scan.
+    if (remote) {
+        key <- if (!is.null(Y)) xtx_column_key(Y)
+        if (is.null(own$xty) && !is.null(shifted$xty)) {
+            own$xty <- backsolve(shifted$T, shifted$xty, transpose = TRUE)
+        }
+        fields <- c(fields, list(G = out$G, xty = own$xty, xty_of = key))
+        if (!is.null(fields$centered)) {
+            fields$centered <- c(fields$centered, list(G = shifted$xtx, xty = shifted$xty, xty_of = key))
+        }
     }
     xtx_new_qr(x, fields)
 }
@@ -99,16 +102,7 @@ xtx_qr_center_design <- function(x) {
     if (identical(x$path, "dense")) {
         return(xtx_qr_center_dense(x$dense, sc))
     }
-    if (is.null(xtx_vars(x))) return(NULL)
-    cache <- xtx_data_cache(x)
-    key <- list(.subset2(x, "setup"), x$contrasts, colnames(x))
-    hit <- cache$qr_center
-    if (!is.null(hit) && identical(hit$key, key)) {
-        ctr <- hit$value
-    } else {
-        ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
-        if (!is.null(cache)) cache$qr_center <- list(key = key, value = ctr)
-    }
+    ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
     if (is.null(ctr)) {
         return(NULL)
     }
@@ -277,10 +271,6 @@ xtx_center_memory <- function(design) {
     layout <- xtx_layout(design)
     mf <- xtx_vars(design)
     cache <- xtx_layout_cache(design)
-    ## (a developer switch: xtx.fit turns the centering of its fits off with it)
-    if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
-        return(NULL)
-    }
     ## In 0 + f + f:x, each slope can shift along its own indicator.
     ## Let the same proof as remote QR decide whether those columns exist.
     slots <- xtx_key_vars(layout)

@@ -121,7 +121,9 @@ xtx_rows <- function(x, rows, dup) {
         d1 <- xtx_rows(x$design, rows, dup)
         xtx_carry_groups(x$design, d1, rows)
         d2 <- NULL
-        if (!is.null(x$design2)) {
+        if (!is.null(x$design2) && .Call(C_xtx_same_storage, list(x$design), list(x$design2))) {
+            d2 <- d1
+        } else if (!is.null(x$design2)) {
             d2 <- xtx_rows(x$design2, rows, dup)
             ## Operands can overlap in only some of their source views.
             ## One gather gives each shared view the same order on both sides.
@@ -149,7 +151,20 @@ xtx_rows <- function(x, rows, dup) {
     }
     vars <- xtx_vars(x)
     att <- attributes(vars)
-    new <- lapply(unclass(vars), xtx_var_rows, rows = rows)
+    ## Different encodings can name the same private membership vector.
+    ## Gather by buffer identity, retaining each slot and its own encoding.
+    columns <- unclass(vars)
+    restore <- NULL
+    if (length(columns) > 1L && !is.null(xtx_frame_owner(x))) {
+        ids <- .Call(C_xtx_slot_ids, columns)
+        if (anyDuplicated(ids)) {
+            keep <- unique(ids)
+            restore <- match(ids, keep)
+            columns <- columns[keep]
+        }
+    }
+    new <- lapply(columns, xtx_var_rows, rows = rows)
+    if (!is.null(restore)) new <- new[restore]
     rn <- xtx_row_names(vars)
     att[["row.names"]] <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
     att[["xtx_repeated"]] <- if (dup) TRUE

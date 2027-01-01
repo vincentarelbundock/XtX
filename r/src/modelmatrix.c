@@ -630,9 +630,13 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
             int n = shape->levels = D->nlevs[i];
             if (n > 0) {
                 SEXP m = VECTOR_ELT(D->contr[f], i);
-                int map = xtx_is_cmap(m);
-                int k = shape->width[f] = contrast_width(m, n, map);
-                if (map) {
+                /* One encoding per (slot, selector). Validate its dimensions
+                   and map once, even when interactions reuse it. The template
+                   keeps only strides. xtx_bind_terms supplies live pointers. */
+                int k = shape->width[f];
+                int check_map = !k && xtx_is_cmap(m);
+                if (!k) k = shape->width[f] = contrast_width(m, n, check_map);
+                if (check_map) {
                     shape->maps |= f;
                     xtx_core_term_factor_map(T, i, f, NULL, 0, INTEGER_RO(m), n, k);
                     T->cmap[T->nf-1] = NULL;
@@ -794,12 +798,25 @@ SEXP xtx_design_vars(const xtx_design *D) { return numeric_vars(D, 0); }
 SEXP xtx_numeric_frame(SEXP x)
 {
     SEXP frame = xtx_field(x, "vars");
-    if (!xtx_owned_frame(frame)) error("A binding requires owned model-frame columns.");
+    if (TYPEOF(frame) != EXTPTRSXP) frame = R_NilValue;
     xtx_design D;
     xtx_read_design(&D, x);
+    int np = 0;
+    if (!xtx_owned_frame(frame)) {
+        /* Leave an unused matrix response out before copying. Preserve the
+           slot positions of active inputs so unchanged private buffers can
+           retain their ownership and range checks. */
+        SEXP live = PROTECT(allocVector(VECSXP, D.nvar));
+        for (int i = 0; i < D.nvar; i++)
+            if (D.used[i]) SET_VECTOR_ELT(live, i, VECTOR_ELT(D.vars, i));
+        SEXP detach = PROTECT(ScalarLogical(TRUE));
+        SEXP storage = PROTECT(xtx_unwrap_vars(live, frame, detach));
+        np = 3;
+        D.vars = VECTOR_ELT(storage, 0);
+    }
     SEXP numeric = PROTECT(numeric_vars(&D, 1));
     SEXP ptr = xtx_seal_vars(numeric, R_NilValue, frame);
-    UNPROTECT(1);
+    UNPROTECT(np + 1);
     return ptr;
 }
 

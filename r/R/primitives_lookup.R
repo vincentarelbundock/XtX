@@ -334,30 +334,32 @@ xtx_p_center <- function(x) {
         x2$id <- xtx_tmp_name("xtx")
         return(list(x = x2, T = ctr$T))
     }
+    ## Check the switch before lookup, including on a warm QR refit.
+    if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     mf <- xtx_vars(x)
     if (is.null(mf)) {
         return(NULL)
     }
-    ctr <- xtx_center_memory(x)
-    if (is.null(ctr)) {
-        return(NULL)
-    }
-    ## The centered design: x with its shifted variables replaced (the columns
-    ## as stored, as T was found: design.matrix#r6g7), which shares the
-    ## set-up of x. It is kept in the cache of x for the same shift: a fit of
-    ## a generalized linear model decides the shift from the rows, not the
-    ## weights, so every step of its iterations (and every refit of x with
-    ## other weights, as in a bootstrap) finds it there for owned rows.
+    ## QR and weighted refits share the shifted rows of an owned design.
+    ## Rebuild T from the layout proof so a second square matrix need not
+    ## live in the cache. Replacements inherit only the proof.
     cache <- xtx_data_cache(x)
-    hit <- cache$centered
-    if (!is.null(hit) && identical(hit$shift, ctr$shift)) {
-        return(list(x = hit$x, T = ctr$T))
-    }
-    vals <- lapply(names(ctr$shift), function(nm) xtx_method_input(.subset2(mf, nm)) - ctr$shift[[nm]])
-    names(vals) <- names(ctr$shift)
-    xc <- design_replace(x, vals)
     if (!is.null(cache)) {
-        cache$centered <- list(shift = ctr$shift, x = xc)
+        key <- list(cache$owner, cache$layout, x$contrasts, x$alignment)
+        hit <- cache$centered
+        if (!is.null(hit) && identical(hit$key, key, extptr.as.ref = TRUE)) {
+            if (is.null(hit$shift)) return(NULL)
+            ctr <- xtx_center_cached(cache, hit$shift)
+            if (!is.null(ctr)) return(list(x = hit$x, T = ctr$T))
+        }
     }
-    list(x = xc, T = ctr$T)
+    ctr <- xtx_center_memory(x)
+    xc <- NULL
+    if (!is.null(ctr)) {
+        vals <- lapply(names(ctr$shift), function(nm) xtx_method_input(.subset2(mf, nm)) - ctr$shift[[nm]])
+        names(vals) <- names(ctr$shift)
+        xc <- design_replace(x, vals)
+    }
+    if (!is.null(cache)) cache$centered <- list(key = key, shift = ctr$shift, x = xc)
+    if (!is.null(ctr)) list(x = xc, T = ctr$T)
 }

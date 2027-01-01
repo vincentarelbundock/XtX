@@ -44,6 +44,11 @@ xtx_layout_owner <- function(setup) {
     .Call(C_xtx_seal_layout, setup)
 }
 
+xtx_private_layout <- function(x) {
+    setup <- .subset2(x, "setup")
+    if (typeof(setup) == "externalptr") setup else xtx_layout_owner(.Call(C_xtx_snapshot, setup))
+}
+
 xtx_frame_owner <- function(x) {
     ptr <- .subset2(x, "vars")
     if (typeof(ptr) == "externalptr") ptr
@@ -171,8 +176,7 @@ xtx_freeze <- function(x) {
     } else if (is.null(xtx_data_cache(x))) {
         ## Copy only borrowed columns. Restored handles and unsealed
         ## replacement lists have no trusted ownership marks.
-        if (typeof(.subset2(x, "setup")) != "externalptr")
-            x$setup <- xtx_layout_owner(.Call(C_xtx_snapshot, x$setup))
+        x$setup <- xtx_private_layout(x)
         prior <- xtx_frame_owner(x)
         storage <- .Call(C_xtx_unwrap_vars, xtx_vars(x), prior, TRUE)
         x <- xtx_store_vars(x, storage[[1L]], prior = prior)
@@ -209,17 +213,23 @@ xtx_own_design <- function(X, active = TRUE) {
     if (!n || !p) stop("The design must have at least one row and one column.")
     if (!active) return(list(design = NULL, n = n, p = p))
     if (inherits(X, "xtx_matrix")) {
-        X <- xtx_freeze(X)
-        if (length(xtx_vars(X)) && xtx_row_layout_ok(X)) {
-            vars <- .Call(C_xtx_numeric_frame, X)
-            cache <- new.env(parent = emptyenv())
-            cache$owner <- vars
-            cache$struct_ok <- X$cache$struct_ok
-            cache$struct_sums <- X$cache$struct_sums
-            setup <- cache$layout <- .subset2(X, "setup")
-            X <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
+        ## Only an owned frame can supply its validation. Check mixed or
+        ## restored inputs on the private snapshot of the active slots.
+        source <- xtx_data_cache(X)
+        if (is.null(source)) X$setup <- xtx_private_layout(X)
+        if (!length(xtx_vars(X)) || !kernel_ok(X)) stop("Unsupported structured design layout or product range.")
+        cache <- new.env(parent = emptyenv())
+        setup <- cache$layout <- .subset2(X, "setup")
+        vars <- cache$owner <- .Call(C_xtx_numeric_frame, X)
+        bound <- structure(list(setup = setup, vars = vars, n = X$n, path = X$path,
                                 alignment = X$alignment, cache = cache), class = "xtx_matrix")
-        } else stop("Unsupported structured design layout or product range.")
+        if (!xtx_row_layout_ok(if (is.null(source)) bound else X))
+            stop("Unsupported structured design layout or product range.")
+        if (!is.null(source)) {
+            cache$struct_ok <- source$struct_ok
+            cache$struct_sums <- source$struct_sums
+        }
+        X <- bound
     } else {
         X <- .Call(C_xtx_dense_snapshot, X, owner)
     }
