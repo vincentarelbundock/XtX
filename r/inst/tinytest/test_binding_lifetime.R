@@ -42,7 +42,10 @@ local({
     moved <- XtX:::design_replace(D, list(x = d$x + 1))
     expect_identical(moved$cache$center_closed, D$cache$center_closed)
     expect_null(moved$cache$centered)
-    expect_false(identical(XtX:::xtx_p_center(moved)$shift, center$shift))
+    shifted <- XtX:::xtx_p_center(moved)
+    expect_identical(-center$T[1L, 2L], mean(d$x))
+    expect_identical(-shifted$T[1L, 2L], mean(d$x + 1))
+    expect_identical(as.matrix(shifted$x), as.matrix(center$x))
     bound <- environment(gram(D))$data$X[[1L]]
     expect_true(same(.subset2(bound, "setup"), .subset2(D, "setup")))
     expect_null(bound$cache$center_closed)
