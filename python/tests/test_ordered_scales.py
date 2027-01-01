@@ -140,3 +140,40 @@ def test_explicit_weight_does_not_depend_on_shared_scale_memory():
             same(G, [[2.**601, 2.**-599], [2.**-599, 0.]])
             same(X.T @ (w[:, None] * Y), G)
             same((w[:, None] * X).T @ Y, G)
+
+
+def test_repeated_columns_and_swapped_weighted_rectangles():
+    # The two copies of 3 straddle 5 in the upper triangle. With weight
+    # 0.1, (w * 3) * 5 and (w * 5) * 3 differ by one ulp.
+    D = XtX.from_array(np.array([[3., 5.], [3., 5.]]))
+    A, B = D[:, [0, 1, 0]], D[:, [1, 0]]
+    w = np.array([.1, -.05])
+    wA, wB = w[:, None] * A, w[:, None] * B
+    G = A.T @ wA
+    same(G, G.T)
+    same(G[0], G[2])
+    same(G[0, 1], .75)
+    rect = A.T @ wB
+    same(rect, G[:, [1, 0]])
+    same(rect, (B.T @ wA).T)
+    same(rect, (wB.T @ A).T)
+    by = np.arange(2)
+    grouped = A.crossprod(weights=w, by=by)
+    same(grouped[:, 0], grouped[:, 2])
+    same(grouped[:, 0, 1], [1.5, -.75])
+    same(grouped[:, :, [1, 0]], A.crossprod(wB, by=by))
+    same(grouped[:, :, [1, 0]], B.crossprod(wA, by=by).swapaxes(1, 2))
+
+
+def test_weight_recovers_selected_products_outside_binary64_range():
+    # The unweighted products overflow in the first row and underflow
+    # in the second. Both signed contributions are representable.
+    x = np.array([2.**600, 2.**-600])
+    D = XtX.from_array(np.column_stack([x, -x]))
+    A = D[:, [0, 1, 0]]
+    w = np.array([2.**-600, -2.**600])
+    signs = np.array([[1., -1., 1.], [-1., 1., -1.], [1., -1., 1.]])
+    grouped = A.crossprod(w[:, None] * A, by=np.arange(2))
+    same(grouped[0], signs * 2.**600)
+    same(grouped[1], signs * -2.**-600)
+    same(A.crossprod(weights=w), signs * 2.**600)

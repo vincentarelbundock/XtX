@@ -133,4 +133,36 @@ for (D in list(design_matrix(M), design_matrix(~ 0 + x + y, as.data.frame(M)))) 
         same(G, matrix(c(2^601, 2^-599, 2^-599, 0), 2L))
     }
 }
+
+## The two copies of 3 straddle 5 in the upper triangle. With weight
+## 0.1, (w * 3) * 5 and (w * 5) * 3 differ by one ulp.
+D <- design_matrix(cbind(x = c(3, 3), y = c(5, 5)))
+A <- D[, c(1L, 2L, 1L)]
+B <- D[, 2:1]
+w <- c(0.1, -0.05)
+G <- crossprod(A, A * w)
+same(G, t(G))
+same(G[1, ], G[3, ])
+same(G[1, 2], 0.75)
+rect <- crossprod(A, B * w)
+same(rect, G[, 2:1])
+same(rect, t(crossprod(B, A * w)))
+same(rect, t(crossprod(B * w, A)))
+grouped <- crossprod(A, weights = w, by = 1:2)
+same(grouped[1, , ], grouped[3, , ])
+same(grouped[1, 2, ], c(1.5, -0.75))
+same(grouped[, 2:1, ], crossprod(A, B * w, by = 1:2))
+same(grouped[, 2:1, ], aperm(crossprod(B, A * w, by = 1:2), c(2, 1, 3)))
+
+## Multiplying the design entries first can overflow or underflow.
+## Each signed weight brings the exact result back into range.
+x <- c(2^600, 2^-600)
+D <- design_matrix(cbind(x = x, y = -x))
+A <- D[, c(1L, 2L, 1L)]
+w <- c(2^-600, -2^600)
+signs <- matrix(c(1, -1, 1, -1, 1, -1, 1, -1, 1), 3L)
+grouped <- crossprod(A, A * w, by = 1:2)
+same(grouped[, , 1], signs * 2^600)
+same(grouped[, , 2], signs * -2^-600)
+same(crossprod(A, weights = w), signs * 2^600)
 options(old)

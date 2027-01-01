@@ -104,10 +104,12 @@ static inline void xtx_dot_pair(xtx_dot *s, double x, double y)
 
 static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
 {
-    double wx = xtx_rounded_product(w,x), v = xtx_rounded_product(wx,y);
-    /* Include lost nonzero products even if the second factor would
+    /* An exchange of the two entries must leave the weighted cell
+       unchanged, including repeated columns on opposite triangles. */
+    double xy = xtx_rounded_product(x,y), v = xtx_rounded_product(xy,w);
+    /* Include lost nonzero products even if the weight would
        bring them back in range. Overflow and NaN force a replay. */
-    int lost = ((fabs(wx) < DBL_MIN) | (fabs(v) < DBL_MIN)) &
+    int lost = ((fabs(xy) < DBL_MIN) | (fabs(v) < DBL_MIN)) &
                (w != 0) & (x != 0) & (y != 0);
     xtx_dot leaf = {v,0,lost ? INFINITY : fabs(v)};
     xtx_dot_merge(s,&leaf);

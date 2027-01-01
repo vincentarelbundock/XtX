@@ -137,10 +137,11 @@ a contribution. An explicit one can still enter the longer formula.
   bits, so its lowest bit is at or above 2⁻¹⁰⁷⁴. Rounding to 53 bits
   leaves a residual of at most 53 significant bits. A correctly
   rounded FMA therefore recovers the entire residual.
-- For three factors let a = fl(w x) and v = fl(a y). Store (v, 0, |v|).
+- For three factors let a = fl(x y) and v = fl(a w). This order makes
+  the cell independent of which entry is on the left. Store (v, 0, |v|).
   With nonzero factors require both a and v normal, otherwise replay.
   Each rounding error is at most u times the rounded magnitude, so
-  |v − w x y| ≤ u |v| + u |a y| ≤ (2 + u) u |v|.
+  |v − w x y| ≤ u |v| + u |a w| ≤ (2 + u) u |v|.
 
 [Compensated blocks and mapped column products](../../c/src/reduce.c)
 request FMA and baseline versions on x86-64 with glibc and GCC 8 or
