@@ -1,44 +1,46 @@
 # Matrix metadata and grouping measurements
 
-From the repository root, compare archived main (`4f94fb5e`) with the starting
-point (`3d540ce7`). Append the candidate's R library and Python study directory
-to the respective commands. R needs microbenchmark and Matrix. Python needs
-NumPy, pandas and Formulaic. Keep other heavy jobs off the machine.
-
-The two launchers are no longer in the tree: `git checkout 38938e6f -- bench`
-restores them.
+Use [the study builder](../study/build.sh) for each revision in separate
+archives. The measurements compare main (`4f94fb5e`), the metadata
+starting point (`3d540ce7`) and the candidate (`6119ca2d`). Run
+[bench.R](bench.R) and [bench.py](bench.py) in fresh processes on an
+otherwise idle machine. The example uses the same CPU affinity as this
+study. Adapt the CPU list to the machine. The R packages include
+microbenchmark and Matrix. Python needs NumPy, pandas and Formulaic.
 
 ```sh
 ulimit -c 0
 set -eu
+here=notes/architecture/metadata
+for pair in 4f94fb5e:main 3d540ce7:meta0 6119ca2d:designH; do
+    bash notes/architecture/study/build.sh "${pair%:*}" "${pair#*:}"
+done
 mkdir -p .arch/metadata
-export N=1000000 REPS=5 ROUNDS=2
-for t in 1 4; do
-    THREADS=$t Rscript bench/grouped.R .arch/study/main/lib .arch/study/meta0/lib \
-        >".arch/metadata/R-$t.tsv"
-    THREADS=$t python/.venv/bin/python bench/grouped.py .arch/study/main .arch/study/meta0 \
-        >".arch/metadata/Python-$t.tsv"
+export XTX_SECTION=all OMP_WAIT_POLICY=PASSIVE OMP_DYNAMIC=FALSE
+export OPENBLAS_THREAD_TIMEOUT=1 MALLOC_ARENA_MAX=2
+for round in 1 2; do
+    builds="main meta0 designH"
+    if [ "$round" = 2 ]; then builds="designH meta0 main"; fi
+    for t in 1 4; do
+        export XTX_THREADS=$t OMP_NUM_THREADS=$t OMP_THREAD_LIMIT=$t
+        export OPENBLAS_NUM_THREADS=$t OPENBLAS_DEFAULT_NUM_THREADS=$t
+        export MKL_NUM_THREADS=$t BLIS_NUM_THREADS=$t NUMEXPR_NUM_THREADS=$t
+        for arm in $builds; do
+            export XTX_EXPECT="$PWD/.arch/study/$arm"
+            export XTX_REVISION=$(cut -c1-8 "$XTX_EXPECT/rev")
+            export R_LIBS="$XTX_EXPECT/lib" PYTHONPATH="$XTX_EXPECT/src/python/src"
+            prefix=".arch/metadata/production-$round-$arm-$t"
+            taskset -c 0,2,4,6 Rscript --vanilla "$here/bench.R" "$t" 1000000 5 >"$prefix-R.tsv"
+            taskset -c 0,2,4,6 python/.venv/bin/python "$here/bench.py" "$t" 1000000 5 >"$prefix-py.tsv"
+        done
+    done
 done
 ```
 
-[The R launcher](https://github.com/vincentarelbundock/XtX/blob/38938e6f/bench/grouped.R) and
-[the Python launcher](https://github.com/vincentarelbundock/XtX/blob/38938e6f/bench/grouped.py) run each build in a fresh
-process with matching XtX and BLAS limits. They reverse build order every
-other round and read commits from each study's `rev` file. Omit the paths to
-use the installed package and supply `XTX_REVISION`. Run prototypes separately
-with `XTX_SERIES=prototype`. The default label is `production`.
-
-Set `XTX_SECTION=groups` or `interaction` to restrict a run. TSV rows report
-one round's median milliseconds after a warm-up and garbage collection.
-Missing operations have no timing. `prepared_api=absent` identifies builds
-without prepared measurements. R also writes the original minimum-time table
-to stderr by default. Use `XTX_SECTION=legacy` for that table alone.
-
-For composition or single-build runs, call [bench.R](bench.R) or
-[bench.py](bench.py) directly with positional arguments for threads, rows and
-repetitions. Set `XTX_REVISION` and matching OpenMP and BLAS thread limits
-before launch. These workers accept `XTX_SECTION=composition` and default to
-all three cases.
+Skip the build loop when reusing these archives. To restrict the run,
+set `XTX_SECTION` to `groups`, `interaction` or `composition`. Each TSV
+row records the median of five calls after warmup and garbage collection.
+Missing operations have no timing. A second round reverses build order.
 
 ## Reading the operations
 
