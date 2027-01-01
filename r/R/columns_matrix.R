@@ -158,7 +158,12 @@ xtx_cbind <- function(..., deparse.level = 1) {
         if (any(bad)) {
             stop(sprintf("The columns to bind must have %d rows, as the design.", n), call. = FALSE)
         }
-        return(do.call(cbind, args))
+        ## Keep design dispatch. The base primitive otherwise interprets a
+        ## named weight vector as the second matrix of the product.
+        out <- do.call(cbind, args)
+        if (!is.matrix(out) || is.object(out) || !(is.numeric(out) || is.logical(out))) return(out)
+        if (!is.double(out)) storage.mode(out) <- "double"
+        return(xtx_dense_design(out))
     }
     for (i in seq_along(args)) {
         xtx_col_check(args[[i]], sprintf("..%d", i))
@@ -386,15 +391,7 @@ t.xtx_column <- function(x) structure(list(design = x), class = "xtx_t")
 
 #' @method tcrossprod xtx_column
 #' @export
-tcrossprod.xtx_column <- function(x, y = NULL, ...) {
-    if (is.null(y)) {
-        stop("`tcrossprod(x)` would be an n x n matrix: `crossprod(x)` is t(x) %*% x.", call. = FALSE)
-    }
-    if (is.numeric(y) && !is.matrix(y)) {
-        y <- matrix(y, ncol = 1L)
-    }
-    x %*% t(y)
-}
+tcrossprod.xtx_column <- tcrossprod.xtx_matrix
 
 ## ---- sums ----
 

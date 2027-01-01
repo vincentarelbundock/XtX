@@ -920,7 +920,7 @@ xtx_crossprod_method <- function(product, columns = FALSE) {
             return(product(x, y))
         }
         args <- c(list(x), if (!missing(y)) list(y), list(...))
-        a <- xtx_crossprod_args(cl, args, parent.frame())
+        a <- xtx_product_args(cl, args, parent.frame())
         if (is.null(a)) return(product(x, y))
         if (!columns) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
         if (!is.null(a$weights) || !is.null(a$by)) {
@@ -960,14 +960,10 @@ crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
     xtx_crossprod(x, y)
 })
 
-## The arguments of a call crossprod(x, y, weights =, by =, groups =,
-## max_size =) of a design, or NULL for a call without named arguments.
-## crossprod() is a primitive whose dispatch drops the names of the
-## arguments (they all arrive as x, y, ...): they are read from the call,
-## and those of arguments forwarded through `...` (lapply(designs,
-## crossprod, weights = w)) from the dots of the caller, in `env`. `args`:
-## the values, in the order of the call.
-xtx_crossprod_names <- function(call, env) {
+## R dispatches both product primitives positionally. Recover argument
+## names from the call and the caller's dots without constructing a new
+## call that could force a grouped result or re-evaluate an argument.
+xtx_product_names <- function(call, env) {
     cl <- as.list(call)[-1L]
     nm <- names(cl) %||% character(length(cl))
     dots <- vapply(cl, identical, NA, quote(...))
@@ -978,54 +974,43 @@ xtx_crossprod_names <- function(call, env) {
     nm
 }
 
-xtx_crossprod_args <- function(call, args, env = NULL) {
-    nm <- xtx_crossprod_names(call, env)
-    if (all(nm == "")) {
-        ## (a third argument was once ignored)
-        if (length(args) > 2L) {
-            stop(
-                "`crossprod()` takes at most two unnamed arguments, `x` and `y`: give `weights`, `by`, `groups` and `max_size` by name.",
-                call. = FALSE
-            )
-        }
-        return(NULL)
-    }
+xtx_product_args <- function(call, args, env, method = "crossprod") {
+    nm <- xtx_product_names(call, env)
     if (length(nm) != length(args)) {
-        stop("Call `crossprod(x, y, by = g)` with its arguments written out (not through `...`).", call. = FALSE)
+        stop("Write out the arguments of the product instead of forwarding them through `...`.", call. = FALSE)
     }
-    known <- c("x", "y", "weights", "by", "groups", "max_size")
-    bad <- setdiff(nm[nm != ""], known)
-    if (length(bad)) {
-        stop(
-            sprintf(
-                "`crossprod()` of a design takes `x`, `y`, `weights`, `by`, `groups` and `max_size`, not `%s`.",
-                bad[1L]
-            ),
-            call. = FALSE
-        )
-    }
-    if (anyDuplicated(nm[nm != ""])) {
-        stop("An argument of `crossprod()` is given twice.", call. = FALSE)
-    }
-    out <- list(x = NULL, y = NULL, weights = NULL, by = NULL, groups = NULL, max_size = the$group_max)
     named <- nm != ""
-    out[nm[named]] <- args[named]
+    if (!any(named) && method == "crossprod" && length(args) <= 2L) return(NULL)
+    extra <- switch(method,
+        crossprod = c("weights", "by", "groups", "max_size"),
+        grouped = c("columns", "normalize"),
+        tcrossprod = character()
+    )
+    bad <- setdiff(nm[named], c("x", "y", extra))
+    if (length(bad)) {
+        msg <- switch(method,
+            crossprod = "`crossprod()` of a design takes `x`, `y`, `weights`, `by`, `groups` and `max_size`",
+            grouped = "Grouped `crossprod()` takes only `x`, `y`, `columns` and `normalize`",
+            tcrossprod = "`tcrossprod()` takes only `x` and `y`"
+        )
+        stop(sprintf("%s, not `%s`.", msg, bad[1L]), call. = FALSE)
+    }
+    if (anyDuplicated(nm[named])) {
+        stop("An argument of the product is given twice.", call. = FALSE)
+    }
     free <- setdiff(c("x", "y"), nm[named])
     if (sum(!named) > length(free)) {
-        stop("`crossprod()` takes at most two unnamed arguments, `x` and `y`.", call. = FALSE)
+        stop("A product takes at most two unnamed arguments, `x` and `y`.", call. = FALSE)
     }
-    out[free[seq_len(sum(!named))]] <- args[!named]
-    if (is.null(out$by)) {
-        if (!is.null(out$groups) || "max_size" %in% nm) {
-            stop("`groups` and `max_size` go with `by`: `crossprod(x, y, by = g, groups = 1:10)`.", call. = FALSE)
-        }
-        if (is.null(out$x)) {
-            stop("`crossprod()` needs `x`.", call. = FALSE)
-        }
-        ## (no grouping: the call as without names, but for the weights)
-        return(list(x = out$x, y = out$y, weights = out$weights, by = NULL))
+    nm[!named] <- free[seq_len(sum(!named))]
+    names(args) <- nm
+    if (is.null(args$x)) stop("The product needs `x`.", call. = FALSE)
+    if (method != "crossprod") return(args)
+    if (is.null(args$by) && (!is.null(args$groups) || "max_size" %in% nm)) {
+        stop("`groups` and `max_size` go with `by`: `crossprod(x, y, by = g, groups = 1:10)`.", call. = FALSE)
     }
-    out
+    if (!"max_size" %in% nm) args$max_size <- the$group_max
+    args
 }
 
 ## crossprod(x, y, by = g): the Gram matrices t(X_g) %*% Y_g of the groups
@@ -1317,14 +1302,17 @@ chooseOpsMethod.xtx_t <- function(x, y, mx, my, cl, reverse) TRUE
 #' @method tcrossprod xtx_matrix
 #' @export
 tcrossprod.xtx_matrix <- function(x, y = NULL, ...) {
-    is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
+    args <- c(list(x), if (!missing(y)) list(y), list(...))
+    a <- xtx_product_args(sys.call(), args, parent.frame(), "tcrossprod")
+    x <- a$x
+    y <- a$y
     if (is.null(y)) {
         if (inherits(x, "xtx_t")) {
             return(crossprod(x$design))
         }
         stop("`tcrossprod(design)` would be an n x n matrix: `crossprod(design)` is t(X) %*% X.", call. = FALSE)
     }
-    if (is_design(x) && is_design(y)) {
+    if (xtx_is_any_design(x) && xtx_is_any_design(y)) {
         stop("`tcrossprod(design, design)` would be an n x n matrix.", call. = FALSE)
     }
     if (is.numeric(x) && !is.matrix(x)) {

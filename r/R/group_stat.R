@@ -143,18 +143,7 @@ xtx_group_join <- function(x) {
 #' @method crossprod xtx_group_stat
 crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
     args <- c(list(x), if (!missing(y)) list(y), list(...))
-    ## Resolve names dropped by the primitive without putting a lazy
-    ## statistic in a literal call. Formatting that call on a database
-    ## error may request its dimensions while the connection is busy.
-    nm <- xtx_crossprod_names(sys.call(), parent.frame())
-    named <- nm != ""
-    free <- setdiff(c("x", "y"), nm[named])
-    if (length(nm) != length(args) || anyDuplicated(nm[named]) || sum(!named) > length(free) ||
-        !all(nm[named] %in% c("x", "y", "columns", "normalize"))) {
-        stop("Unexpected argument to grouped crossprod().", call. = FALSE)
-    }
-    nm[!named] <- free[seq_len(sum(!named))]
-    names(args) <- nm
+    args <- xtx_product_args(sys.call(), args, parent.frame(), "grouped")
     x <- args$x
     y <- args$y
     columns <- args$columns

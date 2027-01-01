@@ -361,3 +361,17 @@ expect_identical(crossprod(D, weights = w), t(crossprod(D, weights = w)))
 expect_equal(crossprod(D, weights = w), crossprod(as.matrix(D), w * as.matrix(D)))
 
 options(op_matprod)
+
+## A plain matrix loses dispatch and base crossprod treats weights as y.
+local({
+    a <- cbind(u = 1:5, v = (1:5)^2)
+    D <- design_matrix(a)
+    y <- 5:1
+    w <- c(-1, 0, 2, 3, 4)
+    B <- cbind(a, y)
+    bound <- cbind(D, y)
+    expect_equal(crossprod(bound, weights = w), crossprod(B, w * B))
+    expect_equal(lapply(list(bound), crossprod, weights = w)[[1]], crossprod(B, w * B))
+    expect_error(tcrossprod(D, weights = c(1, 2)), "only")
+    expect_error(tcrossprod(D, diag(2), ignored = TRUE), "ignored")
+})

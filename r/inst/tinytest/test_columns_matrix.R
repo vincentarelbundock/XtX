@@ -34,6 +34,7 @@ remote <- list(
 )
 
 value <- function(v) {
+    if (inherits(v, "xtx_matrix")) v <- as.matrix(v)
     if (inherits(v, "xtx_column")) {
         m <- as.matrix(as.data.frame(v, keep = "id", nm = paste0("v", seq_len(ncol(v)))))
         m <- unname(m[order(m[, "id"]), -1L, drop = FALSE])
@@ -147,6 +148,9 @@ expect_error(cbind(D, gm), "no columns to bind")
 expect_error(cbind(D, R), "all in memory")
 expect_error(cbind(D, 1:3), "rows")
 expect_error(cbind(R, 1:3))
+expect_error(tcrossprod(Z, weights = 1:2), "only")
+gstat <- design_statistic(R, "sum", by = design_groups(R, "firm", lazy = TRUE))
+expect_error(crossprod(gstat, weights = 1), "only")
 expect_error(crossprod(Z, k$w), "same design")
 expect_error(crossprod(Z, weights = with(R, w)), "w \\* y")
 expect_error(Z %*% 1:3, "non-conformable")
