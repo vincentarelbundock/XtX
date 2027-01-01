@@ -1391,10 +1391,21 @@ xtx_ct_matrix <- function(ct, nr, nc) {
 ## before the reduction so each entry rounds as in x * w. Materialize at
 ## most one weighted column, even for a wide matrix.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
-    if (is.matrix(x) && ncol(x) != 1L) {
+    design <- inherits(x, "xtx_matrix")
+    if (design) {
+        x <- xtx_p_scale(x, weights)
+        if (!is.null(group)) return(xtx_p_colsums_groups(x, list(group))[[1L]])
+        if (jac_kernel_ok(as_jac(x))) return(xtx_col_sums(x))
+        weights <- NULL
+    }
+    if (design || (is.matrix(x) && ncol(x) != 1L)) {
         out <- matrix(0, group$G %||% 1L, ncol(x))
-        for (j in seq_len(ncol(x))) out[, j] <- xtx_p_checked_sums(x[, j], group, weights)
-        return(if (is.null(group)) out[1L, ] else out)
+        for (j in seq_len(ncol(x))) {
+            column <- if (design) xtx_p_columns(x, j) else x[, j]
+            out[, j] <- xtx_p_checked_sums(column, group, weights)
+        }
+        if (!is.null(group)) return(out)
+        return(stats::setNames(out[1L, ], colnames(x)))
     }
     if (!is.null(weights)) x <- x * weights
     if (!is.double(x)) storage.mode(x) <- "double"

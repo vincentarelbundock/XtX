@@ -349,7 +349,7 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         if (!is.null(by)) {
             out <- xtx_group_sums(x, by, mean = stat == "mean", weights = w)
         } else {
-            out <- if (xtx_is_design(x)) xtx_col_sums(xtx_p_scale(x, w)) else xtx_p_checked_sums(x, weights = w)
+            out <- xtx_p_checked_sums(x, weights = w)
             if (stat == "mean") out <- out / xtx_p_checked_sums(w)
         }
         return(xtx_stat_names(out, cn))

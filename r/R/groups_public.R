@@ -367,10 +367,10 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
         gc <- xtx_vector_groups(x, g)
         group <- xtx_c_codes(gc$codes, length(gc$levels))
     }
-    S <- if (xtx_is_design(x)) {
-        xtx_p_colsums_groups(xtx_p_scale(x, weights), list(group))[[1L]]
-    } else if (!is.null(weights)) {
+    S <- if (!is.null(weights)) {
         xtx_p_checked_sums(x, group, weights)
+    } else if (xtx_is_design(x)) {
+        xtx_p_colsums_groups(x, list(group))[[1L]]
     } else {
         xtx_p_groupsum(x, group)
     }

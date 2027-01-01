@@ -16,6 +16,8 @@ local({
     h <- design_groups(d, key, levels = data.frame(key = c(2L, 3L, 1L)))
     expected.h <- rbind("2" = X[1L, ], "3" = c(NaN, NaN), "1" = X[2L, ])
     for (x in list(X, d, design_matrix(X), D)) {
+        expect_identical(design_statistic(x, "sum", weights = w), c(a = 12, b = 2))
+        expect_identical(design_statistic(x, "mean", weights = w), c(a = 3, b = 0.5))
         expect_identical(design_statistic(x, "sum", key, w), 2 * expect)
         expect_identical(design_statistic(x, "mean", key, w), expect)
         expect_identical(design_statistic(x, "mean", g, w), expect)
@@ -23,7 +25,6 @@ local({
         expect_identical(design_statistic(x, "mean", h, w), expected.h)
         expect_identical(design_statistic(x, "mean", list(g, h, g), w), list(expect, expected.h, expect))
     }
-    expect_identical(design_statistic(X, "mean", weights = w), c(a = 3, b = 0.5))
     expect_identical(design_statistic(X[, 1L], "mean", weights = w), 3)
     expect_identical(as.vector(design_statistic(X[, 1L], "mean", key, w)), c(4, 2))
     missing <- design_groups(d, key, levels = data.frame(key = 2L))
