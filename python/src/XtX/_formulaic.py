@@ -477,10 +477,9 @@ class FormulaicMaterializer(FormulaMaterializer):
                 self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
                                                           variables=e.variables)
         mm = super()._build_model_matrix(spec, drop_rows)
-        D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
-                   spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
-                   dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
-        D._shared = False  # (formulaic's matrix, built from the data)
+        D = Design._owned_dense(np.asarray(mm.to_numpy(), dtype=np.float64), names=list(mm.columns),
+                                spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
+                                dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
         D._src = (self.source, self.kept(drop_rows), self.kept_context())
         return D
 

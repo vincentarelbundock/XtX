@@ -31,6 +31,7 @@ from ._design import Design, _as_float_matrix, design_finite, from_array
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn
 from ._remote_scaled import RemoteScaled
+from ._storage import freeze_design
 
 __all__ = ["DesignQR", "qr"]
 
@@ -61,12 +62,6 @@ def _min_nonzero(x: Design) -> float:
 # ----------------------------------------------------------------------
 # Centering of a badly conditioned design
 # ----------------------------------------------------------------------
-
-
-def _map_components(base: Design, f) -> Design:
-    """The design of the structure of `base` with each component replaced by f(component)."""
-    S = base._structure
-    return Design(structure=replace(S, terms=[replace(t, components=[f(c) for c in t.components]) for t in S.terms]))
 
 
 def _shifted_variables(base: Design) -> dict:
@@ -104,8 +99,13 @@ def _centering(x: Design):
         T = _term_shift(base, shift)
         if T is None:
             return None
-        xs = _map_components(base, lambda c: replace(c, values=np.asfortranarray(c.values - shift[c.var]))
-                             if c.kind == "n" and c.values.shape[1] == 1 and c.var in shift else c)
+
+        def centered(c):
+            if c.kind == "n" and c.values.shape[1] == 1 and c.var in shift:
+                return replace(c, values=np.asfortranarray(c.values - shift[c.var]), borrowed=False)
+            return c
+
+        xs = Design(structure=base._structure.map_components(centered))
     else:
         X = base.to_numpy()
         w = None if x._scale is None else x._scale**2
@@ -334,35 +334,6 @@ class DesignQR:
         return np.where(np.isnan(res), 0.0, res)
 
 
-def _snapshot(D: Design) -> Design:
-    """Ensure the factor and subsequent products see the same values."""
-    if D._owns_storage() and D._scale is None:
-        return D
-    if D._structure is not None and D._structure.borrowed:
-        # Only single-column numeric components can borrow input. Keep
-        # repeated uses of the same component shared in the snapshot.
-        copies = {}
-
-        def freeze(c):
-            if c.kind != "n" or c.values.shape[1] != 1:
-                return c
-            if id(c) not in copies:
-                copies[id(c)] = replace(c, values=c.values.copy())
-            return copies[id(c)]
-
-        out = _map_components(D, freeze)
-        out._structure.borrowed = False
-    else:
-        out = D._unscaled()
-        if D._shared:
-            out._dense = np.array(D._dense, order="F")
-            out._shared = False
-            out._cache = {}
-    if D._scale is not None:
-        out._scale = D._scale.copy()
-    return out
-
-
 def _factor(x: Any, tol: float, colexp: np.ndarray | None = None, Y: RemoteColumn | None = None) -> DesignQR | int:
     """The factorization of x, or a negative number: -1 when X'X is not finite, -2 when it gives no factor."""
     products = _Products(x, Y)
@@ -469,10 +440,9 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
             raise ValueError("NA/NaN/Inf in 'x'" if out == -1 else "The columns of the design are too nearly collinear "
                              "for a factor of X'X, or the squares of some entries underflow.")
         return out
-    D = _snapshot(x)
+    D = freeze_design(x)
     out = _factor(D, tol)
     if not isinstance(out, int):
-        out.design = x
         return out
     if not design_finite(D):
         raise ValueError("NA/NaN/Inf in 'x'")
@@ -490,5 +460,5 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     out = _factor(Ds, tol, e)
     if isinstance(out, int):
         raise ValueError("The squares of some entries of the design overflow or underflow.")
-    out.design = x
+    out.design = D
     return out

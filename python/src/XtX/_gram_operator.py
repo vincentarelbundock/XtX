@@ -19,6 +19,7 @@ from ._algebra import DesignCombination, _bounded, _jspec
 from ._design import Design, design_finite, from_array, _vector
 from ._diagonals import gram_diagonal
 from ._options import n_threads
+from ._storage import freeze_design
 
 
 def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool = True, rhs: Any = None) -> GramOperator:
@@ -62,7 +63,8 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
 
     The sums by levels need an intercept, factors with treatment contrasts, and a main effect for every factor and
     numeric variable. They are used when they save work. For new weights, make another operator from the same
-    design, which keeps the layout of the sums.
+    design, which keeps the layout of the sums. The operator retains the values
+    used to build its diagonal, even if the caller later changes a borrowed array.
 
     Examples
     --------
@@ -112,7 +114,6 @@ class GramOperator:
     """The operator X'WX + diag(ridge): see :func:`gram_operator`."""
 
     def __init__(self, x: Any, weights: np.ndarray | None, ridge: np.ndarray, blocks: bool, rhs: np.ndarray | None):
-        self._x, self._weights, self._ridge = x, weights, ridge
         self.shape = (x.p, x.p)
         solver = 0 if weights is not None and weights.min() < 0 else 2 if blocks else 1
         Y = None if rhs is None else rhs.reshape(x.n, -1, order="F")
@@ -130,6 +131,9 @@ class GramOperator:
         if not np.all(np.isfinite(self.diagonal)):
             raise ValueError("The diagonal of the Gram matrix is not finite.")
         self.compact = bool(kind)
+        if not self.compact:
+            # Only operators without sufficient moments read rows again.
+            self._x, self._weights, self._ridge = freeze_design(x), weights, ridge
         self.cells = int(self._plan[1]) if kind == 1 else None
         self.transpose = None if rhs is None else x.T @ rhs if product is None else product.reshape(
             (x.p, *rhs.shape[1:]), order="F")
@@ -181,7 +185,4 @@ def _plan(x: Any, core: Any, moments: int) -> np.ndarray:
         return _core.gop_plan(None, x.p, 0)
     if x._scale is not None or not x._verdict():
         moments = 0
-    key = f"gram_plan{moments}"
-    if key not in x._cache:
-        x._cache[key] = _core.gop_plan(core, x.p, moments)
-    return x._cache[key]
+    return x._owned_cache(f"gram_plan{moments}", _core.gop_plan, core, x.p, moments)

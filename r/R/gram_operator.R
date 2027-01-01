@@ -7,6 +7,8 @@
 #' information builds the full state once. Later products reuse that state.
 #' Supplying `rhs` builds the state immediately. Reusing the design
 #' across calls reuses its layout, even when weights change.
+#' The operator captures its design, weights and penalty at construction.
+#' It shares owned design columns and copies borrowed inputs.
 #'
 #' For treatment-coded factors with an intercept and main
 #' effects, the plan groups observations by their factor levels. Each
@@ -88,11 +90,18 @@ gram_operator <- function(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NUL
         if (any(ridge < 0)) stop("Supply nonnegative ridge.")
     }
     if (!is.null(rhs)) rhs <- xtx_rhs_arg(rhs, nrow(x))
+    x <- xtx_freeze(x)
+    if (!is.null(weights)) weights <- .Call(C_xtx_snapshot, weights)
+    if (!missing(ridge)) ridge <- .Call(C_xtx_snapshot, ridge)
     ## A raw design needs only the row kernel until a summary is requested.
     ## Store the completed state once, also for previously extracted methods.
     state <- NULL
     build <- function() {
-        if (is.null(state)) state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
+        if (is.null(state)) {
+            state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
+            rhs <<- NULL
+            if (state$compact) x <<- weights <<- ridge <<- NULL
+        }
         state
     }
     if (!is.null(rhs)) build()
@@ -156,10 +165,7 @@ xtx_gram_plan <- function(x, moments) {
     if (!terms) return(.Call(C_xtx_gop_plan, NULL, ncol(x), 0L))
     if (moments && !xtx_struct_ok(x, sums = TRUE)) moments <- 0L
     key <- paste0("gram_plan", moments)
-    if (!is.null(x$cache[[key]])) return(x$cache[[key]])
-    plan <- .Call(C_xtx_gop_plan, x, ncol(x), moments)
-    if (is.environment(x$cache)) x$cache[[key]] <- plan
-    plan
+    xtx_memo(xtx_data_cache(x), key, .Call(C_xtx_gop_plan, x, ncol(x), moments))
 }
 
 xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {

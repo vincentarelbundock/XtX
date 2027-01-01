@@ -52,16 +52,3 @@ def quad(D, V):
 def finite(D):
     """For each row, are all its entries finite?"""
     return _call(D, _FINITE).astype(bool)
-
-
-def dense_weighted_gram(X, w, threads):
-    """Use range-aware row products for exceptional magnitudes."""
-    n, p = X.shape
-    if not n or not p:
-        return np.zeros((p, p))
-    from ._plan import primitive_matrices
-
-    out = primitive_matrices((np.asfortranarray(X, dtype=np.float64),), "weighted", w, threads)
-    if out is not None:
-        return out
-    return _core.rows(_GRAM, dense_core(X), w, None, 1, threads)

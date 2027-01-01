@@ -22,10 +22,8 @@ xtx_struct_ok <- function(d, sums = FALSE) {
         return(FALSE)
     }
     if (xtx_is_comb(d)) return(FALSE)
-    cache <- d$cache
-    if (isTRUE(cache$borrowed)) cache <- NULL
-    if (!is.null(cache) && !is.null(cache$struct_ok) &&
-        identical(cache$struct_scan[[1L]], d$vars, num.eq = FALSE)) {
+    cache <- xtx_data_cache(d)
+    if (!is.null(cache$struct_ok)) {
         return(if (sums) cache$struct_sums else cache$struct_ok)
     }
     if (!kernel_ok(d)) return(FALSE)

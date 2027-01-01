@@ -151,7 +151,8 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                 key = ("n", tuple(values[i] for i in indices))
                 component = builder.get(key)
                 if component is None:
-                    component = builder.numeric(key, [kept(k) for k in key[1]])
+                    # Selecting rows by integer index already detached those buffers.
+                    component = builder.numeric(key, [kept(k) for k in key[1]], owned=len(index) != n)
                 parts.append(component)
             if codes is not None:
                 key = ("f", code_key, levels)
@@ -166,7 +167,4 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             end = start + len(levels) * len(indices)
             builder.add(list(labels[start:end]), parts)
             start = end
-    structure = builder.finish(index=index)
-    if len(index) != n:  # kept() already copied each numeric vector by integer indexing
-        structure.borrowed = False
-    return Design(structure=structure)
+    return Design(structure=builder.finish(index=index))

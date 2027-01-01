@@ -326,6 +326,14 @@ class _LocalMatrix(MatrixProtocol):
         return _subset(self, cols)
 
 
+def _immutable(a):
+    """Column-major storage whose entire exported base chain is read-only."""
+    a = np.asarray(a)
+    if a.dtype.hasobject:
+        raise TypeError("Expected numeric storage.")
+    return np.ndarray(a.shape, dtype=a.dtype, buffer=a.tobytes(order="F"), order="F")
+
+
 class Design(_LocalMatrix):
     """A model matrix, described by its terms instead of stored.
 
@@ -395,9 +403,32 @@ class Design(_LocalMatrix):
     def _threads(self) -> int:
         return n_threads()
 
+    @classmethod
+    def _owned_dense(cls, matrix, **metadata):
+        out = cls(dense=_immutable(matrix), **metadata)
+        out._shared = False
+        return out
+
+    def __getstate__(self):
+        # Rebuild native descriptors and validation facts on the receiving side.
+        return dict(self.__dict__, _cache={})
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if self._dense is not None and not self._shared:
+            self._dense = _immutable(self._dense)
+
     def _owns_storage(self) -> bool:
         """Is the unscaled matrix independent of caller-supplied arrays?"""
         return not (self._shared if self._dense is not None else self._structure.borrowed)
+
+    def _owned_cache(self, key, factory, *args):
+        """Only cache facts about private unscaled storage. Scales are checked separately."""
+        if not self._owns_storage():
+            return factory(*args)
+        if key not in self._cache:
+            self._cache[key] = factory(*args)
+        return self._cache[key]
 
     def _same_base(self, other: Design) -> bool:
         """Do these views share the same data and caches before row scaling?"""
@@ -440,12 +471,7 @@ class Design(_LocalMatrix):
             return self._unscaled()._verdict()
         if self._structure is None:
             return 0
-        ok = self._cache.get("struct_ok")
-        if ok is None:
-            ok = _core.struct_ok(self._core_design(), _core.TABLE_CAP)
-            if self._owns_storage():
-                self._cache["struct_ok"] = ok
-        return ok
+        return self._owned_cache("struct_ok", _core.struct_ok, self._core_design(), _core.TABLE_CAP)
 
     def _fill_rows(self, i0: int, i1: int, *, copy: bool = False) -> np.ndarray:
         """Internal readers may borrow a matrix block. Public conversions need independent storage."""
@@ -485,9 +511,9 @@ class Design(_LocalMatrix):
                 raise ValueError("Cannot convert this design without a copy")
             if self._shared:
                 return self._dense.view()
-            # A NumPy view's writable flag can be turned back on when its
-            # base is writable. Export a read-only buffer for owned storage.
-            return np.asarray(memoryview(self._dense).toreadonly())
+            # Give exported arrays their own shape and strides, including
+            # the base object. Only the immutable bytes need to be shared.
+            return np.ndarray(self.shape, dtype=self._dense.dtype, buffer=self._dense.base, order="F")
         return super().__array__(dtype, copy)
 
     def to_formulaic(self, output: str | None = None) -> Any:
@@ -665,28 +691,6 @@ class Design(_LocalMatrix):
                 out[i0:i1] = X @ b
         return out
 
-    def _gram(self, w):
-        out = _ops.contraction(self, w)
-        if out is not None:
-            return out
-        if self._scale is not None and self._can_fold_scale(weights=w):
-            return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
-        # Numeric Gram products multiply the actual columns. Check
-        # the result for overflow or missing data instead of scanning X.
-        if (w is None and self._scale is None and self._structure is not None
-                and "struct_ok" not in self._cache and self.p * (self.p + 1) <= _core.TABLE_CAP
-                and self._structure.numeric_only):
-            G = _ops.gram(self)
-            return G if _core.all_finite(G.T) else _rows.gram(self, None)
-        if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
-            return _ops.gram(self, w)
-        if self._structure is not None:
-            return _rows.gram(self, w)
-        G = np.zeros((self.p, self.p))
-        for i0, i1, X in _ops.dense_chunks(self):
-            G += X.T @ X if w is None else _rows.dense_weighted_gram(X, w[i0:i1], n_threads())
-        return G
-
     def _column_sums(self, w):
         if self._scale is not None:
             return self.T @ (np.ones(self.n) if w is None else w)
@@ -765,30 +769,25 @@ class Design(_LocalMatrix):
         if src is not None:
             src = (src[0], rows if src[1] is None else src[1][rows], src[2])
         if base._structure is None:
-            out = Design(dense=base._dense.T.take(rows, axis=1).T, names=base.columns, spec=base.model_spec,
-                         index=index, dtypes=base._dtypes, backend=base._backend)
-            out._shared = False  # (a copy)
+            out = Design._owned_dense(base._dense.T.take(rows, axis=1).T, names=base.columns, spec=base.model_spec,
+                                      index=index, dtypes=base._dtypes, backend=base._backend)
             out._src = src
             return out
         S = base._structure
-        terms = []
         # Formulaic can encode the same variable separately in several terms.
         codes, values = {}, {}
-        for t in S.terms:
-            comps = []
-            for c in t.components:
-                if c.kind == "f":
-                    if c.var not in codes:
-                        codes[c.var] = np.ascontiguousarray(c.codes[rows])
-                    comps.append(replace(c, codes=codes[c.var]))
-                else:
-                    key = (c.var, tuple(c.names))
-                    if key not in values:
-                        values[key] = np.asfortranarray(c.values[rows])
-                    comps.append(replace(c, values=values[key]))
-            terms.append(replace(t, components=comps))
-        # Integer indexing above copies every numeric block.
-        out = Design(structure=replace(S, terms=terms, n=len(rows), index=index, borrowed=False))
+
+        def gather(c):
+            if c.kind == "f":
+                if c.var not in codes:
+                    codes[c.var] = np.ascontiguousarray(c.codes[rows])
+                return replace(c, codes=codes[c.var])
+            key = (c.var, tuple(c.names))
+            if key not in values:
+                values[key] = np.asfortranarray(c.values[rows])
+            return replace(c, values=values[key], borrowed=False)
+
+        out = Design(structure=S.map_components(gather, n=len(rows), index=index))
         out._src = src
         return out
 
@@ -932,13 +931,11 @@ def from_array(X: Any, *, names: Any = None) -> Any:
         names = [str(nm) for nm in names]
         if len(names) != A.shape[1]:
             raise ValueError(f"`names` must have one name per column: {A.shape[1]}, not {len(names)}.")
-    D = Design(dense=np.asfortranarray(A), names=names)
-    # A view isolates shape and stride metadata while sharing the values.
-    D._shared = D._dense is A and not isinstance(X, (list, tuple)) and (
-        not isinstance(X, np.ndarray) or np.may_share_memory(A, X))
-    if D._shared:
-        D._dense = D._dense.view()
-    return D
+    # Borrow a compatible matrix by value only. A view isolates its metadata.
+    if A.flags.f_contiguous and A.flags.aligned and not isinstance(X, (list, tuple)) and (
+            not isinstance(X, np.ndarray) or np.may_share_memory(A, X)):
+        return Design(dense=A.view(), names=names)
+    return Design._owned_dense(A, names=names)
 
 
 def _is_symmetric(V: np.ndarray) -> bool:
@@ -1213,13 +1210,5 @@ def design_finite(x: Design) -> bool:
     if x.structured:
         return True
     if x._structure is not None:
-        ok = x._cache.get("finite")
-        if ok is None:
-            ok = bool(np.all(_rows.finite(x)))
-            if x._owns_storage():
-                x._cache["finite"] = ok
-        return ok
-    for _, _, X in _ops.dense_chunks(x):
-        if not np.all(np.isfinite(X)):
-            return False
-    return True
+        return x._owned_cache("finite", lambda: bool(np.all(_rows.finite(x))))
+    return x._owned_cache("finite", _core.all_finite, x._dense.T)

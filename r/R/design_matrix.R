@@ -72,9 +72,10 @@
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
 #'   design gives its terms, with the `predvars` attribute that fixes the
 #'   parameters of transformations such as [stats::poly()] to the training
-#'   data. A design holds the columns of the data without a copy, so that code
-#'   which changes values in place, such as `data.table::set()` or `:=` on
-#'   some rows, changes an existing design too.
+#'   data. XtX copies model-frame vectors. A matrix or matrix-valued term
+#'   can share storage with its source. Keep it stable during each call.
+#'   A local QR factorization, Gram operator or prepared function captures
+#'   the values it needs for future calls.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
@@ -800,10 +801,8 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
         n = NROW(.subset2(vars, 1L)),
         dense = NULL,
         path = path,
-        cache = new.env(parent = emptyenv())
+        cache = xtx_column_cache(vars, storage)
     )
-    out$cache$owned_vars <- storage[[2L]]
-    out$cache$borrowed <- storage[[3L]]
     class(out) <- "xtx_matrix"
     out
 }

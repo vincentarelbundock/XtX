@@ -27,11 +27,10 @@ from typing import Any
 
 import numpy as np
 
-from . import _core, _ops
+from . import _core, _rows
 from ._design import Design, _LocalMatrix, _as_weights
 from ._numpy import unwrap
 from ._options import n_threads
-from ._rows import dense_core
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
 
@@ -45,12 +44,7 @@ def _core_design(D: Design) -> Any:
     """An unscaled design as the kernels read it; a dense design is one numeric term."""
     if D._structure is not None:
         return D._core_design()
-    t = D._cache.get("core")
-    if t is None:
-        t = dense_core(D._dense)
-        if not D._shared:  # (storage the caller can change is read again)
-            D._cache["core"] = t
-    return t
+    return D._owned_cache("core", _rows.dense_core, D._dense)
 
 
 def _shared_storage(x: Any) -> bool:
@@ -75,12 +69,7 @@ def _bounded(x: Any) -> bool:
         return False
     if x._structure is not None:
         return x.structured
-    ok = x._cache.get("bounded")
-    if ok is None:
-        ok = _core.safe_product(x._dense)
-        if not x._shared:
-            x._cache["bounded"] = ok
-    return ok
+    return x._owned_cache("bounded", _core.safe_product, x._dense)
 
 
 def _scale_range(x: Any) -> tuple:
@@ -250,7 +239,6 @@ def _select(x: Any, i: Any, j: Any) -> Any:
 
 
 def _subset(parent: Any, cols: np.ndarray) -> Any:
-    cols = np.ascontiguousarray(cols, dtype=np.intp)
     if np.array_equal(cols, np.arange(parent.p)):
         return parent
     return DesignColumns(parent, cols)
@@ -530,7 +518,7 @@ class DesignColumns(_LocalMatrix):
 
     def __init__(self, parent: Any, cols: np.ndarray):
         self._parent = parent
-        self._cols = np.ascontiguousarray(cols, dtype=np.intp)
+        self._cols = np.array(cols, dtype=np.intp, order="C", copy=True)
         self.n, self.p = parent.n, len(self._cols)
         self.columns = [parent.columns[c] for c in self._cols]
         self.index = parent.index
@@ -711,12 +699,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
 
 
 def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
-    """X' diag(w) Y of two designs, or None to use row entries."""
-    if not (isinstance(x, Design) and isinstance(y, Design)):
-        return None
-    out = _ops.contraction(x, w, y)
-    if out is not None:
-        return out
+    """Structured cross-product for unweighted terms or several safely folded scales."""
     if not (x.structured and y.structured
             and _core.can_fold(x._scale, y._scale, None, w)):
         return None
@@ -726,6 +709,52 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
     if w is not None:
         w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
     return _core.cross(_core_design(x), _core_design(y), w, n_threads())
+
+
+def _full_product(x, y, w):
+    """Recognize a full contraction once. The row executor chooses the weighted kernel."""
+    if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
+        return x._gram(w) if y is None else _gram_sel(x, None, y, None, w)
+
+    if y is None and x._scale is not None:
+        if not x._can_fold_scale(weights=w):
+            return _gram_sel(x, None, w=w)
+        w = _core.scale_product(x._scale, x._scale, w)
+        x = x._unscaled()
+    elif y is not None and w is None:
+        if x._scale is None and y._scale is not None:
+            w, y = y._scale, y._unscaled()
+        elif y._scale is None and x._scale is not None:
+            w, x = x._scale, x._unscaled()
+
+    if x._scale is None and (y is None or y._scale is None):
+        if y is not None and x._same_base(y):
+            y = None
+        if w is not None or (x._matrix_view() is not None and (y is None or y._matrix_view() is not None)):
+            from ._plan import primitive
+
+            if w is None:
+                op = "gram" if y is None else "cross"
+            else:
+                op = "weighted" if y is None else "mixed"
+            out = primitive(x, op, w, y)
+            # A declined input, such as a missing weight, needs ordinary
+            # row arithmetic. Completed overflows retain their finite cells.
+            return _gram_sel(x, None, y, None, w) if out is None else out
+
+        if y is None:
+            # Unit-weight structured products can use term moments. A packed
+            # numeric product reads the actual columns and can check its result.
+            packed = ("struct_ok" not in x._cache and x.p * (x.p + 1) <= _core.TABLE_CAP
+                      and x._structure.numeric_only)
+            if packed or x.structured:
+                gram = _core.gram(x._core_design(), None, n_threads())
+                if not packed or _core.all_finite(gram.T):
+                    return gram
+            return _rows.gram(x)
+
+    out = _cross(x, y, w)
+    return _gram_sel(x, None, y, None, w) if out is None else out
 
 
 def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:
@@ -752,7 +781,7 @@ def _group_codes(by: Any, x: Any) -> tuple:
 def crossprod(x, other, weights, by, groups, max_size):
     """Dispatch all local Gram, rectangular and grouped products."""
     if other is None and by is None and groups is None and not isinstance(x, DesignColumns):
-        return x._gram(_as_weights(weights, x.n))
+        return _full_product(x, None, _as_weights(weights, x.n))
     from ._remote import _RemoteRows
 
     if isinstance(other, _RemoteRows):
@@ -774,13 +803,12 @@ def crossprod(x, other, weights, by, groups, max_size):
             cy = np.arange(X.p)
     nx, ny = x.p, (x.p if other is None else other.p)
     if by is None:
-        if Y is None and cx is None and cy is None:
-            return X._gram(w)
+        if cx is None and cy is None:
+            return _full_product(X, Y, w)
         if Y is None and not _sel_pays(X, nx, ny, w):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
-        out = _cross(X, Y, w) if Y is not None and cx is None and cy is None else None
-        return _gram_sel(X, cx, Y, cy, w) if out is None else out
+        return _gram_sel(X, cx, Y, cy, w)
     codes, G = _group_codes(by, x)
     if groups is None:
         m = G

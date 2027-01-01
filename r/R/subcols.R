@@ -14,7 +14,7 @@
 ##   columns. In memory, a row where another column is not finite would get
 ##   0 * Inf = NaN where the dense X[, j] has none: those rows (rows that are
 ##   not finite in the parent, then checked on its dense rows) are computed
-##   from their dense rows, found once and kept, a block at a time.
+##   from their dense rows a block at a time. Cache only for owned data.
 ##   With a repeated column, the
 ##   coefficients summed over it could overflow or lose a NaN unless they
 ##   and the parent are within range: otherwise every row is computed from
@@ -69,23 +69,23 @@ xtx_sub_pad <- function(x, B) {
     if (is.matrix(B)) out else out[, 1L]
 }
 
-## In memory: the rows where a column of the parent that is not selected is
-## not finite (see the top of the file). Found once, kept with the subset.
+## A borrowed parent, including any mutable scale, can change between calls.
+xtx_sub_cache <- function(x) {
+    if (!is.null(xtx_data_cache(xtx_sub_of(x)))) .subset2(x, "sub_env")
+}
+
+## Rows where a column outside this selection is not finite.
 xtx_sub_bad <- function(x) {
-    env <- .subset2(x, "sub_env")
-    if (!is.null(env$bad)) {
-        return(env$bad)
-    }
-    P <- xtx_sub_of(x)
-    cols <- xtx_sub_cols(x)
-    other <- setdiff(seq_len(ncol(P)), cols)
-    cand <- if (length(other) && !xtx_design_bounded(P)) which(!finite_rows(P)) else integer()
-    hit <- logical(length(cand))
-    xtx_sub_blocks(x, cand, function(r, Xc, pos) {
-        hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+    xtx_memo(xtx_sub_cache(x), "bad", {
+        P <- xtx_sub_of(x)
+        other <- setdiff(seq_len(ncol(P)), xtx_sub_cols(x))
+        cand <- if (length(other) && !xtx_design_bounded(P)) which(!finite_rows(P)) else integer()
+        hit <- logical(length(cand))
+        xtx_sub_blocks(x, cand, function(r, Xc, pos) {
+            hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+        })
+        cand[hit]
     })
-    env$bad <- cand[hit]
-    env$bad
 }
 
 ## f(r, Xc, pos) for the rows `rows` of x (or its parent), about 2 MiB at a
@@ -112,33 +112,23 @@ xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
     if (!anyDuplicated(xtx_sub_cols(x))) {
         return(FALSE)
     }
-    if (!xtx_sub_bounded(x)) {
-        return(TRUE)
-    }
-    scales <- if (quad) xtx_sub_bounded(x, scales = TRUE)
-    !xtx_safe_product(operand, scales)
+    bounds <- xtx_memo(xtx_sub_cache(x), "bounds", xtx_sub_bounds(xtx_sub_of(x)))
+    isFALSE(bounds) || !xtx_safe_product(operand, if (quad) bounds)
 }
 
-## Are the parent's entries and scales within range (above)? With `scales`,
-## the range of the non-zero magnitudes of its row scales (1 for none).
-xtx_sub_bounded <- function(x, scales = FALSE) {
-    env <- .subset2(x, "sub_env")
-    if (is.null(env$bounded)) {
-        terms <- xtx_terms(xtx_sub_of(x))
-        env$bounded <- all(vapply(
-            terms,
-            function(t) {
-                d <- t$design
-                xtx_safe_scale(t$scale) &&
-                    (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))
-            },
-            logical(1)
-        ))
-        a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
-        a <- a[a != 0]
-        env$scales <- if (length(a)) range(a) else c(1, 1)
+## The nonzero scale range, or FALSE when a parent or scale is out of range.
+xtx_sub_bounds <- function(parent) {
+    terms <- xtx_terms(parent)
+    for (t in terms) {
+        d <- t$design
+        if (!xtx_safe_scale(t$scale) ||
+            !(xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))) {
+            return(FALSE)
+        }
     }
-    if (scales) env$scales else env$bounded
+    a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
+    a <- a[a != 0]
+    if (length(a)) range(a) else c(1, 1)
 }
 
 ## x %*% B for a subset x: the product of the parent with the coefficients

@@ -6,6 +6,7 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
     if (isTRUE(dots$LAPACK)) {
         stop("`LAPACK = TRUE` is not supported for design matrices.", call. = FALSE)
     }
+    x <- xtx_freeze(x)
     xtx_qr_factor(x, tol, function() if (isTRUE(getOption("xtx.qr_center", TRUE))) xtx_qr_center_design(x)) %||%
         xtx_qr_dense(x, tol)
 }
@@ -98,16 +99,15 @@ xtx_qr_center_design <- function(x) {
     if (identical(x$path, "dense")) {
         return(xtx_qr_center_dense(x$dense, sc))
     }
-    if (is.null(x$vars) || !is.environment(x$cache)) {
-        return(NULL)
-    }
-    key <- list(x$vars, x$setup, x$contrasts, colnames(x))
-    hit <- x$cache$qr_center
+    if (is.null(x$vars)) return(NULL)
+    cache <- xtx_data_cache(x)
+    key <- list(x$setup, x$contrasts, colnames(x))
+    hit <- cache$qr_center
     if (!is.null(hit) && identical(hit$key, key)) {
         ctr <- hit$value
     } else {
         ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
-        x$cache$qr_center <- list(key = key, value = ctr)
+        if (!is.null(cache)) cache$qr_center <- list(key = key, value = ctr)
     }
     if (is.null(ctr)) {
         return(NULL)

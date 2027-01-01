@@ -39,57 +39,9 @@ def product(D, op, B, vec):
     return out if out is None or vec else out[:, None]
 
 
-def contraction(X, w, Y=None):
-    """Keep the weight on the right operand. Multiple scales need the fold checks."""
-    if X._scale is not None:
-        return None
-    if Y is not None and Y._scale is not None:
-        if w is not None:
-            return None
-        w, Y = Y._scale, Y._unscaled()
-    # A single row scale of the same design is a weighted Gram. Keep both
-    # spellings on the same path, including range checks and fallback.
-    if Y is not None and X._same_base(Y) and (w is None or w.size == X.n):
-        return X.crossprod(weights=w)
-    from ._plan import primitive
-
-    if X._dense is None:
-        if Y is not None:
-            return None
-        # A single numeric block can be borrowed as a dense matrix.
-        # Leave composite numeric formulas on the packed BLAS path.
-        if X._matrix_view() is not None:
-            out = primitive(X, "gram" if w is None else "weighted", w)
-            if out is None:
-                from . import _rows
-
-                return _rows.gram(X, w)
-            return out
-        if w is not None and w.size == X.n and not X._structure.numeric_only:
-            return primitive(X, "weighted", w)
-        return None
-    if Y is not None and Y._dense is None:
-        return None
-
-    if w is None:
-        return primitive(X, "gram" if Y is None else "cross", None, Y)
-    if Y is not None:
-        return primitive(X, "mixed", w, Y)
-    if not X._dense.flags.f_contiguous:
-        return None
-    from ._rows import dense_weighted_gram
-
-    return dense_weighted_gram(X._dense, w, X._threads())
-
-
 def xty(D, Y):
     """X'Y (p x K); Y None: the column sums (p x 1)."""
     return _core.contract_xty(D._core_design(), Y, D._threads())
-
-
-def gram(D, w=None):
-    """X' diag(w) X, with unit weights by default."""
-    return _core.gram(D._core_design(), w, D._threads())
 
 
 def mult(D, B):

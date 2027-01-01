@@ -124,6 +124,7 @@ static const R_CallMethodDef CallEntries[] = {
     /* a2yq */
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
+    {"xtx_same_storage", (DL_FUNC) &xtx_same_storage, 2},
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 3},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_threads", (DL_FUNC) &xtx_threads_of, 2},

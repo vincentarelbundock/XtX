@@ -132,5 +132,6 @@ xtx_pattern_design <- function(pieces) {
     att$xtx_repeated <- NULL
     attributes(vars) <- att
     x$vars <- vars
+    x$cache <- xtx_column_cache(vars)
     x
 }

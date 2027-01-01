@@ -48,20 +48,21 @@ SEXP xtx_notnan(SEXP x_)
     return out;
 }
 
+/* An equal-valued replacement can be a new, borrowed buffer. */
+SEXP xtx_same_storage(SEXP x, SEXP owner)
+{
+    return ScalarLogical(x == owner);
+}
+
 /* A caller can update a model-frame column by reference, bypassing
    R's copy-on-modify. Own each vector before caching its range. Keep
    whole matrices borrowed until binding, except for ALTREP storage.
    A replacement inherits ownership only for identical column objects. */
-SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
+SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP detach_)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
     R_xlen_t nv = XLENGTH(vars);
-    int detach = !isNull(scans), borrowed = 0;
-    SEXP source = R_NilValue, numeric = R_NilValue;
-    if (TYPEOF(scans) == VECSXP && XLENGTH(scans) >= 3) {
-        source = VECTOR_ELT(scans,0);
-        numeric = VECTOR_ELT(scans,2);
-    }
+    int detach = !isNull(detach_), borrowed = 0;
     SEXP owned = PROTECT(allocVector(VECSXP, nv));
     PROTECT_INDEX idx;
     SEXP out = vars;
@@ -71,15 +72,6 @@ SEXP xtx_unwrap_vars(SEXP vars, SEXP prior, SEXP scans)
 	int t = TYPEOF(v);
 	if (t != INTSXP && t != REALSXP && t != LGLSXP) continue;
         if (TYPEOF(prior) == VECSXP && j < XLENGTH(prior) && VECTOR_ELT(prior,j) == v) {
-            /* A validated integer predictor already has a private
-               double representation. Reuse only that exact conversion. */
-            if (TYPEOF(source) == VECSXP && TYPEOF(numeric) == VECSXP &&
-                j < XLENGTH(source) && j < XLENGTH(numeric) && VECTOR_ELT(source,j) == v &&
-                VECTOR_ELT(numeric,j) != v) {
-                if (out == vars) REPROTECT(out = shallow_duplicate(vars), idx);
-                v = VECTOR_ELT(numeric,j);
-                SET_VECTOR_ELT(out,j,v);
-            }
             SET_VECTOR_ELT(owned,j,v);
             continue;
         }

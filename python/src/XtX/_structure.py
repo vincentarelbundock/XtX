@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import prod
 from typing import Any
 
@@ -24,6 +24,7 @@ class Component:
     values: np.ndarray | None = None  # n x columns, float64, Fortran
     dtypes: list[np.dtype] = field(default_factory=list)  # of formulaic's encoded columns
     cmap: np.ndarray | None = None  # int32: the column of each level's single 1 (-1: none), for contrast
+    borrowed: bool = True  # unknown provenance unless built from private buffers
 
     @property
     def nrc(self) -> int:
@@ -122,7 +123,22 @@ class Structure:
     kept: Any = None  # positions in `data` of the rows the design kept (na_action drops others), or None for all
     context: Any = None  # the extra names of the formula, which D.column() expressions see
 
-    borrowed: bool = True  # unknown provenance unless constructed by Builder
+    borrowed: bool = field(init=False)
+
+    def __post_init__(self):
+        self.borrowed = any(c.borrowed for t in self.terms for c in t.components)
+
+    def map_components(self, transform, **metadata):
+        """Preserve components shared across several terms."""
+        memo = {}
+
+        def mapped(c):
+            if id(c) not in memo:
+                memo[id(c)] = transform(c)
+            return memo[id(c)]
+
+        terms = [replace(t, components=[mapped(c) for c in t.components]) for t in self.terms]
+        return replace(self, terms=terms, **metadata)
 
     @property
     def numeric_only(self) -> bool:
@@ -143,7 +159,6 @@ class Builder:
         if not 0 <= n <= np.iinfo(np.int32).max:
             raise ValueError("Invalid row count.")
         self.n = n
-        self._borrowed = False
         self._variables = {}
         self._components = {}
         self.terms = []
@@ -160,21 +175,22 @@ class Builder:
         self._components[key, variant] = c
         return c
 
-    def numeric(self, key, columns, *, variant=None, names=None, expr=None, dtypes=None, copy=False):
+    def numeric(self, key, columns, *, variant=None, names=None, expr=None, dtypes=None, copy=False, owned=False):
         if names is None:
             names = [""] * len(columns)
         if len(columns) != len(names) or any(a.shape != (self.n,) for a in columns):
             raise ValueError("Expected one numeric vector per component column.")
+        borrowed = False
         if len(columns) == 1 and not copy:
             # Match the native descriptor's alignment requirement. Otherwise
             # its cached aligned copy could disagree with the borrowed values.
             values = np.require(columns[0][:, None], dtype=np.float64, requirements=["F", "A"])
-            self._borrowed |= np.may_share_memory(values, columns[0])
+            borrowed = not owned and np.may_share_memory(values, columns[0])
         else:
             values = np.empty((self.n, len(columns)), dtype=np.float64, order="F")
             for j, column in enumerate(columns):
                 values[:, j] = column
-        return self._register(key, variant, "n", names, expr, dtypes, values=values)
+        return self._register(key, variant, "n", names, expr, dtypes, values=values, borrowed=borrowed)
 
     def factor(self, key, codes, names, *, variant=None, expr=None, dtypes=None, levels=None,
                cmap=None, contrast=None):
@@ -188,7 +204,8 @@ class Builder:
             if contrast.ndim != 2 or contrast.shape[1] != len(names):
                 raise ValueError("Expected one contrast column per name.")
             contrast = np.asfortranarray(contrast, dtype=np.float64)
-        return self._register(key, variant, "f", names, expr, dtypes, levels=levels, cmap=cmap,
+        # Both frontends create fresh factor codes and contrast encodings.
+        return self._register(key, variant, "f", names, expr, dtypes, levels=levels, cmap=cmap, borrowed=False,
                               contrast=contrast, codes=np.ascontiguousarray(codes, dtype=np.int32))
 
     def add(self, names: list[str], components: list[Component]) -> None:
@@ -198,7 +215,4 @@ class Builder:
         self.names.extend(names)
 
     def finish(self, *, index, spec=None, **metadata) -> Structure:
-        # Both frontends create fresh factor codes and contrast encodings.
-        # Only single-column numeric blocks can retain caller storage.
-        return Structure(self.terms, self.names, self.n, len(self._variables), spec, index,
-                         borrowed=self._borrowed, **metadata)
+        return Structure(self.terms, self.names, self.n, len(self._variables), spec, index, **metadata)

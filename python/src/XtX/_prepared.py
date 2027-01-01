@@ -404,7 +404,8 @@ class _OwnedRows:
                 validate(matrices)
                 self.__anchor = matrices[0]
             else:
-                matrices, counts, widths = zip(*(_snapshot(x, private=local) for x in matrices))
+                copies = {}
+                matrices, counts, widths = zip(*(_snapshot(x, private=local, copies=copies) for x in matrices))
                 self.__widths = dict(zip(names, widths))
                 if len(set(counts)) != 1:
                     raise ValueError("All designs must have the same number of rows.")

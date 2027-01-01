@@ -632,8 +632,8 @@ xtx_dense_quad <- function(x, V) {
 ## Groups of identical rows (same bits in every input of the row), or NULL.
 ##
 ## Option `xtx.dedup`: FALSE (never), TRUE (always) or "auto".
-## Groups are computed once per object and cached (the object's inputs never
-## change). In "auto" mode the search is made only when it pays for itself:
+## Cache groups only for designs that own every parent and scale.
+## In "auto" mode the search is made only when it pays for itself:
 ## with `cost` the work of the kernel per row (in the units of
 ## xtx_row_cost()), U distinct rows save (n - U) * cost and the search costs
 ## n * xtx_dedup_hash_cost(U) (see there), so it pays when U is below
@@ -652,7 +652,7 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
         return(NULL)
     }
     always <- isTRUE(mode)
-    cache <- J$cache
+    cache <- xtx_data_cache(J)
     g <- cache$groups
     if (is.null(g)) {
         limit <- if (always) Inf else xtx_dedup_limit(nrow(J), cost)
@@ -694,12 +694,12 @@ xtx_groups_from_designs <- function(J) {
     if (!xtx_is_comb(J) || identical(J$cache, J$design$cache)) {
         return(NULL)
     }
-    g1 <- J$design$cache$groups
+    g1 <- xtx_data_cache(J$design)$groups
     if (is.null(g1)) {
         return(NULL)
     }
     if (!is.null(J$design2)) {
-        g2 <- J$design2$cache$groups
+        g2 <- xtx_data_cache(J$design2)$groups
         if (is.null(g2)) {
             return(NULL)
         }
@@ -797,7 +797,8 @@ xtx_dedup_bound_below <- function(J, limit) {
     seen <- list()
     for (d in designs) {
         s <- d$setup
-        memo <- attr(s, "xtx_shared") %||% d$cache
+        cache <- xtx_data_cache(d)
+        memo <- if (!is.null(cache)) attr(s, "xtx_shared") %||% cache
         for (i in xtx_key_vars(s)) {
             v <- .subset2(d$vars, i)
             if (any(vapply(seen, xtx_same_bits, NA, v))) {
@@ -814,13 +815,12 @@ xtx_dedup_bound_below <- function(J, limit) {
     if (P >= limit) {
         return(FALSE)
     }
-    ## the scales of a combination last: their counts are not shared with
-    ## other objects, and the counts of the variables may already reach the
-    ## limit
+    ## A combination borrows its scales. Count them only if the other
+    ## variables have not reached the limit.
     if (xtx_is_comb(J)) {
         for (k in 1:2) {
             sc <- J[[c("scale", "scale2")[k]]]
-            if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, memo = J$cache, key = -k)
+            if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, key = -k)
         }
     }
     for (x in numeric) {
@@ -847,7 +847,7 @@ xtx_same_bits <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALS
 ## and one more for NA. Cached in the environment `memo` under `key`: the
 ## environment of the set-up (shared by designs made from it, such as those
 ## of design_replace(), whose unchanged variables are the same vectors),
-## or the object's own cache (scales). An entry keeps the vector it counted
+## or the cache of an owned design. An entry keeps the vector it counted
 ## and is used only for one with the same bits (identical() compares the
 ## pointers first, so this costs nothing for the same vector), as the
 ## centered design of xtx_center_memory() is; a count stopped at a limit is
@@ -875,7 +875,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 ## Average number of entries per row over the first rows (a cost estimate),
 ## cached.
 xtx_row_cost <- function(J) {
-    xtx_memo(J$cache, "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
+    xtx_memo(xtx_data_cache(J), "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
 }
 
 #' @rdname design_methods
@@ -1568,24 +1568,17 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
         !xtx_struct_ok(xw$x) || !xtx_struct_ok(xw$y)
 }
 
-## t(X) %*% Y of two (scaled) designs from the core's sums by cell, unnamed;
-## NULL for a combination of designs, a value or a scale out of the bounds of
-## xtx_struct_ok(), or when the core prefers the row entries.
+## Term moments for unweighted structured products and multiple
+## scales that the core can fold without leaving the supported range.
 xtx_cross <- function(x, y) {
-    tx <- xtx_terms(x)
-    ty <- xtx_terms(y)
-    if (length(tx) != 1L || length(ty) != 1L) {
-        return(NULL)
+    if (!is.null(x$design2) || !is.null(y$design2)) return(NULL)
+    a <- x[["design"]] %||% x
+    b <- y[["design"]] %||% y
+    if (!xtx_struct_ok(a) || !xtx_struct_ok(b) || !xtx_can_fold(x$scale, y$scale)) return(NULL)
+    w <- if (!is.null(x$scale) || !is.null(y$scale)) {
+        xtx_row_vector(xtx_scale_product(x$scale %||% 1, y$scale %||% 1), nrow(x))
     }
-    tx <- tx[[1L]]
-    ty <- ty[[1L]]
-    if (!xtx_struct_ok(tx$design) || !xtx_struct_ok(ty$design) || !xtx_can_fold(tx$scale, ty$scale)) {
-        return(NULL)
-    }
-    w <- if (!is.null(tx$scale) || !is.null(ty$scale)) {
-        xtx_row_vector(xtx_scale_product(tx$scale %||% 1, ty$scale %||% 1), nrow(x))
-    }
-    .Call(C_xtx_cross, tx$design, ty$design, w, the$table_cap, design_threads())
+    .Call(C_xtx_cross, a, b, w, the$table_cap, design_threads())
 }
 
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
@@ -1603,43 +1596,47 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     out
 }
 
-## A single right-hand scale and explicit weights use the same primitive.
-## With no weights, plain dense matrices also take the row executor.
+## One scale on either operand is the same contraction as explicit
+## weights. Preserve the original operands for R's exceptional arithmetic.
 xtx_gram_matrix <- function(x, y, weights, n) {
-    default <- identical(getOption("matprod"), "default")
-    if (!xtx_is_comb(x) && (!identical(x$path, "dense") || default)) {
-        w <- weights %||% y$scale
-        right <- if (is.null(w)) {
-            if (default && xtx_dense_layout(x) && (is.null(y) || xtx_dense_layout(y))) y %||% x
-        } else if (!is.null(weights)) y %||% x else if (is.null(y$design2)) y$design
-        if (!is.null(right) && !xtx_is_comb(right)) {
-            same <- identical(x$cache, right$cache) && identical(x, right)
+    right <- y %||% x
+    single <- is.null(x$design2) && is.null(right$design2) &&
+        sum(!is.null(x$scale), !is.null(right$scale), !is.null(weights)) <= 1L
+    if (single) {
+        a <- x[["design"]] %||% x
+        b <- right[["design"]] %||% right
+        w <- weights %||% x$scale %||% right$scale
+        default <- identical(getOption("matprod"), "default")
+        use_rows <- if (is.null(w)) default && xtx_dense_layout(a) && xtx_dense_layout(b) else
+            default || !identical(a$path, "dense")
+        if (use_rows) {
+            same <- identical(a$cache, b$cache) && identical(a, b)
             op <- if (is.null(w)) {
                 if (same) "gram" else "cross"
             } else if (same) "weighted" else "mixed"
-            out <- xtx_primitive(x, op, xtx_row_vector(w, n), if (!same) right)
+            out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b)
+            ## A declined product needs the ordinary row entries, including
+            ## R's distinction between NA and NaN. Do not retry term moments.
             if (!is.null(out)) return(out)
+            out <- xtx_gram_sel(x, y, weights = weights)
+            return(if (anyNA(out)) xtx_missing_reductions(out, x, right, weights) else out)
         }
     }
     xw <- xtx_gram_weights(x, y, weights)
     x <- xw$x
     y <- xw$y
     w <- xtx_row_vector(xw$w, n)
-    ## With only numeric terms BLAS multiplies the actual columns. Check the
-    ## result for overflow or missing data instead of scanning X.
-    if (is.null(y) && is.null(w) && !xtx_is_comb(x) && is.null(x$cache$struct_ok) &&
-        isTRUE(getOption("xtx.structured", TRUE)) && kernel_ok(x) && !any(x$setup$nlevs > 0L) &&
-        ncol(x) * (ncol(x) + 1) <= the$table_cap) {
-        out <- xtx_struct_gram(x)
-        if (all(is.finite(out))) return(out)
-    }
-    ## (w: a product of scales within xtx_safe_scale(), hence finite. With
-    ## the bounds of xtx_struct_ok() every term of the structured sums is
-    ## within 1e+-300, see xtx_safe_product(): the sums are finite unless 1.8e8
-    ## rows or more are all at the bounds, where the diagonal of the dense
-    ## product overflows as well.)
-    if (is.null(y) && xtx_struct_ok(x)) return(xtx_struct_gram(x, w))
-    if (!is.null(y)) {
+    if (is.null(y) && !xtx_is_comb(x)) {
+        ## For plain numeric terms BLAS reads the actual columns. Check
+        ## that result before paying for a scan of the inputs.
+        packed <- is.null(w) && is.null(xtx_data_cache(x)$struct_ok) &&
+            isTRUE(getOption("xtx.structured", TRUE)) && kernel_ok(x) &&
+            !any(x$setup$nlevs > 0L) && ncol(x) * (ncol(x) + 1) <= the$table_cap
+        if (packed || xtx_struct_ok(x)) {
+            out <- xtx_struct_gram(x, w)
+            if (!packed || all(is.finite(out))) return(out)
+        }
+    } else if (!is.null(y)) {
         out <- xtx_cross(x, y)
         if (!is.null(out)) return(out)
     }
