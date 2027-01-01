@@ -42,6 +42,15 @@ set `XTX_SECTION` to `groups`, `interaction` or `composition`. Each TSV
 row records the median of five calls after warmup and garbage collection.
 Missing operations have no timing. A second round reverses build order.
 
+### Repeat the current comparison
+
+The [checked grouped sums](CHECKED.md) use the same script. Build
+`4f94fb5e:main` and `b70041bd:designP` in the first loop. Set
+`XTX_SECTION=groups`. In the measurement loop use `builds="main designP"`
+in round one and `builds="designP main"` in round two. The [worker
+comparison](SCHEDULE.md) uses continuous random inputs and different
+revisions to separate the cost of checking sums from the schedule.
+
 ## Reading the operations
 
 - **Groups** uses three numeric columns and ten rows per group. Sorted and

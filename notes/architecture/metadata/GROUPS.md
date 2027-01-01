@@ -1,4 +1,7 @@
-# Grouping and factor products
+# Grouping and factor products before consolidation
+
+The [current comparison](CHECKED.md) covers the shared checked reduction.
+The measurements below predate that change.
 
 **The numeric-key target passed in both languages.** With groups already
 coded, descriptive sums and ordinary means also beat main on one thread.
@@ -28,8 +31,8 @@ coding the numeric keys. The remaining columns reuse a grouping.
 
 G is the grouping, M the matrix and X its design. The indicator products
 use `crossprod(g, M)` or `g.T @ M` and the same operation on X.
-They check cancellation. The descriptive sum adds
-in row order. For example, the two routes give 1 and 0 respectively on
+They checked cancellation. The descriptive sum added
+in row order. For example, the two routes gave 1 and 0 respectively on
 `2^60, 1, -2^60`. Compared with a coded sum, the checked routes took
 3.57–5.83 times as long at one thread and 5.59–13.81 times at four.
 With shuffled keys both checked routes slowed down at four threads.
