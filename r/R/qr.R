@@ -281,7 +281,8 @@ xtx_center_memory <- function(design) {
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)
     }
-    if (!isTRUE(layout$intercept == 1L)) return(NULL)
+    ## In 0 + f + f:x, each slope can shift along its own indicator.
+    ## Let the same proof as remote QR decide whether those columns exist.
     slots <- xtx_key_vars(layout)
     numeric_slots <- slots[layout$nlevs[slots] == 0L]
     if (!length(numeric_slots)) return(NULL)

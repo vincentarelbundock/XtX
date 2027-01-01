@@ -194,10 +194,18 @@ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *members
             xtx_len k = i + j * p;
             double x = i == j;
             if (i < j && K[k] != 0.) {
-                long double prod = 1.;
-                for (xtx_len v = 0; v < nv; v++)
-                    if (membership[j * nv + v] && !membership[i * nv + v]) prod *= shift[v];
-                x = K[k] * (double) prod;
+                /* An underflowed coefficient can multiply a large
+                   earlier column and invalidate the change of basis.
+                   Decline when a nonzero product loses its range. */
+                long double prod = K[k];
+                for (xtx_len v = 0; v < nv; v++) {
+                    if (!membership[j * nv + v] || membership[i * nv + v]) continue;
+                    if (shift[v] == 0.) { prod = 0.; break; }
+                    prod *= shift[v];
+                    if (!isfinite(prod) || fabsl(prod) < LDBL_MIN) return 0;
+                }
+                if (fabsl(prod) > DBL_MAX || (prod != 0. && fabsl(prod) < DBL_MIN)) return 0;
+                x = (double) prod;
             }
             if (!isfinite(x)) return 0;
             out[k] = x;
