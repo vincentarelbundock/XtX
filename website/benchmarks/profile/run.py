@@ -16,8 +16,9 @@ import numpy as np
 from fixtures import generate
 from launch import PY, run
 
-SEED, GROUPS, THREADS, BLAS, REPS = 4601, 64, 4, 1, 3
-CPUS = "0,2,4,6"
+SEED, GROUPS, REPS = 4601, 64, 3
+# Each process, including the dense baseline, gets the same CPU and BLAS budget.
+CPUS = {1: "0", 4: "0,2,4,6"}
 LIMIT = 2e-8
 EXTRA = 6
 METHODS = ("base-r", "xtx-r", "numpy", "xtx-python")
@@ -73,7 +74,7 @@ def metadata():
                if line.startswith("model name"))
     return dict(revision=(BUILD / "rev").read_text().strip(), sourceHash=digest(manifest),
                 box=cpu, platform=f"{platform.system()} {platform.release()}",
-                threads=THREADS, blas=BLAS, cpus=CPUS, groups=GROUPS, reps=REPS, extra=EXTRA, seed=SEED,
+                threads=list(CPUS), blas="matched", cpus=CPUS, groups=GROUPS, reps=REPS, extra=EXTRA, seed=SEED,
                 timing="Median milliseconds per call across three or nine batches.")
 
 
@@ -112,10 +113,18 @@ def compare(path, reference, length):
     return maximum
 
 
-def panel(folder, layout, n, p, method, ops, reps, *, baseline=False):
+def thread_env(threads):
+    # Idle OpenMP and BLAS pools should yield the pinned cores to each other.
+    return dict(OMP_DYNAMIC="FALSE", OMP_THREAD_LIMIT=str(threads), OMP_WAIT_POLICY="PASSIVE",
+                OPENBLAS_THREAD_TIMEOUT="1", OPENBLAS_DEFAULT_NUM_THREADS=str(threads),
+                MKL_DYNAMIC="FALSE", NUMEXPR_NUM_THREADS=str(threads))
+
+
+def panel(folder, layout, n, p, method, ops, reps, threads, *, baseline=False):
     cmd = ["Rscript", "--vanilla", HERE / "panel.R"] if method.endswith("-r") else [PY, HERE / "panel.py"]
-    args = [folder, layout, n, p, THREADS, reps, method, "both", ",".join(ops)]
-    output = run(BUILD.name, cmd + args, THREADS, BLAS, CPUS)
+    args = [folder, layout, n, p, threads, reps, method, "both", ",".join(ops)]
+    output = run(BUILD.name, cmd + args, threads, blas=threads, cpus=CPUS[threads],
+                 extra=thread_env(threads))
     samples = {}
     for line in output.splitlines():
         mode, op, rep, batch, ms = line.split("\t")
@@ -139,7 +148,7 @@ def panel(folder, layout, n, p, method, ops, reps, *, baseline=False):
             ms, batch = samples.pop((mode, op, i))
             times.append(ms)
             raw[f"ms{i}"], raw[f"batch{i}"] = ms, batch
-        rows.append(dict(op=op, layout=layout, n=n, p=p, threads=THREADS, method=method,
+        rows.append(dict(op=op, layout=layout, n=n, p=p, threads=threads, method=method,
                          mode=mode, ms=median(times), low=min(times), high=max(times),
                          reps=reps, error=error, **raw))
     if samples:
@@ -151,12 +160,12 @@ def short_or_variable(rows):
     return {r["op"] for r in rows if r["ms"] < 15 or r["high"] > 3 * r["low"]}
 
 
-def confirm(folder, layout, n, p, method, rows):
+def confirm(folder, layout, n, p, method, rows, threads):
     # Treat both modes alike, irrespective of which was faster.
     selected = short_or_variable(rows)
     if not selected:
         return
-    more = panel(folder, layout, n, p, method, [op for op in IDS if op in selected], EXTRA)
+    more = panel(folder, layout, n, p, method, [op for op in IDS if op in selected], EXTRA, threads)
     original = {(r["op"], r["mode"]): r for r in rows}
     for r in more:
         old = original[r["op"], r["mode"]]
@@ -221,8 +230,8 @@ def main():
     rows = []
     sizes = [2048] if args.smoke else [2048, 20000, 100000, 1_000_000]
     widths = [16] if args.smoke else [16, 128]
-    for n, p, layout in itertools.product(sizes, widths, LAYOUTS):
-        name = f"{layout}-{n}-{p}"
+    for n, p, layout, threads in itertools.product(sizes, widths, LAYOUTS, CPUS):
+        name = f"{layout}-{n}-{p}-{threads}t"
         folder = cache / name
         generated = False
         for method in METHODS:
@@ -238,8 +247,8 @@ def main():
             for old in folder.glob("check-*"):
                 old.unlink()
             ops = PILOT if n == 1_000_000 else IDS
-            checked = panel(folder, layout, n, p, method, ops, REPS, baseline=method == "base-r")
-            confirm(folder, layout, n, p, method, checked)
+            checked = panel(folder, layout, n, p, method, ops, REPS, threads, baseline=method == "base-r")
+            confirm(folder, layout, n, p, method, checked, threads)
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(checked, allow_nan=False))
             temp.replace(path)
@@ -248,6 +257,13 @@ def main():
         for file in folder.iterdir():
             if file.is_file() and file.suffix != ".json":
                 file.unlink()
+    expected = {(n, p, layout, threads, method, mode, op)
+                for n, p, layout, threads, method, mode in
+                itertools.product(sizes, widths, LAYOUTS, CPUS, METHODS, MODES)
+                for op in (PILOT if n == 1_000_000 else IDS)}
+    actual = {(r["n"], r["p"], r["layout"], r["threads"], r["method"], r["mode"], r["op"]) for r in rows}
+    if actual != expected or len(rows) != len(expected):
+        raise ValueError("Incomplete or duplicate benchmark grid")
     dest = work if args.smoke else ROOT / "website/explorer"
     publish(dest, rows, meta)
     log(f"Published {len(rows)} rows to {dest.name}")

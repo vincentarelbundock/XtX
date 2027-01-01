@@ -19,16 +19,23 @@ python/.venv/bin/python website/benchmarks/profile/run.py --full
 Smoke runs all three layouts at 2,048 rows and 16 columns. Its results stay
 in `.arch/profile/smoke`. Full crosses 2,048, 20,000 and 100,000 rows with 16
 and 128 columns. It writes `website/explorer/results.csv` and `results.js`
-only after validating all 4,416 cases. The first 4,176 cover 18 designs,
-29 operations, four methods and two timing modes. The remaining 240 extend
+only after validating all 8,832 cases. Each thread budget has 4,416 cases.
+The first 4,176 cover 18 designs, 29 operations, four methods and two
+timing modes. The remaining 240 extend
 the five primary operations in the [study](../../../notes/architecture/study/)
 to one million rows on all three layouts and both widths. They use the
 same seed and group count as the other explorer points. Allow several GB
 for scratch space and dense matrix conversions.
 
 Run alone. The driver locks against another profile run and shares the study
-launcher's stdout and stderr files. Panels run serially on CPUs 0,2,4,6 with
-four XtX threads and one BLAS thread. The launcher waits or retries when it
+launcher's stdout and stderr files. Each panel runs in a fresh process
+pinned to CPU 0 for one thread or CPUs 0,2,4,6 for four threads. Choose
+the CPU IDs in `CPUS` to match the physical cores of the machine. The runner
+sets the same budget for OpenMP, BLAS and, where applicable, XtX in R and
+Python. This includes base R and NumPy. Operations can use fewer threads.
+The CSV column `threads` identifies the budget. To keep idle worker pools
+from competing for the same cores, every process uses `OMP_WAIT_POLICY=PASSIVE`
+and `OPENBLAS_THREAD_TIMEOUT=1`. The launcher waits or retries when it
 detects competing jobs. Follow `.arch/profile/full/progress.log` and inspect
 `.arch/study/stderr` on failure. Before restarting after an interruption,
 wait for any detached panel to exit. Repeat the command to reuse validated
@@ -53,8 +60,8 @@ files, including weights uniform on [0.1, 1.1], eight normal responses and
 64 balanced groups. Seed 4602 supplies the prediction coefficients, positive
 definite quadratic matrix, binary outcomes and Poisson counts.
 
-**Ready** builds the design and any grouping or prepared call once outside the
-timer. **Build** repeats that setup on every call from data already in memory.
+**Run** (`ready`) builds the design and any grouping or prepared call once outside the
+timer. **Build + Run** (`build`) repeats that setup on every call from data already in memory.
 R uses model.matrix or design_matrix. Python uses Formulaic with its ordinary
 or XtX materializer. Even group counts include design construction in build
 mode. Subsetting and Gram operator construction are timed in both modes.
@@ -95,7 +102,7 @@ variation on this machine.
 
 Each warmup output is flattened in column-major order, with multiple results
 concatenated in declaration order. Sparse outputs are expanded after timing.
-The driver checks lengths and compares every element against ready base R
-in chunks of 65,536 doubles. The CSV field `error` is the maximum of
+The driver checks lengths and compares every element against pre-built base R
+under the same thread budget in chunks of 65,536 doubles. The CSV field `error` is the maximum of
 `abs(result - reference) / (1 + abs(reference))`. A nonfinite value, an
 error at or above 2e-8, a missing reading or a failed fit stops publication.
