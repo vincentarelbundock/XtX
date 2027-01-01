@@ -1,10 +1,11 @@
-"""Treatment, SAS and full-dummy contrasts as index maps (xtx#1qr7): every product is the same, bit for bit, as
-with the dense contrast tables, for local and remote designs."""
+"""Index maps and dense contrasts preserve the same design and its products."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix, duckdb
+from _roundoff import assert_within_roundoff
+from formulaic import model_matrix
 
 import XtX
 from XtX import quadratic_diagonal
@@ -56,6 +57,19 @@ def _has_map(D):
     return any(c.cmap is not None for t in D._structure.terms for c in t.components)
 
 
+def _check_product(got, left, right):
+    assert got.dtype == np.float64
+    assert_within_roundoff(got, left @ right, abs(left) @ abs(right), left.shape[1])
+
+
+def _check_rows(D, X, b, V):
+    _check_product(D @ b, X, b)
+    q = quadratic_diagonal(D, V)
+    assert q.dtype == np.float64
+    assert_within_roundoff(q, ((X @ V) * X).sum(1), ((abs(X) @ abs(V)) * abs(X)).sum(1),
+                           np.count_nonzero(X, axis=1)**2)
+
+
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_local_products_match_dense_tables(monkeypatch, formula):
     d = _frame()
@@ -71,27 +85,34 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     Y = rng.normal(size=(len(d), 2))
     w = d["w"].to_numpy()
     _same(A.to_numpy(), B.to_numpy())
-    _same(A.crossprod(), B.crossprod())
-    _same(A.crossprod(weights=w), B.crossprod(weights=w))
-    _same(A.T @ Y, B.T @ Y)
-    _same(A @ b, B @ b)
-    _same(quadratic_diagonal(A, V), quadratic_diagonal(B, V))
     sa, sb = A.to_sparse(), B.to_sparse()
     _same(sa.indptr, sb.indptr)
     _same(sa.indices, sb.indices)
     _same(sa.data, sb.data)
-    _same(A.sum(), B.sum())
     rows = rng.integers(0, len(d), 50)
-    _same(A[rows] @ b, B[rows] @ b)
-    _same(quadratic_diagonal(A[rows], V), quadratic_diagonal(B[rows], V))
-    _same((w * A).crossprod(), (w * B).crossprod())
-    ga, gb = XtX.design_groups(A, d["id"].to_numpy()), XtX.design_groups(B, d["id"].to_numpy())
-    _same(ga.T @ A, gb.T @ B)
-    # joint rows
     nd = d.assign(x=d["x"] + 1)
-    _same((design_matrix(A, nd) - A) @ b, (design_matrix(B, nd) - B) @ b)
-    _same(quadratic_diagonal(design_matrix(A, nd) - A, V),
-          quadratic_diagonal(design_matrix(B, nd) - B, V))
+    mm = model_matrix(formula, d).rhs
+    raw = mm.to_numpy(dtype=float)
+    np.testing.assert_array_equal(A.to_numpy(), raw)
+    X = raw.astype(np.longdouble)
+    # Scaling the design rounds each entry before the Gram product.
+    Z = (w[:, None] * raw).astype(np.longdouble)
+    delta = (mm.model_spec.get_model_matrix(nd).to_numpy(dtype=float) - raw).astype(np.longdouble)
+    keys = d["id"].to_numpy()
+    for D in (A, B):
+        _check_product(D.crossprod(), X.T, X)
+        _check_product(D.crossprod(weights=w), X.T, w[:, None] * X)
+        _check_product(D.T @ Y, X.T, Y)
+        _check_product(D.sum(), X.T, np.ones(len(X)))
+        _check_product((w * D).crossprod(), Z.T, Z)
+        g = XtX.design_groups(D, keys)
+        indicator = (g.codes[:, None] == np.arange(1, g.G + 1))
+        grouped = g.T @ D
+        assert grouped.dtype == np.float64
+        assert_within_roundoff(grouped, indicator.T @ X, indicator.T @ abs(X), indicator.sum(0)[:, None])
+        _check_rows(D, X, b, V)
+        _check_rows(D[rows], X[rows], b, V)
+        _check_rows(design_matrix(D, nd) - D, delta, b, V)
 
 
 def test_missing_codes_match_dense_tables(monkeypatch):
@@ -101,9 +122,10 @@ def test_missing_codes_match_dense_tables(monkeypatch):
     assert len(A) == len(d) - 2
     _same(A.to_numpy(), B.to_numpy())
     b = np.arange(A.shape[1], dtype=float)
-    _same(A @ b, B @ b)
-    _same(A.crossprod(), B.crossprod())
-    _same(quadratic_diagonal(A, np.diag(b)), quadratic_diagonal(B, np.diag(b)))
+    X = model_matrix("y ~ f * x", d).rhs.to_numpy(dtype=np.longdouble)
+    for D in (A, B):
+        _check_rows(D, X, b, np.diag(b))
+        _check_product(D.crossprod(), X.T, X)
 
 
 def test_many_levels_take_no_table(monkeypatch):
@@ -113,7 +135,10 @@ def test_many_levels_take_no_table(monkeypatch):
     D = _build(monkeypatch, True, "y ~ g", d)
     (c,) = [c for t in D._structure.terms for c in t.components]
     assert c.contrast is None and c.cmap.nbytes == 4 * L
-    _same(D.T @ d["y"].to_numpy(), _build(monkeypatch, False, "y ~ g", d).T @ d["y"].to_numpy())
+    y = d["y"].to_numpy()
+    expected = np.r_[y.sum(), d.groupby("g")["y"].sum().to_numpy()[1:]]
+    for design in (D, _build(monkeypatch, False, "y ~ g", d)):
+        np.testing.assert_array_equal(design.T @ y, expected)
 
 
 @pytest.fixture

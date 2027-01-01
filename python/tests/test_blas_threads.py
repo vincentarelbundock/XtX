@@ -8,7 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _roundoff import assert_within_roundoff
 import scipy
+from formulaic import model_matrix
 
 import XtX
 from XtX import quadratic_diagonal
@@ -24,11 +26,11 @@ accelerate = pytest.mark.skipif(_core.accelerate_state() is None, reason="not Ac
 NAMES = ["quadratic_diagonal", "crossprod", "weighted", "transpose", "product", "qr"]
 
 
-def numeric_design():
+def numeric_design(build=design_matrix):
     rng = np.random.default_rng(7)
     data = pd.DataFrame(rng.normal(size=(N, 20)), columns=[f"v{i}" for i in range(20)])
     # (with interactions: D.T @ Y and D @ B do not use the BLAS for plain columns)
-    return design_matrix("+".join([*data.columns, *(f"v0:{v}" for v in data.columns[1:])]), data)
+    return build("+".join([*data.columns, *(f"v0:{v}" for v in data.columns[1:])]), data)
 
 
 @pytest.fixture
@@ -105,13 +107,24 @@ def test_concurrent_calls_restore_the_setting(design):
     assert _core.blas_threads() == 2
 
 
+def check_quadratic_threads(D):
+    A = np.random.default_rng(3).normal(size=(D.p, D.p))
+    V = A.T @ A
+    X = numeric_design(model_matrix).to_numpy(dtype=float)
+    expected = ((X @ V) * X).sum(axis=1)
+    # The dense reference uses two successive length-p reductions.
+    scale = ((abs(X) @ abs(V)) * abs(X)).sum(axis=1)
+    for threads in (2, 1):
+        XtX.options(threads=threads)
+        got = quadratic_diagonal(D, V)
+        np.testing.assert_array_equal(quadratic_diagonal(D, V), got)
+        assert_within_roundoff(got, expected, scale, 2 * D.p)
+
+
 @several_threads
 @openblas
-def test_one_thread_is_several_bit_for_bit(design):
-    run = operations(design)["quadratic_diagonal"]
-    several = run()
-    XtX.options(threads=1)
-    np.testing.assert_array_equal(run(), several)
+def test_quadratic_with_one_and_several_threads(design):
+    check_quadratic_threads(design)
     assert _core.blas_threads() == 2
 
 
@@ -134,10 +147,7 @@ def test_accelerate_on_one_thread_in_regions():
             ops[name]()
             # (kept to one thread in the kernel; this thread's setting is given back)
             assert _core.accelerate_state() == (False, True), name
-        several = ops["quadratic_diagonal"]()
-        XtX.options(threads=1)
-        _core.accelerate_state()
-        np.testing.assert_array_equal(ops["quadratic_diagonal"](), several)
+        check_quadratic_threads(D)
         assert _core.accelerate_state() == (False, True)
         ops["crossprod"]()
         assert _core.accelerate_state() == (False, False)

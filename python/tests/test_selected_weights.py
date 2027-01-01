@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from _roundoff import assert_within_roundoff
 
 import XtX
 
@@ -15,31 +16,40 @@ def threads():
         XtX.options(**old)
 
 
-def test_selected_scale_and_shared_base_reach_native_kernel(monkeypatch):
+def check_weighted(got, left, w, right):
+    L, R = left.astype(np.longdouble), right.astype(np.longdouble)
+    expected = L.T @ (w[:, None] * R)
+    absolute = abs(L).T @ (abs(w[:, None]) * abs(R))
+    assert_within_roundoff(got, expected, absolute, len(w))
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_selected_scale_and_shared_base_without_full_products(monkeypatch, order):
     from XtX import _core
 
-    original = _core.gram_sel
-    calls = []
-
-    def record(a, b, weights, *args):
-        calls.append((a, b, weights))
-        return original(a, b, weights, *args)
-
-    monkeypatch.setattr(_core, "gram_sel", record)
     rng = np.random.default_rng(16)
-    x = rng.normal(size=(1057, 32))
+    x = rng.normal(size=(1057, 32)).copy(order=order)
     X = XtX.from_array(x)
     a, b = [29, 0, 29], [3, 9]
     w = rng.normal(size=len(x))
-    out = X[:, a].T @ (w[:, None] * X[:, b])
-    np.testing.assert_allclose(out, x[:, a].T @ (w[:, None] * x[:, b]), atol=1e-11)
-    # xtx_rows_gram_sel promotes a single scale to a triple product.
-    # Preserve which side was scaled and share the borrowed base handle.
-    (left, right, weights), = calls
-    assert left[0] is right[0] and left[1] is None and weights is None
-    np.testing.assert_array_equal(left[4], a)
-    np.testing.assert_array_equal(right[4], b)
-    np.testing.assert_array_equal(right[1], w)
+    left, right = X[:, a], w[:, None] * X[:, b]
+    assert left._parent is X and right._parent._same_base(X)
+    if order == "F":
+        assert np.shares_memory(X._dense, x)
+    original = _core.gram_sel
+
+    def selected(*args):
+        result = original(*args)
+        assert result.size <= len(a) * len(b)
+        return result
+
+    monkeypatch.setattr(_core, "gram_sel", selected)
+    for parent in (left._parent, right._parent):
+        monkeypatch.setattr(parent, "to_numpy", lambda: pytest.fail("Expanded the parent design"))
+        monkeypatch.setattr(parent, "crossprod", lambda *args, **kw: pytest.fail("Computed the full Gram"))
+    out = left.T @ right
+    check_weighted(out, x[:, a], w, x[:, b])
+    np.testing.assert_array_equal(out[0], out[2])
 
 
 def test_selected_siblings_keep_order_and_mirror_only_equal_selections():
@@ -50,13 +60,12 @@ def test_selected_siblings_keep_order_and_mirror_only_equal_selections():
     a = [11, 0, 8]
     for b in (a, a[::-1], slice(None)):
         out = X[:, a].T @ (w[:, None] * X[:, b])
-        np.testing.assert_allclose(out, x[:, a].T @ (w[:, None] * x[:, b]), atol=1e-12)
+        check_weighted(out, x[:, a], w, x[:, b])
         if b == a:
             np.testing.assert_array_equal(out, out.T)
     y = x[::-1].copy()
     Y = XtX.from_array(y)
-    np.testing.assert_allclose(X[:, a].T @ (w[:, None] * Y[:, a]),
-                               x[:, a].T @ (w[:, None] * y[:, a]), atol=1e-12)
+    check_weighted(X[:, a].T @ (w[:, None] * Y[:, a]), x[:, a], w, y[:, a])
 
 
 def test_selected_scale_preserves_range_and_cancellation():

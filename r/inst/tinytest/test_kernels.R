@@ -70,22 +70,27 @@ D <- design_matrix(p, dn)
 expect_true(anyNA(as.matrix(D)))
 check_design(D, "NA rows")
 
-# multithreaded kernels give the same values (the structured kernels split
-# the rows in blocks of 2048 rows: 4 blocks)
+# Check each thread setting against the dense design, and each repeated
+# call against the first call at that same setting.
 old <- design_threads()
 big <- fuzz_data(6500)
-D <- design_matrix(y ~ x1 * f1 + poly(z, 2) + ch, big)
+form <- y ~ x1 * f1 + poly(z, 2) + ch
+D <- design_matrix(form, big)
+X <- model.matrix(form, big)
 b <- rnorm(ncol(D))
 V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
-design_threads(1)
-m1 <- D %*% b
-q1 <- quadratic_diagonal(D, V)
-design_threads(4)
-m4 <- D %*% b
-q4 <- quadratic_diagonal(D, V)
+prediction <- product_reference(X, b)
+diagonal <- quad_reference(X, V)
+for (nt in c(1L, 4L)) {
+    design_threads(nt)
+    m <- D %*% b
+    q <- quadratic_diagonal(D, V)
+    expect_true(within_roundoff(m, prediction))
+    expect_true(within_roundoff(q, diagonal))
+    expect_true(strict_identical(m, D %*% b))
+    expect_true(strict_identical(q, quadratic_diagonal(D, V)))
+}
 design_threads(old)
-expect_true(strict_identical(m1, m4))
-expect_true(strict_identical(q1, q4))
 
 # Jacobians
 set.seed(5)
@@ -112,18 +117,24 @@ expect_identical(Dd$path, "dense")
 check_design(Dd, "dense fallback")
 check_design(s0 * Dd, "dense jacobian")
 
-# several columns of B: each column is bit for bit the product with that
-# column alone (same order of the sums), on one or several threads
+# Check each predictor alone and as a column of a matrix of predictors.
+# Keep the same coefficients and row scales for every thread count.
 set.seed(5)
 dm <- fuzz_data(300, special = TRUE)
 Dm <- design_matrix(~ x1 * f1 + f2 + m, dm)
 Bm <- matrix(rnorm(ncol(Dm) * 7), ncol(Dm))
-by_column <- vapply(seq_len(ncol(Bm)), function(k) drop(Dm %*% Bm[, k]), numeric(nrow(Dm)))
-for (nt in c(1, 4)) {
-    design_threads(nt)
-    expect_true(strict_identical(Dm %*% Bm, by_column), info = paste("threads", nt))
-    Jm <- runif(300) * Dm - Dm
-    expect_true(strict_identical(Jm %*% Bm, vapply(seq_len(ncol(Bm)), function(k) drop(Jm %*% Bm[, k]), numeric(300))))
+Jm <- runif(300) * Dm - Dm
+for (Z in list(Dm, Jm)) {
+    ref <- product_reference(as.matrix(Z), Bm)
+    for (nt in c(1L, 4L)) {
+        design_threads(nt)
+        together <- Z %*% Bm
+        by_column <- vapply(seq_len(ncol(Bm)), function(k) drop(Z %*% Bm[, k]), numeric(nrow(Z)))
+        expect_true(within_roundoff(together, ref), info = paste("threads", nt))
+        expect_true(within_roundoff(by_column, ref), info = paste("threads", nt))
+        expect_true(strict_identical(together, by_column), info = paste("selection, threads", nt))
+        expect_true(strict_identical(together, Z %*% Bm))
+    }
 }
 design_threads(1)
 

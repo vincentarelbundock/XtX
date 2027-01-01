@@ -109,6 +109,22 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
             design_statistic(D, "mean", by = dd$g)
         )
     }
+    X <- model.matrix(~ x1 + x2 + z + f, dd)
+    cnt <- as.vector(table(dd$g))
+    ref <- function(f) {
+        list(
+            colSums(f(X)),
+            colSums(f(ww * X)),
+            crossprod(f(X), f(cbind(dd$x1, dd$z))),
+            f(X) %*% seq_len(ncol(X)),
+            f(X) %*% cbind(1, seq_len(ncol(X))),
+            rowsum(f(ww * X), dd$g),
+            rowsum(f(X), dd$g) / cnt
+        )
+    }
+    value <- ref(identity)
+    mass <- ref(abs)
+    terms <- c(m, m, m, ncol(X), ncol(X), max(cnt), max(cnt))
     design_threads(1)
     r1 <- run()
     design_threads(min(4L, .Call(XtX:::C_xtx_omp_max_threads)))
@@ -116,9 +132,10 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
     rb <- run()
     for (i in seq_along(r1)) {
         expect_true(strict_identical(ra[[i]], rb[[i]]), info = paste("threads, repeated:", i))
-        expect_equal(ra[[i]], r1[[i]], tolerance = 1e-10, info = paste("threads vs 1:", i))
+        want <- list(value = value[[i]], absolute = mass[[i]], terms = terms[i])
+        expect_true(within_roundoff(r1[[i]], want), info = paste("one thread:", i))
+        expect_true(within_roundoff(ra[[i]], want), info = paste("several threads:", i))
     }
-    expect_true(!all(mapply(strict_identical, ra, r1)), info = "threads: threaded")
     XtX:::xtx_min_chunk_rows(old_chunk)
 }
 

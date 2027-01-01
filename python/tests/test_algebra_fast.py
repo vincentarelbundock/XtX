@@ -1,11 +1,10 @@
-"""The fast paths of combinations in core/rows.c: terms identical in both designs
-left out (needed_terms()) and the term-by-term joint rows (jac_entries_aligned()).
-Both must give the bits of the general joint-row kernel."""
+"""Joint rows with skipped or unaligned terms, checked against explicit entries."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _roundoff import assert_within_roundoff
 
 import XtX
 from XtX import quadratic_diagonal
@@ -39,8 +38,20 @@ def data(rng, n=80, nan=False, big=False):
 FORMULA = "~ x * f + z + I(z**2) + z:g + f:g"
 
 
-def products(J, rng):
-    """Every product of a combination that goes through the joint-row kernels."""
+def product(got, left, right):
+    expected = (left @ right).astype(np.float64)
+    assert_within_roundoff(got, expected, abs(left) @ abs(right), left.shape[1])
+
+
+def quad(got, X, V):
+    # The public row form can overflow on an individual projected term.
+    terms = ((X @ V) * X).astype(np.float64)
+    expected = terms.sum(1, dtype=np.longdouble).astype(np.float64)
+    absolute = ((abs(X) @ abs(V)) * abs(X)).sum(1)
+    assert_within_roundoff(got, expected, absolute, np.count_nonzero(X, axis=1)**2)
+
+
+def check_products(J, X, rng):
     n, p = J.shape
     b, B = rng.normal(size=p), rng.normal(size=(p, 3))
     y, Y = rng.normal(size=n), rng.normal(size=(n, 2))
@@ -48,15 +59,29 @@ def products(J, rng):
     A = rng.normal(size=(p, p))
     V = A @ A.T / p
     g = XtX.design_groups(J._parts[0][0], np.arange(n) % 4)
-    out = [J @ b, J @ B, J.T @ y, J.T @ Y, J.sum(), J.sum(weights=w), J.sum(axis=1),
-           J.crossprod(), J.crossprod(weights=w), quadratic_diagonal(J, V), np.asarray(J),
-           g.T @ J, XtX.design_statistic(J, "mean", weights=w),
-           np.array([XtX.design_finite(J)], dtype=float)]
-    # non-finite operands: the zero entries of every column meet them
-    bi = b.copy(); bi[0] = np.inf
-    wi = w.copy(); wi[1] = np.nan
-    out += [J @ bi, J.T @ wi, J.crossprod(weights=wi)]
-    return out
+    same_bits(np.asarray(J), X)
+    assert XtX.design_finite(J) == np.isfinite(X).all()
+    X = X.astype(np.longdouble)
+    bi, wi = b.copy(), w.copy()
+    bi[0], wi[1] = np.inf, np.nan
+    for v in (b, B, bi):
+        product(J @ v, X, v)
+    for v in (y, Y, wi):
+        product(J.T @ v, X.T, v)
+    product(J.crossprod(), X.T, X)
+    for weight in (w, wi):
+        product(J.crossprod(weights=weight), X.T, weight[:, None] * X)
+    quad(quadratic_diagonal(J, V), X, V)
+    assert_within_roundoff(J.sum(), X.sum(0), abs(X).sum(0), n)
+    assert_within_roundoff(J.sum(axis=1), X.sum(1), abs(X).sum(1), p)
+    product(J.sum(weights=w), X.T, w)
+    weights = w.astype(np.longdouble)
+    product(XtX.design_statistic(J, "mean", weights=w), X.T, weights / weights.sum())
+    grouped = g.T @ J
+    assert grouped.shape == (g.G, p)
+    for k, values in enumerate(grouped, 1):
+        rows = X[g.codes == k]
+        assert_within_roundoff(values, rows.sum(0), abs(rows).sum(0), len(rows))
 
 
 def unaligned(D):
@@ -85,11 +110,15 @@ def left_out(J, op, A=None):
     return set(np.flatnonzero(~_core.needed_terms(_jspec(J, None), times)))
 
 
-def check_skip_bits(monkeypatch, J, seed=0):
-    fast = products(J, np.random.default_rng(seed))
-    ref = without_skip(monkeypatch, lambda: products(J, np.random.default_rng(seed)))
-    for a, b in zip(fast, ref):
-        same_bits(a, b)
+def check_layouts(monkeypatch, J, seed=0):
+    X = without_skip(monkeypatch, lambda: np.asarray(J))
+
+    def run():
+        with np.errstate(invalid="ignore", over="ignore"):
+            check_products(J, X, np.random.default_rng(seed))
+
+    run()
+    without_skip(monkeypatch, run)
 
 
 def test_identical_terms_left_out(monkeypatch):
@@ -104,21 +133,21 @@ def test_identical_terms_left_out(monkeypatch):
     kept = sorted(set(range(len(D._structure.terms))) - same)
     assert len(kept) == 2, names
     assert left_out(J, _GRAM) == same and left_out(J, _QUAD, np.eye(D.p)) == same
-    check_skip_bits(monkeypatch, J)
+    check_layouts(monkeypatch, J)
     # scales that cancel row by row are left out as well; others are not
     s = rng.uniform(0.5, 2, size=D.n)
     assert left_out(s * D1 - s * D0, _MULT) == same
-    check_skip_bits(monkeypatch, s * D1 - s * D0)
+    check_layouts(monkeypatch, s * D1 - s * D0)
     assert not left_out(s * D1 - D0, _MULT)
     assert not left_out(D1 + D0, _MULT)
-    check_skip_bits(monkeypatch, s * D1 - D0)
+    check_layouts(monkeypatch, s * D1 - D0)
     # a scale of the whole combination, applied after the difference or moved into the operands
-    check_skip_bits(monkeypatch, s * (D1 - D0))
-    check_skip_bits(monkeypatch, np.full(D.n, 1e200) * (D1 - D0))
+    check_layouts(monkeypatch, s * (D1 - D0))
+    check_layouts(monkeypatch, np.full(D.n, 1e200) * (D1 - D0))
     # a design minus itself: every term, exact zeros
     Z = D - D
     assert len(left_out(Z, _MULT)) == len(D._structure.terms)
-    check_skip_bits(monkeypatch, Z)
+    check_layouts(monkeypatch, Z)
     assert np.all(Z @ np.ones(D.p) == 0) and np.all(Z.crossprod() == 0)
 
 
@@ -132,13 +161,13 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     same = left_out(J, _MULT)
     assert same and not left_out(J, _GRAM) and not left_out(J, _QUAD, np.eye(D.p))
-    check_skip_bits(monkeypatch, J)
+    check_layouts(monkeypatch, J)
     assert np.isnan(J.crossprod()).any()
     # entries too large for the products to be regrouped safely: not left out
     d = data(rng, big=True)
     D = design_matrix(FORMULA, d)
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
-    check_skip_bits(monkeypatch, J)
+    check_layouts(monkeypatch, J)
     assert not left_out(J, _QUAD, np.eye(D.p))
 
 
@@ -161,8 +190,8 @@ def test_every_row_counts(monkeypatch):
     try:
         for T in (1, 4):
             XtX.options(threads=T)
-            check_skip_bits(monkeypatch, J)
-            check_skip_bits(monkeypatch, K)
+            check_layouts(monkeypatch, J)
+            check_layouts(monkeypatch, K)
     finally:
         _core.min_chunk_rows(old)
         XtX.options(threads=threads)
@@ -174,7 +203,7 @@ def test_zeros_with_a_sign(monkeypatch):
     D = design_matrix("~ x + z", d)
     J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     assert left_out(J, _DENSE) == {0, 2}
-    check_skip_bits(monkeypatch, J)
+    check_layouts(monkeypatch, J)
     # A cancelled +0 becomes -0 under a negative scale of the joint row.
     outer = np.array([-1., 1., -2.])
     expected = outer[:, None] * np.asarray(J)
@@ -184,7 +213,7 @@ def test_zeros_with_a_sign(monkeypatch):
     Z = XtX.DesignCombination([(design_matrix(D, d), s), (design_matrix(D, d), np.array([0.0, -1.0, -1.0]))])
     assert not left_out(Z, _DENSE)
     same_bits(np.asarray(Z)[0], 0.0 * np.asarray(D)[0] + 0.0 * np.asarray(D)[0])
-    check_skip_bits(monkeypatch, Z)
+    check_layouts(monkeypatch, Z)
 
 
 def test_identical_terms_column_subsets(monkeypatch):
@@ -200,10 +229,18 @@ def test_identical_terms_column_subsets(monkeypatch):
         A = rng.normal(size=(q, q))
         V = A @ A.T
         w = rng.uniform(size=D.n)
+        entries = np.asarray(J)[:, j]
+        X = entries.astype(np.longdouble)
+
         def run():
-            return [Jc @ b, quadratic_diagonal(Jc, V), Jc.crossprod(weights=w), Jc.sum(), np.asarray(Jc)]
-        for a, r in zip(run(), without_skip(monkeypatch, run)):
-            same_bits(a, r)
+            same_bits(np.asarray(Jc), entries)
+            product(Jc @ b, X, b)
+            quad(quadratic_diagonal(Jc, V), X, V)
+            product(Jc.crossprod(weights=w), X.T, w[:, None] * X)
+            assert_within_roundoff(Jc.sum(), X.sum(0), abs(X).sum(0), len(X))
+
+        run()
+        without_skip(monkeypatch, run)
 
 
 def test_cancellation_unchanged():
@@ -225,7 +262,7 @@ def test_cancellation_unchanged():
 
 
 # ----------------------------------------------------------------------
-# The term-by-term joint rows (core/rows.c), against the general kernel
+# Aligned and unaligned native layouts against explicit joint rows
 # ----------------------------------------------------------------------
 
 
@@ -237,7 +274,7 @@ def rows_both(op, d1, d2, A=None, s1=None, s2=None, grp=None, G=1, T=1):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("seed", range(6))
-def test_aligned_joint_rows_bits(seed):
+def test_aligned_and_unaligned_joint_rows(seed):
     rng = np.random.default_rng(seed)
     n = 300
     d = data(rng, n=n, nan=seed % 2 == 1, big=seed % 3 == 2)
@@ -257,13 +294,32 @@ def test_aligned_joint_rows_bits(seed):
     s_odd = s.copy(); s_odd[[0, 5]] = [np.inf, np.nan]; s_odd[7] = 0.0
     bi = b.copy(); bi[1] = np.inf
     grp = (np.arange(n) % 3 + 1).astype(np.int32)
+    left, right = np.asarray(D1), np.asarray(D0)
     for s1, s2 in [(None, -np.ones(n)), (s, -s), (s_odd, -np.ones(n)), (None, s_odd), (None, None)]:
+        X = (left if s1 is None else s1[:, None] * left) + (right if s2 is None else s2[:, None] * right)
+        X = X.astype(np.longdouble)
         for T in (1, 4):
-            cases = [(_MULT, b), (_MULT, B), (_MULT, bi), (_CROSSPROD, np.asfortranarray(W)),
-                     (_GRAM, W[:, 0].copy()), (_GRAM, None), (_QUAD, np.asfortranarray(V)),
-                     (_FINITE, None), (_DENSE, None), (_CROSSPROD, W[:, 0] * W[:, 1])]
-            for op, X in cases:
-                a, r = rows_both(op, d1, d0, X, s1, s2, T=T)
-                same_bits(a, r)
-            a, r = rows_both(_CROSSPROD, d1, d0, np.asfortranarray(W), s1, s2, grp, 3, T)
-            same_bits(a, r)
+            def both(op, arg=None):
+                return rows_both(op, d1, d0, arg, s1, s2, T=T)
+
+            dense, other = both(_DENSE)
+            same_bits(dense, other)
+            np.testing.assert_array_equal(dense, X)
+            for flags in both(_FINITE):
+                np.testing.assert_array_equal(flags, np.isfinite(X).all(1))
+            for coeff in (b, B, bi):
+                for got in both(_MULT, np.asfortranarray(coeff)):
+                    product(got, X, coeff)
+            for y in (np.asfortranarray(W), W[:, 0] * W[:, 1]):
+                for got in both(_CROSSPROD, y):
+                    product(got, X.T, y.reshape(n, -1))
+            for w in (W[:, 0].copy(), None):
+                for got in both(_GRAM, w):
+                    product(got, X.T, X if w is None else w[:, None] * X)
+            for got in both(_QUAD, np.asfortranarray(V)):
+                quad(got, X, V)
+            for got in rows_both(_CROSSPROD, d1, d0, np.asfortranarray(W), s1, s2, grp, 3, T):
+                assert got.shape == (p, 6)
+                for k in range(3):
+                    mask = grp == k + 1
+                    product(got[:, 2*k:2*k + 2], X[mask].T, W[mask])

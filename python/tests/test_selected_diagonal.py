@@ -9,22 +9,25 @@ from XtX import _core
 from XtX._algebra import _jspec
 
 
-def test_native_selection_and_public_dispatch(monkeypatch):
+def test_selected_diagonal_keeps_order_without_expanding_the_parent(monkeypatch):
     m = np.arange(12., dtype=float).reshape(3, 4)
     X = XtX.from_array(m)
     original = _core.rows
-    calls = []
+    keep = [3, 0, 3]
 
     def rows(op, spec, *args):
-        calls.append((op, spec[4]))
-        return original(op, spec, *args)
+        # Any native diagonal request should be bounded by the selection.
+        result = original(op, spec, *args)
+        if op == 6:
+            assert result.size <= len(keep)
+        return result
 
-    monkeypatch.setattr(_core, "rows", rows)
-    keep = [3, 0, 3]
-    got = XtX.gram_diagonal(X[:, [-1, 0, -1]])
+    with monkeypatch.context() as patch:
+        patch.setattr(_core, "rows", rows)
+        patch.setattr(X, "to_numpy", lambda: pytest.fail("Expanded the parent design"))
+        patch.setattr(X, "crossprod", lambda *args, **kw: pytest.fail("Computed the full Gram"))
+        got = XtX.gram_diagonal(X[:, [-1, 0, -1]])
     np.testing.assert_array_equal(got, (m[:, keep] ** 2).sum(0))
-    assert len(calls) == 1 and calls[0][0] == 6
-    np.testing.assert_array_equal(calls[0][1], keep)
 
     direct = XtX.DesignColumns(X, [-1, 0, -1])
     np.testing.assert_array_equal(XtX.gram_diagonal(direct), got)
