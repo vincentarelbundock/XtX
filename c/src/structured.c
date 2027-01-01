@@ -277,7 +277,7 @@ typedef struct {
 /* Number of dense columns (terms with one level), as dense_part() counts
    them, without allocating its buffer.  `skip` (NULL, or a flag per term)
    leaves terms out of the dense part: the kernel computes them itself,
-   from the variable in place (see xty_inplace()). */
+   from the variable in place. */
 static int dense_count(const sctx *S, const int *skip)
 {
     int q = 0;
@@ -1529,17 +1529,6 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
     if (xtx_check_interrupt) xtx_check_interrupt();
 }
 
-/* Terms that X'Y reads in place: the intercept and a single numeric
-   variable (one level, one column).  Their column of X is the variable
-   itself (or ones), so packing it in the BLAS block costs a copy of every
-   value and a second pass; summed in place it is one pass, as for a
-   dense matrix.  (The structured check has made every value finite.) */
-static int xty_inplace(const sterm *T)
-{
-    return T->L == 1 && T->nf == 0 && T->ns == 1 &&
-	(T->nn == 0 || (T->nn == 1 && T->nnc[0] == 1));
-}
-
 /* sum of x[r] * y[r] (x NULL: of y[r]) over r < nb, in four chains (eight
    measured slower), in the same order on any number of threads (blocks
    are fixed) */
@@ -1598,64 +1587,29 @@ static void mult_inplace(const double *const *x, const double *c, int m, double 
 }
 
 /* The other terms of X B for the nb <= BLOCK rows from i0, added to o (its
-   first row is i0): the dense part by the BLAS (Pd: its tables, qd x K),
+   first row is i0): the dense part by the BLAS (Pd: its coefficients),
    then the terms with levels.  Bk keeps the blocks of these rows. */
 static void mult_rows(const sctx *S, const dpart *P, const tblock *Bk, const double *const *ptab,
-		      const double *Pd, int K, xtx_len i0, int nb, double *o, xtx_len ldo)
+		      const double *Pd, xtx_len i0, int nb, double *o)
 {
     for (int t = 0; t < S->nt; t++)
 	if (Bk[t].F) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
-    if (P->q > 0) xtx_dgemm("N", "N", nb, K, P->q, 1.0, P->buf, BLOCK, Pd, P->q, 1.0, o, (int) ldo);
+    if (P->q > 0) xtx_dgemm("N", "N", nb, 1, P->q, 1.0, P->buf, BLOCK, Pd, P->q, 1.0, o, nb);
     for (int t = 0; t < S->nt; t++) {
 	if (P->off[t] != -1) continue; /* dense part: BLAS; in place: mult_inplace() */
 	const sterm *T = &S->t[t];
 	int ns = T->ns, L = T->L, simple = !Bk[t].F, shift = simple ? T->adj[0] - 1 : 0;
 	const int *F = simple ? T->code[0] + i0 : Bk[t].F;
 	const double *N = simple ? (T->nn ? T->num[0] + i0 : NULL) : Bk[t].N;
-	for (int k = 0; k < K; k++) {
-	    double *ok = o + (xtx_len) k * ldo;
-	    for (int u = 0; u < ns; u++) {
-		const double *pu = ptab[t] + (xtx_len) L * (u + (xtx_len) ns * k), *x = N ? N + (size_t) u * BLOCK : NULL;
-		if (x) {
-		    for (int r = 0; r < nb; r++) ok[r] += x[r] * pu[F[r] + shift];
-		} else {
-		    for (int r = 0; r < nb; r++) ok[r] += pu[F[r] + shift];
-		}
-	    }
-	}
-    }
-}
-
-/* The tables of the dense part's terms, stacked: qd x K. */
-static double *dense_tables(const sctx *S, const dpart *P, const double *const *ptab, int K)
-{
-    if (P->q <= 0) return NULL;
-    double *Pd = (double *) xtx_alloc((size_t) P->q * K, sizeof(double));
-    for (int t = 0; t < S->nt; t++) {
-	if (P->off[t] < 0) continue;
-	int ns = S->t[t].ns;
-	for (int k = 0; k < K; k++)
-	    for (int u = 0; u < ns; u++)
-		Pd[P->off[t] + u + (size_t) P->q * k] = ptab[t][u + (xtx_len) ns * k];
-    }
-    return Pd;
-}
-
-/* The columns of the terms to add in place (NULL: the intercept) in xs, and
-   their coefficients in cs, one column after the other for each of the K. */
-static void inplace_columns(const sctx *S, const int *inplace, const double *const *ptab, int K,
-			    const double **xs, double *cs)
-{
-    int nc = 0;
-    for (int k = 0; k < K; k++) {
-	nc = 0;
-	for (int t = 0; t < S->nt; t++) {
-	    const sterm *T = &S->t[t];
-	    if (inplace[t]) for (int u = 0; u < T->ns; u++, nc++) {
-		xs[nc] = T->nn ? T->num[0] + (xtx_len) u * S->n : NULL;
-		*cs++ = ptab[t][u + (xtx_len) T->ns * k];
-	    }
-	}
+        for (int u = 0; u < ns; u++) {
+            const double *pu = ptab[t] + (xtx_len)L*u;
+            const double *x = N ? N + (size_t)u*BLOCK : NULL;
+            if (x) {
+                for (int r = 0; r < nb; r++) o[r] += x[r] * pu[F[r] + shift];
+            } else {
+                for (int r = 0; r < nb; r++) o[r] += pu[F[r] + shift];
+            }
+        }
     }
 }
 
@@ -1685,7 +1639,7 @@ xtx_row_pass *xtx_row_pass_new(const sctx *S, const double *b)
     q->len = (xtx_len *) xtx_alloc(nta, sizeof(xtx_len));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
-	q->P[t] = xtx_core_mult_term(T, b, 1, S->p);
+	q->P[t] = xtx_core_mult_term(T, b);
 	q->len[t] = (xtx_len) T->L * T->ns;
 	/* all the columns of a numeric variable: with one vector on the other
 	   side, the BLAS does not make up for the copy of their block */
@@ -1693,7 +1647,14 @@ xtx_row_pass *xtx_row_pass_new(const sctx *S, const double *b)
     }
     q->xs = (const double **) xtx_alloc(q->nip > 0 ? q->nip : 1, sizeof(double *));
     q->cs = (double *) xtx_alloc(q->nip > 0 ? q->nip : 1, sizeof(double));
-    inplace_columns(S, q->inplace, q->P, 1, q->xs, q->cs);
+    int k = 0;
+    for (int t = 0; t < S->nt; t++) if (q->inplace[t]) {
+        const sterm *T = &S->t[t];
+        for (int u = 0; u < T->ns; u++, k++) {
+            q->xs[k] = T->nn ? T->num[0] + (xtx_len)u*S->n : NULL;
+            q->cs[k] = q->P[t][u];
+        }
+    }
     q->lg = dense_count(S, q->inplace);
     return q;
 }
@@ -1712,7 +1673,13 @@ void xtx_row_pass_begin(xtx_row_pass *q, int T)
     q->T = T;
     q->ws = (mws *) xtx_alloc(T, sizeof(mws));
     for (int t = 0; t < T; t++) alloc_mws(&q->ws[t], S, S->nt, q->inplace);
-    q->Pd = dense_tables(S, &q->ws[0].P, q->P, 1);
+    if (q->lg) {
+        q->Pd = xtx_alloc(q->lg,sizeof(double));
+        for (int t = 0; t < S->nt; t++) {
+            int off = q->ws[0].P.off[t];
+            if (off >= 0) memcpy(q->Pd+off,q->P[t],(size_t)S->t[t].ns*sizeof(double));
+        }
+    }
     /* the moments of worker 0, the dense part's product last */
     xtx_len total = moment_total(S->nt, q->len, q->lg);
     double *own = (double *) xtx_alloc(total > 0 ? (size_t) total : 1, sizeof(double));
@@ -1729,7 +1696,7 @@ void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e)
     xtx_zero(e, m);
     mult_inplace(q->xs, q->cs, q->nip, e, from, from + m);
     int blas = q->T == 1 && q->lg ? xtx_blas_begin() : 0;
-    mult_rows(q->S, &ws->P, ws->Bk, q->P, q->Pd, 1, from, m, e, m);
+    mult_rows(q->S, &ws->P, ws->Bk, q->P, q->Pd, from, m, e);
     if (q->T == 1 && q->lg) xtx_blas_end(blas);
 }
 

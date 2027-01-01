@@ -1232,8 +1232,8 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
-/* The rows of B (p x K) of term T by level: its table for a callback projection. */
-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p);
+/* Coefficients by level for a callback projection. */
+double *xtx_core_mult_term(const sterm *T, const double *B);
 /* Temporary dense blocks, in doubles. Allow one row even when it
    alone exceeds the target. A subset repair can need several buffers
    concurrently; a BLAS panel must fit in cache. */

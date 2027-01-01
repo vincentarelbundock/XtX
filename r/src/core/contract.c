@@ -59,26 +59,18 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
    X B
    ------------------------------------------------------------------------ */
 
-/* P_t = C_t B_t as [L, ns, K], B_t the term's rows of B: the coefficients
-   [ns, k_1, .., k_nf, K] are put in the order [k_1, .., k_nf, ns, K] and
-   each factor's mode is expanded to its levels (by a lookup when every
-   level has at most one non-zero contrast entry), then the levels are
-   moved first. */
-double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
+/* Expand the callback coefficient vector by level, one factor at a
+   time. The input is sorted by factor column within numeric product. */
+double *xtx_core_mult_term(const sterm *T, const double *B)
 {
     int ns = T->ns, kc = T->kc;
-    xtx_len len = (xtx_len) ns * kc * K;
+    xtx_len len = (xtx_len) ns * kc;
     const int *cols = term_columns(T);
-    double *A = (double *) xtx_alloc(at_least_one(len), sizeof(double));
-    for (int k = 0; k < K; k++)
-	for (int kk = 0; kk < kc; kk++)
-	    for (int u = 0; u < ns; u++)
-		A[kk + (xtx_len) kc * (u + (xtx_len) ns * k)] =
-		    B[cols[u + (xtx_len) ns * kk] + (xtx_len) p * k];
-    if (T->nf == 0) {
-	/* [1, ns, K] is [ns, K]: the order of the columns changes nothing */
-	return A;
-    }
+    double *A = xtx_alloc(at_least_one(len),sizeof(double));
+    for (int k = 0; k < kc; k++)
+        for (int u = 0; u < ns; u++)
+            A[k + (xtx_len)kc*u] = B[cols[u + (xtx_len)ns*k]];
+    if (!T->nf) return A;
     for (int f = 0; f < T->nf; f++) {
 	int l = T->nrc[f], k = T->fnc[f];
 	xtx_len R = len / k;
@@ -96,8 +88,8 @@ double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 	A = o;
 	len = R * l;
     }
-    /* A is [ns K, L]: the table is its transpose, [L, ns K] */
-    xtx_len rows = (xtx_len) ns * K, L = T->L;
+    /* Transpose to [level, numeric product]. */
+    xtx_len rows = ns, L = T->L;
     double *P = (double *) xtx_alloc(at_least_one(len), sizeof(double));
     for (xtx_len l = 0; l < L; l++)
 	for (xtx_len j = 0; j < rows; j++) P[l + L * j] = A[j + rows * l];
