@@ -2,7 +2,26 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Dense predictions and small calls at df0764c3
+
+A matrix term already has the columns in formula order. The old multi-column prediction copied them into a temporary panel for every block of 2,048 rows. [The shared kernel](../../../c/src/contract.c) now reads the input and coefficients directly, using the same block boundaries and BLAS multiply. Other formulas still get the general treatment. Single-vector prediction keeps its existing addition order, including under cancellation.
+
+These are paired **Run** measurements for eight predictions, in milliseconds. Each cell reports the two process medians for one version on the same inputs.
+
+| Rows × columns | R before | R after | Python before | Python after |
+|---|---:|---:|---:|---:|
+| 2,048 × 16 | 0.109, 0.108 | 0.067, 0.066 | 0.0148, 0.0149 | 0.0101, 0.0102 |
+| 2,048 × 128 | 0.569, 0.569 | 0.177, 0.175 | 0.102, 0.097 | 0.036, 0.036 |
+| 20,000 × 128 | 1.72, 2.19 | 0.717, 0.703 | 0.707, 0.697 | 0.441, 0.468 |
+| 100,000 × 128 | 5.50, 5.49 | 2.91, 2.92 | 3.17, 3.27 | 2.46, 2.43 |
+
+**Small R calls.** At 100 × 16, `crossprod(X, y)` took about 42 µs in a separate diagnostic on the old build. Reconstructing argument names alone took about 7 µs. Those timings used four XtX workers and one BLAS thread. The [R method](../../../r/R/algebra.R) now skips that work for ordinary positional calls. Named arguments and forwarded dots still get the full checks. At 2,048 × 16, the paired process medians fell from 59 and 57 µs to 41 and 46 µs. Base R took 8 µs. Dispatch, design checks and the numerical kernel still cost more than a small dense product.
+
+**Measurement.** The [paired batches](results/prediction-paired.tsv) used the [profile inputs and panels](../../../website/benchmarks/profile/README.md) in pre-built mode. For each language and shape we ran the package code at `20b90e4b`, `df0764c3`, `df0764c3` and `20b90e4b` in separate processes, with four cores and matching XtX and BLAS limits. Each process measured 13 batches at 2,048 rows and five elsewhere. Every eight-prediction output matched base R exactly on these inputs. Across all four operations the largest scaled error was below 4.13 × 10⁻¹³. These measurements cover a single machine and one kind of formula.
+
 ## Explorer results at 20b90e4b
+
+This [earlier grid](https://github.com/vincentarelbundock/XtX/blob/75a17526/website/explorer/results.csv) used four XtX workers and one BLAS thread. The current explorer matches the thread budgets across methods, so use the paired measurements above to isolate code changes.
 
 Base R had the lower median in **71 of 184** pre-built continuous cases and **14 of 184** including construction. In the earlier grid those counts were 102 and 18. The two grids are separate runs on the same machine. Small margins can change sign between runs. The [paired measurements](#paired-measurements-at-20b90e4b) below help distinguish changes in the implementation from changes in timing.
 
