@@ -482,6 +482,18 @@ static PyArrayObject *immutable_view(PyArrayObject *a, int ndim, npy_intp *dims,
     return view;
 }
 
+/* Workers use validated indices after releasing the GIL. Pin an
+   immutable payload with a private descriptor, or take a private copy. */
+static PyArrayObject *index_buffer(PyObject *source, int maxdim)
+{
+    PyArrayObject *a = (PyArrayObject *)source;
+    if (PyArray_CheckExact(source) && PyArray_TYPE(a) == NPY_INT32 && PyArray_NDIM(a) == 1 &&
+        PyArray_ISCARRAY_RO(a) && immutable_array(a))
+        return immutable_view(a, 1, PyArray_DIMS(a), NPY_INT32);
+    return (PyArrayObject *)PyArray_FromAny(source, PyArray_DescrFromType(NPY_INT32), 0, maxdim,
+            NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY, NULL);
+}
+
 /* Only immutable, contiguous buffers have reusable scans. Keep the
    proof with its byte owner and numeric interpretation, independent of
    any one design, slot number, encoding or row view. */
@@ -576,14 +588,7 @@ static PyArrayObject *binding_array(PyObject *cache, PyObject *source, int type,
     if (!map) {
         a = as_array(source, type, numeric, numeric ? 2 : 1);
     } else {
-        /* Only an immutable map can be shared. It determines write offsets. */
-        if (array && PyArray_TYPE(a) == NPY_INT32 && PyArray_NDIM(a) == 1 &&
-            PyArray_ISCARRAY_RO(a) && immutable_array(a))
-            a = (PyArrayObject *) PyArray_FromBuffer(PyArray_BASE(a), PyArray_DescrFromType(NPY_INT32),
-                                                    PyArray_SIZE(a), 0);
-        else
-            a = (PyArrayObject *) PyArray_FromAny(source, PyArray_DescrFromType(NPY_INT32), 0, 0,
-                    NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY, NULL);
+        a = index_buffer(source, 0);
         if (a) {
             const int *index = (const int *) PyArray_DATA(a);
             int valid = PyArray_NDIM(a) == 1 && PyArray_SIZE(a) <= INT_MAX;
@@ -1052,10 +1057,7 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O&OiOi", a_design, &D, &codes_o, &G, &w_o, &nthreads)) return NULL;
     if (G < 0) return PyErr_Format(PyExc_ValueError, "G must be non-negative");
     Py_ssize_t n = D->S.n;
-    /* Workers index the tables with these codes while the GIL is released.
-       Keep the checked indices independent of writable Groups.codes. */
-    codes = (PyArrayObject *) PyArray_FromAny(codes_o, PyArray_DescrFromType(NPY_INT32), 0, 2,
-        NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_ENSUREARRAY, NULL);
+    codes = index_buffer(codes_o, 2);
     if (!codes) goto done;
     if (PyArray_SIZE(codes) != n) { PyErr_SetString(PyExc_ValueError, "one code per row"); goto done; }
     const int *c = (const int *) PyArray_DATA(codes);
