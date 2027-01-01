@@ -174,6 +174,17 @@ def grouped(n):
                 run("wmean_coded", lambda: means(g))
             if kind != "numeric":
                 continue
+
+            def mean_by():
+                return XtX.design_statistic(M, "mean", by=g)
+
+            np.testing.assert_allclose(mean_by().to_numpy(), ref / np.bincount(ids)[:, None],
+                                       rtol=4 * np.finfo(float).eps, atol=0)
+            np.testing.assert_array_equal(g.T @ X, ref)
+            np.testing.assert_array_equal(g.T @ M, ref)
+            run("mean_coded", mean_by)
+            run("indicator_design", lambda: g.T @ X)
+            run("indicator_matrix", lambda: g.T @ M)
             run("var_coded", lambda: XtX.design_statistic(M, "var", by=g))
             run("sd_coded", lambda: XtX.design_statistic(M, "sd", by=g))
             run("broadcast", lambda: g @ avg)

@@ -45,8 +45,11 @@ all three cases.
   `sum_raw` passes keys directly to `design_statistic()`. `sum_recode` builds
   groups inside the timed call. Both include coding. The one-thread target
   for shuffled doubles at one million rows is `sum_raw / sum_recode ≤ 1.5`.
-  `sum_coded`, `wmean_coded`, `var_coded`, `sd_coded` and `broadcast` reuse
-  membership. Sums, weighted means and scores have independent reference checks.
+  The coded statistics and broadcast reuse membership. The two indicator
+  products transpose the grouping against either a design or its raw
+  matrix. They use checked products in the candidate. Plain descriptive
+  sums retain their existing order. Sums, means, both indicator products
+  and scores have independent references.
 - **Interaction** compares `~ x * f`, `~ x + f + x:g`, sum contrasts and
   direct blocks at up to 200,000 rows and 64 levels. `build_gram` includes
   construction. `gram` applies signed weights to an existing design.

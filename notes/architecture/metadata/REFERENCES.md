@@ -72,3 +72,29 @@ implementation copied a buffer, scanned all group keys, chose a
 particular kernel or reused a layout. Those questions require separate
 instrumentation. The [metadata assessment](../SPEC-design_matrix_metadata.md)
 and [arithmetic target](../ARITHMETIC.md) spell out the wider conditions.
+
+## Partition and contrast probes
+
+Repeat the loop with each installation under test. The grouping scripts
+reuse one grouping across two designs and a matrix. They check the
+original membership handle at binding and compare first-use allocations
+with the size of a single new list of row positions. R reports recorded
+vector allocations, including native scratch allocated in R. Python
+reports traced peak memory. Its count excludes native malloc.
+
+The signed-table check uses seeded integer and binary fraction inputs.
+It checks predictions inside scores, rectangular products in both orders
+and grouped outputs against dense matrices. In cancellation cases the
+reference omits an exactly cancelling pair before multiplication.
+
+```sh
+ulimit -c 0
+set -e
+for t in 1 4
+do
+    export XTX_THREADS=$t OPENBLAS_NUM_THREADS=$t MKL_NUM_THREADS=$t OMP_NUM_THREADS=$t
+    Rscript --vanilla notes/architecture/metadata/partition_check.R
+    python3 notes/architecture/metadata/partition_check.py
+    python3 notes/architecture/metadata/signed_check.py
+done
+```

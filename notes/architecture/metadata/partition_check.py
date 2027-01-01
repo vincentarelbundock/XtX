@@ -12,8 +12,11 @@ import os
 import tracemalloc
 from unittest.mock import patch
 
+threads = int(os.environ.get("XTX_THREADS", "1"))
+if threads not in (1, 4):
+    raise ValueError("XTX_THREADS must be 1 or 4")
 for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ[variable] = "1"
+    os.environ[variable] = str(threads)
 
 import numpy as np
 import pandas as pd
@@ -23,7 +26,7 @@ from numpy.testing import assert_array_equal as same
 import XtX
 from XtX import _core, _groups
 
-XtX.options(threads=1)
+XtX.options(threads=threads)
 
 
 def scores(X, Z, M, u):

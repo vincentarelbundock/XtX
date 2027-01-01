@@ -152,6 +152,15 @@ grouped <- function(n) {
                 run("wmean_coded", function() means(g))
             }
             if (kind != "numeric") next
+            mean_by <- function() design_statistic(M, "mean", by = g)
+            expected <- ref / tabulate(id, G)
+            stopifnot(isTRUE(all.equal(as.numeric(mean_by()), as.numeric(expected),
+                                       tolerance = 4 * .Machine$double.eps)),
+                      identical(as.numeric(crossprod(g, X)), as.numeric(ref)),
+                      identical(as.numeric(crossprod(g, M)), as.numeric(ref)))
+            run("mean_coded", mean_by)
+            run("indicator_design", function() crossprod(g, X))
+            run("indicator_matrix", function() crossprod(g, M))
             run("var_coded", function() design_statistic(M, "var", by = g))
             run("sd_coded", function() design_statistic(M, "sd", by = g))
             run("broadcast", function() g %*% avg)

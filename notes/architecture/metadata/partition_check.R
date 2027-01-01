@@ -1,7 +1,9 @@
 ## Metadata acceptance 7. Run with an installed XtX and R memory profiling.
 ## ulimit -c 0; Rscript --vanilla notes/architecture/metadata/partition_check.R
-Sys.setenv(OPENBLAS_NUM_THREADS = 1, OMP_NUM_THREADS = 1, MKL_NUM_THREADS = 1)
-options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
+threads <- as.integer(Sys.getenv("XTX_THREADS", "1"))
+stopifnot(threads %in% c(1L, 4L))
+Sys.setenv(OPENBLAS_NUM_THREADS = threads, OMP_NUM_THREADS = threads, MKL_NUM_THREADS = threads)
+options(xtx.threads = threads, contrasts = c("contr.treatment", "contr.poly"))
 suppressPackageStartupMessages(library(XtX))
 if (!capabilities("profmem")) stop("This audit needs R configured with memory profiling.")
 
