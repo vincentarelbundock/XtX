@@ -879,6 +879,9 @@ int xtx_rows_needed(const xtx_jrows *J, double times, char *need);
    column of every row count). */
 void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *B, int K,
 		   int nthreads, double *o);
+/* J[,cols] B. Positions are zero-based and may repeat. */
+void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
+                      const double *B, int K, int threads, double *out);
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. Non-NULL
    cols narrows p to k zero-based positions, including repetitions. */

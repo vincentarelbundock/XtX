@@ -1139,69 +1139,67 @@ int xtx_rows_needed(const xtx_jrows *J, double times, char *need)
     return mark_needed(J, NULL, J->n, NULL, times, 1, need);
 }
 
+/* Restore request order, including interleaved repeats. A different
+   order can overflow before a cancellation. */
+static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
+                         scratch *s, double *x)
+{
+    int m = jac_entries(J, i, 1, s);
+    for (int u = 0; u < m; u++) {
+        int h = s->cols[u];
+        double z = s->vals[u];
+        for (int j = C->start[h]; j < C->start[h + 1]; j++) x[C->pos[j]] = z;
+    }
+}
+
 void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *b, int K,
 		   int nthreads_req, double *o)
 {
     check_rows(rows, n, J->n);
-    int p = J->p;
-    int block = dense_block_rows(n, K);
-    xtx_len nblocks = xtx_block_count(n, block);
-    int nthreads = xtx_worker_count(nthreads_req, K == 1 ? n : nblocks);
-    /* a non-finite coefficient meets the zeros of the dense row (0 * Inf) */
-    int force = !xtx_core_all_finite(b, (xtx_len) p * K);
-    if (K == 1 && !rows && !force && J->nd == 1 && !J->scale[0].count && !J->outer.count &&
-        xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
-    if (!force) J = needed_terms(J, rows, n, NULL, ALONE, nthreads_req);
-    scratch *S = alloc_scratch(nthreads, p, J->nd);
-
-    if (K == 1) {
-	xtx_len i;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-	for (i = 0; i < n; i++) {
-	    scratch *St = &S[xtx_thread_id()];
-	    int m = jac_entries(J, row_at(rows, i), force, St);
-	    double s = 0.0;
-	    for (int u = 0; u < m; u++) s += St->vals[u] * b[St->cols[u]];
-	    o[i] = s;
-	}
-	return;
+    int p = xtx_jrows_width(J);
+    if (!p || !n || !K) {
+        xtx_clear_output(o,n*K);
+        return;
     }
-
-    /* Several columns: B transposed (K values per row of B, contiguous),
-       so that the loop over the columns of B runs over contiguous memory.
-       Each output value still sums its terms in the same order.  Rows are
-       computed in blocks and copied out column by column. */
-    double *bt = (double *) xtx_alloc((size_t) (p > 0 ? p : 1) * K, sizeof(double));
-    for (int k = 0; k < K; k++)
-	for (int c = 0; c < p; c++) bt[(size_t) c * K + k] = b[c + (xtx_len) k * p];
-    double *buf = (double *) xtx_alloc((size_t) nthreads * block * K, sizeof(double));
-
-    xtx_len blk;
+    /* An infinite coefficient also multiplies the implicit zeros.
+       Keep all other rows and right-hand sides on checked arithmetic. */
+    int force = !xtx_core_all_finite(b,(xtx_len)p*K);
+    if (!J->selection) {
+        if (K == 1 && !rows && !force && J->nd == 1 && !J->scale[0].count && !J->outer.count &&
+            xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
+        if (!force) J = needed_terms(J,rows,n,NULL,ALONE,nthreads_req);
+    }
+    /* Direct numeric selections need only the requested positions.
+       Other readers may stage a full parent row per source, plus the
+       second design's position map and pending columns. */
+    const colsel *sel = J->selection;
+    double entry = sizeof(int)+sizeof(double);
+    double bytes = sel ? p*entry : 0;
+    if (!sel || !sel->sources)
+        bytes += J->p*(J->nd*entry + (J->nd == 2 ? entry+sizeof(int) : 0));
+    int T = xtx_reduce_threads(nthreads_req,n,(double)n*p*K,bytes/sizeof(double));
+    scratch **workers = xtx_alloc(T,sizeof(*workers));
+    for (int t = 0; t < T; t++) workers[t] = xtx_jwork_new(J);
+    int *index = J->selection ? xtx_alloc((size_t)T*p,sizeof(*index)) : NULL;
+    double *value = J->selection ? xtx_alloc((size_t)T*p,sizeof(*value)) : NULL;
+    xtx_len i;
 #ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
-    for (blk = 0; blk < nblocks; blk++) {
-	int t = xtx_thread_id();
-	scratch *St = &S[t];
-	double *A = buf + (size_t) t * block * K;
-	xtx_len i0 = blk * block;
-	int nb = (int) (n - i0 < block ? n - i0 : block);
-	for (int r = 0; r < nb; r++) {
-	    double *acc = A + (size_t) r * K;
-	    for (int k = 0; k < K; k++) acc[k] = 0.0;
-	    int m = jac_entries(J, row_at(rows, i0 + r), force, St);
-	    for (int u = 0; u < m; u++) {
-		double v = St->vals[u];
-		const double *br = bt + (size_t) St->cols[u] * K;
-		for (int k = 0; k < K; k++) acc[k] += v * br[k];
-	    }
-	}
-	for (int k = 0; k < K; k++) {
-	    double *ok = o + i0 + (xtx_len) k * n;
-	    for (int r = 0; r < nb; r++) ok[r] = A[(size_t) r * K + k];
-	}
+    for (i = 0; i < n; i++) {
+        int t = xtx_thread_id();
+        scratch *s = workers[t];
+        int *c = index ? index + (xtx_len)t*p : s->cols;
+        double *x = value ? value + (xtx_len)t*p : s->vals;
+        xtx_len r = row_at(rows,i);
+        int m = J->selection ? xtx_jwork_entries(s,r,force,c,x) : jac_entries(J,r,force,s);
+        if (sel && !sel->sources && (force || any_nonfinite(x,m))) {
+            selected_row(J,sel,r,s,x);
+            for (int j = 0; j < p; j++) c[j] = j;
+            m = p;
+        }
+        for (int k = 0; k < K; k++)
+            o[i+n*k] = xtx_project_entries(m,c,x,b+(xtx_len)k*p,NULL);
     }
 }
 
@@ -1580,19 +1578,6 @@ static int select_entries(const colsel *C, const int *cols, const double *vals, 
     return k;
 }
 
-/* Restore request order, including interleaved repeats. A different
-   order can overflow before a cancellation. */
-static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
-                         scratch *s, double *x)
-{
-    int m = jac_entries(J, i, 1, s);
-    for (int u = 0; u < m; u++) {
-        int h = s->cols[u];
-        double z = s->vals[u];
-        for (int j = C->start[h]; j < C->start[h + 1]; j++) x[C->pos[j]] = z;
-    }
-}
-
 /* Resolve selected numeric columns once. A NULL source denotes an intercept. */
 static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k)
 {
@@ -1785,6 +1770,21 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
         x->selection = selection;
     }
     return xtx_row_view(x);
+}
+
+void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
+                      const double *B, int K, int threads, double *out)
+{
+    if (!k) {
+        xtx_clear_output(out,J->n*K);
+        return;
+    }
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    select_view(&x,&selection,cols,k);
+    xtx_rows_mult(&x,NULL,x.n,B,K,threads,out);
+    xtx_release(mark);
 }
 
 /* A response multiplies the completed design entries. Keeping it as

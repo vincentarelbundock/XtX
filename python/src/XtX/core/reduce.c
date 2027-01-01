@@ -825,22 +825,8 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                     z[i] = xtx_quad_row(x->index+start,x->value+start,x->count[i],coef->real,p->design[a].p);
                     continue;
                 }
-                xtx_dot sum = {0};
-                for (int t = 0; t < x->count[i]; t++) {
-                    int k = x->index[start+t];
-                    xtx_dot_pair(&sum,x->value[start+t],
-                                coef->real ? coef->real[k] : coef->integer[k]);
-                }
-                z[i] = xtx_dot_value(&sum,xtx_dot_error_scale(x->count[i]));
-                if (isnan(z[i])) {
-                    xtx_exact dot = {0};
-                    for (int t = 0; t < x->count[i]; t++) {
-                        int k = x->index[start+t];
-                        xtx_exact_add(&dot,1,x->value[start+t],
-                                      coef->real ? coef->real[k] : coef->integer[k]);
-                    }
-                    z[i] = xtx_exact_value(&dot);
-                }
+                z[i] = xtx_project_entries(x->count[i],x->index+start,x->value+start,
+                                           coef->real,coef->integer);
             }
         } else if (op == XTX_EXPR_INPUT) {
             const xtx_row_input *column = &p->columns[a];

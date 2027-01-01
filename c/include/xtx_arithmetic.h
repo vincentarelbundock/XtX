@@ -165,6 +165,26 @@ static inline double xtx_dot_value(const xtx_dot *s, long double scale)
     return xtx_dot_accepted(z,bound) ? z : NAN;
 }
 
+/* A row and a column of coefficients, in the row reader's order.
+   Each position is a distinct coefficient, even for a repeated input
+   column. Only actual nonfinite operands use ordinary arithmetic. */
+static inline double xtx_project_entries(int m, const int *col, const double *value,
+                                         const double *real, const int *integer)
+{
+    xtx_dot sum = {0};
+    for (int t = 0; t < m; t++)
+        xtx_dot_pair(&sum,value[t],real ? real[col[t]] : integer[col[t]]);
+    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
+    if (!isnan(z)) return z;
+    xtx_exact dot = {0};
+    for (int t = 0; t < m; t++)
+        xtx_exact_add(&dot,1,value[t],real ? real[col[t]] : integer[col[t]]);
+    if (!dot.invalid) return xtx_exact_value(&dot);
+    z = 0;
+    for (int t = 0; t < m; t++) z += value[t]*(real ? real[col[t]] : integer[col[t]]);
+    return z;
+}
+
 static inline double xtx_sum_abs(int n, const double *x)
 {
     double s = 0;
