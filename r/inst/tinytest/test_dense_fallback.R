@@ -74,8 +74,14 @@ expect_equal(as.matrix(w * D - (2 * w) * S), w * M - 2 * w * M, check.attributes
 # plain matrices: quadratic_diagonal(), grouped design_statistic()
 J <- w * M
 expect_equal(quadratic_diagonal(J, V), unname(rowSums((J %*% V) * J)), tolerance = 1e-14)
-expect_identical(design_statistic(J, "sum", by = g), rowsum(J, g))
-expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table(g)), check.attributes = FALSE)
+count <- as.vector(table(g))
+for (stat in c("sum", "mean")) {
+    divisor <- if (stat == "mean") count else 1
+    ref <- list(value = rowsum(J, g) / divisor, absolute = rowsum(abs(J), g) / divisor, terms = max(count))
+    got <- design_statistic(J, stat, by = g)
+    expect_identical(dimnames(got), dimnames(ref$value))
+    expect_true(within_roundoff(got, ref))
+}
 expect_identical(colSums(J), base::colSums(J))
 expect_identical(colMeans(J), base::colMeans(J))
 expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")

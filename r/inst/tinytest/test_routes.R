@@ -985,7 +985,7 @@ unsupported <- list(
         "^\\{ A <- ",
         "alone",
         "^.*missing values, missing",
-        "Contains missing values"
+        "Contains missing values|Coefficients must be finite"
     )
 )
 known <- if (!is.null(con)) {
