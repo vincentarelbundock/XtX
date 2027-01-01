@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## Each local scale applies to the preceding row, including a resolved difference.
 library(XtX)
 old <- options(xtx.threads = 1L, matprod = "default")

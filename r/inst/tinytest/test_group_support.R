@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## The grouping can fix part of an encoded design, but only when the
 ## rows have that membership. Equal labels and counts are insufficient.
 library(XtX)

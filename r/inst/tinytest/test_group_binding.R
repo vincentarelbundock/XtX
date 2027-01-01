@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 ## Reuse a grouping without retaining the table or building an indicator matrix.
