@@ -1051,6 +1051,11 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                 continue;
             }
             xtx_dot *dst = worker->part+(p->offset[k]-p->offset[batch->begin]);
+            /* X'1 is a sum. A scalar one multiplies exactly, including
+               subnormal entries, and needs no product residual. */
+            const int *op = p->ops+3*r[3];
+            int ones = op[0] == XTX_EXPR_ONE ||
+                       (op[0] == XTX_EXPR_INPUT && p->columns[op[1]].length == 1 && w[0] == 1);
             if (p->route[k] == DENSE_SCORE) {
                 const xtx_row_design *d = p->design+a;
                 for (int j = 0; j < d->p; j++) {
@@ -1059,14 +1064,16 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                     if (p->by.codes) {
                         for (int i = 0; i < m; i++) {
                             if (p->by.omit_zero && !p->by.codes[at+i]) continue;
-                            xtx_dot_pair(cells+xtx_group_at(p->by,at+i),w[i],col[i]);
+                            xtx_dot *sum = cells+xtx_group_at(p->by,at+i);
+                            if (ones) xtx_dot_term(sum,col[i]);
+                            else xtx_dot_pair(sum,w[i],col[i]);
                         }
                     } else {
-                        xtx_dot_block(cells,w,col,p->diagonal ? col : NULL,m);
+                        xtx_dot_block(cells,ones ? NULL : w,col,p->diagonal ? col : NULL,m);
                     }
                 }
             } else if (p->route[k] == MAPPED) {
-                const double *scale = p->ops[3*r[3]] == XTX_EXPR_ONE ? NULL : w;
+                const double *scale = ones ? NULL : w;
                 xtx_len stride = (p->offset[k+1]-p->offset[k])/p->by.domain;
                 column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,
                                scale,dst,at,m,p->slots[k],p->by,stride);
