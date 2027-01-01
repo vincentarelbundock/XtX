@@ -101,6 +101,8 @@ def _snapshot(X, *, copies, active=True):
         return handle, x.n, x.p
 
     frozen = freeze_design(x, copies=copies)
-    if not frozen.structured:
+    # A row descriptor requires safe entries. Only term-pair kernels
+    # need to fit the full table of every pair of factors.
+    if not frozen._verdict():
         raise ValueError("Unsupported structured design layout or product range.")
     return frozen._core_design(), frozen.n, frozen.p

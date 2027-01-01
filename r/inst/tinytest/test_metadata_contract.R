@@ -138,6 +138,18 @@ local({
     expect_identical(as.vector(crossprod(X, X * 2^-600, by = 1L)),
                      as.vector(base::crossprod(M, M * 2^-600)))
 
+    ## An invalid column cannot force a finite neighbor to lose range.
+    for (z in list(c(u, 2^500, Inf), c(1 + 2^-52, 1 + 2^-51, Inf))) {
+        M <- matrix(z, nrow = 1L)
+        scale <- if (z[1L] == u) .5 else 1.25
+        for (X in list(design_matrix(M), design_matrix(~ 0 + a + b + c,
+                       data.frame(a = z[1L], b = z[2L], c = Inf)))) {
+            g <- crossprod(scale * X, X)
+            expect_identical(g[1L, 2L], g[2L, 1L])
+            if (scale == .5) expect_identical(g[1L, 2L], 2^-575)
+        }
+    }
+
     ## An exceptional cell also needs the finite row whose scaled
     ## right value overflows, giving Inf + 0 * Inf.
     M <- matrix(c(1, 0), ncol = 1L)

@@ -597,10 +597,9 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
         xtx_len xi = i*width, yi = i*cols;
         /* A missing or infinite operand also multiplies the implicit
            zeros on the other side. Expand just those sparse rows. */
-        int exceptional = p->propagate && (!isfinite(weights[i]) ||
+        if (strip.mode == STRIP_HOST || (p->propagate && (!isfinite(weights[i]) ||
             (x && !xtx_core_all_finite(x->value+xi,nx)) ||
-            (y && x != y && !xtx_core_all_finite(y->value+yi,ny)));
-        if (exceptional || strip.mode == STRIP_HOST) {
+            (y && x != y && !xtx_core_all_finite(y->value+yi,ny))))) {
             if (x && nx < width) nx = xtx_row_entries(x->terms,at+i,1,x->index+xi,x->value+xi);
             if (x == y) ny = nx;
             else if (y && ny < cols) ny = xtx_row_entries(y->terms,at+i,1,y->index+yi,y->value+yi);
@@ -1016,19 +1015,21 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     if (!p->out[k] || (p->by.codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
     if (rows > PTRDIFF_MAX/(xtx_len)sizeof(double)/cols/G) return XTX_ROW_DECLINED;
     p->route[k] = GENERAL;
-    if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix) {
-        int status = dense_product(d+a,d+b,NULL,p->threads,p->out[k]);
-        if (!completed(p,status)) return XTX_ROW_DECLINED;
-        p->route[k] = COMPLETE;
-    } else if (!p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
-        /* A real row input is contiguous for this call. Only computed
-           weights, broadcasts and conversions need a staging buffer. */
-        const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
-        if (w && w->real && w->length == n) {
-            int status = dense_product(d+a,d+a,w->real,p->threads,p->out[k]);
-            if (!completed(p,status)) return XTX_ROW_DECLINED;
-            p->route[k] = COMPLETE;
-        } else if ((double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
+    if (!p->by.codes && a >= 0 && b >= 0 && d[a].matrix && d[b].matrix) {
+        /* A failed range scan for a raw product can leave just one
+           invalid column. Keep the original descriptors and scale side
+           for the general row loop, including same-design identity. */
+        int op = ops[3*root];
+        const xtx_row_input *w = op == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
+        if ((op == XTX_EXPR_ONE && n <= INT_MAX) ||
+            (a == b && w && w->real && w->length == n)) {
+            int status = dense_product(d+a,d+b,w ? w->real : NULL,p->threads,p->out[k]);
+            if (completed(p,status)) p->route[k] = COMPLETE;
+            else if (!p->propagate) return XTX_ROW_DECLINED;
+        } else if (a == b && op != XTX_EXPR_ONE && !p->propagate &&
+                   (double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
+            /* Computed weights arrive as a contiguous vector after
+               evaluating the active row instructions. */
             p->route[k] = COPY_ROWS;
         }
     }
@@ -1044,6 +1045,9 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     } else if (a >= 0 && b < 0 && d[a].matrix) {
         p->route[k] = DENSE_SCORE;
     } else if (!p->by.codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
+        /* The mapped loop skips structural zeros. Its weights must
+           be finite or the ordinary caller will use raw rows. */
+        p->propagate = 0;
         p->route[k] = MAPPED;
         if (b >= 0)
             size = moment_layout(base+a,base+b,&p->slots[k],&budget->metadata,budget->capacity);
@@ -1142,8 +1146,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     int G = by.domain;
     /* Only a direct sum of products can defer exceptional arithmetic to
        its affected cells. Prepared expressions retain strict validation. */
-    if (ordinary && (codes || d[0].entries) && nr == 1 && nodes == 1 &&
-        results[1] >= 0 && (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
+    if (ordinary && nr == 1 && nodes == 1 && results[1] >= 0 &&
+        (codes || results[2] >= 0) && (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
         p.propagate = ordinary;
     xtx_len n = d[0].n, width = 0;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;

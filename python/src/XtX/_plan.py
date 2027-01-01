@@ -67,7 +67,7 @@ def _borrow(designs):
         matrix = d._matrix_view()
         if matrix is not None and matrix.flags.f_contiguous:
             matrices.append(matrix)
-        elif d.structured:
+        elif d._verdict():
             # Native term descriptors imply validated components. A borrowed
             # column can change between calls, even through a read-only view.
             matrices.append(d._core_design())

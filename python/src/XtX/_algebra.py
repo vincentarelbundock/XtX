@@ -679,7 +679,13 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         o = ox if ox is not None else oy
         w = o if w is None else _core.scale_product(w, o)
     a = _jspec(x, cx)
-    b = None if y is None else _jspec(y, cy)
+    if isinstance(x, Design) and isinstance(y, Design) and x._same_base(y):
+        # Keep the base identity even when borrowing creates a new native
+        # wrapper on each call. Each operand retains its own scale.
+        cols = None if cy is None else np.ascontiguousarray(cy, dtype=np.int32)
+        b = (a[0], y._scale, None, None, cols)
+    else:
+        b = None if y is None else _jspec(y, cy)
     cb = None if (y is not None or sym or cy is None) else np.ascontiguousarray(cy, dtype=np.int32)
     if y is None and not sym and cy is None:
         cb = np.arange(x.p, dtype=np.int32)

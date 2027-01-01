@@ -1622,8 +1622,7 @@ xtx_gram_matrix <- function(x, y, weights, n, by = NULL) {
             op <- if (is.null(w)) {
                 if (same) "gram" else "cross"
             } else if (same) "weighted" else "mixed"
-            if (!is.null(by)) by$scale_left <- !is.null(x$scale)
-            out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b, by)
+            out <- xtx_primitive(a, op, xtx_row_vector(w, n), if (!same) b, by, scale_left = !is.null(x$scale))
             ## A declined product needs the ordinary row entries. Do not retry term moments.
             if (!is.null(out) || !is.null(by)) return(out)
             return(xtx_gram_sel(x, y, weights = weights))

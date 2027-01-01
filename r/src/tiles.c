@@ -86,7 +86,7 @@ SEXP xtx_dense_snapshot(SEXP x, SEXP owner)
 
 /* Resolve storage on the R thread. Keep the converted variables of
    each term context protected until all reductions have finished. */
-enum tile_mode { TILE_CALLBACK, TILE_ROWS, TILE_SHAPE };
+enum tile_mode { TILE_CALLBACK, TILE_ROWS, TILE_PRODUCT, TILE_SHAPE };
 static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, int *np)
 {
     *d = (xtx_row_design){.order = XTX_ROWS_SEQUENTIAL};
@@ -119,8 +119,18 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
             d->p = LENGTH(VECTOR_ELT(setup,XTX_SETUP_XNAMES));
             return d->n > 0 && d->p > 0;
         }
-        d->validated = namespace_int("xtx_struct_ok",x) == 1;
-        if (mode == TILE_ROWS && !d->validated) return 0;
+        d->validated = namespace_int(mode == TILE_CALLBACK ? "xtx_struct_ok" : "xtx_row_layout_ok",x) == 1;
+        if (!d->validated && mode == TILE_ROWS) return 0;
+        if (!d->validated && mode == TILE_PRODUCT) {
+            /* One resolved descriptor for both sides of a self-product.
+               Keep scales separate when only raw rows are eligible. */
+            if (namespace_int("kernel_ok",x) != 1) return 0;
+            PROTECT(build_sctx(s,x)); (*np)++;
+            d->entries = xtx_rows_new(s,XTX_ROWS_SEQUENTIAL,NA_REAL);
+            d->n = s->n;
+            d->p = s->p;
+            return d->n > 0 && d->p > 0;
+        }
         /* Skip general interactions before constructing the term context.
            They may exceed the component limit of the structured kernels. */
         if (!d->validated) {
@@ -279,7 +289,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     double *buffers[XTX_EXPR_MAX];
     for (int i = 0; i < nd; i++) {
         SEXP x = PROTECT(VECTOR_ELT(designs,i)); np++;
-        enum tile_mode mode = use.design[i] ? TILE_ROWS : TILE_SHAPE;
+        enum tile_mode mode = !use.design[i] ? TILE_SHAPE :
+            direct && nr == 1 && r[2] >= 0 ? TILE_PRODUCT : TILE_ROWS;
         if (!tile_design(x,mode,d+i,contexts+i,&np) || d[i].n != d[0].n) goto decline;
     }
     for (int i = 0; i < nc; i++) if (use.input[i]) {

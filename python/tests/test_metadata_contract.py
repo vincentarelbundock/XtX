@@ -229,6 +229,16 @@ def test_grouped_exceptional_products_keep_the_side_of_the_scale():
                 assert_array_equal(got, [[[0., np.inf], [np.nan, np.inf]]])
 
 
+def test_ordinary_finite_neighbors_of_exceptional_columns():
+    for z, w in (([2.**-1074, 2.**500, np.inf], .5),
+                 ([1 + 2.**-52, 1 + 2.**-51, np.inf], 1.25)):
+        X = XtX.from_array(np.array([z]))
+        G = (w * X).crossprod(X)
+        assert G[0, 1] == G[1, 0]
+        if w == .5:
+            assert G[0, 1] == 2.**-575
+
+
 def test_grouped_exceptional_cell_replays_finite_inputs_too():
     X = XtX.from_array(np.array([[1.], [0.]]))
     Y = XtX.from_array(np.array([[1.], [2.]]))

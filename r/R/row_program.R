@@ -10,20 +10,20 @@ xtx_row_code <- function(ids) {
          ops = ids[-seq_len(start + 4L * nr)])
 }
 
-xtx_primitive <- function(X, op, value, Y = NULL, by = NULL) {
+xtx_primitive <- function(X, op, value, Y = NULL, by = NULL, scale_left = FALSE) {
     ## A matrix term needs no structured regrouping. Its values may be
     ## within dense product bounds even when structured scans decline.
     if (inherits(X, "xtx_matrix")) X <- xtx_matrix_term(X) %||% X
     if (inherits(Y, "xtx_matrix")) Y <- xtx_matrix_term(Y) %||% Y
     designs <- if (is.null(Y)) list(X) else list(X, Y)
     code <- the$plan$primitive[[op]]
-    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), by = by, ordinary = TRUE)[[1L]]
+    xtx_run_rows(code, designs, if (length(code$columns)) list(value) else list(), by = by, ordinary = TRUE, scale_left = scale_left)[[1L]]
 }
 
 ## Selection happens once. An outer product names the grouped results
 ## it needs, in the same compact order for the local and SQL executors.
 xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, then = NULL,
-                         ordinary = FALSE, sources = NULL) {
+                         ordinary = FALSE, sources = NULL, scale_left = FALSE) {
     if (!is.null(then)) {
         results <- then$results[, selected, drop = FALSE]
         operands <- then$inputs[results[2:3, ] + 1L]
@@ -37,7 +37,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     }
     groups <- if (is.null(by)) 1L else NROW(by$keys)
     ## Only a recoded selection uses zero for an excluded row.
-    control <- if (is.null(by)) ordinary else c(ordinary, isTRUE(by$omit_zero), isTRUE(by$scale_left))
+    control <- c(ordinary, isTRUE(by$omit_zero), scale_left)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
                design_threads(), by$codes, groups, control)
     if (is.null(z) || is.null(by) || ordinary) return(z)
