@@ -1,6 +1,31 @@
 # A check on one-pass grouped variance
 
-Keep the compensated kernel in [groups.c](../../../../c/src/groups.c).
+**Keep the compensated two-pass kernel in [groups.c](../../../../c/src/groups.c).**
+The unchecked one-pass calculation lost accuracy. The diagnostic guard
+recovered it by sending most input rows through the existing kernel again.
+
+## Decision at `fb426043`
+
+The [recorded results](../results/variance.tsv) were identical at requested
+thread counts of one and four. Each run covered the same 24 cases and 172
+group-column cells. The counts below are for one run.
+
+| Calculation | Variance failures | SD failures | Worst relative error in variance | Worst relative error in SD |
+|---|---:|---:|---:|---:|
+| Production | 0 | 0 | 2.12 × 10⁻¹⁶ | 2.22 × 10⁻¹⁶ |
+| One pass | 55 | 49 | 7.45 × 10⁻⁹ | 1 |
+| One pass with replay | 0 | 0 | 2.12 × 10⁻¹⁶ | 2.22 × 10⁻¹⁶ |
+
+The guard flagged 20 cells for range or sign and 86 for precision. One
+flag retries the whole group. This sent 66 of 112 groups and 43,082 of
+45,210 input rows back to production, including every group in the
+normal, offset and mixed-scale cases. These are counts on deliberately
+difficult inputs. They do not estimate retry rates in other workloads.
+Failures can overlap between statistics. Relative errors exclude nonfinite
+pairs, which the failure counts still check.
+
+## Why the calculation fails
+
 The first-observation shift can lose an important fraction of the answer
 even when **every accumulated moment is exact**. Two levels of summation
 cannot repair rounding in the final subtraction.
@@ -38,9 +63,11 @@ ulimit -c 0
 XTX_THREADS=1 python/.venv/bin/python notes/architecture/metadata/variance/compare.py
 ```
 
-Repeat with `XTX_THREADS=4` for the production column-parallel route.
-The prototype is serial Python. Its purpose is an arithmetic decision.
-No timing or speed claim follows from it.
+Repeat with `XTX_THREADS=4`. This sets a limit on production workers.
+The largest call has 5,125 rows and three columns, too little work for
+even two workers under the default 8,192 units per worker. The prototype
+is serial Python. These records establish neither parallel execution
+nor a speedup.
 
 [compare.py](compare.py) drives the compiled `stat_new/add/next` loop for
 both variance and standard deviation, including any requested extra passes.
