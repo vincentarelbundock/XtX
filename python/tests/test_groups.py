@@ -177,10 +177,21 @@ def test_design_statistic_by_groups(d, D):
                     num = num.div(pd.Series(ww_).groupby(g.codes).sum(), axis=0)
                 assert list(got.columns) == D.columns
                 assert np.allclose(got.to_numpy(), num.to_numpy())
-                assert got.levels is g.levels and list(got.levels) == cols
+                assert got.levels is not g.levels and list(got.levels) == cols
+                for name, values in g.levels.items():
+                    assert got.levels[name].dtype == values.dtype
+                    np.testing.assert_array_equal(got.levels[name], values)
                 assert np.array_equal(got["x"], got.values[:, D.columns.index("x")])
         rows = list(zip(*(g.levels[c].tolist() for c in cols)))
         assert list(got.index) == (rows if len(cols) > 1 else [r[0] for r in rows])
+        first = cols[0]
+        original = g.levels[first].copy()
+        if got.levels[first].flags.writeable:
+            got.levels[first][0] = "changed"
+        got.levels[first] = np.full(g.G, "changed")
+        np.testing.assert_array_equal(g.levels[first], original)
+        again = XtX.design_statistic(D, "sum", by=g)
+        np.testing.assert_array_equal(again.levels[first], original)
     # the by= array behaviour is unchanged
     a = XtX.design_statistic(D, "sum", by=d["firm"])
     b = XtX.design_statistic(D, "sum", by=XtX.design_groups(D, d["firm"]))

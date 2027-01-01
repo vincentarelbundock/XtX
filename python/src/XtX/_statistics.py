@@ -6,7 +6,7 @@ import numpy as np
 from . import _core
 from ._numpy import unwrap
 from ._options import n_threads
-from ._groups import Groups, GroupStatistics, _by_codes, _na_msg, _row_orders
+from ._groups import GroupStatistics, _local_partition, _na_msg, _row_orders
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
@@ -58,12 +58,8 @@ def _local(x, stat, by, weights):
         raise ValueError(_FREQUENCY_ERROR)
     if isinstance(by, RemoteGroups):
         raise TypeError("A remote grouping cannot be used with in-memory columns.")
-    if isinstance(by, Groups):
-        by._check_rows(x.n, orders)
-        codes, G, levels = by._sum_codes(), by.G, by.levels
-    elif by is not None:
-        codes, G, labels = _by_codes(by, x, orders)
-        levels = {"by": labels}
+    if by is not None:
+        codes, G, levels, _ = _local_partition(by, x, orders)
     else:
         codes, G, levels = None, 1, None
 

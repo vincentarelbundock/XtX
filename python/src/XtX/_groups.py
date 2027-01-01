@@ -183,20 +183,47 @@ def _variable(x: Any, name: str, what: str) -> Any:
     return F._take(data[name], kept)
 
 
-def _by_codes(by: Any, x: Any, orders=None) -> tuple[np.ndarray, int, np.ndarray]:
-    """The groups of the rows of `x`, by labels or by the name of a variable of its data: codes, their number and
-    the labels."""
+def _by_partition(by: Any, x: Any, orders=None):
+    """Bare keys sort by value, including categoricals. Retain the coder's counts."""
     if orders is None:
         orders = _row_orders(x)
     values = _variable(x, by, "by") if isinstance(by, str) else by
     _check_orders(orders + _row_orders(values), x.n)
-    v, n = _level_values(_values(values)), x.n
-    if v.shape != (n,):
-        raise length_error("`by` must have one value", n, v, '`by="name"`')
-    codes, G, (labels,) = factorize(["by"], [v])
+    v = _values(values)
+    data = v.codes if isinstance(v, _Coded) else v
+    if data.shape != (x.n,):
+        raise length_error("`by` must have one value", x.n, data, '`by="name"`')
+    codes, G, (labels,), counts = _partition(["by"], [v])
+    if isinstance(v, _Coded):
+        # Assign ranks to observed categories only. Avoid expanding one
+        # Python object per row, even when the level order changes.
+        ranks, size, (labels,) = factorize(["by"], [labels])
+        if size != G or np.any(ranks[1:] < ranks[:-1]):
+            reordered = np.zeros(size, dtype=counts.dtype)
+            np.add.at(reordered, ranks - 1, counts)
+            codes = np.insert(ranks, 0, 0)[codes]
+            G, counts = size, reordered
+        data = v.categories
     if labels.dtype.hasobject:
         labels = _copy_labels(labels)
-    return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
+    return codes, G, labels.astype(bool) if data.dtype.kind == "b" else labels, counts
+
+
+def _by_codes(by: Any, x: Any, orders=None) -> tuple[np.ndarray, int, np.ndarray]:
+    """The bare key's codes, group count and labels."""
+    return _by_partition(by, x, orders)[:3]
+
+
+def _local_partition(by, x, orders, *, need_counts=False):
+    """Bind a statistic once to a reusable grouping or a bare key."""
+    if isinstance(by, Groups):
+        by._check_rows(x.n, orders)
+        # For matched or restored groups the first count also detects
+        # unmatched rows. Do it before requesting the complete codes.
+        counts = by._sizes() if need_counts else None
+        return by._sum_codes(), by.G, by.levels, counts
+    codes, G, labels, counts = _by_partition(by, x, orders)
+    return codes, G, {"by": labels}, counts
 
 
 def _na_msg(name: str) -> str:
@@ -229,7 +256,7 @@ def _key_parts(key: Any, n: int, orders=None):
         names, raw = [_key_name(key, "key")], [key]
     # A supplied levels table identifies groups, not observations.
     keys = () if orders is None else tuple(order for c in raw for order in _row_orders(c))
-    if keys:
+    if orders is not None:
         _check_orders(orders + keys, n)
     cols = [_values(c) for c in raw]
     if not cols:
@@ -312,7 +339,9 @@ def _row_orders(x):
     from ._design import Design
 
     if isinstance(x, Design):
-        return (_RowOrder(x._row_origin, x._row_selection, x.index, x._src is not None),)
+        # Composed columns retain the row identity of each contributor.
+        own = _RowOrder(x._row_origin, x._row_selection, x.index, x._row_source)
+        return (own, *x._other_orders)
     if isinstance(x, np.ndarray):
         return ()  # no observation labels, positional by contract
     from ._algebra import DesignColumns, DesignCombination
@@ -471,11 +500,14 @@ class Groups:
     @property
     def counts(self) -> np.ndarray:
         """The number of rows in each group."""
+        return self._sizes().astype(np.intp)
+
+    def _sizes(self):
         if self._counts is None:
             counts = np.bincount(self._codes, minlength=self.G + 1)
             self._complete = counts[0] == 0
             self._counts = counts[1:]
-        return self._counts.astype(np.intp)
+        return self._counts
 
     @property
     def T(self) -> "GroupsT":
@@ -533,7 +565,7 @@ class Groups:
         v = floats(values, "`values`")
         if v.ndim not in (1, 2) or v.shape[0] != self.G:
             raise ValueError(f"`values` must have one value (row) per group: {self.G}.")
-        return _core.group_lookup(np.asfortranarray(v), np.ascontiguousarray(self.codes))
+        return _core.group_lookup(np.asfortranarray(v), self._codes)
 
 
 class GroupsT:
@@ -555,7 +587,7 @@ class GroupsT:
         return (self.groups.G, self.groups.n)
 
     def __matmul__(self, other: Any) -> Any:
-        from ._design import Design, _group_sums
+        from ._design import _LocalMatrix, _group_sums
         from ._options import n_threads
 
         g, other = self.groups, unwrap(other)
@@ -573,7 +605,7 @@ class GroupsT:
                                      n_threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
-        if isinstance(other, Design) or hasattr(other, "_group_sums"):
+        if isinstance(other, _LocalMatrix):
             g._check_design(other)
             return _group_sums(other, codes, g.G, None)
         if isinstance(other, GroupsT):
@@ -588,7 +620,8 @@ class GroupsT:
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise length_error("`Y` must have one row", g.n, y)
         g._check_rows(y.shape[0], _row_orders(other))
-        return _core.group_sum(codes, g.G, y, n_threads())
+        # The same ordered addition as a dense design or a grouped statistic.
+        return _core.group_sum(codes, g.G, y, n_threads(), True)
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:
@@ -683,14 +716,14 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
            [1.]])
     """
     x = unwrap(x)
-    from ._design import Design
+    from ._design import _LocalMatrix
     from ._remote import RemoteDesign
 
     if isinstance(x, RemoteDesign):
         from ._remote_groups import remote_groups
 
         return remote_groups(x, key, levels, lazy=lazy)
-    design = isinstance(x, Design)
+    design = isinstance(x, _LocalMatrix)
     if design:
         n = x.n
     elif (isinstance(x, np.ndarray) and x.ndim == 2) or (
