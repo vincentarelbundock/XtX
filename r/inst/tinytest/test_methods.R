@@ -17,6 +17,7 @@ expect_equal(
         "quadratic_diagonal",
         "design_cells",
         "design_compile",
+        "design_own",
         "design_prepare",
         "design_explain",
         "gram_operator",

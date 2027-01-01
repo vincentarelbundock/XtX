@@ -25,7 +25,7 @@ def one_thread():
 
 
 def test_prepare_public_snapshot():
-    assert {"design_compile", "design_prepare"} <= set(XtX.__all__)
+    assert {"design_compile", "design_own", "design_prepare"} <= set(XtX.__all__)
     M, y = np.eye(2), np.array([1., 3.])
     b, w = np.zeros(2), np.ones(2)
     expected = objective(M, b, y, w)
