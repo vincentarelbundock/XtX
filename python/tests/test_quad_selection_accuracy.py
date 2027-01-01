@@ -48,6 +48,34 @@ def test_selected_quadratic_cancellation(n, cols):
     check_unit_residual(blocks[:, cols], n)
 
 
+@pytest.mark.parametrize("a, first, second, expected", [
+    (2.**485, [2.**54, -1., -1.], 0., np.finfo(float).max),
+    (1., [2.**53, 1., 1.], -2.**53, 2.),
+])
+def test_projection_residual_survives_final_product(a, first, second, expected):
+    # Losing the two units in the first projection causes overflow or
+    # cancellation against the second projection.
+    V = np.zeros((3, 3))
+    V[:, 0] = first
+    V[0, 1] = second
+    X = np.full((7, 3), a)
+    D = XtX.from_array(X)
+    F = XtX.from_blocks([dict(names=[key], values=[np.full(7, a)]) for key in "abc"], n=7)
+    for A in (X, D, F, D[:, [2, 0, 1]], F[:, [0, 0, 0]]):
+        assert_array_equal(XtX.quadratic_diagonal(A, V), np.full(7, expected))
+
+
+def test_implicit_zero_times_overflowing_projection():
+    V = np.array([[0., np.finfo(float).max], [0., 0.]])
+    X = np.array([[2., 0.], [2., 1.], [2., 0.]])
+    x = dict(names=["x"], values=[X[:, 0]])
+    f = dict(names=["b"], codes=[0, 1, 0], positions=[1])
+    full = XtX.from_blocks([x, f], n=3)
+    selected = XtX.from_blocks([f, x], n=3)[:, [1, 0]]
+    for A in (X, full, selected):
+        assert_array_equal(XtX.quadratic_diagonal(A, V), [np.nan, np.inf, np.nan])
+
+
 def test_round_projection_before_final_dot():
     # [1, 1] @ V rounds to [-h, h]. Symmetrizing V first would give 1.
     h = 2.**60

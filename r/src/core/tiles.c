@@ -219,7 +219,7 @@ int xtx_stat_design(const sctx *s, int op, const int *codes, int G, int threads,
 static void size_panel(plan *a)
 {
     xtx_len width = 1+a->order;
-    if (a->V) width += a->sparse ? 1 : 3;
+    if (a->V) width += a->sparse ? 1 : 2;
     if (!a->group && !a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
     a->rows = a->pass ? BLOCK : xtx_block_rows(width,XTX_BLAS_PANEL);
     if (a->rows > a->n) a->rows = (int)a->n;
@@ -331,7 +331,7 @@ static double *quadratic_tile(const plan *a, xtx_len first, int m, double *e,
     if (X) {
         xtx_quad_panel(X,m,p,a->V,a->vmax,tmp,q);
     } else {
-        xtx_rows_quad_block(a->sparse,first,m,a->V,a->cols,tmp,q);
+        xtx_rows_quad_block(a->sparse,first,m,a->V,a->vmax,a->cols,tmp,q);
     }
     if (a->quadratic) memcpy(a->quadratic+first,q,m*sizeof(double));
     return q;

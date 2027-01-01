@@ -188,19 +188,14 @@ static inline double xtx_dot_value(const xtx_dot *s, long double scale)
 /* A row and a column of coefficients, in the row reader's order.
    Each position is a distinct coefficient, even for a repeated input
    column. Only actual nonfinite operands use ordinary arithmetic. */
-static inline double xtx_project_strided(int m, const int *col, const double *value,
-                                         ptrdiff_t stride, const double *real, const int *integer)
+static inline double xtx_project_exact(int m, const int *col, const double *value,
+                                      ptrdiff_t stride, const double *real, const int *integer)
 {
-    xtx_dot sum = {0};
-    for (int t = 0; t < m; t++)
-        xtx_dot_pair(&sum,value[stride*t],real ? real[col ? col[t] : t] : integer[col[t]]);
-    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
-    if (!isnan(z)) return z;
     xtx_exact dot = {0};
     for (int t = 0; t < m; t++)
         xtx_exact_add(&dot,1,value[stride*t],real ? real[col ? col[t] : t] : integer[col[t]]);
     if (!dot.invalid) return xtx_exact_value(&dot);
-    z = 0;
+    double z = 0;
     for (int t = 0; t < m; t++) z += value[stride*t]*(real ? real[col ? col[t] : t] : integer[col[t]]);
     return z;
 }
@@ -208,7 +203,11 @@ static inline double xtx_project_strided(int m, const int *col, const double *va
 static inline double xtx_project_entries(int m, const int *col, const double *value,
                                          const double *real, const int *integer)
 {
-    return xtx_project_strided(m,col,value,1,real,integer);
+    xtx_dot sum = {0};
+    for (int t = 0; t < m; t++)
+        xtx_dot_pair(&sum,value[t],real ? real[col[t]] : integer[col[t]]);
+    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
+    return isnan(z) ? xtx_project_exact(m,col,value,1,real,integer) : z;
 }
 
 static inline double xtx_sum_abs(int n, const double *x)

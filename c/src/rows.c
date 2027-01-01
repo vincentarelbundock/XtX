@@ -1202,77 +1202,84 @@ static double jac_scan_work(const xtx_jrows *J)
     return JAC_ROW_COST + J->d[0]->scan_work + (J->nd == 2 ? J->d[1]->scan_work : 0.0);
 }
 
-/* Each selected position has its own column of V, including repeats.
-   Round the projection and its product with x before summing, as in
-   rowSums((X V) * X). Keep ordinary propagation of nonfinite products. */
-static inline double quad_term(const int *c, const double *x, int m, const double *v, int p, int t)
+/* A quadratic is the sum of rounded products of x and the rounded
+   projections xV. The row norm bounds every partial dot by norm*vmax
+   and the mass of all contributions by norm*vmax*norm. A term crosses
+   at most 2d+2 rounding steps, including both sums. Allow for rounding
+   the reference dots and products too, and for tiny intermediates. */
+static inline int quad_accepted(double z, int d, double norm, double vmax)
 {
-    double z = xtx_project_entries(m,c,x,v+(xtx_len)c[t]*p,NULL);
-    return xtx_rounded_product(x[t],z);
+    double projection = norm*vmax;
+    double mass = projection*norm;
+    double bound = (2.*d+6)*DBL_EPSILON*mass + (2.*d*DBL_MIN)*(norm+1.);
+    if (!(projection < SAFE_BOUND && mass < SAFE_BOUND)) return 0;
+    return norm == 0 || vmax == 0 || xtx_projection_accepted(z,bound);
 }
 
-double xtx_quad_row(const int *c, const double *x, int m, const double *v, int p)
+/* The final sum can amplify a tiny projection error. On failure round
+   each exact dot to binary64, multiply once, then sum those rounded
+   products exactly. Restore implicit targets if their projection could
+   overflow, since zero times infinity must propagate. */
+static double replay_quad(const int *c, const double *x, int d, xtx_len stride,
+                          const double *V, int p, double norm, double vmax)
 {
-    xtx_dot sum = {0};
-    for (int t = 0; t < m; t++) xtx_dot_term(&sum,quad_term(c,x,m,v,p,t));
-    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
-    if (!isnan(z)) return z;
-    xtx_exact exact = {0};
-    z = 0;
-    for (int t = 0; t < m; t++) {
-        double u = quad_term(c,x,m,v,p,t);
-        xtx_exact_add(&exact,1,1,u);
-        z += u;
+    int expand = d < p && !(norm*vmax < SAFE_BOUND);
+    xtx_exact sum = {0};
+    double ordinary = 0;
+    for (int t = 0; t < (expand ? p : d); t++) {
+        int j = expand || !c ? t : c[t], k = t;
+        if (expand) for (k = 0; k < d && c[k] != j; k++) {}
+        double z = xtx_project_exact(d,c,x,stride,V+(xtx_len)j*p,NULL);
+        double u = xtx_rounded_product(z,k < d ? x[k*stride] : 0.);
+        xtx_exact_add(&sum,1,1,u);
+        ordinary += u;
     }
-    return exact.invalid ? z : xtx_exact_value(&exact);
+    return sum.invalid ? ordinary : xtx_exact_value(&sum);
 }
 
-/* The bound for a projection uses the row 1-norm of X and the
-   largest coefficient of V. All columns share it. A doubtful dot
-   alone is replayed before rounding the entrywise product. */
+/* The active columns are the only terms of both sums. A repeated
+   selection has a distinct coefficient position for each copy. */
+static double quad_row(const int *c, const double *x, int d,
+                       const double *V, int p, double vmax)
+{
+    double q = 0, norm = 0;
+    for (int t = 0; t < d; t++) {
+        const double *col = V+(xtx_len)c[t]*p;
+        double z = 0;
+        for (int j = 0; j < d; j++) z += x[j]*col[c[j]];
+        q += xtx_rounded_product(x[t],z);
+        norm += fabs(x[t]);
+    }
+    return quad_accepted(q,d,norm,vmax) ? q : replay_quad(c,x,d,1,V,p,norm,vmax);
+}
+
 void xtx_quad_panel(const double *X, int m, int p, const double *V, double vmax,
                     double *work, double *out)
 {
-    double *bound = work+(xtx_len)m*p;
-    double *mass = bound+m;
+    double *norm = work+(xtx_len)m*p;
     xtx_dgemm("N","N",m,p,p,1,X,m,V,p,0,work,m);
-    xtx_zero(bound,m);
-    for (int j = 0; j < p; j++) {
-        const double *col = X+(xtx_len)j*m;
-        for (int i = 0; i < m; i++) bound[i] += fabs(col[i]);
-    }
-    for (int i = 0; i < m; i++) bound[i] = xtx_projection_bound(p,bound[i]*vmax);
     xtx_zero(out,m);
-    xtx_zero(mass,m);
+    xtx_zero(norm,m);
     for (int j = 0; j < p; j++) {
-        double *z = work+(xtx_len)j*m;
-        const double *col = X+(xtx_len)j*m;
+        const double *z = work+(xtx_len)j*m, *col = X+(xtx_len)j*m;
         for (int i = 0; i < m; i++) {
-            if (!xtx_projection_accepted(z[i],bound[i]))
-                z[i] = xtx_project_strided(p,NULL,X+i,m,V+(xtx_len)j*p,NULL);
-            z[i] = xtx_rounded_product(z[i],col[i]);
-            out[i] += z[i];
-            mass[i] += fabs(z[i]);
+            out[i] += xtx_rounded_product(col[i],z[i]);
+            norm[i] += fabs(col[i]);
         }
     }
-    /* The terms now in work have exactly the same rounding boundaries
-       as in xtx_quad_row. Sum these values, never reassociate V. */
-    for (int i = 0; i < m; i++) {
-        if (xtx_projection_accepted(out[i],xtx_projection_bound(p,mass[i]))) continue;
-        xtx_exact sum = {0};
-        for (int j = 0; j < p; j++) xtx_exact_add(&sum,1,1,work[i+(xtx_len)j*m]);
-        if (!sum.invalid) out[i] = xtx_exact_value(&sum);
-    }
+    for (int i = 0; i < m; i++)
+        if (!quad_accepted(out[i],p,norm[i],vmax))
+            out[i] = replay_quad(NULL,X+i,p,m,V,p,norm[i],vmax);
 }
 
 /* The tile dispatcher supplies worker-local scratch for one sparse
    row. Do not start a nested reduction or allocate inside a worker. */
 void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *V,
-                         int *cols, double *vals, double *out)
+                         double vmax, int *cols, double *vals, double *out)
 {
     for (int i = 0; i < m; i++) {
         int k = xtx_row_entries(K,first+i,0,cols,vals);
-        out[i] = xtx_quad_row(cols,vals,k,V,K->p);
+        out[i] = quad_row(cols,vals,k,V,K->p,vmax);
     }
 }
 
@@ -1637,7 +1644,7 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
             for (int f = 0; f < r->term[j].ncomp; f++)
                 if (r->term[j].comp[f].isfac) dense = 0;
     }
-    xtx_len width = 2*(xtx_len)p+2;
+    xtx_len width = 2*(xtx_len)p+1;
     int block = dense ? xtx_block_rows(width,XTX_BLAS_PANEL) : 1;
     if (block > n) block = (int)n;
     xtx_len blocks = xtx_block_count(n,block);
@@ -1676,21 +1683,7 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
                     for (int j = 0; j < k; j++) X[i+(xtx_len)m*c[j]] = x[j];
                     continue;
                 }
-                /* An omitted zero can meet an overflowing projection. */
-                if (k < p && !(xtx_sum_abs(k,x)*vmax < SAFE_BOUND))
-                    k = xtx_jwork_entries(workers[t],r,1,c,x);
-                if (cols) for (int j = 1; j < k; j++) {
-                    int h = j, col = c[j];
-                    double y = x[j];
-                    while (h && c[h-1] > col) {
-                        c[h] = c[h-1];
-                        x[h] = x[h-1];
-                        h--;
-                    }
-                    c[h] = col;
-                    x[h] = y;
-                }
-                out[first+i] = xtx_quad_row(c,x,k,V,p);
+                out[first+i] = quad_row(c,x,k,V,p,vmax);
             }
         }
         if (dense) xtx_quad_panel(X,m,p,V,vmax,X+(xtx_len)m*p,out+first);

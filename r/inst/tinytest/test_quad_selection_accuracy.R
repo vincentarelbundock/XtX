@@ -28,6 +28,30 @@ local({
     F <- design_matrix(~ x + f, d, contrasts.arg = list(f = "contr.treatment"))
     expect_identical(quadratic_diagonal(F[, c(2, 3, 2)], V), c(0, 1, 1))
 
+    ## Losing either unit inside the first projection can overflow the
+    ## final product or erase the residual of the two projections.
+    check_projection <- function(a, V, expected) {
+        X <- matrix(a, 7L, 3L)
+        D <- design_matrix(X)
+        F <- design_matrix(~ 0 + ., as.data.frame(X))
+        for (A in list(X, D, F, D[, c(3, 1, 2)], F[, c(1, 1, 1)])) {
+            expect_identical(quadratic_diagonal(A, V), rep(expected, 7L))
+        }
+    }
+    check_projection(2^485, cbind(c(2^54, -1, -1), 0, 0), .Machine$double.xmax)
+    check_projection(1, cbind(c(2^53, 1, 1), c(-2^53, 0, 0), 0), 2)
+
+    ## An implicit zero still multiplies the overflowing second projection.
+    x <- list(names = "x", values = list(rep(2, 3)))
+    f <- list(names = "b", codes = c(1L, 2L, 1L), positions = 2L)
+    full <- design_blocks(list(x, f), n = 3L)
+    selected <- design_blocks(list(f, x), n = 3L)[, 2:1]
+    overflow <- matrix(0, 2, 2)
+    overflow[1, 2] <- .Machine$double.xmax
+    for (A in list(cbind(2, c(0, 1, 0)), full, selected)) {
+        expect_identical(quadratic_diagonal(A, overflow), c(NaN, Inf, NaN))
+    }
+
     ## A missing row cannot send the finite row back to host arithmetic.
     A <- rbind(c(1, 2, 1), c(NA_real_, NaN, 1), c(NaN, NA_real_, 1), c(NaN, 0, 1))
     S <- design_matrix(cbind(A, Inf))[, 1:3]

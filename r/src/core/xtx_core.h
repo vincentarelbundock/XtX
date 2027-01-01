@@ -829,14 +829,13 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
 			const int *grp, int G, int nthreads, double *o);
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 /* Row-wise quadratic forms share a checked projection and a sum
-   of rounded products. A panel takes (p+2)*m scratch doubles. */
+   of rounded products. A panel takes (p+1)*m scratch doubles. */
 void xtx_quad_panel(const double *X, int m, int p, const double *V, double vmax,
                     double *scratch, double *out);
 int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V,
                         int threads, double *out);
-double xtx_quad_row(const int *, const double *, int, const double *, int);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
-                         int *cols, double *vals, double *out);
+                         double vmax, int *cols, double *vals, double *out);
 /* out = diag(J V J') (n) for a finite p x p V. */
 void xtx_rows_quad(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
                       int nthreads, double *out);
