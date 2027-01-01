@@ -171,3 +171,22 @@ def test_matrix_term_predictions(threads):
     for k in (2, 8):
         B = rng.normal(size=(Z.shape[1], k))
         np.testing.assert_allclose(X @ B, Z @ B, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_grouped_dense_scores_keep_group_order_and_compensation(threads):
+    XtX.options(threads=threads)
+    n = 65538
+    by = np.arange(n) % 3
+    u = np.zeros(n)
+    u[:3], u[3:6], u[-3:] = 1e20, [1., -3., 2.], -1e20
+    z = np.tile([1., 2., -1., 4.], (n, 1))
+    expected = np.outer([1., -3., 2.], z[0])
+    plan = XtX.design_compile(scores, coefficients=None, rows=("u", "v"))
+    for X in (matrix_term(z), XtX.from_array(z)):
+        step = plan.bind(dict(X=X), by=by)
+        direct = XtX.design_statistic(X, "sum", by=by, weights=u)
+        np.testing.assert_array_equal(direct.values, expected)
+        np.testing.assert_array_equal(step(u=u, v=-u)["s"], expected)
+        np.testing.assert_array_equal(step(u=u, v=-u, outputs="s")["s"], expected)
+        np.testing.assert_array_equal(X.T @ u, expected.sum(axis=0))

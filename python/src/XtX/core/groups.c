@@ -229,6 +229,7 @@ static inline void stat_mean(const int *codes, xtx_len m, const double *x, const
 	    if (!f) continue;
 	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
 	    if (!*known) { *known = SEEN; x0 = x[i]; }
+	    if (x[i] == x0) continue; /* exact zero deviation, common for indicators */
 	    d = again ? two_sum(x[i] * scale, -x0 * scale, &e) : two_sum(x[i], -x0, &e);
 	    s = two_sum(s, f * d, &r);
 	    se += r + f * e;

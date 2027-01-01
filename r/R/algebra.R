@@ -214,13 +214,17 @@ xtx_dense_layout <- function(x) identical(x$path, "dense") || !is.null(xtx_matri
 ## Structured projections retain their design-order accumulation.
 xtx_dense_product <- function(x, v, transpose) {
     if (!is.double(v) || is.object(v) || !identical(getOption("matprod"), "default")) return(NULL)
-    if (!identical(x$path, "dense") && (!transpose || is.null(xtx_matrix_term(x)))) return(NULL)
+    if (!identical(x$path, "dense")) {
+        if (!transpose) return(NULL)
+        x <- xtx_matrix_term(x)
+        if (is.null(x)) return(NULL)
+    }
     if (!is.null(dim(v)) && !is.matrix(v)) return(NULL)
     if (is.matrix(v) && ncol(v) != 1L) {
         if (!transpose || !length(v)) return(NULL)
         return(xtx_primitive(x, "cross", NULL, v))
     }
-    out <- xtx_primitive(x, if (transpose) "transpose" else "project", as.double(v))
+    out <- xtx_primitive(x, if (transpose) "transpose" else "project", v)
     if (is.null(out)) return(NULL)
     dim(out) <- c(length(out), 1L)
     out

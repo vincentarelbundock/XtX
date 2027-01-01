@@ -45,3 +45,25 @@ local({
     missing <- design_groups(D, small["key"], levels = data.frame(key = 2L))
     expect_error(design_statistic(D, "mean", missing), "no level")
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 65538L
+    g <- rep(1:3, n / 3L)
+    u <- numeric(n)
+    u[c(1:3, 4:6, (n - 2L):n)] <- c(1e20, 1e20, 1e20, 1, -3, 2, -1e20, -1e20, -1e20)
+    d <- data.frame(key = g)
+    d$Z <- matrix(rep(c(1, 2, -1, 4), each = n), n)
+    X <- design_matrix(~ 0 + Z, d)
+    score <- function(X, u) list(s = crossprod(X, u), total = sum(u))
+    step <- design_compile(score, coefficients = NULL, rows = "u")(list(X = X), by = g)
+    expected <- outer(c(1, -3, 2), c(1, 2, -1, 4))
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        expect_identical(unname(design_statistic(X, "sum", by = g, weights = u)), expected)
+        expect_identical(unname(step(u = u)$s), expected)
+        expect_identical(unname(step(u = u, outputs = "s")$s), expected)
+        expect_identical(as.vector(crossprod(X, matrix(u, n))), colSums(expected))
+    }
+})

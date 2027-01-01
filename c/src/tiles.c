@@ -936,14 +936,14 @@ static inline void add_dot(dot_pair *sum, dot_pair *error, double a, double b, d
    its FMA residual in separate compensated sums, as in add_dot.
    Merge the lanes into the same pair format before the next block.
    A range exception replays this score on every worker. */
-static ROW_INLINE int packed_score(const double *x, const double *y, int m, long double *dst,
+static ROW_INLINE int packed_score(const double *x, const double *y, xtx_len m, long double *dst,
                                    int width, const row_pass *pass, int last)
 {
     typedef double quad __attribute__((vector_size(32),aligned(8),may_alias));
     quad h = {0}, l = {0}, eh = {0}, el = {0};
     typedef long long mask __attribute__((vector_size(32)));
     mask bad = {0};
-    int i = 0;
+    xtx_len i = 0;
     for (; i+4 <= m; i+=4) {
         quad a = *(const quad *)(x+i), b = *(const quad *)(y+i), p = a*b, r;
         for (int j = 0; j < 4; j++) r[j] = fma(a[j], b[j], -p[j]);
@@ -1316,6 +1316,8 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 if (!xtx_core_all_finite(x->value+start,x->count[i])) return 0;
             }
         }
+        if (p->codes) for (int i = 0; i < m; i++)
+            if ((unsigned)p->codes[at+i] >= (unsigned)p->groups) return 0;
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
             if (p->route[k] == COMPLETE || replay != retry[k]) continue;
@@ -1328,11 +1330,30 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             }
             if (p->route[k] == DENSE_SCORE) {
                 const xtx_row_design *d = p->design+a;
+                /* A contiguous response is already available for the whole
+                   worker. Only computed values need the expression buffer. */
+                xtx_len rows = m;
+                const int *op = p->ops+3*r[3];
+                if (!p->codes && op[0] == XTX_EXPR_INPUT && p->columns[op[1]].real &&
+                    p->columns[op[1]].length == d->n) {
+                    if (at != first) continue;
+                    rows = end-first;
+                }
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
-                    long double *dst = acc+p->offset[k]+j;
+                    long double *dst = acc+p->offset[k]+(xtx_len)j*p->groups;
+                    if (p->codes) {
+                        /* The same wide sums as the row loop, in column order.
+                           Keep each column's group totals adjacent until the merge. */
+                        xtx_len size = (xtx_len)d->p*p->groups;
+                        for (int i = 0; i < m; i++) {
+                            long double *cell = dst+p->codes[at+i];
+                            add_term(cell,cell+size,(long double)v[r[3]][i]*col[i]);
+                        }
+                        continue;
+                    }
                     if (p->paired && !replay) {
-                        if (!packed_score(col,v[r[3]],m,dst,d->p,p,at+m == end)) {
+                        if (!packed_score(col,v[r[3]],rows,dst,d->p,p,at+rows == end)) {
                             retry[k] = 1;
                             status = -1;
                             break;
@@ -1340,7 +1361,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                         continue;
                     }
                     long double sum = *dst, correction = dst[d->p];
-                    for (int i = 0; i < m; i++) add_term(&sum,&correction,(long double)col[i]*v[r[3]][i]);
+                    for (xtx_len i = 0; i < rows; i++) add_term(&sum,&correction,(long double)col[i]*v[r[3]][i]);
                     *dst = sum;
                     dst[d->p] = correction;
                 }
@@ -1361,7 +1382,6 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
             for (int i = 0; i < m; i++) {
                 int g = p->codes ? p->codes[at+i] : 0;
-                if (g < 0 || g >= p->groups) return 0;
                 long double *dst = acc + p->offset[k] + stride*g;
                 xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
                 long double w = v[r[3]][i];
@@ -1599,7 +1619,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (a == XTX_ROW_OUTPUT || p.weights[k]) {
             p.route[k] = COPY_ROWS;
             size = 0;
-        } else if (!codes && a >= 0 && b < 0 && d[a].matrix) {
+        } else if (a >= 0 && b < 0 && d[a].matrix) {
             p.route[k] = DENSE_SCORE;
         } else if (!codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
             p.route[k] = MAPPED;
@@ -1710,6 +1730,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (b >= 0) xtx_zero(out[k],size);
             const row_panel *layout = wide[k] ? panels : base;
             column_cells(layout+a,b < 0 ? &unit : layout+b,d[a].p,&totals,out[k]);
+        } else if (codes && p.route[k] == DENSE_SCORE) {
+            for (xtx_len j = 0; j < d[a].p; j++)
+                for (xtx_len g = 0; g < G; g++)
+                    out[k][j+g*d[a].p] = merge_cells(&totals,g+j*G,0,1,1);
         } else {
             int paired = totals.paired && p.route[k] == DENSE_SCORE;
             for (xtx_len j = 0; j < size; j++) out[k][j] = merge_cells(&totals,j,paired,1,1);
@@ -1756,7 +1780,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
        Structured eligibility is not a certificate of dense ownership,
        so retain the normal range checks on borrowed arrays. */
     xtx_row_design views[XTX_EXPR_MAX];
-    if (!codes && d && nd > 0 && nd <= XTX_EXPR_MAX) {
+    if (d && nd > 0 && nd <= XTX_EXPR_MAX) {
         for (int j = 0; j < nd; j++) {
             const sctx *s = d[j].S;
             const double *matrix = xtx_matrix_view(s);
