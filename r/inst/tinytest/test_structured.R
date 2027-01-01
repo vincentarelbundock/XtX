@@ -334,8 +334,8 @@ expect_true(close_to(design_statistic(D, "sum", by = ds$f), rowsum(X, ds$f)))
 # The scan of a numeric variable (range_scan() in src/structured.c, with
 # SSE2 vectors of two values in four chains, then scalar chains for the
 # rest of each chunk of 4096): the smallest non-zero and the largest
-# absolute value, 1 for either when there is none, or nothing when a value
-# is not finite. The first structured operation scans the design. Checked
+# absolute value (1 for either when there is none), and the signed range.
+# The scan stores no bounds for nonfinite inputs. The first structured operation scans the design. Checked
 # against R at every position of a vector, a chain and a chunk.
 scan_ref <- function(x) {
     if (!all(is.finite(x))) {
@@ -343,7 +343,7 @@ scan_ref <- function(x) {
     }
     a <- abs(x)
     nz <- a[a > 0]
-    c(if (length(nz)) min(nz) else 1, if (any(a > 0)) max(a) else 1)
+    c(if (length(nz)) min(nz) else 1, if (any(a > 0)) max(a) else 1, range(x))
 }
 # (rows with NA or NaN leave the model frame, so values are given by
 # within() on a design of as many rows)
@@ -365,15 +365,17 @@ for (n in c(1L, 2L, 7L, 8L, 9L, 15L, 16L, 17L, 4095L, 4096L, 4097L, 4103L, 8200L
         }
     }
 }
-expect_identical(scan_of(numeric(20)), c(1, 1))
-expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
+expect_identical(scan_of(numeric(20)), c(1, 1, 0, 0))
+expect_identical(scan_of(rep(-3, 20)), c(3, 3, -3, -3))
+expect_identical(scan_of(rep(c(-3, 3), 10)), c(3, 3, -3, 3))
+expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200, -3e-200, 0))
 # design_matrix() does not scan a design: its first structured operation does
 D <- design_matrix(~x, data.frame(x = c(numeric(19), -3e-200)))
 expect_identical(cached_scans(D), list(NULL))
 invisible(crossprod(D))
-expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200))
+expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200, -3e-200, 0))
 invisible(XtX:::xtx_struct_ok(D))
-expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200))
+expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200, -3e-200, 0))
 # Neither a restored frame nor its public cache can vouch for its range.
 restored <- unserialize(serialize(D, NULL))
 restored$cache$struct_ok <- TRUE
@@ -388,10 +390,10 @@ dm <- data.frame(x = c(1, -2, 0, 3))
 dm$m <- matrix(c(1, 4, 2, 3, 5, 8, 7, 6), 4)
 mixed <- design_matrix(~ x + m, dm)
 expect_true(XtX:::xtx_struct_ok(mixed))
-expect_identical(cached_scans(mixed), list(c(1, 3), NULL))
+expect_identical(cached_scans(mixed), list(c(1, 3, -2, 3), NULL))
 owned <- XtX:::xtx_own_design(mixed)$design
-expect_identical(cached_scans(owned), list(c(1, 3), c(1, 8)))
-expect_identical(cached_scans(mixed), list(c(1, 3), NULL))
+expect_identical(cached_scans(owned), list(c(1, 3, -2, 3), c(1, 8, 1, 8)))
+expect_identical(cached_scans(mixed), list(c(1, 3, -2, 3), NULL))
 
 # Above the bound on the tables of X'X, products with vectors, sums and
 # diagonals keep the tables of each term: two factors with many levels

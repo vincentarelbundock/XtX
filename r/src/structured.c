@@ -140,6 +140,10 @@ SEXP build_sctx(sctx *S, SEXP x)
     return variable;
 }
 
+/* A numerical slot stores two magnitude bounds and the signed range.
+   Empty and nonfinite inputs do not justify identifying a constant. */
+enum { SCAN_LO, SCAN_HI, SCAN_LOWER, SCAN_UPPER, SCAN_SIZE };
+
 /* Return eligibility for pairs of terms and for individual terms.
    Each owned buffer carries its own scan, even in a partially borrowed
    frame. Passing NULL for reuse bypasses the cache in both directions. */
@@ -163,8 +167,12 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 		scans[i].imax = INTEGER_RO(r)[1];
 	    } else if (TYPEOF(r) == REALSXP) {
 		scans[i].state = 2;
-		scans[i].finite = XLENGTH(r) == 2;
-		if (scans[i].finite) { scans[i].lo = REAL_RO(r)[0]; scans[i].hi = REAL_RO(r)[1]; }
+		scans[i].finite = XLENGTH(r) == SCAN_SIZE;
+		if (scans[i].finite) {
+		    const double *v = REAL_RO(r);
+		    scans[i].lo = v[SCAN_LO]; scans[i].hi = v[SCAN_HI];
+		    scans[i].lower = v[SCAN_LOWER]; scans[i].upper = v[SCAN_UPPER];
+		}
 	    }
 	}
     }
@@ -178,8 +186,12 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 	    INTEGER(r)[0] = scans[i].imin;
 	    INTEGER(r)[1] = scans[i].imax;
 	} else if (scans[i].state == 2) {
-	    r = allocVector(REALSXP, scans[i].finite ? 2 : 0);
-	    if (scans[i].finite) { REAL(r)[0] = scans[i].lo; REAL(r)[1] = scans[i].hi; }
+	    r = allocVector(REALSXP, scans[i].finite ? SCAN_SIZE : 0);
+	    if (scans[i].finite) {
+		double *v = REAL(r);
+		v[SCAN_LO] = scans[i].lo; v[SCAN_HI] = scans[i].hi;
+		v[SCAN_LOWER] = scans[i].lower; v[SCAN_UPPER] = scans[i].upper;
+	    }
 	} else continue;
 	SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, r);
     }
