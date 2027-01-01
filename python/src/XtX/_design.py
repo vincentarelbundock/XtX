@@ -53,6 +53,19 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
 _OUTPUTS = ("pandas", "numpy", "sparse", "narwhals")
 
 
+def _weight_total(w, codes=None, G=1):
+    """Sum signed weights with the same checked transpose as a weighted column."""
+    from ._plan import primitive_matrices
+
+    if not w.size:
+        return 0.0 if codes is None else np.zeros(G)
+    groups = () if codes is None else (codes, int(G))
+    total = primitive_matrices((w[:, None],), "transpose", 1.0, n_threads(), groups)
+    if total is None:
+        total = _rows.crossprod(from_array(w[:, None]), np.ones((len(w), 1)), codes, G).T
+    return total.ravel()[0] if codes is None else total.ravel()
+
+
 def _reduction_axis(axis, weights):
     if not isinstance(axis, (int, np.integer)) or isinstance(axis, bool):
         raise TypeError("axis must be an integer")
@@ -206,7 +219,7 @@ class _LocalMatrix(MatrixProtocol):
         if weights is None:
             return self.sum() / self.n
         w = _as_weights(weights, self.n)
-        return self.sum(weights=w) / w.sum()
+        return self._column_sums(w) / _weight_total(w)
 
     def __getitem__(self, i: Any) -> Any:
         """Select rows, as numpy does: ``D[i]`` is the design of the rows
@@ -696,6 +709,10 @@ class Design(_LocalMatrix):
             for _, _, X in _ops.dense_chunks(self):
                 out += X.sum(axis=0)
             return out
+        # A row-major borrowed block would otherwise bypass the checked
+        # transpose used for the denominator of a weighted mean.
+        if self._dense is not None and not self._dense.flags.f_contiguous:
+            return _rows.crossprod(self, w[:, None])[:, 0]
         return self.T @ w
 
     def column(self, expr: str) -> np.ndarray:
@@ -1118,12 +1135,9 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         return x._statistic(stat, by, weights)
     x = from_array(x)
     orders = _row_orders(x) + _row_orders(weights) if by is not None else ()
-    wv = _as_weights(weights, x.n)
     if by is None:
-        s = x.sum(weights=wv)
-        if stat == "mean":
-            s = s / (x.n if wv is None else wv.sum())
-        return s
+        return x.mean(weights=weights) if stat == "mean" else x.sum(weights=weights)
+    wv = _as_weights(weights, x.n)
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     if isinstance(by, Groups):
@@ -1134,7 +1148,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         levels = {"by": labels}
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":
-        tot = np.bincount(codes, weights=wv, minlength=G + 1)[1:]
+        tot = np.bincount(codes, minlength=G + 1)[1:] if wv is None else _weight_total(wv, codes, G)
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
     return GroupStatistics(S, x.columns, levels)

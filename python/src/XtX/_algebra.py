@@ -572,7 +572,7 @@ def _unsub(x: Any) -> tuple:
     return x, None
 
 
-def _jspec(x: Any, cols: Any) -> tuple:
+def _jspec(x: Any, cols: Any, bind=_core_design) -> tuple:
     """Describe row arithmetic once for all kernels, independent of the
     response, weights, groups and requested columns."""
     c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
@@ -580,8 +580,8 @@ def _jspec(x: Any, cols: Any) -> tuple:
         if x._outer is not None and not _bounded(x):
             x = x._distributed()
         (d1, s1), (d2, s2) = x._parts
-        return (_core_design(d1), s1, _core_design(d2), s2, c, x._outer)
-    return (_core_design(x), x._scale, None, None, c)
+        return (bind(d1), s1, bind(d2), s2, c, x._outer)
+    return (bind(x), x._scale, None, None, c)
 
 
 def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
@@ -589,14 +589,21 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     """X[:, cx]' diag(w) Y[:, cy] (y None: X; cx, cy None: all the columns) for designs or combinations in
     memory, from the row entries of the selected columns only (core/rows.c, ``xtx_rows_gram_sel``); with
     ``codes`` (int32, one per row, 1..G, 0 leaves a row out) the G blocks, a (G, nx, ny) array."""
-    a = _jspec(x, cx)
-    if isinstance(x, Design) and isinstance(y, Design) and x._same_base(y):
-        # Keep the base identity even when borrowing creates a new native
-        # wrapper on each call. Each operand retains its own scale.
-        cols = None if cy is None else np.ascontiguousarray(cy, dtype=np.int32)
-        b = (a[0], y._scale, None, None, cols)
-    else:
-        b = None if y is None else _jspec(y, cy)
+    # Preserve base identity for this call, including the borrowed parts
+    # of a combination. The native symmetry check still compares scales
+    # and column selections. No borrowed handle survives the product.
+    bases = []
+
+    def bind(d):
+        for base, handle in bases:
+            if d._same_base(base):
+                return handle
+        handle = _core_design(d)
+        bases.append((d, handle))
+        return handle
+
+    a = _jspec(x, cx, bind)
+    b = None if y is None else _jspec(y, cy, bind)
     # With one design the right side uses the same columns unless
     # the caller selected a different block.
     cb = None

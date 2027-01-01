@@ -334,3 +334,22 @@ def test_unused_design_retains_shape_and_alignment_only():
     assert step(u=u)["t"] == 3.
     with pytest.raises(ValueError, match="rows"):
         XtX.design_prepare(total, {"X": X, "Z": X[::-1]}, coefficients=None, rows="u")
+
+
+def test_signed_weights_use_one_sum_rule_for_both_halves_of_a_mean():
+    weights = np.array([2.**54, 1., -2.**54, 1.])
+    X = XtX.from_array(np.ones((4, 2)))
+    for D in (X, X * 2):
+        expected = np.asarray(D)[0]
+        assert_array_equal(D.mean(weights=weights), expected)
+        assert_array_equal(XtX.design_statistic(D, "mean", weights=weights), expected)
+        grouped = XtX.design_statistic(D, "mean", by=[1, 1, 1, 1], weights=weights)
+        assert_array_equal(grouped.to_numpy(), expected[None, :])
+
+
+def test_same_borrowed_combination_uses_one_symmetric_triangle():
+    X = XtX.from_array(np.array([[3., 5.], [0., 0.]]))
+    J = X - XtX.from_array(np.zeros((2, 2)))
+    G = J.T @ (np.array([.1, 1.])[:, None] * J)
+    assert_array_equal(G, G.T)
+    np.testing.assert_allclose(G, [[.9, 1.5], [1.5, 2.5]])
