@@ -5,6 +5,14 @@ xtx_block_part <- function(x, encoding = NULL, source = NULL, label = "") {
     list(x = x, encoding = encoding, source = source, label = label)
 }
 
+## A matrix assembled here has no external owner. Give it the same
+## provenance as an owned column of an existing design. The receiving
+## frame keeps the slot and the matrix, without retaining this handle.
+xtx_private_block_matrix <- function(x, label = "") {
+    owner <- .Call(C_xtx_seal_vars, list(x), NULL, NULL)
+    xtx_block_part(x, source = list(owner, 1L), label = label)
+}
+
 xtx_block_columns <- function(x) {
     dims <- attr(x, "dim", exact = TRUE)
     if (length(dims) == 2L) dims[2L] else 1L
@@ -29,7 +37,7 @@ xtx_block_design <- function(terms, cn, n, rn = NULL, alignment = NULL) {
     select <- rep.int(1L, length(parts))
     if (!length(parts)) {
         ## Native row counts come from the first slot even for an intercept.
-        parts <- list(xtx_block_part(matrix(numeric(), n, 0L)))
+        parts <- list(xtx_private_block_matrix(matrix(numeric(), n, 0L)))
     }
     values <- lapply(parts, `[[`, "x")
     maps <- lapply(parts, `[[`, "encoding")
@@ -86,7 +94,7 @@ xtx_block_pick <- function(a, cols) {
     if (is.null(m)) {
         ## Only matrix components have multiple numeric columns.
         rows <- seq_len(attr(a$x, "dim", exact = TRUE)[1L])
-        return(xtx_block_part(.subset(a$x, rows, cols, drop = FALSE), label = a$label))
+        return(xtx_private_block_matrix(.subset(a$x, rows, cols, drop = FALSE), a$label))
     }
     if (inherits(m, "xtx_cmap")) {
         a$encoding <- xtx_block_map(match(unclass(m), cols - 1L, nomatch = 0L) - 1L, length(cols))
@@ -339,8 +347,11 @@ xtx_block_codes <- function(specs, key, rows) {
 xtx_block_terms <- function(b) {
     term <- list()
     if (length(b$values)) {
-        v <- if (length(b$values) == 1L) b$values[[1L]] else do.call(cbind, b$values)
-        term <- list(xtx_block_part(v, label = b$names[1L]))
+        term <- list(if (length(b$values) == 1L) {
+            xtx_block_part(b$values[[1L]], label = b$names[1L])
+        } else {
+            xtx_private_block_matrix(do.call(base::cbind, b$values), b$names[1L])
+        })
     }
     if (!is.null(b$codes)) term <- c(term, list(b$codes))
     xtx_block_select(term, b$positions)

@@ -276,7 +276,7 @@ xtx_keep_seed <- function(expr) {
 xtx_center_memory <- function(design) {
     layout <- xtx_layout(design)
     mf <- xtx_vars(design)
-    cache <- attr(layout, "xtx_shared")
+    cache <- xtx_layout_cache(design)
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
         return(NULL)

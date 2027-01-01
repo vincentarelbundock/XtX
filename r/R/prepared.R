@@ -175,8 +175,18 @@ xtx_bind_rows <- function(code, data, then = NULL) {
     labels <- names(positions)
     aliases <- anyDuplicated(positions) > 0L
     if (!is.null(data$by) && is.null(then) && "keys" %in% labels) stop("Grouped output reserves the name 'keys'.")
-    if (!data$remote && !is.null(data$by)) {
-        data$by$widths <- data$by$widths[code$design_names][-code$designs]
+    if (!data$remote) {
+        if (!is.null(data$by)) data$by$widths <- data$by$widths[code$design_names][-code$designs]
+        ## Keep the compiler's argument positions, but release local
+        ## buffers absent from every result. A pure sum retains its
+        ## row-count source. DuckDB needs all sources to align rows.
+        if (length(data$X) > length(code$designs)) {
+            data$X[!seq_along(data$X) %in% -code$designs] <- list(NULL)
+        }
+        if (length(data$fixed)) {
+            fixed_slots <- length(data$X) + length(code$coefficients) + seq_along(data$fixed)
+            data$fixed[!fixed_slots %in% -code$columns] <- list(NULL)
+        }
     }
 
     step <- function(..., outputs = NULL) {
@@ -194,8 +204,6 @@ xtx_bind_rows <- function(code, data, then = NULL) {
         inputs <- c(data$X, values[code$coefficients], data$fixed, values[code$rows], code$constants)
         selected <- positions[outputs]
         slots <- if (aliases) unique(selected) else selected
-        ## The compact program can omit a declared design or row column.
-        ## DuckDB still needs those owners to establish the common row set.
         ans <- xtx_run_rows(code, inputs[-code$designs], inputs[-code$columns], slots, data$by, then,
                             sources = list(designs = data$X, rows = c(data$fixed, values[code$rows])))
         if (is.null(ans)) {

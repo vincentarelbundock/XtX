@@ -130,6 +130,14 @@ xtx_row_selection <- function(x) {
     a
 }
 
+## QR proofs can contain a full square matrix. Keep them on ordinary
+## designs, outside the numerical schema shared with bound programs.
+## Their validity depends on the layout, independently of the rows.
+xtx_layout_cache <- function(x) {
+    ptr <- .subset2(x, "setup")
+    if (typeof(ptr) == "externalptr" && identical(ptr, x$cache$layout, extptr.as.ref = TRUE)) x$cache
+}
+
 ## Only cache properties of immutable inputs. A scaled view can borrow
 ## the caller's scale even if both of its parents own all their columns.
 ## Dense designs expose their backing matrix through as.matrix(). A
@@ -140,12 +148,9 @@ xtx_data_cache <- function(x) {
         if (!is.null(x$scale) || !is.null(x$scale2) || !is.null(x$outer) ||
             is.null(xtx_data_cache(x$design)) ||
             (!is.null(x$design2) && is.null(xtx_data_cache(x$design2)))) return(NULL)
-    } else if (!.Call(C_xtx_same_storage, xtx_frame_owner(x), x$cache$owner) ||
-               typeof(.subset2(x, "setup")) != "externalptr" ||
-               !identical(.subset2(x, "setup"), x$cache$layout, extptr.as.ref = TRUE)) {
-        return(NULL)
+        return(x$cache)
     }
-    x$cache
+    if (.Call(C_xtx_same_storage, xtx_frame_owner(x), x$cache$owner)) xtx_layout_cache(x)
 }
 
 ## QR, operators and bound programs must retain the rows they saw at

@@ -87,6 +87,10 @@ design_replace <- function(x, values) {
     attr(vars, "class") <- frame_class
     out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = .subset2(x, "setup"), path = x$path,
                           owned = xtx_frame_owner(x), n = n)
+    ## Only the symbolic change of basis survives a replacement. Each
+    ## design computes its own shift and owns its own centered rows.
+    proofs <- xtx_layout_cache(x)$center_closed
+    if (!is.null(proofs)) out$cache$center_closed <- proofs
     out$alignment <- xtx_row_alignment(x)
     for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) {
         if (!is.null(x[[f]])) out[[f]] <- x[[f]]

@@ -158,13 +158,13 @@ expect_false(is.null(xtx_p_center(design_matrix(y ~ x * z, dk))))
 expect_false(exists(".Random.seed", envir = globalenv()))
 assign(".Random.seed", saved, envir = globalenv())
 
-# T in closed form is kept in the environment the designs of one set-up
-# share: a design of the set-up with another shift gets from it the T an
+# A shallow copy shares the proof kept on the original design. A
+# design of the same layout with another shift gets from it the T an
 # uncached centering finds, bit for bit, and T maps the design onto the
 # centered one.
 Dk2 <- Dk
 Dk2$vars$x <- Dk2$vars$x + 5
-shared <- attr(Dk$setup, "xtx_shared")
+shared <- XtX:::xtx_layout_cache(Dk)
 if (exists("center_closed", envir = shared)) {
     rm("center_closed", envir = shared)
 }
