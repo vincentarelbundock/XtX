@@ -1,19 +1,66 @@
 # Complete logistic fits with one and two factors
 
+**Prepared fits beat main in 4 of 16 comparisons.** They were faster in R
+at 200,000 rows with either factor count and either thread setting. Main
+was faster in Python and in every five-million-row case. Compared with the
+metadata starting point, prepared fit times fell by 26–73% across the 16 cases.
+
+The table shows median milliseconds from construction through convergence
+with the default OpenBLAS timeout. Main uses a block at `4f94fb5e`. Start
+uses preparation at `3d540ce7`. The candidate uses preparation at `0c6a32c8`
+for one thread and `fb426043` for four. The [measurements](results/fits.tsv)
+also include ordinary calls, stage times, ranges, peak RSS and numerical gaps.
+
+| Language | Rows | Factors | Main 1T | Start 1T | Candidate 1T | Main 4T | Start 4T | Candidate 4T |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| R | 200k | 1 | 79.4 | 116.7 | 68.0 | 38.2 | 60.8 | 23.6 |
+| R | 200k | 2 | 99.9 | 201.9 | 95.0 | 46.2 | 131.0 | 37.5 |
+| R | 5M | 1 | 1494.7 | 2819.9 | 1691.1 | 474.6 | 1422.7 | 561.6 |
+| R | 5M | 2 | 1861.7 | 4834.0 | 2319.8 | 591.1 | 3002.8 | 817.1 |
+| Python | 200k | 1 | 48.5 | 98.7 | 60.9 | 43.6 | 97.1 | 62.8 |
+| Python | 200k | 2 | 59.6 | 171.1 | 84.8 | 49.0 | 190.3 | 140.3 |
+| Python | 5M | 1 | 1070.5 | 2444.1 | 1486.9 | 688.9 | 1645.7 | 927.7 |
+| Python | 5M | 2 | 1345.6 | 4125.6 | 2038.3 | 908.6 | 3078.2 | 1251.3 |
+
+Ordinary calls also improved in all 16 cases, but took 1.03–5.93 times
+as long as main's block. They beat preparation in three of the four
+one-thread Python cases and at 200k with two factors in four-thread Python.
+
+All 624 timed fits, including the sensitivity run, followed the same
+trial sequence for each fixture. One factor took five accepted steps and
+two factors took six. Both rejected two trials. Maximum absolute coefficient
+and relative loss gaps were below 7.8 × 10⁻¹⁶ and 2.2 × 10⁻¹⁶ respectively.
+
+Most of the five-million-row gap remained during the solve. For example,
+in R with two factors and four threads, the prepared fit took 19 ms to build,
+47 ms to set up and 747 ms to solve. Main took 13, 26 and 547 ms respectively.
+Peak RSS was 762 MiB prepared, 628 MiB on main and 1,390 MiB ordinary.
+
+## OpenBLAS sensitivity
+
+A separate four-thread run set `OPENBLAS_THREAD_TIMEOUT=1` with `0c6a32c8`.
+The intervening change to Gram diagonals does not enter this fit.
+Python with two factors at 200k rows took 28.1 ms prepared and 23.5 ms
+on main, compared with 140.3 and 49.0 ms above. At 5M rows those times
+were 779.5 and 456.5 ms. The prepared fits beat main in the same two R cases.
+These separate runs cannot isolate a cause for the timing changes.
+
+## Reproduce the comparison
+
 Start at the repository root. Use the archived installations under
-`.arch/study/` from [the study build script](../study/build.sh). Replace
-`candidate` with a build directory name. The first command runs one
-small case. The loop runs the comparison with both archived `meta0`
-and the candidate. Omit `meta0` for a shorter comparison.
+`.arch/study/` from [the study build script](../study/build.sh). Use the
+build names `main`, `meta0`, `designG` and `designF` for the four revisions
+listed above, in that order. The last command repeats the comparison
+without `meta0` to check sensitivity to the OpenBLAS setting.
 
 ```sh
 ulimit -c 0
 set -eu
 driver=notes/architecture/metadata/fits.py
-python/.venv/bin/python "$driver" candidate --threads 4 --rows 200000 --factors 1 --reps 1
-for t in 1 4; do
-    python/.venv/bin/python "$driver" meta0 candidate --threads "$t" --reps 3 --rounds 2
-done
+unset OPENBLAS_THREAD_TIMEOUT
+python/.venv/bin/python "$driver" meta0 designG --threads 1 --reps 3 --rounds 2
+python/.venv/bin/python "$driver" meta0 designF --threads 4 --reps 3 --rounds 2
+OPENBLAS_THREAD_TIMEOUT=1 python/.venv/bin/python "$driver" designG --threads 4 --reps 3 --rounds 2
 ```
 
 Use an otherwise idle Linux machine. Each worker runs alone through
@@ -37,7 +84,9 @@ rejected and final evaluations against an independent SciPy sparse design.
 
 Raw TSV and `.medians.tsv` files appear under `.arch/study/factor-fits-*`.
 Repeating the same build names, threads and size filters replaces that run.
-The summary reports medians of wall times and maxima of gaps and peak RSS.
+The summary reports separate medians for each time and maxima for gaps
+and peak RSS. Stage medians need not sum to the median total. The linked
+table adds the fastest and slowest totals across two rounds of three fits.
 
 - `build_ms` starts from the input frame and includes formula construction
   of the design on every fit.
