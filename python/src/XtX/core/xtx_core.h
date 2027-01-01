@@ -357,6 +357,9 @@ static inline unsigned xtx_group_at(xtx_partition p, xtx_len row)
     return (unsigned)p.codes[row]-(unsigned)p.origin;
 }
 
+/* Index of the term containing a valid position in a nonempty design. */
+int xtx_term_at(const sctx *s, int col);
+
 /* A single untransformed numeric term already stores X in column order. */
 static inline const double *xtx_matrix_view(const sctx *s)
 {

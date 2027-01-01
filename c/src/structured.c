@@ -2120,7 +2120,7 @@ static void fill_indicators(const sterm *T, xtx_len n, double na, int from, int 
 }
 
 /* The term of a column. */
-static int term_at(const sctx *S, int col)
+int xtx_term_at(const sctx *S, int col)
 {
     int lo = 0, hi = S->nt - 1;   /* the last term that starts at the column or before */
     while (lo < hi) {
@@ -2149,7 +2149,7 @@ static void fill_block(const fill_all *F, int from, int to, xtx_len b)
     double single[BLOCK];
     for (int h = from; h < to; h++) {
 	int col = F->cols ? F->cols[h] - 1 : h;
-	if (t < 0 || col < S->t[t].off || col - S->t[t].off >= S->t[t].count) t = term_at(S, col);
+	if (t < 0 || col < S->t[t].off || col - S->t[t].off >= S->t[t].count) t = xtx_term_at(S, col);
 	const sterm *R = &S->t[t];
 	double *x = F->X + n * h + i0;
 	col -= R->off;

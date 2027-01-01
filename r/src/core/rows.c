@@ -824,6 +824,8 @@ int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *v
             cols[j] = j;
             vals[j] = c->sources[j] ? c->sources[j][row] : 1.0;
         }
+        scale_entries(s->jac->scale[0],row,vals,c->width);
+        scale_entries(s->jac->outer,row,vals,c->width);
         return c->width;
     }
     int m = jac_entries(s->jac,row,force,s);
@@ -1567,40 +1569,48 @@ static int select_entries(const colsel *C, const int *cols, const double *vals, 
     return k;
 }
 
-/* Resolve selected numeric columns once. A NULL source denotes an intercept. */
-static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k)
+/* Resolve positions against the original term offsets. Numeric selections
+   need neither a parent-width inverse map nor any discarded factor tables.
+   A NULL source is an intercept. Only consecutive columns from one numeric
+   buffer form a matrix view, irrespective of the addresses of other terms. */
+static const double **numeric_sources(const xtx_jrows *J, const int *cols, int k,
+                                      const double **matrix)
 {
-    if (J->nd != 1 || J->scale[0].count || J->outer.count || !k) return NULL;
-    const xtx_rows *K = J->d[0];
-    for (int t = 0; t < K->nterm; t++) {
-        const rterm *T = K->term + t;
-        if (!T->ncomp && T->count == 1) continue;
-        if (T->ncomp != 1 || T->comp[0].isfac || T->count != T->comp[0].nc) return NULL;
-    }
-    const double **src = xtx_alloc(k, sizeof(*src));
-    int filled = 0;
-    for (int t = 0; t < K->nterm; t++) {
-        const rterm *T = K->term + t;
-        for (int h = 0; h < T->count; h++) {
-            int col = T->off + h;
-            const double *v = T->ncomp ? T->comp[0].num + (xtx_len) h * K->n : NULL;
-            for (int j = C->start[col]; j < C->start[col + 1]; j++) {
-                src[C->pos[j]] = v;
-                filled++;
+    if (J->nd != 1 || k <= 0) return NULL;
+    const sctx *s = &J->d[0]->design;
+    if (!s->nt) return NULL;
+    void *mark = xtx_mark();
+    const double **src = xtx_alloc(k,sizeof(*src));
+    const sterm *t = NULL;
+    int contiguous = 1;
+    for (int j = 0; j < k; j++) {
+        int c = cols ? cols[j] : j;
+        if ((unsigned)c >= (unsigned)s->p) xtx_error("internal error: column index out of range");
+        if (!t || c < t->off || c-t->off >= t->count) {
+            t = s->t+xtx_term_at(s,c);
+            if (c < t->off || c-t->off >= t->count || t->nf || t->dummy || t->nn > 1 ||
+                (t->nn ? (!t->num[0] || t->nnc[0] != t->count) : t->count != 1)) {
+                xtx_release(mark);
+                return NULL;
             }
+            if (j) contiguous = 0;
         }
+        if (j && cols && c != cols[j-1]+1) contiguous = 0;
+        src[j] = t->nn ? t->num[0]+(xtx_len)(c-t->off)*s->n : NULL;
     }
-    return filled == k ? src : NULL;
+    if (matrix && contiguous && !J->gather && !J->scale[0].count && !J->outer.count)
+        *matrix = src[0];
+    return src;
 }
 
 /* For a dense selection, compute V' X' in panels. Keep factors
    on the sparse path. If any selected value is unsafe, the caller
    recomputes in row order, including any panels already written. */
-static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
+static int quad_sel_dense(const xtx_jrows *J, const colsel *C, const int *cols, int k,
                           const double *V, double *out)
 {
     if (J->n < 2) return 0;
-    const double **src = numeric_sources(J, C, k);
+    const double **src = J->scale[0].count || J->outer.count ? NULL : numeric_sources(J,cols,k,NULL);
     int direct = src != NULL;
     for (int d = 0; d < J->nd; d++) {
         const xtx_rows *K = J->d[d];
@@ -1678,7 +1688,7 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         int h = cols ? cols[j] : j;
         repeats = C.start[h + 1] - C.start[h] > 1;
     }
-    if (!repeats && quad_sel_dense(J, &C, k, V, out)) return;
+    if (!repeats && quad_sel_dense(J, &C, cols, k, V, out)) return;
     int T = xtx_worker_count(nthreads, J->n);
     scratch *S = alloc_scratch(T, J->p, J->nd);
     int *pos = (int *) xtx_alloc((size_t) T * k, sizeof(int));
@@ -1788,11 +1798,19 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
             return d;
         }
     }
+    if (cols) {
+        const double **src = numeric_sources(x,cols,k,&d.matrix);
+        if (src) {
+            *selection = (colsel){.width=k,.sources=src};
+            x->selection = selection;
+            if (!d.matrix) d.composite = x;
+            return d;
+        }
+    }
     row_tables(x);
     if (cols) {
         *selection = make_colsel(x->p,cols,k);
         *x = *needed_terms(x,NULL,x->n,selection,INFINITY,1);
-        selection->sources = numeric_sources(x,selection,k);
         x->selection = selection;
     }
     if (plain) d.entries = x->d[0];
@@ -1813,7 +1831,7 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     colsel selection;
     xtx_row_design d = select_view(&x,&selection,cols,k);
     if (!(d.S || d.matrix) || !xtx_reduce_columns(&d,0,B,K,threads,out)) {
-        row_tables(&x);
+        if (!x.selection) row_tables(&x);
         xtx_rows_mult(&x,NULL,x.n,B,K,threads,out);
     }
     xtx_release(mark);
