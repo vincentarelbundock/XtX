@@ -296,9 +296,9 @@ xtx_public_membership <- function(value) {
 `[.xtx_groups` <- function(x, ...) lapply(unclass(x)[...], xtx_public_membership)
 
 ## The sums within the groups of g (see design_statistic()): a G x k matrix,
-## or a list of them for a list of groupings. `mean`: the means instead, for
-## a vector g only (its codes made once for the sums and the counts).
-xtx_group_sums <- function(x, g, mean = FALSE) {
+## or a list of them for a list of groupings. A weighted mean reuses the
+## same partition for both totals.
+xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
     ## A list of groupings gives one result per membership.
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) {
@@ -321,12 +321,12 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         }, 0L)
         if (anyDuplicated(first)) {
             u <- unique(first)
-            return(stats::setNames(xtx_group_sums(x, g[u])[match(first, u)], names(g)))
+            return(stats::setNames(xtx_group_sums(x, g[u], mean, weights)[match(first, u)], names(g)))
+        }
+        if (!is.null(weights) || inherits(x, "xtx_remote")) {
+            return(lapply(g, function(gi) xtx_group_sums(x, gi, mean, weights)))
         }
         if (xtx_is_design(x)) {
-            if (inherits(x, "xtx_remote")) {
-                return(lapply(g, function(gi) xtx_group_sums(x, gi)))
-            }
             for (gi in g) xtx_groups_design(x, gi)
             S <- xtx_p_colsums_groups(x, lapply(g, xtx_group_codes))
             return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, colnames(x)), S, g))
@@ -345,34 +345,47 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         if (xtx_is_design(x)) {
             xtx_groups_design(x, g)
             if (remote) return(xtx_remote_colsums(x, g, FALSE))
-            return(xtx_groups_dimnames(xtx_group_sums_codes(x, xtx_membership(g, native = TRUE), g$G), g, colnames(x)))
+            cn <- colnames(x)
+        } else {
+            cn <- xtx_groups_colnames(x)
+            x <- xtx_groups_col(x, g, "x")
         }
-        cn <- xtx_groups_colnames(x)
-        x <- xtx_groups_col(x, g, "x")
-        return(xtx_groups_dimnames(xtx_p_groupsum(x, xtx_groups_codes(g)), g, cn))
-    }
-    ## the groups of a vector, as rowsum(): the sorted values that occur
-    if (inherits(x, "xtx_remote")) {
-        stop("For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.", call. = FALSE)
-    }
-    if (is.character(x) || inherits(x, "SQL")) {
-        stop("Columns given by name need a grouping made by design_groups(), not a vector `by`.", call. = FALSE)
-    }
-    if (is.data.frame(x)) {
-        x <- as.matrix(x)
-    }
-    if (!xtx_is_design(x)) {
-        if (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L)) {
+        group <- xtx_groups_codes(g)
+    } else {
+        ## Bare keys produce the sorted observed values, as in rowsum().
+        if (inherits(x, "xtx_remote")) {
+            stop("For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.", call. = FALSE)
+        }
+        if (is.character(x) || inherits(x, "SQL")) {
+            stop("Columns given by name need a grouping made by design_groups(), not a vector `by`.", call. = FALSE)
+        }
+        if (is.data.frame(x)) x <- as.matrix(x)
+        if (!xtx_is_design(x) && (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))) {
             stop("`x` must be a design, a numeric vector or matrix, or a grouping's column.", call. = FALSE)
         }
-        x <- as_design(if (is.matrix(x)) x else matrix(as.double(x), ncol = 1L))
+        cn <- colnames(x)
+        gc <- xtx_vector_groups(x, g)
+        group <- xtx_c_codes(gc$codes, length(gc$levels))
     }
-    gc <- xtx_vector_groups(x, g)
-    S <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
-    dimnames(S) <- list(as.character(gc$levels), colnames(x))
+    S <- if (xtx_is_design(x)) {
+        xtx_p_colsums_groups(xtx_p_scale(x, weights), list(group))[[1L]]
+    } else if (!is.null(weights)) {
+        xtx_p_checked_sums(x, group, weights)
+    } else {
+        xtx_p_groupsum(x, group)
+    }
     if (mean) {
-        S <- S / as.double(gc$counts %||% tabulate(gc$codes, nbins = length(gc$levels)))
+        n <- if (!is.null(weights)) {
+            xtx_p_checked_sums(weights, group)[, 1L]
+        } else if (inherits(g, "xtx_groups")) {
+            xtx_membership_counts(g)
+        } else {
+            gc$counts
+        }
+        S <- S / as.double(n)
     }
+    if (inherits(g, "xtx_groups")) return(xtx_groups_dimnames(S, g, cn))
+    dimnames(S) <- list(as.character(gc$levels), cn)
     S
 }
 
@@ -391,15 +404,9 @@ xtx_vector_groups <- function(x, by) {
 }
 
 ## the number of rows in each group of g (as the rows of xtx_group_sums(x, g))
-xtx_groups_counts <- function(x, g) {
-    if (inherits(g, "xtx_groups")) {
-        ## The preceding sum already checked the codes. Keep unused levels
-        ## without allocating a vector of ones for each local grouping.
-        if (!inherits(g$design, "xtx_remote")) return(xtx_membership_counts(g))
-        return(xtx_group_sums(1, g)[, 1L])
-    }
-    gc <- xtx_vector_codes(g)
-    gc$counts %||% tabulate(gc$codes, nbins = length(gc$levels))
+xtx_groups_counts <- function(g) {
+    if (!inherits(g$design, "xtx_remote")) return(xtx_membership_counts(g))
+    xtx_group_sums(1, g)[, 1L]
 }
 
 xtx_is_design <- function(x) inherits(x, "xtx_matrix") || inherits(x, "xtx_remote")
@@ -895,7 +902,8 @@ xtx_groups_col <- function(col, g, what) {
         )
     }
     if (is.matrix(col)) {
-        dimnames(col) <- NULL
+        ## Kernels ignore the input names. Stripping them would copy a
+        ## double matrix even when its storage can be used directly.
         if (!is.double(col)) storage.mode(col) <- "double"
     } else if (!is.double(col) || !is.null(attributes(col))) {
         col <- as.double(col)

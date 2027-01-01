@@ -1386,6 +1386,30 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
+## Sum one column with the same checked reduction as a scaled design.
+## A plain column can be bound in place as an n x 1 matrix. Apply weights
+## before the reduction so each entry rounds as in x * w. Materialize at
+## most one weighted column, even for a wide matrix.
+xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
+    if (is.matrix(x) && ncol(x) != 1L) {
+        out <- matrix(0, group$G %||% 1L, ncol(x))
+        for (j in seq_len(ncol(x))) out[, j] <- xtx_p_checked_sums(x[, j], group, weights)
+        return(if (is.null(group)) out[1L, ] else out)
+    }
+    if (!is.null(weights)) x <- x * weights
+    if (!is.double(x)) storage.mode(x) <- "double"
+    by <- if (!is.null(group)) list(codes = group$codes, keys = seq_len(group$G))
+    S <- xtx_primitive(x, "transpose", 1, by = by)
+    if (!is.null(S) && !anyNA(S)) return(S)
+    ## Preserve R's distinction between missing values and NaNs. Empty
+    ## shapes can also decline the native operation.
+    host <- if (!is.null(group)) xtx_p_groupsum(x, group) else if (is.matrix(x)) colSums(x) else sum(x)
+    if (is.null(S)) return(host)
+    bad <- is.na(S)
+    S[bad] <- host[bad]
+    S
+}
+
 ## One or several groupings share the same row semantics. Only plain
 ## designs can use the column and structured shortcuts. A scaled entry
 ## must round before the sum, and a combination must finish both terms.
@@ -1413,12 +1437,8 @@ xtx_p_colsums_groups <- function(x, groups) {
     out <- lapply(G, function(g) matrix(0, g, ncol(x)))
     for (j in seq_len(ncol(x))) {
         X <- xtx_p_columns(x, j)
-        if (!is.double(X)) storage.mode(X) <- "double"
         for (i in seq_along(G)) {
-            if (!G[i]) next
-            by <- list(codes = codes[[i]], keys = seq_len(G[i]))
-            sums <- xtx_primitive(X, "transpose", 1, by = by)
-            out[[i]][, j] <- sums %||% .Call(C_xtx_fe_gsum, codes[[i]], G[i], X, 1L)
+            if (G[i]) out[[i]][, j] <- xtx_p_checked_sums(X, groups[[i]])
         }
     }
     out

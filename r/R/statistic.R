@@ -188,8 +188,9 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
         return(xtx_remote_colsums(x, by, mean = TRUE))
     }
-    ## (a vector of groups in memory: its codes once for the sums and counts)
-    if (is.atomic(by) && !inherits(x, "xtx_remote")) {
+    ## One local partition serves the sums and the counts.
+    if (!inherits(x, "xtx_remote") &&
+        (is.atomic(by) || (inherits(by, "xtx_groups") && !inherits(by$design, "xtx_remote")))) {
         return(xtx_group_sums(x, by, mean = TRUE))
     }
     ## (remote columns: the counts are the sums of a constant, in the same query)
@@ -200,9 +201,9 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     }
     S <- xtx_group_sums(x, by)
     n <- if (is.list(by) && is.null(oldClass(by))) {
-        lapply(by, xtx_groups_counts, x = x)
+        lapply(by, xtx_groups_counts)
     } else {
-        xtx_groups_counts(x, by)
+        xtx_groups_counts(by)
     }
     if (is.list(S) && !is.matrix(S)) Map(`/`, S, n) else S / n
 }
@@ -323,7 +324,6 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         if (inherits(x, "xtx_remote") && (is.null(by) || inherits(by, "xtx_groups"))) {
             return(xtx_remote_colsums(x, by, stat == "mean", weights = w))
         }
-        xw <- xtx_p_scale(x, w)
     } else {
         cn <- xtx_groups_colnames(x)
         g <- if (inherits(by, "xtx_groups")) {
@@ -344,11 +344,19 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         if (is.matrix(w)) {
             w <- w[, 1L]
         }
-        ## (a k-column column times a one-column one: each column times w)
-        xw <- x * w
-        if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
-            return(xtx_stat_ratio(xw, w, by, cn))
+    }
+    if (!inherits(x, "xtx_remote") && !xtx_is_column(x)) {
+        if (!is.null(by)) {
+            out <- xtx_group_sums(x, by, mean = stat == "mean", weights = w)
+        } else {
+            out <- if (xtx_is_design(x)) xtx_col_sums(xtx_p_scale(x, w)) else xtx_p_checked_sums(x, weights = w)
+            if (stat == "mean") out <- out / xtx_p_checked_sums(w)
         }
+        return(xtx_stat_names(out, cn))
+    }
+    xw <- if (xtx_is_design(x)) xtx_p_scale(x, w) else x * w
+    if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
+        return(xtx_stat_ratio(xw, w, by, cn))
     }
     num <- xtx_stat_names(design_statistic(xw, "sum", by), cn)
     if (stat == "sum") {

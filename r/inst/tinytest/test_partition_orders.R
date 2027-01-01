@@ -13,7 +13,7 @@ local({
         c(Inf, -0, 0, -Inf, 2^-40, -2^-40),
         c("zz", "a", "\u00e9", "Z", "a", "A"),
         c(TRUE, TRUE, FALSE, FALSE, TRUE, TRUE),
-        f, ordered(f),
+        f, ordered(f), factor(c("a", "z", NA, "a", NA, "z"), exclude = NULL),
         as.Date("2026-01-01") + times,
         as.POSIXct("2026-01-01", tz = "UTC") + times / 1e5,
         as.difftime(times, units = "hours")
