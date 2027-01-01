@@ -1232,22 +1232,26 @@ static int product_bounds(const xtx_row_design *d, int threads, long double *bou
 /* BLAS rounds a scaled column before it adds the products. When
    cancellation can erase the entire result, redo just that entry.
    Cauchy-Schwarz bounds the sum of absolute terms by the product
-   of the column norms under |w|. For nonnegative weights the Gram
-   diagonal usually supplies those norms. A diagonal formed from
+   of the column norms under |w|. For weights of either uniform sign
+   the absolute diagonal supplies those norms. A diagonal formed from
    subnormal products can round to zero even for a nonzero column.
    Reconstruct its norm before screening incident off-diagonals. */
 static long double *column_norms(const xtx_row_design *d, const double *w, const double *gram)
 {
     xtx_len n = d->n, p = d->p;
-    if (w) for (xtx_len i = 0; i < n; i++) if (w[i] < 0) {
-        gram = NULL;
-        break;
+    if (w) {
+        int positive = 0, negative = 0;
+        for (xtx_len i = 0; i < n; i++) {
+            positive |= w[i] > 0;
+            negative |= w[i] < 0;
+            if (positive && negative) { gram = NULL; break; }
+        }
     }
     long double *norm = xtx_alloc(p,sizeof(*norm));
     for (xtx_len j = 0; j < p; j++) {
         const double *x = d->matrix+j*n;
         long double scale = 0;
-        if (gram && (!w || gram[j+j*p] >= n * DBL_MIN)) scale = gram[j+j*p];
+        if (gram && (!w || fabs(gram[j+j*p]) >= n * DBL_MIN)) scale = fabs(gram[j+j*p]);
         else for (xtx_len i = 0; i < n; i++) {
             double weight = w ? fabs(w[i]) : 1;
             long double term = xtx_weighted_product(weight,x[i],x[i]);
