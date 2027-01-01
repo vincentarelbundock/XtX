@@ -52,6 +52,17 @@ two at 64 levels and four at 256 when requesting four, otherwise one.
 Peak scratch covers the reducer across all slots, excluding outputs and
 retained layouts. See the counter definitions below.
 
+## Worker participation
+
+[thread_check.R](thread_check.R) compared grouped sums and indicator
+products with an independent reference at one, two and four threads
+on 40,000 rows with 17 groups. At `2c1d2930`, [all 18 calls](results/teams.tsv)
+used every requested worker. The mapped design required 1,088 accumulators
+per worker and its column selection used 544. The dense example split
+by whole columns and reused 17 accumulators per worker. Each call checked
+the grouping codes 40,000 times in total. These observations describe
+the work performed. Faster implementations can make different choices.
+
 ## Reproducing the counts
 
 Use a fresh archive under `.arch/study` and run [probe.py](probe.py) **before**
@@ -74,12 +85,13 @@ for t in 1 4; do
         Rscript --vanilla "$here/support.R" 2>"$out/r$t.routes"
     XTX_PROBE_LAYOUT="$out/py$t" "$py" "$here/support.py" 2>"$out/py$t.routes"
 done
+OMP_THREAD_LIMIT=4 R_LIBS="$build/lib" Rscript --vanilla "$here/thread_check.R"
 ```
 
 Each successful [R](support.R) or [Python](support.py) check prints its dense
 comparison on stdout. Match stderr labels to the records in call order.
 Each `route:cells` pair gives the strategy and the per-worker cell count
-for one result. Route 3 is mapped, 4 general and 5 striped. The last
+for one result. Route 3 is mapped, 4 general, 5 striped and 6 split by column. The last
 three fields count repair candidates, exact cells and exact terms.
 `XTX_PROBE_TEAMS` can independently name a file for worker observations.
 
