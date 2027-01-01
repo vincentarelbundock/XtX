@@ -1377,10 +1377,11 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
     p <- NCOL(x)
     G <- group$G %||% 1L
     design <- xtx_is_any_design(x)
+    direct <- if (design) !xtx_is_sub(x) && !xtx_is_comb(x) else is.double(x) || p == 1L
     S <- NULL
     if (!n || !p) {
         S <- matrix(0, p, G)
-    } else if (!design || (!xtx_is_sub(x) && !xtx_is_comb(x))) {
+    } else if (direct) {
         if (!design) {
             if (is.object(x)) x <- unclass(x)
             if (!is.double(x)) storage.mode(x) <- "double"
@@ -1393,43 +1394,52 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
         S <- xtx_crossprod_kernel(x, weights, group$codes, G)
     }
     if (is.null(S)) {
-        if (!design) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
-        ## For unsupported designs materialize only one column at a time.
+        if (!design && direct) stop("Invalid column or grouping for a checked sum.", call. = FALSE)
+        ## Convert integer and logical matrices or expand unsupported
+        ## designs one column at a time, keeping matrix missing-value rules.
         S <- matrix(0, G, p)
         for (j in seq_len(p)) {
-            S[, j] <- xtx_p_checked_sums(xtx_p_columns(x, j), group, weights)
+            column <- if (design) xtx_p_columns(x, j) else .subset(x, seq_len(n), j, drop = FALSE)
+            S[, j] <- xtx_p_checked_sums(column, group, weights)
         }
-        if (!is.null(group)) return(S)
-        return(stats::setNames(S[1L, ], colnames(x)))
-    }
-    if (p == 1L || G == 1L) {
-        dim(S) <- c(G, p)
     } else {
-        dim(S) <- c(p, G)
-        S <- t(S)
-    }
-    ## Only R can decide which NA or NaN survives. Replay just those
-    ## cells, preserving checked finite sums in the very same column.
-    if (anyNA(S)) {
-        if (!is.null(group)) {
-            codes <- xtx_plain_codes(group$codes)
-            observed_groups <- unique(codes)
+        if (p == 1L || G == 1L) {
+            dim(S) <- c(G, p)
+        } else {
+            dim(S) <- c(p, G)
+            S <- t(S)
         }
-        for (j in seq_len(p)) {
-            bad <- is.na(S[, j])
-            if (!any(bad)) next
-            column <- if (design) xtx_p_columns(x, j) else if (is.matrix(x)) x[, j, drop = FALSE] else x
-            if (!is.null(weights)) column <- column * weights
-            if (is.null(group)) {
-                S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
-            } else {
-                observed <- base::rowsum(column, codes, reorder = FALSE)
-                S[bad, j] <- observed[match(which(bad), observed_groups), 1L]
-            }
-        }
+        S <- xtx_replay_sums(x, S, group$codes, weights)
     }
     if (!is.null(group)) return(S)
     stats::setNames(S[1L, ], colnames(x))
+}
+
+## Only R can decide which NA or NaN survives. Replay just those cells.
+## Sparse weights store zero-based row indices. An absent row contributes
+## nothing, whereas a stored zero still multiplies a missing value.
+xtx_replay_sums <- function(x, S, codes, weights = NULL, rows = NULL) {
+    if (!anyNA(S)) return(S)
+    if (!is.null(codes)) {
+        codes <- xtx_plain_codes(codes)
+        observed_groups <- unique(codes)
+    }
+    if (!is.null(rows)) rows <- rows + 1L
+    design <- xtx_is_any_design(x)
+    for (j in seq_len(ncol(S))) {
+        bad <- is.na(S[, j])
+        if (!any(bad)) next
+        column <- if (design) xtx_p_columns(x, j) else if (is.matrix(x)) x[, j, drop = FALSE] else x
+        if (!is.null(rows)) column <- if (is.matrix(column)) column[rows, , drop = FALSE] else column[rows]
+        if (!is.null(weights)) column <- column * weights
+        if (is.null(codes)) {
+            S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
+        } else {
+            observed <- base::rowsum(column, codes, reorder = FALSE)
+            S[bad, j] <- observed[match(which(bad), observed_groups), 1L]
+        }
+    }
+    S
 }
 
 ## A finite average can have an overflowing total. For those cells,

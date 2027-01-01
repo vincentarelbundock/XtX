@@ -825,7 +825,7 @@ xtx_groups_same <- function(g1, g2) {
 xtx_groups_codes <- function(g) xtx_c_codes(xtx_membership(g, native = TRUE), g$G)
 
 ## A column for grouping g (see the documentation of `col`): in memory a
-## double vector or matrix with one row per row of the design; remotely a
+## double vector or numeric or logical matrix aligned to the design; remotely a
 ## design_column of the design of g.
 xtx_groups_col <- function(col, g, what) {
     remote <- inherits(g$design, "xtx_remote")
@@ -892,13 +892,9 @@ xtx_groups_col <- function(col, g, what) {
             call. = FALSE
         )
     }
-    if (is.matrix(col)) {
-        ## Kernels ignore the input names. Stripping them would copy a
-        ## double matrix even when its storage can be used directly.
-        if (!is.double(col)) storage.mode(col) <- "double"
-    } else if (!is.double(col) || !is.null(attributes(col))) {
-        col <- as.double(col)
-    }
+    ## Let each reduction convert an integer or logical matrix in bounded
+    ## pieces. Removing names here would also copy a plain double matrix.
+    if (!is.matrix(col) && (!is.double(col) || !is.null(attributes(col)))) col <- as.double(col)
     col
 }
 
