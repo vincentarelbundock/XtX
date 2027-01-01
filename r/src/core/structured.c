@@ -433,93 +433,28 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P, int predict)
    operand of a product so that every intermediate stays within 1e+-300. */
 #define MAG_LO 1e-50
 #define MAG_HI 1e50
-/* The smallest non-zero and the largest absolute value of v (*mn: +Inf
-   without a non-zero value; *mx: 0 for all zeros); returns 0, with *mn and
-   *mx undefined, when a value is not finite.  Over chunks, in four
-   independent chains without a branch per value (x * 0 is NaN for a value
-   that is not finite, as in xtx_all_finite()): a test per value, with its
-   early exits, took three times as long on the variables of a design.
-   With SSE2 (every x86-64 processor), the chains are vectors and the
-   minimum and maximum are minpd and maxpd: the compiler cannot use these
-   for the scalar selects, which differ from them on NaN, and builds each
-   select from a comparison and three logical operations instead, which
-   doubled the time of the scan. maxpd and minpd return their second
-   operand when either is NaN, so a NaN leaves the chains unchanged: it is
-   caught by the z chains, and the function then returns 0. Results are
-   the same as those of the scalar code. */
-#ifdef __SSE2__
-/* Chains 0-3 over v[i, i + 8): four pairs of values. */
-#define RANGE_STEP_SSE2(k, off) do {					\
-	__m128d a_ = _mm_andnot_pd(sgn, _mm_loadu_pd(v + i + (off)));	\
-	__m128d b_ = _mm_or_pd(a_, _mm_and_pd(_mm_cmpeq_pd(a_, zero), inf)); \
-	vz##k = _mm_add_pd(vz##k, _mm_mul_pd(a_, zero));		\
-	vh##k = _mm_max_pd(a_, vh##k);					\
-	vl##k = _mm_min_pd(b_, vl##k);					\
-    } while (0)
+/* Ignore zeros in the lower bound. Test finiteness independently so a
+   vector min/max cannot hide NaNs. The minimum identity of an OpenMP
+   reduction can be DBL_MAX, so restore infinity for all-zero inputs. */
+#if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8
+__attribute__((target_clones("avx2","default")))
 #endif
 int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
 {
-    double lo = INFINITY, hi = 0.0;
-#ifdef __SSE2__
-    const __m128d sgn = _mm_set1_pd(-0.0), zero = _mm_setzero_pd(),
-	inf = _mm_set1_pd(INFINITY);
+    double lo = INFINITY, hi = 0;
+    int ok = 1;
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd reduction(min:lo) reduction(max:hi) reduction(&:ok)
 #endif
-    for (xtx_len i0 = 0; i0 < len; i0 += 4096) {
-	xtx_len i1 = len - i0 < 4096 ? len : i0 + 4096, i = i0;
-	double h0 = 0.0, h1 = 0.0, h2 = 0.0, h3 = 0.0;
-	double l0 = INFINITY, l1 = INFINITY, l2 = INFINITY, l3 = INFINITY;
-	double z0 = 0.0, z1 = 0.0, z2 = 0.0, z3 = 0.0;
-#ifdef __SSE2__
-	{
-	    __m128d vh0 = zero, vh1 = zero, vh2 = zero, vh3 = zero,
-		vl0 = inf, vl1 = inf, vl2 = inf, vl3 = inf,
-		vz0 = zero, vz1 = zero, vz2 = zero, vz3 = zero;
-	    for (; i + 8 <= i1; i += 8) {
-		RANGE_STEP_SSE2(0, 0);
-		RANGE_STEP_SSE2(1, 2);
-		RANGE_STEP_SSE2(2, 4);
-		RANGE_STEP_SSE2(3, 6);
-	    }
-	    vh0 = _mm_max_pd(_mm_max_pd(vh0, vh1), _mm_max_pd(vh2, vh3));
-	    vl0 = _mm_min_pd(_mm_min_pd(vl0, vl1), _mm_min_pd(vl2, vl3));
-	    vz0 = _mm_add_pd(_mm_add_pd(vz0, vz1), _mm_add_pd(vz2, vz3));
-	    double hh[2], ll[2], zz[2];
-	    _mm_storeu_pd(hh, vh0);
-	    _mm_storeu_pd(ll, vl0);
-	    _mm_storeu_pd(zz, vz0);
-	    /* (the scalar chains take the lanes, and the rest of the chunk) */
-	    h0 = hh[0]; h1 = hh[1];
-	    l0 = ll[0]; l1 = ll[1];
-	    z0 = zz[0]; z1 = zz[1];
-	}
-#endif
-#define RANGE_STEP(k, x) do {					\
-	    double a_ = fabs(x), b_ = a_ > 0.0 ? a_ : INFINITY;	\
-	    z##k += a_ * 0.0;					\
-	    h##k = a_ > h##k ? a_ : h##k;			\
-	    l##k = b_ < l##k ? b_ : l##k;			\
-	} while (0)
-	for (; i + 4 <= i1; i += 4) {
-	    RANGE_STEP(0, v[i]);
-	    RANGE_STEP(1, v[i + 1]);
-	    RANGE_STEP(2, v[i + 2]);
-	    RANGE_STEP(3, v[i + 3]);
-	}
-	for (; i < i1; i++) RANGE_STEP(0, v[i]);
-#undef RANGE_STEP
-	if (z0 + z1 + z2 + z3 != 0.0) return 0;
-	if (h1 > h0) h0 = h1;
-	if (h3 > h2) h2 = h3;
-	if (h2 > h0) h0 = h2;
-	if (l1 < l0) l0 = l1;
-	if (l3 < l2) l2 = l3;
-	if (l2 < l0) l0 = l2;
-	if (h0 > hi) hi = h0;
-	if (l0 < lo) lo = l0;
+    for (xtx_len i = 0; i < len; i++) {
+        double t = fabs(v[i]);
+        ok &= !!isfinite(t);
+        hi = t > hi ? t : hi;
+        lo = t != 0 && t < lo ? t : lo;
     }
-    *mn = lo;
     *mx = hi;
-    return 1;
+    *mn = hi == 0 ? INFINITY : lo;
+    return ok;
 }
 
 static void range_of(const double *v, xtx_len len, double *lo, double *hi, int *finite)

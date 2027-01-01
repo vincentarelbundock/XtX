@@ -30,3 +30,15 @@ expect_identical(XtX:::xtx_scale_product(s, s, w), (s * s) * w)
 expect_identical(XtX:::xtx_scale_product(s, 2L), s * 2)
 expect_identical(XtX:::xtx_scale_product(numeric(), 2L), numeric())
 expect_error(XtX:::xtx_scale_product(s, w[1:2]), "length")
+
+## A reduction must retain every lane and the tail, including when
+## the rest of the vector consists entirely of signed zeros.
+for (i in c(1:8, 4096:4099)) {
+    v <- rep_len(c(0, -0), 4099)
+    v[i] <- product_bounds[1]
+    expect_true(XtX:::xtx_can_fold(NULL, NULL, v))
+    for (value in c(NaN, Inf, -Inf, 0x1.bff2ee48e052fp-333, 0x1.249ad2594c37ep+332)) {
+        v[i] <- value
+        expect_false(XtX:::xtx_can_fold(NULL, NULL, v))
+    }
+}
