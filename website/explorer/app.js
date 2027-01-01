@@ -5,10 +5,9 @@
     <form id="controls" hidden aria-label="Benchmark settings">
       <div class="explorer-heading">
         <div class="toolbar">
-          <span id="matrix-label">Matrix:</span>
-          <fieldset class="segments" aria-labelledby="matrix-label">
-            <label><input name="mode" type="radio" value="ready"><span>Pre-built</span></label>
+          <fieldset class="segments" aria-label="Timing mode">
             <label><input name="mode" type="radio" value="build" checked><span>Build + Run</span></label>
+            <label><input name="mode" type="radio" value="ready"><span>Run</span></label>
           </fieldset>
           <fieldset class="segments" aria-label="Language">
             <label><input name="lang" type="radio" value="r" checked><span>R</span></label>
@@ -263,14 +262,14 @@
     meta.seed != null && "seed " + meta.seed
   ].filter(Boolean).join(" · ");
   $("notes").innerHTML = `
-    <p><strong>Timing.</strong> Pre-built timings start with the design, groups and any prepared function ready to use.
-      Including construction starts with the input data and counts matrix creation, grouping and preparation
+    <p><strong>Timing.</strong> Run starts with the design, groups and any prepared function ready to use.
+      Build + Run starts with the input data and counts matrix creation, grouping and preparation
       where needed. R calls <code>model.matrix()</code> or <code>design_matrix()</code>. Python uses Formulaic with NumPy or XtX.
       Both modes include operator setup and all iterations of a fit. Sparse conversion uses Matrix in R and SciPy in Python.</p>
     <p><strong>Comparison.</strong> Charts show the median of three timed batches after warm-up.
       If either mode took under 15 ms at the median or the slowest batch took over three times as long as
       the fastest, the median uses nine batches for both modes.
-      Build and pre-built runs are timed independently, so noise can make either one faster.
+      The two modes are timed independently, so noise can make either one faster.
       Speedup divides the reference median (base R or NumPy) by the XtX median
       for the same design, size and timing mode. The dashed line marks equal times.
       A value of 2× means XtX took half as long. Hover or tap a point to see both medians.

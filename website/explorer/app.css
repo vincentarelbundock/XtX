@@ -86,7 +86,6 @@
   font-weight: 600;
 }
 #xtx-explorer .toolbar { column-gap: .85em; }
-#xtx-explorer #matrix-label { margin-right: -.25em; color: var(--muted); }
 #xtx-explorer .chart-head {
   background: var(--calepin-color-background);
   position: sticky;
@@ -209,7 +208,6 @@
   #xtx-explorer .segments span { padding: 0 .75em; }
 }
 @container (max-width: 355px) {
-  #xtx-explorer #matrix-label { display: none; }
   #xtx-explorer .key { gap: .2em; }
   #xtx-explorer #guide { width: 100%; }
 }
