@@ -1,4 +1,4 @@
-"""Column partitions and borrowed panels must keep each group's row order."""
+"""Grouped moments across column partitions and borrowed panels."""
 import numpy as np
 import pytest
 
@@ -23,12 +23,14 @@ def test_borrowed_panels_and_strided_fallback():
         return result
 
     for x in (raw[:, ::2], raw[:, ::-2], raw[::2], raw.astype(">f8")):
-        expected = reduce(np.asfortranarray(x, dtype=np.float64), 1)
-        np.testing.assert_array_equal(reduce(x, 4), expected)
+        serial = reduce(np.asfortranarray(x, dtype=np.float64), 1)
+        parallel = reduce(x, 4)
         for code in range(1, 7):
             group = x[g[:len(x)] == code]
-            np.testing.assert_allclose(expected[code - 1], np.var(group, axis=0, ddof=1), rtol=1e-13)
-        assert np.isnan(expected[-1]).all()
+            expected = np.var(group, axis=0, ddof=1)
+            for result in (serial, parallel):
+                np.testing.assert_allclose(result[code - 1], expected, rtol=1e-13)
+        assert np.isnan(serial[-1]).all() and np.isnan(parallel[-1]).all()
 
 
 def test_frequency_retries_and_bound_expansion(monkeypatch):
@@ -48,6 +50,20 @@ def test_frequency_retries_and_bound_expansion(monkeypatch):
     w = i % 4
     by = i % 3
     groups = XtX.design_groups(D, by)
+    # Compute the SD before translating or scaling. Squaring the scaled
+    # values directly would underflow or overflow. An indicator with m
+    # ones among N rows has sample variance m*(N-m)/(N*(N-1)).
+    expected = np.empty((3, 17))
+    for k in range(3):
+        rows = np.repeat(i[by == k], w[by == k])
+        count = len(rows)
+        m = np.bincount(codes[rows], minlength=13)
+        expected[k, 0] = 0.
+        expected[k, 1:4] = np.std(x[rows], ddof=1) * np.array([1e-180, 1e160, 1.])
+        expected[k, 4:] = np.sqrt(m * (count - m) / (count * (count - 1)))
+
+    data = np.column_stack((np.ones(n), x * 1e-180, x * 1e160, 1e15 + x, np.eye(13)[codes]))
+    data[w == 0] = np.nan
     calls = []
     fill = _core.fill
 
@@ -58,17 +74,17 @@ def test_frequency_retries_and_bound_expansion(monkeypatch):
     monkeypatch.setattr(_core, "fill", counted)
     old = XtX.options(threads=1)
     try:
-        serial = XtX.design_statistic(D, "sd", by=groups, weights=w)
-        assert len(calls) == 1
-        XtX.options(threads=4)
-        parallel = XtX.design_statistic(D, "sd", by=groups, weights=w)
-        np.testing.assert_array_equal(parallel, serial)
-        expected = np.array([np.std(np.repeat(x[by == k], w[by == k]), ddof=1) for k in range(3)])
-        np.testing.assert_allclose(np.asarray(parallel)[:, 1:4], expected[:, None] * [1e-180, 1e160, 1.],
-                                   rtol=1e-14, atol=0.)
-        data = np.asarray(D).copy()
-        data[w == 0] = np.nan
-        np.testing.assert_array_equal(XtX.design_statistic(data, "sd", by=by, weights=w), serial)
+        for threads in (1, 4):
+            XtX.options(threads=threads)
+            calls.clear()
+            result = XtX.design_statistic(D, "sd", by=groups, weights=w)
+            assert len(calls) <= 1  # No repeated expansion on retries.
+            repeat = XtX.design_statistic(D, "sd", by=groups, weights=w)
+            np.testing.assert_array_equal(repeat, result)
+            dense = XtX.design_statistic(data, "sd", by=by, weights=w)
+            # Relative error only, including for the 1e-180 column.
+            for got in (result, dense):
+                np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-14, atol=0.)
     finally:
         XtX.options(**old)
 

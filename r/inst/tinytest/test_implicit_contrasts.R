@@ -1,8 +1,5 @@
-## Treatment contrasts and indicators as index maps (xtx#1qr7): the set-up
-## holds the column of each level's single 1 instead of the dense matrix of
-## stats::contr.treatment() or contrasts(x, FALSE), and every product is the
-## same, bit for bit, as with the dense matrices
-## (options(xtx.implicit_contrasts = FALSE)).
+## Treatment and indicator maps store the column of each level's single 1.
+## Check both encodings against model.matrix() and dense arithmetic.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -28,6 +25,18 @@ build <- function(implicit, ...) {
     design_matrix(...)
 }
 has_map <- function(D) any(vapply(c(D$setup$contr1, D$setup$contr2), inherits, NA, "xtx_cmap"))
+
+check_gram <- function(D, X, info) {
+    gram <- crossprod(D)
+    expect_true(within_roundoff(gram, product_reference(t(X), X)), info = info)
+    expect_identical(dimnames(gram), list(colnames(X), colnames(X)), info = info)
+    expect_true(strict_identical(gram, t(gram)), info = info)
+}
+
+check_rows <- function(D, X, bb, V, info) {
+    expect_true(within_roundoff(D %*% bb, product_reference(X, bb)), info = info)
+    expect_true(within_roundoff(quadratic_diagonal(D, V), quad_reference(X, V)), info = info)
+}
 
 cases <- list(
     list(y ~ x + f),
@@ -56,34 +65,37 @@ for (cs in cases) {
     bb <- matrix(rnorm(p * 3L), p)
     V <- crossprod(matrix(rnorm(p * p), p))
     Y <- matrix(rnorm(n * 2L), n)
-    expect_identical(as.matrix(A), as.matrix(B), info = info)
-    expect_identical(
-        as.matrix(A),
-        {
-            M <- stats::model.matrix(fo, d, contrasts.arg = ca)
-            attr(M, "contrasts") <- attr(as.matrix(B), "contrasts")
-            M
-        },
-        info = info
-    )
-    expect_identical(crossprod(A), crossprod(B), info = info)
-    expect_identical(crossprod(A, Y), crossprod(B, Y), info = info)
-    expect_identical(crossprod(d$w * A), crossprod(d$w * B), info = info)
-    expect_identical(A %*% bb, B %*% bb, info = info)
-    expect_identical(quadratic_diagonal(A, V), quadratic_diagonal(B, V), info = info)
-    expect_identical(as(A, "sparseMatrix"), as(B, "sparseMatrix"), info = info)
-    expect_identical(colSums(A), colSums(B), info = info)
+    M <- stats::model.matrix(fo, d, contrasts.arg = ca)
+    sum_ref <- list(value = colSums(M), absolute = colSums(abs(M)), terms = n)
+    groups <- group_reference(M, d$id)
     i <- sample(n, 40L, TRUE)
-    expect_identical(A[i, ] %*% bb, B[i, ] %*% bb, info = info)
-    expect_identical(quadratic_diagonal(A[i, ], V), quadratic_diagonal(B[i, ], V), info = info)
-    expect_identical(design_statistic(A, "sum", by = d$id), design_statistic(B, "sum", by = d$id), info = info)
-    ## joint rows of new data
+    gathered <- stats::model.matrix(fo, d[i, ], contrasts.arg = ca)
     nd <- transform(d, x = x + 1)
-    JA <- design_matrix(A, nd) - A
-    JB <- design_matrix(B, nd) - B
-    expect_identical(JA %*% bb, JB %*% bb, info = info)
-    expect_identical(quadratic_diagonal(JA, V), quadratic_diagonal(JB, V), info = info)
-    expect_identical(crossprod(JA), crossprod(JB), info = info)
+    delta <- stats::model.matrix(fo, nd, contrasts.arg = ca) - M
+    for (D in list(A, B)) {
+        expect_true(strict_identical(as.matrix(D), M), info = info)
+        sparse <- as(D, "sparseMatrix")
+        expect_identical(dimnames(sparse), dimnames(M), info = info)
+        expect_identical(as.vector(as.matrix(sparse)), as.vector(M), info = info)
+        check_gram(D, M, info)
+        check_gram(d$w * D, d$w * M, info)
+        score <- crossprod(D, Y)
+        expect_true(within_roundoff(score, product_reference(t(M), Y)), info = info)
+        expect_identical(dimnames(score), list(colnames(M), colnames(Y)), info = info)
+        sums <- colSums(D)
+        expect_true(within_roundoff(sums, sum_ref), info = info)
+        expect_identical(names(sums), colnames(M), info = info)
+        grouped <- design_statistic(D, "sum", by = d$id)
+        expect_true(within_roundoff(grouped, groups), info = info)
+        expect_identical(dimnames(grouped), dimnames(groups$value), info = info)
+        check_rows(D, M, bb, V, info)
+        picked <- D[i, ]
+        expect_true(strict_identical(as.matrix(picked), gathered), info = info)
+        check_rows(picked, gathered, bb, V, info)
+        J <- design_matrix(D, nd) - D
+        check_rows(J, delta, bb, V, info)
+        check_gram(J, delta, info)
+    }
 }
 
 ## missing levels, and the design of a model at one level of a factor

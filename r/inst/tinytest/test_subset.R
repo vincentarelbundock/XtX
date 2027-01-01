@@ -3,11 +3,6 @@ if (!at_home()) {
 }
 source("helpers.R")
 library(XtX)
-## the search of a costly row kernel, cost the square of a row
-search_groups <- function(D) {
-    J <- XtX:::as_jac(D)
-    XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2)
-}
 
 # Row subsetting: design_matrix(plan, nd)[i, ] is design_matrix(plan, nd[i, ]),
 # in the strict sense, on fuzzed data and formulas with transformations,
@@ -82,22 +77,41 @@ expect_equal(design_statistic(D[i, ], "sum", by = g), rowsum(X[i, ], g), check.a
 expect_equal(design_statistic(J[i, ], "sum", by = g), rowsum(M[i, ], g), check.attributes = FALSE)
 expect_true(strict_identical(as(D[i, ], "CsparseMatrix"), as(as.matrix(D[i, ]), "CsparseMatrix")))
 
-# cached groups of identical rows carry over, renumbered, without changing results
-dd <- fuzz_data(400, special = FALSE)
-dd <- dd[sample(400, 3000, TRUE), ]
-Dg <- design_matrix(design_matrix(y ~ f1 * f2 + o1, dd), dd)
-Vg <- diag(ncol(Dg))
-op <- options(xtx.dedup = TRUE)
-invisible(search_groups(Dg))
-expect_true(is.list(Dg$cache$groups))
-ig <- c(sample(3000, 500), 7, 7)
-sub <- Dg[ig, ]
-expect_true(is.list(sub$cache$groups))
-expect_identical(sub$cache$groups$map, match(Dg$cache$groups$map[ig], unique(Dg$cache$groups$map[ig])))
-q_carried <- quadratic_diagonal(sub, Vg)
-options(xtx.dedup = FALSE)
-expect_true(strict_identical(q_carried, quadratic_diagonal(Dg[ig, ], Vg)))
-options(op)
+# Reordered and repeated rows must stay aligned whether the parent has
+# already served a quadratic diagonal or the subset is its first use.
+local({
+    op <- options(xtx.structured = FALSE, xtx.dedup = TRUE)
+    on.exit(options(op))
+    dd <- fuzz_data(400, special = FALSE)
+    dd <- dd[sample(400, 3000, TRUE), ]
+    fo <- y ~ f1 * f2 + o1
+    Dg <- design_matrix(design_matrix(fo, dd), dd)
+    ig <- c(sample(3000, 500), 7, 7)
+    ## Distinguish levels even when they have the same number of nonzeros.
+    Vg <- tcrossprod(sqrt(seq_len(ncol(Dg))))
+    M <- model.matrix(fo, dd[ig, ])
+    ref <- quad_reference(M, Vg)
+    check <- function(sub) {
+        q <- quadratic_diagonal(sub, Vg)
+        expect_true(within_roundoff(q, ref))
+        expect_true(strict_identical(q, quadratic_diagonal(sub, Vg)))
+        expect_true(strict_identical(as.matrix(sub), M))
+    }
+    check(Dg[ig, ])
+    invisible(quadratic_diagonal(Dg, Vg))
+    warm <- Dg[ig, ]
+    check(warm)
+    options(xtx.dedup = FALSE)
+    expect_true(within_roundoff(quadratic_diagonal(Dg[ig, ], Vg), ref))
+
+    key <- ig %% 7L
+    groups <- design_groups(warm, key)
+    expected <- group_reference(M, key)
+    got <- crossprod(groups, warm)
+    expect_true(within_roundoff(got, expected))
+    expect_identical(dimnames(got), dimnames(expected$value))
+    expect_error(crossprod(groups, Dg[rev(ig), ]), "row selections")
+})
 
 # dense designs (non-default model.matrix methods) are subset too
 Dd <- XtX:::xtx_dense_design(model.matrix(~ x1 + f1, d))

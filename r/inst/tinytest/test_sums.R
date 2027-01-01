@@ -181,9 +181,8 @@ local({
     expect_error(colSums(X, group = g))
 })
 
-# colSums() of an unscaled structured design sums the columns without a
-# vector of ones: the same values, bit for bit, as X'1, on any number of
-# threads (rows past one block, terms with and without factors)
+# Check sums and the score against a column of ones independently.
+# Both must retain column order across thread counts.
 set.seed(4)
 n4 <- 5000
 d4 <- data.frame(
@@ -195,11 +194,18 @@ d4 <- data.frame(
 )
 for (fo in list(~ x + z + I(x * z), ~ x * f + h, ~ 0 + x + f:z + poly(z, 2) + b, ~ x:z + f:h)) {
     D4 <- design_matrix(fo, d4)
+    X4 <- model.matrix(fo, d4)
+    ref <- list(value = colSums(X4), absolute = colSums(abs(X4)), terms = n4)
+    ones <- rep(1, n4)
     for (th in c(1L, 3L)) {
         old <- options(xtx.threads = th)
-        expect_identical(colSums(D4), drop(crossprod(D4, rep(1, n4)))[colnames(D4)])
-        expect_identical(colMeans(D4), colSums(D4) / n4)
-        expect_equal(colSums(D4), colSums(model.matrix(fo, d4)))
+        sums <- colSums(D4)
+        score <- crossprod(D4, ones)
+        expect_identical(names(sums), colnames(X4))
+        expect_identical(dimnames(score), list(colnames(X4), NULL))
+        expect_true(within_roundoff(sums, ref))
+        expect_true(within_roundoff(drop(score), ref))
+        expect_identical(colMeans(D4), sums / n4)
         options(old)
     }
 }

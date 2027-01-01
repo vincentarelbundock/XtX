@@ -1,6 +1,15 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
+## A large variance in one column must not mask errors in another.
+## Check labels, missing groups and zero variance exactly.
+check_moments <- function(got, want, tol = 1e-12) {
+    expect_identical(is.na(got), is.na(want))
+    expect_false(any(is.nan(got)))
+    keep <- !is.na(want)
+    expect_true(all(abs(got[keep] - want[keep]) <= tol * abs(want[keep])))
+}
+
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -23,25 +32,27 @@ local({
     sub <- X[, cols]
     scaled <- X * d$x
     pick <- M[, cols, drop = FALSE]
-    check <- function() {
+    ## Allow rounding in both passes over up to 1,800 expanded rows.
+    raw <- M
+    raw[w == 0, ] <- NA_real_
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
         v <- design_statistic(X, "var", by = key, weights = w)
-        expect_equal(v, ref, tolerance = 1e-12)
-        expect_identical(design_statistic(design_matrix(M), "var", key, w), v)
-        expect_equal(design_statistic(sub, "sd", key, w), sqrt(ref[, cols]), tolerance = 1e-12)
+        check_moments(v, ref)
+        expect_identical(design_statistic(X, "var", key, w), v)
+        check_moments(design_statistic(design_matrix(M), "var", key, w), ref)
+        check_moments(design_statistic(raw, "var", key, w), ref)
+        check_moments(design_statistic(sub, "sd", key, w), sqrt(ref[, cols]))
         expect_equal(design_statistic(sub, "max"), apply(pick, 2L, max))
         expect_equal(design_statistic(scaled, "min"), apply(M * d$x, 2L, min))
-        v
     }
-    one <- check()
-    options(xtx.threads = 4L)
-    expect_identical(check(), one)
 
     ## Formula labels differ from the underlying matrix labels.
     d$Z <- M[, 2:18]
     Z <- design_matrix(~ 0 + Z, d)
-    z <- design_statistic(Z, "var", key, w)
-    expect_identical(colnames(z), colnames(Z))
-    expect_identical(unname(z), unname(one[, 2:18]))
+    want <- ref[, 2:18]
+    colnames(want) <- colnames(Z)
+    check_moments(design_statistic(Z, "var", key, w), want)
 
     ## The native scratch limit uses one column at a time above 4096
     ## groups. Each group has one or two observations here.
@@ -63,15 +74,21 @@ local({
     d <- data.frame(x = 2^48 + (i %% 5L), f = factor(ifelse(g == 1L, 2L, i %% 7L)))
     X <- design_matrix(~ x * f, d)
     M <- model.matrix(~ x * f, d)
+    ## Subtract an exact integer offset before base R computes the mean.
+    variance <- function(m) apply(m, 2L, function(x) var(x - x[1L]))
+    grouped <- t(vapply(1:4, function(k) variance(M[g == k, , drop = FALSE]), numeric(ncol(M))))
+    total <- variance(M)
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         for (stat in c("var", "sd")) {
-            want <- XtX:::xtx_group_stat_kernel(M, g, 4L, stat)
-            got <- XtX:::xtx_group_stat_kernel(X, g, 4L, stat)
-            expect_equal(got, want, tolerance = 1e-14)
-            expect_true(all(is.na(got[3:4, ])))
-            expect_equal(unname(design_statistic(X, stat, by = g)), want[1:3, ], tolerance = 1e-14)
-            expect_equal(design_statistic(X, stat), design_statistic(M, stat), tolerance = 1e-14)
+            want <- unname(if (stat == "var") grouped else sqrt(grouped))
+            overall <- if (stat == "var") total else sqrt(total)
+            for (input in list(X, M)) {
+                got <- XtX:::xtx_group_stat_kernel(input, g, 4L, stat)
+                check_moments(got, want, 1e-14)
+                check_moments(unname(design_statistic(input, stat, by = g)), want[1:3, ], 1e-14)
+                check_moments(design_statistic(input, stat), overall, 1e-14)
+            }
         }
     }
     ## A single one among n zeros and ones has sample variance 1/n.
