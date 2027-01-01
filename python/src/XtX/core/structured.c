@@ -1109,18 +1109,9 @@ static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
    may differ, x z and z x do not.  This depends on the formula only.
    ------------------------------------------------------------------------ */
 
-/* Ids of keys (sequences of integers) in order of first appearance. */
-typedef struct {
-    int n;
-    size_t mask;
-    int *slot;
-    xtx_len *start;
-    uintptr_t *keys;
-} keyset;
-
-static keyset keyset_new(xtx_len count, xtx_len len)
+xtx_keyset xtx_keyset_new(xtx_len count, xtx_len len)
 {
-    keyset K;
+    xtx_keyset K;
     size_t cap = 4;
     while (cap < 2 * (size_t) count) cap *= 2;
     K.n = 0;
@@ -1133,7 +1124,7 @@ static keyset keyset_new(xtx_len count, xtx_len len)
     return K;
 }
 
-static int keyset_id(keyset *K, const uintptr_t *key, int len)
+int xtx_keyset_id(xtx_keyset *K, const uintptr_t *key, int len)
 {
     uint64_t h = (uint64_t) len;
     for (int j = 0; j < len; j++) {
@@ -1249,7 +1240,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
 	    flen += A->nf + B->nf;
 	}
     }
-    keyset km = keyset_new(count, klen), kc = keyset_new(ncols, clen), kf = keyset_new(pairs, flen);
+    xtx_keyset km = xtx_keyset_new(count, klen), kc = xtx_keyset_new(ncols, clen), kf = xtx_keyset_new(pairs, flen);
     G.m = (gmoment *) xtx_alloc(count > 0 ? (size_t) count : 1, sizeof(gmoment));
     G.cell = (gcell *) xtx_alloc(pairs > 0 ? (size_t) pairs : 1, sizeof(gcell));
     G.col = (gcol *) xtx_alloc(ncols > 0 ? (size_t) ncols : 1, sizeof(gcol));
@@ -1260,7 +1251,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
 	const sterm *T = &S->t[t];
 	cid[t] = (int *) xtx_alloc(T->ns, sizeof(int));
 	for (int u = 0; u < T->ns; u++) {
-	    int k = product_key(T, S->n, u, key), seen = kc.n, id = keyset_id(&kc, key, k);
+	    int k = product_key(T, S->n, u, key), seen = kc.n, id = xtx_keyset_id(&kc, key, k);
 	    gcol *C = &G.col[id];
 	    if (id == seen) {
 		C->np = k;
@@ -1284,7 +1275,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
 	    gcell C = union_cell(A, B);
 	    uintptr_t fk[2 * SMAXC];
 	    for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
-	    int seen = kf.n, cell = keyset_id(&kf, fk, C.nf);
+	    int seen = kf.n, cell = xtx_keyset_id(&kf, fk, C.nf);
 	    if (cell == seen) G.cell[cell] = C;
 	    int ns = A->ns;
 	    int *ids = G.id[q++] = (int *) xtx_alloc((size_t) ns * B->ns, sizeof(int));
@@ -1303,7 +1294,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
 			    k = 4;
 			}
 		    }
-		    int had = km.n, id = keyset_id(&km, key, k);
+		    int had = km.n, id = xtx_keyset_id(&km, key, k);
 		    if (id == had) {
 			gmoment *m = &G.m[id];
 			int a = cid[s][u], b = cid[t][v];

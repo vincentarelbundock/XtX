@@ -361,6 +361,19 @@ void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
 void xtx_core_term_intercept(sterm *T, int off);
 
+/* Ids of keys (sequences of integers) in order of first appearance. */
+typedef struct {
+    int n;
+    size_t mask;
+    int *slot;
+    xtx_len *start;
+    uintptr_t *keys;
+} xtx_keyset;
+
+/* Reserve space for count keys with a total of len words. */
+xtx_keyset xtx_keyset_new(xtx_len count, xtx_len len);
+int xtx_keyset_id(xtx_keyset *set, const uintptr_t *key, int len);
+
 /* Combined factor levels and numeric products of rows i0 .. i0 + nb - 1
    (F: nb ints; N: ns columns of BLOCK doubles). */
 void term_block(const sterm *T, xtx_len n, xtx_len i0, int nb, int *F, double *N);

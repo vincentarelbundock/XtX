@@ -194,11 +194,9 @@ static inline int next_moment(moment *m, const row_panel *x, const row_panel *y)
    unit multipliers but never permute numeric operands. The nonreference
    suffix of a complete partition is usable by a reduced operand. */
 typedef struct {
-    const partition *factor;
-    const double *u, *v;
     xtx_len offset;
     int full;
-} moment_key;
+} moment_slot;
 
 static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_len **slots,
                              double *logical, double *budget)
@@ -215,34 +213,41 @@ static xtx_len moment_layout(const row_panel *x, const row_panel *y, const xtx_l
     if (logical) *logical += 2.0*(m.next+saved);
     /* Bound metadata by the storage removed from one worker. In a
        numeric or non-overlapping product no table is needed. */
-    double bytes = entries*(double)sizeof(xtx_len)+2.0*vectors*sizeof(moment_key);
+    /* The key set uses at most four hash slots per key. */
+    double bytes = entries*(double)sizeof(xtx_len) +
+                   vectors*(double)(sizeof(moment_slot)+4*sizeof(int)+sizeof(xtx_len)+3*sizeof(uintptr_t)) +
+                   sizeof(xtx_len)+sizeof(uintptr_t);
     if (!vectors || bytes > *budget || bytes > 2.0*saved*sizeof(long double)) return m.next;
+    void *start = xtx_mark();
     xtx_len *offsets = xtx_alloc(entries,sizeof(*offsets));
-    *slots = offsets;
-    *budget -= entries*sizeof(*offsets);
     void *mark = xtx_mark();
-    size_t n = 2*(size_t)vectors;
-    moment_key *table = xtx_alloc(n,sizeof(*table));
-    memset(table,0,n*sizeof(*table));
-    xtx_len used = 0;
+    xtx_keyset keys = xtx_keyset_new(vectors,3*vectors);
+    moment_slot *table = xtx_alloc(vectors,sizeof(*table));
+    xtx_len used = 0, i = 0;
     m = first_moment(x,y,NULL);
     while (next_moment(&m,x,y)) {
         xtx_len pos = used;
         if (m.factor) {
             const double *u = m.a->value ? m.a->value : m.b->value;
             const double *v = m.a->value ? m.b->value : NULL;
-            size_t h = ((uintptr_t)m.factor + (uintptr_t)u + (uintptr_t)v) / sizeof(double) % n;
-            while (table[h].factor && (table[h].factor != m.factor || table[h].u != u || table[h].v != v))
-                h = (h+1)%n;
-            moment_key *key = table+h;
-            if (key->factor && key->full >= m.full)
-                pos = -1-(key->offset+key->full-m.full);
-            else *key = (moment_key){m.factor,u,v,used,m.full};
+            uintptr_t key[] = {(uintptr_t)m.factor, (uintptr_t)u, (uintptr_t)v};
+            int seen = keys.n;
+            int id = xtx_keyset_id(&keys,key,3);
+            moment_slot *slot = table+id;
+            if (id < seen && slot->full >= m.full)
+                pos = -1-(slot->offset+slot->full-m.full);
+            else *slot = (moment_slot){used,m.full};
         }
-        *offsets++ = pos;
+        offsets[i++] = pos;
         if (pos >= 0) used += m.size;
     }
-    xtx_release(mark);
+    if (used == m.next) {
+        xtx_release(start);
+    } else {
+        xtx_release(mark);
+        *slots = offsets;
+        *budget -= entries*sizeof(*offsets);
+    }
     return used;
 }
 
@@ -254,6 +259,19 @@ static inline void add_term(long double *total, long double *error, long double 
     long double x = *total, sum = x+v;
     *error += fabsl(x) >= fabsl(v) ? (x-sum)+v : (v-sum)+x;
     *total = sum;
+}
+
+/* Some platforms give long double no extra exponent range. Recover
+   the exponents before the next factor can magnify a subnormal product
+   or bring an overflowing intermediate back into range. */
+static inline long double wide_product(double w, double x, double y)
+{
+    long double wx = (long double)w*x;
+#if LDBL_MAX_EXP < 3 * DBL_MAX_EXP || LDBL_MIN_EXP > 3 * (DBL_MIN_EXP - DBL_MANT_DIG)
+    if (w && x && (!isfinite(wx) || fabsl(wx) < LDBL_MIN))
+        return xtx_weighted_entry(w,x,y);
+#endif
+    return wx*y;
 }
 
 /* Unit indicators add the original double without multiplication.
@@ -498,7 +516,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
             } else {
                 long double sum = *dst, correction = *error;
                 for (int i = 0; i < m; i++)
-                    add_term(&sum,&correction,(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
+                    add_term(&sum,&correction,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
                 *dst = sum;
                 *error = correction;
             }
@@ -508,7 +526,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
                 int k = idx[i]+cell.full;
                 if (k < 0) continue;
                 if (simple) add_weight(dst+k,w[i]);
-                else add_term(dst+k,error+k,(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
+                else add_term(dst+k,error+k,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
             }
         } else {
             xtx_len rows = cell_width(a);
@@ -517,7 +535,7 @@ static ROW_INLINE int column_product(const row_panel *x, const row_panel *y,
                 if (l < 0 || r < 0) continue;
                 xtx_len k = l+rows*r;
                 if (simple) add_weight(dst+k,w[i]);
-                else add_term(dst+k,error+k,(long double)w[i]*(u ? u[i] : 1)*(v ? v[i] : 1));
+                else add_term(dst+k,error+k,wide_product(w[i],u ? u[i] : 1,v ? v[i] : 1));
             }
         }
         if (simple && last) for (xtx_len i = 0; i < cell.size; i++) {
@@ -814,13 +832,13 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 int g = p->codes ? p->codes[at+i] : 0;
                 long double *dst = acc + p->offset[k] + stride*g;
                 xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
-                long double w = v[r[3]][i];
+                double w = v[r[3]][i];
                 for (int j = 0; j < y->count[b < 0 ? 0 : i]; j++) {
                     xtx_len col = width*y->index[yi+j];
                     for (int t = 0; t < x->count[a < 0 ? 0 : i]; t++) {
                         if (a == b && t > j) break;
                         long double *cell = dst+col+x->index[xi+t];
-                        add_term(cell,cell+stride*p->groups,w*x->value[xi+t]*y->value[yi+j]);
+                        add_term(cell,cell+stride*p->groups,wide_product(w,x->value[xi+t],y->value[yi+j]));
                     }
                 }
             }
@@ -874,7 +892,7 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
         long double scale = 0;
         if (gram && (!w || gram[j+j*p] >= n * DBL_MIN)) scale = gram[j+j*p];
         else for (xtx_len i = 0; i < n; i++)
-            scale += (w ? (long double)fabs(w[i]) : 1)*x[i]*x[i];
+            scale += wide_product(w ? fabs(w[i]) : 1,x[i],x[i]);
         norm[j] = sqrtl(scale);
     }
     return norm;
@@ -895,7 +913,7 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
         const double *x = a->matrix+k*n, *y = b->matrix+j*n;
         long double sum = 0, error = 0;
         for (xtx_len i = 0; i < n; i++)
-            add_term(&sum,&error,(w ? (long double)w[i] : 1)*x[i]*y[i]);
+            add_term(&sum,&error,wide_product(w ? w[i] : 1,x[i],y[i]));
         *cell = (double)(sum+error);
         if (a == b) out[j+k*a->p] = *cell;
     }
