@@ -280,7 +280,7 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
                             return None
                         component = builder.numeric(ev.expr, columns, variant=tuple(names), names=names,
                                                     expr=ev.expr, dtypes=[_dtype(v) for v in encoded.values()],
-                                                    copy=True)
+                                                    owned=True)
                 else:
                     return None
                 comps.append(component)

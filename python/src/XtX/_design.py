@@ -12,7 +12,7 @@ from . import _core, _ops, _rows
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, floats, length_error, unwrap
 from ._optional import F, pd
 from ._options import n_threads
-from ._structure import Structure
+from ._structure import Structure, _byte_backed, _immutable
 
 
 def _vector(v: Any, n: int, what: str) -> np.ndarray:
@@ -326,14 +326,6 @@ class _LocalMatrix(MatrixProtocol):
         return _subset(self, cols)
 
 
-def _immutable(a):
-    """Column-major storage whose entire exported base chain is read-only."""
-    a = np.asarray(a)
-    if a.dtype.hasobject:
-        raise TypeError("Expected numeric storage.")
-    return np.ndarray(a.shape, dtype=a.dtype, buffer=a.tobytes(order="F"), order="F")
-
-
 class Design(_LocalMatrix):
     """A model matrix, described by its terms instead of stored.
 
@@ -513,7 +505,7 @@ class Design(_LocalMatrix):
                 return self._dense.view()
             # Give exported arrays their own shape and strides, including
             # the base object. Only the immutable bytes need to be shared.
-            return np.ndarray(self.shape, dtype=self._dense.dtype, buffer=self._dense.base, order="F")
+            return _immutable(self._dense)
         return super().__array__(dtype, copy)
 
     def to_formulaic(self, output: str | None = None) -> Any:
@@ -784,7 +776,7 @@ class Design(_LocalMatrix):
                 return replace(c, codes=codes[c.var])
             key = (c.var, tuple(c.names))
             if key not in values:
-                values[key] = np.asfortranarray(c.values[rows])
+                values[key] = c.values[rows]
             return replace(c, values=values[key], borrowed=False)
 
         out = Design(structure=S.map_components(gather, n=len(rows), index=index))
@@ -931,8 +923,9 @@ def from_array(X: Any, *, names: Any = None) -> Any:
         names = [str(nm) for nm in names]
         if len(names) != A.shape[1]:
             raise ValueError(f"`names` must have one name per column: {A.shape[1]}, not {len(names)}.")
-    # Borrow a compatible matrix by value only. A view isolates its metadata.
-    if A.flags.f_contiguous and A.flags.aligned and not isinstance(X, (list, tuple)) and (
+    # Immutable arrays can share their bytes with private shape metadata.
+    # Borrow other compatible inputs for the duration of each operation.
+    if not _byte_backed(A) and A.flags.f_contiguous and A.flags.aligned and not isinstance(X, (list, tuple)) and (
             not isinstance(X, np.ndarray) or np.may_share_memory(A, X)):
         return Design(dense=A.view(), names=names)
     return Design._owned_dense(A, names=names)

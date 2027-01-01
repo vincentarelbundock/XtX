@@ -569,17 +569,29 @@ def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
             np.testing.assert_allclose(result[name], reference[name], rtol=1e-12, atol=1e-14)
 
 
-def test_explicit_snapshot_detaches_the_source_design():
+def test_explicit_snapshot_reuses_immutable_design_columns(monkeypatch):
+    from XtX import _core
+
     def total(X, b):
         return dict(value=np.sum(X @ b))
 
     X = XtX.from_blocks([dict(names=["a", "b"], values=[[1., 2.], [3., 4.]])], n=2)
     assert X._owns_storage() and X.structured
+    first = design_prepare(total, X)
+
+    def unexpected(*args):
+        pytest.fail("copied or revalidated immutable storage")
+
+    for name in ("Design", "struct_ok", "prepare_dense"):
+        monkeypatch.setattr(_core, name, unexpected)
     owned = design_own(X)
-    # Even an in-place change to the original design's internal buffer
-    # must not reach the separate snapshot.
-    X._structure.terms[0].components[0].values[:] = 0.
-    assert design_prepare(total, owned)(b=[1., 1.])["value"] == 10.
+    a = X._structure.terms[0].components[0].values
+    assert type(a.base) is bytes
+    with pytest.raises(ValueError):
+        a[:] = 0.
+    with pytest.raises(ValueError):
+        a.setflags(write=True)
+    assert design_prepare(total, owned)(b=[1., 1.])["value"] == first(b=[1., 1.])["value"] == 10.
 
 
 def test_owned_rows_validate_fixed_shape_and_binding_names():
@@ -913,9 +925,10 @@ def test_owned_factors_share_the_validated_core(monkeypatch):
     monkeypatch.setattr(_core, "struct_ok", unexpected)
     monkeypatch.setattr(_core, "Design", unexpected)
     step = design_prepare(total, X)
+    captured = design_prepare(total, design_own(X))
     frame["f"] = "a"
     del X
-    assert step(b=[1., 2.])["value"] == 5.
+    assert step(b=[1., 2.])["value"] == captured(b=[1., 2.])["value"] == 5.
 
 
 @pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52 or np.finfo(np.longdouble).maxexp <= 1024,

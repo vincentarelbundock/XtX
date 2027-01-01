@@ -402,9 +402,9 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     * When the squares of the entries overflow or underflow, the columns
       are rescaled by powers of two, an exact scaling undone in the
       results. R falls back to the dense ``qr()`` of the matrix.
-    * A design made from a float64 Fortran-ordered array (or a view of a
-      data frame's values) shares it, without a copy; ``qr()`` then copies
-      it, so that later changes to the array do not reach the results.
+    * ``qr()`` shares immutable design buffers and copies borrowed values,
+      including row scales. Changes to the original arrays after
+      factorization leave the results unchanged.
     * Non-finite entries are an error, as in R. There is no complete ``Q``:
       ``Q()`` is ``n x rank``, ``qty()`` returns the first ``rank`` entries
       and ``qy()`` takes ``rank`` values. Signs of ``R``, ``Q`` and ``qty()``

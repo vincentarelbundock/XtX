@@ -10,6 +10,21 @@ from typing import Any
 import numpy as np
 
 
+def _byte_backed(a):
+    # A read-only view of mutable data still has a writable sibling.
+    return (type(a) is np.ndarray and type(a.base) is bytes and len(a.base) == a.nbytes
+            and a.flags.f_contiguous and a.flags.aligned and not a.flags.writeable)
+
+
+def _immutable(a):
+    """Keep column-major values in immutable bytes with independent shape and strides."""
+    a = np.asarray(a)
+    if a.dtype.hasobject:
+        raise TypeError("Expected numeric storage.")
+    data = a.base if _byte_backed(a) else a.tobytes(order="F")
+    return np.ndarray(a.shape, dtype=a.dtype, buffer=data, order="F")
+
+
 @dataclass
 class Component:
     """One component of a term: a categorical factor or a numeric factor."""
@@ -126,7 +141,26 @@ class Structure:
     borrowed: bool = field(init=False)
 
     def __post_init__(self):
-        self.borrowed = any(c.borrowed for t in self.terms for c in t.components)
+        # Seal each private buffer once, even for terms sharing only some
+        # of their components. Row gathers and stacked batches enter here too.
+        copies = {}
+        self.borrowed = False
+        for t in self.terms:
+            for c in t.components:
+                if c.borrowed:
+                    self.borrowed = True
+                    continue
+                for name in ("values", "codes", "cmap", "contrast"):
+                    a = getattr(c, name)
+                    if a is not None and not _byte_backed(a):
+                        if id(a) not in copies:
+                            copies[id(a)] = _immutable(a)
+                        setattr(c, name, copies[id(a)])
+
+    def __setstate__(self, state):
+        # Pickling an array need not preserve its immutable backing.
+        self.__dict__.update(state)
+        self.__post_init__()
 
     def map_components(self, transform, **metadata):
         """Preserve components shared across several terms."""
@@ -175,21 +209,21 @@ class Builder:
         self._components[key, variant] = c
         return c
 
-    def numeric(self, key, columns, *, variant=None, names=None, expr=None, dtypes=None, copy=False, owned=False):
+    def numeric(self, key, columns, *, variant=None, names=None, expr=None, dtypes=None, owned=False):
         if names is None:
             names = [""] * len(columns)
         if len(columns) != len(names) or any(a.shape != (self.n,) for a in columns):
             raise ValueError("Expected one numeric vector per component column.")
         borrowed = False
-        if len(columns) == 1 and not copy:
+        if len(columns) == 1 and not owned:
             # Match the native descriptor's alignment requirement. Otherwise
             # its cached aligned copy could disagree with the borrowed values.
             values = np.require(columns[0][:, None], dtype=np.float64, requirements=["F", "A"])
-            borrowed = not owned and np.may_share_memory(values, columns[0])
+            borrowed = np.may_share_memory(values, columns[0])
         else:
-            values = np.empty((self.n, len(columns)), dtype=np.float64, order="F")
-            for j, column in enumerate(columns):
-                values[:, j] = column
+            # Pack straight into the permanent column-major buffer.
+            data = b"".join(np.ascontiguousarray(col, dtype=np.float64) for col in columns)
+            values = np.ndarray((self.n, len(columns)), dtype=np.float64, buffer=data, order="F")
         return self._register(key, variant, "n", names, expr, dtypes, values=values, borrowed=borrowed)
 
     def factor(self, key, codes, names, *, variant=None, expr=None, dtypes=None, levels=None,

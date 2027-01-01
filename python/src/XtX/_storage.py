@@ -5,8 +5,9 @@ from dataclasses import replace
 import numpy as np
 
 from . import _core
-from ._design import Design, _immutable
+from ._design import Design
 from ._numpy import unwrap
+from ._structure import _immutable
 
 
 def _freeze(a):
@@ -22,11 +23,11 @@ def _view(a):
     return a.__array_interface__["data"][0], a.dtype, a.shape, a.strides
 
 
-def freeze_design(x, *, private=False, copies=None):
+def freeze_design(x, *, copies=None):
     """Capture the values needed by a QR, a row operator or a bound function.
 
-    Reuse private columns. Explicit ownership also detaches from the source
-    design's own arrays. Share only identical views across terms or operands.
+    Reuse immutable columns. Copy borrowed values once per distinct view
+    across terms and operands.
     """
     from ._algebra import DesignColumns, DesignCombination
 
@@ -42,18 +43,18 @@ def freeze_design(x, *, private=False, copies=None):
         return copies[key]
 
     def component(c):
-        if not private and not c.borrowed:
+        if not c.borrowed:
             return c
         return replace(c, values=capture(c.values), codes=capture(c.codes),
                        cmap=capture(c.cmap), contrast=capture(c.contrast), borrowed=False)
 
     if isinstance(x, DesignColumns):
-        return DesignColumns(freeze_design(x._parent, private=private, copies=copies), x._cols)
+        return DesignColumns(freeze_design(x._parent, copies=copies), x._cols)
     if isinstance(x, DesignCombination):
-        parts = [(freeze_design(d, private=private, copies=copies), capture(s)) for d, s in x._parts]
+        parts = [(freeze_design(d, copies=copies), capture(s)) for d, s in x._parts]
         return DesignCombination(parts, capture(x._outer), _checked=True)
 
-    if not private and x._owns_storage():
+    if x._owns_storage():
         if x._scale is None:
             return x
         out = x._unscaled()
@@ -80,10 +81,9 @@ def _dense_snapshot(x, copies):
     return copies[key]
 
 
-def _snapshot(X, *, private=False, copies=None):
+def _snapshot(X, *, copies):
     """Validated native descriptor, row count and width. Retain no source frame."""
     x = unwrap(X)
-    copies = {} if copies is None else copies
     if isinstance(x, np.ndarray):
         return _dense_snapshot(x, copies), *x.shape
     if not isinstance(x, Design) or x._scale is not None:
@@ -91,18 +91,17 @@ def _snapshot(X, *, private=False, copies=None):
     if not x.n or not x.p:
         raise ValueError("X must have at least one row and one column.")
 
-    # A single numeric block can use the dense range limits even when
-    # regrouping would be unsafe. The capsule freezes borrowed data itself.
+    # A single numeric term is a dense block. Its native handle validates
+    # the dense range once and retains immutable bytes without a value copy.
     matrix = x._matrix_view()
-    if matrix is not None and (private or not x._owns_storage() or not x.structured):
-        handle = (_dense_snapshot(matrix, copies) if private else
-                  x._owned_cache("prepared_dense", _dense_snapshot, matrix, copies))
-        if x._dense is not None and x._owns_storage() and not private:
+    if matrix is not None:
+        handle = x._owned_cache("prepared_dense", _dense_snapshot, matrix, copies)
+        if x._dense is not None and x._owns_storage():
             # The native capsule has already checked both properties.
             x._cache["bounded"] = x._cache["finite"] = True
         return handle, x.n, x.p
 
-    frozen = freeze_design(x, private=private, copies=copies)
+    frozen = freeze_design(x, copies=copies)
     if not frozen.structured:
         raise ValueError("Unsupported structured design layout or product range.")
     return frozen._core_design(), frozen.n, frozen.p

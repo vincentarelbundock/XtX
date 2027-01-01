@@ -405,7 +405,7 @@ class _OwnedRows:
                 self.__anchor = matrices[0]
             else:
                 copies = {}
-                matrices, counts, widths = zip(*(_snapshot(x, private=local, copies=copies) for x in matrices))
+                matrices, counts, widths = zip(*(_snapshot(x, copies=copies) for x in matrices))
                 self.__widths = dict(zip(names, widths))
                 if len(set(counts)) != 1:
                     raise ValueError("All designs must have the same number of rows.")
@@ -508,6 +508,7 @@ def design_own(X, fixed=None):
 
     Supply a numeric matrix, a local design or a mapping of names to them.
     Optional fixed inputs map names to numeric vectors of the same length.
+    Immutable design columns are shared. Borrowed arrays are copied once.
     Pass the result as ``X`` to :func:`design_prepare` or a compiled plan's
     ``bind`` method. Each binding uses all saved inputs and may supply
     additional fixed columns with distinct names. Grouping is set at bind time.
