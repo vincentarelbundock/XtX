@@ -85,25 +85,18 @@ static void selection_checks(void)
     }
 }
 
-static void primitives(void)
+static void row_maps(void)
 {
-    const int types[] = {XTX_VALUE_DESIGN, XTX_VALUE_VECTOR, XTX_VALUE_DESIGN};
-    const struct { const char *name; int left, right, op; } expected[] = {
-        {"gram",0,0,XTX_EXPR_ONE}, {"cross",0,1,XTX_EXPR_ONE},
-        {"project",XTX_ROW_OUTPUT,-1,XTX_EXPR_ETA}, {"quadratic",XTX_ROW_OUTPUT,-1,XTX_EXPR_QUAD},
-        {"transpose",0,-1,XTX_EXPR_INPUT}, {"weighted",0,0,XTX_EXPR_INPUT}, {"mixed",0,1,XTX_EXPR_INPUT}
-    };
+    const int graph[] = {XTX_OP_PRODUCT,-1,-2, XTX_OP_MAP,0,
+                         XTX_OP_QUADRATIC,-1,-3, XTX_OP_MAP,2};
     int out[XTX_PROGRAM_SIZE];
-    for (int i = 0; i < LEN(expected); i++) {
-        assert(xtx_primitive_name(i) && !strcmp(expected[i].name,xtx_primitive_name(i)));
-        rows r = decode(out,xtx_primitive_code(i,out),LEN(types),types);
-        assert(r.nr == 1 && r.nodes == 1 && r.ops[0] == expected[i].op);
-        assert(r.results[1] == expected[i].left && r.results[2] == expected[i].right);
-        assert(r.designs[0] == -1 && (r.nd == 1 || r.designs[1] == -3));
-        assert(r.nc == (r.ops[0] != XTX_EXPR_ONE) && (!r.nc || r.columns[0] == -2));
+    rows r = prepare(LEN(graph),graph,0,out);
+    assert(r.nd == 1 && r.nc == 2 && r.nr == 2 && r.nodes == 2);
+    assert(r.ops[0] == XTX_EXPR_ETA && r.ops[3] == XTX_EXPR_QUAD);
+    for (int i = 0; i < r.nr; i++) {
+        const int *record = r.results+i*XTX_RESULT_WORDS;
+        assert(record[1] == XTX_ROW_OUTPUT && record[2] == -1 && record[3] == i);
     }
-    assert(!xtx_primitive_code(-1,out) && !xtx_primitive_code(LEN(expected),out));
-    assert(!xtx_primitive_code(0,NULL));
 }
 
 static void repeated_checks(void)
@@ -230,7 +223,7 @@ static int mutate(void)
     assert(check(size,graph,recycle) == 3);
 
     const int changes[] = {INT_MIN,INT_MAX,-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,
-                           XTX_OP_SUM,XTX_OP_CROSS,XTX_OP_MAP,XTX_OP_PRODUCT,XTX_OP_COLUMN,
+                           XTX_OP_SUM,XTX_OP_CROSS,XTX_OP_MAP,XTX_OP_PRODUCT,XTX_OP_QUADRATIC,XTX_OP_COLUMN,
                            XTX_EXPR_LT,XTX_EXPR_ADD,XTX_EXPR_NEG,XTX_EXPR_MAXIMUM};
     int edits = 1 + draw(5);
     for (int i = 0; i < edits; i++) {
@@ -246,7 +239,7 @@ int main(int argc, char **argv)
     long graphs = argc > 1 ? strtol(argv[1],NULL,10) : 20000;
     seed = argc > 2 ? (unsigned)strtoul(argv[2],NULL,10) : 43;
     fprintf(stderr,"Closed row compiler: %ld graphs, seed %u\n",graphs,seed);
-    primitives();
+    row_maps();
     selection_checks();
     repeated_checks();
     rectangular_checks();
