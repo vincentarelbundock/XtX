@@ -68,8 +68,14 @@ def test_explicit_group_order_complete_domain_and_row_gather():
     with pytest.raises(ValueError, match="row per group"):
         XtX.from_blocks([dict(names=["z"], encoding=[[1.], [2.]], codes=g)], n=4)
     unmatched = XtX.design_groups(x, np.array([3, 1, 3, 1]), levels={"g": [1]})
+    block = [dict(names=["one"], codes=unmatched)]
     with pytest.raises(ValueError, match="without a group"):
-        XtX.from_blocks([dict(names=["one"], codes=unmatched)], n=4)
+        XtX.from_blocks(block, n=4)
+    with pytest.raises(ValueError, match="without a group"):
+        XtX.from_blocks(block, valid=[False, True, True, True])
+    filtered = XtX.from_blocks(block, valid=[False, True, False, True])
+    assert filtered.index.tolist() == ["b", "d"]
+    np.testing.assert_array_equal(np.asarray(filtered), np.ones((2, 1)))
 
 
 @pytest.mark.parametrize("block", [
@@ -255,3 +261,87 @@ def test_prepared_stack_detaches_borrowed_inputs():
     result = step(w=w)
     for key in expected:
         np.testing.assert_array_equal(result[key], expected[key])
+
+
+def test_generated_positions_track_the_source_but_are_not_labels():
+    from XtX._storage import freeze_design
+
+    x = np.arange(4.)
+    source = XtX.from_array(x[:, None])
+    g = XtX.design_groups(source, [0, 1, 0, 1])
+    first = XtX.from_blocks([dict(names=["a"], codes=g)], valid=[True, False, True, False])
+    rows = [0, 2]
+    sub = XtX.design_groups(source[rows], [0, 0])
+    second = XtX.from_blocks([dict(names=["b"], codes=sub, values=[x[rows]])], n=2)
+    labeled = pd.Series([1., 2.], index=["u", "v"])
+    for d in (first, second, freeze_design(second), pickle.loads(pickle.dumps(second))):
+        np.testing.assert_array_equal(d.index, rows)
+        combined = XtX.column_stack([first, d, labeled])
+        assert combined.index.equals(labeled.index)
+        gathered = d[[1, 0, 1]]
+        np.testing.assert_array_equal(gathered.index, [2, 0, 2])
+        XtX.column_stack([gathered, labeled.iloc[[1, 0, 1]]])
+        with pytest.raises(ValueError, match="same rows"):
+            XtX.column_stack([d, source[rows[::-1]]])
+    second.index = np.array(["v", "u"])
+    for d in (second, freeze_design(second), pickle.loads(pickle.dumps(second))):
+        with pytest.raises(ValueError, match="row indexes"):
+            XtX.column_stack([d, labeled])
+
+
+def test_direct_row_operands_validate_known_labels():
+    values = pd.Series([1., 2., 3.], index=list("abc"))
+    d = XtX.from_array(values.to_frame())
+    bad = values.iloc[::-1]
+    group = XtX.design_groups(d, [1, 1, 1])
+    for call in (lambda: d * bad, lambda: d / bad, lambda: d.T @ bad,
+                 lambda: d.sum(weights=bad), lambda: d.mean(weights=bad),
+                 lambda: d.crossprod(weights=bad), lambda: d.crossprod(d * bad, by=group),
+                 lambda: d.crossprod(XtX.from_array(bad.to_frame()))):
+        with pytest.raises(ValueError, match="row indexes"):
+            call()
+    with pytest.raises(ValueError, match="same rows"):
+        d.T @ d[::-1]
+    np.testing.assert_array_equal(d.T @ values, [14.])
+    np.testing.assert_array_equal(d.T @ bad.to_numpy(), [10.])
+    np.testing.assert_array_equal(d.crossprod(d * values, by=group), [[[36.]]])
+    raw = XtX.from_array(np.arange(6.).reshape(3, 2))
+    for view in (raw, raw[:, [1]], raw + raw):
+        with pytest.raises(ValueError, match="row indexes"):
+            d.crossprod(view * bad)
+        with pytest.raises(ValueError, match="row indexes"):
+            view.crossprod(view / bad, by=group)
+
+
+def test_selected_stack_omits_unused_scaled_terms_and_rebases_repeats(monkeypatch):
+    x = np.arange(6.)
+    codes = np.array([0, 1, 2, 0, 1, 2])
+    d = XtX.from_blocks([dict(names=["x"], values=[x]),
+                         dict(names=["a", "b", "c"], codes=codes, values=[x]),
+                         dict(names=["unused"], values=[x + 100.])], n=6)
+    z = np.ones(6)
+    scaled = d * (x + 1.)
+    with monkeypatch.context() as guard:
+        def fail(*args, **kwargs):
+            pytest.fail("A discarded interaction was expanded")
+
+        guard.setattr(XtX.Design, "to_numpy", fail)
+        simple = XtX.column_stack([scaled[:, [0]], z])
+    assert simple.columns[0] == "x" and simple.p == 2
+    columns = [3, 0, 3, 1]
+    out = XtX.column_stack([scaled[:, columns], z])
+    assert out._parent.p == 4  # x, two retained interaction columns, z
+    ref = np.column_stack([np.asarray(scaled)[:, columns], z])
+    np.testing.assert_array_equal(np.asarray(out), ref)
+    np.testing.assert_array_equal(out.crossprod(), ref.T @ ref)
+
+
+def test_weighted_group_fallback_preserves_cancellation_and_implicit_zeros(monkeypatch):
+    from XtX import _plan
+
+    d = XtX.from_blocks([dict(names=["x"], values=[[2.**54, 1., -2.**54]]),
+                         dict(names=["b"], codes=[0, 1, 1], positions=[1])], n=3)
+    monkeypatch.setattr(_plan, "primitive", lambda *args, **kwargs: None)
+    for weights, expected in ((np.ones(3), [[1., 2.]]), ([np.inf, 1., 1.], [[np.inf, np.nan]])):
+        result = XtX.design_statistic(d, "sum", by=[0, 0, 0], weights=weights)
+        np.testing.assert_array_equal(result.values, expected)

@@ -485,7 +485,6 @@ class FormulaicMaterializer(FormulaMaterializer):
         S = _structure(self, native, drop_rows)
         D = self._dense(native, drop_rows) if S is None else Design(structure=S)
         D._row_origin = self._row_origin
-        D._row_selection = self.kept(drop_rows)
         return DesignMatrix(D, spec=D.model_spec)
 
     def _own(self, spec: ModelSpec) -> ModelSpec:

@@ -52,11 +52,13 @@ def freeze_design(x, *, copies=None):
         out = x._unscaled()
     elif x._structure is not None:
         out = Design(structure=x._structure.map_buffers(
-            lambda b: capture(b.array) if b.borrowed else b.array, data=None, kept=None, context=None))
+            lambda b: capture(b.array) if b.borrowed else b.array, index=x.index, data=None, kept=None, context=None))
         out._row_origin = x._row_origin
         out._row_selection = x._row_selection
         out._row_source = x._row_source
         out._other_orders = x._other_orders
+        if x.index is not None and x.index is x._positions:
+            out._positions = out.index
     else:
         out = x._unscaled()
         out._dense = capture(x._dense)

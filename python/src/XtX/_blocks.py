@@ -76,7 +76,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
 
     * ``values``: a sequence of numeric vectors, one per numeric column.
     * ``codes``: one nonnegative integer per row identifying its level,
-      or a local :class:`Groups` whose rows all have a group. Supplying
+      or a local :class:`Groups` whose retained rows all have a group. Supplying
       a grouping reuses its membership and level order.
     * ``encoding``: a numeric matrix with one row per level, indexed
       by the zero-based codes or by group order. Use this in place of
@@ -198,7 +198,10 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             codes._check_rows(n, orders)
             if extent is not None and codes.G != extent:
                 raise ValueError(f"`blocks[{k}]`: `encoding` must have one row per group.")
-            code_key = ("groups", register(codes._sum_codes(), "iu", "`codes` must hold one integer"), codes.G)
+            raw = codes._sum_codes() if len(index) == n else codes.codes
+            code_key = ("groups", register(raw, "iu", "`codes` must hold one integer"), codes.G)
+            if len(index) != n and code_key not in domains and kept(code_key[1]).min(initial=1) < 1:
+                raise ValueError("The retained rows include observations without a group.")
             extent = codes.G
             if codes not in grouped:
                 grouped.add(codes)
@@ -256,9 +259,16 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             end = start + len(levels) * len(indices)
             builder.add(list(labels[start:end]), parts)
             start = end
-    result = Design(structure=builder.finish(index=index))
+    result = Design(structure=builder.finish(index=None))
     if orders:
         result._inherit_orders(orders, index if len(index) != n else None)
+    if len(index) != n and result._row_selection is None:
+        result._row_selection = _immutable(index)
+    if result.index is None:
+        # A grouping may have been made on an earlier gather. Keep
+        # positions in that original design, without inventing labels.
+        positions = index if result._row_selection is None else result._row_selection
+        result.index = result._structure.index = result._positions = _immutable(positions)
     return result
 
 
@@ -279,37 +289,69 @@ def _numeric(a, names, *, owned=False):
     return Component("n", 0, "", names, values=a, borrowed=not owned, dtypes=[a.dtype] * len(names))
 
 
-def _parts(d, scale):
-    """Use the same product order as the source matrix, including outer scales."""
+def _parts(d, scale, columns):
+    """Keep only contributing terms. Return their local column selection in caller order."""
     if d._structure is None:
         terms = [Term(0, d.columns, [_numeric(d._dense, d.columns, owned=not d._shared)])] if d.p else []
     else:
         terms = d._structure.terms
-    if scale is None:
-        yield from terms
-        return
+    if columns is None:
+        if scale is None:
+            return terms, None
+        positions = [None] * len(terms)
+    else:
+        # Narrow before freezing or resolving any mixed scaled term.
+        # The inverse restores repeats and order after rebasing the slots.
+        unique, inverse = np.unique(columns, return_inverse=True)
+        ends = np.searchsorted(unique, [0] + [t.off + t.count for t in terms])
+        active, positions = [], []
+        for t, lo, hi in zip(terms, ends, ends[1:]):
+            if lo != hi:
+                active.append(t)
+                positions.append(unique[lo:hi] - t.off)
+        terms = active
+
     # Formulaic multiplies multi-column and scalar components separately.
     # Appending a scalar to a mixed term could change the rounded value
     # or make an implicit zero multiply an overflow. Resolve only that
     # term, in its original order, before applying the row multiplier.
-    resolve = [len(t.components) >= 31 or  # SMAXC - 1 in the core
-               len({len(c.names) == 1 for c in t.components}) > 1 for t in terms]
+    resolve = [scale is not None and (len(t.components) >= 31 or  # SMAXC - 1 in the core
+               len({len(c.names) == 1 for c in t.components}) > 1) for t in terms]
     if any(resolve):
-        # All terms of this operand must observe the same input values.
-        # Never mix a saved interaction with a live copy of its main effect.
+        # All retained terms of this operand must observe the same
+        # input values, including main effects of a saved interaction.
         from ._storage import freeze_design
 
+        if len(terms) != len(d._structure.terms):
+            kept, names = [], []
+            for t in terms:
+                kept.append(replace(t, off=len(names)))
+                names.extend(t.names)
+            d = Design(structure=replace(d._structure, terms=kept, names=names, spec=None))
+            d._scale = scale
         d = freeze_design(d)
         terms, scale = d._structure.terms, d._scale
-    multiplier = _numeric(_column(scale), [""])
-    for t, dense in zip(terms, resolve):
+    multiplier = _numeric(_column(scale), [""]) if scale is not None else None
+    parts, offsets, width = [], [], 0
+    for t, dense, keep in zip(terms, resolve, positions):
         if dense:
             block = replace(d._structure, terms=[replace(t, off=0)], names=t.names, spec=None)
-            a = Design(structure=block).to_numpy()
+            matrix = Design(structure=block)
+            if keep is not None and len(keep) != t.count:
+                matrix = matrix[:, keep]
+                keep = np.arange(len(keep))
+            a = matrix.to_numpy()
             a *= scale[:, None]
-            yield Term(t.off, t.names, [_numeric(a, t.names, owned=True)])
-        else:
-            yield Term(t.off, t.names, [*t.components, multiplier])
+            t = Term(0, matrix.columns, [_numeric(a, matrix.columns, owned=True)])
+        elif multiplier is not None:
+            t = Term(t.off, t.names, [*t.components, multiplier])
+        if keep is not None:
+            offsets.append(width + keep)
+        parts.append(t)
+        width += t.count
+    if offsets:
+        columns = np.concatenate(offsets)[inverse]
+    return parts, columns
 
 
 def _column_stack(xs):
@@ -338,7 +380,7 @@ def _column_stack(xs):
             if parent.n != n:
                 raise ValueError("Every block must have the same number of rows.")
             columns = x._cols if x is not parent else None
-            parts = _parts(parent, None if common is not None else parent._scale)
+            parts, columns = _parts(parent, None if common is not None else parent._scale, columns)
         else:
             # A sum of designs has no product decomposition. Resolve only
             # that operand, leaving every other input in its own layout.

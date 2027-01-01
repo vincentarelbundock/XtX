@@ -41,9 +41,22 @@ def _as_coefficients(B: Any, p: int) -> tuple[np.ndarray, bool]:
     return b[:, None] if b.ndim == 1 else b, b.ndim == 1
 
 
-def _as_weights(w: Any, n: int) -> np.ndarray | None:
+def _check_labels(x, values):
+    """Check known observation labels before conversion discards them."""
+    index = getattr(values, "index", None)
+    if index is not None and not callable(index) and len(index) == x.n:
+        from ._groups import _check_orders, _row_orders
+
+        _check_orders(_row_orders(x) + _row_orders(values), x.n)
+        return index
+    return None
+
+
+def _as_weights(w: Any, n: int, x=None) -> np.ndarray | None:
     if w is None:
         return None
+    if x is not None:
+        _check_labels(x, w)
     a = np.ascontiguousarray(as_row_scale(w, n, "`weights`"))
     if a.shape != (n,):
         raise length_error("`weights` must have one value", n, a)
@@ -51,19 +64,6 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
 
 
 _OUTPUTS = ("pandas", "numpy", "sparse", "narwhals")
-
-
-def _weight_total(w, codes=None, G=1):
-    """Sum signed weights with the same checked transpose as a weighted column."""
-    from ._plan import primitive_matrices
-
-    if not w.size:
-        return 0.0 if codes is None else np.zeros(G)
-    groups = () if codes is None else (codes, int(G))
-    total = primitive_matrices((w[:, None],), "transpose", 1.0, n_threads(), groups)
-    if total is None:
-        total = _rows.crossprod(from_array(w[:, None]), np.ones((len(w), 1)), codes, G).T
-    return total.ravel()[0] if codes is None else total.ravel()
 
 
 def _reduction_axis(axis, weights):
@@ -209,7 +209,7 @@ class _LocalMatrix(MatrixProtocol):
         :func:`design_statistic`."""
         if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
-        return self._column_sums(_as_weights(weights, self.n))
+        return self._column_sums(_as_weights(weights, self.n, self))
 
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1). For the means of each group, see
@@ -218,8 +218,10 @@ class _LocalMatrix(MatrixProtocol):
             return self.sum(axis=1) / self.p
         if weights is None:
             return self.sum() / self.n
-        w = _as_weights(weights, self.n)
-        return self._column_sums(w) / _weight_total(w)
+        from ._groups import _array_totals
+
+        w = _as_weights(weights, self.n, self)
+        return self._column_sums(w) / _array_totals(w)
 
     def __getitem__(self, i: Any) -> Any:
         """Select rows, as numpy does: ``D[i]`` is the design of the rows
@@ -268,16 +270,19 @@ class _LocalMatrix(MatrixProtocol):
             i = slice(None)
         return self._take_rows(_row_positions(i, self.n))
 
-    def _scale_vector(self, s: Any) -> np.ndarray:
+    def _scale_vector(self, s: Any, divide: bool) -> tuple[np.ndarray, Any]:
         if isinstance(s, _LocalMatrix):
             raise ValueError("`*` and `/` between two designs are not supported.")
+        index = _check_labels(self, s)
         a = as_row_scale(s, self.n)
         if a.ndim > 1 or a.size not in (1, self.n):
             raise length_error("A design can only be scaled by a number, or by one value", self.n, a)
         a = a.reshape(-1)
+        if divide:
+            a = 1.0 / a
         if a.size == 1:
             a = np.full(self.n, a[0])
-        return a
+        return a, index
 
     def __mul__(self, s: Any) -> Any:
         """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
@@ -290,11 +295,9 @@ class _LocalMatrix(MatrixProtocol):
 
     def __truediv__(self, s: Any) -> Any:
         """Divide by a row scale, or entrywise for a matrix of the same shape."""
-        if isinstance(s, _LocalMatrix):
-            raise ValueError("`*` and `/` between two designs are not supported.")
         if isinstance(s, np.ndarray) and self.p > 1 and s.shape == self.shape:
             return np.asarray(self) / floats(s)
-        return self._scaled(1.0 / as_row_scale(s, self.n))
+        return self._scaled(s, divide=True)
 
     def __neg__(self) -> Any:
         return self._scaled(-1.0)
@@ -364,10 +367,14 @@ class Design(_LocalMatrix):
         What describes the design to formulaic: ``D.model_spec.get_model_matrix(data)`` is
         the same design on new data (None for a design without a formula).
     index :
-        The row index of the data (pandas), or None.
+        The row labels of the data, retained positions for unlabelled blocks, or None.
     structured : bool
         Whether the products use the structured kernels (see the property).
     """
+
+    # Generated block positions are a display index only. Identity makes
+    # an explicit replacement, even a numeric array, real row labels.
+    _positions = None
 
     def __init__(self, structure: Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
@@ -434,8 +441,10 @@ class Design(_LocalMatrix):
         self.__dict__.update(state)
         if self._dense is not None and not self._shared:
             self._dense = _immutable(self._dense)
-        if self._structure is not None:
-            self.index = self._structure.index
+        # Reattach only generated positions to the restored immutable
+        # array. An explicit replacement index supplies observation labels.
+        if self.index is not None and self.index is self._positions:
+            self.index = self._positions = self._structure.index
         if self._row_selection is not None:
             kept = self._structure.kept if self._structure is not None else None
             self._row_selection = kept if kept is not None else _immutable(self._row_selection)
@@ -790,12 +799,16 @@ class Design(_LocalMatrix):
     # Rows: selection and scaling (R: `D[i, ]` and `s * D`)
     # ------------------------------------------------------------------
 
-    def _unscaled(self) -> "Design":
+    def _unscaled(self, index=None) -> "Design":
         """The same design without its row scale (sharing the structure and
         the caches, which do not depend on the scale)."""
         out = object.__new__(Design)
         out.__dict__.update(self.__dict__)
         out._scale = None
+        if index is not None and self.index is self._positions:
+            # A labelled scale may be the only source of observation
+            # labels. Subsequent products and grouped sums must check it.
+            out.index = index
         return out
 
     def _take_rows(self, rows: np.ndarray) -> "Design":
@@ -820,6 +833,8 @@ class Design(_LocalMatrix):
         else:
             out = Design(structure=base._structure.map_buffers(lambda b: b.array[rows], n=len(rows), index=index,
                                                               kept=selected))
+        if base.index is not None and base.index is base._positions:
+            out._positions = out.index
         out._row_origin = base._row_origin
         out._row_selection = selected
         out._row_source = base._row_source
@@ -833,9 +848,9 @@ class Design(_LocalMatrix):
             out._src = (base._src[0], selected, base._src[2])
         return out
 
-    def _scaled(self, s: Any) -> "Design":
-        a = self._scale_vector(s)
-        out = self._unscaled()
+    def _scaled(self, s: Any, divide=False) -> "Design":
+        a, index = self._scale_vector(s, divide)
+        out = self._unscaled(index)
         out._scale = np.ascontiguousarray(a if self._scale is None else self._scale * a)
         return out
 
@@ -853,6 +868,7 @@ class Transposed(TransposedMatrix):
             return D.crossprod()
         if isinstance(Y, _LocalMatrix):
             return D.crossprod(Y)
+        _check_labels(D, Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
         return D._product(y, vec, transpose=True)
 
@@ -1148,7 +1164,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
            [ 2.,  5.]])
     """
     x = unwrap(x)
-    from ._groups import Groups, GroupStatistics, _group_diagnostic, _local_partition, _row_orders
+    from ._groups import Groups, GroupStatistics, _array_totals, _group_diagnostic, _local_partition, _row_orders
     from ._remote_groups import RemoteGroups
 
     if isinstance(x, (Groups, RemoteGroups)):
@@ -1187,7 +1203,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     codes, G, levels, counts = _local_partition(by, x, orders, need_counts=stat == "mean" and wv is None)
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":
-        tot = counts if wv is None else _weight_total(wv, codes, G)
+        tot = counts if wv is None else _array_totals(wv, codes, G)
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
     return GroupStatistics(S, x.columns, levels)
@@ -1204,15 +1220,16 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
         data = x._matrix_view()
         if data is not None and data.dtype == np.float64 and (data.flags.f_contiguous or data.flags.c_contiguous):
             return _core.group_sum(codes, G, data, n_threads(), True)
-    if wv is not None and G:
-        # Same grouped transpose product as a prepared score.
+        if x.structured:
+            S = _ops.gsum(x, codes, G)
+            if S is not None:
+                return S
+    elif G:
+        # Same grouped transpose product as a prepared score. If this
+        # declines, keep the weights in the checked row reduction below.
         from ._plan import primitive
 
         S = primitive(x, "transpose", wv, groups=(codes, int(G)))
-        if S is not None:
-            return S
-    if x.structured and (wv is None or _core.all_finite(wv)):
-        S = _ops.gsum(x, codes, G, wv)
         if S is not None:
             return S
     return _rows.group_sums(x, codes, G, wv)

@@ -15,14 +15,14 @@ def threads():
         XtX.options(**old)
 
 
-def test_selected_scale_reaches_weighted_kernel(monkeypatch):
+def test_selected_scale_and_shared_base_reach_native_kernel(monkeypatch):
     from XtX import _core
 
     original = _core.gram_sel
     calls = []
 
     def record(a, b, weights, *args):
-        calls.append((a[1], b, weights))
+        calls.append((a, b, weights))
         return original(a, b, weights, *args)
 
     monkeypatch.setattr(_core, "gram_sel", record)
@@ -33,9 +33,13 @@ def test_selected_scale_reaches_weighted_kernel(monkeypatch):
     w = rng.normal(size=len(x))
     out = X[:, a].T @ (w[:, None] * X[:, b])
     np.testing.assert_allclose(out, x[:, a].T @ (w[:, None] * x[:, b]), atol=1e-11)
-    (scale, other, weights), = calls
-    assert scale is None and other is None
-    np.testing.assert_array_equal(weights, w)
+    # xtx_rows_gram_sel promotes a single scale to a triple product.
+    # Preserve which side was scaled and share the borrowed base handle.
+    (left, right, weights), = calls
+    assert left[0] is right[0] and left[1] is None and weights is None
+    np.testing.assert_array_equal(left[4], a)
+    np.testing.assert_array_equal(right[4], b)
+    np.testing.assert_array_equal(right[1], w)
 
 
 def test_selected_siblings_keep_order_and_mirror_only_equal_selections():

@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _rows
-from ._design import Design, _LocalMatrix, _as_weights
+from ._design import Design, _LocalMatrix, _as_weights, _check_labels
 from ._numpy import unwrap
 from ._options import n_threads
 
@@ -394,9 +394,13 @@ class DesignCombination(_LocalMatrix):
         return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
                                  None if self._outer is None else self._outer[rows], _checked=True)
 
-    def _scaled(self, s: Any) -> "DesignCombination":
-        a = self._scale_vector(s)
-        return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a, _checked=True)
+    def _scaled(self, s: Any, divide=False) -> "DesignCombination":
+        a, index = self._scale_vector(s, divide)
+        parts = list(self._parts)
+        if index is not None:
+            d, scale = parts[0]
+            parts[0] = d._unscaled(index), scale
+        return DesignCombination(parts, a if self._outer is None else self._outer * a, _checked=True)
 
 
 # ----------------------------------------------------------------------
@@ -556,8 +560,8 @@ class DesignColumns(_LocalMatrix):
     def _columns(self, cols: np.ndarray) -> Any:
         return _subset(self._parent, self._cols[cols])
 
-    def _scaled(self, s: Any) -> "DesignColumns":
-        return DesignColumns(self._parent * s, self._cols)
+    def _scaled(self, s: Any, divide=False) -> "DesignColumns":
+        return DesignColumns(self._parent._scaled(s, divide), self._cols)
 
 
 # ----------------------------------------------------------------------
@@ -664,7 +668,7 @@ def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
 def crossprod(x, other, weights, by, groups, max_size):
     """Dispatch all local Gram, rectangular and grouped products."""
     if other is None and by is None and groups is None and not isinstance(x, DesignColumns):
-        return _full_product(x, None, _as_weights(weights, x.n))
+        return _full_product(x, None, _as_weights(weights, x.n, x))
     from ._remote import _RemoteRows
 
     if isinstance(other, _RemoteRows):
@@ -673,13 +677,17 @@ def crossprod(x, other, weights, by, groups, max_size):
     if other is not None and not isinstance(other, _LocalMatrix):
         raise TypeError("`other` must be a design in memory (a Design, a DesignCombination or columns D[:, j]); "
                         "for X'Y with an array, use `D.T @ Y`.")
-    if other is not None and other.n != x.n:
+    if by is None:
+        _check_rows(x, other)
+        if other is not None and other is not x and weights is not None:
+            _check_labels(other, weights)
+    elif other is not None and other.n != x.n:
         raise ValueError(f"The designs must have the same rows: {x.n} and {other.n}.")
     if by is None and (groups is not None):
         raise ValueError("`groups` goes with `by`.")
     if by is not None:
         codes, G = _group_codes(by, x, other, weights)
-    w = _as_weights(weights, x.n)
+    w = _as_weights(weights, x.n, x if by is None else None)
     X, cx = _unsub(x)
     Y, cy = (None, cx) if other is None else _unsub(other)
     if Y is X:

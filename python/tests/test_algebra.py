@@ -263,9 +263,10 @@ def test_row_correspondence():
     D1, D0 = design_matrix(D, dup.assign(x=dup.x + 1)), design_matrix(D, dup)
     close(np.asarray(D1 - D0), np.asarray(D1) - np.asarray(D0))
     # ... and refused when the positions are unknown
-    D1._src = None
+    left = XtX.from_array(dup[["x"]])
+    right = XtX.from_array(dup.assign(x=dup.x + 1)[["x"]])
     with pytest.raises(ValueError, match="duplicate"):
-        D1 - D0
+        left - right
     # polars data have no index: the positions are checked
     pl = pytest.importorskip("polars")
     P = design_matrix("~ x + f", to_polars(d))

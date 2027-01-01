@@ -349,11 +349,23 @@ def test_direct_numeric_selection():
 
 @pytest.mark.parametrize("formula", ["~ x * z", "~ 0 + x + z", "~ x * z + u + v",
                                      "~ x * z * u", "~ x * z * u + v"])
-def test_numeric_gram_without_scan(formula):
+def test_numeric_gram_reuses_validation(formula, monkeypatch):
+    from XtX import _core
+
+    validate = _core.struct_ok
+    calls = []
+
+    def record(design, cap):
+        calls.append(design)
+        return validate(design, cap)
+
+    monkeypatch.setattr(_core, "struct_ok", record)
     d = pd.DataFrame(np.random.default_rng(7).normal(size=(4099, 4)), columns=list("xzuv"))
     D = design_matrix(formula, d)
     G = D.crossprod()
-    assert "struct_ok" not in D._cache
+    # Both ordinary products borrow one validated, immutable descriptor.
+    np.testing.assert_array_equal(D.crossprod(), G)
+    assert calls == [D._core_design()]
     X = np.asarray(D)
     near(G, X.T @ X)
     np.testing.assert_array_equal(G, G.T)
