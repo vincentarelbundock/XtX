@@ -336,6 +336,7 @@ class _CompiledRows(NamedTuple):
     def bind(self, X, fixed=None, *, by=None, then=None):
         """Bind by name. A grouping vector or DuckDB column name adds sorted
         'keys' to the result and a leading group axis to each reduction.
+        Local design_groups objects reuse their own codes and key order.
         An optional then function receives grouped scores or sums as
         matrices and returns a dictionary of unweighted crossproducts.
         Output selection applies to the final dictionary.
@@ -374,7 +375,7 @@ def design_explain(step, outputs=None):
 class _OwnedRows:
     """Keep local snapshots or remote references reusable across functions."""
 
-    __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor")
+    __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor", "__orders")
 
     def __init__(self, X, fixed, *, local=False):
         fixed = {} if fixed is None else fixed
@@ -385,7 +386,7 @@ class _OwnedRows:
             if X.__fixed.keys() & fixed.keys():
                 raise ValueError("Cannot replace a fixed input in an owned snapshot.")
             self.__anchor, self.__n, self.__unnamed = None, X.n, X.__unnamed
-            self.__designs, self.__widths = X.__designs, X.__widths
+            self.__designs, self.__widths, self.__orders = X.__designs, X.__widths, X.__orders
             self.__fixed = X.__fixed.copy()
         else:
             self.__unnamed = not isinstance(X, Mapping)
@@ -404,6 +405,9 @@ class _OwnedRows:
                 validate(matrices)
                 self.__anchor = matrices[0]
             else:
+                from ._groups import _row_orders
+
+                self.__orders = tuple(order for x in matrices for order in _row_orders(x))
                 copies = {}
                 matrices, counts, widths = zip(*(_snapshot(x, copies=copies) for x in matrices))
                 self.__widths = dict(zip(names, widths))
@@ -444,13 +448,17 @@ class _OwnedRows:
 
                 groups = group_key(self.__anchor, by)
             else:
-                from ._groups import _by_codes
+                from ._groups import Groups, _by_codes, _check_orders
 
-                if isinstance(by, str) or np.ma.is_masked(by):
-                    raise ValueError("Supply a grouping vector without missing values.")
-                codes, count, levels = _by_codes(by, self)
+                _check_orders(self.__orders, self.n)
+                if isinstance(by, Groups):
+                    codes, count, levels = by._bind(self.n, self.__orders)
+                else:
+                    if isinstance(by, str) or np.ma.is_masked(by):
+                        raise ValueError("Supply a grouping vector without missing values.")
+                    codes, count, levels = _by_codes(by, self)
                 widths = tuple(self.__widths[names[-1 - i]] for i in program.designs)
-                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count), levels, widths)
+                groups = (codes, int(count), levels, widths)
         keys = ("keys",) if grouped and finish is None else ()
 
         def select(outputs):
@@ -508,7 +516,7 @@ def design_own(X, fixed=None):
 
     Supply a numeric matrix, a local design or a mapping of names to them.
     Optional fixed inputs map names to numeric vectors of the same length.
-    Immutable design columns are shared. Borrowed arrays are copied once.
+    Immutable design columns are shared. Borrowed arrays are copied once per input.
     Pass the result as ``X`` to :func:`design_prepare` or a compiled plan's
     ``bind`` method. Each binding uses all saved inputs and may supply
     additional fixed columns with distinct names. Grouping is set at bind time.
@@ -547,8 +555,12 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         Dynamic coefficient and row arguments. Supply one-dimensional
         vectors by name. Use coefficients=None without projections.
         Remote row inputs follow the same rules as fixed inputs.
-    by : array-like or str, optional
-        One nonmissing grouping key per row, or a DuckDB column name.
+    by : Groups, array-like or str, optional
+        In memory, a :func:`design_groups` result or one nonmissing key
+        per row. A grouping reuses its codes, key order and declared empty
+        groups. Multiple keys give tuples. Known row selections and indexes
+        must agree. Unlabeled rows align by position. For DuckDB, supply
+        a column name.
     then : function, optional
         With by, return named unweighted crossproducts of grouped sums
         or scores. For example, a function taking a grouped score matrix

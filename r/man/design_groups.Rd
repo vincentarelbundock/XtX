@@ -7,7 +7,7 @@
 \alias{\%*\%.xtx_groups}
 \alias{crossprod.xtx_groups}
 \alias{Ops.xtx_groups}
-\title{Groupings of the rows of a design}
+\title{Group rows of a design, matrix or data frame}
 \usage{
 design_groups(x, key, levels = NULL, lazy = NULL)
 
@@ -22,15 +22,15 @@ design_groups(x, key, levels = NULL, lazy = NULL)
 \method{Ops}{xtx_groups}(e1, e2)
 }
 \arguments{
-\item{x}{For \code{design_groups()}, a design: a \code{design_matrix} or a remote
-design (a row scale, \code{s * D}, is ignored). For \code{format()} and
+\item{x}{For \code{design_groups()}, a local matrix, data frame or design, or a
+remote design. Row scaling is ignored. For \code{format()} and
 \code{print()}, a grouping.}
 
 \item{key}{The key: one or more variables whose combinations of values
 are the groups. A character vector is a vector of variable \emph{names}: of
 the remote data for a remote design (columns of any type); in memory,
-of the variables of the model frame of the design (the response and the
-variables of the formula), the only data a design in memory keeps. In
+of the columns of a matrix or data frame, or the variables of a
+design's model frame (the response and formula variables). In
 memory, a key can also be given by its values: a vector (numeric,
 logical, factor) with one value per row of \code{x}, or a data frame (such as
 \code{d["firm"]}) or a list of such vectors (strings as values must be in a
@@ -44,9 +44,10 @@ variable). A list combines several of these.}
 \code{x} are then coded against those levels, as new data against the levels
 of a fit, instead of the levels that occur in \code{x}. A missing value or a
 repeated row in \code{levels} is an error. Rows whose key is
-missing or not among \code{levels} get the code \code{NA} (no error): such a
-grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
-\code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}
+missing or not among \code{levels} get the code \code{NA}. With missing codes,
+only lookups such as \code{g \%*\% values} are available. In memory, when
+all rows match, reductions keep the supplied order and give zero
+sums for empty groups.}
 
 \item{lazy}{With \code{TRUE}, keep grouped sums and means of remote columns or
 designs in the database until needed. For example, with
@@ -108,7 +109,7 @@ the values of the key in each group, in code order (row \code{l} is group
 \code{l}).}
 \item{\code{n}}{The number of rows of the design (remotely, \code{NULL} when not
 yet known).}
-\item{\code{design}}{The design.}
+\item{\code{design}}{The source design, or \code{NULL} for a plain matrix or data frame.}
 }
 Treat it as read-only.
 }
@@ -148,9 +149,14 @@ remote columns of that design (see \link{design_methods}; or, where a
 column is expected, the name of a column of the remote data or a
 \code{DBI::SQL()} expression): remote rows have no order, so a vector in R
 cannot be matched with them, and results with one value per row
-(\code{g \%*\% values}) are columns. A grouping combines only with columns and
-groupings of the design it was made from (a row selection \code{D[i, ]} is
-another design). Results with one row per group are in code order: row
+(\code{g \%*\% values}) are columns. A remote grouping requires its original design.
+In memory, reuse a grouping on other matrices and designs in the same
+row order. Independent inputs align by position. Separate row selections
+of one design count as different views, even if the same index was used
+twice. Group and use the same view, or supply keys in row order.
+For a grouping built from a plain matrix or data frame, supply subsequent
+columns by value. The grouping does not retain the input.
+Results with one row per group are in code order: row
 \code{l} is \code{g$levels[l, ]}. The rows of \code{design_statistic(x, "sum", by = g)}
 are named by the levels for a key of one variable (unnamed for several),
 and its columns by the columns of the design (or of a matrix, or the
@@ -204,6 +210,9 @@ d <- data.frame(y = rnorm(200), x = rnorm(200),
                 firm = sample(c("a", "b", "c", "d"), 200, TRUE))
 d$region <- ifelse(d$firm \%in\% c("a", "b"), "north", "south")
 D <- design_matrix(y ~ x, d)
+firms <- design_groups(d, "firm")
+M <- as.matrix(d[c("x", "y")])
+firms \%*\% design_statistic(M, "mean", by = firms)
 
 # the same code for both backends: the within (one-way fixed effect)
 # slope of y on x

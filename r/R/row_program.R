@@ -35,7 +35,7 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     if (inherits(designs[[1L]], "xtx_remote")) {
         return(xtx_run_sql_rows(code, designs, columns, by, then, sources))
     }
-    groups <- if (is.null(by)) 1L else length(by$keys)
+    groups <- if (is.null(by)) 1L else NROW(by$keys)
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
                design_threads(), by$codes, groups, ordinary)
     if (is.null(z) || is.null(by)) return(z)
@@ -50,7 +50,7 @@ xtx_row_results <- function(z, results, widths, keys = NULL) {
         axes <- results[2:3, i]
         unname(widths[axes[axes >= 0L] + 1L])
     })
-    groups <- if (!is.null(keys)) length(keys)
+    groups <- if (!is.null(keys)) NROW(keys)
     if (is.data.frame(z)) {
         ends <- cumsum(vapply(dims, prod, 0))
         if (nrow(z) != (groups %||% 1L) || ncol(z) != ends[length(ends)]) {

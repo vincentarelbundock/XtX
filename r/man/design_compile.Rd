@@ -45,7 +45,8 @@ For several designs, use a named list with the same rows in each design.
 DuckDB designs must share a connection and source. Use only local inputs
 in \code{design_own()}. A binding or \code{design_prepare()} also accepts its result.}
 
-\item{by}{One nonmissing grouping key per row, or a DuckDB column name.}
+\item{by}{One nonmissing grouping key per row, an unweighted local
+\code{\link[=design_groups]{design_groups()}} result, or a DuckDB column name.}
 
 \item{then}{With \code{by}, an optional function returning named unweighted
 cross-products of grouped sums or scores. For example,
@@ -63,7 +64,12 @@ by name in the requested order.
 
 The evaluator returns a named list of numbers, vectors and matrices.
 A single score is a vector. With \code{by} alone, \code{keys} comes first and the
-first dimension of each result indexes groups.
+first dimension of each result indexes groups. A local grouping keeps
+the order of its levels, including empty groups. Its \code{keys} are a vector
+for one key or a data frame for several. The evaluator snapshots the
+codes once at binding. Independent inputs align by position. For row
+selections of one design, use the same selection for grouping and
+binding, or supply keys by position.
 }
 \description{
 Use \code{design_prepare()} to bind an ordinary function to one data set.
@@ -103,4 +109,10 @@ bind <- design_compile(objective, fixed = "y")
 owned <- design_own(X, fixed = data)
 other <- bind(owned)
 other(b = c(1, 1), outputs = "loss")
+g <- design_groups(X, c(1L, 1L))
+score <- function(X, u) list(s = crossprod(X, u))
+meat <- function(s) list(V = crossprod(s))
+clustered <- design_prepare(score, X, coefficients = NULL, rows = "u",
+                            by = g, then = meat)
+clustered(u = c(2, -1))
 }

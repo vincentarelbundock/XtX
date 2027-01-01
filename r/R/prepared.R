@@ -16,7 +16,8 @@
 #'   For several designs, use a named list with the same rows in each design.
 #'   DuckDB designs must share a connection and source. Use only local inputs
 #'   in `design_own()`. A binding or `design_prepare()` also accepts its result.
-#' @param by One nonmissing grouping key per row, or a DuckDB column name.
+#' @param by One nonmissing grouping key per row, an unweighted local
+#'   [design_groups()] result, or a DuckDB column name.
 #' @param then With `by`, an optional function returning named unweighted
 #'   cross-products of grouped sums or scores. For example,
 #'   `function(score) list(meat = crossprod(score))`.
@@ -51,7 +52,12 @@
 #'
 #' The evaluator returns a named list of numbers, vectors and matrices.
 #' A single score is a vector. With `by` alone, `keys` comes first and the
-#' first dimension of each result indexes groups.
+#' first dimension of each result indexes groups. A local grouping keeps
+#' the order of its levels, including empty groups. Its `keys` are a vector
+#' for one key or a data frame for several. The evaluator snapshots the
+#' codes once at binding. Independent inputs align by position. For row
+#' selections of one design, use the same selection for grouping and
+#' binding, or supply keys by position.
 #' @examples
 #' objective <- function(X, b, y) {
 #'     e <- as.vector(X %*% b) - y
@@ -65,6 +71,12 @@
 #' owned <- design_own(X, fixed = data)
 #' other <- bind(owned)
 #' other(b = c(1, 1), outputs = "loss")
+#' g <- design_groups(X, c(1L, 1L))
+#' score <- function(X, u) list(s = crossprod(X, u))
+#' meat <- function(s) list(V = crossprod(s))
+#' clustered <- design_prepare(score, X, coefficients = NULL, rows = "u",
+#'                             by = g, then = meat)
+#' clustered(u = c(2, -1))
 #' @export
 design_compile <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
     code <- xtx_row_plan(fun, designs, coefficients, fixed, rows)
@@ -114,14 +126,30 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
         for (k in names(fixed)) xtx_recipe_column(fixed[[k]], data$n, k)
         data$fixed <- c(data$fixed, .Call(C_xtx_snapshot, fixed))
     }
-    if (!is.null(by)) {
-        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
-            stop("Supply one nonmissing grouping key per row.")
-        }
-        keys <- sort(unique(unname(by)))
-        data$by <- list(keys = keys, codes = match(by, keys) - 1L, widths = data$widths)
-    }
+    if (!is.null(by)) data$by <- xtx_bind_groups(by, data)
     data
+}
+
+## Bind the public order and the corresponding one-based codes together.
+## Keep only the snapshot, even when the grouping refers to a large design.
+xtx_bind_groups <- function(by, data) {
+    if (inherits(by, "xtx_groups")) {
+        if (inherits(by$design, "xtx_remote")) stop("Supply a local grouping for local designs.")
+        if (!is.null(by$weights)) stop("Supply an unweighted grouping and include weights in the function.")
+        xtx_groups_check(by, "by")
+        xtx_groups_aligned(by, data$n, data$alignment)
+        levels <- .Call(C_xtx_unwrap_vars, by$levels, NULL, TRUE)[[1L]]
+        keys <- if (ncol(levels) == 1L) levels[[1L]] else levels
+        codes <- by$codes
+    } else {
+        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
+            stop("Supply one nonmissing grouping key per row or a grouping from design_groups().")
+        }
+        part <- xtx_vector_codes(unname(by))
+        keys <- part$levels
+        codes <- part$codes
+    }
+    list(keys = keys, codes = .Call(C_xtx_snapshot, codes), widths = data$widths)
 }
 
 xtx_bind_rows <- function(code, data, then = NULL) {

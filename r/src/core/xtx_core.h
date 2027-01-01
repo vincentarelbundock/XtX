@@ -323,6 +323,34 @@ typedef struct {
     sterm *t;
 } sctx;
 
+/* A local partition is a view of one pinned, contiguous code buffer
+   in observation order. A gather binds a new buffer. During one call
+   equality of addresses therefore proves identity of storage and row
+   selection. Neither a level count nor a column name is evidence. */
+typedef struct {
+    const int *codes;
+    xtx_len n;
+    int origin, domain;
+} xtx_partition;
+
+static inline xtx_partition xtx_membership(const sterm *t, int f, xtx_len n)
+{
+    return (xtx_partition){t->code[f],n,1-t->adj[f],t->nrc[f]};
+}
+
+static inline int xtx_same_partition(xtx_partition a, xtx_partition b)
+{
+    return a.codes && a.codes == b.codes && a.n == b.n &&
+        a.origin == b.origin && a.domain == b.domain;
+}
+
+/* Unsigned subtraction also handles INT_MIN. Reject invalid codes before
+   applying an encoding. A valid reference group can encode to no column. */
+static inline unsigned xtx_group_at(xtx_partition p, xtx_len row)
+{
+    return (unsigned)p.codes[row]-(unsigned)p.origin;
+}
+
 /* A single untransformed numeric term already stores X in column order. */
 static inline const double *xtx_matrix_view(const sctx *s)
 {
@@ -602,7 +630,7 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
 
 /* A result is (node,left,right,root). Accumulate the root
    over rows, optionally multiplying by the left and right design rows.
-   Grouped results contain G consecutive column-major blocks.
+   Group codes run from 1 to G. Grouped results contain G consecutive column-major blocks.
    Results follow request order. All arrays remain owned by the caller. */
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };

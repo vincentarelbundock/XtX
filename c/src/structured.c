@@ -1738,7 +1738,7 @@ static int same_design(const sctx *A, const sctx *B)
 	const sterm *a = &A->t[t], *b = &B->t[t];
 	if (a->off != b->off || a->count != b->count || a->nf != b->nf || a->nn != b->nn) return 0;
 	for (int f = 0; f < a->nf; f++)
-	    if (a->code[f] != b->code[f] || a->adj[f] != b->adj[f] || a->nrc[f] != b->nrc[f] ||
+	    if (!xtx_same_partition(xtx_membership(a,f,A->n), xtx_membership(b,f,B->n)) ||
 		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f] ||
 		a->fstride[f] != b->fstride[f]) return 0;   /* (x:f and f:x order their columns apart) */
 	for (int k = 0; k < a->nn; k++)
@@ -1780,7 +1780,7 @@ int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, in
 		for (int s = 0; s < na && to[k] >= next; s++)
 		    for (int g = 0; g < A->t[s].nf && to[k] >= next; g++) {
 			int v = A->t[s].fvar[g], j = 0;
-			if (A->t[s].code[g] != T->code[f] || A->t[s].nrc[g] != T->nrc[f] || A->t[s].adj[g] != T->adj[f]) continue;
+			if (!xtx_same_partition(xtx_membership(A->t+s,g,A->n), xtx_membership(T,f,B->n))) continue;
 			while (j < k && to[j] != v) j++;
 			if (j == k) to[k] = v;
 		    }

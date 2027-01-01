@@ -9,14 +9,16 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+from weakref import WeakSet
 
 import numpy as np
 
 from ._numpy import as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
+from ._structure import _immutable
 
 
 @dataclass(eq=False)
@@ -116,12 +118,17 @@ def _key_variable(v: Any, name: str) -> tuple[Any, Any]:
 def factorize(names: list[str], cols: list[Any]) -> tuple[np.ndarray, int, list[np.ndarray]]:
     """The groups of the rows by the variables of a key: the codes (int32, 1..G), G and the levels of each variable.
     A missing value is an error. The core decides the rest (keys.c), as in R."""
+    return _partition(names, cols)[:3]
+
+
+def _partition(names, cols):
+    """Keep counts already computed by the key coder for reusable groups."""
     variables, decode = zip(*(_key_variable(c, nm) for nm, c in zip(names, cols)))
     groups = _core.key_groups(list(variables))
     if isinstance(groups, int):
         raise ValueError(_na_msg(names[groups - 1]))
-    codes, G, levels, _counts = groups
-    return codes, G, [f(k) for f, k in zip(decode, levels)]
+    codes, G, levels, counts = groups
+    return codes, G, [f(k) for f, k in zip(decode, levels)], counts
 
 
 def _is_missing(x: Any) -> bool:
@@ -154,6 +161,8 @@ def _variable(x: Any, name: str, what: str) -> Any:
                              "grouping of one of them, made by `design_groups()`.")
         return v
     if x._src is None:
+        if x._dense is not None and name in x.columns:
+            return x._dense[:, x.columns.index(name)]
         raise ValueError(f"`{what}`: this design has no data where `{name}` could be found (it was built from a matrix "
                          "or blocks): pass the values, one per row.")
     data, kept, _ = x._src
@@ -194,6 +203,8 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
         names, cols = [str(c) for c in key.columns], [_values(key.iloc[:, j]) for j in range(key.shape[1])]
     elif hasattr(key, "columns") and hasattr(key, "get_column"):  # polars DataFrame
         names, cols = [str(c) for c in key.columns], [_values(key[c]) for c in key.columns]
+    elif hasattr(key, "column_names"):  # pyarrow Table
+        names, cols = key.column_names, [_values(c) for c in key.columns]
     elif isinstance(key, dict):
         names, cols = [str(k) for k in key], [_values(v) for v in key.values()]
     elif isinstance(key, (list, tuple)) and len(key) and all(
@@ -222,6 +233,69 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
         if np.ndim(c) != 1 or len(c) != n:
             raise length_error(f"`key`: variable `{nm}` must have one value", n, _level_values(c), '`key="name"`')
     return names, cols
+
+
+@dataclass(eq=False)
+class _RowOrder:
+    """Cache alignment of immutable row metadata without retaining the other design."""
+    origin: Any
+    selection: Any
+    index: Any
+    checked: WeakSet = field(default_factory=WeakSet, init=False)
+
+    def __reduce__(self):
+        return type(self), (self.origin, self.selection, self.index)
+
+
+def _row_orders(x):
+    """Keep no raw matrix or data frame alive for an alignment check."""
+    from ._design import Design
+
+    if isinstance(x, Design):
+        origin, rows = x._row_origin, x._row_selection
+        order = x._cache.get("row_order")
+        if order is None or order.origin is not origin or order.selection is not rows or order.index is not x.index:
+            order = x._cache["row_order"] = _RowOrder(origin, rows, x.index)
+        return (order,)
+    if isinstance(x, np.ndarray):
+        return ()  # no observation labels, positional by contract
+    from ._algebra import DesignColumns, DesignCombination
+
+    if isinstance(x, DesignColumns):
+        return _row_orders(x._parent)
+    if isinstance(x, DesignCombination):
+        return tuple(order for d, _ in x._parts for order in _row_orders(d))
+    index = getattr(x, "index", None)
+    return () if index is None or callable(index) else (_RowOrder(None, None, index),)
+
+
+def _check_order(a, b, n):
+    # Compare only known row positions and indexes, never independent code
+    # vectors. Matching row order does not prove shared factor membership.
+    if a is b or b in a.checked:
+        return
+    if a.origin is not None and a.origin is b.origin and a.selection is not b.selection:
+        left, right = (np.arange(n) if v is None else v for v in (a.selection, b.selection))
+        if not np.array_equal(left, right):
+            raise ValueError("The grouping and input select different rows or a different row order.")
+    if a.index is not None and b.index is not None and a.index is not b.index:
+        same = (a.index.equals(b.index) if hasattr(a.index, "equals") and hasattr(b.index, "equals")
+                else np.array_equal(a.index, b.index))
+        if not same:
+            raise ValueError("The grouping and input have different row indexes or row order.")
+    a.checked.add(b)
+
+
+def _check_orders(orders, n):
+    """All named inputs must agree, even when the grouping itself has no labels."""
+    for j, order in enumerate(orders):
+        for other in orders[:j]:
+            _check_order(other, order, n)
+
+
+def _group_labels(levels):
+    columns = list(levels.values())
+    return columns[0] if len(columns) == 1 else list(zip(*columns))
 
 
 class Groups:
@@ -257,8 +331,8 @@ class Groups:
         The number of rows in each group.
     n : int
         The number of rows of the design.
-    design : Design
-        The design.
+    design : Design or None
+        The design, or None for a raw matrix or data frame.
     """
 
     __array_priority__ = 100
@@ -266,13 +340,27 @@ class Groups:
     __pandas_priority__ = 5000
 
     def __init__(self, codes: np.ndarray, G: int, levels: dict[str, np.ndarray], design: Any):
-        # (the core reads the codes without the GIL)
-        self.codes = codes.view()
-        self.codes.flags.writeable = False
+        from ._design import Design
+
+        # A read-only NumPy view can still have a writable base. Reusable
+        # bindings need stable codes even while the core releases the GIL.
+        self._codes = _immutable(codes)
+        self._counts = None
+        self._complete = None
         self.G = int(G)
         self.levels = levels
         self.n = int(codes.shape[0])
-        self.design = design
+        self.design = design if isinstance(design, Design) else None
+        self._orders = _row_orders(design)
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._codes = _immutable(self._codes)
+
+    @property
+    def codes(self):
+        """One-based group numbers, or zero for an unmatched row."""
+        return self._codes.view()
 
     def __repr__(self) -> str:
         return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(self.levels)}; "
@@ -289,7 +377,11 @@ class Groups:
     @property
     def counts(self) -> np.ndarray:
         """The number of rows in each group."""
-        return np.bincount(self.codes, minlength=self.G + 1)[1:]
+        if self._counts is None:
+            counts = np.bincount(self._codes, minlength=self.G + 1)
+            self._complete = counts[0] == 0
+            self._counts = counts[1:]
+        return self._counts.astype(np.intp)
 
     @property
     def T(self) -> "GroupsT":
@@ -299,14 +391,27 @@ class Groups:
     # --- internals ----------------------------------------------------
 
     def _check_design(self, x: Any) -> None:
-        if x.n != self.n:
-            raise ValueError(f"`by` groups {self.n} rows, and the design has {x.n}.")
+        self._check_rows(x.n, _row_orders(x))
+
+    def _check_rows(self, n, orders):
+        if n != self.n:
+            raise ValueError(f"`by` groups {self.n} rows, and the design has {n}.")
+        for own in self._orders:
+            for order in orders:
+                _check_order(own, order, n)
+
+    def _bind(self, n, orders):
+        self._check_rows(n, orders)
+        labels = _group_labels(self.levels)
+        return self._sum_codes(), self.G, _objects(labels) if isinstance(labels, list) else labels.copy()
 
     def _sum_codes(self) -> np.ndarray:
-        if (self.codes < 1).any():
+        if self._complete is None:
+            self._complete = self._codes.min(initial=1) >= 1
+        if not self._complete:
             raise ValueError("The grouping has rows without a group (made with `levels=`): "
                              "it works with `g @ values` only, not with sums or crosstabs.")
-        return self.codes
+        return self._codes
 
     def __rmul__(self, weights):
         """Weight each row of this indicator for a sparse crosstab."""
@@ -360,6 +465,7 @@ class GroupsT:
             codes, codes2 = g._sum_codes(), other._sum_codes()
             if other.n != g.n:
                 raise ValueError(f"The groupings have different numbers of rows: {g.n} and {other.n}.")
+            g._check_rows(other.n, other._orders)
             import scipy.sparse
 
             p, j, x = _core.crosstab(np.ascontiguousarray(codes), g.G, np.ascontiguousarray(codes2), other.G, weights,
@@ -380,7 +486,8 @@ class GroupsT:
         y = floats(other, "`Y`")
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise length_error("`Y` must have one row", g.n, y)
-        return _core.group_sum(np.ascontiguousarray(codes), g.G, y, n_threads())
+        g._check_rows(y.shape[0], _row_orders(other))
+        return _core.group_sum(codes, g.G, y, n_threads())
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:
@@ -389,8 +496,9 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     Parameters
     ----------
     x
-        A :class:`Design` (a row scale, ``s * D``, is ignored), or a
-        :class:`RemoteDesign`: then ``key`` is the name of one column of its
+        A two-dimensional NumPy array, a data frame, a :class:`Design`
+        (a row scale, ``s * D``, is ignored), or a :class:`RemoteDesign`.
+        For a remote design, ``key`` is the name of one column of its
         table and the result a :class:`RemoteGroups`, whose levels are read
         once on first use. Missing keys raise an error when used.
     key
@@ -428,6 +536,10 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
 
     Notes
     -----
+    A grouping can be reused in ordinary and prepared operations. Known
+    row selections and indexes must agree. With unlabeled inputs such as
+    NumPy arrays, supply values in the same row order.
+
     The groups are the combinations of key values that occur, sorted by the
     first key variable, then the second, and so on: numbers in increasing
     order, strings in the C locale (byte order: upper case before lower
@@ -472,17 +584,35 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
         from ._remote_groups import remote_groups
 
         return remote_groups(x, key, levels, lazy=lazy)
-    if not isinstance(x, Design):
-        raise TypeError("`x` must be a design.")
+    design = isinstance(x, Design)
+    if design:
+        n = x.n
+    elif (isinstance(x, np.ndarray) and x.ndim == 2) or (
+            hasattr(x, "columns") and hasattr(x, "shape")
+            and (hasattr(x, "iloc") or hasattr(x, "get_column") or hasattr(x, "column_names"))):
+        n = x.shape[0]
+    else:
+        raise TypeError("`x` must be a design, a two-dimensional NumPy array or a data frame.")
     if isinstance(key, str):
         key = [key]
     if isinstance(key, (list, tuple)) and key and all(isinstance(k, str) for k in key):  # (names, as in R)
-        key = {k: _variable(x, k, "key") for k in key}
-    names, cols = _key_parts(key, x.n)
+        if design:
+            key = {k: _variable(x, k, "key") for k in key}
+        else:
+            names = getattr(x, "columns", ())
+            if hasattr(x, "column_names") and not hasattr(x, "iloc"):
+                names = x.column_names
+            for k in key:
+                if k not in names:
+                    raise ValueError(f"`key`: `{k}` is not a column of `x`.")
+            key = {k: x[k] for k in key}
+    names, cols = _key_parts(key, n)
     if levels is not None:
         return _matched(x, names, cols, levels)
-    codes, G, values = factorize(names, cols)
-    return Groups(codes, G, dict(zip(names, values)), x)
+    codes, G, values, counts = _partition(names, cols)
+    g = Groups(codes, G, dict(zip(names, values)), x)
+    g._counts, g._complete = counts, True
+    return g
 
 
 def _comparable(a: Any, b: Any) -> tuple[Any, Any]:
@@ -515,7 +645,7 @@ def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
     codes, problem = _core.key_match(list(rows), list(known))
     if problem:
         raise ValueError("`levels` must have no missing values and no repeated rows.")
-    return Groups(codes, G, {nm: _level_values(c) for nm, c in zip(lnames, lcols)}, D)
+    return Groups(codes, G, {nm: _level_values(c).copy() for nm, c in zip(lnames, lcols)}, D)
 
 
 def _level_values(c: Any) -> np.ndarray:
@@ -568,8 +698,7 @@ class GroupStatistics:
     @property
     def index(self) -> Any:
         """The group of each row: its label, or the tuple of its labels for several key variables."""
-        columns = list(self.levels.values())
-        return columns[0] if len(columns) == 1 else list(zip(*(c.tolist() for c in columns)))
+        return _group_labels(self.levels)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -622,6 +751,7 @@ def _group_diagnostic(g, stat, h, weights):
     else:
         if g.n != h.n:
             raise ValueError("The groupings have different numbers of rows.")
+        g._check_rows(h.n, h._orders)
         b = h._sum_codes()
         if stat == "nested":
             return _core.group_nested(b, a, g.G)

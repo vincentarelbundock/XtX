@@ -24,12 +24,13 @@
    index by code. */
 int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
 {
+    xtx_partition p = {c,n,1,G};
     unsigned int g = G > 0 ? (unsigned int) G : 0u;
     int ok = 1;
     if (na_ok) {
-	for (xtx_len i = 0; i < n; i++) ok &= (((unsigned int) c[i] - 1u) < g) | (c[i] == XTX_NA_INT);
+	for (xtx_len i = 0; i < n; i++) ok &= (xtx_group_at(p,i) < g) | (c[i] == XTX_NA_INT);
     } else {
-	for (xtx_len i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
+	for (xtx_len i = 0; i < n; i++) ok &= xtx_group_at(p,i) < g;
     }
     return ok;
 }
@@ -48,11 +49,12 @@ void xtx_codes_check(const int *c, xtx_len n, int G)
 static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
 		      xtx_len i0, xtx_len i1, double *o)
 {
+    xtx_partition p = {codes,n,1,G};
     /* Contiguous row-major inputs can be read in place. Partitions of
        columns retain the original row stride. */
     if (stride) {
         for (xtx_len i = i0; i < i1; i++) {
-            double *row = o + (codes[i] - 1);
+            double *row = o + xtx_group_at(p,i);
             for (int j = 0; j < k; j++) row[(xtx_len) j * G] += w[i * stride + j];
         }
         return;
@@ -60,7 +62,7 @@ static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w
     for (int j = 0; j < k; j++) {
 	const double *wj = w + (xtx_len) j * n;
 	double *oj = o + (xtx_len) j * G;
-	for (xtx_len i = i0; i < i1; i++) oj[codes[i] - 1] += wj[i];
+	for (xtx_len i = i0; i < i1; i++) oj[xtx_group_at(p,i)] += wj[i];
     }
 }
 

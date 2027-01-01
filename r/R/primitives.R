@@ -1450,7 +1450,7 @@ xtx_gsums_memory <- function(D, w, groups) {
     ## A weighted sum within a grouping is a grouped transpose product.
     ## Use the same compensated accumulator as a prepared score.
     if (!is.null(w) && length(G) == 1L && G > 0L) {
-        by <- list(codes = codes[[1L]] - 1L, keys = seq_len(G), widths = ncol(D))
+        by <- list(codes = codes[[1L]], keys = seq_len(G), widths = ncol(D))
         z <- xtx_run_rows(the$plan$primitive$transpose, list(D), list(w), by = by)
         if (!is.null(z)) return(z[-1L])
     }

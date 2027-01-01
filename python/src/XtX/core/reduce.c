@@ -16,11 +16,18 @@ static double stable_expit(double x)
 }
 
 
-/* One level map and decoder per distinct factor in the call. */
-typedef struct partition {
-    const sterm *term;
-    int shift;
+/* Each membership has one or more encodings. Only identical support
+   on the whole domain gives a common accumulator layout. */
+typedef struct encoding {
+    const int *map;
+    int domain, width, shift;
     int *indices;
+    struct encoding *next;
+} encoding;
+
+typedef struct partition {
+    xtx_partition rows;
+    encoding *maps;
     struct partition *next;
 } partition;
 
@@ -32,8 +39,7 @@ typedef struct {
     const xtx_row_design *design;
     const xtx_row_input *columns;
     const int *ops, *results;
-    const int *codes;
-    int groups;
+    xtx_partition by;
     double **out;
     xtx_row_selection use;
     partition *partitions;
@@ -48,7 +54,7 @@ typedef struct {
 /* In a mapped term each row selects one coefficient or none.
    Numeric columns have a fixed coefficient and indicators a unit value. */
 typedef struct {
-    const partition *levels;
+    const encoding *levels;
     int col, *index;
     int full;   /* include the omitted level only for this consumer */
     const double *value;
@@ -64,25 +70,30 @@ typedef struct {
 
 enum { EXPR_VALUES = (64 * 1024) / sizeof(double) };
 
-static const partition *partition_for(row_pass *p, const sterm *t)
+static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n)
 {
-    int n = t->nrc[0];
-    for (partition *q = p->partitions; q; q = q->next) {
-        const sterm *a = q->term;
-        if (a->code[0] == t->code[0] && a->adj[0] == t->adj[0] &&
-            a->nrc[0] == n && a->count == t->count &&
-            (a->cmap[0] == t->cmap[0] || !memcmp(a->cmap[0],t->cmap[0],(size_t)n*sizeof(int)))) return q;
+    xtx_partition rows = xtx_membership(t,0,n);
+    partition *q = p->partitions;
+    while (q && !xtx_same_partition(q->rows,rows)) q = q->next;
+    if (!q) {
+        q = xtx_alloc(1,sizeof(*q));
+        *q = (partition){rows,NULL,p->partitions};
+        p->partitions = q;
     }
-    int shift = n-t->count;
+    const int *map = t->cmap[0];
+    for (encoding *e = q->maps; e; e = e->next)
+        if (e->width == t->count && (e->map == map ||
+            !memcmp(e->map,map,(size_t)rows.domain*sizeof(int)))) return e;
+    int shift = rows.domain-t->count;
     if ((unsigned)shift <= 1) {
-        for (int i = 0; i < n; i++) if (t->cmap[0][i] != i-shift) {
+        for (int i = 0; i < rows.domain; i++) if (map[i] != i-shift) {
             shift = -1;
             break;
         }
     } else shift = -1;
-    partition *q = xtx_alloc(1,sizeof(*q));
-    *q = (partition){t,shift,NULL,p->partitions};
-    return p->partitions = q;
+    encoding *e = xtx_alloc(1,sizeof(*e));
+    *e = (encoding){map,rows.domain,t->count,shift,NULL,q->maps};
+    return q->maps = e;
 }
 
 static void column_panel(row_pass *p, row_panel *x, const sctx *design)
@@ -93,7 +104,7 @@ static void column_panel(row_pass *p, row_panel *x, const sctx *design)
     for (int j = 0; j < design->nt; j++) {
         const sterm *t = design->t+j;
         if (!t->nn && !t->nf) x->intercept = t->off;
-        const partition *levels = t->nf ? partition_for(p,t) : NULL;
+        const encoding *levels = t->nf ? bind_encoding(p,t,design->n) : NULL;
         for (int k = 0; k < (t->nf ? 1 : t->count); k++)
             *c++ = (row_column){levels,t->off+k,NULL,0,t->nn ? t->num[0]+design->n*k : NULL};
     }
@@ -101,23 +112,28 @@ static void column_panel(row_pass *p, row_panel *x, const sctx *design)
 
 static int decode_levels(const partition *q, xtx_len at, int m, size_t start)
 {
-    const sterm *term = q->term;
-    const int *code = term->code[0]+at, *map = term->cmap[0];
-    int *restrict index = q->indices+start;
-    unsigned lo = (unsigned)(1-term->adj[0]), top = (unsigned)term->nrc[0], bad = 0;
-    if (q->shift >= 0) {
+    xtx_partition rows = q->rows;
+    const encoding *only = q->maps;
+    if (!only->next && only->shift >= 0) {
+        unsigned bad = 0;
+        int *restrict index = only->indices+start;
         for (int i = 0; i < m; i++) {
-            unsigned level = (unsigned)code[i]-lo;
-            bad |= level >= top;
-            index[i] = (int)(level & INT_MAX)-q->shift;
+            unsigned level = xtx_group_at(rows,at+i);
+            bad |= level >= (unsigned)rows.domain;
+            index[i] = (int)(level & INT_MAX)-only->shift;
         }
-    } else for (int i = 0; i < m; i++) {
-        unsigned level = (unsigned)code[i]-lo;
-        int idx = map[level < top ? level : 0];
-        bad |= (level >= top) | (idx >= term->count);
-        index[i] = idx < 0 ? -1 : idx;
+        return !bad;
     }
-    return !bad;
+    for (int i = 0; i < m; i++) {
+        unsigned level = xtx_group_at(rows,at+i);
+        if (level >= (unsigned)rows.domain) return 0;
+        for (const encoding *e = only; e; e = e->next) {
+            int idx = e->map[level];
+            if (idx >= e->width) return 0;
+            e->indices[start+i] = idx < 0 ? -1 : idx;
+        }
+    }
+    return 1;
 }
 
 /* The intercept is the sum of the indicators including the omitted
@@ -135,7 +151,7 @@ static void partition_intercept(row_panel *x, const sctx *q, int threads)
     for (int k = 1; k < x->active; k++) {
         row_column *f = x->columns+k;
         if (f->levels && !f->value && f->levels->shift == 1 &&
-            (double)f->levels->term->nrc[0]*q->p*workers <= q->n) {
+            (double)f->levels->domain*q->p*workers <= q->n) {
             x->first = f->full = 1;
             break;
         }
@@ -144,16 +160,16 @@ static void partition_intercept(row_panel *x, const sctx *q, int threads)
 
 static inline int cell_width(const row_column *a)
 {
-    return a->levels ? a->levels->term->count + a->full : 1;
+    return a->levels ? a->levels->width + a->full : 1;
 }
 
-/* A product of two functions of the same partition only needs its
-   diagonal. A full indicator paired with a reduced slope still excludes
+/* Identical one-hot maps on the same partition overlap only
+   on their diagonal. A full indicator paired with a reduced slope still excludes
    the reference row. Other partitions retain rectangular addressing. */
 typedef struct {
     int i, j;
     const row_column *a, *b;
-    const partition *factor;
+    const encoding *factor;
     xtx_len size, offset, next;
     int diagonal, full, shared;
     const xtx_len *slots;
@@ -181,7 +197,7 @@ static inline int next_moment(moment *m, const row_panel *x, const row_panel *y)
         m->diagonal = a->levels && a->levels == b->levels;
         m->factor = m->diagonal || !b->levels ? a->levels : !a->levels ? b->levels : NULL;
         m->full = m->diagonal ? a->full && b->full : a->full || b->full;
-        m->size = m->diagonal ? a->levels->term->count + m->full :
+        m->size = m->diagonal ? a->levels->width + m->full :
                   (xtx_len)cell_width(a)*cell_width(b);
         m->offset = m->slots ? *m->slots++ : m->next;
         m->shared = m->offset < 0;
@@ -431,7 +447,7 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
         int paired = totals->paired && numeric_dot(a,b);
         if (m.diagonal) {
             if (m.full) out[0] = merge_cells(totals,m.offset,paired,m.size,1);
-            for (int i = 0; i < m.factor->term->count; i++) {
+            for (int i = 0; i < m.factor->width; i++) {
                 double z = merge_cells(totals,m.offset+m.full+i,paired,1,1);
                 scatter(out,width,x == y,a->col+i,b->col+i,z);
                 if (a->full) scatter(out,width,x == y,0,b->col+i,z);
@@ -739,8 +755,8 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                 if (!xtx_core_all_finite(x->value+start,x->count[i])) return 0;
             }
         }
-        if (p->codes) for (int i = 0; i < m; i++)
-            if ((unsigned)p->codes[at+i] >= (unsigned)p->groups) return 0;
+        if (p->by.codes) for (int i = 0; i < m; i++)
+            if (xtx_group_at(p->by,at+i) >= (unsigned)p->by.domain) return 0;
         if (!evaluate_chunk(p,panels,at,m,tmp,v)) return 0;
         for (int k = 0; k < p->nr; k++) {
             if (p->route[k] == COMPLETE || replay != retry[k]) continue;
@@ -757,20 +773,20 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                    worker. Only computed values need the expression buffer. */
                 xtx_len rows = m;
                 const int *op = p->ops+3*r[3];
-                if (!p->codes && op[0] == XTX_EXPR_INPUT && p->columns[op[1]].real &&
+                if (!p->by.codes && op[0] == XTX_EXPR_INPUT && p->columns[op[1]].real &&
                     p->columns[op[1]].length == d->n) {
                     if (at != first) continue;
                     rows = end-first;
                 }
                 for (int j = 0; j < d->p; j++) {
                     const double *col = d->matrix+at+j*d->n;
-                    long double *dst = acc+p->offset[k]+(xtx_len)j*p->groups;
-                    if (p->codes) {
+                    long double *dst = acc+p->offset[k]+(xtx_len)j*p->by.domain;
+                    if (p->by.codes) {
                         /* The same wide sums as the row loop, in column order.
                            Keep each column's group totals adjacent until the merge. */
-                        xtx_len size = (xtx_len)d->p*p->groups;
+                        xtx_len size = (xtx_len)d->p*p->by.domain;
                         for (int i = 0; i < m; i++) {
-                            long double *cell = dst+p->codes[at+i];
+                            long double *cell = dst+(int)xtx_group_at(p->by,at+i);
                             xtx_add(cell,cell+size,xtx_product(v[r[3]][i],col[i]));
                         }
                         continue;
@@ -805,7 +821,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
             }
             xtx_len stride = width * (b < 0 ? 1 : p->design[b].p);
             for (int i = 0; i < m; i++) {
-                int g = p->codes ? p->codes[at+i] : 0;
+                int g = p->by.codes ? (int)xtx_group_at(p->by,at+i) : 0;
                 long double *dst = acc + p->offset[k] + stride*g;
                 xtx_len xi = a < 0 ? 0 : i*width, yi = b < 0 ? 0 : (xtx_len)i*p->design[b].p;
                 double w = v[r[3]][i];
@@ -815,7 +831,7 @@ static int run_rows(const row_pass *p, row_panel *panels, long double *acc,
                         if (a == b && t > j) break;
                         long double *cell = dst+col+x->index[xi+t];
                         xtx_residual *tail = low ? low+(cell-(acc+p->offset[k])) : NULL;
-                        if (!xtx_dot_add(cell,cell+stride*p->groups,tail,w,x->value[xi+t],y->value[yi+j])) {
+                        if (!xtx_dot_add(cell,cell+stride*p->by.domain,tail,w,x->value[xi+t],y->value[yi+j])) {
                             retry[k] = 1;
                             status = -1;
                         }
@@ -967,17 +983,17 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     const xtx_row_design *d = p->design;
     const int *r = p->results + XTX_RESULT_WORDS*k, *ops = p->ops;
     xtx_len n = d->n;
-    int G = p->groups;
+    int G = p->by.domain;
     int a = r[1], b = r[2], root = r[3];
     xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
-    if (!p->out[k] || (p->codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
+    if (!p->out[k] || (p->by.codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
     if (rows > (PTRDIFF_MAX/(xtx_len)sizeof(long double)-p->offset[k])/cols/G) return XTX_ROW_DECLINED;
     p->route[k] = GENERAL;
-    if (!p->codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
+    if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
         d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
         plain_product(d+a,d+b,threads,p->out[k])) {
         if (xtx_core_all_finite(p->out[k],(xtx_len)d[a].p*d[b].p)) p->route[k] = COMPLETE;
-    } else if (use_dense && !p->codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
+    } else if (use_dense && !p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
         /* A real row input is contiguous for this call. Only computed
            weights, broadcasts and conversions need a staging buffer. */
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
@@ -1001,7 +1017,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         size = 0;
     } else if (a >= 0 && b < 0 && d[a].matrix) {
         p->route[k] = DENSE_SCORE;
-    } else if (!p->codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
+    } else if (!p->by.codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
         p->route[k] = MAPPED;
         if (b >= 0) {
             size = moment_layout(base+a,base+b,&p->slots[0][k],&budget->logical,&budget->metadata);
@@ -1030,9 +1046,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G, int use_dense)
 {
-    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.codes=codes,.groups=G,.out=out};
+    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.by={codes,0,1,G},.out=out};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     xtx_len n = d[0].n, width = 0;
+    p.by.n = n;
     if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S && !d[j].entries) ||
@@ -1129,7 +1146,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if ((size_t)T > SIZE_MAX/sizeof(row_panel)/nd ||
         (p.partitions && (size_t)T > SIZE_MAX/sizeof(int)/block)) return XTX_ROW_DECLINED;
     for (partition *q = p.partitions; q; q = q->next)
-        q->indices = xtx_alloc((size_t)T*block,sizeof(int));
+        for (encoding *e = q->maps; e; e = e->next)
+            e->indices = xtx_alloc((size_t)T*block,sizeof(int));
     row_panel *panels = xtx_alloc((size_t)T*nd,sizeof(row_panel));
     memset(panels,0,(size_t)T*nd*sizeof(row_panel));
     long double **part = xtx_alloc(T,sizeof(long double *));
@@ -1235,7 +1253,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 for (int j = 0; j < panels[a].active; j++) {
                     const row_column *c = panels[a].columns+j;
                     if (!c->index || c->value) continue;
-                    for (int l = 0; l < c->levels->term->count; l++) {
+                    for (int l = 0; l < c->levels->width; l++) {
                         int i = c->col+l;
                         out[k][i+i*cols] = out[k][i < h ? i+h*cols : h+i*cols];
                     }
