@@ -1250,15 +1250,35 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
     if (known->bad || bad->bad) c->bad = 1;
 }
 
-int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
+/* One output reads either a product column, a contrast column directly,
+   or a single indicator in a level map. Missing terms have index -1. */
+typedef struct { const double *values; const int *map; int index; } pred_column;
+
+static pred_column prediction_column(const predpart *T, const double *V, const int *local,
+                                     const int *positions, int j)
+{
+    int k = V ? j : local[positions ? positions[j]-1 : j]-1;
+    const double *table = V ? V : T->C;
+    return (pred_column){table && k >= 0 ? table + (size_t)k*T->Lt : NULL,T->map,k};
+}
+
+static inline double pred_at(pred_column column, size_t level)
+{
+    return column.values ? column.values[level] : (column.map[level] == column.index);
+}
+
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B, const int *positions)
 {
     const xtx_sql *g = q->g;
     predctx c;
     predtab *tabs = NULL;
     int ntabs = 0, t, j, i, rc = 0, nv = g->nvar;
-    int *id = NULL;
+    int *id = NULL, *local = NULL;
     sbuf joins, known, bad;
     pred_clear(q);
+    if (p < 0 || K < 0 || (B && positions) || (!B && (!q->select || (!positions && K != p)))) return -2;
+    if (positions) for (j = 0; j < K; j++)
+        if (positions[j] < 1 || positions[j] > p) return -2;
     sb_init(&known);
     sb_init(&bad);
     memset(&c, 0, sizeof c);
@@ -1273,12 +1293,13 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
     sb_init(&joins);
     if (!c.key || !c.code || !c.cstate || !c.pred || !c.cnt || !tabs || !id) { rc = -1; goto done; }
     for (j = 0; j < K; j++) sb_init(&c.pred[j]);
+    if (!B && !(local = calloc(p ? (size_t)p : 1,sizeof(int)))) { rc = -1; goto done; }
 
     for (t = 0; t < g->npart && !rc; t++) {
 	const sqlpart *P = &g->part[t];
 	const predpart *T = &q->pt[t];
 	double *V = NULL;
-	int *rest = NULL, nrest = 0;
+	int *rest = NULL, *single = NULL, nrest = 0;
 	size_t *nzrow = NULL;
 	size_t Lt;
 	sbuf N;
@@ -1287,43 +1308,47 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	if (P->ncols <= 0) continue;
 	if (!T->set || T->Lt < 1) { rc = -2; break; }
 	Lt = (size_t) T->Lt;
-	/* V = C_t B_t: the values of the term at each combined level, per column of B (as the product C %*% B[cols, ]) */
-	V = (double *) calloc(Lt * (size_t) (K > 0 ? K : 1), sizeof(double));
-	rest = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
-	if (!T->map) nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
-	if (!V || !rest || (!T->map && !nzrow)) { rc = -1; goto term_done; }
-	if (T->map) {
-	    /* an index map: one column per level at most, so each V[a] gets one term, as from the matrix */
-	    size_t a;
-	    for (i = 0; i < P->ncols; i++)
-		if (T->cols[i] < 1 || T->cols[i] > p) { rc = -2; goto term_done; }
-	    for (a = 0; a < Lt; a++) {
-		int c = T->map[a], row;
-		if (c < 0) continue;
-		if (c >= P->ncols) { rc = -2; goto term_done; }
-		row = T->cols[c] - 1;
-		for (j = 0; j < K; j++) {
-		    double bc = B[(size_t) row + (size_t) p * (size_t) j];
-		    if (bc == 0) continue;
-		    V[(size_t) j * Lt + a] += bc * 1.0;
-		}
+	/* A real prediction needs C_t B_t. A selector already names a
+	   column of C_t. Resolve it by position, never by a p x K matrix. */
+	rest = malloc(sizeof(int) * (size_t)(K > 0 ? K : 1));
+	if (!rest) { rc = -1; goto term_done; }
+	for (i = 0; i < P->ncols; i++) {
+	    int col = T->cols[i];
+	    if (col < 1 || col > p) { rc = -2; goto term_done; }
+	    if (!B) {
+		if (local[col-1]) { rc = -2; goto term_done; }
+		local[col-1] = i+1;
 	    }
 	}
-	for (i = 0; i < P->ncols && !T->map; i++) {
-	    int row = T->cols[i];
-	    const double *Ci = T->C + (size_t) i * Lt;
-	    size_t a, m = 0;
-	    if (row < 1 || row > p) { rc = -2; goto term_done; }
-	    row--;
-	    /* (a zero of C or B adds nothing: the contrasts are mostly zeros, the selections of columns too) */
-	    for (a = 0; a < Lt; a++) if (Ci[a] != 0) nzrow[m++] = a;
+	if (B) {
+	    V = calloc(Lt * (size_t)(K > 0 ? K : 1),sizeof(double));
+	    if (!T->map) nzrow = malloc(sizeof(size_t) * Lt);
+	    if (!V || (!T->map && !nzrow)) { rc = -1; goto term_done; }
+	} else if (T->map) {
+	    single = malloc(sizeof(int) * (size_t)P->ncols);
+	    if (!single) { rc = -1; goto term_done; }
+	    for (i = 0; i < P->ncols; i++) single[i] = -1;
+	}
+	if (T->map) {
+	    for (size_t a = 0; a < Lt; a++) {
+		int col = T->map[a];
+		if (col < 0) continue;
+		if (col >= P->ncols) { rc = -2; goto term_done; }
+		if (B) for (j = 0; j < K; j++)
+		    V[(size_t)j*Lt+a] = B[T->cols[col]-1+(size_t)p*j];
+		else single[col] = single[col] == -1 ? (int)a : -2;
+	    }
+	} else if (B) for (i = 0; i < P->ncols; i++) {
+	    int row = T->cols[i]-1;
+	    const double *Ci = T->C + (size_t)i*Lt;
+	    size_t m = 0;
+	    for (size_t a = 0; a < Lt; a++) if (Ci[a] != 0) nzrow[m++] = a;
 	    if (!m) continue;
 	    for (j = 0; j < K; j++) {
-		double bc = B[(size_t) row + (size_t) p * (size_t) j];
-		double *Vj = V + (size_t) j * Lt;
-		size_t k;
+		double bc = B[row+(size_t)p*j];
+		double *Vj = V+(size_t)j*Lt;
 		if (bc == 0) continue;
-		for (k = 0; k < m; k++) Vj[nzrow[k]] += bc * Ci[nzrow[k]];
+		for (size_t k = 0; k < m; k++) Vj[nzrow[k]] += bc * Ci[nzrow[k]];
 	    }
 	}
 	/* N_t: the product of the numeric columns, sorted by bytes, each followed by " * " */
@@ -1336,22 +1361,29 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	   one or two tests each. A table for all such columns would grow
 	   quadratically. Keep zeros in products for NULLs. */
 	for (j = 0; j < K; j++) {
-	    const double *v = V + (size_t) j * Lt;
+	    pred_column v = prediction_column(T,V,local,positions,j);
 	    sbuf *o = &c.pred[j];
 	    size_t a, at[2];
 	    int nz = 0;
-	    for (a = 0; a < Lt; a++) if (v[a] != 0) {
+	    if (v.index < 0) continue;
+	    /* Invert indicators once for all columns. A column covering
+	       multiple levels (-2) takes the general contrast path. */
+	    if (single && single[v.index] != -2) {
+		if (single[v.index] < 0) continue;
+		at[nz++] = (size_t)single[v.index];
+		a = Lt;
+	    } else for (a = 0; a < Lt; a++) if (pred_at(v,a) != 0) {
 		if (nz == 2) break;
 		at[nz++] = a;
 	    }
 	    if (q->select && !nz) continue;
 	    if (Lt == 1) {
 		pred_piece(&c, j);
-		if (q->select && N.n && v[0] == 1) sb_add(o, N.p, N.n - 3);
-		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, v[0]); }
+		if (q->select && N.n && pred_at(v,0) == 1) sb_add(o, N.p, N.n - 3);
+		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, pred_at(v,0)); }
 		continue;
 	    }
-	    if (!nz || a < Lt || (nz == 2 && (Lt == 2 || !isfinite(v[at[0]]) || !isfinite(v[at[1]])))) {
+	    if (!nz || a < Lt || (nz == 2 && (Lt == 2 || !isfinite(pred_at(v,at[0])) || !isfinite(pred_at(v,at[1]))))) {
 		rest[nrest++] = j;
 		continue;
 	    }
@@ -1362,7 +1394,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		int s;
 		a = at[i];
 		if (i) sb_puts(o, " + ");
-		if (v[a] != 1) { double_into(o, v[a]); sb_puts(o, " * "); }
+		if (pred_at(v,a) != 1) { double_into(o, pred_at(v,a)); sb_puts(o, " * "); }
 		for (s = 0; s < P->nS; s++) {
 		    int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
 		    if (s) sb_puts(o, " * ");
@@ -1388,13 +1420,13 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		    sb_printf(&lev, "(CAST(%s AS INTEGER) - 1) * %.0f", pred_code(&c, P->S[i]), (double) pred_stride(P, T, i));
 		}
 		for (i = 0; i < nrest; i++) {
-		    const double *Vj = V + (size_t) rest[i] * Lt;
+		    pred_column Vj = prediction_column(T,V,local,positions,rest[i]);
 		    size_t a;
 		    sbuf *o = &c.pred[rest[i]];
 		    pred_piece(&c, rest[i]);
 		    if (N.n) sb_add(o, N.p, N.n);
 		    sb_puts(o, "list_extract([");
-		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); double_into(o, Vj[a]); }
+		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); double_into(o, pred_at(Vj,a)); }
 		    sb_printf(o, "], %s + 1)", lev.p ? lev.p : "");
 		}
 		if (lev.bad) rc = -1;
@@ -1423,7 +1455,8 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		    }
 		    col = (double *) malloc(Lt * sizeof(double));
 		    if (!col) { rc = -1; break; }
-		    memcpy(col, V + (size_t) rest[i] * Lt, Lt * sizeof(double));
+		    pred_column Vj = prediction_column(T,V,local,positions,rest[i]);
+		    for (size_t a = 0; a < Lt; a++) col[a] = pred_at(Vj,a);
 		    tb->vals[tb->nvals++] = col;
 		    pred_piece(&c, rest[i]);
 		    if (N.n) sb_add(o, N.p, N.n);
@@ -1432,7 +1465,8 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    }
 	}
     term_done:
-	free(V); free(rest); free(nzrow);
+	if (!rc && local) for (i = 0; i < P->ncols; i++) local[T->cols[i]-1] = 0;
+	free(V); free(rest); free(nzrow); free(single);
 	if (N.bad && !rc) rc = -1;
 	sb_free(&N);
     }
@@ -1513,7 +1547,7 @@ done:
     free(tabs);
     if (c.key) for (j = 0; j < nv; j++) free(c.key[j]);
     if (c.code) for (j = 0; j < nv; j++) free(c.code[j]);
-    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt); free(id);
+    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt); free(id); free(local);
     sb_free(&joins);
     sb_free(&known);
     sb_free(&bad);

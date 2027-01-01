@@ -1063,10 +1063,15 @@ xtx_p_mult <- function(x, B, select = FALSE) {
     B <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     checkmate::assert_matrix(B, mode = "numeric", nrows = x$p, any.missing = FALSE, .var.name = "beta")
     checkmate::assert_true(all(is.finite(B)), .var.name = "all(is.finite(beta))")
-    storage.mode(B) <- "double"
+    xtx_remote_projection(x, xtx_sql_predict(x, B, select))
+}
+
+## Products and selected columns share the same scale and row dependencies.
+## The node needs only the generated expressions, never the coefficients.
+xtx_remote_projection <- function(x, pr) {
+    if (!length(pr$preds)) return(xtx_column(xtx_remote_unscaled(x), character()))
     stem <- xtx_node_stem("p", x)
-    nm <- paste0(stem, "_", seq_len(ncol(B)))
-    pr <- xtx_sql_predict(x, B, select)
+    nm <- paste0(stem, "_", seq_along(pr$preds))
     preds <- if (is.null(x$scale)) pr$preds else sprintf("(%s) * (%s)", pr$preds, x$scale)
     node <- xtx_node(
         "mult",
@@ -1075,30 +1080,19 @@ xtx_p_mult <- function(x, B, select = FALSE) {
         xtx_frame_nodes(x),
         xtx_sql_text(NULL, "items", NULL, preds, nm),
         pr$joins,
-        ref = list(design = x$id, B = B, scale = x$scale)
+        ref = list(scale = x$scale)
     )
     xtx_column(xtx_frame_add(xtx_remote_unscaled(x), node), xtx_sql_fn("column", nm))
 }
 
-## The columns `cols` of a design as a column: in memory those of the dense
-## matrix; remotely the node of the product with the unit vectors of
-## `cols`, each column written as the expression of its own term
-## (xtx_sql_predict() with `select`). As a product, a column would add
-## every other term of the design times zero: with p numeric variables, p
-## products and sums per column and row, in each scan that reads it (half
-## the time of the grouped sums of ten numeric columns over 1e6 rows in
-## DuckDB), and NaN at the rows where another variable is infinite.
+## Remote columns use their positions in the parent design. Each expression
+## reads only its own term, so an unrelated infinity cannot turn it into NaN.
 xtx_p_columns <- function(x, cols) {
     if (xtx_is_sub(x)) {
         return(xtx_p_columns(xtx_sub_of(x), xtx_sub_cols(x)[cols]))
     }
     if (inherits(x, "xtx_remote")) {
-        ## Build the selector directly, keeping order and repeated columns.
-        B <- matrix(0, nrow = x$p, ncol = length(cols))
-        if (length(cols)) {
-            B[cbind(cols, seq_along(cols))] <- 1
-        }
-        return(xtx_p_mult(x, B, select = TRUE))
+        return(xtx_remote_projection(x, xtx_sql_predict(x, positions = cols)))
     }
     if (identical(x$path, "dense")) {
         return(as.matrix(x)[, cols, drop = FALSE])

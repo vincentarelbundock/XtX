@@ -1499,10 +1499,12 @@ int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *level
 int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols);
 /* The same with the index map of C's rows (Lt ints; see sterm) for C. */
 int xtx_sqlpred_part_map(xtx_sqlpred *q, int t, int Lt, const int *L, const int *map, const int *cols);
-/* Build for B (p x K, column-major).  Returns 0, -1 when memory runs out, or
+/* Build a product with B (p x K, column-major), or select K columns
+   with B = NULL and one-based positions (NULL for the full identity).
+   Returns 0, -1 when memory runs out, or
    -2 when the description is incomplete (levels or a part's contrasts
    missing, a numeric column the variables do not have). */
-int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B);
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B, const int *positions);
 /* Expression k (0-based) and the joins (" LEFT JOIN ... ", or "") of the last build. */
 const char *xtx_sqlpred_expr(const xtx_sqlpred *q, int k);
 const char *xtx_sqlpred_joins(const xtx_sqlpred *q);

@@ -2883,7 +2883,7 @@ typedef struct {
     int nvar, npart, select, Kc, p;
     const int *is_enum, *nlev, *ndict;
     const char *const **lev, *const **dict;
-    int *Lt, *ncol;
+    int *Lt;
     const int **L;
     const double **C;
     const int **map;          /* per part: an index map for C (C NULL), or NULL */
@@ -2913,7 +2913,7 @@ static void do_sql_predict(void *v)
 	for (int t = 0; t < a->npart && ok; t++)
 	    if (a->L[t] && !(a->map[t] ? xtx_sqlpred_part_map(q, t + 1, a->Lt[t], a->L[t], a->map[t], a->cols[t])
 			     : xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t]))) ok = 0;
-	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B);
+	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B, NULL);
 	if (a->rc == 0) {
 	    for (int k = 0; k < a->Kc; k++) {
 		a->expr[k] = strdup(xtx_sqlpred_expr(q, k));
@@ -2928,7 +2928,8 @@ static void do_sql_predict(void *v)
 /* sql_predict(description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
    X B as SQL for the rows of the source (xtx_sqlpred_*()).  levels, is_enum and dict have one entry per variable
    (levels and dict: a list of strings or None); L, C and cols one per part (None for a part without columns): the
-   levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns; B is p x K. */
+   levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns. B is p x K.
+   In selector mode the integer p stands for all columns in order, without allocating an identity. */
 static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 {
     PyObject *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
@@ -2947,7 +2948,7 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL,
 		 *Ls = dc ? seq_of(L_o, keepl, "invalid parts") : NULL, *Cs = Ls ? seq_of(C_o, keepl, "invalid parts") : NULL,
 		 *cl = Cs ? seq_of(cols_o, keepl, "invalid parts") : NULL;
-	int sel = PyObject_IsTrue(sel_o);
+	int sel = PyObject_IsTrue(sel_o), width = 0;
 	if (!cl || sel < 0) goto done;
 	if (PySequence_Fast_GET_SIZE(lev) != nv || PySequence_Fast_GET_SIZE(en) != nv ||
 	    PySequence_Fast_GET_SIZE(dc) != nv || PySequence_Fast_GET_SIZE(Ls) != np ||
@@ -2964,12 +2965,11 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	job.lev = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
 	job.dict = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
 	job.Lt = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
-	job.ncol = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
 	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
 	job.map = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.ncol || !job.L || !job.C ||
+	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.L || !job.C ||
 	    !job.map || !job.cols) goto done;
 	for (Py_ssize_t j = 0; j < nv; j++) {
 	    PyObject *l = PySequence_Fast_GET_ITEM(lev, j), *dj = PySequence_Fast_GET_ITEM(dc, j);
@@ -2986,43 +2986,66 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	for (Py_ssize_t t = 0; t < np; t++) {
 	    PyObject *l = PySequence_Fast_GET_ITEM(Ls, t), *c = PySequence_Fast_GET_ITEM(Cs, t),
 		     *k = PySequence_Fast_GET_ITEM(cl, t);
-	    if (l == Py_None) continue;
+	    int nc = d.pcols[t];
+	    if (nc < 0 || nc > INT_MAX - width || (l == Py_None && nc)) {
+		PyErr_SetString(PyExc_ValueError, "invalid part width for SQL prediction");
+		goto done;
+	    }
+	    width += nc;
+	    if (!nc) continue;
 	    job.L[t] = ints_of(&P, keepl, l, &n);
 	    if (!job.L[t]) goto done;
+	    if (n != d.pnS[t]) { PyErr_SetString(PyExc_ValueError, "one level count per factor"); goto done; }
+	    job.cols[t] = ints_of(&P, keepl, k, &n);
+	    if (!job.cols[t]) goto done;
+	    if (n != nc) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
 	    if (PyTuple_Check(c)) {
 		/* (map, ncols): an index map of the part's rows */
 		PyObject *mo;
-		int nc;
-		if (!PyArg_ParseTuple(c, "Oi", &mo, &nc)) goto done;
+		int mapped;
+		if (!PyArg_ParseTuple(c, "Oi", &mo, &mapped)) goto done;
 		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
 		if (!Ma) goto done;
 		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
 		Py_DECREF(Ma);
-		if (PyArray_NDIM(Ma) != 1) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
+		if (PyArray_NDIM(Ma) != 1 || PyArray_DIM(Ma, 0) > INT_MAX || mapped != nc) {
+		    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+		    goto done;
+		}
 		job.Lt[t] = (int) PyArray_DIM(Ma, 0);
 		job.map[t] = (const int *) PyArray_DATA(Ma);
-		job.cols[t] = ints_of(&P, keepl, k, &n);
-		if (!job.cols[t]) goto done;
-		if (n != nc) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
 		continue;
 	    }
 	    PyArrayObject *Ca = as_array(c, NPY_FLOAT64, 1, 2);
 	    if (!Ca) goto done;
 	    if (PyList_Append(keepl, (PyObject *) Ca) < 0) { Py_DECREF(Ca); goto done; }
 	    Py_DECREF(Ca);
-	    if (PyArray_NDIM(Ca) != 2) { PyErr_SetString(PyExc_ValueError, "the contrasts of a part must be a matrix"); goto done; }
+	    if (PyArray_NDIM(Ca) != 2 || PyArray_DIM(Ca, 0) > INT_MAX || PyArray_DIM(Ca, 1) != nc) {
+		PyErr_SetString(PyExc_ValueError, "invalid contrast matrix");
+		goto done;
+	    }
 	    job.Lt[t] = (int) PyArray_DIM(Ca, 0);
 	    job.C[t] = (const double *) PyArray_DATA(Ca);
-	    job.cols[t] = ints_of(&P, keepl, k, &n);
-	    if (!job.cols[t]) goto done;
-	    if (n != PyArray_DIM(Ca, 1)) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
 	}
-	B = as_array(B_o, NPY_FLOAT64, 1, 2);
-	if (!B) goto done;
-	if (PyArray_NDIM(B) != 2) { PyErr_SetString(PyExc_ValueError, "B must be a matrix"); goto done; }
-	job.p = (int) PyArray_DIM(B, 0);
-	job.Kc = (int) PyArray_DIM(B, 1);
-	job.B = (const double *) PyArray_DATA(B);
+	job.p = width;
+	if (PyLong_Check(B_o)) {
+	    long p = PyLong_AsLong(B_o);
+	    if (PyErr_Occurred()) goto done;
+	    if (!sel || PyBool_Check(B_o) || p != width) {
+		PyErr_SetString(PyExc_ValueError, "implicit selector requires the design width");
+		goto done;
+	    }
+	    job.Kc = width;  /* job.B remains NULL */
+	} else {
+	    B = as_array(B_o, NPY_FLOAT64, 1, 2);
+	    if (!B) goto done;
+	    if (PyArray_NDIM(B) != 2 || PyArray_DIM(B, 0) != width || PyArray_DIM(B, 1) > INT_MAX) {
+		PyErr_SetString(PyExc_ValueError, "B must be a matrix with one row per design column");
+		goto done;
+	    }
+	    job.Kc = (int) PyArray_DIM(B, 1);
+	    job.B = (const double *) PyArray_DATA(B);
+	}
 	job.expr = (char **) calloc(job.Kc > 0 ? (size_t) job.Kc : 1, sizeof(char *));
 	if (!job.expr) { PyErr_NoMemory(); goto done; }
     }

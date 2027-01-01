@@ -166,9 +166,8 @@ xtx_sql_request <- function(D, req, guard = FALSE) {
 ## (xtx_sql_base()), written in place. The caller selects the expressions
 ## from `(source) AS s` followed by the joins (xtx_p_mult(): the node of a
 ## product).
-## `select`: B selects columns of the design (xtx_p_columns()): its zeros
-## are not coefficients, so a column is the expression of its own term
-## alone, with no term added for the others (and no product by one).
+## `positions` selects design columns directly, in order and with repeats.
+## For a product of a subset, `select` skips terms padded with zeros in B.
 ##
 ## The statement text comes from the core (xtx_sqlpred_*() in core/sql.c, Kata
 ## h7xr), which Python calls too; the host gives the levels of each factor
@@ -176,7 +175,21 @@ xtx_sql_request <- function(D, req, guard = FALSE) {
 ## in constant time), and for each term its levels per factor, C_t and the
 ## rows of B of its columns. Values and names are the core's; the products
 ## C_t B_t are the core's too.
-xtx_sql_predict <- function(D, B, select = FALSE) {
+xtx_sql_predict <- function(D, B = NULL, select = FALSE, positions = NULL) {
+    ## The native call takes either a coefficient matrix and logical flag,
+    ## or one-based column positions and the integer width of the design.
+    if (is.null(positions)) {
+        storage.mode(B) <- "double"
+        select <- isTRUE(select)
+    } else {
+        if (!is.null(B) || isTRUE(select) || !is.numeric(positions) || is.object(positions) ||
+            !is.null(dim(positions)) || (is.double(positions) &&
+            any(!is.finite(positions) | positions != trunc(positions) | positions < 1L | positions > D$p))) {
+            stop("Invalid SQL column selector.", call. = FALSE)
+        }
+        B <- as.integer(positions)
+        select <- as.integer(D$p)
+    }
     vars <- D$vars
     types <- D$src$types
     st <- D$sql_terms
@@ -190,7 +203,6 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
         if (!is.null(d)) as.character(d)
     })
     has <- vapply(st, function(t) length(t$cols) > 0L, NA)
-    storage.mode(B) <- "double"
     .Call(
         C_xtx_c_sql_predict,
         xtx_sql_args(D),
@@ -207,7 +219,7 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
         }),
         lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
         B,
-        isTRUE(select)
+        select
     )
 }
 

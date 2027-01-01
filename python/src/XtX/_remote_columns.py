@@ -151,9 +151,10 @@ def _parts(D: Any):
     return Ls, Cs, cols
 
 
-def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
+def predict_sql(D: Any, B: np.ndarray | None, select: bool = False) -> tuple:
     """X B for the rows of the source `s` of the design as SQL: one expression per column of B, and the joins
-    they read ("" when none).  `select`: B selects columns, and each is the expression of its own term alone."""
+    they read ("" when none).  `select`: B selects columns, and each is the expression of its own term alone.
+    In selector mode None means all columns in design order."""
     levels, is_enum, dicts = [], [], []
     for v in D._vars:
         if v.kind == "factor":
@@ -166,8 +167,8 @@ def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
             is_enum.append(False)
             dicts.append(None)
     Ls, Cs, cols = _parts(D)
-    return _core.sql_predict(D._desc, levels, is_enum, dicts, Ls, Cs, cols,
-                             np.asfortranarray(B, dtype=np.float64), select)
+    operand = D.p if B is None else np.asfortranarray(B, dtype=np.float64)
+    return _core.sql_predict(D._desc, levels, is_enum, dicts, Ls, Cs, cols, operand, select)
 
 
 def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = False) -> "RemoteColumn":
@@ -181,24 +182,28 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
         raise ValueError(f"matmul: the design has {D.p} columns, the operand {M.shape[0]} rows.")
     if not np.all(np.isfinite(M)):
         raise ValueError("`B` must be finite.")
-    exprs, joins = predict_sql(D, M, select)
+    return _projection(D, M, select=select, vec=vec, label=label)
+
+
+def _projection(D, B, *, select, vec=False, label=None):
+    exprs, joins = predict_sql(D, B, select)
     stem = _stem("p", D._types)
-    names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
+    names = [f"{stem}_{j + 1}" for j in range(len(exprs))]
     node = _Node(stem, _core.sql_text("items", None, exprs, names), joins, columns=tuple(names))
     return RemoteColumn(D, [_sql_column(n) for n in names], (node,), vec=vec,
-                        label=None if label is None else [label] * M.shape[1])
+                        label=None if label is None else [label] * len(names))
 
 
 def design_columns(D: Any) -> "RemoteColumn":
     """The p columns of a remote design (scaled or not) as a matrix column."""
     base = D._base
-    # A simple selector needs no p-by-p identity or prediction projection.
+    # Simple numeric terms already have their own SQL expressions.
     if D._s is None and base.p and all(v.kind == "numeric" for v in base._vars) and all(
             len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
         exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
         return RemoteColumn(base, exprs, vec=False)
-    X = design_mult(base, np.eye(base.p, order="F"), None, select=True)
+    X = _projection(base, None, select=True)
     return X if D._s is None else D._s * X
 
 

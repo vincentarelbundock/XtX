@@ -308,18 +308,37 @@ static const char **ustrs(SEXP x, int *n)
 }
 
 /* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
-   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols; B a numeric
-   matrix; select a flag. */
+   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols.
+   The final pair is either (coefficients, skip padded zeros) or (one-based positions, design width). */
 SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
 		       SEXP select)
 {
-    xtx_sql *g = gen_from(a);
+    xtx_sql *g;
     xtx_sqlpred *q = NULL;
-    int nv = LENGTH(levels), np = LENGTH(Ls), K = ncols(B), p = nrows(B), j, rc = -1, ok = 1;
+    int nv = LENGTH(levels), np = LENGTH(Ls), K, p, j, rc = -1, ok = 1;
+    int implicit = TYPEOF(select) == INTSXP;
+    const double *coefficients = NULL;
+    const int *positions = NULL;
     const char **ex = NULL;
     const char *jn = NULL;
     SEXP out, preds;
-    if (g) q = xtx_sqlpred_new(g, asLogical(select) == TRUE);
+    if (implicit) {
+	if (XLENGTH(select) != 1 || INTEGER(select)[0] < 0 || TYPEOF(B) != INTSXP || isArray(B) || isObject(B))
+	    core_error("Invalid SQL column selector.");
+	p = INTEGER(select)[0];
+	K = LENGTH(B);
+	positions = INTEGER_RO(B);
+	for (j = 0; j < K; j++)
+	    if (positions[j] < 1 || positions[j] > p) core_error("Invalid SQL column selector.");
+    } else {
+	if (!isLogical(select) || XLENGTH(select) != 1 || LOGICAL(select)[0] == NA_LOGICAL ||
+	    !isReal(B) || !isMatrix(B)) core_error("Invalid SQL prediction coefficients.");
+	p = nrows(B);
+	K = ncols(B);
+	coefficients = REAL_RO(B);
+    }
+    g = gen_from(a);
+    if (g) q = xtx_sqlpred_new(g, implicit || LOGICAL(select)[0]);
     if (q) {
 	xtx_sqlpred_strict(q);
 	for (j = 0; j < nv && ok; j++) {
@@ -336,7 +355,7 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
 	    if (!xtx_sqlpred_part(q, j + 1, nrows(VECTOR_ELT(Cs, j)), INTEGER(L), REAL(VECTOR_ELT(Cs, j)),
 				  INTEGER(VECTOR_ELT(cols, j)))) ok = 0;
 	}
-	if (ok) rc = xtx_sqlpred_build(q, K, p, REAL(B));
+	if (ok) rc = xtx_sqlpred_build(q, K, p, coefficients, positions);
     }
     if (rc == 0) {
 	size_t len;

@@ -1,0 +1,90 @@
+"""Selecting all SQL design columns needs no dense identity coefficients."""
+
+import numpy as np
+from numpy.testing import assert_array_equal as same
+import pytest
+from formulaic import model_matrix
+
+import XtX
+from XtX import _core, _remote_columns
+from _frames import design_matrix, duckdb
+
+
+@pytest.fixture
+def con():
+    old = XtX.options(threads=1)
+    try:
+        with duckdb.connect() as db:
+            db.execute("SET threads = 1")
+            db.execute("""CREATE TABLE d AS SELECT i AS id, i - 8 AS x, i % 5 - 2 AS w,
+                          'f' || (i % 11) AS f, 'h' || (i % 2) AS h FROM range(33) t(i)""")
+            yield db
+    finally:
+        XtX.options(**old)
+
+
+def values(z):
+    names = [f"v{i}" for i in range(z.k)]
+    return z.to_frame(keep="id", nm=names).set_index("id").sort_index().to_numpy()
+
+
+@pytest.mark.parametrize("formula", ["~ f * x + f:h", "~ 0 + x"])
+def test_all_columns_in_order_without_an_identity(con, monkeypatch, formula):
+    frame = con.execute("SELECT * FROM d ORDER BY id").df()
+    ref = model_matrix(formula, frame)
+    D = design_matrix(formula, con, table="d")
+    assert D.columns == list(ref.columns)
+    w = D.column("w")
+
+    def no_identity(*args, **kwargs):
+        pytest.fail("constructed an identity matrix to select SQL columns")
+
+    with monkeypatch.context() as m:
+        m.setattr(np, "eye", no_identity)
+        plain = XtX.column_stack([D])
+        scaled = XtX.column_stack([D * w])
+    same(values(plain), np.asarray(ref))
+    same(values(scaled), frame.w.to_numpy()[:, None] * np.asarray(ref))
+
+
+def test_explicit_matrix_selectors_and_predictions_still_work(con):
+    frame = con.execute("SELECT * FROM d ORDER BY id").df()
+    formula = "~ f * x"
+    D = design_matrix(formula, con, table="d")
+    take = [D.p - 1, 0, D.p - 1]
+    B = np.zeros((D.p, len(take)))
+    B[take, np.arange(len(take))] = 1.
+    ref = np.asarray(model_matrix(formula, frame))
+    same(values(_remote_columns.design_mult(D, B, select=True)), ref[:, take])
+    B[:, 0] = np.arange(D.p)
+    same(values(D @ B), ref @ B)
+
+
+def test_dense_contrasts_keep_signed_and_empty_columns(con, monkeypatch):
+    # Exercise the table form of a contrast without relying on a formula
+    # frontend to support this particular encoding on a database.
+    frame = con.execute("SELECT * FROM d ORDER BY id").df()
+    formula = "~ 0 + f"
+    D = design_matrix(formula, con, table="d")
+    coding = np.arange(D.p**2, dtype=float).reshape(D.p, D.p) % 5 - 2
+    coding[:, :2] = 0
+    coding[:2, 1] = [1, -1]
+    monkeypatch.setattr(_remote_columns, "kron_contrasts", lambda fac: coding)
+    same(values(XtX.column_stack([D])), np.asarray(model_matrix(formula, frame)) @ coding)
+
+
+def test_selector_checks_levels_at_read_time(con):
+    D = design_matrix("~ f * x", con, table="d")
+    columns = XtX.column_stack([D])
+    con.execute("UPDATE d SET f = 'new' WHERE id = 5")
+    with pytest.raises(ValueError, match="not one of its levels"):
+        values(columns)
+
+
+def test_implicit_width_requires_selector_mode_and_matches_description(con):
+    D = design_matrix("~ 0 + x", con, table="d")
+    assert D.p == 1
+    args = (D._desc, [None], [False], [None], *_remote_columns._parts(D))
+    for width, select in [(1, False), (True, True), (0, True), (-1, True), (2, True), (2**31, True)]:
+        with pytest.raises((ValueError, OverflowError)):
+            _core.sql_predict(*args, width, select)
