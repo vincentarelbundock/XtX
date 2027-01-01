@@ -406,6 +406,61 @@ expect_identical(dim(captured$vars[[1L]]), c(nrow(ds), 0L))
 expect_null(attributes(captured$vars))
 expect_equal(unname(crossprod(captured)), unname(crossprod(model.matrix(y ~ x * f, ds))))
 
+# A failed first compilation never becomes the cached template.
+local({
+    invalid <- unclass(typed)
+    setup <- typed$setup
+    setup$assign[1L] <- 1L
+    invalid$setup <- .Call(XtX:::C_xtx_seal_layout, setup)
+    for (attempt in 1:2) {
+        expect_error(.Call(XtX:::C_xtx_fill, invalid, NULL, 1L), "terms of its columns")
+        expect_identical(layout_bytes(invalid), 0)
+    }
+})
+
+# Even a custom contrast returning a compact map does not retain a
+# reference to a caller's buffer.
+local({
+    old <- options(xtx.implicit_contrasts = FALSE)
+    on.exit(options(old))
+    frame <- data.frame(f = gl(3L, 2L))
+    map <- structure(c(-1L, 0L, 1L), class = "xtx_cmap", ncol = 2L,
+                     colnames = c("2", "3"), levels = levels(frame$f))
+    contrasts <- function(x, contrasts) map
+    setup <- .Call(XtX:::C_xtx_setup, terms(~ f), frame, environment())
+    expect_identical(setup$contr1[[1L]], map)
+    expect_false(.Call(XtX:::C_xtx_same_storage, list(map), setup$contr1))
+})
+
+# Deliberately mutate private metadata by reference. A changed frame can
+# match the edited width and still be too short for the template.
+if (requireNamespace("data.table", quietly = TRUE)) local({
+    old <- options(xtx.implicit_contrasts = TRUE)
+    on.exit(options(old))
+    fill <- function(x) .Call(XtX:::C_xtx_fill, x, NULL, 1L)
+    frame <- data.frame(x = 1:6, f = gl(3L, 2L))
+    frame$m <- matrix(1:12, 6L)
+    a <- design_matrix(~ x + m, frame)
+    invisible(fill(a))
+    widths <- XtX:::xtx_layout(a)$columns
+    holder <- structure(list(v = widths), class = "data.frame", row.names = 1:2)
+    data.table::set(holder, i = 2L, j = "v", value = 1L)
+    a$vars <- list(frame$x, frame$m[, 1L])
+    expect_error(fill(a), "compiled variable dimensions")
+
+    b <- design_matrix(~ f, frame)
+    invisible(fill(b))
+    data.table::setattr(XtX:::xtx_layout(b)$contr1[[1L]], "ncol", 1L)
+    expect_error(fill(b), "contrast")
+
+    c <- design_matrix(~ f, frame, contrasts.arg = list(f = "contr.sum"))
+    invisible(fill(c))
+    m <- XtX:::xtx_layout(c)$contr1[[1L]]
+    data.table::setattr(m, "dimnames", NULL)
+    data.table::setattr(m, "dim", rev(dim(m)))
+    expect_error(fill(c), "contrast")
+})
+
 # Keep the owned vector scan when a neighbouring matrix is borrowed.
 dm <- data.frame(x = c(1, -2, 0, 3))
 dm$m <- matrix(c(1, 4, 2, 3, 5, 8, 7, 6), 4)

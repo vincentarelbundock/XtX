@@ -182,19 +182,22 @@ static const char *setup_names[XTX_SETUP_LEN + 1] = {
     [XTX_SETUP_LEN] = ""
 };
 
-/* A custom contrast can return a matrix held by the caller. Coercion
-   alone can retain its storage, including mutable ALTREP backing. */
-static void own_contrast(SEXP contrasts, int i)
+/* A caller can keep the result of contrasts(), including a custom
+   index map. Detach its buffer before any other user code can touch it.
+   Maps built by cmap_new() are already private. */
+static SEXP own_contrast(SEXP m)
 {
-    SEXP m = VECTOR_ELT(contrasts,i);
-    if (isNull(m) || xtx_is_cmap(m)) return;
-    SEXP values = PROTECT(coerceVector(m, REALSXP));
+    if (isNull(m)) return m;
+    PROTECT(m);
+    int map = xtx_is_cmap(m);
+    SEXP values = PROTECT(map ? m : coerceVector(m, REALSXP));
     R_xlen_t n = XLENGTH(values);
-    SEXP copy = PROTECT(allocVector(REALSXP,n));
-    if (n) memcpy(REAL(copy), REAL_RO(values), (size_t)n * sizeof(double));
+    SEXP copy = PROTECT(allocVector(map ? INTSXP : REALSXP, n));
+    if (n && map) memcpy(INTEGER(copy), INTEGER_RO(values), (size_t) n * sizeof(int));
+    if (n && !map) memcpy(REAL(copy), REAL_RO(values), (size_t) n * sizeof(double));
     DUPLICATE_ATTRIB(copy, values);
-    SET_VECTOR_ELT(contrasts,i,copy);
-    UNPROTECT(2);
+    UNPROTECT(3);
+    return copy;
 }
 
 /* .Call(C_xtx_setup, terms, vars, rho)
@@ -320,7 +323,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		SEXP m = implicit ? cmap_treatment(VECTOR_ELT(variable, i), LOGICAL(ordered)[i], rho) : R_NilValue;
 		if (isNull(m)) {
 		    LOGICAL(CADDR(expr))[0] = 1;
-		    m = eval(expr, rho);
+		    m = own_contrast(eval(expr, rho));
 		}
 		SET_VECTOR_ELT(contr1, i, m);
 	    }
@@ -330,7 +333,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		    SET_VECTOR_ELT(contr2, i, cmap_new(VECTOR_ELT(variable, i), -1));
 		else {
 		    LOGICAL(CADDR(expr))[0] = 0;
-		    SET_VECTOR_ELT(contr2, i, eval(expr, rho));
+		    SET_VECTOR_ELT(contr2, i, own_contrast(eval(expr, rho)));
 		}
 	    }
 	}
@@ -465,11 +468,6 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	}
     }
 
-    for (i = 0; i < nVar; i++) {
-        own_contrast(contr1, i);
-        own_contrast(contr2, i);
-    }
-
     SEXP out = PROTECT(mkNamed(VECSXP, setup_names));
     SET_VECTOR_ELT(out, XTX_SETUP_SCHEMA, schema);
     SET_VECTOR_ELT(out, XTX_SETUP_CONTR1, contr1);
@@ -512,37 +510,64 @@ static const int *setup_ints(SEXP setup, int slot, R_xlen_t len)
    observation, R address or row count survives a call in this storage.
    Serialization retains the checked input, never native pointers. */
 typedef struct {
+    int levels, maps; /* maps is a bit mask of contrast selectors */
+    int width[3];     /* numeric at 0, contrast widths at 1 and 2 */
+} slot_shape;
+
+typedef struct {
     size_t bytes;
     int p, nvar, nterms, nrefs, max_components;
+    slot_shape *shape;
     char *used;
     sterm block[];
 } xtx_schema;
 
-static void release_schema(SEXP owner)
+/* The public tag identifies the serialized format only. An address is
+   trusted only on a live handle marked here and carrying its own child.
+   The child owns the allocation even if compilation raises an error. */
+static char schema_marker;
+
+static const xtx_schema *cached_schema(SEXP owner)
 {
-    free(R_ExternalPtrAddr(owner));
-    R_ClearExternalPtr(owner);
+    if (TYPEOF(owner) != EXTPTRSXP || !R_ExternalPtrAddr(owner)) return NULL;
+    if (R_ExternalPtrAddr(owner) != &schema_marker) bad_design("invalid schema handle");
+    SEXP child = getAttrib(owner, install("xtx_compiled"));
+    if (TYPEOF(child) != EXTPTRSXP || R_ExternalPtrTag(child) != owner)
+        bad_design("invalid schema handle");
+    return R_ExternalPtrAddr(child);
+}
+
+static void release_schema(SEXP child)
+{
+    free(R_ExternalPtrAddr(child));
+    R_ClearExternalPtr(child);
 }
 
 /* Internal accounting: object.size() omits native allocations. */
 SEXP xtx_layout_bytes(SEXP x)
 {
     SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
-    if (TYPEOF(owner) != EXTPTRSXP) return ScalarReal(0);
-    xtx_layout(owner); /* check the handle before reading it */
-    const xtx_schema *s = R_ExternalPtrAddr(owner);
+    const xtx_schema *s = cached_schema(owner);
     return ScalarReal(s ? (double) s->bytes : 0);
+}
+
+static int contrast_width(SEXP m, int levels, int map)
+{
+    if (map ? !xtx_is_cmap(m) || !isNull(getAttrib(m, R_DimSymbol)) || XLENGTH(m) != levels :
+              !isReal(m) || !isMatrix(m) || nrows(m) != levels)
+        bad_design("its contrasts");
+    int width = xtx_cm_ncol(m);
+    if (width <= 0 || (!map && XLENGTH(m) != (R_xlen_t) levels * width))
+        bad_design("its contrast dimensions");
+    return width;
 }
 
 static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
 {
+    const xtx_schema *cached = cached_schema(owner);
+    if (cached) return cached;
     int sealed = TYPEOF(owner) == EXTPTRSXP;
-    xtx_schema *s = sealed ? R_ExternalPtrAddr(owner) : NULL;
-    if (s) {
-        if (!s->bytes) bad_design("incomplete schema");
-        return s;
-    }
-
+    xtx_schema *s;
     SEXP setup = D->setup, schema = VECTOR_ELT(setup, XTX_SETUP_SCHEMA);
     int nv = D->nvar, nt = *setup_ints(setup, XTX_SETUP_NTERMS, 1);
     int intercept = *setup_ints(setup, XTX_SETUP_INTERCEPT, 1);
@@ -554,11 +579,8 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
     const int *slot = setup_ints(schema, 1, nr), *selector = setup_ints(schema, 2, nr);
     const int *count = setup_ints(setup, XTX_SETUP_COUNT, nt);
     const int *assign = setup_ints(setup, XTX_SETUP_ASSIGN, p);
-    for (int f = 1; f <= 2; f++)
-        if (TYPEOF(D->contr[f]) != VECSXP || XLENGTH(D->contr[f]) != nv)
-            bad_design("its contrasts");
-
-    size_t bytes = sizeof(*s) + (size_t) nv;
+    if ((size_t) nv > (SIZE_MAX - sizeof(*s)) / (sizeof(slot_shape) + 1)) bad_design("too many variables");
+    size_t bytes = sizeof(*s) + (size_t) nv * (sizeof(slot_shape) + 1);
     if ((size_t) (nt + 1) > (SIZE_MAX - bytes) / sizeof(sterm)) bad_design("too many terms");
     bytes += (size_t) (nt + 1) * sizeof(sterm);
     if ((size_t) nr > (SIZE_MAX - bytes) / xtx_core_term_store(1)) bad_design("too many term components");
@@ -568,19 +590,20 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
         bytes += xtx_core_term_store(b - a);
     }
 
-    /* Register before allocating: an error during validation leaves an
-       incomplete template, reclaimed when the handle is collected. */
+    SEXP child = R_NilValue;
     if (sealed) {
-        R_RegisterCFinalizerEx(owner, release_schema, TRUE);
+        child = PROTECT(R_MakeExternalPtr(NULL, owner, R_NilValue));
+        R_RegisterCFinalizerEx(child, release_schema, TRUE);
         s = calloc(1, bytes);
         if (!s) error("Could not allocate the matrix schema.");
-        R_SetExternalPtrAddr(owner, s);
+        R_SetExternalPtrAddr(child, s);
     } else {
         s = (xtx_schema *) R_alloc(bytes, 1);
         memset(s, 0, bytes);
     }
     s->p = p; s->nvar = nv; s->nterms = nt + 1; s->nrefs = nr;
     s->used = (char *) s + bytes - nv;
+    s->shape = (slot_shape *) s->used - nv;
     char *store = (char *) (s->block + s->nterms);
     int *seen = (int *) R_alloc((size_t) nv + 1, sizeof(int));
     memset(seen, 0, (size_t) nv * sizeof(int));
@@ -602,21 +625,22 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
             if ((unsigned)i >= (unsigned)nv || seen[i] == t || (f != 1 && f != 2))
                 bad_design("its term components");
             seen[i] = t;
-            s->used[i] = 1;
-            if (D->nlevs[i] > 0) {
+            s->used[i] |= (char)f;
+            slot_shape *shape = &s->shape[i];
+            int n = shape->levels = D->nlevs[i];
+            if (n > 0) {
                 SEXP m = VECTOR_ELT(D->contr[f], i);
                 int map = xtx_is_cmap(m);
-                if (!map && (!isReal(m) || !isMatrix(m))) bad_design("its contrasts");
-                int n = map ? LENGTH(m) : nrows(m), k = xtx_cm_ncol(m);
-                if (n != D->nlevs[i] || k <= 0 || (!map && XLENGTH(m) != (R_xlen_t)n*k))
-                    bad_design("its contrast dimensions");
+                int k = shape->width[f] = contrast_width(m, n, map);
                 if (map) {
+                    shape->maps |= f;
                     xtx_core_term_factor_map(T, i, f, NULL, 0, INTEGER_RO(m), n, k);
                     T->cmap[T->nf-1] = NULL;
                 } else xtx_core_term_factor(T, i, f, NULL, 0, NULL, n, k);
                 product *= k;
             } else {
                 if (D->nlevs[i] || D->columns[i] <= 0) bad_design("its numeric columns");
+                shape->width[0] = D->columns[i];
                 xtx_core_term_numeric(T, i, NULL, D->columns[i]);
                 product *= D->columns[i];
             }
@@ -627,6 +651,12 @@ static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
     }
     if (off != p) bad_design("its number of columns");
     s->bytes = bytes;
+    if (sealed) {
+        /* Publish only the completed template. A failed attempt can retry. */
+        setAttrib(owner, install("xtx_compiled"), child);
+        R_SetExternalPtrAddr(owner, &schema_marker);
+        UNPROTECT(1);
+    }
     return s;
 }
 
@@ -657,7 +687,7 @@ static void select_terms(xtx_design *D, const int *cols, int k, int *at)
         shift[t] = T->off - off;
         off += T->count;
         D->nrefs += T->nf + T->nn;
-        for (int f = 0; f < T->nf; f++) used[T->fvar[f]] = 1;
+        for (int f = 0; f < T->nf; f++) used[T->fvar[f]] |= (char) T->fsel[f];
         for (int j = 0; j < T->nn; j++) used[T->nvar[j]] = 1;
     }
     for (int j = 0; j < k; j++) at[j] = cols[j] - shift[at[j]];
@@ -677,8 +707,12 @@ static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
     D->columns = setup_ints(setup, XTX_SETUP_COLUMNS, nv);
     D->contr[1] = VECTOR_ELT(setup, XTX_SETUP_CONTR1);
     D->contr[2] = VECTOR_ELT(setup, XTX_SETUP_CONTR2);
+    for (int f = 1; f <= 2; f++)
+        if (TYPEOF(D->contr[f]) != VECSXP || XLENGTH(D->contr[f]) != nv)
+            bad_design("its contrasts");
     const xtx_schema *s = compile_schema(owner, D);
     if (nv != s->nvar) bad_design("its number of variables");
+    if (XLENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES)) != s->p) bad_design("its number of columns");
     D->p = s->p; D->nterms = s->nterms; D->block = s->block;
     D->max_components = s->max_components; D->nrefs = s->nrefs;
     D->used = s->used; D->terms = NULL;
@@ -692,7 +726,18 @@ static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
     for (int i = 0; i < nv; i++) {
         if (!D->used[i]) continue;
         SEXP v = VECTOR_ELT(vars, i);
-        int codes = D->nlevs[i] > 0;
+        /* A live frame and edited metadata can agree with each other
+           while both disagree with a stride in the compiled template. */
+        const slot_shape *shape = &s->shape[i];
+        int codes = shape->levels > 0;
+        if (D->nlevs[i] != shape->levels || (!codes && D->columns[i] != shape->width[0]))
+            bad_design("its compiled variable dimensions");
+        if (codes) for (int f = 1; f <= 2; f++) {
+            if (!(D->used[i] & f)) continue;
+            SEXP m = VECTOR_ELT(D->contr[f], i);
+            if (contrast_width(m, shape->levels, shape->maps & f) != shape->width[f])
+                bad_design("its compiled contrast dimensions");
+        }
         if (codes ? (TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP) || nrows(v) != D->n || XLENGTH(v) < D->n :
                     (TYPEOF(v) != REALSXP && TYPEOF(v) != INTSXP) || nrows(v) != D->n || ncols(v) != D->columns[i] ||
                     XLENGTH(v) != (R_xlen_t) D->n * D->columns[i])
