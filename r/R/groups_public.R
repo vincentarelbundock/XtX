@@ -257,9 +257,13 @@ xtx_membership <- function(g, native = FALSE) {
     value <- .subset2(g, "codes")
     if (typeof(value) != "externalptr") return(value)
     codes <- xtx_partition(value)$codes
-    ## Native readers consume the underlying integers of a factor. Generic
-    ## R operations such as match() would instead compare factor labels.
-    if (!native && is.object(codes)) .Call(C_xtx_snapshot, codes) else codes
+    if (native) codes else xtx_plain_codes(codes)
+}
+
+## Native readers use the underlying integers of a factor. Strip its
+## class before an R operation such as match() can use the labels.
+xtx_plain_codes <- function(codes) {
+    if (is.object(codes)) .Call(C_xtx_snapshot, codes) else codes
 }
 
 xtx_membership_counts <- function(g) {
@@ -268,7 +272,7 @@ xtx_membership_counts <- function(g) {
         data <- xtx_partition(owner)
         memo <- data$memo
         if (identical(memo$G, g$G)) {
-            if (is.null(memo$counts)) memo$counts <- tabulate(data$codes, memo$G)
+            if (is.null(memo$counts)) memo$counts <- tabulate(xtx_plain_codes(data$codes), memo$G)
             return(memo$counts)
         }
     }
@@ -341,7 +345,7 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         if (xtx_is_design(x)) {
             xtx_groups_design(x, g)
             if (remote) return(xtx_remote_colsums(x, g, FALSE))
-            return(xtx_groups_dimnames(xtx_group_sums_codes(x, xtx_membership(g), g$G), g, colnames(x)))
+            return(xtx_groups_dimnames(xtx_group_sums_codes(x, xtx_membership(g, native = TRUE), g$G), g, colnames(x)))
         }
         cn <- xtx_groups_colnames(x)
         x <- xtx_groups_col(x, g, "x")
@@ -815,7 +819,7 @@ xtx_groups_same <- function(g1, g2) {
 ## The codes of a grouping as xtx_c_codes(). Remotely the lookup of the
 ## codes that design_groups() made: a node, which each read joins to its
 ## source with its other operands.
-xtx_groups_codes <- function(g) xtx_c_codes(xtx_membership(g), g$G)
+xtx_groups_codes <- function(g) xtx_c_codes(xtx_membership(g, native = TRUE), g$G)
 
 ## A column for grouping g (see the documentation of `col`): in memory a
 ## double vector or matrix with one row per row of the design; remotely a

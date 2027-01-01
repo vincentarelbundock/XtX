@@ -1272,7 +1272,7 @@ xtx_sql_macros <- function(D, family) {
 ## groups return all G groups in code order (zeros for empty groups),
 ## without labels, and use one-pass C kernels in memory (src/fe.c).
 xtx_c_codes <- function(codes, G) {
-    if (!xtx_is_column(codes)) {
+    if (typeof(codes) != "integer" && !xtx_is_column(codes)) {
         codes <- as.integer(codes)
     }
     structure(list(codes = codes, G = as.integer(G)), class = "xtx_codes")

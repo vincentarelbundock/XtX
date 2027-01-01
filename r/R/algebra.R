@@ -301,7 +301,7 @@ xtx_missing_reductions <- function(out, x, y = NULL, weights = NULL, reverse = F
         p <- nrow(out)
         q <- ncol(out)
         groups <- which(vapply(seq_len(dim(out)[3L]), function(g) anyNA(out[, , g]), NA))
-        rows <- split(seq_along(codes), factor(codes, levels = groups))
+        rows <- split(seq_along(codes), factor(xtx_plain_codes(codes), levels = groups))
         for (k in seq_along(groups)) {
             g <- groups[k]
             r <- rows[[k]]
@@ -384,7 +384,7 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
     if (!is.null(g)) {
         W <- rowsum(W, g$map, reorder = TRUE)
         first <- g$first
-        if (!is.null(codes)) codes <- codes[first]
+        if (!is.null(codes)) codes <- .subset(codes, first)
     }
     .Call(C_xtx_jac_crossprod, J, W, codes, G, first, design_threads())
 }
@@ -429,6 +429,7 @@ xtx_group_sums_codes <- function(x, codes, G) {
             storage.mode(X) <- "double"
         }
         out <- matrix(0, G, ncol(X))
+        codes <- xtx_plain_codes(codes)
         out[sort(unique(codes)), ] <- base::rowsum(X, codes)
         return(unname(out))
     }
@@ -491,6 +492,7 @@ xtx_group_sums_dense <- function(x, codes, G) {
         return(NULL)
     }
     n <- nrow(x)
+    codes <- xtx_plain_codes(codes)
     out <- NULL
     for (t in terms) {
         X <- t$design$dense
@@ -681,8 +683,9 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
     }
     if (!is.null(group)) {
         ## patterns within groups: combine the cached ids with the group codes
+        group <- xtx_plain_codes(group)
         if (anyNA(group)) group[is.na(group)] <- 0L
-        g <- xtx_regroup(g$map, length(g$first), as.integer(group), max(1L, group))
+        g <- xtx_regroup(g$map, length(g$first), group, max(1L, group))
     }
     g
 }
@@ -1051,7 +1054,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     if (inherits(by, "xtx_groups")) {
         xtx_groups_check(by, "by")
         xtx_groups_design(xtx_unsub(x), by, xtx_unsub(y))
-        codes <- xtx_membership(by)
+        codes <- xtx_membership(by, native = TRUE)
         G <- by$G
         w <- by$weights
         lv <- if (ncol(by$levels) == 1L) as.character(by$levels[[1L]])
@@ -1104,7 +1107,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
             call. = FALSE
         )
     }
-    cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
+    cg <- if (identical(groups, seq_len(G))) codes else match(xtx_plain_codes(codes), groups, nomatch = 0L)
     s <- xtx_gram_sides(x, y)
     out <- NULL
     if (m && is.null(s$cx) && is.null(s$cy)) {
@@ -1214,7 +1217,7 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
     if (is.null(cy)) {
         cy <- cx
     }
-    plan <- .Call(C_xtx_gram_partition, ncol(x), length(cx), length(cy), as.integer(codes), G, w)
+    plan <- .Call(C_xtx_gram_partition, ncol(x), length(cx), length(cy), codes, G, w)
     if (is.null(plan)) {
         return(NULL)
     }
@@ -1489,6 +1492,7 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
         if (is.null(codes)) {
             return(unname(crossprod(XA, XB)))
         }
+        codes <- xtx_plain_codes(codes)
         out <- array(0, c(na, nb, G))
         for (g in seq_len(G)) {
             r <- which(codes == g)
@@ -1510,7 +1514,7 @@ xtx_gram_entries <- function(x, y, w, cx = NULL, cy = NULL, codes = NULL, G = 1L
         if (!is.null(g)) {
             w <- as.double(tabulate(g$map, nbins = length(g$first)))
             rows <- g$first
-            if (!is.null(codes)) codes <- codes[rows]
+            if (!is.null(codes)) codes <- .subset(codes, rows)
         }
     }
     ## Code zero denotes an excluded row in both native product paths.

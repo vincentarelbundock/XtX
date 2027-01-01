@@ -54,7 +54,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     if (!xtx_is_column(key)) {
         if (is.null(levels)) {
-            if (!is.integer(key)) {
+            if (typeof(key) != "integer") {
                 key <- as.integer(key)
             }
             ## (a matrix of values gives an n x k matrix, in one call)
