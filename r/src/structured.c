@@ -199,12 +199,9 @@ SEXP xtx_safe_scale(SEXP x)
     return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
 }
 
-SEXP xtx_safe_product(SEXP x, SEXP scales)
+SEXP xtx_safe_product(SEXP x)
 {
-    if (isNull(scales)) return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));
-    if (XLENGTH(scales) != 2) error("Expected two scale bounds.");
-    const double *s = REAL_RO(scales);
-    return ScalarLogical(xtx_core_safe_quad(REAL_RO(x), XLENGTH(x), s[0], s[1]));
+    return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));
 }
 
 SEXP xtx_response_split(SEXP y)

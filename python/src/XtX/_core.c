@@ -1245,7 +1245,10 @@ static void do_rows_op(void *v)
     case 1:
         xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
         break;
-    case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
+    case 3:
+        if (cols) xtx_rows_quad_sel(&J, cols, k, a->A, a->T, a->out);
+        else quad_rows(a->X, &J, a->A, a->T, a->out);
+        break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
@@ -1261,7 +1264,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "iOOOii", &op, &spec, &A_o, &grp_o, &G, &nthreads)) return NULL;
     if (op < 0 || op == 2 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (jspec_build(&X, spec) < 0) goto fail;
-    if (X.cols && op != 0 && op != 1 && op != 6) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
+    if (X.cols && (op == 4 || op == 5)) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
     Py_ssize_t n = X.n;
     int p = X.cols ? (int)PyArray_SIZE(X.cols) : X.p;
     int K = 1;
@@ -1375,73 +1378,6 @@ static PyObject *py_needed_terms(PyObject *self, PyObject *args)
     jspec_free(&J);
     return out;
 }
-
-typedef struct {
-    jspec *design;
-    int p, k, m, square, threads;
-    Py_ssize_t n;
-    const int *cols;
-    const double *b;
-    double *out;
-} subset_job;
-
-static void do_subset(void *v)
-{
-    subset_job *a = v;
-    if (a->design) {
-        xtx_jrows J;
-        jspec_rows(a->design, &J, 0);
-        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->threads, a->out);
-    } else {
-        double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
-        xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
-    }
-}
-
-static PyObject *py_subset(PyObject *args, int quad)
-{
-    jspec J = {0};
-    subset_job job = {0};
-    PyObject *spec, *cols, *b, *out = NULL;
-    PyArrayObject *B = NULL, *c = NULL;
-    if (quad) {
-        if (!PyArg_ParseTuple(args, "OOi", &spec, &b, &job.threads)) return NULL;
-        if (jspec_build(&J, spec) < 0) goto done;
-        job.n = J.n;
-        job.design = &J;
-        job.threads = threads_of(job.threads);
-        if (!J.cols) { PyErr_SetString(PyExc_ValueError, "expected selected columns"); goto done; }
-        c = (PyArrayObject *)Py_NewRef(J.cols);
-    } else {
-        if (!PyArg_ParseTuple(args, "iOOp", &job.p, &cols, &b, &job.square)) return NULL;
-        c = column_selection(cols, job.p);
-    }
-    if (!c) goto done;
-    B = as_array(b, NPY_FLOAT64, 1, 3);
-    if (!B) goto done;
-    if (job.p < 0 || PyArray_SIZE(c) > INT_MAX || PyArray_DIM(B, 1) > INT_MAX ||
-        PyArray_DIM(B, 0) != PyArray_SIZE(c) ||
-        ((quad || job.square) && PyArray_DIM(B, 1) != PyArray_SIZE(c))) {
-        PyErr_SetString(PyExc_ValueError, "inconsistent subset dimensions");
-        goto done;
-    }
-    job.k = (int) PyArray_SIZE(c);
-    job.m = (int) PyArray_DIM(B, 1);
-    job.cols = PyArray_DATA(c);
-    job.b = PyArray_DATA(B);
-    npy_intp dims[] = {quad ? job.n : job.p, job.square ? job.p : job.m};
-    out = PyArray_EMPTY(quad ? 1 : 2, dims, NPY_DOUBLE, 1);
-    if (!out) goto done;
-    job.out = PyArray_DATA((PyArrayObject *) out);
-    if (run_core(do_subset, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(c); Py_XDECREF(B);
-    jspec_free(&J);
-    return out;
-}
-
-static PyObject *py_quad_sel(PyObject *self, PyObject *args) { return py_subset(args, 1); }
-static PyObject *py_collapse(PyObject *self, PyObject *args) { return py_subset(args, 0); }
 
 static void do_gram_sel(void *v)
 {
@@ -2028,7 +1964,7 @@ static PyObject *py_safe_scale(PyObject *self, PyObject *arg)
 }
 
 /* Range scans accept contiguous data in either storage order. */
-static PyArrayObject *fold_array(PyObject *arg)
+static PyObject *py_safe_product(PyObject *self, PyObject *arg)
 {
     PyArrayObject *x = (PyArrayObject *) PyArray_FROM_OTF(arg, NPY_FLOAT64, NPY_ARRAY_ALIGNED);
     if (!x) return NULL;
@@ -2038,19 +1974,9 @@ static PyArrayObject *fold_array(PyObject *arg)
         if (!copy) return NULL;
         x = copy;
     }
-    return x;
-}
-
-static PyObject *py_safe_product(PyObject *self, PyObject *args)
-{
-    PyObject *arg;
-    double lo = 1., hi = 1.;
-    if (!PyArg_ParseTuple(args, "O|(dd)", &arg, &lo, &hi)) return NULL;
-    PyArrayObject *x = fold_array(arg);
-    if (!x) return NULL;
     int ok;
     Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_safe_quad((const double *) PyArray_DATA(x), PyArray_SIZE(x), lo, hi);
+    ok = xtx_core_safe_product((const double *) PyArray_DATA(x), PyArray_SIZE(x));
     Py_END_ALLOW_THREADS
     Py_DECREF(x);
     return PyBool_FromLong(ok);
@@ -4197,7 +4123,7 @@ static PyMethodDef methods[] = {
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Are the row scales finite and within the allowed magnitude range?"},
-    {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
+    {"safe_product", py_safe_product, METH_O, "Is the operand in the safe product range?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
 
@@ -4205,9 +4131,7 @@ static PyMethodDef methods[] = {
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
-    {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
-    {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Ordinary design products, including selected and grouped blocks."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},

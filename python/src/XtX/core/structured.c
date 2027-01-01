@@ -379,18 +379,10 @@ static void range_of(const double *v, xtx_len len, double *lo, double *hi, int *
     *hi = mx > 0.0 ? mx : 1.0;
 }
 
-/* Repeated columns may be summed before the product only if both
-   the operand and (for a quadratic form) the scaled operand fit. */
-int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi)
-{
-    double mn, mx;
-    return xtx_core_range_scan(v, len, &mn, &mx) && mn >= XTX_PRODUCT_LO && mx <= XTX_PRODUCT_HI &&
-        (mx == 0 || (lo * lo * mn >= XTX_PRODUCT_LO && hi * hi * mx <= XTX_PRODUCT_HI));
-}
-
 int xtx_core_safe_product(const double *v, xtx_len len)
 {
-    return xtx_core_safe_quad(v, len, 1., 1.);
+    double mn, mx;
+    return xtx_core_range_scan(v, len, &mn, &mx) && mn >= XTX_PRODUCT_LO && mx <= XTX_PRODUCT_HI;
 }
 
 /* X'Y can overflow or underflow with a finite X'X and solution. The

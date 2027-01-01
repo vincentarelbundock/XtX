@@ -42,7 +42,7 @@ def _core_design(D: Design) -> Any:
 
 
 def _bounded(x: Any) -> bool:
-    """Range proof for collapsing repeated columns or using a row operator.
+    """Range proof for a row operator.
 
     The single-scale bounds do not describe successive rounded products.
     """
@@ -59,23 +59,6 @@ def _bounded(x: Any) -> bool:
     if x._structure is not None:
         return bool(x._verdict())
     return x._owned_cache("bounded", _core.safe_product, x._dense)
-
-
-def _scale_range(x: Any) -> tuple:
-    """The smallest and largest non-zero magnitudes of the row scales of a design or a combination (the
-    outer scale times each operand's), 1 for none."""
-    def rng(s):
-        a = np.abs(np.asarray(s, dtype=np.float64))
-        a = a[a != 0]
-        return (a.min(), a.max()) if a.size else (1.0, 1.0)
-    if isinstance(x, DesignCombination):
-        lo, hi = np.inf, 0.0
-        o = (1.0, 1.0) if x._outer is None else rng(x._outer)
-        for _, sc in x._parts:
-            r = (1.0, 1.0) if sc is None else rng(sc)
-            lo, hi = min(lo, r[0] * o[0]), max(hi, r[1] * o[1])
-        return lo, hi
-    return (1.0, 1.0) if x._scale is None else rng(x._scale)
 
 
 def _same_spec(a: Any, b: Any) -> bool:
@@ -436,18 +419,7 @@ class DesignColumns(_LocalMatrix):
         return out
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
-        # Collapse safe repeats before evaluating the selected rows. Outside
-        # those bounds, retain each occurrence so 0 * Inf is still observed.
-        parent, cols = self._parent, self._cols
-        if not self.p:
-            return np.zeros(self.n)
-        # Combining different columns changes the order of cancellation
-        # even with moderate coefficients. Only reduce a single repeated column.
-        if (self.p > 1 and np.all(cols == cols[0]) and _bounded(parent)
-                and _core.safe_product(V, _scale_range(parent))):
-            V = _core.collapse(1, np.zeros(self.p, dtype=np.int32), V, True)
-            cols = cols[:1]
-        return _core.quad_sel(_jspec(parent, cols), V, n_threads())
+        return _rows.quad(self, V)
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)

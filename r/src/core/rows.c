@@ -1202,19 +1202,29 @@ static double jac_scan_work(const xtx_jrows *J)
     return JAC_ROW_COST + J->d[0]->scan_work + (J->nd == 2 ? J->d[1]->scan_work : 0.0);
 }
 
-/* x V x' for the entries (columns c, values x) of a row: each entry of z,
-   the projection of x on its column of V in double, like the matrix product
-   X V; the final sum in long double, like rowSums(). */
+/* Each selected position has its own column of V, including repeats.
+   Round the projection and its product with x before summing, as in
+   rowSums((X V) * X). Keep ordinary propagation of nonfinite products. */
+static inline double quad_term(const int *c, const double *x, int m, const double *v, int p, int t)
+{
+    double z = xtx_project_entries(m,c,x,v+(xtx_len)c[t]*p,NULL);
+    return xtx_rounded_product(x[t],z);
+}
+
 double xtx_quad_row(const int *c, const double *x, int m, const double *v, int p)
 {
-    long double s = 0.0;
+    xtx_dot sum = {0};
+    for (int t = 0; t < m; t++) xtx_dot_term(&sum,quad_term(c,x,m,v,p,t));
+    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
+    if (!isnan(z)) return z;
+    xtx_exact exact = {0};
+    z = 0;
     for (int t = 0; t < m; t++) {
-	const double *vt = v + (xtx_len) c[t] * p;
-	double acc = 0.0;
-	for (int u = 0; u < m; u++) acc += x[u] * vt[c[u]];
-	s += (long double) (x[t] * acc);
+        double u = quad_term(c,x,m,v,p,t);
+        xtx_exact_add(&exact,1,1,u);
+        z += u;
     }
-    return (double) s;
+    return exact.invalid ? z : xtx_exact_value(&exact);
 }
 
 /* The tile dispatcher supplies worker-local scratch for one sparse
@@ -1515,25 +1525,6 @@ void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
     }
     for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
     xtx_combine(acc, T, len);
-}
-
-/* Reduce rows in input order, then columns. In particular, never flatten
-   a repeated-column quadratic form into one sequence of additions. */
-void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
-                  double *tmp, double *out)
-{
-    if (tmp && k != m) xtx_error("non-square quadratic form");
-    for (int i = 0; i < k; i++)
-        if (cols[i] < 0 || cols[i] >= p) xtx_error("column index out of range");
-    xtx_zero(out, (xtx_len) p * (tmp ? p : m));
-    for (int j = 0; j < m; j++) {
-        double *dst = out + (xtx_len) p * (tmp ? cols[j] : j);
-        double *v = tmp ? tmp : dst;
-        if (tmp) xtx_zero(tmp, p);
-        for (int i = 0; i < k; i++) v[cols[i]] += b[(xtx_len) j * k + i];
-        if (tmp)
-            for (int i = 0; i < p; i++) dst[i] += tmp[i];
-    }
 }
 
 static colsel make_colsel(int p, const int *cols, int nc)

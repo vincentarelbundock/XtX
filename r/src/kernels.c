@@ -382,17 +382,6 @@ SEXP xtx_jac_quad(SEXP x, SEXP cols, SEXP V, SEXP rows_, SEXP nthreads_)
     return out;
 }
 
-SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
-{
-    int p = asInteger(p_), square = asLogical(square_);
-    if (p < 0 || !isMatrix(B) || nrows(B) != LENGTH(cols)) error("non-conformable arguments");
-    SEXP out = PROTECT(allocMatrix(REALSXP, p, square ? p : ncols(B)));
-    double *tmp = square ? (double *) R_alloc(p ? p : 1, sizeof(double)) : NULL;
-    xtx_collapse(p, selected_cols(cols, p), nrows(B), REAL_RO(B), ncols(B), tmp, REAL(out));
-    UNPROTECT(1);
-    return out;
-}
-
 /* A[, ca]' diag(w) B[, cb], per group with grp (see xtx_rows_gram_sel()):
    ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
    is NULL too).  w, grp: NULL or one value per computed row.  Returns an

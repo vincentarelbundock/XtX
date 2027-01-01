@@ -474,7 +474,6 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
 #define XTX_PRODUCT_HI 1e100
 
 int xtx_core_safe_product(const double *v, xtx_len len);
-int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 
 /* QR responses in column-major order. Check returns -1 for nonfinite
    data, 0 for the ordinary path, 1 to split. Plan returns the number of
@@ -898,12 +897,7 @@ int xtx_jrows_width(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* Aggregate a k x m coefficient matrix by destination rows (cols,
-   zero-based). For square forms, collapse both dimensions to p x p,
-   using p doubles of scratch. Matrices are column-major. */
-void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
-                  double *tmp, double *out);
-/* The same for the k selected columns J[, cols]. */
+/* Read each selected column in its requested position. */
 void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'

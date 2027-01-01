@@ -6,7 +6,7 @@
 ##
 ## * local projections, row and column sums and cross-products select
 ##   columns at the row reader, keeping the requested order and repeats;
-## * quadratic_diagonal() can collapse V when one column is repeated;
+## * quadratic diagonals give every position its own coefficient
 ## * SQL predictions use the parent's coefficients, omitting unused terms.
 ##
 ## The fields are named so that `$`, which matches names partially on a
@@ -56,22 +56,6 @@ xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
     }
 }
 
-## The nonzero scale range, or FALSE when a parent or scale is out of range.
-xtx_sub_bounds <- function(parent) {
-    if (!is.null(parent$outer)) return(FALSE)
-    terms <- xtx_terms(parent)
-    for (t in terms) {
-        d <- t$design
-        if (!xtx_safe_scale(t$scale) ||
-            !(xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))) {
-            return(FALSE)
-        }
-    }
-    a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
-    a <- a[a != 0]
-    if (length(a)) range(a) else c(1, 1)
-}
-
 ## Each occurrence of a local column multiplies its own coefficient.
 ## Even finite coefficients can lose a small residual if summed first.
 xtx_sub_mult <- function(x, B) {
@@ -82,33 +66,30 @@ xtx_sub_mult <- function(x, B) {
     if (nrow(B) != length(cols)) stop("non-conformable arguments", call. = FALSE)
     if (!is.numeric(B)) stop("non-numeric coefficients", call. = FALSE)
     if (!is.double(B)) storage.mode(B) <- "double"
+    if (!xtx_all_finite(B)) stop("Coefficients must be finite.", call. = FALSE)
     if (xtx_is_remote(P)) {
-        padded <- .Call(C_xtx_sub_collapse, ncol(P), cols, B, FALSE)
+        ## A remote prediction addresses the parent's columns. Repeated
+        ## coefficients form a grouped sum, with the same cancellation checks.
+        padded <- matrix(0, ncol(P), ncol(B))
         colnames(padded) <- colnames(B)
+        if (length(cols) && ncol(B)) {
+            if (anyDuplicated(cols)) {
+                B <- rowsum(xtx_dense_design(B), cols, reorder = FALSE)
+                cols <- unique(cols)
+            }
+            padded[cols, ] <- B
+        }
         return(xtx_p_mult(P, padded, select = TRUE))
     }
-
-    if (!xtx_all_finite(B)) stop("Coefficients must be finite.", call. = FALSE)
     xtx_project(x, B)
 }
 
-## Use only the selected entries. Sum repeats first when safe, keeping
-## arbitrary scales and non-finite values on the unaggregated path.
 xtx_sub_quad <- function(x, V) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     storage.mode(V) <- "double"
-    remote <- xtx_is_remote(P)
-    ## Preserve cancellation order across distinct columns.
-    if (length(cols) > 1L && all(cols == cols[1L])) {
-        bounds <- if (!remote) xtx_sub_bounds(P)
-        if (!isFALSE(bounds) && xtx_safe_product(V, bounds)) {
-            V <- .Call(C_xtx_sub_collapse, 1L, rep.int(1L, length(cols)), V, TRUE)
-            cols <- cols[1L]
-        }
-    }
-    if (remote) {
-        return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
+    if (xtx_is_remote(P)) {
+        return(xtx_column_label(xtx_remote_quad(x, V), ".quad"))
     }
     if (!length(cols)) {
         return(numeric(nrow(P)))
@@ -118,7 +99,7 @@ xtx_sub_quad <- function(x, V) {
         return(.Call(C_xtx_jac_quad, J, cols, V, NULL, design_threads()))
     }
     q <- numeric(nrow(P))
-    xtx_sub_blocks(xtx_sub(P, cols), seq_len(nrow(P)), function(r, X, pos) {
+    xtx_sub_blocks(x, seq_len(nrow(P)), function(r, X, pos) {
         q[r] <<- rowSums((X %*% V) * X)
     })
     q

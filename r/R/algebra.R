@@ -1215,14 +1215,11 @@ xtx_safe_scale <- function(s) {
 ## within xtx_safe_scale() and the other operand of a product within
 ## [1e-100, 1e100], no intermediate leaves 1e+-300, so regrouping cannot
 ## overflow or underflow.
-xtx_safe_product <- function(x, scales = NULL) {
-    if (!is.null(scales)) {
-        scales <- as.double(scales)
-    }
+xtx_safe_product <- function(x) {
     if (!is.double(x)) {
         storage.mode(x) <- "double"
     }
-    .Call(C_xtx_safe_product, x, scales)
+    .Call(C_xtx_safe_product, x)
 }
 
 ## Are all values of a numeric vector or matrix finite? (No allocation.)
