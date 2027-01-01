@@ -43,13 +43,46 @@ def _logical(a):
     return a if np.isnan(a).any() else a.astype(bool)
 
 
+def _stream(x, stat, codes, G, w, threads):
+    # The reduction state is proportional to groups times columns. Row
+    # chunks bound conversion separately. One column is the minimum state.
+    width = max(1, _core.stat_width(stat, G, x.n, x.p, threads))
+    cache = stat in ("var", "sd") and x.n <= _core.block_rows(x.p)
+    blocks = tuple(_chunks(x)) if cache else None
+
+    def panel(start, stop):
+        state = _core.stat_new(stat, G, stop - start, threads)
+        out = None
+        while out is None:
+            for i, j, a in blocks if blocks is not None else _chunks(x):
+                _core.stat_add(state, j - i, None if codes is None else codes[i:j],
+                               a[:, start:stop], None if w is None else w[i:j])
+            out = _core.stat_next(state)
+        return out
+
+    if width >= x.p:
+        return panel(0, x.p)
+    out = np.empty((G, x.p), order="F")
+    for start in range(0, x.p, width):
+        stop = min(start + width, x.p)
+        out[:, start:stop] = panel(start, stop)
+    return out
+
+
 def _local(x, stat, by, weights):
     from ._design import Design, _as_weights, from_array
     from ._remote_groups import RemoteGroups
 
     # Both observations and weights can lose labels during conversion.
     orders = _row_orders(x) + _row_orders(weights) if by is not None or weights is not None else ()
-    x = from_array(np.asanyarray(x)[:, None] if np.ndim(x) == 1 else x)
+    if np.ndim(x) == 1:
+        x = np.asanyarray(x)[:, None]
+    # A plain numeric buffer only needs to live through this operation.
+    # Convert its dtype or strides one panel at a time in stat_add.
+    if type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "biuf" and np.can_cast(x.dtype, np.float64):
+        x = Design(dense=x.view())
+    else:
+        x = from_array(x)
     if isinstance(by, RemoteGroups):
         raise TypeError("A remote grouping cannot be used with in-memory columns.")
     if by is not None:
@@ -76,12 +109,7 @@ def _local(x, stat, by, weights):
               and not x._structure.numeric_only and x._verdict()):
             out = _core.stat_design(x._core_design(), stat, codes, G, threads)
     if out is None:
-        state = _core.stat_new(stat, G, x.p, threads)
-        blocks = tuple(_chunks(x)) if moments and x.n <= _core.block_rows(x.p) else None
-        while out is None:
-            for i, j, a in blocks if blocks is not None else _chunks(x):
-                _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
-            out = _core.stat_next(state)
+        out = _stream(x, stat, codes, G, w, threads)
     if stat == "varying":
         return _logical(np.where((out == 1).any(axis=0), 1, out.sum(axis=0) if x.n else np.nan))
     if stat == "nobs":

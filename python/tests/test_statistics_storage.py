@@ -91,8 +91,9 @@ def test_native_statistic_validates_inputs():
             _core.stat_dense(a, "max", np.array([1, invalid, 2], np.int32), 2, None, 1)
 
 
-@pytest.mark.parametrize("kind", ["unaligned", "row_major", "swapped", "unaligned_weights", "declined"])
-def test_conversion_stays_panel_bounded(monkeypatch, kind):
+@pytest.mark.parametrize("kind", ["unaligned", "row_major", "integer", "swapped", "unaligned_weights", "declined"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_conversion_stays_panel_bounded(monkeypatch, kind, raw):
     limit = min(_core.DENSE_CHUNK, _core.block_rows(2))
     n = limit + 1
     w = None
@@ -108,6 +109,8 @@ def test_conversion_stays_panel_bounded(monkeypatch, kind):
         a = np.ndarray((n, 2), dtype="f8", order="F", buffer=bytearray(n * 16 + 1), offset=1)
     elif kind == "swapped":
         a = np.empty((n, 2), dtype=np.dtype("f8").newbyteorder("S"), order="F")
+    elif kind == "integer":
+        a = np.empty((n, 2), dtype=np.int32, order="F")
     else:
         a = np.empty((n, 2))
     a[:] = [1., 2.]
@@ -115,13 +118,48 @@ def test_conversion_stays_panel_bounded(monkeypatch, kind):
     sizes = []
 
     def record(state, n, codes, x, weights):
+        assert np.shares_memory(x, a)
         sizes.append(n)
         return original(state, n, codes, x, weights)
 
     monkeypatch.setattr(_core, "stat_add", record)
-    result = XtX.design_statistic(XtX.Design(dense=a), "var", weights=w)
+    result = XtX.design_statistic(a if raw else XtX.Design(dense=a), "var", weights=w)
     np.testing.assert_array_equal(result, [0., 0.])
     assert max(sizes) <= limit
+
+
+@pytest.mark.parametrize("width, expected", [(0, [1] * 5), (2, [2, 2, 1])])
+def test_streamed_state_respects_column_budget(monkeypatch, width, expected):
+    # Exercise the real budget calculation without allocating the large result.
+    assert _core.stat_width("var", 6_000_000, 6_000_000, 8, 1) == 0
+    assert _core.stat_width("var", 1_000_000, 1_000_000, 8, 1) == 1
+    a = np.asfortranarray(np.arange(60.).reshape(12, 5) ** 2)
+    by = np.arange(12) % 3
+    w = np.arange(12) % 4
+    sizes = []
+    new = _core.stat_new
+
+    def record(stat, G, p, threads):
+        sizes.append(p)
+        return new(stat, G, p, threads)
+
+    monkeypatch.setattr(_core, "stat_dense", lambda *args: None)
+    monkeypatch.setattr(_core, "stat_width", lambda *args: width)
+    monkeypatch.setattr(_core, "stat_new", record)
+    result = XtX.design_statistic(a, "var", by=by, weights=w)
+    assert sizes == expected
+    for k in range(3):
+        rows = by == k
+        ref = np.repeat(a[rows], w[rows], axis=0).var(axis=0, ddof=1)
+        np.testing.assert_allclose(result.values[k], ref, rtol=1e-14)
+
+
+@pytest.mark.parametrize("stat", ["var", "sd"])
+@pytest.mark.parametrize("order", ["F", "C"])
+def test_overflowing_group_frequency(stat, order):
+    a = np.array([[0., 1.], [2., 3.], [1., 0.]], order=order)
+    with pytest.raises(RuntimeError, match="(?i)frequency"):
+        XtX.design_statistic(a, stat, by=[0, 1, 0], weights=[2.**1023, 1., 2.**1023])
 
 
 def test_results_detach_labels_on_first_presentation(monkeypatch):

@@ -266,8 +266,13 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 static void stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
 {
     int G = A->G;
-    if (A->count && !A->pass && !A->counted)
-	for (xtx_len i = 0; i < m; i++) A->count[codes ? codes[i] - 1 : 0] += w ? w[i] : 1;
+    if (A->count && !A->pass && !A->counted) {
+        for (xtx_len i = 0; i < m; i++) {
+            double *count = A->count+(codes ? codes[i]-1 : 0);
+            *count += w ? w[i] : 1;
+            if (w && !isfinite(*count)) xtx_error("Group frequency total exceeds the finite range.");
+        }
+    }
     /* Codes and counts are shared. A column has its own accumulator and
        flags, and visits the rows in exactly the same order on every pass. */
     int j;

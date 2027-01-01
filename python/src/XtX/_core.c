@@ -4276,6 +4276,21 @@ static PyObject *py_stat_dense(PyObject *self, PyObject *args)
     return stat_columns(&job, name, by);
 }
 
+/* A streamed panel can require reconstructing the same rows on each
+   pass. Keep all its columns together when their shared state fits. */
+static PyObject *py_stat_width(PyObject *self, PyObject *args)
+{
+    const char *name;
+    Py_ssize_t n;
+    int G, p, threads;
+    if (!PyArg_ParseTuple(args, "sinii", &name, &G, &n, &p, &threads)) return NULL;
+    int op = xtx_stat_code(name);
+    if (op < 0 || G < 0 || n < 0 || p < 0 || (n && !G))
+        return PyErr_Format(PyExc_ValueError, "Invalid statistic or dimensions");
+    return PyLong_FromLong(xtx_stat_size(op, G, p) <= XTX_RED_MAX_BYTES ? p
+                           : xtx_stat_width(op, G, n, p, threads_of(threads)));
+}
+
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
 {
     const char *name;
@@ -4439,6 +4454,7 @@ static PyMethodDef methods[] = {
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
     {"stat_dense", py_stat_dense, METH_VARARGS, "Reduce contiguous columns within groups."},
     {"stat_design", py_stat_design, METH_VARARGS, "Reduce mapped design columns within groups."},
+    {"stat_width", py_stat_width, METH_VARARGS, "Columns per streamed pass under the reduction budget."},
     {"stat_new", py_stat_new, METH_VARARGS, "Start a reduction within groups over blocks of rows."},
     {"stat_add", py_stat_add, METH_VARARGS, "Add a block of rows."},
     {"stat_next", py_stat_next, METH_O, "The results, or None when the same blocks are needed again."},
