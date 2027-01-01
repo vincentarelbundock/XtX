@@ -54,12 +54,12 @@ def _core_design(D: Design) -> Any:
 
 
 def _shared_storage(x: Any) -> bool:
-    """Does a design, a combination or a subset read dense storage that the caller can change?"""
+    """Can the caller change the data or any of the row scales?"""
     if isinstance(x, DesignColumns):
         return _shared_storage(x._parent)
     if isinstance(x, DesignCombination):
-        return any(_shared_storage(d) for d, _ in x._parts)
-    return x._dense is not None and x._shared
+        return x._outer is not None or any(s is not None or _shared_storage(d) for d, s in x._parts)
+    return x._scale is not None or not x._owns_storage()
 
 
 def _bounded(x: Any) -> bool:

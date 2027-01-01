@@ -393,15 +393,31 @@ class DesignQR:
 
 
 def _snapshot(D: Design) -> Design:
-    """D, with a copy of dense storage that may alias the caller's array:
-    the factor and the later products then read the same values."""
-    if D._dense is None or not D._shared:
+    """Ensure the factor and subsequent products see the same values."""
+    if D._owns_storage() and D._scale is None:
         return D
-    out = object.__new__(Design)
-    out.__dict__.update(D.__dict__)
-    out._dense = np.array(D._dense, order="F")
-    out._shared = False
-    out._cache = {}
+    if D._structure is not None and D._structure.borrowed:
+        # Only single-column numeric components can borrow input. Keep
+        # repeated uses of the same component shared in the snapshot.
+        copies = {}
+
+        def freeze(c):
+            if c.kind != "n" or c.values.shape[1] != 1:
+                return c
+            if id(c) not in copies:
+                copies[id(c)] = replace(c, values=c.values.copy())
+            return copies[id(c)]
+
+        out = _map_components(D, freeze)
+        out._structure.borrowed = False
+    else:
+        out = D._unscaled()
+        if D._shared:
+            out._dense = np.array(D._dense, order="F")
+            out._shared = False
+            out._cache = {}
+    if D._scale is not None:
+        out._scale = D._scale.copy()
     return out
 
 

@@ -166,7 +166,9 @@ class Builder:
         if len(columns) != len(names) or any(a.shape != (self.n,) for a in columns):
             raise ValueError("Expected one numeric vector per component column.")
         if len(columns) == 1 and not copy:
-            values = np.asfortranarray(columns[0][:, None], dtype=np.float64)
+            # Match the native descriptor's alignment requirement. Otherwise
+            # its cached aligned copy could disagree with the borrowed values.
+            values = np.require(columns[0][:, None], dtype=np.float64, requirements=["F", "A"])
             self._borrowed |= np.may_share_memory(values, columns[0])
         else:
             values = np.empty((self.n, len(columns)), dtype=np.float64, order="F")

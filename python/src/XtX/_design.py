@@ -443,7 +443,8 @@ class Design(_LocalMatrix):
         ok = self._cache.get("struct_ok")
         if ok is None:
             ok = _core.struct_ok(self._core_design(), _core.TABLE_CAP)
-            self._cache["struct_ok"] = ok
+            if self._owns_storage():
+                self._cache["struct_ok"] = ok
         return ok
 
     def _fill_rows(self, i0: int, i1: int, *, copy: bool = False) -> np.ndarray:
@@ -785,7 +786,8 @@ class Design(_LocalMatrix):
                         values[key] = np.asfortranarray(c.values[rows])
                     comps.append(replace(c, values=values[key]))
             terms.append(replace(t, components=comps))
-        out = Design(structure=replace(S, terms=terms, n=len(rows), index=index))
+        # Integer indexing above copies every numeric block.
+        out = Design(structure=replace(S, terms=terms, n=len(rows), index=index, borrowed=False))
         out._src = src
         return out
 
@@ -1212,7 +1214,9 @@ def design_finite(x: Design) -> bool:
     if x._structure is not None:
         ok = x._cache.get("finite")
         if ok is None:
-            ok = x._cache["finite"] = bool(np.all(_rows.finite(x)))
+            ok = bool(np.all(_rows.finite(x)))
+            if x._owns_storage():
+                x._cache["finite"] = ok
         return ok
     for _, _, X in _ops.dense_chunks(x):
         if not np.all(np.isfinite(X)):

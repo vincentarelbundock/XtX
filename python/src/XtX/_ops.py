@@ -65,7 +65,7 @@ def contraction(X, w, Y=None):
 
                 return _rows.gram(X, w)
             return out
-        if w is not None and w.size == X.n and not X._structure.numeric_only and X.structured:
+        if w is not None and w.size == X.n and not X._structure.numeric_only:
             return primitive(X, "weighted", w)
         return None
     if Y is not None and Y._dense is None:

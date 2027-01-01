@@ -57,9 +57,12 @@ def _borrow(designs):
     for d in designs:
         if not isinstance(d, Design) or d._scale is not None or not d.n or not d.p:
             return None
-        if d._dense is not None and d._dense.flags.f_contiguous:
-            matrices.append(d._dense)
-        elif d._dense is None:
+        matrix = d._matrix_view()
+        if matrix is not None and matrix.flags.f_contiguous:
+            matrices.append(matrix)
+        elif d.structured:
+            # Native term descriptors imply validated components. A borrowed
+            # column can change between calls, even through a read-only view.
             matrices.append(d._core_design())
         else:
             return None

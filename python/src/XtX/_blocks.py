@@ -166,4 +166,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             end = start + len(levels) * len(indices)
             builder.add(list(labels[start:end]), parts)
             start = end
-    return Design(structure=builder.finish(index=index))
+    structure = builder.finish(index=index)
+    if len(index) != n:  # kept() already copied each numeric vector by integer indexing
+        structure.borrowed = False
+    return Design(structure=structure)

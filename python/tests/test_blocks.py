@@ -168,3 +168,79 @@ def test_codes_beyond_doubles(codes, positions):
     D = XtX.from_blocks([dict(names=["a", "b"], codes=np.array(codes, dtype=np.uint64), positions=positions)],
                         n=len(codes))
     np.testing.assert_array_equal(np.asarray(D), [[float(c == p) for p in positions] for c in codes])
+
+
+@pytest.fixture
+def local_threads():
+    old = XtX.options(threads=1)
+    try:
+        yield
+    finally:
+        XtX.options(**old)
+
+
+def test_borrowed_column_rechecks_both_verdicts(local_threads):
+    x = np.arange(4.)
+    view = x.view()
+    view.flags.writeable = False
+    D = XtX.from_blocks([dict(names=["x"], values=[view])], n=4)
+    assert np.shares_memory(D._matrix_view(), x)
+    assert XtX.design_finite(D) and D.structured
+    x[1] = np.nan
+    assert not XtX.design_finite(D) and not D.structured
+    # Both inputs below decline the structured path, but only one is finite.
+    x[1] = 2.**800
+    assert XtX.design_finite(D) and not D.structured
+    x[1] = np.inf
+    assert not XtX.design_finite(D)
+    x[1] = 1.
+    assert XtX.design_finite(D) and D.structured
+
+
+def _slopes(x):
+    return XtX.from_blocks([dict(names=["1"]),
+                            dict(names=["a", "b"], codes=[0, 1, 0, 1], values=[x])], n=4)
+
+
+def test_borrowed_slopes_subsets_and_combinations(local_threads):
+    x = np.arange(1., 5.)
+    D = _slopes(x)
+    J = D + _slopes(np.ones(4))
+    cols, joint = D[:, [0]], J[:, [0]]
+    b = np.array([1., 2., 3.])
+    for value in (2., np.nan, np.inf, -np.inf, 8.):
+        x[1] = value
+        with np.errstate(invalid="ignore"):
+            fresh = np.asarray(_slopes(x.copy()))
+            assert XtX.design_finite(D) == np.isfinite(value)
+            assert XtX.design_finite(J) == np.isfinite(value)
+            np.testing.assert_array_equal(D @ b, fresh @ b)
+            np.testing.assert_array_equal(D.T @ D, fresh.T @ fresh)
+            np.testing.assert_array_equal(cols @ b[:1], np.ones(4))
+            np.testing.assert_array_equal(joint @ b[:1], np.full(4, 2.))
+
+
+def test_borrowed_slopes_snapshots(local_threads):
+    x = np.arange(1., 5.)
+    D = _slopes(x)
+    rows = D[[1, 0]]
+    filtered = XtX.from_blocks([dict(names=["x"], values=[x])], valid=[True, True, False, False])
+    assert rows._owns_storage() and filtered._owns_storage()
+    qr = XtX.qr(D)
+    y = np.array([1., 4., 2., 3.])
+    coef, fitted = qr.coef(y), qr.fitted(y)
+    x[:] = np.nan
+    assert XtX.design_finite(rows) and XtX.design_finite(filtered)
+    np.testing.assert_array_equal(qr.coef(y), coef)
+    np.testing.assert_array_equal(qr.fitted(y), fitted)
+    assert not XtX.design_finite(D)
+
+
+def test_unaligned_block_has_one_consistent_copy(local_threads):
+    x = np.ndarray(4, dtype=np.float64, buffer=bytearray(33), offset=1)
+    x[:] = np.arange(4.)
+    D = XtX.from_blocks([dict(names=["x"], values=[x])], n=4)
+    assert D.structured and D._owns_storage()
+    x[:] = np.nan
+    np.testing.assert_array_equal(np.asarray(D)[:, 0], np.arange(4.))
+    np.testing.assert_array_equal(D.T @ np.ones(4), [6.])
