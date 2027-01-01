@@ -97,7 +97,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 ## ---- contract extensions: coded groups, subsets, arguments ----
 xtx_c_codes <- XtX:::xtx_c_codes
 xtx_p_colsums_groups <- XtX:::xtx_p_colsums_groups
-xtx_p_subset <- XtX:::xtx_p_subset
 xtx_p_resolve <- XtX:::xtx_p_resolve
 xtx_c_cbind <- XtX:::xtx_c_cbind
 cg <- xtx_c_codes(d$g, 7L)
@@ -109,7 +108,8 @@ expect_true(same(gs[[1]], rowsum(d$w * X, d$g)))
 expect_true(same(gs[[2]], rowsum(d$w * X, d$f)))
 expect_true(same(xtx_p_colsums_groups(D, list(cg))[[1]], rowsum(X, d$g)))
 keep <- d$x > 0
-expect_true(same(c(as.matrix(xtx_p_subset(D, keep))), c(X[keep, ])))
+expect_true(same(c(as.matrix(D[keep, ])), c(X[keep, ])))
+expect_true(same(c(as.matrix(D[, 2:1][keep, ])), c(X[keep, 2:1])))
 expect_true(same(xtx_p_mult(D, B[, 1]), drop(X %*% B[, 1])))
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
@@ -128,9 +128,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     yn <- XtX:::xtx_c_ifelse(xtx_column(R, 's."g"') == 3, xtx_column(R, "CAST(NULL AS DOUBLE)"), y)
     expect_identical(unname(is.na(xtx_p_groupsum(yn, gr)[, 1])), sort(unique(dd$g)) == 3)
     ## subsets: a logical column or a SQL predicate
-    Rs <- xtx_p_subset(R, design_column(R, "x") > 0)
+    Rs <- R[design_column(R, "x") > 0, ]
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))
-    expect_true(same(crossprod(xtx_p_subset(R, DBI::SQL("x > 0"))), crossprod(Xr[dd$x > 0, ])))
+    expect_true(same(crossprod(R[DBI::SQL("x > 0"), ]), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(sum(design_column(Rs, "y")), sum(dd$y[dd$x > 0])))
     ## arguments: SQL, translatable R, and R evaluated in batches (its
     ## logical values stay logical)
@@ -144,6 +144,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(rr$cols$a), sum(2 * dd$w)))
     expect_true(same(sum(rr$cols$b), sum(dd$x + 1)))
     expect_true(same(sum(rr$cols$c), sum(dd$x^2 + 1)))
-    expect_true(same(crossprod(xtx_p_subset(rr$x, rr$cols$s)), crossprod(Xr[dd$x > 0, ])))
+    expect_true(same(crossprod(rr$x[rr$cols$s, ]), crossprod(Xr[dd$x > 0, ])))
     test_con_done(con)
 }

@@ -109,7 +109,6 @@ SEXP xtx_fe_lookup(SEXP, SEXP);
 /* a2yq */
 /* fused.c */
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);
-SEXP xtx_notnan(SEXP);
 enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_SIZE };
 SEXP xtx_frame_slots(SEXP);
 SEXP xtx_seal_vars(SEXP, SEXP, SEXP);

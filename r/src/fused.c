@@ -1,10 +1,7 @@
-/* Kernels in memory that replace several R vector operations, and the
-   n-length temporaries between them, by one pass that allocates only its
-   result (Kata design.matrix#bg3b).  Results are those of the R code. */
+/* In-memory conditional arithmetic and private model frame storage. */
 
 #include <R.h>
 #include <Rinternals.h>
-#include <math.h>
 #include <string.h>
 #include "xtx.h"
 
@@ -23,26 +20,6 @@ SEXP xtx_ifelse(SEXP test_, SEXP yes_, SEXP no_)
 	if (ti == NA_LOGICAL) o[i] = NA_REAL;
 	else if (ti) o[i] = ny == 1 ? y[0] : y[i % ny];
 	else o[i] = nn == 1 ? no[0] : no[i % nn];
-    }
-    UNPROTECT(1);
-    return out;
-}
-
-/* xtx_c_notnan() in memory: TRUE where x is present, FALSE where it is NA
-   or NaN (as !is.na(x) gives). */
-SEXP xtx_notnan(SEXP x_)
-{
-    R_xlen_t n = XLENGTH(x_);
-    SEXP out = PROTECT(allocVector(LGLSXP, n));
-    int *o = LOGICAL(out);
-    if (TYPEOF(x_) == REALSXP) {
-	const double *x = REAL_RO(x_);
-	for (R_xlen_t i = 0; i < n; i++) o[i] = !ISNAN(x[i]);
-    } else if (TYPEOF(x_) == INTSXP || TYPEOF(x_) == LGLSXP) {
-	const int *x = TYPEOF(x_) == INTSXP ? INTEGER_RO(x_) : LOGICAL_RO(x_);
-	for (R_xlen_t i = 0; i < n; i++) o[i] = x[i] != NA_INTEGER;
-    } else {
-	error("internal error: xtx_notnan() of a non-numeric vector");
     }
     UNPROTECT(1);
     return out;

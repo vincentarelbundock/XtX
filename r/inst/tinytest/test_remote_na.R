@@ -15,8 +15,6 @@ library(XtX)
 xtx_p_collect <- XtX:::xtx_p_collect
 xtx_c_cbind <- XtX:::xtx_c_cbind
 xtx_c_ifelse <- XtX:::xtx_c_ifelse
-xtx_c_present <- XtX:::xtx_c_present
-xtx_c_is_finite <- XtX:::xtx_c_is_finite
 ## a complete key, from is.na() of its variables (as xtx.fit computes it)
 key_complete <- function(key) {
     if (!inherits(key, "xtx_column")) {
@@ -69,8 +67,8 @@ check(is.nan(a), is.nan(d$a), "is.nan")
 check(is.finite(a), is.finite(d$a), "is.finite")
 check(is.infinite(a), is.infinite(d$a), "is.infinite")
 check(!is.na(a), !is.na(d$a), "!is.na")
-check(xtx_c_present(a), !is.na(d$a), "xtx_c_present")
-check(xtx_c_is_finite(a), is.finite(d$a), "xtx_c_is_finite")
+check(!is.na(col("i")), !is.na(d$i), "integer present")
+check(!is.na(a > 0), !is.na(d$a > 0), "logical present")
 ## on a multi-column column, one column each
 ab <- xtx_c_cbind(a, b)
 m <- xtx_p_collect(xtx_c_cbind(id, is.na(ab), is.infinite(ab)))
@@ -118,24 +116,22 @@ check(a^2, d$a^2, "^2")
 ## pmax/pmin (design.matrix#2tr6): NA or NaN where either side is missing,
 ## y's where both are (R's pmax takes the later missing argument), with
 ## nothing platform-dependent
-xtx_c_pmax <- XtX:::xtx_c_pmax
-xtx_c_pmin <- XtX:::xtx_c_pmin
-check(xtx_c_pmax(a, b), pmax(d$a, d$b), "pmax")
-check(xtx_c_pmin(a, b), pmin(d$a, d$b), "pmin")
-check(xtx_c_pmax(b, a), pmax(d$b, d$a), "pmax swapped")
-check(xtx_c_pmin(b, a), pmin(d$b, d$a), "pmin swapped")
+check(with(R, pmax(a, b)), pmax(d$a, d$b), "pmax")
+check(with(R, pmin(a, b)), pmin(d$a, d$b), "pmin")
+check(with(R, pmax(b, a)), pmax(d$b, d$a), "pmax swapped")
+check(with(R, pmin(b, a)), pmin(d$b, d$a), "pmin swapped")
 for (k in list(0, 1, -2.5, Inf, -Inf, NA, NaN)) {
     lab <- format(k)
-    check(xtx_c_pmax(a, k), pmax(d$a, k), paste("pmax", lab))
-    check(xtx_c_pmin(a, k), pmin(d$a, k), paste("pmin", lab))
-    check(xtx_c_pmax(k, a), pmax(k, d$a), paste(lab, "pmax"))
-    check(xtx_c_pmin(k, a), pmin(k, d$a), paste(lab, "pmin"))
+    check(with(R, pmax(a, k)), pmax(d$a, k), paste("pmax", lab))
+    check(with(R, pmin(a, k)), pmin(d$a, k), paste("pmin", lab))
+    check(with(R, pmax(k, a)), pmax(k, d$a), paste(lab, "pmax"))
+    check(with(R, pmin(k, a)), pmin(k, d$a), paste(lab, "pmin"))
 }
 ## nested, as the glm links clamp
-check(xtx_c_pmin(xtx_c_pmax(a, -1), 1), pmin(pmax(d$a, -1), 1), "clamp")
-check(xtx_c_pmax(0.001, xtx_c_pmin(0.999, a)), pmax(0.001, pmin(0.999, d$a)), "clamp constant first")
+check(with(R, pmin(pmax(a, -1), 1)), pmin(pmax(d$a, -1), 1), "clamp")
+check(with(R, pmax(0.001, pmin(0.999, a))), pmax(0.001, pmin(0.999, d$a)), "clamp constant first")
 ## on a multi-column column, one column each
-m <- xtx_p_collect(xtx_c_cbind(id, xtx_c_pmax(ab, 0), xtx_c_pmin(ab, 0)))
+m <- xtx_p_collect(xtx_c_cbind(id, with(R, pmax(ab, 0)), with(R, pmin(ab, 0))))
 m <- m[order(m[, 1]), -1]
 expect_identical(unname(m), unname(cbind(pmax(d$a, 0), pmax(d$b, 0), pmin(d$a, 0), pmin(d$b, 0))))
 

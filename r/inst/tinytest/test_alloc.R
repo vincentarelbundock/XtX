@@ -15,8 +15,7 @@ z[c(3, 9)] <- c(NA, NaN)
 w <- runif(n)
 w[c(5, 7)] <- c(0, NA)
 
-## xtx_c_ifelse() (a missing test gives NA) and xtx_c_present() (a missing value
-## gives FALSE, never NA)
+## A missing test gives NA even when the branches are finite.
 test <- z > 0
 r_ifelse <- function(test, yes, no) {
     out <- rep_len(as.double(no), length(test))
@@ -27,11 +26,6 @@ r_ifelse <- function(test, yes, no) {
 }
 expect_identical(ns$xtx_c_ifelse(test, w, 0), r_ifelse(test, w, 0))
 expect_identical(ns$xtx_c_ifelse(test, 2L, w), r_ifelse(test, 2L, w))
-expect_identical(ns$xtx_c_present(z), !is.na(z))
-expect_identical(ns$xtx_c_present(c(1, NA, NaN, Inf, -Inf)), c(TRUE, FALSE, FALSE, TRUE, TRUE))
-expect_identical(ns$xtx_c_present(c(1L, NA)), c(TRUE, FALSE))
-expect_identical(ns$xtx_c_present(c(TRUE, NA)), c(TRUE, FALSE))
-expect_identical(ns$xtx_c_present(matrix(c(1, NaN), 1L)), matrix(c(TRUE, FALSE), 1L))
 
 G <- c(7L, 4L)
 codes <- list(sample.int(7L, n, TRUE), sample.int(4L, n, TRUE))

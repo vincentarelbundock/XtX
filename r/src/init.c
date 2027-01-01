@@ -124,7 +124,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_fe_lookup", (DL_FUNC) &xtx_fe_lookup, 2},
     /* a2yq */
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
-    {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
     {"xtx_seal_vars", (DL_FUNC) &xtx_seal_vars, 3},
     {"xtx_frame_vars", (DL_FUNC) &xtx_frame_vars, 1},
     {"xtx_numeric_frame", (DL_FUNC) &xtx_numeric_frame, 1},

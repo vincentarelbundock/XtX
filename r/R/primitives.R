@@ -40,7 +40,7 @@
 ##   exp log sqrt abs log1p expm1 log2 log10 cos sin tan floor ceiling sign
 ##                         (Math group; log(x, base) with a number or a
 ##                         column as base, as R: xtx_column_log())
-##   xtx_c_pmin xtx_c_pmax xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
+##   xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
 ##   xtx_c_const(like, value)
 ##   xtx_c_is_finite (NaN-safe) xtx_c_present (not NA or NaN: !is.na)
 ##   xtx_c_freeze(col, table) (computed once: remotely a projection node;
@@ -124,9 +124,7 @@
 ##                            it; in memory x
 ##   xtx_p_colnorms(col)        Euclidean norms of the columns
 ##   xtx_nrows(x)              number of rows of a design or column
-##   xtx_p_subset(x, keep)      the design of the rows where the logical column
-##                            keep is TRUE (remotely also a DBI::SQL()
-##                            predicate); a new remote design
+##   xtx_p_subset(x, keep)      remote rows matching a logical column or SQL predicate
 ##   xtx_p_resolve(x, exprs, env)
 ##                            columns for the arguments of a fit (response,
 ##                            weights, offset, subset): column names, SQL(),
@@ -818,33 +816,8 @@ xtx_column_log <- function(x, base) {
     xtx_column(unclass(x)$frame, xtx_sql_log(con, "logb", xv, xtx_column_operand(as.double(base))))
 }
 
-## pmax/pmin with R's missing values: DuckDB's greatest() and least() skip
-## NULL and order NaN above every number, while in R an NA or NaN gives NA or
-## NaN (that of y where both are missing, as R's pmax takes the later
-## missing argument). NULLIF(v, NaN) is NULL where v is NA or NaN. With a
-## finite number on one side, the column is kept where it is missing or
-## beyond the number.
-xtx_c_pmax <- function(x, y) {
-    f <- xtx_column_frame(x, y)
-    if (is.null(f)) {
-        return(pmax(x, y))
-    }
-    xtx_column(f, xtx_sql_fn("greatest", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-xtx_c_pmin <- function(x, y) {
-    f <- xtx_column_frame(x, y)
-    if (is.null(f)) {
-        return(pmin(x, y))
-    }
-    xtx_column(f, xtx_sql_fn("least", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-## pmax where the inputs are never missing (qpr8): remotely DuckDB's
-## greatest(), which names each operand once and gives pmax wherever no
-## input is NA or NaN (it skips NULL). The CASE of xtx_c_pmax repeats its
-## operand, and fits nest it around eta inside the pnorm/dnorm macros,
-## which repeat their argument again (a small probit fit: 1.3 s -> 3.4 s).
+## When both inputs are known present, DuckDB's greatest() names each
+## operand once, avoiding repeated subexpressions in nested calls.
 xtx_fast_pmax <- function(x, y) {
     f <- xtx_column_frame(x, y)
     if (is.null(f)) {
@@ -1163,9 +1136,6 @@ xtx_p_columns <- function(x, cols) {
 }
 
 xtx_p_quad <- function(x, V) {
-    if (xtx_is_sub(x)) {
-        return(quadratic_diagonal(x, V))
-    }
     if (!inherits(x, "xtx_remote")) {
         J <- as_jac(x)
         storage.mode(V) <- "double"
@@ -1421,24 +1391,11 @@ xtx_ct_matrix <- function(ct, nr, nc) {
 ## Column sums of a design in memory, x, possibly scaled (s * x), within the
 ## coded groups of a list of xtx_c_codes(): one G x p matrix per grouping.
 xtx_p_colsums_groups <- function(x, groups) {
-    ## the plain design and its row scale
-    w <- NULL
-    D <- x
-    if (xtx_is_comb(x)) {
-        if (!is.null(x$design2)) {
-            stop("A combination of two designs has no grouped sums here.", call. = FALSE)
-        }
-        D <- x$design
-        s <- x$scale
-        w <- if (is.null(s)) {
-            NULL
-        } else if (is.double(s) && length(s) == nrow(D) && is.null(attributes(s))) {
-            s
-        } else {
-            rep_len(as.double(s), nrow(D))
-        }
+    if (!is.null(x$design2)) {
+        stop("A combination of two designs has no grouped sums here.", call. = FALSE)
     }
-    xtx_gsums_memory(D, w, groups)
+    D <- x[["design"]] %||% x
+    xtx_gsums_memory(D, xtx_row_vector(x$scale, nrow(D)), groups)
 }
 
 ## xtx_p_colsums_groups() of a plain design D scaled by w (NULL for 1): one
@@ -1495,9 +1452,6 @@ xtx_c_const <- function(like, value) {
 
 ## is.finite, NaN-safe (in DuckDB, NaN = NaN and NaN > 0 are true)
 xtx_c_is_finite <- function(x) {
-    if (!xtx_is_column(x)) {
-        return(is.finite(x))
-    }
     xtx_column(
         unclass(x)$frame,
         xtx_sql_fn("isfinite", unclass(x)$sql),
@@ -1506,24 +1460,10 @@ xtx_c_is_finite <- function(x) {
     )
 }
 
-## TRUE where x is not missing, FALSE where it is NA or NaN (NULL remotely);
-## infinite values count as present (= !is.na(x); was xtx_c_notnan, renamed
-## in tapx: it never tested NaN alone.) Never NA, so that !xtx_c_present(x)
-## counts the missing values. (In memory one pass in C for a plain vector.)
-## Remotely, a column of the data as it is stored (s."v", a column of a
-## key) that is not double cannot be NaN, and may not be
-## numeric at all: only IS NOT NULL (isnan() would not take text). A double
-## column, or any other expression, is NaN-checked as well.
+## A remote value is present unless it is NULL or NaN. Text,
+## integer and logical columns need only the NULL check.
 xtx_c_present <- function(x) {
-    if (!xtx_is_column(x)) {
-        if (is.null(attributes(x)) && (is.double(x) || is.integer(x) || is.logical(x))) {
-            return(.Call(C_xtx_notnan, x))
-        }
-        return(!is.na(x))
-    }
     sql <- unclass(x)$sql
-    ## (by the type of the column: a logical column or a value stored as
-    ## text, integer or logical is never NaN)
     plain <- xtx_column_lgl(x) | !xtx_column_type(x) %in% c("", "double")
     one <- ifelse(plain, sprintf("(%s)", xtx_sql_fn("not_null", sql)), xtx_sql_fn("!", xtx_sql_fn("missing", sql)))
     xtx_column(unclass(x)$frame, one, notnull = TRUE, lgl = TRUE)
@@ -1778,20 +1718,9 @@ xtx_p_y <- function(x, y) {
 
 ## ---- rows of a design ----
 
-## The design of the rows where `keep` (a logical column, NA counting as
-## FALSE) is TRUE: x[keep, ] in memory; remotely, the same design with its
-## filter restricted: a new design, another row domain even when every row
-## is kept.
+## A remote row selection has its own filter and row identity even
+## when the predicate keeps every row.
 xtx_p_subset <- function(x, keep) {
-    if (xtx_is_sub(x)) {
-        return(xtx_sub(xtx_p_subset(xtx_sub_of(x), keep), xtx_sub_cols(x)))
-    }
-    if (!inherits(x, "xtx_remote")) {
-        if (xtx_is_column(keep)) {
-            stop("A remote column cannot select rows of a design in memory.", call. = FALSE)
-        }
-        return(x[if (is.logical(keep) && !anyNA(keep)) keep else !is.na(keep) & keep, ])
-    }
     if (inherits(keep, "SQL")) {
         keep <- xtx_column(x, as.character(keep))
     }
