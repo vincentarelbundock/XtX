@@ -149,7 +149,7 @@ static int *selected_cols(SEXP cols, int p)
     const int *src = INTEGER_RO(cols);
     int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
     for (int j = 0; j < k; j++) {
-        if (src[j] <= 0 || src[j] > p) error("column index out of range");
+        if (src[j] <= 0 || src[j] > p) error("column index out of bounds");
         c[j] = src[j] - 1;
     }
     return c;

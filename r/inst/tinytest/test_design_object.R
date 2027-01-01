@@ -19,9 +19,9 @@ expect_identical(score(NULL, 0L), score(NULL, 1L))
 expect_error(score(codes, NA_integer_), "width")
 expect_error(score(replace(codes, 1L, 0L), 2L), "group code")
 expect_error(.Call(ns$C_xtx_jac_crossprod, D, NULL, cbind(w, w), codes, .Machine$integer.max, NULL, 1L), "width")
-expect_error(score(NULL, 1L, c(1L, NA_integer_)), "out of range")
-expect_error(score(NULL, 1L, p + 1L), "out of range")
-expect_error(score(NULL, 1L, 0L), "out of range")
+expect_error(score(NULL, 1L, c(1L, NA_integer_)), "out of bounds")
+expect_error(score(NULL, 1L, p + 1L), "out of bounds")
+expect_error(score(NULL, 1L, 0L), "out of bounds")
 expect_identical(dim(score(codes, 2L, integer())), c(0L, 2L))
 
 ## Sparse weights can gather physical design rows, including repeats.
@@ -114,8 +114,8 @@ for (x in list(other(scale = w[-1L]), other(scale = 1L), other(scale2 = w[-1L]),
 for (x in list(other(scale = w[-1L]), other(design2 = D[-1L, ]))) expect_error(.Call(ns$C_xtx_row_groups, x))
 
 # columns outside the design
-expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, 1L, 1L), "out of range")
-expect_error(.Call(ns$C_xtx_jac_quad, D, p + 1L, matrix(1), NULL, 1L), "out of range")
+expect_error(.Call(ns$C_xtx_jac_gram_sel, D, NULL, p + 1L, NULL, NULL, NULL, 1L, 1L), "out of bounds")
+expect_error(.Call(ns$C_xtx_jac_quad, D, p + 1L, matrix(1), NULL, 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, c(1L, p + 1L), 1L), "out of bounds")
 expect_error(.Call(ns$C_xtx_fill, D, 0L, 1L), "out of bounds")
 
