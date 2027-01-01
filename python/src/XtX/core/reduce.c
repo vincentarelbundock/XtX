@@ -144,7 +144,7 @@ static int decode_levels(const partition *q, xtx_len at, int m, size_t start)
    level. Trade its slot for that level in one factor. Predictions
    still read the original coefficients in their original order.
    The sum and its absolute scale travel together, even for margins. */
-static void partition_intercept(row_panel *x, const sctx *q, int threads)
+static void partition_intercept(row_panel *x, const sctx *q, int threads, int groups)
 {
     if (x->intercept != 0 || x->columns[0].col != 0 || x->columns[0].levels || x->columns[0].value) return;
     /* Bound the cost of summing level margins across a Gram by a
@@ -154,7 +154,7 @@ static void partition_intercept(row_panel *x, const sctx *q, int threads)
     for (int k = 1; k < x->active; k++) {
         row_column *f = x->columns+k;
         if (f->levels && !f->value && f->levels->shift == 1 &&
-            (double)f->levels->domain*q->p*workers <= q->n) {
+            (double)f->levels->domain*q->p*workers*groups <= q->n) {
             x->first = f->full = 1;
             break;
         }
@@ -441,9 +441,21 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
     }
 }
 
+/* A grouping replicates the same compact layout in each group.
+   load_rows checks all codes, including the optional zero sentinel. */
+static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const double *u,
+                            const double *v, int i, xtx_partition by, xtx_len row, xtx_len stride)
+{
+    if (by.codes) {
+        if (by.omit_zero && !by.codes[row]) return;
+        k += stride*xtx_group_at(by,row);
+    }
+    xtx_dot_input(dst+k,w,u,v,i);
+}
+
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
-                           const xtx_len *slots)
+                           const xtx_len *slots, xtx_partition by, xtx_len stride)
 {
     moment cell = first_moment(x,y,slots);
     while (next_moment(&cell,x,y)) {
@@ -454,19 +466,19 @@ static void column_product(const row_panel *x, const row_panel *y,
         xtx_dot *dst = sums+cell.offset;
         const double *s = w;
         xtx_dot_operands(&s,&u,&v);
-        if (cell.factor) {
+        if (!a->index && !b->index && !by.codes) {
+            xtx_dot_block(dst,s,u,v,m);
+        } else if (cell.factor || (!a->index && !b->index)) {
             const int *index = a->index ? a->index : b->index;
             for (int i = 0; i < m; i++) {
-                int k = index[i]+cell.full;
-                if (k >= 0) xtx_dot_input(dst+k,s,u,v,i);
+                int k = index ? index[i]+cell.full : 0;
+                if (k >= 0) add_cell(dst,k,s,u,v,i,by,first+i,stride);
             }
-        } else if (!a->index && !b->index) {
-            xtx_dot_block(dst,s,u,v,m);
         } else {
             xtx_len rows = cell_width(a);
             for (int i = 0; i < m; i++) {
                 int l = a->index[i]+a->full, r = b->index[i]+b->full;
-                if (l >= 0 && r >= 0) xtx_dot_input(dst+l+rows*r,s,u,v,i);
+                if (l >= 0 && r >= 0) add_cell(dst,l+rows*r,s,u,v,i,by,first+i,stride);
             }
         }
     }
@@ -845,7 +857,9 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                 }
             } else if (p->route[k] == MAPPED) {
                 const double *scale = p->ops[3*r[3]] == XTX_EXPR_ONE ? NULL : w;
-                column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,scale,dst,at,m,p->slots[k]);
+                xtx_len stride = (p->offset[k+1]-p->offset[k])/p->by.domain;
+                column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,
+                               scale,dst,at,m,p->slots[k],p->by,stride);
             } else {
                 row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
                 row_product(p,panels,k,at,m,w,strip);
@@ -1155,13 +1169,13 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         size = 0;
     } else if (a >= 0 && b < 0 && d[a].matrix) {
         p->route[k] = DENSE_SCORE;
-    } else if (!p->by.codes && (a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
+    } else if ((a < 0 || base[a].columns) && (b < 0 || base[b].columns)) {
         /* The mapped loop skips structural zeros. Its weights must
            be finite or the ordinary caller will use raw rows. */
         p->propagate = 0;
         p->route[k] = MAPPED;
         if (b >= 0)
-            size = moment_layout(base,a,b,&p->slots[k],&budget->metadata,budget->capacity,p->layouts);
+            size = G*moment_layout(base,a,b,&p->slots[k],&budget->metadata,budget->capacity/G,p->layouts);
     }
     if (size > budget->capacity) {
         p->route[k] = STRIPED;
@@ -1186,16 +1200,19 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
         row_column one = {0};
         row_panel unit = {.columns=&one,.active=1};
         xtx_len width = p->design[a].p;
-        if (b >= 0) xtx_zero(out,width*p->design[b].p);
-        scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k]);
-        int h = base[a].intercept;
-        if (a == b && h >= 0) {
-            for (int j = 0; j < base[a].active; j++) {
-                const row_column *c = base[a].columns+j;
-                if (!c->levels || c->value) continue;
-                for (int l = 0; l < c->levels->width; l++) {
-                    int i = c->col+l;
-                    out[i+i*width] = out[i < h ? i+h*width : h+i*width];
+        xtx_len length = width*(b < 0 ? 1 : p->design[b].p);
+        if (b >= 0) xtx_zero(out,length*G);
+        for (int g = 0; g < G; g++, out += length, totals.offset += size/G) {
+            scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k]);
+            int h = base[a].intercept;
+            if (a == b && h >= 0) {
+                for (int j = 0; j < base[a].active; j++) {
+                    const row_column *c = base[a].columns+j;
+                    if (!c->levels || c->value) continue;
+                    for (int l = 0; l < c->levels->width; l++) {
+                        int i = c->col+l;
+                        out[i+i*width] = out[i < h ? i+h*width : h+i*width];
+                    }
                 }
             }
         }
@@ -1314,12 +1331,12 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int j = 0; j < nodes; j++) if (ops[3*j] == XTX_EXPR_ETA) { slots++; break; }
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
-    if (!codes) for (int j = 0; j < nd; j++) {
+    for (int j = 0; j < nd; j++) {
         if (!p.use.design[j] || !d[j].S || !d[j].validated) continue;
         const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
         if (!terms) continue;
         column_panel(&p,base+j,terms,j);
-        partition_intercept(base+j,terms,threads);
+        partition_intercept(base+j,terms,threads,G);
     }
 
     for (int j = 0; j < nodes; j++) if (p.use.live[j] && ops[3*j] == XTX_EXPR_ETA) {

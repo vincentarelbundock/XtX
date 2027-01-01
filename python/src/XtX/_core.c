@@ -3781,7 +3781,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         }
     }
     row_cache *cache = NULL;
-    if (!job.ordinary && !codes && capsule != Py_None) {
+    if (!job.ordinary && capsule != Py_None) {
         cache = PyCapsule_GetPointer(capsule,"XtX.layouts");
         if (!cache) goto done;
         if (!cache->busy) {

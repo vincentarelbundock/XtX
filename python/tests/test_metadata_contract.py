@@ -145,13 +145,16 @@ def test_compiled_layout_tracks_factor_aliases_across_bindings(monkeypatch):
     left, A = design(f)
     right, B = design(h)
     plan.bind(A)(w=w)
-    plan.bind(left, by=f)(w=w)
-    assert caches == [None, None]
+    grouped = plan.bind(left, by=f)(w=w)
+    assert caches[0] is None
+    for key, gram in zip(grouped["keys"], grouped["G"]):
+        use = f == key
+        assert_array_equal(gram, A[use].T @ (w[use, None] * A[use]))
     first, second = plan.bind(left), plan.bind(right)
     for step, dense, weights in ((first, A, w), (second, B, w), (first, A, -w)):
         assert_array_equal(step(w=weights)["G"], dense.T @ (weights[:, None] * dense))
     assert caches[2] is not None
-    assert caches[2] is caches[3] is caches[4]
+    assert caches[1] is caches[2] is caches[3] is caches[4]
 
     restored = pickle.loads(pickle.dumps(plan))
     assert_array_equal(restored.bind(right)(w=w)["G"], B.T @ (w[:, None] * B))

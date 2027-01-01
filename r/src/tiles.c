@@ -352,7 +352,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
     xtx_partition partition = xtx_group_membership(by,d[0].n,G,omit_zero);
-    xtx_layouts *layouts = !direct && !by && !isNull(cache) ? row_layouts(cache) : NULL;
+    xtx_layouts *layouts = !direct && !isNull(cache) ? row_layouts(cache) : NULL;
     int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),
                                  partition,arithmetic,layouts);
     if (!xtx_row_accepted(status,direct)) goto decline;
