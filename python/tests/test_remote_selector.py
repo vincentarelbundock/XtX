@@ -47,7 +47,7 @@ def test_all_columns_in_order_without_an_identity(con, monkeypatch, formula):
     same(values(scaled), frame.w.to_numpy()[:, None] * np.asarray(ref))
 
 
-def test_explicit_matrix_selectors_and_predictions_still_work(con):
+def test_predictions_with_repeated_and_dense_coefficients(con):
     frame = con.execute("SELECT * FROM d ORDER BY id").df()
     formula = "~ f * x"
     D = design_matrix(formula, con, table="d")
@@ -55,7 +55,7 @@ def test_explicit_matrix_selectors_and_predictions_still_work(con):
     B = np.zeros((D.p, len(take)))
     B[take, np.arange(len(take))] = 1.
     ref = np.asarray(model_matrix(formula, frame))
-    same(values(_remote_columns.design_mult(D, B, select=True)), ref[:, take])
+    same(values(D @ B), ref[:, take])
     B[:, 0] = np.arange(D.p)
     same(values(D @ B), ref @ B)
 
@@ -71,6 +71,18 @@ def test_dense_contrasts_keep_signed_and_empty_columns(con, monkeypatch):
     coding[:2, 1] = [1, -1]
     monkeypatch.setattr(_remote_columns, "kron_contrasts", lambda fac: coding)
     same(values(XtX.column_stack([D])), np.asarray(model_matrix(formula, frame)) @ coding)
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_zero_contrast_keeps_its_numeric_multiplier(con, monkeypatch, mapped):
+    con.execute("""CREATE TABLE t AS SELECT * FROM
+                   (VALUES (1, 'a', 2.), (2, 'b', 'Infinity'::DOUBLE)) v(id, h, x)""")
+    D = design_matrix("~ 0 + h:x", con, table="t")
+    # The first column is zero at both levels. It still reads x, so
+    # its second row is 0 * Inf. Both levels activate the second column.
+    coding = (np.array([1, 1], dtype=np.int32), 2) if mapped else np.array([[0., 1.], [0., 1.]])
+    monkeypatch.setattr(_remote_columns, "kron_contrasts", lambda fac: coding)
+    same(values(XtX.column_stack([D])), [[0., 2.], [np.nan, np.inf]])
 
 
 def test_selector_checks_levels_at_read_time(con):

@@ -1369,14 +1369,16 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B, const int *
 	    /* Invert indicators once for all columns. A column covering
 	       multiple levels (-2) takes the general contrast path. */
 	    if (single && single[v.index] != -2) {
-		if (single[v.index] < 0) continue;
-		at[nz++] = (size_t)single[v.index];
+		if (single[v.index] >= 0) at[nz++] = (size_t)single[v.index];
 		a = Lt;
 	    } else for (a = 0; a < Lt; a++) if (pred_at(v,a) != 0) {
 		if (nz == 2) break;
 		at[nz++] = a;
 	    }
-	    if (q->select && !nz) continue;
+	    /* A selected contrast can itself be zero everywhere. Keep
+	       its lookup and multiplier so NULL * 0 and Inf * 0 survive.
+	       Only a padded product uses zero to omit a whole part. */
+	    if (B && q->select && !nz) continue;
 	    if (Lt == 1) {
 		pred_piece(&c, j);
 		if (q->select && N.n && pred_at(v,0) == 1) sb_add(o, N.p, N.n - 3);

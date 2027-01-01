@@ -44,6 +44,15 @@ local({
         expect_error(XtX:::xtx_sql_predict(D, positions = bad), "selector")
     }
 
+    ## A genuine zero contrast still reads its factor, and its interaction
+    ## must distinguish a missing multiplier from an infinite one.
+    z <- data.frame(id = 1:4, f = c("A", "B", NA, "A"), x = c(2, NA, 3, Inf))
+    DBI::dbWriteTable(con, "zeros", z)
+    ctr <- list(f = matrix(0, 2L, 1L))
+    Z <- design_matrix(~ x * f, con, table = "zeros", contrasts.arg = ctr, na.action = stats::na.pass)
+    ref <- model.matrix(~ x * f, model.frame(~ x * f, z, na.action = stats::na.pass), contrasts.arg = ctr)
+    expect_identical(values(XtX:::xtx_design_columns(Z[, 3:4])), unname(ref[, 3:4]))
+
     ## A selector must keep the design's level checks until its rows are read.
     selected <- XtX:::xtx_design_columns(D[, j])
     DBI::dbExecute(con, "UPDATE obs SET f = 'new' WHERE id = 1")
