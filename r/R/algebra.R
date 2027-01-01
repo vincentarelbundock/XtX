@@ -170,6 +170,9 @@ kernel_ok <- function(d, dense = FALSE) {
     .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
 }
 
+## Classed matrices may implement their own subsetting or arithmetic.
+xtx_classed_dense <- function(d) is.object((d[["design"]] %||% d)$dense) || is.object(d$design2$dense)
+
 ## `value`, evaluated once and kept in the environment `cache` under `key`
 ## (NULL: not kept). For values that are never NULL.
 xtx_memo <- function(cache, key, value) {
@@ -248,7 +251,6 @@ xtx_project <- function(x, B) {
         rows <- seq_len(nrow(P))
     }
     if (length(rows)) xtx_sub_blocks(x, rows, function(r, Xc, pos) {
-        if (!is.null(cols)) Xc <- Xc[, cols, drop = FALSE]
         out[r, ] <<- Xc %*% B
     }, output_width = NCOL(B))
     if (!is.null(colnames(B))) colnames(out) <- colnames(B)
@@ -1149,8 +1151,7 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     if (left && right) return(xtx_product_native(x, y %||% x, cx, cy, w, codes, G))
 
     columns <- function(d, j) if (is.null(j)) as.matrix(d) else xtx_p_columns(d, j)
-    classed <- function(d) is.object((d[["design"]] %||% d)$dense) || is.object(d$design2$dense)
-    if (dense && !classed(x) && !classed(y %||% x)) {
+    if (dense && !xtx_classed_dense(x) && !xtx_classed_dense(y %||% x)) {
         ## A term too wide for the row reader can still be expanded. Keep
         ## the scales on the original sides, including those outside a sum.
         A <- as_jac(x)

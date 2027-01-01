@@ -37,15 +37,22 @@ xtx_sub <- function(x, cols) {
     structure(list(sub_of = x, sub_cols = cols), class = "xtx_sub")
 }
 
-## f(r, Xc, pos) for the rows `rows` of x (or its parent), about 2 MiB at a
-## time: r = rows[pos], Xc their dense rows (all the parent's columns).
+## Give the host only the requested entries, with repeated columns in
+## order. Plain matrices take both indices at once. For structured inputs
+## as.matrix.xtx_sub() binds just the terms containing those columns.
 xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
     P <- xtx_unsub(x)
-    step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x), output_width))
+    cols <- xtx_sub_cols(x)
+    ## Selected readers can bypass as.matrix.xtx_matrix() before BLAS.
+    if (!is.null(cols)) design_threads()
+    direct <- !is.null(cols) && !is.null(P$dense) && !is.object(P$dense)
+    width <- if (direct) ncol(x) else max(ncol(P), ncol(x))
+    step <- .Call(C_xtx_repair_rows, max(width, output_width))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]
-        f(r, unname(as.matrix(P[r, ])), pos)
+        X <- if (direct) P$dense[r, cols, drop = FALSE] else as.matrix(x[r, ])
+        f(r, unname(X), pos)
     }
 }
 
@@ -111,8 +118,7 @@ xtx_sub_quad <- function(x, V) {
         return(.Call(C_xtx_jac_quad, J, cols, V, NULL, design_threads()))
     }
     q <- numeric(nrow(P))
-    xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {
-        X <- Xc[, cols, drop = FALSE]
+    xtx_sub_blocks(xtx_sub(P, cols), seq_len(nrow(P)), function(r, X, pos) {
         q[r] <<- rowSums((X %*% V) * X)
     })
     q
@@ -329,12 +335,8 @@ setMethod("rowSums", "xtx_sub", xtx_summary_method("rowSums"))
 
 setMethod("rowMeans", "xtx_sub", xtx_summary_method("rowMeans"))
 
-setAs("xtx_sub", "CsparseMatrix", function(from) {
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
-})
-setAs("xtx_sub", "dgCMatrix", function(from) {
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
-})
+setAs("xtx_sub", "CsparseMatrix", function(from) xtx_sub_sparse(from))
+setAs("xtx_sub", "dgCMatrix", function(from) xtx_sub_sparse(from))
 
 setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_sub"), function(x, y = NULL, ...) {
     xtx_crossprod_sparse_only(...)
@@ -351,10 +353,13 @@ xtx_sub_finite_rows <- function(x) {
     if (xtx_is_remote(P)) {
         return(xtx_remote_finite_rows(P, cols))
     }
-    fr <- finite_rows(P)
+    if (!length(cols)) return(rep.int(TRUE, nrow(P)))
+    ## A native row scan can rule out repairs. A host-only parent would
+    ## expand all columns for that scan, so inspect the selection directly.
+    fr <- if (jac_kernel_ok(P)) finite_rows(P) else logical(nrow(P))
     cand <- which(!fr)
     if (length(cand)) xtx_sub_blocks(x, cand, function(r, Xc, pos) {
-        fr[r] <<- rowSums(!is.finite(Xc[, cols, drop = FALSE])) == 0
+        fr[r] <<- rowSums(!is.finite(Xc)) == 0
     })
     fr
 }
