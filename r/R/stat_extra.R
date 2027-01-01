@@ -56,7 +56,7 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
         G <- 1L
     } else if (inherits(by, "xtx_groups")) {
         xtx_groups_check(by, "by")
-        codes <- by$codes
+        codes <- xtx_membership(by, native = TRUE)
         G <- by$G
     } else {
         if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n) {

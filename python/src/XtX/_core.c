@@ -1904,7 +1904,7 @@ fail:
 }
 
 /* The results leave the scratch memory of the core in `copy`: the levels of each variable, then the counts. */
-typedef struct { int K; const xtx_key *key; npy_intp n; int *codes; int missing, G; void **copy; } grp_key_job;
+typedef struct { int K; const xtx_key *key; npy_intp n; int *codes; int missing, G, reuse; void **copy; } grp_key_job;
 static size_t key_level_size(const xtx_key *k) { return k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES ? sizeof(int) : 8; }
 static void grp_do_key_groups(void *v)
 {
@@ -1913,7 +1913,8 @@ static void grp_do_key_groups(void *v)
     s->missing = xtx_key_groups(s->K, s->key, s->n, s->codes, &g);
     if (s->missing) return;
     s->G = g.G;
-    if (g.same) memcpy(s->codes, s->key[0].x, sizeof(int) * (size_t) s->n);
+    s->reuse = s->reuse && g.same;
+    if (g.same && !s->reuse) memcpy(s->codes, s->key[0].x, sizeof(int) * (size_t) s->n);
     for (int j = 0; j <= s->K; j++) {
 	size_t bytes = (j < s->K ? key_level_size(s->key + j) : sizeof(int)) * (size_t) g.G;
 	s->copy[j] = malloc(bytes ? bytes : 1);
@@ -1941,8 +1942,17 @@ static PyObject *py_key_groups(PyObject *self, PyObject *vars)
     levels = PyList_New(job.K);
     if (!job.copy || !codes || !levels) { if (!PyErr_Occurred()) PyErr_NoMemory(); goto done; }
     job.codes = (int *) grp_ARR_DATA(codes);
+    /* Only a complete, unchanged one-based coding can retain the input.
+       A read-only view of writable storage must still be copied. */
+    job.reuse = job.K == 1 && (k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES) &&
+                immutable_array((PyArrayObject *)PyList_GET_ITEM(keep,0));
     if (run_core(grp_do_key_groups, &job) < 0) goto done;
     if (job.missing) { res = PyLong_FromLong(job.missing); goto done; }
+    if (job.reuse) {
+        Py_DECREF(codes);
+        codes = PyList_GET_ITEM(keep,0);
+        Py_INCREF(codes);
+    }
     npy_intp G = job.G;
     for (int j = 0; j <= job.K; j++) {
 	int kind = j < job.K ? k[j].kind : XTX_KEY_INT;

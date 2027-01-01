@@ -38,8 +38,10 @@ xtx_run_rows <- function(code, designs, columns, selected = NULL, by = NULL, the
     groups <- if (is.null(by)) 1L else NROW(by$keys)
     ## Only a recoded selection uses zero for an excluded row.
     control <- c(ordinary, isTRUE(by$omit_zero), scale_left)
+    codes <- by$codes
+    if (typeof(codes) == "externalptr") codes <- xtx_partition(codes)$codes
     z <- .Call(C_xtx_graph_tiles, designs, columns, code$ops, as.integer(code$results),
-               design_threads(), by$codes, groups, control)
+               design_threads(), codes, groups, control)
     if (is.null(z) || is.null(by) || ordinary) return(z)
     if (!is.null(then)) return(xtx_run_rows(then, z, list()))
     xtx_row_results(z, code$results, by$widths, by$keys)

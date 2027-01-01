@@ -108,7 +108,7 @@ def _key_variable(v: Any, name: str) -> tuple[Any, Any]:
     if a.ndim != 1:
         raise ValueError(f"`key`: variable `{name}` must be a vector.")
     if a.dtype.kind in "biufmM":  # (booleans give integer levels)
-        return a, lambda k: k if a.dtype.kind == "b" else k.astype(a.dtype)
+        return a, lambda k: k if a.dtype.kind == "b" else k.astype(a.dtype, copy=False)
     # Other values: equal and in order as Python has them, a missing one with the code 0.
     values = a.tolist()
     at = dict.fromkeys(values, 0)
@@ -265,9 +265,13 @@ class _RowOrder:
     selection: Any
     index: Any
     source: bool = False
+    token: object | None = None
 
     def snapshot(self):
-        return _RowOrder(self.origin, _snapshot_index(self.selection), _snapshot_index(self.index), self.source)
+        # Only a private copy can certify a repeated alignment check. Retain
+        # its token without keeping the other design or its index alive.
+        return _RowOrder(self.origin, _snapshot_index(self.selection), _snapshot_index(self.index),
+                         self.source, object())
 
 
 def _row_orders(x):
@@ -318,6 +322,15 @@ def _check_orders(orders, n):
     for j, order in enumerate(orders):
         for other in orders[:j]:
             _check_order(other, order, n)
+
+
+def _level_snapshot(levels):
+    """Share immutable values with independent array descriptors."""
+    out = {}
+    for key, values in levels.items():
+        a = np.asarray(values)
+        out[key] = a.copy() if a.dtype.hasobject else _immutable(a)
+    return out
 
 
 def _group_labels(levels):
@@ -378,16 +391,27 @@ class Groups:
         self._counts = None
         self._complete = None
         self.G = int(G)
-        self.levels = levels
+        self._levels = _level_snapshot(levels)
+        self._labels = None
+        self._aligned = None
         self.n = int(codes.shape[0])
         self.design = design if isinstance(design, Design) else None
         self._orders = tuple(order.snapshot() for order in _row_orders(design))
 
+    def __getstate__(self):
+        return dict(self.__dict__, _labels=None, _aligned=None)
+
     def __setstate__(self, state):
-        if "_codes" not in state:
+        if "_codes" not in state or "_levels" not in state:
             raise ValueError("Obsolete grouping layout. Recreate it with design_groups().")
         self.__dict__.update(state)
         self._codes = _immutable(self._codes)
+        self._levels = _level_snapshot(self._levels)
+
+    @property
+    def levels(self):
+        """The key values in group order, isolated from reusable bindings."""
+        return _level_snapshot(self._levels)
 
     @property
     def codes(self):
@@ -395,8 +419,8 @@ class Groups:
         return _immutable(self._codes)
 
     def __repr__(self) -> str:
-        return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(self.levels)}; "
-                f"{self.n} rows>\n{_table(self.levels, self.G)}")
+        return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(self._levels)}; "
+                f"{self.n} rows>\n{_table(self._levels, self.G)}")
 
     def __len__(self) -> int:
         return self.n
@@ -428,12 +452,21 @@ class Groups:
     def _check_rows(self, n, orders):
         if n != self.n:
             raise ValueError(f"`by` groups {self.n} rows, and the design has {n}.")
+        tokens = tuple(order.token for order in orders)
+        if tokens == self._aligned:
+            return
         _check_orders(self._orders + orders, n)
+        if None not in tokens:  # live indexes and selections can change between calls
+            self._aligned = tokens
 
     def _bind(self, n, orders):
         self._check_rows(n, orders)
-        labels = _group_labels(self.levels)
-        return _immutable(self._sum_codes()), self.G, _objects(labels) if isinstance(labels, list) else labels.copy()
+        codes = self._sum_codes()
+        if self._labels is None:
+            labels = _group_labels(self._levels)
+            self._labels = _objects(labels) if isinstance(labels, list) else labels
+        # RowProgram copies the labels when exposing a result to the caller.
+        return codes, self.G, self._labels
 
     def _sum_codes(self) -> np.ndarray:
         if self._complete is None:
@@ -569,7 +602,9 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     A grouping can be reused in ordinary and prepared operations. Known
     row selections and indexes must agree, including the index of each
     explicit key column. With unlabeled inputs such as NumPy arrays,
-    supply values in the same row order.
+    supply values in the same row order. Local groups retain their codes
+    and level order. Rebinding to the same owned rows can reuse the last
+    alignment check. Live observation labels are checked on each use.
 
     The groups are the combinations of key values that occur, sorted by the
     first key variable, then the second, and so on: numbers in increasing
@@ -680,7 +715,7 @@ def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
     codes, problem = _core.key_match(list(rows), list(known))
     if problem:
         raise ValueError("`levels` must have no missing values and no repeated rows.")
-    return Groups(codes, G, {nm: _level_values(c).copy() for nm, c in zip(lnames, lcols)}, D)
+    return Groups(codes, G, {nm: _level_values(c) for nm, c in zip(lnames, lcols)}, D)
 
 
 def _level_values(c: Any) -> np.ndarray:

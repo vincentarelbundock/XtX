@@ -215,17 +215,81 @@ design_groups <- function(x, key, levels = NULL, lazy = NULL) {
     kd <- xtx_groups_key_memory(x, parts, nms)
     cd <- xtx_key_groups(kd)
     if (!is.list(cd)) stop(xtx_groups_na_msg(nms[cd]), call. = FALSE)
-    xtx_local_groups(x, cd$codes, cd$levels)
+    ## The coder orders a factor by its declared levels. With all levels
+    ## present the one-based codes are already the design's membership.
+    ## Never infer shared storage from a key supplied separately by value.
+    codes <- cd$codes
+    if (inherits(x, "xtx_matrix") && length(parts) == 1L && parts[[1L]]$is_name &&
+        identical(class(kd[[1L]]), "factor") && cd$G == nlevels(kd[[1L]])) {
+        frame <- xtx_frame_owner(if (xtx_is_comb(x)) x$design else x)
+        if (.Call(C_xtx_same_storage, frame, frame)) codes <- kd[[1L]]
+    }
+    xtx_local_groups(x, codes, cd$levels, counts = cd$n)
 }
 
 ## Plain matrices and frames provide the key and the row count only.
 ## A model design also supports subsequent column lookups by name.
-xtx_local_groups <- function(x, codes, levels, matched = FALSE) {
-    g <- list(codes = codes, G = nrow(levels), levels = levels, n = nrow(x),
+xtx_local_groups <- function(x, codes, levels, matched = FALSE, counts = NULL) {
+    ## Generated codes and their counts share one lifetime. Matched keys
+    ## are often used only for lookups, so defer their checks and counts.
+    memo <- new.env(parent = emptyenv())
+    memo$G <- nrow(levels)
+    memo$counts <- counts
+    if (!matched) memo$complete <- TRUE
+    owner <- .Call(C_xtx_seal_vars, list(codes = codes, memo = memo), NULL, NULL)
+    g <- list(codes = owner, G = nrow(levels), levels = levels, n = nrow(x),
               design = if (inherits(x, "xtx_matrix")) x)
     if (matched) g$matched <- TRUE
     structure(g, class = "xtx_groups")
 }
+
+## Only the protected frame holds membership. Replacing a public codes
+## field gives an ordinary borrowed vector. A restored frame has values
+## but no trusted validation or counts.
+xtx_partition <- function(owner) {
+    data <- .Call(C_xtx_frame_vars, owner)
+    if (!is.environment(data$memo)) stop("Invalid grouping storage.")
+    data
+}
+
+xtx_membership <- function(g, native = FALSE) {
+    if (inherits(g, "xtx_deferred_groups")) return(g$codes)
+    value <- .subset2(g, "codes")
+    if (typeof(value) != "externalptr") return(value)
+    codes <- xtx_partition(value)$codes
+    ## Native readers consume the underlying integers of a factor. Generic
+    ## R operations such as match() would instead compare factor labels.
+    if (!native && is.object(codes)) .Call(C_xtx_snapshot, codes) else codes
+}
+
+xtx_membership_counts <- function(g) {
+    owner <- .subset2(g, "codes")
+    if (typeof(owner) == "externalptr" && .Call(C_xtx_same_storage, owner, owner)) {
+        data <- xtx_partition(owner)
+        memo <- data$memo
+        if (identical(memo$G, g$G)) {
+            if (is.null(memo$counts)) memo$counts <- tabulate(data$codes, memo$G)
+            return(memo$counts)
+        }
+    }
+    tabulate(xtx_membership(g), g$G)
+}
+
+xtx_public_membership <- function(value) {
+    if (typeof(value) == "externalptr") .Call(C_xtx_snapshot, xtx_partition(value)$codes) else value
+}
+
+#' @export
+`$.xtx_groups` <- function(x, name) xtx_public_membership(.subset2(x, name, exact = FALSE))
+
+#' @export
+`[[.xtx_groups` <- function(x, i, ..., exact = TRUE) {
+    if (length(i) > 1L) return(x[[i[[1L]], exact = exact]][[i[-1L], exact = exact]])
+    xtx_public_membership(.subset2(x, i, ..., exact = exact))
+}
+
+#' @export
+`[.xtx_groups` <- function(x, ...) lapply(unclass(x)[...], xtx_public_membership)
 
 ## The sums within the groups of g (see design_statistic()): a G x k matrix,
 ## or a list of them for a list of groupings. `mean`: the means instead, for
@@ -277,7 +341,7 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         if (xtx_is_design(x)) {
             xtx_groups_design(x, g)
             if (remote) return(xtx_remote_colsums(x, g, FALSE))
-            return(xtx_groups_dimnames(xtx_group_sums_codes(x, g$codes, g$G), g, colnames(x)))
+            return(xtx_groups_dimnames(xtx_group_sums_codes(x, xtx_membership(g), g$G), g, colnames(x)))
         }
         cn <- xtx_groups_colnames(x)
         x <- xtx_groups_col(x, g, "x")
@@ -322,11 +386,11 @@ xtx_groups_counts <- function(x, g) {
     if (inherits(g, "xtx_groups")) {
         ## The preceding sum already checked the codes. Keep unused levels
         ## without allocating a vector of ones for each local grouping.
-        if (!inherits(g$design, "xtx_remote")) return(tabulate(g$codes, g$G))
+        if (!inherits(g$design, "xtx_remote")) return(xtx_membership_counts(g))
         return(xtx_group_sums(1, g)[, 1L])
     }
     gc <- xtx_vector_codes(g)
-    tabulate(gc$codes, nbins = length(gc$levels))
+    gc$counts %||% tabulate(gc$codes, nbins = length(gc$levels))
 }
 
 xtx_is_design <- function(x) inherits(x, "xtx_matrix") || inherits(x, "xtx_remote")
@@ -455,7 +519,7 @@ group_nested <- function(g1, g2) {
 #' @rdname design_groups
 #' @export
 format.xtx_groups <- function(x, ...) {
-    remote <- xtx_is_column(x$codes)
+    remote <- inherits(x$design, "xtx_remote")
     where <- if (remote) {
         con <- xtx_con(unclass(x$codes)$frame)
         open <- tryCatch(xtx_db_valid(con), error = function(e) FALSE)
@@ -692,7 +756,7 @@ xtx_groups_check <- function(g, what, na_ok = FALSE) {
     if (!is.integer(G) || length(G) != 1L || is.na(G) || G < 0L || !is.data.frame(g$levels) || nrow(g$levels) != G) {
         stop(sprintf("`%s` is not a valid grouping (G and levels).", what), call. = FALSE)
     }
-    cd <- g$codes
+    cd <- xtx_membership(g, native = TRUE)
     if (xtx_is_column(cd)) {
         if (!inherits(g$design, "xtx_remote") || xtx_ncols(cd) != 1L) {
             stop(sprintf("`%s` is not a valid grouping (remote codes).", what), call. = FALSE)
@@ -700,11 +764,21 @@ xtx_groups_check <- function(g, what, na_ok = FALSE) {
         xtx_column_valid(cd)
         return(invisible(g))
     }
-    if (!is.integer(cd) || !is.null(dim(cd)) || length(cd) != g$n) {
+    owner <- .subset2(g, "codes")
+    private <- typeof(owner) == "externalptr"
+    if (!(is.integer(cd) || (private && is.factor(cd))) || !is.null(dim(cd)) || length(cd) != g$n) {
         stop(sprintf("`%s$codes` must be integer codes, one per row of the design.", what), call. = FALSE)
     }
     ## (one pass in C; matched groupings may have NA codes, for lookups only)
     matched <- isTRUE(g$matched)
+    if (private && .Call(C_xtx_same_storage, owner, owner)) {
+        memo <- xtx_partition(owner)$memo
+        if (identical(memo$G, G)) {
+            if (matched && na_ok) return(invisible(owner))
+            if (is.null(memo$complete)) memo$complete <- !anyNA(cd)
+            if (memo$complete) return(invisible(owner))
+        }
+    }
     if (!.Call(C_xtx_codes_valid, cd, G, matched && na_ok)) {
         if (matched && !na_ok && anyNA(cd) && .Call(C_xtx_codes_valid, cd, G, TRUE)) {
             stop(
@@ -714,13 +788,13 @@ xtx_groups_check <- function(g, what, na_ok = FALSE) {
         }
         stop(sprintf("`%s$codes` must be within 1..G (%d), without missing values.", what, G), call. = FALSE)
     }
-    invisible(g)
+    invisible(NULL)
 }
 
 ## Stop unless two groupings are of the same design.
 xtx_groups_same <- function(g1, g2) {
-    r1 <- xtx_is_column(g1$codes)
-    r2 <- xtx_is_column(g2$codes)
+    r1 <- inherits(g1$design, "xtx_remote")
+    r2 <- inherits(g2$design, "xtx_remote")
     if (r1 != r2) {
         stop("One grouping is in memory and the other remote.", call. = FALSE)
     }
@@ -741,7 +815,7 @@ xtx_groups_same <- function(g1, g2) {
 ## The codes of a grouping as xtx_c_codes(). Remotely the lookup of the
 ## codes that design_groups() made: a node, which each read joins to its
 ## source with its other operands.
-xtx_groups_codes <- function(g) xtx_c_codes(g$codes, g$G)
+xtx_groups_codes <- function(g) xtx_c_codes(xtx_membership(g), g$G)
 
 ## A column for grouping g (see the documentation of `col`): in memory a
 ## double vector or matrix with one row per row of the design; remotely a

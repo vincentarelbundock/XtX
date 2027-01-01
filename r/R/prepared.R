@@ -136,25 +136,26 @@ xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
 }
 
 ## Bind the public order and the corresponding one-based codes together.
-## Keep only the snapshot, even when the grouping refers to a large design.
+## A trusted membership frame contains no reference to the input design.
+## Snapshot borrowed and restored codes after checking them.
 xtx_bind_groups <- function(by, data) {
     if (inherits(by, "xtx_groups")) {
         if (inherits(by$design, "xtx_remote")) stop("Supply a local grouping for local designs.")
         if (!is.null(by$weights)) stop("Supply an unweighted grouping and include weights in the function.")
-        xtx_groups_check(by, "by")
+        owner <- xtx_groups_check(by, "by")
         xtx_groups_aligned(by, data$n, data$alignment)
         levels <- .Call(C_xtx_unwrap_vars, by$levels, NULL, TRUE)[[1L]]
         keys <- if (ncol(levels) == 1L) levels[[1L]] else levels
-        codes <- by$codes
+        codes <- owner %||% .Call(C_xtx_snapshot, xtx_membership(by, native = TRUE))
     } else {
         if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
             stop("Supply one nonmissing grouping key per row or a grouping from design_groups().")
         }
         part <- xtx_vector_codes(unname(by))
         keys <- part$levels
-        codes <- part$codes
+        codes <- .Call(C_xtx_snapshot, part$codes)
     }
-    list(keys = keys, codes = .Call(C_xtx_snapshot, codes), widths = data$widths)
+    list(keys = keys, codes = codes, widths = data$widths)
 }
 
 xtx_bind_rows <- function(code, data, then = NULL) {

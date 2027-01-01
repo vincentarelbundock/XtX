@@ -121,19 +121,10 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
         }
         d->validated = namespace_int(mode == TILE_CALLBACK ? "xtx_struct_ok" : "xtx_row_layout_ok",x) == 1;
         if (!d->validated && mode == TILE_ROWS) return 0;
-        if (!d->validated && mode == TILE_PRODUCT) {
-            /* One resolved descriptor for both sides of a self-product.
-               Keep scales separate when only raw rows are eligible. */
-            if (namespace_int("kernel_ok",x) != 1) return 0;
-            PROTECT(build_sctx(s,x)); (*np)++;
-            d->entries = xtx_rows_new(s,XTX_ROWS_SEQUENTIAL,NA_REAL);
-            d->n = s->n;
-            d->p = s->p;
-            return d->n > 0 && d->p > 0;
-        }
-        /* Skip general interactions before constructing the term context.
-           They may exceed the component limit of the structured kernels. */
-        if (!d->validated) {
+        int entries = !d->validated && mode == TILE_PRODUCT;
+        if (entries && namespace_int("kernel_ok",x) != 1) return 0;
+        if (!d->validated && !entries) {
+            /* A callback may still handle a small general interaction. */
             xtx_design design;
             xtx_read_design(&design,x);
             for (int j = 0; j < design.nterms; j++)
@@ -144,7 +135,9 @@ static int tile_design(SEXP x, enum tile_mode mode, xtx_row_design *d, sctx *s, 
             PROTECT(build_sctx(s,x)); (*np)++;
         }
         d->n = s->n; d->p = s->p;
-        d->S = s;
+        /* A raw self-product uses one descriptor and separate scales. */
+        if (entries) d->entries = xtx_rows_new(s,XTX_ROWS_SEQUENTIAL,NA_REAL);
+        else d->S = s;
     } else return 0;
     return d->n > 0 && d->p > 0;
 }
@@ -305,7 +298,7 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
     int G = 1;
     const int *by = NULL;
     if (!isNull(codes)) {
-        if (!isInteger(codes) || isArray(codes) || XLENGTH(codes) != d[0].n ||
+        if (TYPEOF(codes) != INTSXP || isArray(codes) || XLENGTH(codes) != d[0].n ||
             !isInteger(groups) || XLENGTH(groups) != 1 || (G = asInteger(groups)) < 1) goto decline;
         by = INTEGER_RO(codes);
     }

@@ -1,0 +1,61 @@
+library(XtX)
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    same <- function(x, y) .Call(XtX:::C_xtx_same_storage, list(x), list(y))
+    raw_codes <- function(g) XtX:::xtx_membership(g, native = TRUE)
+    owner <- function(g) unclass(g)$codes
+    d <- data.frame(x = c(3, 5, -1, 2, 8),
+                    f = factor(c("b", "c", "c", "a", "b"), levels = c("c", "a", "b")))
+    X <- design_matrix(~ x * f, d)
+    g <- design_groups(X, "f")
+    codes <- c(3L, 1L, 1L, 2L, 3L)
+    expect_true(same(raw_codes(g), XtX:::xtx_vars(X)$f))
+    expect_identical(typeof(owner(g)), "externalptr")
+    for (v in list(g$codes, g[[1L]], g[["codes"]], g["codes"]$codes)) {
+        expect_identical(v, codes)
+        expect_false(same(v, raw_codes(g)))
+    }
+    counts <- XtX:::xtx_membership_counts(g)
+    expect_true(same(counts, XtX:::xtx_membership_counts(g)))
+    expect_false(same(counts, design_statistic(g, "counts")))
+    expect_identical(counts, c(2L, 1L, 2L))
+    expect_equal(as.vector(design_statistic(d$x, "mean", by = g)), c(2, 2, 5.5))
+    expect_equal(as.vector(g %*% c(11, 7, 3)), c(3, 11, 11, 7, 3))
+
+    bind <- design_compile(function(X, u) list(s = crossprod(X, u)), coefficients = NULL, rows = "u")
+    M <- matrix(d$x, ncol = 1L)
+    a <- bind(M, by = g)
+    b <- bind(M, by = g)
+    expect_true(same(owner(g), environment(a)$data$by$codes))
+    expect_true(same(owner(g), environment(b)$data$by$codes))
+    want <- list(keys = c("c", "a", "b"), s = matrix(c(4, 2, 11), ncol = 1L))
+    expect_equal(a(u = rep(1, 5)), want)
+    expect_equal(unserialize(serialize(b, NULL))(u = rep(1, 5)), want)
+
+    # A restoration or replacement cannot inherit a previous validation.
+    restored <- unserialize(serialize(g, NULL))
+    rebound <- bind(M, by = restored)
+    expect_false(same(owner(restored), environment(rebound)$data$by$codes))
+    expect_equal(rebound(u = rep(1, 5)), want)
+    g$codes[] <- 1L
+    expect_identical(unname(design_statistic(g, "counts")), c(5L, 0L, 0L))
+    expect_equal(a(u = rep(1, 5)), want)
+    g$codes[1L] <- 4L
+    expect_error(bind(M, by = g), "within 1..G")
+
+    # Absent declared levels force recoding. Independent keys of the
+    # same size have no right to the design's private column.
+    Y <- X[c(5L, 3L, 1L, 3L), ]
+    h <- design_groups(Y, "f")
+    expect_identical(h$codes, c(2L, 1L, 2L, 1L))
+    expect_false(same(raw_codes(h), XtX:::xtx_vars(Y)$f))
+    expect_false(same(raw_codes(design_groups(X, d$f)), XtX:::xtx_vars(X)$f))
+    matched <- design_groups(X, "f", levels = data.frame(f = c("b", "a", "unused", "c")))
+    expect_identical(unname(design_statistic(matched, "counts")), c(2L, 1L, 0L, 2L))
+    expect_true(same(XtX:::xtx_membership_counts(matched), XtX:::xtx_membership_counts(matched)))
+    missing <- design_groups(X, "f", levels = data.frame(f = c("a", "c")))
+    expect_equal(as.vector(missing %*% c(2, 5)), c(NA, 5, 5, 2, NA))
+    expect_error(bind(M, by = missing), "no level")
+})
