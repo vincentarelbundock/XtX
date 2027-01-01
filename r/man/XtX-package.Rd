@@ -27,14 +27,15 @@ or fewer in a container with a smaller CPU limit (Linux) unless
 \code{OMP_NUM_THREADS} is set; one thread during \verb{R CMD check}): the number of threads of
 the dense fill and of the kernels: an integer, \code{0} for all available
 threads, or a number strictly between 0 and 1 for that fraction of
-them (rounded up). The available threads are the processors, or
+them (rounded up). The available threads are the processors OpenMP reports, or
 \code{OMP_NUM_THREADS} when it is set,
 capped by the environment variable \code{OMP_THREAD_LIMIT}. Some packages
 (\code{mgcv::gam()}) put OpenMP on one thread for the rest of the session: the
 default follows, and a number given here does not. Without OpenMP,
 or in a forked process (a worker of \code{parallel::mclapply()}), one. A
 larger number is capped, and an invalid value is an error at the next
-operation. This is not the number of threads of the BLAS. While
+operation. Sibling hardware threads can share a core. In a restricted
+job, set the BLAS thread limit separately before starting R. While
 several threads of XtX split the rows, OpenBLAS and Apple's
 Accelerate (since macOS 15) are kept to one thread, then given back
 their threads. With one thread of XtX, they still use their own

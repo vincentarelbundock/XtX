@@ -150,3 +150,21 @@ def test_default_threads():
 
 def default_quota():
     return math.inf if os.environ.get("OMP_NUM_THREADS") else max(1, math.floor(min(99, _core.cpu_quota())))
+
+
+@pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="requires Linux affinity masks")
+def test_default_after_cpu_mask_change(monkeypatch):
+    # Some runtimes bind workers or cache the CPU count at initialization.
+    import ctypes
+    runtime = ctypes.CDLL(_core.__file__)
+    if not hasattr(runtime, "omp_get_num_procs"):
+        pytest.skip("no OpenMP processor count")
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    original = os.sched_getaffinity(0)
+    try:
+        os.sched_setaffinity(0, {min(original)})
+        if runtime.omp_get_num_procs() != 1:
+            pytest.skip("OpenMP does not report mask changes")
+        assert XtX.options()["threads"] == 1
+    finally:
+        os.sched_setaffinity(0, original)
