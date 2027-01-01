@@ -335,72 +335,7 @@ class _CompiledRows(NamedTuple):
         matrices and returns a dictionary of unweighted crossproducts.
         Output selection applies to the final dictionary.
         """
-        if len(self.designs) == 1 and not isinstance(X, Mapping):
-            X = {self.designs[0]: X}
-        return self._bind(_OwnedRows(X, fixed), by, then)
-
-    def _bind(self, data, by, then):
-        if data.designs.keys() != set(self.designs) or data.fixed.keys() != set(self.fixed):
-            raise ValueError("Supply exactly the declared design and fixed input names.")
-        program = self.program
-        matrices = tuple(data.designs[k] for k in self.designs)
-        frozen = tuple(data.fixed[k] for k in self.fixed)
-        selected_designs = tuple(matrices[-1 - i] for i in program.designs)
-        dynamic = self.coefficients + self.rows
-        grouped = by is not None
-        if then is not None and not grouped:
-            raise ValueError("then requires a grouping supplied with by.")
-        slots, finish = (self.slots, None) if then is None else _finish(self, then)
-        labels = tuple(slots)
-        aliases = len(set(slots.values())) < len(labels)
-        groups = ()
-        if grouped:
-            if finish is None and "keys" in labels:
-                raise ValueError("The output name 'keys' is reserved for group labels.")
-            if data.remote:
-                from ._row_sql import group_key
-
-                groups = group_key(data.anchor, by)
-            else:
-                from ._groups import _by_codes
-
-                if isinstance(by, str) or np.ma.is_masked(by):
-                    raise ValueError("Supply a grouping vector without missing values.")
-                codes, count, levels = _by_codes(by, data)
-                widths = tuple(data.widths[self.designs[-1 - i]] for i in program.designs)
-                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count), levels, widths)
-        keys = ("keys",) if grouped and finish is None else ()
-
-        def select(outputs):
-            names = labels if outputs is None else _names(outputs, "Outputs")
-            if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
-                raise ValueError("Select distinct output names from " + ", ".join(labels))
-            return names, [slots[k] for k in names]
-
-        def step(*, outputs=None, **values):
-            if values.keys() != set(dynamic):
-                raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
-            names, selected = select(outputs)
-            unique = list(dict.fromkeys(selected)) if aliases else selected
-            betas = tuple(_column(values[k], None, k) for k in self.coefficients)
-            inputs = tuple(data.column(values[k], k) for k in self.rows)
-            outside = matrices + betas + frozen + inputs + self.literals
-            result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish)
-            if result is None:
-                raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
-                                 "or unsupported product range.")
-            if len(unique) == len(selected):
-                return dict(zip(keys + names, result))
-            # Independent names must not alias writable NumPy memory.
-            values = dict(zip(unique, result[len(keys):]))
-            out = dict(zip(keys, result))
-            for label, slot in zip(names, selected):
-                value = values[slot]
-                out[label] = value.copy() if isinstance(value, np.ndarray) else value
-            return out
-
-        return _BoundStep(step, select, "duckdb" if data.remote else "memory", grouped, program, finish)
+        return _own_rows(X, fixed)._bind(self, by, then)
 
 
 class _BoundStep:
@@ -434,48 +369,150 @@ def design_explain(step, outputs=None):
 class _OwnedRows:
     """Keep local snapshots or remote references reusable across functions."""
 
-    def __init__(self, X, fixed):
+    __slots__ = ("__designs", "__fixed", "__widths", "__unnamed", "__n", "__anchor")
+
+    def __init__(self, X, fixed, *, local=False):
         fixed = {} if fixed is None else fixed
         if not isinstance(fixed, Mapping):
             raise ValueError("Fixed inputs must be a mapping of names to row vectors.")
         keys = _names(tuple(fixed), "Fixed inputs")
-        sources = X if isinstance(X, Mapping) else {"X": X}
-        names = _names(tuple(sources), "Designs")
-        if not names:
-            raise ValueError("Supply at least one design.")
-        matrices = tuple(unwrap(sources[k]) for k in names)
-        self.remote = any(isinstance(x, RemoteDesign) for x in matrices)
-        if self.remote:
-            from ._row_sql import validate
-
-            if not all(isinstance(x, RemoteDesign) for x in matrices):
-                raise TypeError("Use all local or all remote designs.")
-            validate(matrices)
-            self.anchor = matrices[0]
+        if isinstance(X, _OwnedRows):
+            if X.__fixed.keys() & fixed.keys():
+                raise ValueError("Cannot replace a fixed input in an owned snapshot.")
+            self.__anchor, self.__n, self.__unnamed = None, X.n, X.__unnamed
+            self.__designs, self.__widths = X.__designs, X.__widths
+            self.__fixed = X.__fixed.copy()
         else:
-            matrices, counts, widths = zip(*map(_snapshot, matrices))
-            self.widths = dict(zip(names, widths))
-            if len(set(counts)) != 1:
-                raise ValueError("All designs must have the same number of rows.")
-            self.n = counts[0]
-        self.designs = dict(zip(names, matrices))
-        self.fixed = {k: self.column(fixed[k], k, freeze=True) for k in keys}
+            self.__unnamed = not isinstance(X, Mapping)
+            sources = {"X": X} if self.__unnamed else X
+            names = _names(tuple(sources), "Designs")
+            if not names:
+                raise ValueError("Supply at least one design.")
+            matrices = tuple(unwrap(sources[k]) for k in names)
+            if any(isinstance(x, RemoteDesign) for x in matrices):
+                if local:
+                    raise TypeError("design_own requires local designs or numeric matrices.")
+                from ._row_sql import validate
 
-    def column(self, value, name, freeze=False):
-        if self.remote:
+                if not all(isinstance(x, RemoteDesign) for x in matrices):
+                    raise TypeError("Use all local or all remote designs.")
+                validate(matrices)
+                self.__anchor = matrices[0]
+            else:
+                matrices, counts, widths = zip(*map(_snapshot, matrices))
+                self.__widths = dict(zip(names, widths))
+                if len(set(counts)) != 1:
+                    raise ValueError("All designs must have the same number of rows.")
+                self.__anchor, self.__n = None, counts[0]
+            self.__designs = dict(zip(names, matrices))
+            self.__fixed = {}
+        if local and self.__designs.keys() & fixed.keys():
+            raise ValueError("Designs and fixed inputs must have distinct names.")
+        self.__fixed.update((k, self._column(fixed[k], k, freeze=True)) for k in keys)
+
+    @property
+    def n(self):
+        return self.__n
+
+    def _bind(self, plan, by, then):
+        names = ("X",) if self.__unnamed and len(plan.designs) == 1 else plan.designs
+        if self.__designs.keys() != set(names) or self.__fixed.keys() != set(plan.fixed):
+            raise ValueError("Supply exactly the declared design and fixed input names.")
+        matrices = tuple(self.__designs[k] for k in names)
+        frozen = tuple(self.__fixed[k] for k in plan.fixed)
+        program = plan.program
+        selected_designs = tuple(matrices[-1 - i] for i in program.designs)
+        dynamic = plan.coefficients + plan.rows
+        grouped = by is not None
+        if then is not None and not grouped:
+            raise ValueError("then requires a grouping supplied with by.")
+        slots, finish = (plan.slots, None) if then is None else _finish(plan, then)
+        labels = tuple(slots)
+        aliases = len(set(slots.values())) < len(labels)
+        groups = ()
+        if grouped:
+            if finish is None and "keys" in labels:
+                raise ValueError("The output name 'keys' is reserved for group labels.")
+            if self.__anchor is not None:
+                from ._row_sql import group_key
+
+                groups = group_key(self.__anchor, by)
+            else:
+                from ._groups import _by_codes
+
+                if isinstance(by, str) or np.ma.is_masked(by):
+                    raise ValueError("Supply a grouping vector without missing values.")
+                codes, count, levels = _by_codes(by, self)
+                widths = tuple(self.__widths[names[-1 - i]] for i in program.designs)
+                groups = (np.ascontiguousarray(codes - 1, dtype=np.intc), int(count), levels, widths)
+        keys = ("keys",) if grouped and finish is None else ()
+
+        def select(outputs):
+            names = labels if outputs is None else _names(outputs, "Outputs")
+            if not names or len(set(names)) != len(names) or any(k not in slots for k in names):
+                raise ValueError("Select distinct output names from " + ", ".join(labels))
+            return names, [slots[k] for k in names]
+
+        def step(*, outputs=None, **values):
+            if values.keys() != set(dynamic):
+                raise ValueError("Supply each dynamic input once by name: " + ", ".join(dynamic))
+            names, selected = select(outputs)
+            unique = list(dict.fromkeys(selected)) if aliases else selected
+            betas = tuple(_column(values[k], None, k) for k in plan.coefficients)
+            inputs = tuple(self._column(values[k], k) for k in plan.rows)
+            outside = matrices + betas + frozen + inputs + plan.literals
+            result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
+                                     unique, groups, finish)
+            if result is None:
+                raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
+                                 "or unsupported product range.")
+            if len(unique) == len(selected):
+                return dict(zip(keys + names, result))
+            # Independent names must not alias writable NumPy memory.
+            values = dict(zip(unique, result[len(keys):]))
+            out = dict(zip(keys, result))
+            for label, slot in zip(names, selected):
+                value = values[slot]
+                out[label] = value.copy() if isinstance(value, np.ndarray) else value
+            return out
+
+        return _BoundStep(step, select, "duckdb" if self.__anchor is not None else "memory", grouped, program, finish)
+
+    def _column(self, value, name, freeze=False):
+        if self.__anchor is not None:
             from ._row_sql import column_sql
 
-            return column_sql(self.anchor, value)
+            return column_sql(self.__anchor, value)
         a = _column(value, self.n, name)
         return _freeze(a) if freeze else a
 
-    def __call__(self, fun, coefficients="b", rows=(), *, by=None, then=None):
-        plan = design_compile(fun, tuple(self.designs), coefficients, tuple(self.fixed), rows)
-        return plan._bind(self, by, then)
+    def _prepare(self, fun, coefficients, rows, by, then):
+        plan = design_compile(fun, tuple(self.__designs), coefficients, tuple(self.__fixed), rows)
+        return self._bind(plan, by, then)
 
 
-def _own_rows(X, fixed=None):
-    return _OwnedRows(X, fixed)
+def _own_rows(X, fixed):
+    return X if isinstance(X, _OwnedRows) and fixed is None else _OwnedRows(X, fixed)
+
+
+def design_own(X, fixed=None):
+    """Snapshot local designs and fixed columns once for several evaluators.
+
+    Supply a numeric matrix, a local design or a mapping of names to them.
+    Optional fixed inputs map names to numeric vectors of the same length.
+    Pass the result as ``X`` to :func:`design_prepare` or a compiled plan's
+    ``bind`` method. Each binding uses all saved inputs and may supply
+    additional fixed columns with distinct names. Grouping is set at bind time.
+
+    For example, with the function in :func:`design_compile`::
+
+        owned = XtX.design_own(np.eye(2), fixed={"y": [1., 3.]})
+        step = XtX.design_prepare(objective, owned)
+        grouped = XtX.design_compile(objective, fixed="y").bind(owned, by=[0, 1])
+    """
+    if isinstance(X, _OwnedRows):
+        raise TypeError("Expected a local design or numeric matrix to snapshot.")
+    return _OwnedRows(X, fixed, local=True)
 
 
 def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, then=None):
@@ -491,7 +528,8 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         A source-defined function returning named reductions.
     X : ndarray, Design, RemoteDesign or mapping
         Plain numeric matrices or unscaled local designs, or DuckDB designs
-        with the same connection, source and rows.
+        with the same connection, source and rows. A design_own snapshot
+        can be reused across bindings.
     fixed : mapping, optional
         Argument names mapped to numeric row vectors. Local designs and
         fixed inputs are snapshotted. For DuckDB, use numeric column names
@@ -522,4 +560,4 @@ def design_prepare(fun, X, fixed=None, coefficients="b", rows=(), *, by=None, th
         step = XtX.design_prepare(objective, np.eye(2), fixed={"y": [1., 3.]})
         result = step(b=[0., 0.])
     """
-    return _own_rows(X, fixed)(fun, coefficients, rows, by=by, then=then)
+    return _own_rows(X, fixed)._prepare(fun, coefficients, rows, by, then)

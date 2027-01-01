@@ -3,6 +3,7 @@
 \name{design_compile}
 \alias{design_compile}
 \alias{design_prepare}
+\alias{design_own}
 \title{Prepare repeated calculations on design matrices}
 \usage{
 design_compile(
@@ -22,6 +23,8 @@ design_prepare(
   by = NULL,
   then = NULL
 )
+
+design_own(X, fixed = list())
 }
 \arguments{
 \item{fun}{An ordinary R function with required arguments, simple assignments
@@ -33,13 +36,14 @@ and a final named list of reductions. See Details.}
 Use \code{NULL} for a function without projections.}
 
 \item{fixed}{In \code{design_compile()}, names of fixed row inputs. At binding or in
-\code{design_prepare()}, a named list of their values.}
+\code{design_prepare()} or \code{design_own()}, a named list of their values.}
 
 \item{rows}{Names of row inputs supplied at each evaluation.}
 
 \item{X}{A numeric matrix, an unscaled local design, or a DuckDB design.
 For several designs, use a named list with the same rows in each design.
-DuckDB designs must share a connection and source.}
+DuckDB designs must share a connection and source. Use only local inputs
+in \code{design_own()}. A binding or \code{design_prepare()} also accepts its result.}
 
 \item{by}{One nonmissing grouping key per row, or a DuckDB column name.}
 
@@ -48,6 +52,9 @@ cross-products of grouped sums or scores. For example,
 \code{function(score) list(meat = crossprod(score))}.}
 }
 \value{
+\code{design_own()} returns a reusable snapshot of local designs and fixed
+inputs. It is independent of later changes to the original data.
+
 \code{design_compile()} returns a function called as
 \code{bind(X, fixed = list(), by = NULL, then = NULL)}. Both \code{bind()} and
 \code{design_prepare()} return an evaluator. Call it with all coefficient
@@ -70,6 +77,13 @@ value per row for fixed and changing row inputs. XtX takes a snapshot
 of local designs and fixed inputs. For DuckDB, use numeric source
 column names or simple column references and keep the source available.
 
+When several functions use the same local data, call \code{design_own()}
+once and pass the result as \code{X} to each binding. This copies and checks
+the designs and snapshots the fixed inputs once. You can supply additional
+fixed inputs under new names and choose a different \code{by} at each binding.
+Each function must declare all supplied designs and fixed inputs.
+Arithmetic and finite values are checked for the requested results.
+
 Form row vectors with \code{as.vector(X \%*\% b)} or \code{drop(X \%*\% b)}, arithmetic,
 \code{<}, \code{exp}, \code{log}, \code{expm1}, \code{log1p}, \code{sqrt}, \code{abs}, \code{pmax} or \code{plogis}.
 Return reductions such as \code{sum(u)}, \code{crossprod(X, u)}, \code{crossprod(X)}
@@ -86,6 +100,7 @@ data <- list(y = c(1, 3))
 step <- design_prepare(objective, X, fixed = data)
 step(b = c(0, 0))
 bind <- design_compile(objective, fixed = "y")
-other <- bind(X, fixed = data)
+owned <- design_own(X, fixed = data)
+other <- bind(owned)
 other(b = c(1, 1), outputs = "loss")
 }

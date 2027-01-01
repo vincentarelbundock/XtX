@@ -350,16 +350,25 @@ local({
     w <- c(2, 0, 1, 3)
     value <- loss(X, b, fixed$y)$value
     gradient <- as.vector(score(X, b, fixed$y, w)$gradient)
-    compile_step <- XtX:::xtx_own_rows(X, fixed)
+    owned <- design_own(X, fixed)
     X[] <- 0
     fixed$y[] <- 0
-    objective <- compile_step(loss)
-    derivative <- compile_step(score, coefficients = "beta", rows = "w")
+    objective <- design_prepare(loss, owned)
+    derivative <- design_compile(score, fixed = "y", coefficients = "beta", rows = "w")(owned)
     expect_identical(objective(b = b)$value, value)
     expect_identical(derivative(beta = b, w = w)$gradient, gradient)
-    expect_error(compile_step(loss, rows = "y"))
-    expect_error(XtX:::xtx_own_rows(X, list(fixed$y)))
-    expect_error(XtX:::xtx_own_rows(X, list(y = fixed$y[-1L])))
+    expect_error(design_prepare(loss, owned, rows = "y"))
+    expect_error(design_prepare(loss, owned, fixed = fixed))
+    expect_error(design_compile(loss, fixed = "y")(owned, fixed = fixed))
+    expect_error(design_prepare(score, owned, fixed = list(w = -1), coefficients = "beta"))
+    expect_error(design_compile(score, fixed = c("w", "y"), coefficients = "beta")(owned))
+    expect_error(design_own(owned))
+    expect_error(design_own(X, list(X = fixed$y)), "distinct")
+    expect_error(owned$.rows <- NULL)
+    expect_error(design_own(list(X = X, Z = X[-1L, ])))
+    expect_error(design_own(2 * design_matrix(X)))
+    expect_error(design_own(X, list(fixed$y)))
+    expect_error(design_own(X, list(y = fixed$y[-1L])))
 })
 
 ## The owned matrix must outlive the caller. A restored closure has no
@@ -375,15 +384,17 @@ local({
     b <- c(2, -1)
     ref <- products(X, b)
     ref$gradient <- as.vector(ref$gradient)
-    bind <- XtX:::xtx_own_rows(X)
-    step <- bind(products)
+    owned <- design_own(X)
+    step <- design_prepare(products, owned)
     X[] <- NaN
     dim(X) <- c(2L, 4L)
     rm(X)
     invisible(gc())
     expect_identical(step(b = b), ref)
     restored <- unserialize(serialize(step, NULL))
-    rm(step, bind)
+    snapshot <- unserialize(serialize(owned, NULL))
+    rm(step, owned)
+    expect_identical(design_compile(products)(snapshot)(b = b), ref)
     invisible(gc())
     expect_identical(restored(b = b), ref)
     expect_identical(restored(b = -b)$gradient, -ref$gradient)
@@ -392,6 +403,44 @@ local({
     owner <- environment(restored)
     owner$data$X[[1L]] <- matrix(1e308, 4L, 2L)
     expect_error(restored(b = b, outputs = "value"), "range|non-finite")
+})
+
+## Binding a named collection in a different order must permute widths
+## too. Each grouping and any extra fixed data belong to that binding.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    d <- data.frame(x = 1:6, f = gl(3, 2))
+    D <- design_matrix(~ x + f, d)
+    Z <- matrix(as.double(1:12), 6L)
+    y <- c(1, 2, -1, 3, 0, 4)
+    w <- c(1, -1, 0, -2, 2, 1)
+    key <- c(3L, 1L, 1L, 3L, 2L, 3L)
+    calc <- function(D, Z, w, y) list(score = crossprod(D, w * y), other = crossprod(Z, y))
+    meat <- function(score, other) list(V = crossprod(score, other))
+    bind <- design_compile(calc, designs = c("D", "Z"), coefficients = NULL, fixed = c("w", "y"))
+    ref <- bind(list(D = D, Z = Z), fixed = list(w = w, y = y), by = key)()
+    snapshot <- design_own(list(Z = Z, D = D), list(y = y))
+    D$vars$x[] <- 0
+    Z[] <- 0
+    y[] <- 0
+    for (owned in list(snapshot, unserialize(serialize(snapshot, NULL)))) {
+        extra <- list(w = w)
+        step <- bind(owned, extra, by = key)
+        extra$w[] <- 0
+        expect_identical(step(), ref)
+        grouped <- design_prepare(calc, owned, list(w = w), coefficients = NULL, by = key, then = meat)
+        expect_equal(grouped(), meat(ref$score, ref$other))
+        expect_equal(bind(owned, list(w = w))()$other, colSums(ref$other))
+        expect_error(bind(owned, list(w = w), by = key[-1L]))
+    }
+
+    score <- function(A, y) list(s = crossprod(A, y))
+    renamed <- design_compile(score, designs = "A", fixed = "y", coefficients = NULL)
+    own <- design_own(diag(2), list(y = c(2, 1)))
+    expect_identical(renamed(own)()$s, c(2, 1))
+    expect_error(renamed(design_own(list(X = diag(2)), list(y = c(2, 1)))))
+    expect_identical(design_prepare(function(X, y) list(s = crossprod(X, y)), own, coefficients = NULL)()$s, c(2, 1))
 })
 
 ## Repeating the same row expression in three outputs should cost the
@@ -587,6 +636,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) local({
     scores <- function(X, y) list(score = crossprod(X, y), total = sum(y))
     products <- function(score) list(meat = crossprod(score))
     bind <- XtX::design_compile(scores, fixed = "y", coefficients = NULL)
+    expect_error(design_own(D), "local")
     grouped <- bind(D, fixed = list(y = "y"), by = "g")
     expect_identical(grouped()$score, matrix(c(1, .25)))
     expect_identical(grouped(outputs = "total")$total, c(1, .25))

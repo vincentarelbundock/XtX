@@ -28,7 +28,7 @@ from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn, column_stack, where
 from ._remote_groups import RemoteGroups
 from ._remote_scaled import RemoteScaled
-from ._prepared import design_compile, design_explain, design_prepare
+from ._prepared import design_compile, design_explain, design_own, design_prepare
 
 __all__ = [
     "Design",
@@ -51,6 +51,7 @@ __all__ = [
     "from_array",
     "from_batches",
     "from_blocks",
+    "design_own",
     "design_prepare",
     "design_reduce",
     "design_statistic",

@@ -10,11 +10,12 @@
 #' @param coefficients Names of coefficient vectors, each used in a projection.
 #'   Use `NULL` for a function without projections.
 #' @param fixed In `design_compile()`, names of fixed row inputs. At binding or in
-#'   `design_prepare()`, a named list of their values.
+#'   `design_prepare()` or `design_own()`, a named list of their values.
 #' @param rows Names of row inputs supplied at each evaluation.
 #' @param X A numeric matrix, an unscaled local design, or a DuckDB design.
 #'   For several designs, use a named list with the same rows in each design.
-#'   DuckDB designs must share a connection and source.
+#'   DuckDB designs must share a connection and source. Use only local inputs
+#'   in `design_own()`. A binding or `design_prepare()` also accepts its result.
 #' @param by One nonmissing grouping key per row, or a DuckDB column name.
 #' @param then With `by`, an optional function returning named unweighted
 #'   cross-products of grouped sums or scores. For example,
@@ -26,12 +27,22 @@
 #' of local designs and fixed inputs. For DuckDB, use numeric source
 #' column names or simple column references and keep the source available.
 #'
+#' When several functions use the same local data, call `design_own()`
+#' once and pass the result as `X` to each binding. This copies and checks
+#' the designs and snapshots the fixed inputs once. You can supply additional
+#' fixed inputs under new names and choose a different `by` at each binding.
+#' Each function must declare all supplied designs and fixed inputs.
+#' Arithmetic and finite values are checked for the requested results.
+#'
 #' Form row vectors with `as.vector(X %*% b)` or `drop(X %*% b)`, arithmetic,
 #' `<`, `exp`, `log`, `expm1`, `log1p`, `sqrt`, `abs`, `pmax` or `plogis`.
 #' Return reductions such as `sum(u)`, `crossprod(X, u)`, `crossprod(X)`
 #' or `crossprod(X, Z * w)`. Keep helper calls, branches, loops and solves
 #' in the caller. Captured data and source strings are unsupported.
 #' @return
+#' `design_own()` returns a reusable snapshot of local designs and fixed
+#' inputs. It is independent of later changes to the original data.
+#'
 #' `design_compile()` returns a function called as
 #' `bind(X, fixed = list(), by = NULL, then = NULL)`. Both `bind()` and
 #' `design_prepare()` return an evaluator. Call it with all coefficient
@@ -51,7 +62,8 @@
 #' step <- design_prepare(objective, X, fixed = data)
 #' step(b = c(0, 0))
 #' bind <- design_compile(objective, fixed = "y")
-#' other <- bind(X, fixed = data)
+#' owned <- design_own(X, fixed = data)
+#' other <- bind(owned)
 #' other(b = c(1, 1), outputs = "loss")
 #' @export
 design_compile <- function(fun, designs = "X", coefficients = "b", fixed = character(), rows = character()) {
@@ -66,56 +78,50 @@ design_compile <- function(fun, designs = "X", coefficients = "b", fixed = chara
 #' @rdname design_compile
 #' @export
 design_prepare <- function(fun, X, fixed = list(), coefficients = "b", rows = character(), by = NULL, then = NULL) {
-    bind <- xtx_own_rows(X, fixed, by)
-    bind(fun, coefficients, rows, then)
-}
-
-## Conversely, own the data once and bind several functions to it.
-xtx_own_rows <- function(X, fixed = list(), by = NULL) {
     data <- xtx_row_data(X, fixed, by = by)
-    X <- fixed <- by <- NULL
-    function(fun, coefficients = "b", rows = character(), then = NULL) {
-        code <- xtx_row_plan(fun, names(data$X), coefficients, names(data$fixed), rows)
-        xtx_bind_rows(code, data, then)
-    }
+    code <- xtx_row_plan(fun, names(data$X), coefficients, names(data$fixed), rows)
+    xtx_bind_rows(code, data, then)
 }
 
-xtx_row_data <- function(X, fixed, designs = "X", by = NULL) {
+#' @rdname design_compile
+#' @export
+design_own <- function(X, fixed = list()) {
+    owner <- new.env(parent = emptyenv())
+    owner$.rows <- xtx_row_data(X, fixed, own = TRUE)
+    if (any(names(owner$.rows$fixed) %in% names(owner$.rows$X))) {
+        stop("Designs and fixed inputs must have distinct names.")
+    }
+    class(owner) <- "xtx_owned"
+    lockEnvironment(owner, bindings = TRUE)
+    owner
+}
+
+xtx_row_data <- function(X, fixed, designs = "X", by = NULL, own = FALSE) {
     if (typeof(fixed) != "list" || is.object(fixed) || !is.null(dim(fixed)) ||
         (length(fixed) && (is.null(names(fixed)) || anyDuplicated(names(fixed)) || anyNA(names(fixed)) || any(!nzchar(names(fixed)))))) {
         stop("Fixed inputs must be a named list.")
     }
-    if (!is.list(X) || is.object(X)) {
-        if (length(designs) != 1L) stop("Supply a named list of designs.")
-        X <- setNames(list(X), designs)
-    }
-    if (!length(X) || is.null(names(X)) || anyNA(names(X)) || any(!nzchar(names(X))) || anyDuplicated(names(X))) {
-        stop("Supply a single design or a named list of designs.")
-    }
-    remote <- vapply(X, xtx_is_remote, NA)
-    if (any(remote)) {
-        if (!all(remote) || any(vapply(X, function(x) xtx_is_sub(x) || xtx_is_db(xtx_con(x)), NA))) {
-            stop("Remote inputs require all designs to be DuckDB designs.")
-        }
+    data <- xtx_design_data(X, designs, own)
+    if (data$remote) {
         if (!is.null(by)) {
             if (!xtx_recipe_names(by) || length(by) != 1L) stop("Use a single DuckDB column name for by.")
-            by <- xtx_remote_cols(X[[1L]], by, "key", numeric = FALSE)$sql
+            by <- xtx_remote_cols(data$X[[1L]], by, "key", numeric = FALSE)$sql
         }
-        return(list(X = X, fixed = fixed, remote = TRUE, by = by))
+        return(list(X = data$X, fixed = fixed, remote = TRUE, by = by))
     }
-    X <- lapply(X, xtx_own_design)
-    sizes <- vapply(X, `[[`, 0, "n")
-    n <- sizes[[1L]]
-    if (any(sizes != n)) stop("All designs must have the same number of rows.")
-    for (k in names(fixed)) xtx_recipe_column(fixed[[k]], n, k)
+    if (length(fixed)) {
+        if (any(names(fixed) %in% names(data$fixed))) stop("Supply each fixed input only once.")
+        for (k in names(fixed)) xtx_recipe_column(fixed[[k]], data$n, k)
+        data$fixed <- c(data$fixed, .Call(C_xtx_snapshot, fixed))
+    }
     if (!is.null(by)) {
-        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n || anyNA(by)) {
+        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
             stop("Supply one nonmissing grouping key per row.")
         }
         keys <- sort(unique(unname(by)))
-        by <- list(keys = keys, codes = match(by, keys) - 1L, widths = vapply(X, `[[`, 0, "p"))
+        data$by <- list(keys = keys, codes = match(by, keys) - 1L, widths = data$widths)
     }
-    list(X = lapply(X, `[[`, "design"), fixed = .Call(C_xtx_snapshot, fixed), remote = FALSE, n = n, by = by)
+    data
 }
 
 xtx_bind_rows <- function(code, data, then = NULL) {

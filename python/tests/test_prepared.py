@@ -10,7 +10,7 @@ import pytest
 from scipy.special import expit
 
 import XtX
-from XtX import design_compile, design_prepare
+from XtX import design_compile, design_own, design_prepare
 from _frames import design_matrix
 
 
@@ -552,12 +552,16 @@ def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
     y = np.array([0., 1., 0.])
     b, offset, a = np.array([.3, -.2]), np.arange(3.) / 10, np.array([1., 0., 2.])
     expected = logit(X, b, y, offset, a), poisson(X, y, offset, b)
-    compile_step = _prepared._own_rows(X, fixed={"y": y})
+    owned = design_own(X, fixed={"y": y})
+    assert not hasattr(owned, "designs") and not hasattr(owned, "fixed")
+    with pytest.raises(TypeError, match="local"):
+        design_own(owned)
     X[:] = np.nan
     y[:] = 10.
     monkeypatch.setattr(_prepared, "_snapshot", lambda x: pytest.fail("repeated design snapshot"))
-    logistic = compile_step(logit, rows=["offset", "a"])
-    counts = compile_step(poisson, coefficients="beta", rows=["offset"])
+    monkeypatch.setattr(_prepared, "_freeze", lambda x: pytest.fail("repeated fixed snapshot"))
+    logistic = design_prepare(logit, owned, rows=["offset", "a"])
+    counts = design_compile(poisson, fixed="y", coefficients="beta", rows=["offset"]).bind(owned)
     actual = logistic(b=b, offset=offset, a=a), counts(beta=b, offset=offset)
     for result, reference in zip(actual, expected):
         assert list(result) == list(reference)
@@ -566,14 +570,57 @@ def test_owned_rows_compile_two_functions_after_caller_mutation(monkeypatch):
 
 
 def test_owned_rows_validate_fixed_shape_and_binding_names():
-    from XtX._prepared import _own_rows
-
     X = np.ones((3, 2))
+    y = np.zeros(3)
     with pytest.raises(ValueError):
-        _own_rows(X, fixed={"y": np.zeros(2)})
-    compile_step = _own_rows(X, fixed={"y": np.zeros(3)})
+        design_own(X, fixed={"y": y[:-1]})
+    owned = design_own(X, fixed={"y": y})
     with pytest.raises(ValueError):
-        compile_step(logit, rows=["offset", "a", "y"])
+        design_prepare(logit, owned, rows=["offset", "a", "y"])
+    with pytest.raises(ValueError, match="replace"):
+        design_prepare(logit, owned, fixed={"y": y}, rows=["offset", "a"])
+    with pytest.raises(ValueError, match="same number"):
+        design_own({"X": X, "Z": X[:1]})
+    with pytest.raises(ValueError, match="distinct"):
+        design_own(X, fixed={"X": y})
+
+
+def test_owned_grouped_scores_and_extra_fixed_inputs(monkeypatch):
+    from XtX import _prepared
+
+    def scores(X, Z, y, w):
+        return dict(s=X.T @ (y * w), t=Z.T @ y)
+
+    def finish(s, t):
+        return dict(product=s.T @ t)
+
+    x = np.array([2., 1., 4.])
+    X = XtX.from_blocks([dict(names=["1"]), dict(names=["a", "b"], codes=[0, 1, 0], values=[x])], n=3)
+    Z = np.eye(3, 2)
+    y, w = np.array([1., -2., 3.]), np.array([4., 5., 6.])
+    by = np.array([1, 0, 1])
+    pieces = [scores(np.asarray(X)[g], Z[g], y[g], w[g]) for g in (by == 0, by == 1)]
+    s, t = (np.stack([part[key] for part in pieces]) for key in ("s", "t"))
+    owned = design_own({"Z": Z, "X": X}, fixed={"y": y})
+    x[:] = Z[:] = y[:] = np.nan
+    monkeypatch.setattr(_prepared, "_snapshot", lambda x: pytest.fail("repeated design snapshot"))
+    raw = design_prepare(scores, owned, coefficients=None, by=by, fixed={"w": w})
+    plan = design_compile(scores, designs=("X", "Z"), coefficients=None, fixed=("w", "y"))
+    final = plan.bind(owned, fixed={"w": w}, by=by, then=finish)
+    w[:] = np.nan
+    np.testing.assert_array_equal(raw()["s"], s)
+    np.testing.assert_array_equal(raw()["t"], t)
+    np.testing.assert_array_equal(final()["product"], s.T @ t)
+
+
+def test_unnamed_owned_matrix_follows_compiled_name():
+    def gram(Z):
+        return dict(G=Z.T @ Z)
+
+    plan = design_compile(gram, designs="Z", coefficients=None)
+    np.testing.assert_array_equal(plan.bind(design_own(np.eye(2)))()["G"], np.eye(2))
+    with pytest.raises(ValueError, match="declared"):
+        plan.bind(design_own({"X": np.eye(2)}))
 
 
 def test_repeated_estimand_shares_work_across_selected_outputs():
@@ -648,6 +695,8 @@ def test_rebind_grouped_moments_and_products(remote, moments_plan):
             con.execute("SET threads = 1")
             con.register("observations", d)
             X = design_matrix("~ x", con, table="observations")
+            with pytest.raises(TypeError, match="local"):
+                design_own(X)
         try:
             fixed = {"y": "y" if remote else y}
             weight = "w" if remote else w
