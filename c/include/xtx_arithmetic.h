@@ -130,25 +130,6 @@ static inline void xtx_dot_operands(const double **a, const double **b, const do
     if (!*a) { *a = *b; *b = NULL; }
 }
 
-/* The same tree on scalar and SIMD machines. No reassociation. */
-static inline void xtx_dot_block(xtx_dot *dst, const double *a,
-                                 const double *b, const double *c, ptrdiff_t n)
-{
-    xtx_dot_operands(&a,&b,&c);
-    enum { LANES = 4 };
-    xtx_dot lane[LANES] = {0};
-    ptrdiff_t i = 0;
-    for (; n-i >= LANES; i += LANES) {
-#if defined(_OPENMP) && _OPENMP >= 201307
-#pragma omp simd
-#endif
-        for (int k = 0; k < LANES; k++)
-            xtx_dot_input(lane+k,a,b,c,i+k);
-    }
-    for (int k = 0; i < n; k++, i++) xtx_dot_input(lane+k,a,b,c,i);
-    for (int k = 0; k < LANES; k++) xtx_dot_merge(dst,lane+k);
-}
-
 /* Compare an absolute error bound with the reported value and the
    remaining room to overflow. Half of sqrt(eps) leaves slack for the
    distinction between the reported and true magnitudes, and rounding

@@ -453,6 +453,36 @@ static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const doub
     xtx_dot_input(dst+k,w,u,v,i);
 }
 
+/* Accelerate the explicit fma() residual where the CPU supports it.
+   Both variants use the same dot product and the same reduction tree.
+   No automatic contraction of the compensation steps is permitted. */
+#if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8
+#define XTX_FMA_DISPATCH __attribute__((target_clones("fma","default")))
+#else
+#define XTX_FMA_DISPATCH
+#endif
+
+/* The same tree on scalar and SIMD machines. No reassociation. */
+XTX_FMA_DISPATCH
+static void xtx_dot_block(xtx_dot *dst, const double *a,
+                                 const double *b, const double *c, ptrdiff_t n)
+{
+    xtx_dot_operands(&a,&b,&c);
+    enum { LANES = 4 };
+    xtx_dot lane[LANES] = {0};
+    ptrdiff_t i = 0;
+    for (; n-i >= LANES; i += LANES) {
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd
+#endif
+        for (int k = 0; k < LANES; k++)
+            xtx_dot_input(lane+k,a,b,c,i+k);
+    }
+    for (int k = 0; i < n; k++, i++) xtx_dot_input(lane+k,a,b,c,i);
+    for (int k = 0; k < LANES; k++) xtx_dot_merge(dst,lane+k);
+}
+
+XTX_FMA_DISPATCH
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
                            const xtx_len *slots, xtx_partition by, xtx_len stride)
@@ -464,11 +494,13 @@ static void column_product(const row_panel *x, const row_panel *y,
         const double *u = a->value ? a->value+first : NULL;
         const double *v = b->value ? b->value+first : NULL;
         xtx_dot *dst = sums+cell.offset;
+        if (!a->index && !b->index && !by.codes) {
+            xtx_dot_block(dst,w,u,v,m);
+            continue;
+        }
         const double *s = w;
         xtx_dot_operands(&s,&u,&v);
-        if (!a->index && !b->index && !by.codes) {
-            xtx_dot_block(dst,s,u,v,m);
-        } else if (cell.factor || (!a->index && !b->index)) {
+        if (cell.factor || (!a->index && !b->index)) {
             const int *index = a->index ? a->index : b->index;
             for (int i = 0; i < m; i++) {
                 int k = index ? index[i]+cell.full : 0;
