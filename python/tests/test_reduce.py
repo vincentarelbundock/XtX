@@ -211,6 +211,16 @@ def test_reasons_and_keys():
     assert z["compressed"] and z["counts"].tolist() == [2, 2]
 
 
+@pytest.mark.parametrize("payload", [np.array([1, 7, 1]), np.array([1, "hidden", 1], dtype=object)])
+def test_local_batch_preserves_mask_for_keys_and_sums(payload):
+    X = np.ones((3, 1))
+    y = np.ma.array(payload, mask=[False, True, False])
+    assert XtX.design_reduce(X, lambda D, v: np.ma.count_masked(v), y) == 1
+    for compress in (True, {"by": "y"}):
+        with pytest.raises(ValueError, match="`y` must be finite"):
+            XtX.design_reduce(X, y=y, compress=compress)
+
+
 def test_moments_of_groups():
     A = np.tile([1.0, 2.0], 3)[:, None]
     z = XtX.design_reduce(A, y=1e12 + np.array([1, 1, 2, 2, 3, 3]), w=np.tile([2.0, 0.0], 3),

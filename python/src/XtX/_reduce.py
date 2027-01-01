@@ -255,7 +255,9 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
         yield from _remote_batches(x, inputs)
     else:
         x = from_array(x)
-        values = [v if v is None else np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v) for v in inputs]
+        # Preserve masks for the callback and for _vector's finite check during compression.
+        arrays = (v.to_numpy() if hasattr(v, "to_numpy") else v for v in inputs)
+        values = [v if v is None or np.ma.isMaskedArray(v) else np.asarray(v) for v in arrays]
         if any(v is not None and (v.ndim not in (1, 2) or len(v) != x.n) for v in values):
             raise ValueError(f"The inputs must have one value or row per row of the design ({x.n}).")
         if x.n:
