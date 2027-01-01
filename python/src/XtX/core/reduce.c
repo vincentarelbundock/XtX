@@ -1581,7 +1581,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
     for (int j = 0; j < nd; j++) {
-        if (!p.use.design[j] || !d[j].S || !d[j].validated) continue;
+        /* A Gram diagonal has a score's shape but squares each entry.
+           Only the dense and general readers implement that contraction. */
+        if (diagonal || !p.use.design[j] || !d[j].S || !d[j].validated) continue;
         void *mark = xtx_mark();
         const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
         if (!terms || !column_panel(&p,base+j,terms,j)) {
