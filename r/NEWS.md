@@ -103,6 +103,13 @@
   seconds since 1970, no longer factors again for each of them: with 150 units
   of 40 rows it took 5 seconds, and takes 0.1. A remote design whose columns are too nearly
   collinear for `X'X` is no longer an error.
+* `qr()` on a database no longer gives wrong coefficients and fitted values, without
+  a warning, for a variable far from zero whose interactions lack a lower-order
+  term, such as `~ age + age:ts` with `ts` in seconds since 1970. The variable was
+  centered although the other columns could not make up for it, and the check of
+  this step was too loose to notice. The terms of the formula now decide. When one
+  is missing, `qr()` keeps the original columns, and can send more queries to
+  correct them. In memory, `qr()` follows the same rule.
 * `D %*% b` of a remote design is an error when the table has a new level of a
   factor since the design was made, as `crossprod(D)` was. The row had a
   missing value, or that of the reference level, without a warning.

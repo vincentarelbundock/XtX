@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Cross-product diagonal</title>
+<meta name="claude:search" content="A minimalist matrix algebra animation in Okabe-Ito colours. It shows each cell of a cross-product as a row times a column, summed, then shows that the diagonal needs only each column with itself. Play, pause or drag the slider to step through it.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#111,#eee)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;padding:28px 16px;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{width:100%;max-width:680px}
+nav{display:flex;flex-wrap:wrap;gap:8px 36px}
+button{min-height:44px;padding:0;border:0;background:none;color:inherit;font:16px ui-monospace,Menlo,Consolas,monospace;text-align:left;cursor:pointer;opacity:.4}
+button[aria-pressed=true],#play{opacity:1}
+button span{display:block;font:14px system-ui,sans-serif}
+#say{min-height:3em;margin:14px 0 18px;max-width:60ch}
+svg{display:block;width:100%;height:auto}
+footer{display:flex;gap:16px;align-items:center;margin-top:20px}
+#play{width:56px}
+input{flex:1;height:44px;accent-color:var(--ink);cursor:pointer}
+:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+</style></head><body><main>
+<nav>
+<button id="full">crossprod(X)<span id="nfull"></span></button>
+<button id="diag">gram_diagonal(X)<span id="ndiag"></span></button>
+</nav>
+<p id="say"></p>
+<svg id="fig" viewBox="-2 0 602 366" role="img" aria-label="X transpose times X. Each cell of the result is a row of X transpose times a column of X, summed over four observations. The full matrix takes 36 products, its diagonal takes 12."></svg>
+<footer><button id="play">Pause</button><input id="scrub" type="range" min="0" step="0.05" aria-label="Position in the animation"></footer>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i);
+const C=['#E69F00','#56B4E9','#009E73'], sub='₁₂₃';
+const X=[[1,2,2],[2,1,0],[0,3,1],[3,1,1]], n=4, p=3;
+const s=48, P=52, top=34, xT=0, xX=244, xG=444;          // cell size, pitch, matrix positions
+const at={T:(j,r)=>[xT+r*P,top+26+j*P], X:(r,j)=>[xX+j*P,top+r*P], G:(i,j)=>[xG+j*P,top+26+i*P]};
+// Off-diagonal cells first: two colours show that two columns combine.
+const acts=[
+ {cells:[[0,1],[0,2],[1,2],[1,0],[2,0],[2,1],[0,0],[1,1],[2,2]], sec:[6.5,4.5,2.4,1.4,1.4,1.4,2.4,2.4,2.4], hold:2.5},
+ {cells:[[0,0],[1,1],[2,2]], sec:[5,4,4], hold:4}];
+const len=a=>a.sec.reduce((x,y)=>x+y,0)+a.hold, L0=len(acts[0]), total=L0+len(acts[1]);
+
+const clamp=x=>Math.max(0,Math.min(1,x));
+const ease=(u,a,b)=>{const x=clamp((u-a)/(b-a));return x*x*(3-2*x)};
+const mix=(a,b,e)=>a+(b-a)*e;
+const txt=(x,y,t,z=22,o=1,a='middle')=>`<text x="${x}" y="${y}" font-size="${z}" text-anchor="${a}" fill="currentColor" opacity="${o}" font-family="system-ui,sans-serif">${t}</text>`;
+function tile(x,y,w,a,b,t,o=1){
+  const f=a===b?`<rect x="${x}" y="${y}" width="${w}" height="${w}" fill="${C[a]}"/>`
+   :`<path d="M${x} ${y}V${y+w}H${x+w}Z" fill="${C[a]}"/><path d="M${x} ${y}H${x+w}V${y+w}Z" fill="${C[b]}"/>`;
+  return `<g opacity="${o}">${f}<text x="${x+w/2}" y="${y+w*.65}" font-size="${w*.46}" text-anchor="middle" fill="#000" font-family="system-ui,sans-serif">${t}</text></g>`;
+}
+const cell=(i,j)=>X.reduce((z,r)=>z+r[i]*r[j],0);
+
+function draw(t){
+  const A=t<L0?0:1, act=acts[A]; let u=t-(A?L0:0), k=0;
+  while(k<act.sec.length&&u>=act.sec[k])u-=act.sec[k++];
+  const live=k<act.cells.length, [i,j]=live?act.cells[k]:[-1,-1];
+  u=live?u/act.sec[k]:0;
+  const dim=(on)=>live&&!on?mix(1,.18,ease(u,0,.06)):1;
+  let h=txt(xT+102,top+8,'Xᵀ',20)+txt(xX+76,top-14,'X',20)+txt(xG+76,top+8,'XᵀX',20)
+       +txt(224,top+110,'×',24)+txt(420,top+110,'=',24);
+  for(let r=0;r<n;r++)for(let c=0;c<p;c++){
+    h+=tile(...at.T(c,r),s,c,c,X[r][c],dim(c===i))+tile(...at.X(r,c),s,c,c,X[r][c],dim(c===j));
+  }
+  for(let a=0;a<p;a++)for(let b=0;b<p;b++){
+    const [x,y]=at.G(a,b), now=a===i&&b===j;
+    h+=`<rect x="${x+.5}" y="${y+.5}" width="${s-1}" height="${s-1}" fill="none" stroke="currentColor" stroke-width="${now?2:1}" opacity="${now?1:.25}"/>`;
+    if(act.cells.slice(0,k).some(q=>q[0]===a&&q[1]===b))h+=tile(x,y,s,a,b,cell(a,b));
+  }
+  let done=k*n;
+  if(live){
+    const w=36, y1=268, y2=318, x0=96, step=108;
+    h+=txt(x0-52,y1+25,`x${sub[i]}ᵀx${sub[j]}`,20)+txt(x0-10,y1+25,'=',20);
+    for(let r=0;r<n;r++){
+      const e=ease(u,.06+r*.08,.22+r*.08), x=x0+10+r*step, q=ease(u,.24+r*.08,.28+r*.08);
+      const [ax,ay]=at.T(i,r),[bx,by]=at.X(r,j);
+      if(e>0){
+        h+=tile(mix(ax,x,e),mix(ay,y1,e),mix(s,w,e),i,i,X[r][i])
+          +tile(mix(bx,x+w+14,e),mix(by,y1,e),mix(s,w,e),j,j,X[r][j]);
+      }
+      h+=txt(x+w+7,y1+25,'×',14,q)+txt(x+w+7,y2+24,X[r][i]*X[r][j],22,q);
+      if(r)h+=txt(x-11,y1+25,'+',20,q)+txt(x-11,y2+24,'+',20,q);
+      if(q>.5)done++;
+    }
+    const f=ease(u,.76,.92), o=ease(u,.56,.62), [gx,gy]=at.G(i,j);
+    h+=txt(x0-10,y2+24,'=',20,ease(u,.24,.28))+txt(x0+step*n+4,y2+24,'=',20,o);
+    if(o>0)h+=tile(mix(x0+step*n+20,gx,f),mix(y2-7,gy,f),s,i,j,cell(i,j),o);
+  }
+  $('fig').innerHTML=h;
+  $('say').textContent=A?
+    (live?'The diagonal only needs each column times itself: a sum of squares.':'Same diagonal, a third of the work. The empty cells were never computed.'):
+    (!live?'Every cell is filled. But what if we only want the diagonal?':
+     i===j?'On the diagonal, a column meets itself: same colour twice.':
+     'Each cell is a sum: multiply a row of Xᵀ by a column of X, one observation at a time, and add up.');
+  $('nfull').textContent=(A?36:done)+' products'; $('ndiag').textContent=(A?done:0)+' products';
+  $('full').setAttribute('aria-pressed',!A); $('diag').setAttribute('aria-pressed',!!A);
+}
+
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let t=still?4.6:0, on=!still, last=0;
+$('scrub').max=Math.floor((total-.05)*20)/20;
+const show=()=>{draw(t);$('scrub').value=t;$('play').textContent=on?'Pause':'Play'};
+function tick(now){
+  if(on&&seen){t=(t+Math.min(.1,(now-last)/1000))%total;show()}
+  last=now;requestAnimationFrame(tick);
+}
+$('play').onclick=()=>{on=!on;show()};
+$('scrub').oninput=e=>{on=false;t=+e.target.value;show()};
+$('full').onclick=()=>{t=0;show()};
+$('diag').onclick=()=>{t=L0;show()};
+// In a page of the website: its colours, the height of the content, and no motion out of sight.
+const frame=self.frameElement;
+let seen=true;
+if(frame){
+  const root=parent.document.documentElement, me=document.documentElement;
+  const look=()=>{
+    if(root.dataset.theme)me.dataset.theme=root.dataset.theme;else delete me.dataset.theme;
+    const c=parent.getComputedStyle(parent.document.body);
+    me.style.setProperty('--ink',c.color);
+    let e=frame,b='';
+    while(e&&/^$|transparent|rgba\(.*, 0\)/.test(b)){b=parent.getComputedStyle(e).backgroundColor;e=e.parentElement}
+    if(e||!/^$|transparent|rgba\(.*, 0\)/.test(b))me.style.setProperty('--bg',b);
+  };
+  look();
+  new MutationObserver(()=>setTimeout(look,50)).observe(root,{attributes:true});
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>setTimeout(look,50));
+  document.body.style.cssText='min-height:0;padding:4px 2px';
+  new ResizeObserver(()=>{frame.style.height=Math.ceil(document.querySelector('main').getBoundingClientRect().height)+8+'px'}).observe(document.querySelector('main'));
+  new IntersectionObserver(e=>{seen=e[e.length-1].isIntersecting},{threshold:.3}).observe($('fig'));
+}
+show();requestAnimationFrame(tick);
+}
+</script></body></html>

@@ -514,7 +514,8 @@ For example, replacing \code{x} by \code{x - a} in \code{x * indicator} subtract
 \code{a * indicator}. The design must already represent that indicator
 in earlier columns. XtX checks the actual encodings, including those
 supplied to \code{\link[=design_blocks]{design_blocks()}}. If the check fails, it keeps the
-original columns. For a dense design starting with a column of ones,
+original columns. A missing lower-order term can then require extra
+queries on a database. For a dense design starting with a column of ones,
 the shifts are column means weighted by the squared row scales.
 
 When \verb{X'X} has lost too many digits, as with nearly collinear columns
