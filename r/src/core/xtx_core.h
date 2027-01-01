@@ -18,6 +18,13 @@
 #ifndef XTX_CORE_H
 #define XTX_CORE_H
 
+/* The range scans must see NaN and infinity. Reassociation can also
+   simplify the rounding residual of a compensated sum to zero. */
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || \
+    defined(__ASSOCIATIVE_MATH__) || defined(_M_FP_FAST)
+#error "XtX requires strict floating-point semantics. Disable fast math, finite-only math and reassociation."
+#endif
+
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
