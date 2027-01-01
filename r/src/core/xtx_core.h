@@ -638,6 +638,7 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
    over rows, optionally multiplying by the left and right design rows.
    Group codes run from 1 to G. In a selected group batch zero means
    an excluded observation. Grouped results contain G consecutive column-major blocks.
+   Dormant designs need only n and p to preserve the worker partition.
    Results follow request order. All arrays remain owned by the caller. */
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };

@@ -85,7 +85,7 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
         int ok = xtx_reduce_rows(1,&d,Y ? nr : 0,inputs,nr,ops,nr,results,dest,threads,
                                  xtx_group_membership(NULL,S->n,1,0));
         xtx_release(mark);
-        if (ok != XTX_ROW_OK) return 0;
+        if (!xtx_row_accepted(ok,1)) return 0;
         first += nr;
         if (first < K && xtx_check_interrupt) xtx_check_interrupt();
     }

@@ -35,7 +35,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, projection;
+    int nd, nc, nodes, threads, projection, status;
     long double error_scale;
     const xtx_row_design *design;
     const xtx_row_input *columns;
@@ -860,6 +860,14 @@ static int result_status(const double *out, xtx_len size)
     return XTX_ROW_OVERFLOW;
 }
 
+/* Never expose a partial set of results. A completed overflow can be
+   returned only once all other cells have finished their own repairs. */
+static int completed(row_pass *p, int status)
+{
+    if (status == XTX_ROW_OVERFLOW) p->status = status;
+    return status != XTX_ROW_DECLINED;
+}
+
 static int plain_product(const xtx_row_design *a, const xtx_row_design *b, int threads, double *out)
 {
     void *mark = xtx_mark();
@@ -910,7 +918,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
         plain_product(d+a,d+b,p->threads,p->out[k])) {
         int status = result_status(p->out[k],rows*cols);
-        if (status != XTX_ROW_OK) return status;
+        if (!completed(p,status)) return XTX_ROW_DECLINED;
         p->route[k] = COMPLETE;
     } else if (!p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
         /* A real row input is contiguous for this call. Only computed
@@ -918,7 +926,7 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
         if (w && w->real && w->length == n) {
             int status = dense_reduction(d+a,w->real,p->threads,p->out[k]);
-            if (status != XTX_ROW_OK) return status;
+            if (!completed(p,status)) return XTX_ROW_DECLINED;
             p->route[k] = COMPLETE;
         } else if ((double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
             p->route[k] = COPY_ROWS;
@@ -991,14 +999,18 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
 static int run_batch(row_pass *p, row_worker *workers, int T, int block, double work, int begin, int limit)
 {
     xtx_len n = p->design->n, length = p->offset[limit]-p->offset[begin];
-    int has_work = length != 0;
-    for (int k = begin; k < limit; k++) if (p->route[k] == COPY_ROWS) {
-        has_work = 1;
-        if (p->results[XTX_RESULT_WORDS*k+1] >= 0) p->weights[k] = xtx_alloc(n,sizeof(double));
+    /* Completed contractions and strips have independent traversals.
+       Their inputs must not be evaluated again as part of this batch. */
+    int records[XTX_EXPR_MAX * XTX_RESULT_WORDS], nr = 0;
+    for (int k = begin; k < limit; k++) {
+        if (p->route[k] == COMPLETE || p->route[k] == STRIPED) continue;
+        const int *r = p->results+XTX_RESULT_WORDS*k;
+        memcpy(records+XTX_RESULT_WORDS*nr++,r,XTX_RESULT_WORDS*sizeof(int));
+        if (p->route[k] == COPY_ROWS && r[1] >= 0) p->weights[k] = xtx_alloc(n,sizeof(double));
     }
-    if (!has_work) return XTX_ROW_OK;
-    if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,limit-begin,
-                              p->results+XTX_RESULT_WORDS*begin)) return XTX_ROW_DECLINED;
+    if (!nr) return XTX_ROW_OK;
+    if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,nr,records))
+        return XTX_ROW_DECLINED;
     for (int t = 0; t < T; t++) {
         workers[t].part = xtx_alloc(length ? length : 1,sizeof(xtx_dot));
         memset(workers[t].part,0,(size_t)length*sizeof(xtx_dot));
@@ -1010,7 +1022,7 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         if (p->weights[k]) {
             int a = p->results[XTX_RESULT_WORDS*k+1];
             int status = dense_reduction(p->design+a,p->weights[k],p->threads,p->out[k]);
-            if (status != XTX_ROW_OK) return status;
+            if (!completed(p,status)) return XTX_ROW_DECLINED;
         } else if (p->offset[k] != p->offset[k+1]) {
             row_totals totals = {T,workers,p->offset[k]-p->offset[begin],p->error_scale};
             merge_product(p,k,workers->panels,totals);
@@ -1024,7 +1036,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     xtx_partition by)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by=by,.out=out,.threads=threads,.projection=-1};
+                  .results=results,.by=by,.out=out,.threads=threads,.projection=-1,.status=XTX_ROW_OK};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;
@@ -1033,7 +1045,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     xtx_len n = d[0].n, width = 0;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
-        if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S && !d[j].entries) ||
+        if (d[j].n != n || d[j].p <= 0 ||
+            (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
     }
@@ -1106,7 +1119,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         int status = route_product(&p,k,base,&budget);
         if (status != XTX_ROW_OK) return status;
     }
-    if (budget.complete == nr) return XTX_ROW_OK;
+    if (budget.complete == nr) return p.status;
     int serial = 1;
     for (int k = 0; k < nr; k++)
         if (p.route[k] != STRIPED && p.route[k] != COMPLETE) serial = 0;
@@ -1168,9 +1181,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         if (a >= 0 && a == b)
             for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*rows*cols,rows);
-        if (status != XTX_ROW_OK) return status;
+        if (!completed(&p,status)) return XTX_ROW_DECLINED;
     }
-    return XTX_ROW_OK;
+    return p.status;
 }
 
 /* Supplied and computed weights share the same range screen and retry.
@@ -1208,7 +1221,5 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by);
-    /* Only a complete single output can be returned with infinite cells. */
-    return nr > 1 && status == XTX_ROW_OVERFLOW ? XTX_ROW_DECLINED : status;
+    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by);
 }
