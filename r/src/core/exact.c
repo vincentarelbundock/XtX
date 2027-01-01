@@ -86,7 +86,7 @@ double xtx_exact_value(xtx_exact *s)
     if (cut < minimum) cut = minimum;
     uint64_t m = 0;
     for (int i = top; i >= cut; i--) m = (m << 1) | bit(a,i);
-    if (bit(a,cut-1)) {
+    if (top >= cut-1 && bit(a,cut-1)) {
         int stop = (cut-1)/32;
         uint32_t sticky = a[stop] & ((UINT32_C(1) << ((cut-1)%32))-1);
         for (int i = 0; !sticky && i < stop; i++) sticky |= a[i];

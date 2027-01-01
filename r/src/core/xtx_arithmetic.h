@@ -43,55 +43,75 @@ static inline void xtx_add(long double *total, long double *error, long double v
     *total = sum;
 }
 
-/* Some platforms give long double no extra exponent range. Recover
-   the exponents before the next factor can magnify a subnormal product
-   or bring an overflowing intermediate back into range. */
+/* Preserve host evaluation of nonfinite operands in ordinary algebra.
+   A range loss before the last multiplication can destroy a perfectly
+   representable triple product on platforms with binary64 long double. */
 static inline long double xtx_weighted_product(double w, double x, double y)
 {
-    /* Unchecked ordinary inputs follow host binary64 evaluation
-       including zero times infinity. The reducer validates finite inputs. */
     if (!isfinite(w) || !isfinite(x) || !isfinite(y)) return (w*x)*y;
     long double wx = xtx_product(w,x);
-#if LDBL_MAX_EXP < 3 * DBL_MAX_EXP || LDBL_MIN_EXP > 3 * (DBL_MIN_EXP - DBL_MANT_DIG)
-    /* With a unit operand the original expression has only one
-       rounding. Normalizing first can round a subnormal twice. */
-    if (fabs(w) != 1 && fabs(x) != 1 && fabs(y) != 1 &&
-        w && x && (!isfinite(wx) || fabsl(wx) < LDBL_MIN)) {
-        int a, b, c;
-        double u = frexp(w,&a), v = frexp(x,&b), t = frexp(y,&c);
-        return ldexpl(xtx_product(u,v)*t,a+b+c);
+#if LDBL_MAX_EXP < 2 * DBL_MAX_EXP || LDBL_MIN_EXP > 2 * (DBL_MIN_EXP - DBL_MANT_DIG)
+    if (w && x && (!isfinite(wx) || fabsl(wx) < LDBL_MIN)) {
+        return xtx_exact_dot(&w,&x,&y,1);
     }
 #endif
     return wx*y;
 }
 
-/* A term outside the output range can cancel down to a unit.
-   Never combine multiplication residuals with addition corrections
-   until the final merge. Request replay if a second stream is needed. */
-typedef struct { long double sum, error; } xtx_residual;
+/* Every row reduction carries a compensated sum and its absolute
+   scale. Empty cells have zero scale, so structural zeros cost no
+   replay. A lost intermediate on a narrow platform marks the cell. */
+typedef struct {
+    long double sum, error, magnitude;
+} xtx_dot;
 
-static inline int xtx_dot_add(long double *sum, long double *error, xtx_residual *low,
-                              double w, double x, double y)
+static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
 {
-    long double v = xtx_weighted_product(w,x,y);
-#if LDBL_MAX_EXP > DBL_MAX_EXP
-    if (fabsl(v) > DBL_MAX && isfinite(v)) {
-        if (!low) return 0;
-        long double wx = xtx_product(w,x);
-        xtx_add(&low->sum,&low->error,fmal(wx,y,-v));
-        xtx_add(&low->sum,&low->error,fmal(w,x,-wx)*y);
-    }
-#else
-    (void)low;
+    long double wx = xtx_product(w,x), v = wx*y;
+#if LDBL_MAX_EXP < 3 * DBL_MAX_EXP || LDBL_MIN_EXP > 3 * (DBL_MIN_EXP - DBL_MANT_DIG)
+    if (w && x && y && (fabsl(wx) < LDBL_MIN || fabsl(v) < LDBL_MIN))
+        s->magnitude = INFINITY;
 #endif
-    xtx_add(sum,error,v);
-    return 1;
+    xtx_add(&s->sum,&s->error,v);
+    s->magnitude += fabsl(v);
 }
 
-static inline double xtx_dot_value(long double sum, long double error, long double low, long double rem)
+static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
 {
-    xtx_add(&sum,&error,low);
-    return (double)(sum+(error+rem));
+    xtx_add(&s->sum,&s->error,v->sum);
+    xtx_add(&s->sum,&s->error,v->error);
+    s->magnitude += v->magnitude;
+}
+
+/* Compare an absolute error bound with the reported value and the
+   remaining room to overflow. Half of sqrt(eps) leaves slack for the
+   distinction between the reported and true magnitudes, and rounding
+   the bound itself. Subnormal candidates go to exact arithmetic. */
+static inline int xtx_dot_accepted(double value, long double bound)
+{
+    double z = fabs(value);
+    return z >= DBL_MIN && bound < (0.5*sqrt(DBL_EPSILON))*z && bound < DBL_MAX-z;
+}
+
+/* With round-to-nearest and gradual underflow, Neumaier's residual is
+   exact. Its accumulated rounding error is second order. Include both
+   worker and margin merges and the rounding of the absolute scale.
+   See notes/architecture/ARITHMETIC.md for the bound. */
+static inline long double xtx_dot_error_scale(ptrdiff_t n)
+{
+    long double u = LDBL_EPSILON/2, r = n*u;
+    return r < 0.25L ? 8*u + 64*r*r : INFINITY;
+}
+
+/* A NaN here is internal and requests exact evaluation of that cell. */
+static inline double xtx_dot_value(const xtx_dot *s, long double scale)
+{
+    if (s->magnitude == 0) return 0;
+    long double result = s->sum+s->error;
+    if (!(fabsl(result) <= DBL_MAX)) return NAN;
+    double z = (double)result;
+    long double bound = scale*s->magnitude + DBL_EPSILON*fabs(z);
+    return xtx_dot_accepted(z,bound) ? z : NAN;
 }
 
 /* The same TwoSum transform for scalar and SIMD lanes. */

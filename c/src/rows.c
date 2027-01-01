@@ -2112,9 +2112,6 @@ static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
     if (!b) b = a;
     if (a->nd != 1 || b->nd != 1 || a->n != b->n ||
         (w != NULL) + (a->s[0] != NULL) + (b->s[0] != NULL) > 1) return 0;
-    /* Reserve room for both streams, including a possible wide retry.
-       Very large results use the streaming output kernel below. */
-    if (4.0*a->p*b->p*sizeof(long double) > XTX_RED_MAX_BYTES) return 0;
     const xtx_jrows *scaled = a->s[0] ? a : b;
     xtx_len n = a->n;
     xtx_row_input weight = w ? (xtx_row_input){w,NULL,n} :
