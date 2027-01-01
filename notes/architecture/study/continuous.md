@@ -2,6 +2,34 @@
 
 The [explorer](../../../website/explorer/results.csv) measures a **single matrix term** `~ 0 + Z`. Both methods start with the same numeric matrix in a data frame. For the pre-built comparison, base R already has a dense matrix. Including construction makes base R build a model matrix from the formula. XtX can retain the existing block. The distinction matters if a caller already owns numeric arrays.
 
+## Matched thread budgets at 3c79060f
+
+The [Performance page](../../../docs/explorer/index.html) uses 73,512 timed batches across 8,832 measurements. All methods ran with the same CPU affinity and thread limits for a given budget. Separate probes checked the live BLAS counts in R, NumPy and SciPy. The largest scaled difference from pre-built base R in the warm-up checks was below 8.70 × 10⁻¹².
+
+These counts show how often the **baseline was faster** on continuous designs. Each mode covers 184 cases. The last column isolates the 58 smallest pre-built cases. A close result counts as much as a large gap.
+
+| Baseline | Threads | Run | Build + Run | Run at 2,048 rows only |
+|---|---:|---:|---:|---:|
+| Base R | 1 | 89 | 13 | 41 |
+| Base R | 4 | 67 | 12 | 45 |
+| NumPy | 1 | 106 | 48 | 40 |
+| NumPy | 4 | 84 | 29 | 39 |
+
+For a pre-built 100,000 × 128 continuous design, each entry gives the baseline followed by XtX in median milliseconds. Use the [paired timings](#paired-measurements-at-3c79060f) to measure changes between versions. These independent runs compare XtX with other implementations.
+
+| Operation | R, 1 thread | R, 4 threads | Python, 1 thread | Python, 4 threads |
+|---|---:|---:|---:|---:|
+| One response | 4.55 / 6.44 | 3.86 / 1.89 | 2.16 / 6.37 | 1.66 / 1.92 |
+| Eight responses | 9.24 / 9.49 | 5.90 / 4.70 | 9.14 / 9.37 | 2.84 / 4.47 |
+| Clustered scores | 35.30 / 50.87 | 35.75 / 15.17 | 14.82 / 50.45 | 15.01 / 14.67 |
+| Group variances | 45.18 / 64.67 | 45.37 / 25.38 | 34.19 / 58.58 | 34.71 / 20.23 |
+| Centering | 142.52 / 43.18 | 144.84 / 20.54 | 9.56 / 17.80 | 9.60 / 10.10 |
+| Sparse conversion | 36.91 / 48.16 | 41.94 / 29.23 | 140.80 / 37.33 | 142.57 / 18.42 |
+| Least squares | 40.94 / 42.67 | 17.70 / 14.66 | 38.42 / 43.88 | 15.57 / 18.22 |
+| Logistic fit | 288.08 / 185.11 | 176.69 / 58.05 | 216.69 / 172.94 | 100.18 / 57.23 |
+
+On this design, the reductions for clustered scores still cost more than both baselines at one thread. At four threads XtX beats base R and is close to NumPy. NumPy retains an advantage on single responses, and base R still wins many small calls. The full penalized logistic fit favors XtX in all four comparisons.
+
 ## Paired measurements at 3c79060f
 
 [Before and after timings](results/columns-paired.tsv) compare the package sources at `df0764c3` and `3c79060f` using the same [profile panels](../../../website/benchmarks/profile/README.md). The pre-built continuous design has 100,000 rows and 128 columns. Values are median milliseconds per call. Each cell gives the previous time followed by the new time.
