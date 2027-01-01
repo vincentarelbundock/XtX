@@ -89,7 +89,15 @@ Z <- matrix(rnorm(60), 12)
 D <- design_matrix(Z)
 for (s in c(1e200, 1e308)) {
     for (B in list(c(0, 1, 2, 3, 0), cbind(0:4, 1))) {
-        expect_true(close_to((s * D) %*% B, (s * Z) %*% B), info = paste("scale", s))
+        # Keep any overflow in the scaled entries. On finite rows, bound
+        # the absolute dot by 10 * DBL_MAX / 16 before scaling back.
+        # A direct BLAS product can overflow even when the dot is finite.
+        scaled <- s * Z
+        finite <- rowSums(!is.finite(scaled)) == 0L
+        ref <- matrix(NA_real_, nrow(Z), NCOL(B))
+        ref[finite, ] <- ((scaled[finite, , drop = FALSE] / 16) %*% B) * 16
+        if (any(!finite)) ref[!finite, ] <- scaled[!finite, , drop = FALSE] %*% B
+        expect_true(close_to((s * D) %*% B, ref), info = paste("scale", s))
     }
 }
 
