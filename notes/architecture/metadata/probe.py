@@ -132,7 +132,7 @@ s = once(s, "if (p->by.codes && !checked", """if (p->trace && p->by.codes && !ch
     if (p->by.codes && !checked""")
 if "static int grouped_score(" in s:
     # The column schedule runs before any row batches. It can still
-    # decline and replay through the rows, so count both in that case.
+    # decline and replay through the rows. Count actual range checks.
     s = once(s, "if (!valid_groups(p->by,0,n))", """if (p->trace) p->trace->checked += n;
     if (!valid_groups(p->by,0,n))""")
     s = once(s, "} column_task;", "    probe_info *trace;\n} column_task;")

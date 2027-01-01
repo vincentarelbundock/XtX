@@ -79,7 +79,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, status, propagate, diagonal;
+    int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked;
     long double error_scale;
     double sign_bytes;
     const xtx_row_design *design;
@@ -991,7 +991,7 @@ static int valid_groups(xtx_partition by, xtx_len at, xtx_len n)
 static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
                      size_t start, double *tmp, const double **v)
 {
-    int checked = 0;
+    int checked = p->groups_checked;
     for (const partition *q = p->partitions; q; q = q->next) {
         for (int j = 0; j < p->nd; j++) if (p->use.design[j] && q->design[j]) {
             if (!decode_levels(q,at,m,start)) return 0;
@@ -1442,7 +1442,7 @@ static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, 
 /* Independent columns need no copies of the full group table and
    no worker merge. Keep computed weights in the shared row program.
    Any uncertain cell goes through the general checked route below. */
-static int grouped_score(const row_pass *p, const xtx_row_design *d, int root,
+static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
                          const row_budget *budget, double *out)
 {
     xtx_len n = d->n, G = p->by.domain;
@@ -1468,7 +1468,12 @@ static int grouped_score(const row_pass *p, const xtx_row_design *d, int root,
     double row_work = (xtx_block_count(n,rows)+(double)(rows-1)*G)*d->p;
     double col_work = (double)xtx_block_count(d->p,T)*n;
     if (d->p <= budget->capacity/G && row_work < col_work) return 0;
-    if (!valid_groups(p->by,0,n)) return 0;
+    /* All results in this call share a pinned partition. A successful
+       full check covers the remaining columns, row batches and retries. */
+    if (!p->groups_checked) {
+        if (!valid_groups(p->by,0,n)) return 0;
+        p->groups_checked = 1;
+    }
     void *mark = xtx_mark();
     column_task job = {d,p->by,w,xtx_alloc(T*G,sizeof(xtx_dot)),p->error_scale,out};
     /* Include initialization and finalization, even for empty groups. */
