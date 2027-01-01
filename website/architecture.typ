@@ -29,7 +29,7 @@ Three choices follow:
   [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
   [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
-  [Fused operations], [Function compilation, binding and reductions], [`r/R/prepared.R`, `r/R/prepared_function.R`, `python/src/XtX/_prepared.py`, `c/src/tiles.c`, `c/src/sqltext.c`],
+  [Row programs], [Function compilation, binding and reductions], [`r/R/prepared.R`, `r/R/prepared_function.R`, `python/src/XtX/_prepared.py`, `c/src/plan.c`, `c/src/reduce.c`, `c/src/sqltext.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/keys.c`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
@@ -60,13 +60,15 @@ $ (X' W X)_(s t) = C_s ' M_(s t) C_t, quad M_(s t) [a, b] = sum_(i : F_s (i) = a
 
 $M_(s t)$ is a weighted crosstab. In memory it is one pass over the rows in C. In a database it is a `GROUP BY` over the factors of the two terms, or over all the factors of the design when they have few cells, which are then added up. $X' W y$ and column sums have the same form with one term.
 
-In memory there are two sets of kernels:
+For a full weighted product, ordinary algebra and prepared functions share the same C code to choose the calculation. A dense design can use blocks of rows. A treatment-coded factor and its slope can share the same level lookup. If the row belongs to one level, its product with any other level is zero. XtX can skip those cells and share identical sums.
+
+Two kernel families also serve ordinary operations such as grouped sums.
 
 #table(
   columns: (auto, 1fr, auto),
   [*Kernels*], [*Used when*], [*Source*],
   [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`],
-  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill of the host (R's or formulaic's), so that `0 * Inf` is `NaN` where the dense matrix has it.], [`c/src/rows.c`, `r/src/kernels.c`],
+  [Row], [Selected columns, exceptional values and combinations of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill of the host (R's or formulaic's), so that `0 * Inf` is `NaN` where the dense matrix has it.], [`c/src/rows.c`, `r/src/kernels.c`],
 )
 
 Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too.
@@ -75,7 +77,7 @@ Both packages use the row kernels: in Python, a design with a value that is not 
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads, or fewer in a container whose CPU limit is lower.
 
-The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
+The diagram follows a full weighted product from an ordinary R call into the local or database backend.
 
 #site-diagram("crossprod")
 
@@ -85,7 +87,7 @@ The calls are listed in #link("operations.html#products-and-sums")[R vs. Python]
 
 A #link("fused-operations.html")[prepared function] describes the calculations for each row and the sums or products to return. `design_compile()` translates an ordinary function once. Bind it to local data or a DuckDB design. `design_prepare()` combines these two steps. `design_explain()` inspects a bound function for the requested outputs without executing it.
 
-Common subexpression elimination lets several outputs refer to one instruction for repeated arithmetic. Distinct reductions can also share a pass over the rows. For example, a logistic regression can use the same predictor for the loss, gradient and Hessian. A caller requesting only the loss skips work needed solely by the derivatives.
+The compiler shares repeated arithmetic. If two outputs use the same designs in the same order and the same weight instruction, it computes the product once. Distinct reductions can also share a pass over the rows. For example, a logistic regression can use the same predictor for the loss, gradient and Hessian. A caller requesting only the loss skips work needed solely by the derivatives.
 
 The local executor accumulates the products in C. For DuckDB, XtX uses the same instructions to generate a query. DuckDB chooses the number of scans. Separate ordinary operations send separate queries. With `by`, XtX reduces each group separately. An optional `then` function computes cross-products of those grouped sums or scores.
 
@@ -98,7 +100,9 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
 #table(
   columns: (auto, 1fr),
   [*File*], [*Holds*],
-  [`tiles.c`], [Tiled products and reductions of row losses and their derivatives],
+  [`plan.c`], [Row instructions and the mapping from named outputs to distinct reductions],
+  [`reduce.c`], [Kernel choice, shared factor levels, compensated reductions and numerical retries],
+  [`tiles.c`], [Dense weighted products and tile callbacks for native callers],
   [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Scale folding, response moments (`xtx_core_moments()`), product range checks and QR response scaling],
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
   [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; selected quadratic forms, repeated coefficient sums, Gram block selection, stable grouping of row positions, and the Gram diagonal (`xtx_rows_gram_diag()`)],

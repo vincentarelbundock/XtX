@@ -1,6 +1,6 @@
 # Architecture review and deletion plan
 
-Start with [the five consolidation probes](NEXT.md) and the [comparison
+Start with [the five consolidation changes and their original probes](NEXT.md) and the [comparison
 against main](../study/branch-comparison.md). The [numerical contract](NUMERICS.md)
 covers safeguards and remaining limits. See also the earlier
 [factor measurements](MARGINS.md) and [accuracy checks](CONTRACT.md).

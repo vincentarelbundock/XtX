@@ -22,7 +22,10 @@ to be compiled at the call site.
    scaled design becomes a reduction with two design indices and the
    instruction for the weight. Both indices can name the same design.
    A plain transpose product has no right design. A sum has neither.
-   No predictor is required.
+   No predictor is required. After rank checks, C gives equal ordered
+   design indices and the same weight instruction one result slot. This
+   works even when the source expressions differ. It never reorders
+   arithmetic or compares input values to find duplicates.
 3. The [packet](../../c/include/xtx_core.h) contains input indices,
    one record per result and instructions. A result holds its source
    node, left and right design indices and root instruction. An instruction
@@ -34,12 +37,15 @@ to be compiled at the call site.
    [Python executor](../../python/src/XtX/_plan.py) select results for
    this call. A grouped outer product first selects just the grouped
    results it needs. The shared dependency walk marks live instructions
-   and designs. A gradient call need not allocate a Hessian.
-5. For memory, [xtx_reduce_rows](../../c/src/tiles.c) runs the reductions.
-   A dense self-product can use a symmetric kernel. Structured inputs can
-   use column maps or indexed rows. General grouped products keep
-   compensation per accumulator. Multiple results can share projections
-   and row arithmetic. A common program need not mean one physical pass.
+   and inputs. Dormant columns need no conversion or SQL projection.
+   All declared DuckDB sources still have to identify the same rows.
+5. In memory, [route_product](../../c/src/reduce.c) chooses a kernel for
+   each reduction. Dense self-products use [tiles](../../c/src/tiles.c)
+   when possible. Terms with the same factor codes and level map share a
+   decoder. An indicator and a slope on that factor can only overlap on
+   the diagonal. Equal moments can then share a compensated accumulator
+   within the product. Other layouts can use general indexed rows.
+   Several reductions may also share the same prediction or row expression.
 6. On DuckDB the [R adapter](../../r/R/row_sql.R) and
    [Python adapter](../../python/src/XtX/_row_sql.py) bind columns of one
    source. [xtx_rows_sql](../../c/src/sqltext.c) renders the active
@@ -55,6 +61,23 @@ once. For example, a weighted sum of a local design within one grouping
 can execute the transpose program with group codes. The prepared score
 and the ordinary score then use the same compensated arithmetic. This is
 why the regression test for a unit residual belongs in both interfaces.
+
+An ordinary full weighted product reaches the compiler's
+primitive table through [xtx_gram_matrix](../../r/R/algebra.R) or
+[_full_product](../../python/src/XtX/_algebra.py). These identify the
+operands and scale. The same C function chooses between supplied and
+computed weights, dense tiles, mapped terms and general accumulation for
+a prepared function. The reducer can retry a product without replaying
+unrelated products. It distinguishes a completed product with overflowing
+cells from a decline. A prepared calculation requires finite results.
+Ordinary calls can keep finite neighboring cells and fall back to the
+host's arithmetic when missing values require it.
+
+Some choices remain specific to ordinary algebra. Unweighted structured
+products can use term moments directly. Selected columns, grouped views,
+multiple row scales and combinations of designs have distinct layouts.
+The selected-row kernel can send a full product outside the structured
+range back through the compensated reducer using the rows it already owns.
 
 Ordinary dispatch still owns matrix shapes, labels, missing values,
 subsets, sparse formats and generic host semantics. It can use specialized

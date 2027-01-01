@@ -1,17 +1,32 @@
 # Five places to simplify row algebra
 
-**Give factor terms a shared description of their levels.** This has the
-largest measured payoff for ordinary algebra. The smallest compiler change
-worth making is to give equal reductions one result slot. Both can proceed
-independently. First protect the values retained by local QR.
+## Implementation status
 
-These investigations use `1086f9fa` on one machine. The production branch
-already has faster prediction checks, explicit `design_own()` in both
-languages and a shared reduction engine. The partition change and the
-shared-slot experiment below are isolated probes. Neither runs in the
-package or the [published measurements](../study/branch-comparison.md).
-The [execution inventory](REMAINING.md) counts 3,437 fewer maintained
-production lines than main at `4f94fb5e`.
+The architecture branch now implements the five changes below. Read
+[the current walkthrough](../PLANNER.md) for the execution path. The
+measurements here describe earlier experiments on `1086f9fa`. The
+implementation since `f63ca050` received static review through RoboRev.
+It has no new build, test or benchmark results.
+
+| Change | Where the decision lives |
+| --- | --- |
+| Equal reductions share one result | `c/src/plan.c` checks the ordered design references and weight instruction. Both hosts map public names to the resulting slots, including grouped products. |
+| Terms share factor structure | `c/src/reduce.c` shares a decoder for equal code buffers and level maps. It stores the contributing diagonal of an interaction, budgets optional aliases and reserves space for a wide retry in row order. |
+| Full weighted products share one kernel choice | `route_product()` in `c/src/reduce.c` handles ordinary primitives and prepared functions. Both bindings distinguish a completed overflow from a decline. Selected or grouped views and combinations still have host adapters. |
+| Output selection precedes conversion | `xtx_row_dependencies()` marks live inputs. Local bindings skip dormant buffers. DuckDB keeps row-source checks while omitting unused projections. |
+| Borrow for a call or own for reuse | `r/R/storage.R` and `python/src/XtX/_storage.py` capture retained inputs. R copies exposed numerical columns for each independent capture. Bind several functions to one `design_own()` handle to share the checked payload. |
+
+The changes also adapt the interaction QR fixes from `6c55aea6`, the
+R binding and product argument fixes from `75f9de62`, and the affinity
+fix from `b5099fb1`. Static review identified additional risks in shifted
+zero columns, exceptional scales and contrast ownership. The saved QR
+example below remains a verification case.
+
+## Evidence from the earlier probes
+
+These figures describe isolated changes on one machine. See the
+[original measurements](../study/branch-comparison.md) and
+[execution inventory](REMAINING.md) for that revision.
 
 ## 1. Share reductions after compilation
 
@@ -128,7 +143,7 @@ in 0.128 and 0.035 ms. Python's respective figures were 10.6, 10.0,
 0.023 and 0.005 ms. When existing private storage is already warm,
 explicit isolation can cost more than simply binding the design.
 
-**Open correctness issue.** An external native write to a borrowed R
+**Reproduction on the earlier build.** An external native write to a borrowed R
 matrix can invalidate an existing QR. With one thread I used
 `M <- cbind(rep(1, 6), seq_len(6))`, `D <- design_matrix(~0 + M, list(M=M))`,
 `Q <- qr(D)` and `y <- c(1,3,4,6,8,11)`. Adding five to the first entry in

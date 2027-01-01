@@ -8,6 +8,14 @@
 * `design_own(X, fixed = list())` takes a local snapshot that multiple
   prepared functions can share. This avoids copying a borrowed matrix
   at every binding.
+* Local and remote QR check which interaction terms allow centering.
+  A local factorization keeps the numerical rows it used.
+* Binding numeric columns to a local design with `cbind()` keeps design
+  dispatch for weighted products. `tcrossprod()` rejects unused arguments.
+* Prepared functions share identical reductions across output names.
+  Local products can reuse level lookups and sums for factor interactions.
+* The default thread count follows changes in the processor count
+  reported by OpenMP.
 * Use `by` for grouped results and `then` for cross-products of grouped
   sums or scores. Use `design_groups(D, "g", lazy = TRUE)` to keep group
   calculations in the database.
@@ -42,8 +50,8 @@
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
   a database. It was ignored: with `na.fail`, rows with missing values were
   dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
-* `rbind()` of designs gives the matrix of their rows, as `cbind()` does of their
-  columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
+* `rbind()` of designs gives the matrix of their rows. It previously
+  returned a matrix of internal pieces. `anyNA()` and `is.na()` see the
   missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
   a grouped statistic deferred by `lazy = TRUE`.
 * A factor made by hand with codes outside its levels gives missing values in
