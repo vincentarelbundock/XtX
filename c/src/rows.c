@@ -1213,50 +1213,6 @@ static double jac_scan_work(const xtx_jrows *J)
     return JAC_ROW_COST + J->d[0]->scan_work + (J->nd == 2 ? J->d[1]->scan_work : 0.0);
 }
 
-/* Worker choice uses the scan cost already recorded in the terms.
-   Charge actual entries and products against the interrupt budget. */
-typedef xtx_len (*jac_batch_fn)(const void *ctx, int t, xtx_len start, xtx_len end,
-                                double budget, double *o);
-
-static void jac_reduce(xtx_len n, int T, xtx_len len, double *o,
-                       jac_batch_fn run, const void *ctx)
-{
-    double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
-    double **acc = xtx_chunk_acc(o, T, len);
-    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
-    xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
-    for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
-    int first = 1;
-    for (;;) {
-        int t, more = 0;
-#ifdef _OPENMP
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
-#endif
-        for (t = 0; t < T; t++) {
-            xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
-            if (first && t > 0) xtx_zero(acc[t], len);
-            if (next[t] < end) {
-                xtx_len from = next[t];
-                next[t] = run(ctx, t, from, from + xtx_sums_room(&sums[t], end - from), budget, acc[t]);
-                xtx_sums_add(&sums[t], next[t] - from);
-            }
-            more |= next[t] < end;
-        }
-        if (!more) break;
-        if (xtx_check_interrupt) xtx_check_interrupt();
-        first = 0;
-    }
-    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
-    xtx_combine(acc, T, len);
-}
-
-typedef struct {
-    const xtx_jrows *A;
-    const double *w, *beta;
-    int K;
-    scratch *SA;
-} jac_reduction;
-
 /* x V x' for the entries (columns c, values x) of a row: each entry of z,
    the projection of x on its column of V in double, like the matrix product
    X V; the final sum in long double, like rowSums(). */
@@ -1495,14 +1451,10 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
     }
 }
 
-static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
-                                    double budget, double *o)
+static xtx_len jac_gram_reduce_rows(const xtx_jrows *J, const double *w,
+                                    const double *beta, int nrhs, scratch *S,
+                                    xtx_len r0, xtx_len r1, double budget, double *o)
 {
-    const jac_reduction *job = ctx;
-    const xtx_jrows *J = job->A;
-    const double *w = job->w, *beta = job->beta;
-    int nrhs = job->K;
-    scratch *S = &job->SA[t];
     double scan = jac_scan_work(J);
     xtx_len r;
     for (r = r0; r < r1 && budget > 0; r++) {
@@ -1544,8 +1496,36 @@ void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
     xtx_len len = (xtx_len)p * nrhs;
     xtx_clear_output(o, len);
     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * nrhs, (double) len);
-    jac_reduction job = { J, w, beta, nrhs, alloc_scratch(T, p, J->nd) };
-    jac_reduce(n, T, len, o, jac_gram_reduce_rows, &job);
+    scratch *S = alloc_scratch(T,p,J->nd);
+    /* Charge actual entries and products against the interrupt budget. */
+    double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
+    double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
+    xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
+    for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
+    int first = 1;
+    for (;;) {
+        int t, more = 0;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
+#endif
+        for (t = 0; t < T; t++) {
+            xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
+            if (first && t > 0) xtx_zero(acc[t], len);
+            if (next[t] < end) {
+                xtx_len from = next[t];
+                xtx_len limit = from + xtx_sums_room(&sums[t], end - from);
+                next[t] = jac_gram_reduce_rows(J,w,beta,nrhs,S+t,from,limit,budget,acc[t]);
+                xtx_sums_add(&sums[t], next[t] - from);
+            }
+            more |= next[t] < end;
+        }
+        if (!more) break;
+        if (xtx_check_interrupt) xtx_check_interrupt();
+        first = 0;
+    }
+    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
+    xtx_combine(acc, T, len);
 }
 
 /* Reduce rows in input order, then columns. In particular, never flatten
