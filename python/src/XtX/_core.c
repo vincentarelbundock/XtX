@@ -479,7 +479,6 @@ typedef struct {
 typedef struct {
     sctx S;
     char *store;      /* the terms' component arrays (xtx_core_term_store()) */
-    PyObject *keep;   /* temporary references during construction */
     PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
     input_buffer *buffers;
     int nvar;         /* the variables are 0 .. nvar - 1 */
@@ -492,7 +491,6 @@ static void design_free(design *D)
     D->S.t = NULL;
     PyMem_Free(D->store);
     D->store = NULL;
-    Py_CLEAR(D->keep);
     Py_CLEAR(D->terms);
 }
 
@@ -510,7 +508,7 @@ static PyArrayObject *as_array(PyObject *o, int type, int fortran, int ndmin)
     return a;
 }
 
-/* Normalize a source view once while binding. Distinct arrays that just
+/* Normalize a source view once while binding (new reference). Arrays that just
    happen to contain the same values must remain distinct. A map's width
    participates in its key because it bounds the destination columns. */
 static PyArrayObject *binding_array(PyObject *cache, PyObject *source, int type, int width)
@@ -563,14 +561,6 @@ static PyArrayObject *binding_array(PyObject *cache, PyObject *source, int type,
     return a;
 }
 
-/* Hold converted arrays until they have all been installed in the terms. */
-static int keep(design *D, PyArrayObject *a)
-{
-    int r = PyList_Append(D->keep, (PyObject *) a);
-    Py_DECREF(a);
-    return r;
-}
-
 /* Steals `item`, NULL after an error. */
 static int put(PyObject *tuple, Py_ssize_t i, PyObject *item)
 {
@@ -583,8 +573,6 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
 {
     D->S.t = NULL;
     D->store = NULL;
-    D->keep = PyList_New(0);
-    if (!D->keep) return -1;
     if (!PyList_Check(terms)) {
 	PyErr_SetString(PyExc_TypeError, "terms must be a list");
 	return -1;
@@ -661,46 +649,47 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
 	    var = (int) id;
 	    if (var >= D->nvar) D->nvar = var + 1;
 	    if (factor) {
-		PyObject *codes_o = PyTuple_GET_ITEM(comp, 2), *cm_o = PyTuple_GET_ITEM(comp, 3);
-		PyArrayObject *codes = binding_array(cache, codes_o, NPY_INT32, -1);
+		PyObject *encoding = PyTuple_GET_ITEM(comp, 3);
+		int mapped = PyTuple_Check(encoding), fnc = -1;
+		if (mapped) {
+		    PyObject *map;
+		    if (!PyArg_ParseTuple(encoding, "Oi", &map, &fnc)) return -1;
+		    if (fnc < 0) {
+			PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+			return -1;
+		    }
+		    encoding = map;
+		}
+		PyArrayObject *codes = binding_array(cache, PyTuple_GET_ITEM(comp, 2), NPY_INT32, -1);
 		if (!codes) return -1;
 		if (PyArray_SIZE(codes) != n) {
 		    Py_DECREF(codes);
 		    PyErr_SetString(PyExc_ValueError, "one code per row");
 		    return -1;
 		}
-		const int *cp = (const int *) PyArray_DATA(codes);
-		if (keep(D, codes) < 0) return -1;
-		if (PyTuple_Check(cm_o)) {
-		    /* (map, ncols): an index map (int32, -1 for no column) */
-		    PyObject *map_o;
-		    int fnc;
-		    if (!PyArg_ParseTuple(cm_o, "Oi", &map_o, &fnc)) return -1;
-		    if (fnc < 0) {
-		        PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-		        return -1;
-		    }
-		    PyArrayObject *map = binding_array(cache, map_o, NPY_INT32, fnc);
-		    if (!map) return -1;
-		    int nrc = (int) PyArray_DIM(map, 0);
-		    const int *mp = (const int *) PyArray_DATA(map);
-		    if (keep(D, map) < 0 ||
-			put(kept, c, Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) map, fnc)) < 0) return -1;
-		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
-		    continue;
-		}
-		PyArrayObject *cm = binding_array(cache, cm_o, NPY_FLOAT64, -1);
-		if (!cm) return -1;
-		if (PyArray_NDIM(cm) != 2 || PyArray_DIM(cm, 0) > INT_MAX || PyArray_DIM(cm, 1) > INT_MAX) {
+		PyArrayObject *cm = binding_array(cache, encoding, mapped ? NPY_INT32 : NPY_FLOAT64, fnc);
+		if (!cm) { Py_DECREF(codes); return -1; }
+		if (!mapped && (PyArray_NDIM(cm) != 2 || PyArray_DIM(cm, 0) > INT_MAX ||
+		                PyArray_DIM(cm, 1) > INT_MAX)) {
 		    Py_DECREF(cm);
+		    Py_DECREF(codes);
 		    PyErr_SetString(PyExc_ValueError, "a contrast must be a matrix");
 		    return -1;
 		}
-		int nrc = (int) PyArray_DIM(cm, 0), fnc = (int) PyArray_DIM(cm, 1);
-		const double *cmp = (const double *) PyArray_DATA(cm);
-		if (keep(D, cm) < 0 ||
-		    put(kept, c, Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm)) < 0) return -1;
-		xtx_core_term_factor(T, var, 1, cp, 0, cmp, nrc, fnc);
+		const int *cp = (const int *) PyArray_DATA(codes);
+		const void *table = PyArray_DATA(cm);
+		int nrc = (int) PyArray_DIM(cm, 0);
+		if (!mapped) fnc = (int) PyArray_DIM(cm, 1);
+		/* O lets the tuple retain each array on success. Drop our
+		   references unconditionally, including on allocation failure. */
+		PyObject *part = mapped
+		    ? Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) cm, fnc)
+		    : Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm);
+		Py_DECREF(cm);
+		Py_DECREF(codes);
+		if (put(kept, c, part) < 0) return -1;
+		if (mapped) xtx_core_term_factor_map(T, var, 1, cp, 0, table, nrc, fnc);
+		else xtx_core_term_factor(T, var, 1, cp, 0, table, nrc, fnc);
 	    } else {
 		PyArrayObject *x = binding_array(cache, PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, -1);
 		if (!x) return -1;
@@ -711,7 +700,9 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
 		    return -1;
 		}
 		const double *xp = (const double *) PyArray_DATA(x);
-		if (keep(D, x) < 0 || put(kept, c, Py_BuildValue("siO", "n", var, (PyObject *) x)) < 0) return -1;
+		PyObject *part = Py_BuildValue("siO", "n", var, (PyObject *) x);
+		Py_DECREF(x);
+		if (put(kept, c, part) < 0) return -1;
 		xtx_core_term_numeric(T, var, xp, (int) nnc);
 	    }
 	}
@@ -725,7 +716,6 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
         PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
         return -1;
     }
-    Py_CLEAR(D->keep);
     if (!D->nvar) return 0;
     D->buffers = PyMem_Calloc(D->nvar, sizeof(input_buffer));
     if (!D->buffers) { PyErr_NoMemory(); return -1; }
