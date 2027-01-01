@@ -2,6 +2,10 @@
 
 Source review at `63eaacdf`. These are hypotheses for profiling. Byte counts describe array payloads, not measured traffic or timing. Paths to C functions refer to `c/src`. The [historical register](../../optimization-audit/core.csv) and [elimination study](../../optimization-audit/work/README.md) predate this executor. Their measurements do not establish the current ranking.
 
+By `2c1d2930` the local grouped sums discussed below had moved to the
+shared checked transpose. `gsum.c` was retired. See the [current source
+audit](../audit/DELETION.md) before using these historical route names.
+
 ## First comparisons after the baseline
 
 1. **Reuse dense validation.** R's `xtx_dense_snapshot` in `r/src/tiles.c` and Python's `py_prepare_dense` in `_core.c` copy to private doubles, check `xtx_core_safe_product` and identify the owner on entry. In `tiles.c`, compare skipping a repeated scan of 8np bytes per certified operand in `reduce_rows` before unweighted BLAS and in `weighted_tile` before scaling. Carry the certificate through `xtx_dense_weighted` for regular weights only. Keep weight validation, exceptional scaling, cancellation screening and result checks. Also count scans in `dense_projection` if reached. Borrowed arrays, outer products of grouped results and restored R pointers without the live marker still need checks. Compare one bind plus repeated calls against ordinary calls, including short-wide inputs and signed weights.

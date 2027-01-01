@@ -1,24 +1,38 @@
 # How much simpler is XtX?
 
-This report covers the executor through `a6159ccc`. The [next round](PLANNER.md)
-removed the separate recipe compiler and made the projection optional.
+At `2c1d2930`, ordinary calls and prepared functions share the local
+reducer. The old block capture, fusion scheduler and separate local
+grouped sums have gone. The [source audit](audit/DELETION.md) counts
+58,622 maintained production lines, down 1,662 from main (`4f94fb5e`)
+and up 1,692 since `3d540ce7`. It counts C, R and Python sources and
+bindings once, including comments and excluding synchronized copies.
 
-**The draft has one fewer instruction format, two fewer host interfaces
-for grouped sums, and one numerical policy for row programs.** This is
-a local improvement. The branch as a whole still costs more to maintain
-than the starting point. Keep the planner while testing how much of it
-can be replaced.
+## One local grouped reduction
 
-## What we removed
+An indicator product such as `crossprod(g, X)` or `g.T @ X`, a grouped
+sum and a prepared score `Xᵀu` all ask for a transpose product within
+groups. A sum uses a unit response. A separately supplied weight stays
+in the dot product, while an explicitly scaled column rounds first.
+The [local checks](ARITHMETIC.md#grouped-sums-and-means) recover 1
+for a group containing `2^60, 1, -2^60`.
 
-- In `b64f0636`, [grouped sums](../../c/src/gsum.c) stopped returning
-  intermediate tables to R and Python. The core now finishes each group
-  matrix itself. This removes the two calls back into C, the corresponding
-  host checks and the need for either binding to understand the layout
-  of that intermediate table. The table still exists as scratch. Python
-  takes a private copy of mutable group codes before releasing the GIL.
-  Different grouping keys still give separate results. SQL is unchanged.
-- In `e008f943`, the [executor](../../c/src/tiles.c) lost its
+Removing `gsum.c` and its host routes in `1d3b7a22` put the decision in
+[reduce.c](../../c/src/reduce.c). Since `7ac8273d`, eligible dense scores
+can split by rows or whole columns. Both use the same checked arithmetic.
+SQL aggregation, sparse crosstabs and variance have separate rules.
+
+## Earlier experiment through `a6159ccc`
+
+The measurements and checks below describe the draft while it still
+included block capture. The [following round](PLANNER.md) removed the
+separate recipe compiler and made the projection optional.
+
+### What we removed
+
+- In `b64f0636`, `gsum.c` stopped returning intermediate tables to R
+  and Python. Finishing each group matrix in C removed two host calls
+  and their checks. The intermediate table remained as scratch.
+- In `e008f943`, the executor in `tiles.c` lost its
   `prepared` switch. The same row program gets the same projection order,
   range checks and recovery behavior whichever front end produced it.
   The hosts still control what happens on a failed calculation.
@@ -62,7 +76,7 @@ The numerical fix consumed most of this round's reduction in lines.
 The major remaining costs are two host translators and the existing
 block capture and planning code.
 
-## Measurements
+## Measurements of the early draft
 
 These are medians in milliseconds on one shared machine. We ran one
 timed process at a time. Small differences can change sign on repetition.
@@ -137,7 +151,7 @@ timer. The largest absolute discrepancy was below 1.8 × 10⁻¹⁵.
 The simplification gives no consistent speedup. The benefit is that the
 core owns the entire operation and both bindings have less to maintain.
 
-## Checks and reproduction
+## Checks and reproduction for the early draft
 
 The standard R tier returned 27,912 checks with zero failures. Python
 reported 3,355 passes, 349 skips and 85 warnings. Cross-language comparisons
@@ -155,15 +169,10 @@ revision separately, set `BUILD` to that revision and run
 inside the thread loop. Keep the thread limits and core dump setting
 from those instructions.
 
-## Next decision
+## What changed afterwards
 
-Before adding more model features, test whether an existing validated
-design can serve ordinary and prepared operations with one owner. Include
-the first fit, repeated fits, mutation of caller data and restoration of
-serialized data. Charge for establishing ownership wherever it happens.
-
-The larger deletion test remains open. A prepared function still has
-one predictor, one design and at most three reductions. The planner also
-supports broader graphs and database work. Replacing it requires equivalent
-coverage, including grouped reductions that stay in the database. These
-measurements do not justify retiring it.
+The early draft allowed one predictor, one design and three reductions.
+Prepared functions now accept multiple designs and predictors, selected
+outputs and grouped second stages, including on DuckDB. Later measurements
+cover [ownership and rebinding](metadata/OWNERSHIP.md) and
+[complete fits](metadata/FITS.md). Each report identifies its own builds.
