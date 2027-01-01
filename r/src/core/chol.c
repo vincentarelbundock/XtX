@@ -897,7 +897,12 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
     kept(p, rank, pivot, in);
     for (int j = 0; j < p; j++) {
 	if (!sure) in[j] = G[j * (p1 + 1)] > 0;
-	if (in[j]) cols[k++] = j + 1;
+	if (in[j]) {
+            cols[k++] = j + 1;
+            /* A retained slope can be constant within its level. A
+               shift to zero would leave split() with no norm. */
+            if (shifted && !(Gs[j * (p1 + 1)] > 0)) shifted = 0;
+        }
     }
     if (shifted && !apart(p, T, in)) shifted = 0;
     /* In memory, once X'X needs correction, an unavailable shift must
@@ -926,6 +931,7 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
 	void *mark = xtx_mark();
 	int h = split(k, S, B, order, W), again = h;
 	xtx_release(mark);
+	if (!h && sure && !shifted) return rank;
 	for (int i = 0; i < XTX_QR_PASSES && again > 0; i++) {
 	    products(&D, shifted, k, cols, h, W, P);
 	    again = pass(k, h, tol, order, P, W, B);

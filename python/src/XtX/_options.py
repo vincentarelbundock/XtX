@@ -83,11 +83,11 @@ def options(**kwargs: Any) -> dict[str, Any]:
         count, 0 for all the available threads, or a fraction strictly
         between 0 and 1 of them (rounded up). The default is half of the
         available threads, rounded up, or fewer in a container with a smaller
-        CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. The available
-        threads are the processors OpenMP reports, or ``OMP_NUM_THREADS`` when it is
-        set, capped by the environment variable
-        ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
-        the one that imported XtX, one. A larger count is capped.
+        CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. Availability
+        follows the current processor count reported by OpenMP. When
+        ``OMP_NUM_THREADS`` is set, XtX uses the larger of that setting and
+        OpenMP's configured team size. ``OMP_THREAD_LIMIT`` caps both.
+        Without OpenMP or in a forked process, XtX uses one thread.
         ``XtX.options()["threads"]`` is the number in use. Results are the
         same for a given number of threads, whatever the machine.
 

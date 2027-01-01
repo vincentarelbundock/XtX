@@ -395,8 +395,9 @@
 #'
 #' @section Matrices of columns:
 #' `cbind()` binds columns of one design, and designs, side by side:
-#' `Z <- cbind(D, y = with(D, y))`. In memory `Z` is a matrix; remotely it
-#' is a column with several columns, and no query is run. A design enters by
+#' `Z <- cbind(D, y = with(D, y))`. In memory, numeric and logical
+#' results are dense designs, preserving weighted product dispatch.
+#' Remote results are columns and require no query. A design enters by
 #' its columns, one per factor level (in memory, by its dense matrix), so
 #' `crossprod(D)` remains the faster product for a design with many levels.
 #' `cbind()` of a grouping is an error. `rbind()` of designs in memory is the

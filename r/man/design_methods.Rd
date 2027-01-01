@@ -734,8 +734,9 @@ groups and weighted, in one query.
 \section{Matrices of columns}{
 
 \code{cbind()} binds columns of one design, and designs, side by side:
-\code{Z <- cbind(D, y = with(D, y))}. In memory \code{Z} is a matrix; remotely it
-is a column with several columns, and no query is run. A design enters by
+\code{Z <- cbind(D, y = with(D, y))}. In memory, numeric and logical
+results are dense designs, preserving weighted product dispatch.
+Remote results are columns and require no query. A design enters by
 its columns, one per factor level (in memory, by its dense matrix), so
 \code{crossprod(D)} remains the faster product for a design with many levels.
 \code{cbind()} of a grouping is an error. \code{rbind()} of designs in memory is the

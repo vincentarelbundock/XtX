@@ -218,33 +218,26 @@ xtx_center_sample <- function(D) {
     ## The sample chooses constants only. The plan supplies all factor
     ## levels and contrasts, including levels absent from those rows.
     design <- xtx_frame_design(D, mf)
-    if (ncol(design) != D$p) return(NULL)
-    xtx_center_from_terms(design, means$shift)
+    if (is.null(design$setup) || ncol(design) != D$p) return(NULL)
+    xtx_center_from_terms(design, means)
 }
 
-## The numeric variables `vars` of a model frame (its "terms": but the
-## response) and, for those whose mean, in the rows `idx` (NULL: all), is
-## large compared with their spread, that mean: list(num, shift (named by
-## variable)), or NULL when no variable is to be shifted. One variable at
-## a time, on its sampled values: no frame of the sample is formed
-## (subsetting a data frame copies every column and checks its row names,
-## which took more time than the least squares of a small design).
+## Named shifts of numeric predictors with a large mean relative to
+## their spread. Sample one column at a time to avoid copying the frame.
 xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
     tt <- attr(frame, "terms")
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
-    num <- character(0)
     shift <- numeric(0)
     for (nm in setdiff(vars, resp)) {
         v <- frame[[nm]]
         if (!identical(stats::.MFclass(v), "numeric")) {
             next
         }
-        num <- c(num, nm)
         ## only variables whose mean is large compared with their spread
         mu <- .Call(C_xtx_center_shift, as.double(if (is.null(idx)) v else v[idx]))
         if (mu != 0) shift[[nm]] <- mu
     }
-    if (length(shift)) list(num = num, shift = shift)
+    if (length(shift)) shift
 }
 
 xtx_center_key <- function(shift) paste(sort(names(shift)), collapse = "\r")
@@ -309,7 +302,7 @@ xtx_center_memory <- function(design) {
     if (is.null(means)) {
         return(NULL)
     }
-    xtx_center_from_terms(design, means$shift, cache)
+    xtx_center_from_terms(design, means, cache)
 }
 
 xtx_center_from_terms <- function(design, shift, cache = NULL) {

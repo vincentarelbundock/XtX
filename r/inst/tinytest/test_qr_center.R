@@ -129,8 +129,7 @@ expect_identical(length(idx), 100000L)
 mf <- Dl$vars
 attr(mf, "terms") <- Dl$training_terms
 mn <- XtX:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
-expect_identical(mn$num, c("x", "u"))
-expect_identical(mn$shift, c(x = mean(dl$x[idx])))
+expect_identical(mn, c(x = mean(dl$x[idx])))
 ctr <- xtx_p_center(Dl)
 cn <- colnames(Dl)
 expect_equal(-ctr$T[1L, match("x", cn)], mean(dl$x[idx]), tolerance = 1e-14)
@@ -141,7 +140,7 @@ expect_equal(as.vector(as.matrix(ctr$x)[1:50, ]), as.vector((as.matrix(Dl) %*% c
 ds <- dl[1:2000, ]
 ms <- ds
 attr(ms, "terms") <- terms(y ~ x + u + f + l)
-expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
+expect_identical(XtX:::xtx_center_means(ms), c(x = mean(ds$x)))
 expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(xtx_p_center(design_matrix(y ~ u + f, ds)))
 
