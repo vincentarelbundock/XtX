@@ -343,8 +343,8 @@ xtx_groups_aligned <- function(g, n, alignments) {
     seen <- list()
     for (a in c(xtx_group_views(g$design), alignments)) if (!is.null(a)) {
         for (b in seen) if (identical(a$source, b$source) && !identical(a$view, b$view)) {
-            stop("Different row selections of the same design. Group and bind the same selection, ",
-                 "or supply the keys in row order by position.", call. = FALSE)
+            stop("Different row selections of the same design. Group and bind the same selection for all operands.",
+                 call. = FALSE)
         }
         seen[[length(seen) + 1L]] <- a
     }
@@ -734,6 +734,7 @@ xtx_groups_same <- function(g1, g2) {
     if (!same) {
         stop("The groupings are of different designs.", call. = FALSE)
     }
+    if (!r1) xtx_groups_aligned(g1, g2$n, xtx_group_views(g2$design))
     invisible(TRUE)
 }
 

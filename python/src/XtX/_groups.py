@@ -9,9 +9,8 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
-from weakref import WeakSet
 
 import numpy as np
 
@@ -250,24 +249,25 @@ def _key_parts(key: Any, n: int, orders=None):
     return names, cols, keys
 
 
-@dataclass(eq=False)
+def _snapshot_index(index):
+    if index is None:
+        return None
+    if _byte_backed(index):
+        # Share only the bytes. NumPy shape, strides and dtype can change.
+        return _immutable(index)
+    return index.copy(deep=True) if hasattr(index, "equals") else np.array(index, copy=True)
+
+
+@dataclass(frozen=True, eq=False)
 class _RowOrder:
     """Positions within a design and optional observation labels."""
     origin: Any
     selection: Any
     index: Any
     source: bool = False
-    checked: WeakSet = field(default_factory=WeakSet, init=False)
-
-    def __reduce__(self):
-        return type(self), (self.origin, self.selection, self.index, self.source)
 
     def snapshot(self):
-        # pandas indexes can share a mutable NumPy backing with the caller.
-        if self.index is None or _byte_backed(self.index):
-            return self
-        index = self.index.copy(deep=True) if hasattr(self.index, "equals") else np.array(self.index, copy=True)
-        return _RowOrder(self.origin, self.selection, index, self.source)
+        return _RowOrder(self.origin, _snapshot_index(self.selection), _snapshot_index(self.index), self.source)
 
 
 def _row_orders(x):
@@ -275,15 +275,7 @@ def _row_orders(x):
     from ._design import Design
 
     if isinstance(x, Design):
-        origin, rows, source = x._row_origin, x._row_selection, x._src is not None
-        # Only cache comparisons across calls if the labels cannot change.
-        if x.index is not None and not _byte_backed(x.index):
-            return (_RowOrder(origin, rows, x.index, source),)
-        order = x._cache.get("row_order")
-        if (order is None or order.origin is not origin or order.selection is not rows
-                or order.index is not x.index or order.source != source):
-            order = x._cache["row_order"] = _RowOrder(origin, rows, x.index, source)
-        return (order,)
+        return (_RowOrder(x._row_origin, x._row_selection, x.index, x._src is not None),)
     if isinstance(x, np.ndarray):
         return ()  # no observation labels, positional by contract
     from ._algebra import DesignColumns, DesignCombination
@@ -296,18 +288,22 @@ def _row_orders(x):
     return () if index is None or callable(index) else (_RowOrder(None, None, index),)
 
 
+def _same_index(a, b):
+    """A snapshot with the same immutable contents needs no equality scan."""
+    return a is b or (_byte_backed(a) and _byte_backed(b) and a.base is b.base
+                      and a.shape == b.shape and a.dtype == b.dtype)
+
+
 def _check_order(a, b, n):
     # Compare only known row positions and indexes, never independent code
     # vectors. Matching row order does not prove shared factor membership.
-    if a is b or b in a.checked:
-        return
     positions = (a.origin is not None and a.origin is b.origin) or (a.source and b.source)
-    if positions and a.selection is not b.selection:
+    if positions and not _same_index(a.selection, b.selection):
         left, right = (np.arange(n) if v is None else v for v in (a.selection, b.selection))
         if not np.array_equal(left, right):
             raise ValueError("These are not the same rows in the same order.")
     if a.index is not None and b.index is not None:
-        if a.index is not b.index:
+        if not _same_index(a.index, b.index):
             same = (a.index.equals(b.index) if hasattr(a.index, "equals") and hasattr(b.index, "equals")
                     else np.array_equal(a.index, b.index))
             if not same:
@@ -315,7 +311,6 @@ def _check_order(a, b, n):
         if (not positions and a.origin is not None and b.origin is not None
                 and not (getattr(a.index, "is_unique", True) and getattr(b.index, "is_unique", True))):
             raise ValueError("The row index has duplicate labels. Give the data a unique index.")
-    a.checked.add(b)
 
 
 def _check_orders(orders, n):
@@ -327,7 +322,10 @@ def _check_orders(orders, n):
 
 def _group_labels(levels):
     columns = list(levels.values())
-    return columns[0] if len(columns) == 1 else list(zip(*(c.tolist() for c in columns)))
+    if len(columns) == 1:
+        return columns[0]
+    # tolist() turns nanosecond times and durations into integer ticks.
+    return list(zip(*(c if c.dtype.kind in "mM" else c.tolist() for c in columns)))
 
 
 class Groups:

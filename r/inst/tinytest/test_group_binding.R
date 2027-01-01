@@ -85,6 +85,8 @@ local({
     expect_error(design_statistic(revX, "sum", by = gx), "row selections")
     expect_error(bind(own, by = gx), "row selections")
     expect_error(bind_pair(list(X = X, Z = revX), by = g), "row selections")
+    expect_error(bind_pair(list(X = X, Z = revX), by = d$id), "row selections")
+    expect_error(crossprod(X, revX, by = d$id), "row selections")
     expect_error(crossprod(X, revX, by = g), "row selections")
     expect_error(crossprod(revX[, 1:2], X[, 1:2], by = g), "row selections")
     expect_error(crossprod(X, revX * u, by = g), "row selections")
@@ -100,4 +102,11 @@ local({
     same <- design_groups(revX, "firm")
     expect_equal(bind(own, by = same)(u = u), bind(as.matrix(revX), by = same)(u = u))
     expect_error(bind(X[6:1, ], by = same), "row selections")
+
+    ## The first operand agrees, but the second design changes order.
+    other <- design_matrix(~ x * firm, d)
+    left <- design_groups(X + other, d$id)
+    right <- design_groups(X + other[6:1, ], d$year)
+    expect_error(crossprod(left, right), "row selections")
+    expect_error(crossprod(right, left), "row selections")
 })

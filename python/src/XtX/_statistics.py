@@ -6,7 +6,7 @@ import numpy as np
 from . import _core
 from ._numpy import unwrap
 from ._options import n_threads
-from ._groups import Groups, GroupStatistics, _by_codes, _na_msg
+from ._groups import Groups, GroupStatistics, _by_codes, _na_msg, _row_orders
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
@@ -50,6 +50,8 @@ def _local(x, stat, by, weights):
     from ._design import Design, _as_weights, from_array
     from ._remote_groups import RemoteGroups
 
+    # A Series loses its observation labels when promoted to a single column.
+    orders = _row_orders(x) if by is not None else ()
     x = from_array(np.asarray(x)[:, None] if np.ndim(x) == 1 else x)
     w = _as_weights(weights, x.n)
     if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):
@@ -57,10 +59,10 @@ def _local(x, stat, by, weights):
     if isinstance(by, RemoteGroups):
         raise TypeError("A remote grouping cannot be used with in-memory columns.")
     if isinstance(by, Groups):
-        by._check_design(x)
+        by._check_rows(x.n, orders)
         codes, G, levels = by._sum_codes(), by.G, by.levels
     elif by is not None:
-        codes, G, labels = _by_codes(by, x)
+        codes, G, labels = _by_codes(by, x, orders)
         levels = {"by": labels}
     else:
         codes, G, levels = None, 1, None

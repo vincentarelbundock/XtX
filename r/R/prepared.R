@@ -145,6 +145,7 @@ xtx_bind_groups <- function(by, data) {
         if (!is.atomic(by) || !is.null(dim(by)) || length(by) != data$n || anyNA(by)) {
             stop("Supply one nonmissing grouping key per row or a grouping from design_groups().")
         }
+        xtx_groups_aligned(NULL, data$n, data$alignment)
         part <- xtx_vector_codes(unname(by))
         keys <- part$levels
         codes <- part$codes
