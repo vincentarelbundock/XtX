@@ -247,36 +247,46 @@ void xtx_free_layouts(xtx_layouts *layouts)
    locally. No pointer, row value or unverified hash survives the call. */
 static size_t shape_words(const row_panel *x)
 {
-    return 3 + 7*(size_t)x->active;
+    return 3 + 4*(size_t)x->active;
 }
 
 static xtx_len *panel_key(xtx_len *key, xtx_keyset *ids, const row_panel *x)
 {
     *key++ = x->active;
     *key++ = x->first;
-    *key++ = x->intercept;
+    *key++ = x->intercept >= 0;
     for (int i = 0; i < x->active; i++) {
         const row_column *c = x->columns+i;
         const encoding *e = c->levels;
         uintptr_t map = (uintptr_t)e, value = (uintptr_t)c->value;
-        *key++ = c->col;
         *key++ = c->full;
-        *key++ = e ? e->domain : 0;
         *key++ = e ? e->width : 0;
-        *key++ = e ? e->shift : 0;
         *key++ = e ? 1+xtx_keyset_id(ids,&map,1) : 0;
         *key++ = c->value ? 1+xtx_keyset_id(ids,&value,1) : 0;
     }
     return key;
 }
 
-static xtx_len *shape_key(const row_panel *x, const row_panel *y, size_t words)
+/* Optional scratch is released immediately even on hosts whose arena
+   lasts for the whole call. Allocation failure is an ordinary miss. */
+static xtx_len *shape_key(const row_panel *x, const row_panel *y, size_t words, double available)
 {
-    xtx_len count = 2*((xtx_len)x->active+(x == y ? 0 : y->active));
-    xtx_keyset ids = xtx_keyset_new(count,count);
-    xtx_len *key = xtx_alloc(words,sizeof(*key));
-    xtx_len *next = panel_key(key,&ids,x);
-    if (x != y) panel_key(next,&ids,y);
+    size_t count = 2*((size_t)x->active+(x == y ? 0 : (size_t)y->active));
+    if (available < (double)words*sizeof(xtx_len) || count > INT_MAX) return NULL;
+    size_t cap = xtx_key_capacity(count);
+    double bytes = (double)cap*sizeof(int)+count*(double)sizeof(uintptr_t)+
+                   (words+count+1)*(double)sizeof(xtx_len);
+    if (bytes > available) return NULL;
+    xtx_keyset ids = {.mask=cap-1,.slot=calloc(cap,sizeof(int)),
+        .keys=malloc(count*sizeof(uintptr_t)),.start=calloc(count+1,sizeof(xtx_len))};
+    xtx_len *key = ids.slot && ids.keys && ids.start ? malloc(words*sizeof(*key)) : NULL;
+    if (key) {
+        xtx_len *next = panel_key(key,&ids,x);
+        if (x != y) panel_key(next,&ids,y);
+    }
+    free(ids.slot);
+    free(ids.keys);
+    free(ids.start);
     return key;
 }
 
@@ -284,26 +294,17 @@ static xtx_len moment_layout(const row_panel *base, int a, int b, const xtx_len 
                              double *budget, xtx_len capacity, xtx_layouts *layouts)
 {
     const row_panel *x = base+a, *y = base+b;
-    size_t words = 0;
+    size_t words = shape_words(x)+(x == y ? 0 : shape_words(y));
     if (layouts) {
-        /* Include the temporary identity dictionary in the bound. */
-        double columns = x->active + (x == y ? 0.0 : (double)y->active);
-        double scratch = (6+7*columns)*sizeof(xtx_len) +
-            (2*columns+1)*(4*sizeof(int)+sizeof(xtx_len)+sizeof(uintptr_t));
-        if (scratch > XTX_RED_MAX_BYTES) layouts = NULL;
-    }
-    if (layouts) {
-        words = shape_words(x)+(x == y ? 0 : shape_words(y));
         for (const moment_layout_entry *e = layouts->first; e; e = e->next) {
             if (e->a != a || e->b != b) continue;
             layouts = NULL;
-            if (e->words != words) break;
-            void *mark = xtx_mark();
-            int same = !memcmp(e->data,shape_key(x,y,words),words*sizeof(xtx_len));
-            xtx_release(mark);
-            if (!same) break;
             /* A hit still pays the original metadata and cell budgets. */
-            if (e->plain > capacity || e->charge > *budget) return e->plain;
+            if (e->words != words || e->plain > capacity || e->charge > *budget) break;
+            xtx_len *key = shape_key(x,y,words,*budget);
+            int same = key && !memcmp(e->data,key,words*sizeof(*key));
+            free(key);
+            if (!same) break;
             *budget -= e->charge;
             if (e->used != e->plain) *slots = e->data+words;
             return e->used;
@@ -359,11 +360,11 @@ static xtx_len moment_layout(const row_panel *base, int a, int b, const xtx_len 
        changes the cost of the next call only. */
     if (layouts) {
         size_t count = used == m.next ? 0 : (size_t)entries;
+        if (words > (SIZE_MAX-sizeof(moment_layout_entry))/sizeof(xtx_len)-count) return used;
         size_t keep = sizeof(moment_layout_entry)+(words+count)*sizeof(xtx_len);
         if (keep <= (double)saved*sizeof(xtx_dot) && keep <= XTX_RED_MAX_BYTES-layouts->bytes) {
-            void *temp = xtx_mark();
-            xtx_len *key = shape_key(x,y,words);
-            moment_layout_entry *e = malloc(keep);
+            xtx_len *key = shape_key(x,y,words,*budget-keep);
+            moment_layout_entry *e = key ? malloc(keep) : NULL;
             if (e) {
                 *e = (moment_layout_entry){layouts->first,a,b,m.next,used,bytes,words};
                 memcpy(e->data,key,words*sizeof(xtx_len));
@@ -371,7 +372,7 @@ static xtx_len moment_layout(const row_panel *base, int a, int b, const xtx_len 
                 layouts->first = e;
                 layouts->bytes += keep;
             }
-            xtx_release(temp);
+            free(key);
         }
     }
     return used;

@@ -482,7 +482,7 @@ class _OwnedRows:
         labels = tuple(slots)
         aliases = len(set(slots.values())) < len(labels)
         groups = ()
-        layout_cache = None
+        use_layout = False
         if grouped:
             if finish is None and "keys" in labels:
                 raise ValueError("The output name 'keys' is reserved for group labels.")
@@ -504,8 +504,7 @@ class _OwnedRows:
             from ._groups import _check_orders
 
             _check_orders(self.__orders, self.n)
-            if any(isinstance(d, _core.Design) for d in selected_designs):
-                layout_cache = plan._layout_cache()
+            use_layout = any(isinstance(d, _core.Design) for d in selected_designs)
         keys = ("keys",) if grouped and finish is None else ()
 
         def select(outputs):
@@ -526,7 +525,7 @@ class _OwnedRows:
             sources = () if self.__anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
                                      unique, groups, finish, sources=sources, shapes=shapes,
-                                     layout_cache=layout_cache)
+                                     layout_cache=plan._layout_cache() if use_layout else None)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

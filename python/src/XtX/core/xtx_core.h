@@ -404,6 +404,15 @@ typedef struct {
     uintptr_t *keys;
 } xtx_keyset;
 
+/* At most half full, including the smallest table. */
+static inline size_t xtx_key_capacity(size_t count)
+{
+    if (count > INT_MAX || count > SIZE_MAX/4 + 1) xtx_error("too many keys");
+    size_t cap = 4;
+    while (cap < 2*count) cap *= 2;
+    return cap;
+}
+
 /* Reserve space for count keys with a total of len words. */
 xtx_keyset xtx_keyset_new(xtx_len count, xtx_len len);
 int xtx_keyset_id(xtx_keyset *set, const uintptr_t *key, int len);

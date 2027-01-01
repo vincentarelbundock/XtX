@@ -1000,8 +1000,7 @@ static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
 xtx_keyset xtx_keyset_new(xtx_len count, xtx_len len)
 {
     xtx_keyset K;
-    size_t cap = 4;
-    while (cap < 2 * (size_t) count) cap *= 2;
+    size_t cap = xtx_key_capacity((size_t)count);
     K.n = 0;
     K.mask = cap - 1;
     K.slot = (int *) xtx_alloc(cap, sizeof(int));
