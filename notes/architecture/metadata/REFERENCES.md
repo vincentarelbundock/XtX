@@ -98,3 +98,14 @@ do
     python3 notes/architecture/metadata/signed_check.py
 done
 ```
+
+## Direct Gram diagonals
+
+On Linux, run `bash notes/architecture/metadata/diagonal.sh .arch/study/candidate/lib`
+with a matching R installation. The [C fixture](diagonal.c) sends a validated
+structured descriptor directly to `xtx_reduce_diagonal`. R and Python normally
+send a dense matrix or resolved rows. The dimensions of a diagonal match
+a score, but each contribution uses the **square** of an entry. For sum
+contrasts with level counts 3, 1 and 2, the diagonal begins with 5 and 3.
+Using the linear score instead gives 1 and −1. The script checks all four
+columns, including slopes, with and without signed weights.
