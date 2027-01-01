@@ -30,6 +30,75 @@ estimators](../validation/README.md) use `2e-9` by default, with separate
 limits for optimization and finite differences. These are test limits,
 not error bounds for arbitrary dimensions, condition numbers or BLAS.
 
+## Floating-point builds and missing values
+
+The [shared header](../../../c/include/xtx_core.h) rejects fast math,
+finite-only math and reassociation when the compiler advertises them.
+On GCC 15.2 the old range scan compiled with `-ffast-math` accepted
+NaN, infinity and negative infinity as finite. The normal build rejected
+all three. The [build check](../../../.github/workflows/sync.yml)
+compiles the header at `-O3` and requires a diagnostic for each unsafe
+GCC mode. The guard cannot detect an external library's build flags.
+
+For ordinary R operations, a missing value and an undefined calculation
+can produce different results in `is.nan()` even when both pass `is.na()`
+and `all.equal()`. For example, a score with a response containing both
+`NA_real_` and `NaN` returned NaN in XtX and NA in base R on this
+machine. The [fallback](../../../r/R/algebra.R) now asks base R to
+recompute the missing cells of local crossproducts and column sums
+in column panels. The [tests](../../../r/inst/tinytest/test_mixed_missing.R)
+compare both masks and the signs of infinities to the same operation
+on a dense matrix on the current platform. The number of classification
+differences in a separate probe fell from 35 to zero in 192 comparisons.
+All 120 ordinary Python comparisons against NumPy agreed. The R
+prediction API still requires finite coefficients.
+
+A live division can turn an infinite divisor into zero, and a comparison
+can turn an invalid quotient into a boolean. The [R](../../../r/inst/tinytest/test_prepared.R)
+and [Python](../../../python/tests/test_prepared.py) tests require the
+prepared program to report the invalid arithmetic, allow an independent
+score alone, then accept fresh valid inputs. DuckDB also checks live
+expressions. The spelling of its errors can vary with the failing operation.
+
+## Data ownership
+
+R captures model-frame vectors when constructing a design. A by-reference
+update with `data.table::set()` on a data frame or data table can otherwise
+change a column after validation. A whole matrix can remain borrowed.
+Its validation cannot be reused across independent bindings.
+Python rechecks borrowed arrays, including read-only views backed by
+writable arrays, and retains private data for QR and prepared calls.
+Updating a borrowed column between calls previously left
+`design_finite()` true after the column acquired a NaN. See the
+[R](../../../r/inst/tinytest/test_alloc.R) and
+[Python](../../../python/tests/test_blocks.py) tests. Concurrent mutation
+during a call and direct writes to internal storage are outside this contract.
+
+## Single-vector predictions
+
+An ordinary unscaled projection and a projection in a prepared function
+share the [row engine](../../../c/src/tiles.c) for eligible designs. It
+accumulates the absolute contributions alongside each prediction in one
+pass. For `k` terms, the first-order estimate of absolute rounding error
+is `(k + 2) * epsilon * sum(abs(x * b))`. The engine repeats a row with
+compensated long-double arithmetic if that estimate threatens half the
+significand, using `sqrt(epsilon)` as the relative precision target.
+The screen also covers nonfinite partial sums and products near the
+underflow limit. General sparse rows already decoded as individual
+entries use the wide accumulator directly. An all-zero coefficient
+vector still requires checking borrowed dense entries.
+
+With a row of ones, the coefficients `[2^60, 1, -2^60]` now give 1.
+Appending a fourth coefficient of 4096 gives 4097. Both are checked
+against exact answers in [R](../../../r/inst/tinytest/test_accuracy.R)
+and [Python](../../../python/tests/test_accuracy.py) at one and four threads.
+The separate multi-column prediction and callback kernels are unchanged.
+This screen estimates risk. It gives no general correct-rounding guarantee.
+For example, the nested cancellation in `[2^70, 2^140, 1, -2^140, -2^70]`
+can still lose the unit in the correction itself. The transpose product
+also lost it in our probe. Recovery from exponent overflow depends on the
+platform's long-double range. See the [paired timings](../study/accuracy-cost.md).
+
 ## Numeric columns beside factors
 
 A mapped factor design can contain ordinary numeric columns. A term
