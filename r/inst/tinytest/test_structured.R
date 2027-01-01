@@ -245,7 +245,7 @@ for (fo in list(~ m * x, ~ f1 * f2 + f1 * f3 + f2 * (m + x))) {
     D <- design_matrix(fo, d)
     A <- model.matrix(fo, d)
     expect_true(XtX:::xtx_struct_ok(D))
-    expect_true(close_to(XtX:::xtx_struct_gram(D, w), crossprod(A, w * A)))
+    expect_true(close_to(crossprod(D, D * w), crossprod(A, w * A)))
     expect_true(close_to(crossprod(D, w * Y), crossprod(A, w * Y)))
 }
 
@@ -371,7 +371,7 @@ expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
 D <- design_matrix(~x, data.frame(x = c(numeric(19), -3e-200)))
 expect_identical(cached_scans(D), list(NULL))
 invisible(crossprod(D))
-expect_identical(cached_scans(D), list(NULL)) # numeric Gram needs no range scan
+expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200))
 invisible(XtX:::xtx_struct_ok(D))
 expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200))
 # Neither a restored frame nor its public cache can vouch for its range.

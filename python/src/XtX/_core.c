@@ -973,69 +973,6 @@ fail:
     return NULL;
 }
 
-typedef struct { const sctx *S; const double *w; int T; double *out; } gram_job;
-static void do_gram_diag(void *v) { gram_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
-
-static PyObject *py_gram_diag(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *w_o, *out = NULL;
-    PyArrayObject *w = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &w_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp dims[] = {p};
-    out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
-    if (!out) goto done;
-    gram_job job = {&D->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
-                    (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_gram_diag, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(w);
-    return out;
-}
-
-typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
-static void do_cross(void *v)
-{
-    cross_job *a = v;
-    a->ok = xtx_core_cross(a->A, a->B, a->w, XTX_TABLE_CAP, a->T, a->out);
-}
-
-/* cross(design, design2, w, nthreads): X' diag(w) Y, or None when the
-   core prefers the row entries. */
-static PyObject *py_cross(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *w_o, *out = NULL;
-    PyArrayObject *w = NULL;
-    const design *A, *B;
-    if (!PyArg_ParseTuple(args, "O&O&Oi", a_design, &A, a_design, &B, &w_o, &nthreads)) return NULL;
-    Py_ssize_t n = A->S.n;
-    if (B->S.n != n) { PyErr_SetString(PyExc_ValueError, "designs of different sizes"); return NULL; }
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp dims[2] = {A->S.p, B->S.p};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto done;
-    cross_job job = {&A->S, &B->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads), 0,
-		     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_cross, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
-done:
-    Py_XDECREF(w);
-    return out;
-}
-
 static PyObject *py_gsum(PyObject *self, PyObject *args)
 {
     int G, nthreads;
@@ -1212,7 +1149,7 @@ static void do_rows_op(void *v)
     case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, n, a->A, NULL, 1, a->T, (double *) a->out); break;
     case 3: quad_rows(a->X, &J, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
-    case 6: xtx_rows_gram_diag(&J, NULL, n, a->A, a->T, (double *) a->out); break;
+    case 6: xtx_rows_gram_diag(&J, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -4312,11 +4249,9 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
-    {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
-    {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */
-    {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
+    {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
     {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Use selected columns if the full temporary is oversized."},
     {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
     {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},

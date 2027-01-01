@@ -70,21 +70,24 @@ def test_gram_diagonal_representations(data, designs):
     np.testing.assert_array_equal(gram_diagonal(D1[np.zeros(0, dtype=int)]), np.zeros(D1.p))
 
 
-def test_gram_diagonal_structured_and_row_kernel(data):
-    # the structured kernels (the squared design) against the row kernel, and the dense oracle
-    from XtX import _core
-    from XtX._diagonals import _GRAM_DIAG, _struct_gram_diag
-
+def test_gram_diagonal_scaled_interactions(data):
     D = design_matrix("~ C(g, Sum) * (x + I(z**2)) + x:f", data)
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(7).uniform(-2, 2, D.n), 2)
     S = s * D
-    got = _struct_gram_diag(S, w)
-    assert got is not None
-    row = _core.rows(_GRAM_DIAG, (D._core_design(), S._scale, None, None, None), w, None, 1, 1)
-    np.testing.assert_allclose(got, row, rtol=1e-12, atol=1e-12)
-    np.testing.assert_allclose(gram_diagonal(S, weights=w), (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0),
-                               rtol=1e-12, atol=1e-12)
+    expected = (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0)
+    np.testing.assert_allclose(gram_diagonal(S, weights=w), expected, rtol=1e-12, atol=1e-12)
+    cols = [1, 0, 1]
+    np.testing.assert_allclose(gram_diagonal(S[:, cols], weights=w), expected[cols], rtol=1e-12, atol=1e-12)
+
+
+def test_gram_diagonal_keeps_signed_residuals():
+    f = pd.Categorical(["b", "b", "b", "a"], categories=["a", "b"])
+    D = design_matrix("~ x * f", pd.DataFrame({"x": [1., 1., 1., 3.], "f": f}))
+    w = np.array([2.**60, 1., -2.**60, 0.])
+    np.testing.assert_array_equal(gram_diagonal(D, weights=w), np.ones(D.p))
+    np.testing.assert_array_equal(gram_diagonal(np.asarray(D), weights=w), np.ones(D.p))
+    np.testing.assert_array_equal(gram_diagonal(2 * D, weights=w), np.full(D.p, 4.))
 
 
 def test_gram_diagonal_overflow_nonfinite():
@@ -102,6 +105,7 @@ def test_gram_diagonal_overflow_nonfinite():
         with np.errstate(all="ignore"):
             ref = (Xn * (wn[:, None] * Xn)).sum(0)
         np.testing.assert_array_equal(gram_diagonal(Dn, weights=wn), ref)
+        np.testing.assert_array_equal(gram_diagonal(Xn, weights=wn), ref)
 
 
 def test_gram_diagonal_threads():

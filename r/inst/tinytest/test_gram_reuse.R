@@ -27,8 +27,8 @@ for (contrast in c("contr.treatment", "contr.sum")) {
     X$vars$z2 <- X$vars$z
     expect_identical(as.matrix(X), as.matrix(Y))
     for (weights in list(NULL, w)) {
-        a <- XtX:::xtx_struct_gram(X, weights)
-        b <- XtX:::xtx_struct_gram(Y, weights)
+        a <- if (is.null(weights)) crossprod(X) else crossprod(X, X * weights)
+        b <- if (is.null(weights)) crossprod(Y) else crossprod(Y, Y * weights)
         expect_identical(a, b)
         M <- as.matrix(X)
         wy <- if (is.null(weights)) rhs else weights * rhs

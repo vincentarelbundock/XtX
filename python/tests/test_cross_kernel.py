@@ -1,5 +1,4 @@
-"""Products of two designs: the core chooses between the sums by cell of the pairs of terms and the entries of the rows,
-for both languages (as r/inst/tinytest/test_cross_kernel.R)."""
+"""Products of two designs against dense references, including scaled and overlapping terms."""
 
 import numpy as np
 import pandas as pd
@@ -7,7 +6,7 @@ import pytest
 from _frames import design_matrix
 
 from XtX import _core
-from XtX._algebra import _cross
+from XtX._plan import primitive_matrices
 
 N = 600
 FORMULAS = ["~ x", "~ 0 + x", "~ x * f", "~ 0 + f:x", "~ z + h", "~ g * h", "~ x + I(x**2) + b", "~ 1", "~ f * h * x",
@@ -56,18 +55,53 @@ def test_same_design_is_symmetric(designs):
         np.testing.assert_array_equal(G, D.crossprod(weights=w))
 
 
-def test_the_core_declines(data, designs):
+def test_extreme_and_missing_operands(data, designs):
     x, xf = designs[0], designs[2]
-    assert _cross(x, xf, None) is not None
-    assert _cross(designs[10], designs[11], None) is None  # (many cells per row)
-    assert _cross(x * 1e200, xf, None) is None
-    assert _cross(x, xf, np.full(N, 1e200)) is None
-    assert _cross(design_matrix("~ x", data.assign(x=1e200 * data.x)), xf, None) is None
+    w = np.full(N, 1e200)
+    for a in (x * w, design_matrix("~ x", data.assign(x=w * data.x))):
+        near(a.T @ xf, np.asarray(a), np.asarray(xf))
+    near(x.crossprod(xf, weights=w), np.asarray(x), np.asarray(xf), w)
     bad = data.copy()
     bad.loc[3, "x"] = np.nan
     D = design_matrix("~ x", bad, na_action="ignore")
-    assert _cross(D, xf, None) is None
     assert np.isnan((D.T @ xf)[1]).all()
+
+
+def test_multiple_scales_keep_signed_residuals():
+    data = pd.DataFrame({"x": np.ones(3)})
+    X, Y = design_matrix("~ 0 + x", data), design_matrix("~ 1", data)
+    s, t = np.full(3, 2.), np.array([2.**59, .5, -2.**59])
+    w = np.array([.5, 2., .5])
+    for right in (X, Y):
+        a, b = s * X, t * right
+        np.testing.assert_array_equal(a.T @ b, [[1.]])
+        np.testing.assert_array_equal(a.crossprod(b, weights=w), [[2.]])
+        np.testing.assert_array_equal(a.crossprod(b, weights=w, by=[1, 1, 1]), [[[2.]]])
+
+
+def test_scales_that_cannot_be_multiplied_together():
+    # The scaled columns are finite even though the product of scales
+    # alone would overflow on one row and underflow on the other.
+    s = np.array([2.**600, 2.**-600])
+    X = design_matrix("~ 0 + x", pd.DataFrame({"x": 1 / s}))
+    A, B = s * X, (s * np.array([.5, 2.])) * X
+    np.testing.assert_array_equal(A.crossprod(B, weights=[2., -1.]), [[-1.]])
+    np.testing.assert_array_equal(A.crossprod(), [[2.]])
+
+
+def test_explicit_weights_multiply_the_scaled_entries():
+    # The first scaled entry rounds to 1. Folding the scale into w before
+    # forming that entry instead loses the residual, even in the safe range.
+    d = 2.**-27
+    residual = 2.**-53
+    data = pd.DataFrame({"x": [1 + d, -(1 - d - residual)]})
+    w = np.array([1 - d, 1.])
+    A = w * design_matrix("~ 0 + x", data)
+    B = design_matrix("~ 1", data)
+    np.testing.assert_array_equal(A.crossprod(B, weights=w), [[residual]])
+    np.testing.assert_array_equal(B.crossprod(A, weights=w), [[residual]])
+    np.testing.assert_array_equal(A.T @ (w * B), [[residual]])
+    np.testing.assert_array_equal((w * B).T @ A, [[residual]])
 
 
 def test_sums_by_group_decline(data):
@@ -103,5 +137,5 @@ def test_factors_that_share_their_codes_and_order_of_components():
         for b, q in terms:
             C, D = _core.Design(N, p, a), _core.Design(N, q, b)
             A, B = _core.fill(C, 1), _core.fill(D, 1)
-            near(_core.cross(C, D, None, 1), A, B)
-            near(_core.cross(C, D, w, 1), A, B, w)
+            near(primitive_matrices((C, D), "cross", None, 1), A, B)
+            near(primitive_matrices((C, D), "mixed", w, 1), A, B, w)

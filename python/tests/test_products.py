@@ -1,7 +1,6 @@
 """Compare design algebra and loss derivatives with dense NumPy and eager evaluation."""
 
 import copy
-from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -347,19 +346,14 @@ def test_weighted_gram_ownership(data):
     np.testing.assert_allclose(out["diag"], expected.diagonal(), atol=1e-12)
 
 
-def test_diagonal_reuse_observes_weights_and_range(data):
-    from XtX import _diagonals
-
+def test_diagonal_observes_weights_and_range(data):
     D = design_matrix("~ x", data)
+    X = np.asarray(D)
     w, other = data.w.to_numpy(), data.y.to_numpy()
     for weights in (other, w * 1e130):
-        expected = XtX.gram_diagonal(D, weights=weights)
-        with patch.object(_diagonals, "_struct_gram_diag", wraps=_diagonals._struct_gram_diag) as diagonal:
-            out = dict(a=D.crossprod(weights=w if weights is other else weights),
-                       diag=XtX.gram_diagonal(D, weights=weights))
-            if weights is other:
-                diagonal.assert_called_once()
-        np.testing.assert_allclose(out["diag"], expected)
+        D.crossprod(weights=w if weights is other else weights)
+        expected = (X * (weights[:, None] * X)).sum(axis=0)
+        np.testing.assert_allclose(XtX.gram_diagonal(D, weights=weights), expected, rtol=1e-12)
 
 
 def test_keeps_different_operations_apart(data):

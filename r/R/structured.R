@@ -70,16 +70,8 @@ xtx_struct_info <- function(d) {
     })
 }
 
-## t(X) %*% diag(w) %*% X, w NULL or finite. The moments are by cell of
-## the union of each pair of terms' factors and are contracted with the
-## factors' contrasts one at a time, in C (gram_block() in src/structured.c).
-xtx_struct_gram <- function(d, w = NULL) {
-    .Call(C_xtx_struct_gram, d, w, design_threads())
-}
-
-## The products below are finished in the C core (src/contract.c): the
-## moments by cell of the factors' levels (src/structured.c) are contracted
-## with the factors' contrasts, one at a time.
+## The C core routes transpose products through its checked row reducer.
+## Coefficient tables are still useful for predictions with several responses.
 
 ## t(X) %*% Y, Y an n x K finite matrix (a vector: one column).
 ## Y NULL: a column of ones (column sums, without reading a vector of ones).

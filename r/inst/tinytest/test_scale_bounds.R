@@ -26,10 +26,6 @@ expect_false(XtX:::xtx_can_fold(s, 0x1.11b0ec57e649bp+166))
 expect_false(XtX:::xtx_can_fold(s, s, 0x1.bff2ee48e052fp-333))
 expect_false(XtX:::xtx_can_fold(s, s, 0x1.249ad2594c37ep+332))
 expect_false(XtX:::xtx_can_fold(s, s, NaN))
-expect_identical(XtX:::xtx_scale_product(s, s, w), (s * s) * w)
-expect_identical(XtX:::xtx_scale_product(s, 2L), s * 2)
-expect_identical(XtX:::xtx_scale_product(numeric(), 2L), numeric())
-expect_error(XtX:::xtx_scale_product(s, w[1:2]), "length")
 
 ## A reduction must retain every lane and the tail, including when
 ## the rest of the vector consists entirely of signed zeros.

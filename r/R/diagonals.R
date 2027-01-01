@@ -50,14 +50,11 @@ gram_diagonal <- function(x, weights = NULL) {
         xtx_dense_gram_diagonal(x, weights)
     } else {
         J <- as_jac(x)
-        st <- xtx_struct_single(J, weights)
-        g <- if (!is.null(st)) xtx_struct_gram_diag(st, weights)
-        g %||%
-            if (jac_kernel_ok(J)) {
-                .Call(C_xtx_jac_gram_diag, J, weights, NULL, design_threads())
-            } else {
-                xtx_dense_gram_diagonal(as.matrix(J), weights)
-            }
+        if (jac_kernel_ok(J)) {
+            .Call(C_xtx_jac_gram_diag, J, weights, design_threads())
+        } else {
+            xtx_dense_gram_diagonal(xtx_jac_matrix(J), weights)
+        }
     }
     out <- as.vector(out)
     names(out) <- colnames(x)
@@ -66,22 +63,19 @@ gram_diagonal <- function(x, weights = NULL) {
 
 ## Keep matrix-free callers bounded to one column of temporary products.
 xtx_dense_gram_diagonal <- function(x, weights) {
-    vapply(seq_len(ncol(x)), function(j) {
+    host <- function(j) {
         v <- as.double(x[, j])
         sum(v * (if (is.null(weights)) v else weights * v))
-    }, 0)
-}
-
-## A plain design with a safe row scale (xtx_struct_single()) and weights
-## within range: the sums of s^2 w N^2 by cell, N the numeric product of a
-## term, then the squared contrasts. Each column of a design is one product
-## of its components' values, so its square is the product of their squares.
-## NULL when a sum is not finite.
-xtx_struct_gram_diag <- function(st, w) {
-    ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
-    ww <- xtx_row_vector(ww, nrow(st$design))
-    out <- .Call(C_xtx_struct_gram_diag, st$design, ww, design_threads())
-    if (xtx_all_finite(out)) out else NULL
+    }
+    if (!is.double(x) || is.object(x) || !identical(getOption("matprod"), "default")) {
+        return(vapply(seq_len(ncol(x)), host, 0))
+    }
+    out <- .Call(C_xtx_jac_gram_diag, x, weights, design_threads())
+    if (anyNA(out)) {
+        bad <- which(is.na(out))
+        out[bad] <- vapply(bad, host, 0)
+    }
+    out
 }
 
 ## Remote: the column sums (xtx_sql_colsums(), not compressed) of the

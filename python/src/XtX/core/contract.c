@@ -57,15 +57,9 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
 
 /* Bind each response as a score without copying its rows. An implicit
    column of ones and a supplied vector of ones must use the same sum.
-   Numeric matrix products retain the packed BLAS path. */
+   A contiguous response matrix can use the rectangular BLAS path. */
 static int row_scores(const sctx *S, const double *Y, int K, int order, int threads, double *out)
 {
-    if (!S->n || !S->p || !K) return 0;
-    if (K > 1) {
-        int t = 0;
-        while (t < S->nt && !S->t[t].nf) t++;
-        if (t == S->nt) return 0;
-    }
     xtx_row_design d = {.S=S, .n=S->n, .p=S->p, .order=order, .validated=1};
     xtx_row_input inputs[XTX_EXPR_MAX];
     int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
@@ -95,15 +89,22 @@ static int row_scores(const sctx *S, const double *Y, int K, int order, int thre
 void xtx_core_xty(const sctx *S, const double *Y, int K, int order, int nthreads, double *out)
 {
     if (!Y) K = 1;
-    if (row_scores(S,Y,K,order,nthreads,out)) return;
-    xtx_clear_output(out, (xtx_len) S->p * K);
+    if (!S->n || !S->p || !K) {
+        xtx_clear_output(out,(xtx_len)S->p*K);
+        return;
+    }
+    if (!(K > 1 && xtx_matrix_view(S)) && row_scores(S,Y,K,order,nthreads,out)) return;
+
+    /* A true matrix pair can use GEMM. On decline preserve complete
+       row entries rather than building a second set of factor tables. */
     void *mark = xtx_mark();
-    double **mom = (double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
-    for (int t = 0; t < S->nt; t++)
-	mom[t] = (double *) xtx_alloc(at_least_one((xtx_len) S->t[t].L * S->t[t].ns * K), sizeof(double));
-    xtx_core_struct_xty(S, Y, K, nthreads, mom);
-    for (int t = 0; t < S->nt; t++) xtx_core_xty_term(&S->t[t], mom[t], K, S->p, out);
+    xtx_row_design d[] = {{.S=S,.n=S->n,.p=S->p,.order=order},
+                          {.matrix=Y,.n=S->n,.p=K}};
+    int op[] = {XTX_EXPR_ONE,-1,-1}, result[] = {0,0,Y ? 1 : -1,0};
+    int status = xtx_reduce_rows(Y ? 2 : 1,d,0,NULL,1,op,1,result,&out,nthreads,
+                                 xtx_group_membership(NULL,S->n,1,0),XTX_ROW_ORDINARY);
     xtx_release(mark);
+    if (!xtx_row_accepted(status,1)) xtx_error("invalid transpose product");
 }
 
 /* ------------------------------------------------------------------------
@@ -625,106 +626,6 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
         }
         xtx_release(tmp);
     }
-}
-
-/* ------------------------------------------------------------------------
-   diag(X'WX): the sums of w N^2 by level, with the squared contrasts.
-   Each column of a term is one product of its components' values, so its
-   square is the product of their squares.
-   ------------------------------------------------------------------------ */
-typedef struct {
-    const sctx *S;
-    const double *w;
-    double **acc;
-    int **F;
-    double **N;
-    const xtx_len *at;
-    xtx_len len;
-    xtx_sums *sums;
-} gdiag_job;
-
-static int direct_column(const sterm *T) { return T->nn == 1 && T->L == 1; }
-
-/* Preserve the existing reduction order across hosts and block tails. */
-static double sum_wxx(const double *w, const double *x, int nb)
-{
-    double s[4] = {0, 0, 0, 0};
-    int r = 0;
-    for (; r + 4 <= nb; r += 4)
-	for (int c = 0; c < 4; c++) s[c] += (w ? w[r + c] : 1.0) * (x[r + c] * x[r + c]);
-    for (; r < nb; r++) s[0] += (w ? w[r] : 1.0) * (x[r] * x[r]);
-    return (s[0] + s[1]) + (s[2] + s[3]);
-}
-
-static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
-{
-    const gdiag_job *J = ctx;
-    const sctx *S = J->S;
-    double *acc = J->acc[t], *N = J->N[t];
-    int *F = J->F[t];
-    if (first && t) xtx_zero(acc, J->len);
-    for (xtx_len i0 = start; i0 < end; i0 += BLOCK) {
-	int nb = (int) (end - i0 < BLOCK ? end - i0 : BLOCK);
-	const double *w = J->w ? J->w + i0 : NULL;
-	for (int j = 0; j < S->nt; j++) {
-	    const sterm *T = &S->t[j];
-	    double *M = acc + J->at[j];
-	    int one = direct_column(T);    /* the columns of one variable: in place */
-	    if (!one) term_block(T, S->n, i0, nb, F, N);
-	    for (int u = 0; u < T->ns; u++) {
-		const double *x = one ? T->num[0] + i0 + (xtx_len) u * S->n : N + (size_t) u * BLOCK;
-		double *Mu = M + (xtx_len) T->L * u;
-		if (T->L == 1) Mu[0] += sum_wxx(w, x, nb);
-		else for (int r = 0; r < nb; r++) Mu[F[r]] += (w ? w[r] : 1.0) * (x[r] * x[r]);
-	    }
-	}
-	xtx_sums_add(&J->sums[t], nb);
-    }
-    if (last) xtx_sums_end(&J->sums[t]);
-}
-
-void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out)
-{
-    void *mark = xtx_mark();
-    xtx_len *at = (xtx_len *) xtx_alloc(at_least_one(S->nt), sizeof(xtx_len)), len = 0;
-    double work = 1.0;
-    int ns = 0;
-    for (int t = 0; t < S->nt; t++) {
-	at[t] = len;
-	len += (xtx_len) S->t[t].L * S->t[t].ns;
-	work += 2.0 * S->t[t].ns + S->t[t].nf + S->t[t].nn;
-	if (!direct_column(&S->t[t]) && S->t[t].ns > ns) ns = S->t[t].ns;
-    }
-    int T = xtx_reduce_threads(nthreads, xtx_block_count(S->n, BLOCK), (double) S->n * work, (double) len);
-    double *buf = (double *) xtx_alloc(at_least_one(len), sizeof(double));
-    void *scratch = xtx_mark();
-    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), xtx_alloc(T, sizeof(int *)),
-                    xtx_alloc(T, sizeof(double *)), at, len, NULL };
-    J.sums = xtx_sums_new(S->n, T, work, J.acc, len);
-    for (int t = 0; t < T; t++) {
-	J.F[t] = ns ? xtx_alloc(BLOCK, sizeof(int)) : NULL;
-	J.N[t] = ns ? xtx_alloc((size_t) BLOCK * ns, sizeof(double)) : NULL;
-    }
-    xtx_zero(buf, len);
-    xtx_reduce_batches(S->n, T, BLOCK, BLOCK, work, gdiag_rows, &J);
-    xtx_combine(J.acc, T, len);
-    xtx_release(scratch);
-    xtx_zero(out, S->p);
-    for (int t = 0; t < S->nt; t++) {
-	sterm Q = S->t[t];
-	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
-	for (int f = 0; f < Q.nf; f++) {
-	    cm[f] = Q.cm[f];
-	    if (!cm[f]) continue;
-	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
-	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
-	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
-	    cm[f] = sq;
-	}
-	Q.cm = cm;
-	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
-    }
-    xtx_release(mark);
 }
 
 int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int nthreads, double *o)

@@ -3,7 +3,7 @@
  *  (Kata 3x7y; see xtx_core.h and notes/remote-shared-sql.md).
  *
  *  The scan of the database gives, for a pair of terms, the sums of w N_u N_v by cell of the factors' levels: the moments that
- *  xtx_core_struct_gram() accumulates from rows (its first phase), and that gram_block() contracts with the contrasts (its second).
+ *  gram_block() contracts with the contrasts, as it does for moments from the installed tile callback.
  *  Two ways from the cells to the contraction, chosen for each pair of terms:
  *
  *   - when the dense table of the pair's cells (the moments' layout) has at most `cap` doubles, the cells are added to

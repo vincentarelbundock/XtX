@@ -635,7 +635,8 @@ void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len 
 	xtx_error("'scale2' must have one value per row");
 }
 
-typedef struct {
+typedef struct xtx_jwork {
+    const xtx_jrows *jac;
     int *cols;
     double *vals;
     int *where;   /* p entries, all -1 between calls */
@@ -781,6 +782,29 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     }
     for (int u = 0; u < out; u++) where[cols[u]] = -1;
     return out;
+}
+
+xtx_row_design xtx_row_view(const xtx_jrows *J)
+{
+    xtx_row_design d = {.n=J->n,.p=J->p};
+    if (J->nd != 1 || J->s[0]) d.composite = J;
+    else if (!(d.matrix = xtx_matrix_view(&J->d[0]->design))) d.entries = J->d[0];
+    return d;
+}
+
+xtx_jwork *xtx_jwork_new(const xtx_jrows *J)
+{
+    scratch *s = alloc_scratch(1,J->p,J->nd);
+    s->jac = J;
+    return s;
+}
+
+int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals)
+{
+    int m = jac_entries(s->jac,row,force,s);
+    memcpy(cols,s->cols,(size_t)m*sizeof(*cols));
+    memcpy(vals,s->vals,(size_t)m*sizeof(*vals));
+    return m;
 }
 
 static inline xtx_len row_at(const int *rows, xtx_len r)
@@ -1515,10 +1539,6 @@ static inline int exceptional_entry(double x)
     return fabs(x) > XTX_ENTRY_HI || (x != 0 && fabs(x) < XTX_ENTRY_LO);
 }
 
-/* Diagonal or matrix-vector reduction of the weighted Gram. Only a
-   non-finite weight meets the zero entries (0 * Inf); w x x is formed
-   without intermediate overflow or underflow when its magnitudes are
-   exceptional, as in selgram_rows(). */
 static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
                                     double budget, double *o)
 {
@@ -1530,74 +1550,46 @@ static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len 
     double scan = jac_scan_work(J);
     xtx_len r;
     for (r = r0; r < r1 && budget > 0; r++) {
-        xtx_len i = row_at(job->rows, r);
+        xtx_len i = r;
         double wi = w ? w[r] : 1.0;
         int m = jac_entries(J, i, !isfinite(wi), S);
-        budget -= scan + (beta ? 2.0 * nrhs : 1.0) * m;
-	const int *c = S->cols;
-	const double *v = S->vals;
-	if (beta) {
-            /* List the row only once, then scatter its weighted dot
-               product directly into the coefficient accumulator. */
-            for (int h = 0; h < nrhs; h++) {
-                xtx_len offset = (xtx_len)h * J->p;
-                double dot = 0.0;
-                for (int u = 0; u < m; u++) dot += v[u] * beta[offset+c[u]];
-                dot *= wi;
-                if (!isfinite(dot) && m < J->p) m = jac_entries(J, i, 1, S);
-                for (int u = 0; u < m; u++) o[offset+c[u]] += dot * v[u];
-            }
-            continue;
+        budget -= scan + 2.0 * nrhs * m;
+        const int *c = S->cols;
+        const double *v = S->vals;
+        /* List the row only once, then scatter its weighted dot
+           product directly into the coefficient accumulator. */
+        for (int h = 0; h < nrhs; h++) {
+            xtx_len offset = (xtx_len)h * J->p;
+            double dot = 0.0;
+            for (int u = 0; u < m; u++) dot += v[u] * beta[offset+c[u]];
+            dot *= wi;
+            if (!isfinite(dot) && m < J->p) m = jac_entries(J, i, 1, S);
+            for (int u = 0; u < m; u++) o[offset+c[u]] += dot * v[u];
         }
-        if (!w) {
-	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
-	    continue;
-	}
-	int wexc = exceptional_weight(wi);
-	for (int u = 0; u < m; u++) {
-	    double x = v[u];
-	    if (wexc || exceptional_entry(x))
-		o[c[u]] += (double)xtx_weighted_product(wi, x, x);
-	    else
-		o[c[u]] += (wi * x) * x;
-	}
     }
     return r;
 }
 
-static void gram_reduce(const xtx_jrows *J, const int *rows, xtx_len n, const double *w, const double *beta, int nrhs,
-			int nthreads_req, double *o)
+void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
+                        int nrhs, int nthreads_req, double *o)
 {
-    check_rows(rows, n, J->n);
+    xtx_len n = J->n;
     int p = J->p;
-    if (beta && !rows && J->nd == 1 && !J->s[0]) {
+    if (J->nd == 1 && !J->s[0]) {
         const sctx *s = &J->d[0]->design;
         if (nrhs == 1 ? xtx_tiles_product(s,beta,w,nthreads_req,NULL,o)
                       : xtx_tiles_many(s,NULL,n,p,beta,w,nrhs,o)) return;
     }
     if (J->nd == 2 && (!w || xtx_core_all_finite(w, n)) &&
-	(!beta || xtx_core_all_finite(beta, (xtx_len) p * nrhs))) {
-	double times = beta ? p * abs_max(beta, (xtx_len) p * nrhs) * (w ? fmax(1.0, abs_max(w, n)) : 1.0) : ALONE;
-	J = needed_terms(J, rows, n, NULL, NULL, times, nthreads_req);
+        xtx_core_all_finite(beta, (xtx_len) p * nrhs)) {
+        double times = p * abs_max(beta, (xtx_len) p * nrhs) * (w ? fmax(1.0, abs_max(w, n)) : 1.0);
+        J = needed_terms(J, NULL, n, NULL, NULL, times, nthreads_req);
     }
     xtx_len len = (xtx_len)p * nrhs;
     xtx_clear_output(o, len);
     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * nrhs, (double) len);
-    jac_reduction job = { J, rows, NULL, w, beta, n, nrhs, alloc_scratch(T, p, J->nd) };
+    jac_reduction job = { J, NULL, NULL, w, beta, n, nrhs, alloc_scratch(T, p, J->nd) };
     jac_reduce(n, T, len, o, jac_gram_reduce_rows, &job, 0);
-}
-
-void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
-                        int nthreads_req, double *o)
-{
-    gram_reduce(J, rows, n, w, NULL, 1, nthreads_req, o);
-}
-
-
-void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
-                        int nrhs, int nthreads_req, double *o)
-{
-    gram_reduce(J, NULL, J->n, w, beta, nrhs, nthreads_req, o);
 }
 
 static void mirror_gram(double *o, int p, int groups)
@@ -2075,20 +2067,6 @@ void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int b
     }
 }
 
-/* Are the rows of two designs without scales the same? */
-static int same_rows_of(const xtx_jrows *A, const xtx_jrows *B)
-{
-    const xtx_rows *a = A->d[0], *b = B->d[0];
-    if (A->nd != 1 || A->s[0] || A->n != B->n || A->p != B->p || a->nterm != b->nterm) return 0;
-    for (int t = 0; t < a->nterm; t++) {
-	const rterm *u = &a->term[t], *v = &b->term[t];
-	if (u->off != v->off || u->count != v->count || !same_layout(u, v)) return 0;
-	for (xtx_len r0 = 0; r0 < A->n; r0 += BLOCK)
-	    if (!same_values(u, v, A->n, NULL, r0, A->n - r0 < BLOCK ? (int) (A->n - r0) : BLOCK)) return 0;
-    }
-    return 1;
-}
-
 /* The scale of B as weights: multiplied into the rows of B, an extreme one
    takes them out of range where w x y is not. NULL when B has no such scale. */
 static const double *extreme_scale(const xtx_jrows *B)
@@ -2101,31 +2079,35 @@ static const double *extreme_scale(const xtx_jrows *B)
     return w;
 }
 
-/* A full product can arrive here because a finite column exceeded
-   the bounds for structured arithmetic. Reuse its resolved row entries
-   in the common compensated reducer. Keep a single weight separate until
-   both multiplicands are available. Preserve the original side of
-   the scale for ordinary arithmetic on nonfinite rows. */
+/* Keep a lone scale as the weight so the reducer sees the original
+   triple product and its order. With multiple scales the two rounded
+   design entries are the inputs. Multiplying the scales together first
+   can erase a residual even when every value is in range. */
 static int full_product(const xtx_jrows *a, const xtx_jrows *b, const double *w,
                         const int *groups, int G, int threads, double *out)
 {
     if (!b) b = a;
-    if (a->nd != 1 || b->nd != 1 || a->n != b->n ||
-        (w != NULL) + (a->s[0] != NULL) + (b->s[0] != NULL) > 1) return 0;
-    const xtx_jrows *scaled = a->s[0] ? a : b;
+    if (a->n != b->n || !a->n || !a->p || !b->p) return 0;
     xtx_len n = a->n;
-    xtx_row_input weight = w ? (xtx_row_input){w,NULL,n} :
-        (xtx_row_input){scaled->s[0],NULL,scaled->scalar[0] ? 1 : n};
+    xtx_row_design d[] = {xtx_row_view(a),xtx_row_view(b)};
+    xtx_row_input weight = {w,NULL,n};
+    int order = XTX_ROW_ORDINARY;
+    if (!w && a->nd == 1 && b->nd == 1 && !!a->s[0] != !!b->s[0]) {
+        int side = a->s[0] ? 0 : 1;
+        const xtx_jrows *scaled = side ? b : a;
+        weight = (xtx_row_input){scaled->s[0],NULL,scaled->scalar[0] ? 1 : n};
+        d[side].composite = NULL;
+        d[side].entries = scaled->d[0];
+        if (!side) order = XTX_ROW_SCALE_LEFT;
+    }
+    int same = a == b || (!d[0].composite && !d[1].composite && a->p == b->p &&
+                         a->d[0]->order == b->d[0]->order && a->d[0]->design.t == b->d[0]->design.t);
     int weighted = weight.real != NULL;
     int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
-    int same = a == b || (a->p == b->p && a->d[0]->order == b->d[0]->order &&
-                          a->d[0]->design.t == b->d[0]->design.t);
     int product[] = {0,0,!same,0};
-    xtx_row_design d[] = {{.entries=a->d[0],.n=n,.p=a->p}, {.entries=b->d[0],.n=n,.p=b->p}};
     void *mark = xtx_mark();
     int status = xtx_reduce_rows(same ? 1 : 2,d,weighted,&weight,1,input,1,product,&out,threads,
-                                 xtx_group_membership(groups,n,groups ? G : 1,1),
-                                 a->s[0] ? XTX_ROW_SCALE_LEFT : XTX_ROW_ORDINARY);
+                                 xtx_group_membership(groups,n,groups ? G : 1,1),order);
     xtx_release(mark);
     return xtx_row_accepted(status,1);
 }
@@ -2143,7 +2125,7 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 	plain = *B;
 	plain.s[0] = NULL;
 	plain.scalar[0] = 0;
-	B = !ca && !cb && same_rows_of(A, &plain) ? NULL : &plain;
+	B = &plain;
     }
     int same = B == NULL;
     int sym = same && cb == NULL;

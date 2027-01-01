@@ -35,7 +35,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, status, propagate;
+    int nd, nc, nodes, threads, status, propagate, diagonal;
     long double error_scale;
     const xtx_row_design *design;
     const xtx_row_input *columns;
@@ -64,6 +64,7 @@ typedef struct {
     row_column *columns;
     int active, intercept, first;  /* first term needed for products */
     const xtx_rows *terms;
+    xtx_jwork *composite;
     int *index, *count;
     double *value;
 } row_panel;
@@ -581,6 +582,12 @@ typedef struct {
     const int *slot;
 } row_strip;
 
+static inline int read_entries(const row_panel *x, xtx_len row, int force, xtx_len pos)
+{
+    return x->composite ? xtx_jwork_entries(x->composite,row,force,x->index+pos,x->value+pos)
+                        : xtx_row_entries(x->terms,row,force,x->index+pos,x->value+pos);
+}
+
 static void row_product(const row_pass *p, const row_panel *panels, int k,
                         xtx_len at, int m, const double *weights, row_strip strip)
 {
@@ -600,9 +607,9 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
         if (strip.mode == STRIP_HOST || (p->propagate && (!isfinite(weights[i]) ||
             (x && !xtx_core_all_finite(x->value+xi,nx)) ||
             (y && x != y && !xtx_core_all_finite(y->value+yi,ny))))) {
-            if (x && nx < width) nx = xtx_row_entries(x->terms,at+i,1,x->index+xi,x->value+xi);
+            if (x && nx < width) nx = read_entries(x,at+i,1,xi);
             if (x == y) ny = nx;
-            else if (y && ny < cols) ny = xtx_row_entries(y->terms,at+i,1,y->index+yi,y->value+yi);
+            else if (y && ny < cols) ny = read_entries(y,at+i,1,yi);
         }
         for (int j = 0; j < ny; j++) {
             xtx_len col = start + (y ? width*y->index[yi+j] : 0);
@@ -614,6 +621,9 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
                 xtx_len pos = col+row;
                 if (pos < strip.first || pos >= strip.end) continue;
                 double u = x ? x->value[xi+t] : 1;
+                /* A diagonal contracts matching columns in a vector.
+                   Keep the two original factors until the final sum. */
+                if (p->diagonal) v = u;
                 xtx_len cell = pos-strip.first;
                 if (strip.fast) xtx_dot_add(strip.fast+cell,weights[i],u,v);
                 else if (strip.slot[cell] >= 0) {
@@ -639,7 +649,8 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
 static void row_storage(row_panel *x, const xtx_row_design *d, int block)
 {
     if (x->count) return;
-    if (!x->terms) x->terms = d->entries ? d->entries : d->S ? xtx_rows_new(d->S,d->order,NAN) : NULL;
+    if (d->composite) x->composite = xtx_jwork_new(d->composite);
+    else if (!x->terms) x->terms = d->entries ? d->entries : d->S ? xtx_rows_new(d->S,d->order,NAN) : NULL;
     x->count = xtx_alloc(block,sizeof(int));
     x->index = xtx_alloc((size_t)d->p*block,sizeof(int));
     x->value = xtx_alloc((size_t)d->p*block,sizeof(double));
@@ -664,7 +675,7 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
                 continue;
             }
             xtx_len pos = (xtx_len)i*d->p;
-            if (x->terms) x->count[i] = xtx_row_entries(x->terms,at+i,0,x->index+pos,x->value+pos);
+            if (x->terms || x->composite) x->count[i] = read_entries(x,at+i,0,pos);
             else {
                 x->count[i] = d->p;
                 for (int k = 0; k < d->p; k++) {
@@ -729,7 +740,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                             xtx_dot_add(cells+xtx_group_at(p->by,at+i),w[i],col[i],1);
                         }
                     } else {
-                        xtx_dot_block(cells,w,col,NULL,m);
+                        xtx_dot_block(cells,w,col,p->diagonal ? col : NULL,m);
                     }
                 }
             } else if (p->route[k] == MAPPED) {
@@ -1137,23 +1148,23 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary)
+                    xtx_partition by, int ordinary, int diagonal)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK};
+                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;
     /* Only a direct sum of products can defer exceptional arithmetic to
        its affected cells. Prepared expressions retain strict validation. */
     if (ordinary && nr == 1 && nodes == 1 && results[1] >= 0 &&
-        (codes || results[2] >= 0) && (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
+        (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
         p.propagate = ordinary;
     xtx_len n = d[0].n, width = 0;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
     for (int j = 0; j < nd; j++) {
         if (d[j].n != n || d[j].p <= 0 ||
-            (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries) ||
+            (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries && !d[j].composite) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
     }
@@ -1327,5 +1338,33 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary);
+    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0);
+}
+
+/* A diagonal has the shape and storage of a score. Its second factor
+   is the same entry, including during exact and exceptional replay. */
+static void reduce_diagonal(xtx_row_design d, const double *w, int threads, double *out)
+{
+    if (!d.n || !d.p) {
+        xtx_clear_output(out,d.p);
+        return;
+    }
+    void *mark = xtx_mark();
+    xtx_row_input weight = {w,NULL,d.n};
+    int input[] = {w ? XTX_EXPR_INPUT : XTX_EXPR_ONE,w ? 0 : -1,-1};
+    int result[] = {0,0,-1,0};
+    int status = reduce_rows(1,&d,w != NULL,&weight,1,input,1,result,&out,threads,
+                             xtx_group_membership(NULL,d.n,1,0),XTX_ROW_SCALE_LEFT,1);
+    xtx_release(mark);
+    if (!xtx_row_accepted(status,1)) xtx_error("invalid weighted diagonal");
+}
+
+void xtx_rows_gram_diag(const xtx_jrows *J, const double *w, int threads, double *out)
+{
+    reduce_diagonal(xtx_row_view(J),w,threads,out);
+}
+
+void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int threads, double *out)
+{
+    reduce_diagonal((xtx_row_design){.matrix=x,.n=n,.p=p},w,threads,out);
 }

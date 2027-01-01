@@ -395,12 +395,13 @@ class DesignCombination(_LocalMatrix):
             out = self._distributed()._call(_CROSSPROD, y)
         return out
 
-    def _gram(self, w):
+    def _gram(self, w, op=_GRAM):
+        """Keep the same outer-scale arithmetic for a Gram and its diagonal."""
         if self._outer is None:
-            return self._call(_GRAM, w)
+            return self._call(op, w)
         if self._fold(weights=w):
-            return self._call(_GRAM, _core.scale_product(self._outer, self._outer, w))
-        return self._distributed()._call(_GRAM, w)
+            return self._call(op, _core.scale_product(self._outer, self._outer, w))
+        return self._distributed()._call(op, w)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64): ``s1[:, None] * X1 + s2[:, None] * X2``
@@ -693,58 +694,33 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     return out if transpose else out.swapaxes(-2, -1)
 
 
-def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
-    """Structured cross-product for several safely folded scales."""
-    if not (x.structured and y.structured
-            and _core.can_fold(x._scale, y._scale, None, w)):
-        return None
-    if x._scale is not None or y._scale is not None:
-        one = np.ones(1)
-        w = _core.scale_product(one if x._scale is None else x._scale, one if y._scale is None else y._scale, w)
-    if w is not None:
-        w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
-    return _core.cross(_core_design(x), _core_design(y), w, n_threads())
-
-
 def _full_product(x, y, w, groups=(), *, omit_zero=False):
     """Translate complete products to the same operations as prepared functions."""
-    original = x, y, w
     if isinstance(x, DesignCombination) or isinstance(y, DesignCombination):
         return x._gram(w) if y is None and not groups else _gram_sel(x, None, y, None, w, *groups)
 
-    if y is None and x._scale is not None:
-        if not x._can_fold_scale(weights=w):
-            return _gram_sel(x, None, None, None, w, *groups)
-        w = _core.scale_product(x._scale, x._scale, w)
-        x = x._unscaled()
-    elif y is not None and w is None:
-        if x._scale is None and y._scale is not None:
-            w, y = y._scale, y._unscaled()
-        elif y._scale is None and x._scale is not None:
-            w, x = x._scale, x._unscaled()
+    from ._plan import grouped_product, primitive
 
-    if x._scale is None and (y is None or y._scale is None):
-        from ._plan import grouped_product, primitive
-
-        if y is not None and x._same_base(y):
-            y = None
-        if w is None:
-            op = "gram" if y is None else "cross"
-        else:
-            op = "weighted" if y is None else "mixed"
-        out = primitive(x, op, w, y, groups=groups, omit_zero=omit_zero,
-                        scale_left=original[0]._scale is not None and original[1] is not None)
-        if out is not None:
-            if groups:
-                return grouped_product(out, x.p, x.p if y is None else y.p)
-            return out
-        # Unchecked inputs require the original scales and ordinary NaN semantics.
-        x, y, w = original
-    elif not groups:
-        out = _cross(x, y, w)
-        if out is not None:
-            return out
-    return _gram_sel(x, None, y, None, w, *groups)
+    # A scale on each side changes both input columns. Preserve their
+    # rounding before the reduction, even when the scales are in range.
+    left, right = x._scale, (x if y is None else y)._scale
+    if sum(v is not None for v in (left, right, w)) > 1:
+        return _gram_sel(x, None, y, None, w, *groups)
+    same = y is None or x._same_base(y)
+    weight = left if left is not None else right if right is not None else w
+    a = x if left is None else x._unscaled()
+    b = None
+    if not same:
+        b = y if right is None else y._unscaled()
+    if weight is None:
+        op = "gram" if b is None else "cross"
+    else:
+        op = "weighted" if b is None else "mixed"
+    out = primitive(a, op, weight, b, groups=groups, omit_zero=omit_zero,
+                    scale_left=left is not None and right is None)
+    if out is None:
+        return _gram_sel(x, None, y, None, w, *groups)
+    return grouped_product(out, a.p, a.p if b is None else b.p) if groups else out
 
 
 def _sel_pays(x: Any, na: int, nb: int, w: Any) -> bool:

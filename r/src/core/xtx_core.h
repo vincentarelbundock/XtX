@@ -497,8 +497,6 @@ double xtx_core_min_nonzero(const sctx *S);
    given number on any host.
    ------------------------------------------------------------------------ */
 
-/* G = X' diag(w) X, column-major. NULL weights mean all ones. */
-void xtx_core_struct_gram(const sctx *S, const double *w, int nthreads, double *G);
 /* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
    weights computed on the way: one block or more per call, w[0] the weight of
    row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
@@ -523,10 +521,6 @@ void xtx_row_pass_clear(xtx_row_pass *q, int t);
 void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e);
 void xtx_row_pass_xty(xtx_row_pass *q, int t, xtx_len from, int m, const double *g);
 void xtx_row_pass_end(xtx_row_pass *q, double *g);
-
-/* Moments of X'Y (Y n x K; NULL: a column of ones, K = 1): mom[t] holds
-   L_t * ns_t * K doubles, [L, ns, K], the sums of N[u] Y[, k] by level. */
-void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, double **mom);
 
 /* o = X B (n x K) from per-term tables P[t] = C_t B_t, [L_t, ns_t, K]. */
 void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthreads, double *o);
@@ -597,6 +591,7 @@ typedef struct {
     xtx_len n;
     int p, order, validated; /* same ownership and range contract as xtx_tiles_new */
     const xtx_rows *entries; /* already resolved rows outside the structured range */
+    const struct xtx_jrows *composite; /* scale or combine before reducing */
 } xtx_row_design;
 
 const sctx *xtx_mapped_terms(const sctx *s, int *active);
@@ -737,15 +732,6 @@ int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
 int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
                       int threads, double *prediction, double *product);
 void xtx_core_numeric_block(const sctx *, xtx_len, int, int, double *);
-/* out = X' diag(w) Y (pa x pb) for two designs of the same rows that both pass
-   xtx_core_struct_ok(), w n weights (a product of scales) or NULL,
-   from the sums by cell of the pairs of terms with one on each side; the
-   symmetric product when the two designs are the same arrays.  Returns 0,
-   leaving out alone, when the row entries (xtx_rows_gram_sel()) are the better
-   kernel: tables of more than `cap` doubles, or with many cells per row, or
-   weights out of the bounds of xtx_core_safe_product(). */
-int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, int nthreads, double *out);
-
 /* One mode of a product with a Kronecker product of contrasts: X is l x R,
    A l x ka; o (R x ka) gets sum_a X[a, r] A[a, i] at column i. */
 void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka, double *o);
@@ -808,9 +794,6 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
-/* diag(X'WX) (w NULL: 1), in out (p). */
-void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out);
-
 /* o = the G x p sums of the design's columns within groups, from the
    Q x G cells in xtx_core_group_sums() (M, leading dimension ldm >= Q;
    the rows after those of the terms, the sums of Y, are ignored). */
@@ -852,7 +835,7 @@ int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *v
    the same dimensions (d2 and the scales optional; a scale of length 1 is
    a scalar).  Fill it with xtx_jrows_init(); a plain design is
    (d, NULL, 0, NULL, NULL, 0). */
-typedef struct {
+typedef struct xtx_jrows {
     const xtx_rows *d[2];
     const double *s[2];
     int scalar[2];
@@ -894,8 +877,14 @@ void xtx_rows_quad(const xtx_jrows *, const int *rows, xtx_len n, const double *
                       int nthreads, double *out);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
-void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
-			int nthreads, double *o);
+void xtx_rows_gram_diag(const xtx_jrows *J, const double *w, int nthreads, double *o);
+void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int nthreads, double *o);
+
+/* A worker-local reader for a scaled design or a sum of two designs. */
+typedef struct xtx_jwork xtx_jwork;
+xtx_jwork *xtx_jwork_new(const xtx_jrows *J);
+int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals);
+xtx_row_design xtx_row_view(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);

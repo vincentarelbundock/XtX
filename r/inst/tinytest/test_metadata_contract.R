@@ -166,3 +166,22 @@ local({
     expect_null(run(TRUE))
     expect_identical(as.vector(run(c(TRUE, TRUE))[[1L]]), 3)
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    d <- 2^-27
+    w <- c(1 - d, 1)
+    z <- data.frame(x = c(1 + d, -(1 - d - 2^-53)), b = c(1, 1))
+    for (dense in c(FALSE, TRUE)) {
+        A <- w * (if (dense) design_matrix(as.matrix(z["x"])) else design_matrix(~ 0 + x, z))
+        B <- if (dense) design_matrix(as.matrix(z["b"])) else design_matrix(~ 0 + b, z)
+        expect_identical(as.vector(crossprod(A, w * B)), 2^-53)
+        expect_identical(as.vector(crossprod(w * B, A)), 2^-53)
+        expect_identical(as.vector(crossprod(A, B, weights = w)), 2^-53)
+    }
+    z <- data.frame(x = rep(1, 3L))
+    for (X in list(as.matrix(z), design_matrix(as.matrix(z)), design_matrix(~ 0 + x, z))) {
+        expect_identical(as.vector(gram_diagonal(X, weights = c(1e16, 1, -1e16))), 1)
+    }
+})

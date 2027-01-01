@@ -140,19 +140,6 @@ SEXP build_sctx(sctx *S, SEXP x)
     return variable;
 }
 
-/* X' diag(w) Y of two designs, or NULL when the core prefers the row entries. */
-SEXP xtx_cross(SEXP x, SEXP y, SEXP w, SEXP cap, SEXP threads)
-{
-    sctx A, B;
-    PROTECT(build_sctx(&A, x));
-    PROTECT(build_sctx(&B, y));
-    if (A.n != B.n || (!isNull(w) && (!isReal(w) || XLENGTH(w) != A.n))) error("non-conformable arguments");
-    SEXP out = PROTECT(allocMatrix(REALSXP, A.p, B.p));
-    int ok = xtx_core_cross(&A, &B, isNull(w) ? NULL : REAL_RO(w), asReal(cap), asInteger(threads), REAL(out));
-    UNPROTECT(3);
-    return ok ? out : R_NilValue;
-}
-
 /* Return eligibility for pairs of terms and for individual terms.
    Each owned buffer carries its own scan, even in a partially borrowed
    frame. Passing NULL for reuse bypasses the cache in both directions. */
@@ -240,18 +227,6 @@ SEXP xtx_struct_info(SEXP x)
     return ScalarReal(width);
 }
 
-SEXP xtx_struct_gram(SEXP x, SEXP w_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
-    if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
-    SEXP G = PROTECT(allocMatrix(REALSXP, S.p, S.p));
-    xtx_core_struct_gram(&S, w, asInteger(nthreads_), REAL(G));
-    UNPROTECT(2);
-    return G;
-}
-
 /* A lower bound on the absolute value of every non-zero entry of the
    dense matrix of a plain design (see xtx_core_min_nonzero()). */
 SEXP xtx_min_nonzero(SEXP x)
@@ -302,19 +277,6 @@ SEXP xtx_can_fold(SEXP left, SEXP right, SEXP operand)
     xtx_operand none = {NULL, 0};
     return ScalarLogical(xtx_core_can_fold(fold_input(left), fold_input(right), none, none,
                                             fold_input(operand)));
-}
-
-SEXP xtx_scale_product(SEXP left, SEXP right, SEXP weights)
-{
-    if (isNull(left) || isNull(right)) error("Expected two scales.");
-    xtx_operand a = fold_input(left), b = fold_input(right), w = fold_input(weights);
-    xtx_len n = a.n != 1 ? a.n : b.n != 1 ? b.n : w.v ? w.n : 1;
-    if ((a.n != 1 && a.n != n) || (b.n != 1 && b.n != n) || (w.v && w.n != 1 && w.n != n))
-        error("Inconsistent scale lengths.");
-    SEXP out = PROTECT(allocVector(REALSXP, n));
-    xtx_core_scale_product(a, b, w, n, REAL(out));
-    UNPROTECT(1);
-    return out;
 }
 
 SEXP xtx_safe_product(SEXP x, SEXP scales)
@@ -422,15 +384,4 @@ SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
     int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out));
     UNPROTECT(1);
     return ok ? out : R_NilValue;
-}
-
-SEXP xtx_struct_gram_diag(SEXP x, SEXP w_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    if (w_ != R_NilValue && (!isReal(w_) || XLENGTH(w_) != S.n)) error("non-conformable arguments");
-    SEXP out = PROTECT(allocVector(REALSXP, S.p));
-    xtx_core_gram_diag(&S, w_ == R_NilValue ? NULL : REAL_RO(w_), asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
 }

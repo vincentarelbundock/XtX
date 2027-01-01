@@ -1,6 +1,7 @@
 /* Last resort for cancellation and range loss in a sum of products.
    No wider floating type, FMA, compiler-specific integer or allocator
    is required. Only the final conversion rounds. */
+#include "xtx_core.h"
 #include "xtx_arithmetic.h"
 #include <string.h>
 

@@ -125,16 +125,20 @@ SEXP xtx_symmetric(SEXP V)
 }
 
 /* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
-   columns, w NULL (ones) or one weight per computed row, any values. */
-SEXP xtx_jac_gram_diag(SEXP x, SEXP W, SEXP rows_, SEXP nthreads_)
+   columns, w NULL (ones) or one weight per row, any values. */
+SEXP xtx_jac_gram_diag(SEXP x, SEXP W, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x));
-    R_xlen_t n = nrows_of(rows_, R.J.n);
+    int dense = isReal(x) && isMatrix(x);
+    PROTECT(dense ? x : build_jac(&R, x));
+    xtx_len n = dense ? nrows(x) : R.J.n;
+    int p = dense ? ncols(x) : R.J.p;
+    if (dense && (n < 0 || p < 0 || XLENGTH(x) != (R_xlen_t)n * p)) error("Invalid dense matrix.");
+    if (!isNull(W) && (!isReal(W) || XLENGTH(W) != n)) error("internal error: one weight per row");
     const double *w = isNull(W) ? NULL : REAL_RO(W);
-    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
-    SEXP out = PROTECT(allocVector(REALSXP, R.J.p));
-    xtx_rows_gram_diag(&R.J, rows_ptr(rows_), n, w, asInteger(nthreads_), REAL(out));
+    SEXP out = PROTECT(allocVector(REALSXP, p));
+    if (dense) xtx_dense_gram_diag(REAL_RO(x), n, p, w, asInteger(nthreads_), REAL(out));
+    else xtx_rows_gram_diag(&R.J, w, asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
 }

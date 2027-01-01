@@ -87,7 +87,7 @@ local({
     W <- design_matrix(y ~ x + f, dw)
     K <- c(1, 2, 100, 2, ncol(W))
     ww <- runif(m)
-    expect_true(XtX:::xtx_sel_pays(W, NULL, length(K), length(K), ww))
+    expect_true(XtX:::xtx_sel_pays(W, NULL, length(K), length(K)))
     XK <- as.matrix(W[, K])
     expect_identical(crossprod(W[, K], weights = ww), crossprod(W[, K], ww * W[, K]))
     near(crossprod(W[, K], weights = ww), crossprod(XK, ww * XK))
@@ -132,8 +132,10 @@ near(G, crossprod(Xc, w * Xc))
 near(G, crossprod(Jc, w * Jc), 1e-12)
 expect_true(isSymmetric(G))
 expect_identical(crossprod(Jc, Jc, weights = w), G)
-fold <- XtX:::xtx_gram_weights(Jc, NULL, w)
-expect_true(is.null(fold$y) && identical(fold$w, w))
+## Distributing the explicit weight over the two terms would overflow.
+half <- design_matrix(~ 0 + x, data.frame(x = .5))
+expect_identical(as.vector(crossprod(2 * half - half, weights = .Machine$double.xmax)),
+                 .Machine$double.xmax / 4)
 near(crossprod(Jc[, I], Jc[, J], weights = w), crossprod(Xc[, I], w * Xc[, J]))
 near(crossprod(Jc[, I], weights = w), crossprod(Xc[, I], w * Xc[, I]))
 near(crossprod(Jc, weights = w, by = gr), blocks(Xc, Xc, d$g, w))
@@ -211,8 +213,9 @@ for (obj in list(list(D, X), list(Jc, Xc), list(Dd, X))) {
     expect_true(same_numbers(Gn, ref))
     expect_identical(Gn, crossprod(obj[[1L]], wn * obj[[1L]]))
 }
-## (outside the safe range of a scale, a combination takes the route)
-expect_false(is.null(XtX:::xtx_gram_weights(Jc, NULL, wn)$y))
+## Check the missing payload of both explicit operands, too.
+expect_identical(unname(is.nan(crossprod(Jc, Jc, weights = wn))),
+                 unname(is.nan(crossprod(Xc, wn * Xc))))
 expect_error(crossprod(D, weights = w[-1]), "one value per row of `x`: 300, not 299")
 expect_error(crossprod(D, weights = 2), "one value per row of `x`: 300, not 1")
 expect_error(crossprod(D, weights = cbind(w, w)), "must be a numeric vector")

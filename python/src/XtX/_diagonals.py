@@ -2,8 +2,8 @@
 
 In memory it goes through the row kernels of the C core (core/rows.c, shared with R): the entries of each row of a
 design, or of the joint row of a combination (the two rows added before any product), are listed and multiplied, so
-that nothing of size n x p or p x p is formed. A plain numeric matrix takes the dense computation; a column subset
-that of its parent, at its columns.
+that no p x p product is formed. A numeric matrix enters as one term. A column subset takes its parent's result
+at its columns.
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     variable at the level; for other contrasts, their values), and the row's weight times each entry squared is
     added to its column. A design with scaled rows, ``s * D``, gives the squares of the scaled entries (weights
     ``s**2 w``); a :class:`DesignCombination`, ``D1 - D0``, those of its rows, added before they are squared; a
-    :class:`DesignColumns`, its parent's values at the columns; a numeric matrix, the dense computation. Weights can
+    :class:`DesignColumns`, its parent's values at the columns. A numeric matrix enters as one term. Weights can
     be negative or zero, and a result is then not necessarily positive. ``w x**2`` is formed without an intermediate
-    overflow or underflow where it is representable, as in ``crossprod(weights=)``; NaN and Inf give those of the
+    overflow or underflow where it is representable, as in ``X.T @ (w[:, None] * X)``. NaN and Inf give those of the
     dense computation (a non-finite weight meets the zeros of its row).
 
     Remote designs: one scan, the sums by cell of the factors of each term of ``w`` times the squared product of its
@@ -54,35 +54,13 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         X = floats(np.asanyarray(x), "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
-        w = _as_weights(weights, X.shape[0])
-        return np.sum(X * X if w is None else X * (w[:, None] * X), axis=0)
+        x = Design(dense=X)
     w = _as_weights(weights, x.n)
     if x.p == 0:
         return np.zeros(0)
-    if isinstance(x, DesignCombination) and x._outer is not None:
-        if x._fold(weights=w):
-            w = _core.scale_product(x._outer, x._outer, w)
-            x = DesignCombination(list(x._parts), _checked=True)
-        else:
-            x = x._distributed()
-    if isinstance(x, Design):
-        out = _struct_gram_diag(x, w)
-        if out is not None:
-            return out
+    if isinstance(x, DesignCombination):
+        return x._gram(w, _GRAM_DIAG)
     return _core.rows(_GRAM_DIAG, _jspec(x, None), w, None, 1, n_threads())
-
-
-def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
-    """The sums of s^2 w N^2 by cell, N the numeric product of a term, then the squared contrasts (in the core); None
-    when a variable, a scale or a weight is out of its bounds (as for X'y), or a sum is not finite."""
-    if x._structure is None or not x._verdict() or not _core.can_fold(x._scale, None, None, None, w):
-        return None
-    if x._scale is not None:
-        w = _core.scale_product(x._scale, x._scale, w)
-    if w is not None:
-        w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
-    out = _core.gram_diag(x._unscaled()._core_design(), w, n_threads())
-    return out if _core.all_finite(out) else None
 
 
 def _remote_gram_diag(D: Any, w: Any, scale: Any) -> np.ndarray:

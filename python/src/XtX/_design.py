@@ -673,9 +673,9 @@ class Design(_LocalMatrix):
                 out += X.T @ y[i0:i1]
         return out
 
-    def _can_fold_scale(self, operand=None, *, weights=None, sums=False):
+    def _can_fold_scale(self, operand=None, *, sums=False):
         """Only regroup products when all factors are in the core's safe range."""
-        return (self._verdict() if sums else self.structured) and _core.can_fold(self._scale, None, None, weights, operand)
+        return (self._verdict() if sums else self.structured) and _core.can_fold(self._scale, None, None, None, operand)
 
     def _matmul(self, b: np.ndarray) -> np.ndarray:
         if self._dense is not None and self._scale is None:

@@ -19,21 +19,20 @@ kernels <- list(
     struct_ok = function(x) .Call(ns$C_xtx_struct_ok, x, 1e6, NULL),
     struct_info = function(x) .Call(ns$C_xtx_struct_info, x),
     gsum_fits = function(x) .Call(ns$C_xtx_gsum_fits, x, 2L),
-    struct_gram = function(x) .Call(ns$C_xtx_struct_gram, x, w, 1L),
-    struct_gram_diag = function(x) .Call(ns$C_xtx_struct_gram_diag, x, w, 1L),
     min_nonzero = function(x) .Call(ns$C_xtx_min_nonzero, x),
     xty = function(x) .Call(ns$C_xtx_contract_xty, x, w, 1L),
     mult = function(x) .Call(ns$C_xtx_contract_mult, x, V, 1L),
     quad = function(x) .Call(ns$C_xtx_contract_quad, x, V, 1e6, 1L),
     quad_sparse = function(x) .Call(ns$C_xtx_contract_quad_sparse, x),
     fe_gsum = function(x) .Call(ns$C_xtx_fe_struct_gsum, x, w, list(codes), 2L, 1L),
-    cross = function(x) .Call(ns$C_xtx_cross, D, x, w, 1e6, 1L),
     gop_plan = function(x) .Call(ns$C_xtx_gop_plan, x, p, 2L),
     row_groups = function(x) .Call(ns$C_xtx_row_groups, list(design = x)),
     patterns = function(x) .Call(ns$C_xtx_c_patterns_add, .Call(ns$C_xtx_c_patterns_new), x, list(), list(), 100L, NULL, NULL),
     jac_mult = function(x) .Call(ns$C_xtx_jac_mult, x, V, NULL, 1L),
     jac_crossprod = function(x) .Call(ns$C_xtx_jac_crossprod, x, matrix(w), NULL, 1L, NULL, 1L),
-    jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, w, NULL, 1L),
+    jac_gram_diag = function(x) .Call(ns$C_xtx_jac_gram_diag, x, w, 1L),
+    gram = function(x) .Call(ns$C_xtx_jac_gram_sel, x, NULL, NULL, NULL, w, NULL, NULL, 1L, 1L),
+    cross = function(x) .Call(ns$C_xtx_jac_gram_sel, D, x, NULL, NULL, w, NULL, NULL, 1L, 1L),
     jac_gram_mult = function(x) .Call(ns$C_xtx_jac_gram_mult, x, w, V, 1L),
     jac_sparse = function(x) .Call(ns$C_xtx_jac_sparse, x, 1L),
     jac_dense = function(x) .Call(ns$C_xtx_jac_dense, x, 1L),
@@ -80,7 +79,8 @@ expect_true(all(c("xnames", "assign", "contr1", "contr2", "nVar", "nterms", "cou
 # (NULL: a matrix without terms, or the same design again; patterns of a matrix)
 ## (the rows are compared by their codes, whatever column a map gives them)
 allowed <- list(
-    gop_plan = "null", gram_sel2 = "null", patterns = c("matrix", "map out of its columns"),
+    gop_plan = "null", cross = "null", gram_sel2 = "null", jac_gram_diag = "matrix",
+    patterns = c("matrix", "map out of its columns"),
     row_groups = "map out of its columns"
 )
 for (k in names(kernels)) {
