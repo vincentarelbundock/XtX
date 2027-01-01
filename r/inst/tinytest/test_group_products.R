@@ -44,4 +44,20 @@ local({
         expect_identical(is.nan(got), is.nan(want))
         expect_identical(crossprod(g, D[, c(2, 1, 2)]), want[, c(2, 1, 2)])
     }
+
+    ## (1 + e) * (1 - e) rounds to one before summation. The other
+    ## group needs compensation to recover the unit between a and -a.
+    e <- 2^-27
+    w <- c(1 - e, 1, 1, 1, 1)
+    key <- c(20L, 20L, 10L, 10L, 10L)
+    M <- cbind(x = c(1 + e, -1, a, 1, -a), y = c(NaN, 1, 1, 2, 3), z = c(0, 1, NA_real_, 2, 3))
+    g <- design_groups(M, data.frame(key), levels = data.frame(key = c(20L, 30L, 10L)))
+    total <- rbind(c(0, NaN, 1), c(0, 0, 0), c(1, 6, NA_real_))
+    dimnames(total) <- list(c("20", "30", "10"), colnames(M))
+    avg <- total / c(2 - e, 0, 3)
+    expect_identical(design_statistic(M, "sum", by = g, weights = w), total)
+    got <- design_statistic(M, "mean", by = g, weights = w)
+    expect_identical(got, avg)
+    expect_identical(is.nan(got), is.nan(avg))
+    expect_identical(design_statistic(M, "mean", by = key, weights = w), avg[c(3L, 1L), ])
 })

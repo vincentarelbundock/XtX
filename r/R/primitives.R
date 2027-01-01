@@ -1381,8 +1381,7 @@ xtx_ct_matrix <- function(ct, nr, nc) {
 xtx_checked_group_transpose <- function(x, group) {
     design <- inherits(x, c("xtx_matrix", "xtx_sub"))
     if (!design || (!xtx_is_sub(x) && !xtx_is_comb(x))) {
-        by <- list(codes = group$codes, keys = seq_len(group$G))
-        S <- xtx_primitive(x, "transpose", 1, by = by)
+        S <- xtx_primitive(x, "transpose", 1, by = group)
         if (!is.null(S)) {
             if (nrow(S) == 1L || ncol(S) == 1L) return(S)
             dim(S) <- rev(dim(S))
@@ -1397,47 +1396,48 @@ xtx_checked_group_transpose <- function(x, group) {
     NULL
 }
 
-## Apply weights before summation so each entry rounds as in x * w.
-## Weighted raw matrices need at most one temporary column at a time.
-xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
-    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
-    block <- design || (is.matrix(x) && ncol(x) != 1L)
-    if (design) {
-        x <- xtx_p_scale(x, weights)
-        if (is.null(group) && jac_kernel_ok(as_jac(xtx_unsub(x)))) return(xtx_col_sums(x))
-        weights <- NULL
-    } else if (!block) {
-        if (!is.null(weights)) x <- x * weights
-        if (!is.double(x)) storage.mode(x) <- "double"
-        weights <- NULL
-    }
-    S <- if (!is.null(group)) {
-        if (is.null(weights)) xtx_checked_group_transpose(x, group)
-    } else if (!block) xtx_primitive(x, "transpose", 1)
+## Preserve R's NA versus NaN payloads only where needed. Never
+## replace a checked finite neighbour with an ordered group sum.
+xtx_checked_sum_column <- function(x, group) {
+    if (!is.double(x)) storage.mode(x) <- "double"
+    S <- xtx_primitive(x, "transpose", 1, by = group)
     if (!is.null(S) && !anyNA(S)) return(S)
-
-    ## Preserve R's NA versus NaN payloads only where needed. Never
-    ## replace a checked finite neighbour with an ordered group sum.
-    if (block) {
-        out <- S %||% matrix(0, group$G %||% 1L, ncol(x))
-        for (j in seq_len(ncol(x))) {
-            if (!is.null(S) && !anyNA(S[, j])) next
-            column <- if (design) xtx_p_columns(x, j) else x[, j]
-            if (is.null(S)) {
-                out[, j] <- xtx_p_checked_sums(column, group, weights)
-            } else {
-                bad <- is.na(S[, j])
-                out[bad, j] <- xtx_p_groupsum(column, group)[bad, 1L]
-            }
-        }
-        if (!is.null(group)) return(out)
-        return(stats::setNames(out[1L, ], colnames(x)))
-    }
     host <- if (!is.null(group)) xtx_p_groupsum(x, group) else if (is.matrix(x)) colSums(x) else sum(x)
     if (is.null(S)) return(host)
     bad <- is.na(S)
     S[bad] <- host[bad]
     S
+}
+
+## Reuse one membership descriptor across columns. Multiply a fresh
+## slice before binding it so R can reuse its storage. Each entry must
+## round as in x * w before the checked sum.
+xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
+    if (!is.null(group)) group$keys <- seq_len(group$G)
+    design <- inherits(x, c("xtx_matrix", "xtx_sub"))
+    if (design) {
+        x <- xtx_p_scale(x, weights)
+        if (is.null(group) && jac_kernel_ok(as_jac(xtx_unsub(x)))) return(xtx_col_sums(x))
+        weights <- NULL
+    } else if (!is.matrix(x) || ncol(x) == 1L) {
+        return(xtx_checked_sum_column(if (is.null(weights)) x else x * weights, group))
+    }
+    S <- if (!is.null(group) && is.null(weights)) xtx_checked_group_transpose(x, group)
+    if (!is.null(S) && !anyNA(S)) return(S)
+    out <- S %||% matrix(0, group$G %||% 1L, ncol(x))
+    for (j in seq_len(ncol(x))) {
+        if (!is.null(weights)) {
+            out[, j] <- xtx_checked_sum_column(x[, j] * weights, group)
+        } else if (is.null(S)) {
+            out[, j] <- xtx_checked_sum_column(if (design) xtx_p_columns(x, j) else x[, j], group)
+        } else if (anyNA(S[, j])) {
+            column <- if (design) xtx_p_columns(x, j) else x[, j]
+            bad <- is.na(S[, j])
+            out[bad, j] <- xtx_p_groupsum(column, group)[bad, 1L]
+        }
+    }
+    if (!is.null(group)) return(out)
+    stats::setNames(out[1L, ], colnames(x))
 }
 
 ## One or several groupings share the same row semantics. Only plain
