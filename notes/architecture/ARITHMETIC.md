@@ -209,7 +209,13 @@ coefficients first can erase a small residual before scaling.
 For dense and mapped projections the column loop tracks the absolute
 contributions in a sum M alongside each answer. A general row of explicit
 entries uses the compensated reduction above, with the number of entries
-as n. For a dense or mapped row with k terms the estimate is
+as n. A local projection of selected columns reads each requested position
+separately. With three copies of a column and coefficients 2⁶⁰, 1, −2⁶⁰,
+rounding a sum of coefficients before prediction could lose the entire
+column. The row reader also restores the selected order for ordinary
+arithmetic with nonfinite operands.
+
+For a dense or mapped row with k terms the estimate is
 `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers the possible
 sum of individually underflowing products. A conventional binary64 dot
 has at most k + 2 rounding steps on each contribution. In the region
@@ -230,9 +236,9 @@ binary64 scaling shortcut.
 
 The estimate uses the maximum number of rounding steps along any
 contribution's path. For a single dense product allow n + 2. In a
-weighted Gram each strip of a row tile starts from zero (`beta = 0`
-in DGEMM). Even a column that loses range during packing is recomputed
-from its original operands into a fresh tile sum. For m rows per tile
+weighted Gram or a row-tiled rectangular product each partial sum
+starts from zero (`beta = 0` in DGEMM). Even a column that loses range
+during packing is recomputed from its original operands into a fresh tile sum. For m rows per tile
 and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
 more for combining them. This counts both worker-local and final merges,
 since adding a first tile to zero is exact. Updating the same accumulator
@@ -240,9 +246,13 @@ with `beta = 1` would not establish that bound. The weighted path allows
 n times the smallest normal value for possible underflow. Unweighted
 BLAS products rely on range checks before multiplication.
 
-For 20,000 rows and 128 columns, m = 500 and b = 40. The longest path
-uses at most 541 rounding steps. The column norms and the acceptance
-test are unchanged.
+For a weighted Gram with 20,000 rows and 128 columns, m = 500 and b = 40.
+The longest path uses at most 541 rounding steps. For a 20,000-row
+rectangle with 512 × 8 outputs, the same panel budget permits 126 rows
+at a time across both inputs. The 159 partial sums give at most 286
+rounding steps in place of 20,002. When a fresh partial result would
+exceed the BLAS panel budget, the rectangular product retains the full
+length estimate. Neither change relaxes the acceptance test.
 
 This bound is **conditional on the BLAS implementation**. It assumes
 ordinary binary64 dot products or fused multiply-adds with no more
