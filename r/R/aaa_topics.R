@@ -150,9 +150,10 @@
 #' the columns follow the supplied order.
 #'
 #' `as(x, "CsparseMatrix")` or `as(x, "dgCMatrix")` builds a general
-#' column-compressed sparse matrix from each row's nonzero entries,
-#' without forming the dense matrix. Conversion keeps `NA` and `NaN`
-#' and drops exact zeros, losing the sign of `-0`.
+#' column-compressed sparse matrix. Supported term layouts emit the
+#' nonzero entries directly. Other layouts can require a dense matrix.
+#' Conversion keeps `NA` and `NaN` and drops exact zeros, losing the
+#' sign of `-0`.
 #' [Matrix::sparse.model.matrix()] has its own rules for contrasts
 #' and column names.
 #'

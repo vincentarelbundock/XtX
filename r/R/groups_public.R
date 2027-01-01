@@ -23,8 +23,8 @@
 #'
 #' * `design_statistic(x, "sum", by = g)`, or `crossprod(g, x)`: the sums of
 #'   the columns of `x` (a design, without forming it, or columns) within
-#'   each group, a `G x k` matrix. Rounding can differ in memory when large
-#'   terms cancel. Use `"mean"` for means.
+#'   each group, a `G x k` matrix. Both calls use the same accuracy
+#'   checks on local sums. Use `"mean"` for means.
 #' * `g %*% values`: the value of its group in each row. The within
 #'   (demeaning) transformation of a column is
 #'   `y - g %*% design_statistic(y, "mean", by = g)`.
@@ -91,8 +91,9 @@
 #' `l` is `g$levels[l, ]`. The rows of `design_statistic(x, "sum", by = g)`
 #' are named by the levels for a key of one variable (unnamed for several),
 #' and its columns by the columns of the design (or of a matrix, or the
-#' names of a list of columns). Both backends give the same values, up to
-#' rounding of the sums.
+#' names of a list of columns). Database engines choose how to add values.
+#' When large terms cancel, a database can lose a contribution that the
+#' local checks recover.
 #'
 #' Keep the remote source unchanged and its connection open. By default,
 #' construction records the key. The first request for levels, codes or

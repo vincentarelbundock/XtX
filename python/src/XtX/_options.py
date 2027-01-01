@@ -88,8 +88,10 @@ def options(**kwargs: Any) -> dict[str, Any]:
         ``OMP_NUM_THREADS`` is set, XtX uses the larger of that setting and
         OpenMP's configured team size. ``OMP_THREAD_LIMIT`` caps both.
         Without OpenMP or in a forked process, XtX uses one thread.
-        ``XtX.options()["threads"]`` is the number in use. Results are the
-        same for a given number of threads, whatever the machine.
+        ``XtX.options()["threads"]`` is the number in use. Local sums and
+        products repeat for the same inputs, representation, build,
+        hardware, numerical libraries and thread settings. Changing any
+        of these can change rounding.
 
         Sibling hardware threads can share a core. In a restricted job, set the
         BLAS thread limit separately before starting Python. While several

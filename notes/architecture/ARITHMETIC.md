@@ -7,7 +7,7 @@ Within the [operation contracts](CONTRACTS.md), the unit of accuracy is **one ou
 be the exact real sum for the finite binary64 values supplied to this
 operation. Either factor, or the weight, can be one. A group limits
 the rows in the sum. A projection takes its sum over columns. An
-implicit zero must have the same meaning as an explicitly stored zero.
+implicit design zero must have the same meaning as an explicitly stored zero.
 
 The working target is relative error at most `sqrt(DBL_EPSILON)`
 (2⁻²⁶, about 1.49 × 10⁻⁸) for normal results. This extends the existing

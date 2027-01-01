@@ -338,10 +338,14 @@ class _LocalMatrix(MatrixProtocol):
         return a, index
 
     def __mul__(self, s: Any) -> Any:
-        """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
-        or one value per row. Every product (``D @ B``, ``D.T @ Y``,
-        ``crossprod``, sums, ...) is that of the scaled matrix, computed
-        without forming it. Successive scales apply in order and survive ``D[i]``."""
+        """Scale each row of ``D`` by a scalar or its own value in ``s``.
+
+        Successive scales apply in order and survive ``D[i]``. Predictions,
+        sums and scores use the rounded entries. In a product of two
+        designs an unpaired final scale can serve as a separate weight.
+        For example, ``D.T @ (s[:, None] * D)`` can retain a product residual
+        that would be lost by rounding the scaled entry first.
+        """
         return self._scaled(s)
 
     __rmul__ = __mul__
@@ -704,7 +708,7 @@ class Design(_LocalMatrix):
         return F.ModelMatrix(m, spec=spec)
 
     def to_sparse(self, format: str = "csc") -> Any:
-        """The matrix as a SciPy sparse matrix, without forming the dense one.
+        """Convert the design to a SciPy sparse matrix.
 
         Parameters
         ----------
@@ -720,10 +724,10 @@ class Design(_LocalMatrix):
             finite values, signed infinities and NaNs are stored explicitly.
             A row scale (``s * D``)
             is applied. The indices are int32, or int64 when the rows or the
-            stored entries exceed the int32 range. A structured design is
-            never formed densely; a design made
-            from a numeric matrix, or scaled by non-finite values, goes
-            through its dense matrix.
+            stored entries exceed the int32 range. Structured designs
+            with finite scales emit sparse entries directly. A nonfinite
+            scale must also multiply implicit zeros. Such scales and
+            scaled numeric matrices use dense blocks of rows.
 
         See Also
         --------

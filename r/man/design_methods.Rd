@@ -477,9 +477,10 @@ described in \code{\link[=design_matrix]{design_matrix()}}. For \code{\link[=des
 the columns follow the supplied order.
 
 \code{as(x, "CsparseMatrix")} or \code{as(x, "dgCMatrix")} builds a general
-column-compressed sparse matrix from each row's nonzero entries,
-without forming the dense matrix. Conversion keeps \code{NA} and \code{NaN}
-and drops exact zeros, losing the sign of \code{-0}.
+column-compressed sparse matrix. Supported term layouts emit the
+nonzero entries directly. Other layouts can require a dense matrix.
+Conversion keeps \code{NA} and \code{NaN} and drops exact zeros, losing the
+sign of \code{-0}.
 \code{\link[Matrix:sparse.model.matrix]{Matrix::sparse.model.matrix()}} has its own rules for contrasts
 and column names.
 }

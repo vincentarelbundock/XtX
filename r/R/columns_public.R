@@ -134,8 +134,8 @@ xtx_summary_aggregates <- function(args, what) {
 #'
 #' Remote values are doubles: a logical remote column (a comparison) sums
 #' to a double, where base R gives an integer, and `as.vector()` returns it
-#' as 0 and 1. Sums over many rows can differ from R's in the last bits
-#' (the database adds in another order, and R in extended precision);
+#' as 0 and 1. The database chooses how to accumulate values.
+#' Cancellation can cause substantial differences from a local sum.
 #' `gamma()` and `lgamma()` follow R at their edges (zero, the negative
 #' integers, infinite and very large or small arguments) and use the C
 #' library elsewhere, R its own code (equal to rounding).

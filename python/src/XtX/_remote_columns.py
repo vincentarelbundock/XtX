@@ -447,8 +447,9 @@ class RemoteColumn:
         ``axis`` None or 0 runs one query over the rows of the design, at each call (nothing is cached).  The
         rules are numpy's on the values that :meth:`to_numpy` reads (SQL NULL read as NaN): a NULL or NaN makes
         the sum NaN (``np.sum``, not ``np.nansum``), as do ``inf`` and ``-inf`` together; no row gives 0.  A
-        Boolean column sums to the number of rows where it holds (an integer).  The database adds in its own
-        order: the last bits can differ from numpy's.
+        Boolean column sums to the number of rows where it holds (an integer).
+        The database chooses how to accumulate values. Cancellation can
+        cause substantial differences from a local sum.
 
         Examples
         --------

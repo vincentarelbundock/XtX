@@ -85,8 +85,8 @@ for its groups. The operators of base R work directly on the codes.
 \itemize{
 \item \code{design_statistic(x, "sum", by = g)}, or \code{crossprod(g, x)}: the sums of
 the columns of \code{x} (a design, without forming it, or columns) within
-each group, a \verb{G x k} matrix. Rounding can differ in memory when large
-terms cancel. Use \code{"mean"} for means.
+each group, a \verb{G x k} matrix. Both calls use the same accuracy
+checks on local sums. Use \code{"mean"} for means.
 \item \code{g \%*\% values}: the value of its group in each row. The within
 (demeaning) transformation of a column is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
@@ -161,8 +161,9 @@ Results with one row per group are in code order: row
 \code{l} is \code{g$levels[l, ]}. The rows of \code{design_statistic(x, "sum", by = g)}
 are named by the levels for a key of one variable (unnamed for several),
 and its columns by the columns of the design (or of a matrix, or the
-names of a list of columns). Both backends give the same values, up to
-rounding of the sums.
+names of a list of columns). Database engines choose how to add values.
+When large terms cancel, a database can lose a contribution that the
+local checks recover.
 
 Keep the remote source unchanged and its connection open. By default,
 construction records the key. The first request for levels, codes or
