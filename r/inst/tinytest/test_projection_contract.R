@@ -43,3 +43,38 @@ local({
     A <- matrix(c(h, 1, -h), 1L)
     expect_identical(design_matrix(A) %*% rep(1, 3L), A %*% rep(1, 3L))
 })
+
+local({
+    old <- options(xtx.threads = 1L, matprod = "default", xtx.structured = TRUE)
+    on.exit(options(old))
+
+    ## The first and penultimate rows cancel opposite overflowing products.
+    ## The last row has a true overflow. Two half-quanta still sum to q.
+    n <- 8195L
+    q <- 2^-1074
+    m <- .Machine$double.xmax
+    A <- matrix(c(0, 0, 1, 0, 0), n, 5L, byrow = TRUE)
+    A[1L, ] <- A[n-1L, ] <- c(2, 2, 0, .5, .5)
+    A[n, ] <- c(2, 0, 0, .5, .5)
+    X <- design_matrix(A)
+    B <- cbind(c(1, 1, 1, 0, 0), c(m, -m, 1, 2, 0), c(0, 0, 1, q, q))
+    want <- matrix(1, n, 3L)
+    want[1L, ] <- want[n-1L, ] <- c(4, 1, q)
+    want[n, ] <- c(2, Inf, q)
+
+    ## A late infinite response also meets an implicit zero. Finite
+    ## responses on both sides must retain their own cancellation residuals.
+    D <- design_matrix(~ 0 + f, data.frame(f = gl(2, 3)))
+    j <- as.double(seq_len(131L))
+    Y <- rbind(2^100, j, -2^100, -2^100, -j, 2^100)
+    Y[1L, 130L] <- Inf
+    scores <- rbind(j, -j)
+    scores[, 130L] <- c(Inf, NaN)
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        expect_identical(unname(X %*% B), want)
+        got <- unname(crossprod(D, Y))
+        expect_identical(got, unname(scores))
+        expect_true(is.nan(got[2L, 130L]))
+    }
+})

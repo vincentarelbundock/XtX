@@ -140,3 +140,39 @@ def test_exceptional_projection_follows_selected_order():
     X = XtX.from_array(np.array([[-M, np.inf, -M], [-1., 2., 5.]]))
     for D in (X, np.ones(2) * X):
         same(D[:, [0, 2, 1]] @ np.ones(3), np.array([np.nan, 6.]))
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_mixed_range_projection_including_final_rows(threads):
+    XtX.options(threads=threads)
+    # The first and penultimate rows cancel opposite overflowing products.
+    # The last row has a true overflow. Two half-quanta still sum to q.
+    n, q, m = 8195, 2.**-1074, np.finfo(float).max
+    A = np.zeros((n, 5), order="F")
+    A[:, 2] = 1.
+    A[[0, -2]] = [2., 2., 0., .5, .5]
+    A[-1] = [2., 0., 0., .5, .5]
+    B = np.array([[1., 1., 1., 0., 0.], [m, -m, 1., 2., 0.], [0., 0., 1., q, q]]).T
+    want = np.ones((n, 3))
+    want[[0, -2]] = [4., 1., q]
+    want[-1] = [2., np.inf, q]
+    same(XtX.from_array(A) @ B, want)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_late_nonfinite_response_preserves_other_scores(threads):
+    XtX.options(threads=threads)
+    # Infinity meets an implicit zero. Finite responses on both sides
+    # must retain their own cancellation residuals.
+    codes = np.repeat([0, 1], 3)
+    X = XtX.from_blocks([dict(names=["a", "b"], codes=codes)], n=len(codes))
+    j = np.arange(1., 132.)
+    Y = np.empty((6, len(j)), order="F")
+    Y[[0, 5]] = 2.**100
+    Y[[2, 3]] = -2.**100
+    Y[1], Y[4] = j, -j
+    Y[0, 129] = np.inf
+    want = np.stack((j, -j))
+    want[:, 129] = [np.inf, np.nan]
+    with np.errstate(invalid="ignore"):
+        same(X.T @ Y, want)
