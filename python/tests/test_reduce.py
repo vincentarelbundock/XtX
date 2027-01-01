@@ -151,6 +151,20 @@ def test_compress(source, data):
     np.testing.assert_array_equal(b["counts"], np.full(39, 20.0))
 
 
+def test_compress_batches_preserves_shared_encodings_and_numeric_order():
+    x = np.array([1., 2., 1., 2., 2., 2., 1., 2.])
+    d = pd.DataFrame(dict(g=pd.Categorical(list("aaaabbaa"), categories=list("abc")),
+                          h=list("uuuuvvuu"), x=x, z=3 - x), copy=False)
+    D = design_matrix("0 + g + h + g:h + x + z", d)
+    expected = np.asarray(D)[[0, 1, 4]]
+    batches = XtX.from_batches(D, reader(d, 4), n_chunks=2)
+    out = XtX.design_reduce(batches, compress=True)
+    x[:] = 0.
+    assert out["x"]._owns_storage()
+    np.testing.assert_array_equal(np.asarray(out["x"]), expected)
+    np.testing.assert_array_equal(out["counts"], [3, 3, 2])
+
+
 def test_compress_gives_up_without_a_second_pass(data):
     read, calls = reader(data, 13), {"read": 0, "stats": 0}
 
