@@ -338,6 +338,7 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
     if (inherits(g, "xtx_groups")) {
         remote <- inherits(g$design, "xtx_remote")
         if (remote && !xtx_is_any_design(x)) {
+            if (!is.null(weights)) stop("Cannot mix local and remote groupings.", call. = FALSE)
             return(as.matrix(xtx_group_stat(g, "sum", xtx_groups_key(g), xtx_groups_col(x, g, "x"), NULL, xtx_groups_colnames(x))))
         }
         if (!remote) xtx_groups_check(g, "by")
@@ -348,6 +349,9 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
         } else {
             cn <- xtx_groups_colnames(x)
             x <- xtx_groups_col(x, g, "x")
+            if (!is.null(weights)) {
+                weights <- xtx_stat_memory_weights(xtx_groups_col(weights, g, "weights"), g$n)
+            }
         }
         group <- xtx_groups_codes(g)
     } else {

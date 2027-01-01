@@ -222,7 +222,7 @@ xtx_stat_grouped_column <- function(x, by) {
         return(NULL)
     }
     g <- if (is.list(by) && is.null(oldClass(by))) Find(function(gi) inherits(gi, "xtx_groups"), by) else by
-    if (inherits(g, "xtx_groups")) {
+    if (inherits(g, "xtx_groups") && inherits(g$design, "xtx_remote")) {
         x <- xtx_groups_col(x, g, "x")
     }
     if (xtx_is_column(x)) x
@@ -333,12 +333,17 @@ xtx_stat_weighted <- function(x, stat, by, w) {
             return(xtx_remote_colsums(x, by, stat == "mean", weights = w))
         }
     } else {
-        cn <- xtx_groups_colnames(x)
         g <- if (inherits(by, "xtx_groups")) {
             by
         } else if (is.list(by) && is.null(oldClass(by))) {
             Find(function(gi) inherits(gi, "xtx_groups"), by)
         }
+        ## Local groupings can have different row orders. Resolve the
+        ## columns of each design after removing repeated groupings.
+        if (!is.null(g) && !inherits(g$design, "xtx_remote")) {
+            return(xtx_group_sums(x, by, mean = stat == "mean", weights = w))
+        }
+        cn <- xtx_groups_colnames(x)
         if (!is.null(g)) {
             x <- xtx_groups_col(x, g, "x")
             w <- xtx_groups_col(w, g, "weights")
@@ -348,9 +353,6 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         }
         if (xtx_ncols(w) != 1L) {
             stop("`weights` must be one column.", call. = FALSE)
-        }
-        if (is.matrix(w)) {
-            w <- w[, 1L]
         }
     }
     if (!inherits(x, "xtx_remote") && !xtx_is_column(x)) {

@@ -67,3 +67,30 @@ local({
     expect_identical(is.nan(got), is.nan(avg))
     expect_identical(design_statistic(M, "mean", by = key, weights = w), avg[c(3L, 1L), ])
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    d <- data.frame(k = c(1, 1, 2, 2), x = c(1, 2, 4, 8), w = c(1, 3, 2, 6))
+    X <- design_matrix(~ k + x + w, d)
+    g <- design_groups(X, "k")
+    h <- design_groups(X[4:1, ], "k")
+    sets <- list(first = g, reversed = h, again = g)
+    expected <- function(values) {
+        m <- matrix(values, 2L, 1L, dimnames = list(c("1", "2"), "x"))
+        list(first = m, reversed = m, again = m)
+    }
+
+    ## Names follow the grouping's own design, including its row order.
+    for (w in list(NULL, 1, rep(1, 4))) {
+        expect_identical(design_statistic("x", "sum", sets, w), expected(c(3, 12)))
+    }
+    expect_identical(design_statistic("x", "sum", sets, "w"), expected(c(7, 56)))
+    expect_identical(design_statistic("x", "mean", sets, "w"), expected(c(7 / 4, 7)))
+
+    ## Explicit values keep their positions even if the other input is named.
+    num <- design_statistic("x", "sum", sets, matrix(d$w))
+    expect_identical(as.vector(num$reversed), c(10, 20))
+    num <- design_statistic(d$x, "sum", sets, "w")
+    expect_identical(as.vector(num$reversed), c(20, 10))
+})
