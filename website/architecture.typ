@@ -17,11 +17,9 @@ This page explains how that idea becomes a library: what a design is, how a prod
 
 #site-diagram("overview")
 
-+ *A design describes the matrix.* It holds factor codes, numeric variables and the rules that turn them into columns.
-+ *An operation describes the calculation.* It is an ordinary product, such as `crossprod(D)` or `D.T @ y`, or a function of yours that returns several results.
-+ *The rows decide where it runs.* In memory, a C core shared by R and Python does the work. In a database, XtX writes SQL, and the rows stay there.
+The middle of the diagram is the heart of XtX. Your code is split into a few primitive operations, and the plan looks for work that can be avoided.
 
-What comes back is usually small: a $p times p$ matrix, a vector of $p$ numbers, or one row per group. R or Python does the rest, such as solving the equations.
+An ordinary product, such as `crossprod(D)` or `D.T @ y`, is a plan with a single result. To plan several results together, as in the diagram, give XtX the whole function with `design_prepare()`. Prepared functions run in memory or on DuckDB. Ordinary products also run on the other databases.
 
 = Designs
 
@@ -58,19 +56,22 @@ The checked reductions estimate rounding error for each result and recompute dou
 
 With fixed inputs and execution settings, local reductions repeat. Asking for another output of the same prepared function preserves the first. Different thread counts and representations can change the last digits. Symmetric products remain exactly symmetric.
 
-= A small language
+= Primitives
 
-Most estimators need only three kinds of result. Here $u$ is any number computed for each row:
+Most estimators are combinations of six operations. Here $u$ is any number computed for each row:
 
 #table(
-  columns: (auto, 1fr, 1fr),
-  [*Result*], [*In words*], [*Examples*],
-  [$sum_i u_i$], [A total], [Log-likelihood, residual sum of squares],
-  [$X^top u$], [One total per column], [$X^top y$, gradient, score],
-  [$X^top "diag"(u) Z$], [One total per pair of columns], [$X^top X$, Hessian, robust variance, instruments],
+  columns: (auto, auto, 1fr),
+  [*Primitive*], [*Formula*], [*Examples*],
+  [Predict], [$X b$], [Fitted values, linear predictor],
+  [Row arithmetic], [$u = g(X b, y, w)$], [Residuals, probabilities, weights],
+  [Quadratic form], [$"diag"(X V X^top)$], [Variances of predictions, leverage],
+  [Sum], [$sum_i u_i$], [Log-likelihood, residual sum of squares],
+  [Score], [$X^top u$], [$X^top y$, gradient],
+  [Cross-product], [$X^top "diag"(u) Z$], [$X^top X$, Hessian, robust variance, instruments],
 )
 
-Two more pieces connect them. The product $X b$ gives one value per row, which can feed the next $u$: predictions become residuals, then weights. And any result can be computed *by group*, which gives clustered errors, one regression per group, or a fast bootstrap.
+The first three give one value per row, which can feed the next operation: predictions become residuals, then weights. The last three add up the rows, and can do so *by group*. That gives clustered errors, one regression per group, or a fast bootstrap.
 
 So a Newton step for a logistic regression is one $X b$, one $X^top u$ and one $X^top "diag"(u) X$. Loops, solvers and decisions stay in your R or Python code. The #link("recipes.html")[recipes] are mostly built this way.
 
