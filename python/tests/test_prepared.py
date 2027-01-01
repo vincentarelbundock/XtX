@@ -1023,3 +1023,33 @@ def test_borrow_dense_weights_only_during_each_call():
     top = np.finfo(float).max
     got = large(w=np.array([top, -top, 1.]), outputs=("plain", "direct"))
     np.testing.assert_array_equal(got["direct"], [[1.]])
+
+
+def _masked_ratio(X, a, d):
+    q = a / d
+    return dict(score=X.T @ a, negative=np.sum(1. * (q < 0)))
+
+
+def test_live_ratio_before_comparison():
+    step = design_prepare(_masked_ratio, np.ones((2, 1)), coefficients=None, rows=("a", "d"))
+    # Division can hide an infinite divisor. Comparison can hide a bad quotient.
+    for num, den in ((1., np.inf), (1., -np.inf), (1., np.nan), (1., 0.), (-1., 0.), (0., 0.)):
+        a, d = np.array([1., num]), np.array([1., den])
+        np.testing.assert_array_equal(step(a=a, d=d, outputs="score")["score"], [1. + num])
+        for keys in ("negative", ("score", "negative")):
+            with pytest.raises(ValueError, match="non-finite"):
+                step(a=a, d=d, outputs=keys)
+    assert step(a=np.ones(2), d=np.array([1., -1.]))["negative"] == 1.
+
+
+def test_duckdb_live_ratio_before_comparison():
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as con:
+        con.execute("SET threads = 1")
+        con.execute("CREATE TABLE obs AS SELECT 1.0::DOUBLE x, 1.0::DOUBLE a, 0.0::DOUBLE d")
+        X = design_matrix("~ 0 + x", con, table="obs")
+        step = design_prepare(_masked_ratio, X, coefficients=None, fixed={"a": "a", "d": "d"})
+        np.testing.assert_array_equal(step(outputs="score")["score"], [1.])
+        for keys in ("negative", ("score", "negative")):
+            with pytest.raises(duckdb.Error, match="Non-finite prepared row expression"):
+                step(outputs=keys)

@@ -735,3 +735,25 @@ local({
         }
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    masked_ratio <- function(X, a, d) {
+        q <- a / d
+        list(score = crossprod(X, a), negative = sum(1 * (q < 0)))
+    }
+    step <- design_prepare(masked_ratio, design_matrix(matrix(1, 2, 1)),
+                           coefficients = NULL, rows = c("a", "d"))
+    ## Division can hide an infinite divisor. Comparison can hide a bad quotient.
+    for (pair in list(c(1, Inf), c(1, -Inf), c(1, NaN), c(1, NA_real_),
+                      c(1, 0), c(-1, 0), c(0, 0))) {
+        a <- c(1, pair[1])
+        d <- c(1, pair[2])
+        expect_identical(as.numeric(step(a = a, d = d, outputs = "score")$score), 1 + pair[1])
+        for (keys in list("negative", c("score", "negative"))) {
+            expect_error(step(a = a, d = d, outputs = keys), "non-finite")
+        }
+    }
+    expect_identical(step(a = c(1, 1), d = c(1, -1))$negative, 1)
+})
