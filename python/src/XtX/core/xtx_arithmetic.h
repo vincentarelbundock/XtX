@@ -90,7 +90,7 @@ static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
 static inline int xtx_dot_accepted(double value, long double bound)
 {
     double z = fabs(value);
-    return z >= DBL_MIN && bound < (0.5*sqrt(DBL_EPSILON))*z && bound < DBL_MAX-z;
+    return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < (0.5*sqrt(DBL_EPSILON))*z;
 }
 
 /* With round-to-nearest and gradual underflow, Neumaier's residual is

@@ -29,12 +29,13 @@ typedef struct partition {
     xtx_partition rows;
     encoding *maps;
     struct partition *next;
+    unsigned char design[XTX_EXPR_MAX];
 } partition;
 
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nodes, nr, threads;
+    int nd, nc, nodes, threads, projection;
     long double error_scale;
     const xtx_row_design *design;
     const xtx_row_input *columns;
@@ -43,7 +44,7 @@ typedef struct {
     double **out;
     xtx_row_selection use;
     partition *partitions;
-    unsigned char gather[XTX_EXPR_MAX], unpack[XTX_EXPR_MAX], covered[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
+    unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len offset[XTX_EXPR_MAX+1];
@@ -69,16 +70,17 @@ typedef struct {
 
 enum { EXPR_VALUES = (64 * 1024) / sizeof(double) };
 
-static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n)
+static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int design)
 {
     xtx_partition rows = xtx_membership(t,0,n);
     partition *q = p->partitions;
     while (q && !xtx_same_partition(q->rows,rows)) q = q->next;
     if (!q) {
         q = xtx_alloc(1,sizeof(*q));
-        *q = (partition){rows,NULL,p->partitions};
+        *q = (partition){.rows=rows,.next=p->partitions};
         p->partitions = q;
     }
+    q->design[design] = 1;
     const int *map = t->cmap[0];
     for (encoding *e = q->maps; e; e = e->next)
         if (e->width == t->count && (e->map == map ||
@@ -95,7 +97,7 @@ static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n)
     return q->maps = e;
 }
 
-static void column_panel(row_pass *p, row_panel *x, const sctx *design)
+static void column_panel(row_pass *p, row_panel *x, const sctx *design, int id)
 {
     x->intercept = -1;
     x->columns = xtx_alloc(x->active,sizeof(row_column));
@@ -103,7 +105,7 @@ static void column_panel(row_pass *p, row_panel *x, const sctx *design)
     for (int j = 0; j < design->nt; j++) {
         const sterm *t = design->t+j;
         if (!t->nn && !t->nf) x->intercept = t->off;
-        const encoding *levels = t->nf ? bind_encoding(p,t,design->n) : NULL;
+        const encoding *levels = t->nf ? bind_encoding(p,t,design->n,id) : NULL;
         for (int k = 0; k < (t->nf ? 1 : t->count); k++)
             *c++ = (row_column){levels,t->off+k,NULL,0,t->nn ? t->num[0]+design->n*k : NULL};
     }
@@ -546,7 +548,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 #undef EXPR_OP
 #undef XTX_EXPR_SIMD
         }
-        if (!p->covered[j] && !xtx_core_all_finite(v[j],m)) return 0;
+        if (!p->use.covered[j] && j != p->projection && !xtx_core_all_finite(v[j],m)) return 0;
     }
     return 1;
 }
@@ -558,6 +560,7 @@ typedef struct {
     xtx_len first, end;
     xtx_dot *fast;
     xtx_exact *exact;
+    const int *slot;
 } row_strip;
 
 static void row_product(const row_pass *p, const row_panel *panels, int k,
@@ -583,9 +586,10 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
                 xtx_len pos = col+row;
                 if (pos < strip.first || pos >= strip.end) continue;
                 double u = x ? x->value[xi+t] : 1;
-                if (strip.fast) xtx_dot_add(strip.fast+(pos-strip.first),weights[i],u,v);
-                else if (isnan(p->out[k][pos]))
-                    xtx_exact_add(strip.exact+(pos-strip.first),weights[i],u,v);
+                xtx_len cell = pos-strip.first;
+                if (strip.fast) xtx_dot_add(strip.fast+cell,weights[i],u,v);
+                else if (strip.slot[cell] >= 0)
+                    xtx_exact_add(strip.exact+strip.slot[cell],weights[i],u,v);
             }
         }
     }
@@ -605,9 +609,13 @@ static void row_storage(row_panel *x, const xtx_row_design *d, int block)
 static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m,
                      size_t start, double *tmp, const double **v)
 {
-    for (const partition *q = p->partitions; q; q = q->next)
-        if (!decode_levels(q,at,m,start)) return 0;
-    for (int j = 0; j < p->nd; j++) {
+    for (const partition *q = p->partitions; q; q = q->next) {
+        for (int j = 0; j < p->nd; j++) if (p->use.design[j] && q->design[j]) {
+            if (!decode_levels(q,at,m,start)) return 0;
+            break;
+        }
+    }
+    for (int j = 0; j < p->nd; j++) if (p->use.design[j]) {
         const xtx_row_design *d = p->design+j;
         row_panel *x = panels+j;
         if (!x->count) continue;
@@ -683,7 +691,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
             } else if (p->route[k] == MAPPED) {
                 column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,w,dst,at,m,p->slots[k]);
             } else {
-                row_strip strip = {0,p->offset[k+1]-p->offset[k],dst,NULL};
+                row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
                 row_product(p,panels,k,at,m,w,strip);
             }
         }
@@ -694,9 +702,10 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
 /* Visit only strips containing a requested cell. A bounded strip of
    ordinary sums handles products wider than the worker budget. The
    same traversal resolves marked cells exactly from original inputs. */
-static int scan_strips(const row_pass *p, const row_panel *base, int block, int k, xtx_len size, int exact)
+static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size, int exact)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
+    if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,1,r)) return 0;
     double *out = p->out[k];
     void *mark = xtx_mark();
     row_panel panels[XTX_EXPR_MAX];
@@ -708,7 +717,7 @@ static int scan_strips(const row_pass *p, const row_panel *base, int block, int 
     const double *v[XTX_EXPR_MAX];
     xtx_len n = p->design->n;
     size_t bytes = exact ? sizeof(xtx_exact) : sizeof(xtx_dot);
-    xtx_len capacity = (xtx_len)(XTX_RED_MAX_BYTES/bytes);
+    xtx_len capacity = (xtx_len)(XTX_RED_MAX_BYTES/(bytes+(exact ? sizeof(int) : 0)));
     int ok = 1;
     for (xtx_len first = 0; ok && first < size; ) {
         if (exact) while (first < size && !isnan(out[first])) first++;
@@ -716,9 +725,21 @@ static int scan_strips(const row_pass *p, const row_panel *base, int block, int 
         xtx_len end = size-first < capacity ? size : first+capacity;
         if (exact) while (!isnan(out[end-1])) end--;
         void *scratch = xtx_mark();
-        void *cells = xtx_alloc(end-first,bytes);
-        memset(cells,0,(size_t)(end-first)*bytes);
-        row_strip strip = {first,end,exact ? NULL : cells,exact ? cells : NULL};
+        xtx_len count = end-first;
+        row_strip strip = {.first=first,.end=end};
+        if (exact) {
+            /* Bound the index space as well as the exact cells. Two
+               distant marks need only two large accumulators. */
+            int *slot = xtx_alloc(count,sizeof(int));
+            count = 0;
+            for (xtx_len j = first; j < end; j++)
+                slot[j-first] = isnan(out[j]) ? (int)count++ : -1;
+            strip.slot = slot;
+        }
+        void *cells = xtx_alloc(count,bytes);
+        memset(cells,0,(size_t)count*bytes);
+        if (exact) strip.exact = cells;
+        else strip.fast = cells;
         for (xtx_len at = 0; at < n; ) {
             int m = n-at < block ? (int)(n-at) : block;
             if (!load_rows(p,panels,at,m,0,tmp,v)) {
@@ -731,7 +752,7 @@ static int scan_strips(const row_pass *p, const row_panel *base, int block, int 
         }
         if (ok) for (xtx_len j = first; j < end; j++) {
             if (!exact) out[j] = xtx_dot_value(strip.fast+(j-first),p->error_scale);
-            else if (isnan(out[j])) out[j] = xtx_exact_value(strip.exact+(j-first));
+            else if (strip.slot[j-first] >= 0) out[j] = xtx_exact_value(strip.exact+strip.slot[j-first]);
         }
         xtx_release(scratch);
         first = end;
@@ -742,7 +763,7 @@ static int scan_strips(const row_pass *p, const row_panel *base, int block, int 
 
 /* The same range scan that certifies a column for BLAS also gives
    ||x||_2 <= sqrt(n) max |x|. For a rectangular product this avoids
-   a second traversal just to decide which entries need wide replay.
+   a second traversal just to decide which entries need exact replay.
    A Gram supplies tighter bounds through its own diagonal. */
 static int product_bounds(const xtx_row_design *d, int threads, long double *bounds)
 {
@@ -808,13 +829,24 @@ static void check_product(const xtx_row_design *a, const xtx_row_design *b, cons
     /* A sum of n individually underflowing products may be representable.
        Check that absolute range as well as the relative cancellation bound. */
     double tiny = w ? n * DBL_MIN : 0;
+    double work = 0;
     for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
         double *cell = out+k+j*a->p;
         if ((!left[k] || !right[j]) && *cell == 0) continue;
         if (xtx_dot_accepted(*cell,tol*left[k]*right[j]+tiny)) continue;
         *cell = xtx_exact_dot(w,a->matrix+k*n,b->matrix+j*n,n);
+        xtx_contraction_work(&work,n);
         if (a == b) out[j+k*a->p] = *cell;
     }
+}
+
+/* A finite-input result may overflow when rounded. Keep all its other
+   cells in ordinary algebra. NaN still requires host exceptional semantics. */
+static int result_status(const double *out, xtx_len size)
+{
+    if (xtx_core_all_finite(out,size)) return XTX_ROW_OK;
+    for (xtx_len i = 0; i < size; i++) if (isnan(out[i])) return XTX_ROW_DECLINED;
+    return XTX_ROW_OVERFLOW;
 }
 
 static int plain_product(const xtx_row_design *a, const xtx_row_design *b, int threads, double *out)
@@ -853,7 +885,7 @@ typedef struct {
    program. Finish direct dense products here. Stage only row expressions
    that need evaluation or conversion, within the shared scratch budget. */
 static int route_product(row_pass *p, int k, const row_panel *base,
-                         row_budget *budget, int threads)
+                         row_budget *budget)
 {
     const xtx_row_design *d = p->design;
     const int *r = p->results + XTX_RESULT_WORDS*k, *ops = p->ops;
@@ -865,16 +897,16 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     if (rows > PTRDIFF_MAX/(xtx_len)sizeof(double)/cols/G) return XTX_ROW_DECLINED;
     p->route[k] = GENERAL;
     if (!p->by.codes && n <= INT_MAX && a >= 0 && b >= 0 && ops[3*root] == XTX_EXPR_ONE && d[a].matrix && d[b].matrix &&
-        d[a].p <= PTRDIFF_MAX/(xtx_len)sizeof(double)/d[b].p &&
-        plain_product(d+a,d+b,threads,p->out[k])) {
-        if (!xtx_core_all_finite(p->out[k],(xtx_len)d[a].p*d[b].p)) return XTX_ROW_OVERFLOW;
+        plain_product(d+a,d+b,p->threads,p->out[k])) {
+        int status = result_status(p->out[k],rows*cols);
+        if (status != XTX_ROW_OK) return status;
         p->route[k] = COMPLETE;
     } else if (!p->by.codes && a >= 0 && a == b && d[a].matrix && ops[3*root] != XTX_EXPR_ONE) {
         /* A real row input is contiguous for this call. Only computed
            weights, broadcasts and conversions need a staging buffer. */
         const xtx_row_input *w = ops[3*root] == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
         if (w && w->real && w->length == n) {
-            int status = dense_reduction(d+a,w->real,threads,p->out[k]);
+            int status = dense_reduction(d+a,w->real,p->threads,p->out[k]);
             if (status != XTX_ROW_OK) return status;
             p->route[k] = COMPLETE;
         } else if ((double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
@@ -896,14 +928,13 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         p->route[k] = MAPPED;
         if (b >= 0)
             size = moment_layout(base+a,base+b,&p->slots[k],&budget->metadata,budget->capacity);
-    } else {
-        p->route[k] = GENERAL;
-        if (a >= 0) p->gather[a] = p->unpack[a] = 1;
-        if (b >= 0) p->gather[b] = p->unpack[b] = 1;
     }
     if (size > budget->capacity) {
         p->route[k] = STRIPED;
         size = 0;
+    } else if (p->route[k] == GENERAL) {
+        if (a >= 0) p->unpack[a] = 1;
+        if (b >= 0) p->unpack[b] = 1;
     }
     p->offset[k+1] = p->offset[k] + size;
     return XTX_ROW_OK;
@@ -955,6 +986,8 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         if (p->results[XTX_RESULT_WORDS*k+1] >= 0) p->weights[k] = xtx_alloc(n,sizeof(double));
     }
     if (!has_work) return XTX_ROW_OK;
+    if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,limit-begin,
+                              p->results+XTX_RESULT_WORDS*begin)) return XTX_ROW_DECLINED;
     for (int t = 0; t < T; t++) {
         workers[t].part = xtx_alloc(length ? length : 1,sizeof(xtx_dot));
         memset(workers[t].part,0,(size_t)length*sizeof(xtx_dot));
@@ -979,8 +1012,11 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     const int *codes, int G)
 {
-    row_pass p = {.nd=nd,.design=d,.columns=columns,.nodes=nodes,.ops=ops,.nr=nr,.results=results,.by={codes,0,1,G},.out=out};
+    row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
+                  .results=results,.by={codes,0,1,G},.out=out,.threads=threads,.projection=-1};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
+    if (!codes && nr == 1 && results[1] == XTX_ROW_OUTPUT && ops[3*results[3]] == XTX_EXPR_ETA)
+        p.projection = results[3];
     xtx_len n = d[0].n, width = 0;
     p.by.n = n;
     if (n <= 0 || G < 1 || (!codes && G != 1)) return 0;
@@ -988,24 +1024,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (d[j].n != n || d[j].p <= 0 || (!d[j].matrix && !d[j].S && !d[j].entries) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
-        p.gather[j] = p.use.design[j] && !d[j].matrix;
     }
     for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        /* A live add, subtract or multiply propagates every NaN or
-           infinity, including zero times infinity. Its result check also
-           checks both operands. Other consumers can hide a bad input
-           (e.g. fmax(NaN,0)), so leave their input checks in place.
-           Operations preserving finiteness need only input checks. */
-        switch (op) {
-        case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL:
-            p.covered[a] = p.covered[b] = 1;
-            continue;
-        case XTX_EXPR_NEG: case XTX_EXPR_ABS: case XTX_EXPR_LT:
-        case XTX_EXPR_EXPIT: case XTX_EXPR_MAXIMUM: case XTX_EXPR_ONE:
-            p.covered[j] = 1;
-            continue;
-        }
         if (op != XTX_EXPR_ETA && op != XTX_EXPR_QUAD && op != XTX_EXPR_INPUT) continue;
         const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;
@@ -1014,7 +1035,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         } else {
             xtx_len width = d[a].p;
             if (op == XTX_EXPR_QUAD) {
-                p.gather[a] = p.unpack[a] = 1;
+                p.unpack[a] = 1;
                 if (!x->real || width > PTRDIFF_MAX/width) return 0;
                 width *= width;
             }
@@ -1050,26 +1071,34 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
     if (!codes) for (int j = 0; j < nd; j++) {
-        if (!p.gather[j] || !d[j].S || !d[j].validated) continue;
+        if (!p.use.design[j] || !d[j].S || !d[j].validated) continue;
         const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
         if (!terms) continue;
-        column_panel(&p,base+j,terms);
+        column_panel(&p,base+j,terms,j);
         partition_intercept(base+j,terms,threads);
     }
 
+    for (int j = 0; j < nodes; j++) if (p.use.live[j] && ops[3*j] == XTX_EXPR_ETA) {
+        int a = ops[3*j+1];
+        if (!d[a].matrix && !base[a].columns) p.unpack[a] = 1;
+    }
     /* The full program determines the row partition, even when the
        caller selects only a score or only an objective. */
     double work = (double)width+nodes;
-    int T = xtx_reduce_threads(threads,n,(double)n*work,0);
-    p.threads = threads;
+    double panel_bytes = (double)width*(sizeof(row_column)+(double)block*(sizeof(int)+sizeof(double)));
+    int T = xtx_reduce_threads(threads,n,(double)n*work,stream ? 0 : panel_bytes/sizeof(double));
     p.error_scale = xtx_dot_error_scale(n);
     row_budget budget = {.metadata=XTX_RED_MAX_BYTES,
                          .capacity=(xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot)/T)};
     for (int k = 0; k < nr; k++) {
-        int status = route_product(&p,k,base,&budget,threads);
+        int status = route_product(&p,k,base,&budget);
         if (status != XTX_ROW_OK) return status;
     }
     if (budget.complete == nr) return XTX_ROW_OK;
+    int serial = 1;
+    for (int k = 0; k < nr; k++)
+        if (p.route[k] != STRIPED && p.route[k] != COMPLETE) serial = 0;
+    if (serial) T = 1;
     if ((size_t)T > SIZE_MAX/sizeof(row_panel)/nd ||
         (p.partitions && (size_t)T > SIZE_MAX/sizeof(int)/block)) return XTX_ROW_DECLINED;
     for (partition *q = p.partitions; q; q = q->next)
@@ -1080,7 +1109,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         row_panel *panels = xtx_alloc(nd,sizeof(*panels));
         memcpy(panels,base,nd*sizeof(*panels));
         workers[t] = (row_worker){.panels=panels};
-        for (int j = 0; j < nd; j++) if (p.gather[j]) {
+        for (int j = 0; j < nd; j++) if (base[j].columns || p.unpack[j]) {
             row_panel *x = panels+j;
             if (x->columns) {
                 if (t) {
@@ -1113,23 +1142,21 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (status != XTX_ROW_OK) return status;
         begin = limit;
     }
+    if (p.projection >= 0) return result_status(out[0],n);
     for (int k = 0; k < nr; k++) {
         if (p.route[k] == COMPLETE || p.route[k] == COPY_ROWS) continue;
         int a = results[XTX_RESULT_WORDS*k+1], b = results[XTX_RESULT_WORDS*k+2];
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         xtx_len size = rows*cols*G;
         if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,0)) return XTX_ROW_DECLINED;
-        if (!xtx_core_all_finite(out[k],size) && !scan_strips(&p,workers->panels,block,k,size,1))
-            return XTX_ROW_DECLINED;
+        int status = XTX_ROW_OK;
+        if (!xtx_core_all_finite(out[k],size)) {
+            if (!scan_strips(&p,workers->panels,block,k,size,1)) return XTX_ROW_DECLINED;
+            status = result_status(out[k],size);
+        }
         if (a >= 0 && a == b)
             for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*rows*cols,rows);
-        if (!xtx_core_all_finite(out[k],size)) {
-            if (a < 0 || b < 0) return XTX_ROW_DECLINED;
-            /* Finite inputs may genuinely overflow at the final rounding.
-               An invalid replay still belongs to ordinary host arithmetic. */
-            for (xtx_len j = 0; j < size; j++) if (isnan(out[k][j])) return XTX_ROW_DECLINED;
-            return XTX_ROW_OVERFLOW;
-        }
+        if (status != XTX_ROW_OK) return status;
     }
     return XTX_ROW_OK;
 }
@@ -1143,7 +1170,7 @@ static int dense_reduction(const xtx_row_design *d, const double *w, int threads
     if (done) check_product(d,d,w,out,NULL,NULL);
     xtx_release(mark);
     if (!done) return XTX_ROW_DECLINED;
-    return xtx_core_all_finite(out,(xtx_len)d->p*d->p) ? XTX_ROW_OK : XTX_ROW_OVERFLOW;
+    return result_status(out,(xtx_len)d->p*d->p);
 }
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
@@ -1170,6 +1197,6 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         }
     }
     int status = reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,codes,G);
-    /* Only a complete single product can be returned with infinite cells. */
+    /* Only a complete single output can be returned with infinite cells. */
     return nr > 1 && status == XTX_ROW_OVERFLOW ? XTX_ROW_DECLINED : status;
 }

@@ -651,6 +651,7 @@ static inline int xtx_row_arity(int op)
 /* Both backends validate and slice the same instruction stream. */
 typedef struct {
     unsigned char live[XTX_EXPR_MAX], design[XTX_EXPR_MAX], input[XTX_EXPR_MAX];
+    unsigned char covered[XTX_EXPR_MAX]; /* finiteness established by other live checks */
 } xtx_row_selection;
 
 static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, int nodes,
@@ -683,6 +684,20 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
                 use->live[a] = 1;
                 if (arity == 2) use->live[b] = 1;
             }
+        }
+        if (!use->live[j]) continue;
+        /* A live sum, difference or product propagates any nonfinite
+           operand. A check of its result therefore covers these inputs.
+           A maximum or a sigmoid can hide an invalid input, so only its
+           output check can be omitted. Recompute for every slice. */
+        switch (op) {
+        case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL:
+            use->covered[a] = use->covered[b] = 1;
+            break;
+        case XTX_EXPR_NEG: case XTX_EXPR_ABS: case XTX_EXPR_LT:
+        case XTX_EXPR_EXPIT: case XTX_EXPR_MAXIMUM: case XTX_EXPR_ONE:
+            use->covered[j] = 1;
+            break;
         }
     }
     return 1;
