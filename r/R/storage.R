@@ -186,10 +186,11 @@ xtx_own_design <- function(X, active = TRUE) {
     if (xtx_is_remote(X) || xtx_is_sub(X) || (inherits(X, "xtx_matrix") && xtx_is_comb(X))) {
         stop("Expected a plain local design or numeric matrix.")
     }
-    cache <- NULL
+    owner <- NULL
     if (inherits(X, "xtx_matrix") && active) {
         ## A single block takes the dense path whether owned or borrowed.
-        cache <- xtx_data_cache(X)
+        ## Only a private slot for that exact matrix can vouch for its range.
+        owner <- xtx_frame_owner(X)
         X <- X$dense %||% xtx_matrix_term(X) %||% X
     } else if (inherits(X, "xtx_matrix")) {
         ## Check even a dormant frame against the schema. Neither
@@ -220,7 +221,7 @@ xtx_own_design <- function(X, active = TRUE) {
                                 alignment = X$alignment, cache = cache), class = "xtx_matrix")
         } else stop("Unsupported structured design layout or product range.")
     } else {
-        X <- xtx_memo(cache, "dense_snapshot", .Call(C_xtx_dense_snapshot, X, cache$owner))
+        X <- .Call(C_xtx_dense_snapshot, X, owner)
     }
     list(design = X, n = n, p = p)
 }

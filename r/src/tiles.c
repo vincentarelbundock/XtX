@@ -60,28 +60,42 @@ SEXP xtx_dense_snapshot(SEXP x, SEXP owner)
 {
     if ((!isReal(x) && !isInteger(x) && !isLogical(x)) || !dense_shape(x))
         error("Expected a plain numeric matrix with at least one row and one column.");
-    /* A lone matrix term can already be private, e.g. after a row
-       selection. Reuse it without narrowing the admissible dense range. */
-    int share = 0;
-    if (isReal(x) && xtx_owned_frame(owner)) {
+    /* A private matrix can have borrowed neighbours. Restored frames
+       have no live slots, and borrowed columns have no slot of their own. */
+    SEXP slots = isReal(x) ? xtx_frame_slots(owner) : R_NilValue;
+    SEXP slot = R_NilValue;
+    if (!isNull(slots)) {
         SEXP vars = xtx_frame_vars(owner);
-        for (R_xlen_t i = 0; i < XLENGTH(vars); i++)
-            if (VECTOR_ELT(vars, i) == x) { share = 1; break; }
+        for (R_xlen_t i = 0; i < XLENGTH(slots); i++) {
+            if (VECTOR_ELT(vars,i) != x || isNull(VECTOR_ELT(slots,i))) continue;
+            slot = VECTOR_ELT(slots,i);
+            SEXP saved = VECTOR_ELT(slot,XTX_SLOT_DENSE);
+            if (!isNull(saved) && R_ExternalPtrAddr(saved) == &dense_marker &&
+                R_ExternalPtrProtected(saved) == x) return saved;
+            break;
+        }
     }
-    SEXP copy = PROTECT(share ? x : allocMatrix(REALSXP,nrows(x),ncols(x)));
+    SEXP copy = PROTECT(isNull(slot) ? allocMatrix(REALSXP,nrows(x),ncols(x)) : x);
     R_xlen_t len = XLENGTH(x);
     if (isReal(x)) {
-        if (!share) memcpy(REAL(copy),REAL_RO(x),(size_t)len * sizeof(double));
+        if (isNull(slot)) memcpy(REAL(copy),REAL_RO(x),(size_t)len * sizeof(double));
     } else {
         double *dst = REAL(copy);
         const int *src = isLogical(x) ? LOGICAL_RO(x) : INTEGER_RO(x);
         for (R_xlen_t i = 0; i < len; i++)
             dst[i] = src[i] == NA_INTEGER ? NA_REAL : (double)src[i];
     }
-    if (!xtx_core_safe_product(REAL_RO(copy),len))
-        error("Non-finite design entries or unsupported product range.");
-    SEXP snapshot = R_MakeExternalPtr(&dense_marker,install("xtx_dense_snapshot"),copy);
-    UNPROTECT(1);
+    /* Reuse the buffer bounds, applying the dense product limits even
+       if a structured operation on the same matrix declined. */
+    SEXP scan = isNull(slot) ? R_NilValue : VECTOR_ELT(slot,XTX_SLOT_SCAN);
+    int safe = isReal(scan) ? XLENGTH(scan) == XTX_SLOT_BOUNDS &&
+        REAL_RO(scan)[XTX_SLOT_LO] >= XTX_PRODUCT_LO &&
+        REAL_RO(scan)[XTX_SLOT_HI] <= XTX_PRODUCT_HI :
+        xtx_core_safe_product(REAL_RO(copy),len);
+    if (!safe) error("Non-finite design entries or unsupported product range.");
+    SEXP snapshot = PROTECT(R_MakeExternalPtr(&dense_marker,install("xtx_dense_snapshot"),copy));
+    if (!isNull(slot)) SET_VECTOR_ELT(slot,XTX_SLOT_DENSE,snapshot);
+    UNPROTECT(2);
     return snapshot;
 }
 

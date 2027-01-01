@@ -19,6 +19,39 @@ local({
     expect_true(same(environment(first)$data$X[[1L]], environment(second)$data$X[[1L]]))
     expect_equal(first()$G, unname(crossprod(cbind(x, y))))
 
+    ## A public cache entry for a different matrix cannot replace the
+    ## slot's answer. Restoring the frame loses its ownership proof.
+    payload <- function(X) environment(gram(X))$data$X[[1L]]
+    B$cache$dense_snapshot <- payload(matrix(0, length(x), 2L))
+    expect_true(same(payload(B), environment(first)$data$X[[1L]]))
+    expect_identical(gram(B)()$G, first()$G)
+    B$cache$dense_snapshot <- NULL
+    copy <- unserialize(serialize(B, NULL))
+    expect_null(data_cache(copy))
+    expect_false(same(payload(copy), payload(copy)))
+    expect_identical(gram(copy)()$G, first()$G)
+
+    ## Matching values do not establish ownership. Reordering the block
+    ## alongside a borrowed matrix preserves only its own native slot.
+    pair <- cbind(cbind(x, y), B)
+    expect_null(data_cache(pair))
+    snapshot <- function(i) .Call(XtX:::C_xtx_dense_snapshot,
+                                  XtX:::xtx_vars(pair)[[i]], XtX:::xtx_frame_owner(pair))
+    expect_true(same(snapshot(2L), payload(B)))
+    expect_false(same(snapshot(1L), snapshot(1L)))
+
+    ## The dense limits apply to the stored magnitudes even after a
+    ## structured operation rejected the same buffer.
+    scanned <- function(v) {
+        Z <- design_blocks(list(list(names = c("x", "y"), values = list(rep(v, length(y)), y))), n = length(y))
+        expect_false(XtX:::xtx_struct_ok(Z))
+        Z
+    }
+    expect_identical(gram(scanned(2^-220))()$G[1L, 1L], 6 * 2^-440)
+    for (v in c(2^-420, 2^420, Inf)) {
+        expect_error(gram(scanned(v)), "Non-finite design entries or unsupported product range")
+    }
+
     ## A caller's matrix remains borrowed. Selecting a strict subset
     ## creates a new private matrix containing only the chosen columns.
     F <- design_blocks(list(list(names = c("a", "b"), codes = gl(2, 3))), length(x))

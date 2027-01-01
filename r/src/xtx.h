@@ -103,7 +103,10 @@ SEXP xtx_fe_lookup(SEXP, SEXP);
 /* a2yq */
 /* fused.c */
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);
-enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_SIZE };
+enum { XTX_SLOT_NUMERIC, XTX_SLOT_SCAN, XTX_SLOT_DENSE, XTX_SLOT_SIZE };
+/* Numeric scans keep two magnitude bounds and the signed range.
+   An empty real vector records a nonfinite input. */
+enum { XTX_SLOT_LO, XTX_SLOT_HI, XTX_SLOT_LOWER, XTX_SLOT_UPPER, XTX_SLOT_BOUNDS };
 SEXP xtx_frame_slots(SEXP);
 SEXP xtx_slot_ids(SEXP);
 SEXP xtx_seal_vars(SEXP, SEXP, SEXP);
