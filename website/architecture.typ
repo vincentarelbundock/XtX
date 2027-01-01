@@ -103,7 +103,7 @@ Some predictions and quadratic forms in R can reuse the answer for identical des
 
 *Threads.* Set `options(xtx.threads = 4)` in R or `XtX.options(threads=4)` in Python to use up to four XtX threads.
 
-See #link("operations.html#products-and-sums")[R vs. Python] for the calls and #link("performance.html")[Performance] for benchmarks.
+See #link("operations.html#products-and-sums")[R vs. Python] for the calls and #link("explorer/index.html")[Performance] for benchmarks.
 
 == Prepared functions
 

@@ -172,7 +172,9 @@ The key is a data frame, a list, or a vector that is not character: a character 
   [`g$levels`, `g$codes`, `g$G`], [the groups, the number of the group of each row, how many groups],
 )
 
-Groups are sorted: numbers by value, factors in the order of their levels, and text in the C locale, with upper case before lower case. A text vector given as `by` follows the locale of the session instead, as in `rowsum()`. A missing key is an error, in a grouping and in `by`.
+By default, XtX sorts numbers by value, factors in level order and text in the C locale, with upper case before lower case. A text vector given as `by` follows the locale of the session instead, as in `rowsum()`.
+
+Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels = g$levels` to `design_groups()`. Missing and unknown keys then get code `NA`. With any missing codes, only lookups such as `g %*% values` are available.
 
 To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 

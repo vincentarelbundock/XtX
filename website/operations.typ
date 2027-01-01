@@ -178,7 +178,7 @@ Neither language has these for a remote design: rows by number, new values of va
 - *Counting.* Batches, columns, the argument `groups` and raw block codes count from 1 in R and from 0 in Python. Grouping objects use one-based codes in both languages. Pass the grouping itself to `codes` as in the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples.
 - *Missing results.* `NA` in R is `nan` in Python.
 - *Arrays by group.* `crossprod()` with `by` gives a $p times p times G$ array in R and a $(G, p, p)$ array in Python.
-- *Names of groups.* For a design in memory, Python finds the names in `by` and in the key of `design_groups()` among all the variables of the data. R finds those of the key among the variables of the formula, and `by` holds values or a grouping.
+- *Names of groups.* For a local formula design, `design_groups()` finds names in the model frame in R and in the source data in Python. Python also accepts a name in `by` for ordinary statistics and cross-products. When binding a prepared function in either language, pass key values or a grouping for local data and a column name for DuckDB.
 - *Results by group.* `design_statistic()` gives a matrix with named rows in R. In Python it gives an object with `values`, `index` and `columns`.
 
 The products use the same C code in both languages: see #link("architecture.html#shared-c-core")[Architecture].

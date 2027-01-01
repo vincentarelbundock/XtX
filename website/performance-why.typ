@@ -18,11 +18,11 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 - *Numeric columns once.* A variable used in several terms is stored once. `x * g` keeps `x` and the codes of `g`, and nothing for `x:g`.
 - *Contrasts as small tables.* A contrast matrix has one row per level, not one per observation. Indicator and treatment coding need only a list that maps each level to its column.
 - *Interactions on the fly.* The levels of `a:b` are computed from the codes of `a` and `b`, a block of rows at a time.
-- *Row weights kept apart.* `w * D` stores `w` next to the design. In a product, the scales of both sides become the weights of the sum.
+- *Row weights kept apart.* `w * D` stores `w` next to the design. In $D^top W D$, earlier scales on $D$ apply in order before the final weight.
 - *Lazy transpose.* `t(D)` in R and `D.T` in Python copy nothing.
 - *Differences and column subsets by reference.* `D1 - D0` and `D[, j]` point to the designs they come from.
 - *Row subsets of variables.* `D[i, ]` subsets the codes and the numeric variables, not the expanded columns.
-- *No copy of numeric data when possible.* _(Python)_ Aligned `float64` columns are used in place.
+- *Borrowed arrays.* _(Python)_ `from_array()` can use a column-major `float64` matrix in place. `from_blocks()` can do the same for contiguous vectors.
 
 = Skip zeros and repeated arithmetic
 
@@ -45,9 +45,9 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 - *Diagonals without the matrix.* #link("recipes/prediction.html")[`quadratic_diagonal()`] returns the $n$ variances in the diagonal of $X V X^top$. The full matrix would have $n^2$ entries: 10 billion for 100,000 rows.
 - *Two methods for those variances.* Most designs use tables by level and matrix products on blocks of rows. Wide designs with few non-zero entries per row read just those entries.
 - *Diagonal of $X^top W X$.* `gram_diagonal()` returns $p$ values without the $p times p$ matrix.
-- *Blocks of $X^top X$.* When you ask for a small block of columns (at most one sixteenth of the matrix), only this block is computed.
+- *Selected columns.* Select columns before taking a cross-product to compute just the block you need.
 - *Selected outputs.* A prepared function that returns a loss, a gradient and a Hessian can be asked for the loss alone. Calculations used only by the other results are skipped.
-- *All groups in one call.* `crossprod(x, by = g)` returns one matrix per group. Large groups (2,048 rows or more on average) are gathered once, then each uses the fast method for factors. Smaller groups are summed in a single pass.
+- *All groups in one call.* `crossprod(x, by = g)` uses group codes to send each row's products to the right matrix.
 - *Recognizing the symmetric product.* `crossprod(X, X * w)` in R and `X.T @ (w[:, None] * X)` in Python are recognized as $X^top W X$ and use its faster method.
 - *$X^top W X v$ without $X^top W X$.* `gram_operator()` applies the matrix to a vector without forming it, which helps when $p$ is very large. It works from sums by cell, from sparse tables of pairs of factors, or from the rows, whichever should cost least.
 
@@ -56,11 +56,11 @@ Most items apply to R and Python, which share one C library. Items marked _(R)_,
 - *Plan once, run many times.* #link("fused-operations.html")[`design_prepare()`] analyzes a function once. Each call then only brings new coefficients. `design_compile()` also keeps the plan across datasets.
 - *Common expressions once.* If the loss and the gradient both use $X b$, a prepared function computes it once.
 - *One pass for several results.* The loss, gradient and Hessian can share a single pass over the rows.
-- *Checks done once.* A prepared function keeps a private copy of its fixed inputs, so they are not checked again at each call.
+- *Shared inputs.* `design_own()` lets several prepared functions use one snapshot. Each call checks the values it uses.
 - *Several responses or groupings together.* One pass can sum several columns of $y$, or sum within several groupings.
 - *Repeated rows once.* _(R)_ When many rows are identical, results are computed once per distinct row and copied. XtX first estimates whether the search for duplicates will pay for itself.
 - *Duplicates shared.* _(R)_ `D1 - D0` reuses the groups of identical rows found for `D1` and `D0`.
-- *Cached facts about the data.* XtX scans the variables once to choose a safe and fast method, then remembers the answer.
+- *Reusable checks.* XtX remembers the range of immutable columns and checks borrowed values again on use.
 - *Cached centering.* _(R)_ The shifts that center a design for `qr()` are also kept, so refitting with new weights does not search for them again.
 - *Plans of fitted models.* _(R)_ The 16 most recent plans are kept, so repeated calls on the same models skip the setup.
 - *New data, old coding.* Predictions reuse the levels, contrasts and spline knots of the original data.
