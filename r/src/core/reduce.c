@@ -17,9 +17,11 @@ static double stable_expit(double x)
 }
 
 
-/* Each membership has one or more encodings. Only identical support
-   on the whole domain gives a common accumulator layout. */
+/* Encodings on the same axis enumerate levels in the same order.
+   The natural order may omit its first level. Other maps must agree
+   everywhere to share an axis. Identity is local to this binding. */
 typedef struct encoding {
+    const void *axis;
     const int *map;
     int domain, width, shift;
     int *indices;
@@ -145,7 +147,8 @@ static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int
         if (e->width == width && (e->map == map || (shift >= 0 && e->shift == shift) ||
             (map && e->map && !memcmp(e->map,map,(size_t)rows.domain*sizeof(int))))) return e;
     encoding *e = xtx_alloc(1,sizeof(*e));
-    *e = (encoding){map,rows.domain,width,shift,NULL,q->maps};
+    const void *axis = shift >= 0 ? (const void *)q : e;
+    *e = (encoding){axis,map,rows.domain,width,shift,NULL,q->maps};
     return q->maps = e;
 }
 
@@ -253,9 +256,8 @@ static inline int cell_width(const row_column *a)
     return a->levels ? a->levels->width + a->full : 1;
 }
 
-/* Identical one-hot maps on the same partition overlap only
-   on their diagonal. A full indicator paired with a reduced slope still excludes
-   the reference row. Other partitions retain rectangular addressing. */
+/* One bucket per level on a shared axis, otherwise one per pair.
+   Signs and omitted levels remain specific to each output. */
 typedef struct {
     int i, j;
     const row_column *a, *b;
@@ -284,11 +286,18 @@ static inline int next_moment(moment *m, const row_panel *x, const row_panel *y)
         const row_column *b = m->b = y->columns+m->j;
         /* Indicator squares are copied from their intercept products. */
         if (a == b && a->levels && !a->signs && !a->full && !a->value && x->intercept >= 0) continue;
-        m->diagonal = a->levels && a->levels == b->levels;
-        m->factor = m->diagonal || !b->levels ? a->levels : !a->levels ? b->levels : NULL;
-        m->full = m->diagonal ? a->full && b->full : a->full || b->full;
-        m->size = m->diagonal ? a->levels->width + m->full :
-                  (xtx_len)cell_width(a)*cell_width(b);
+        m->diagonal = a->levels && b->levels && a->levels->axis == b->levels->axis;
+        if (m->diagonal) {
+            /* Use the wider decoder when one map omits the reference.
+               Keep that bucket for other consumers of the same sum. */
+            m->factor = a->levels->width >= b->levels->width ? a->levels : b->levels;
+            m->full = a->full && b->full;
+            m->size = m->factor->width + m->full;
+        } else {
+            m->factor = !b->levels ? a->levels : !a->levels ? b->levels : NULL;
+            m->full = a->full || b->full;
+            m->size = (xtx_len)cell_width(a)*cell_width(b);
+        }
         m->offset = m->slots ? *m->slots++ : m->next;
         m->shared = m->offset < 0;
         if (m->shared) m->offset = -1-m->offset;
@@ -329,7 +338,7 @@ void xtx_free_layouts(xtx_layouts *layouts)
 }
 
 /* next_moment depends on column order and width, omitted levels, and
-   equality of encodings and numeric columns. bind_encoding establishes
+   equality of level axes and numeric columns. bind_encoding establishes
    partition and map identity afresh. Number these equivalence classes
    locally. No pointer, row value or unverified hash survives the call. */
 static size_t shape_words(const row_panel *x)
@@ -345,10 +354,10 @@ static xtx_len *panel_key(xtx_len *key, xtx_keyset *ids, const row_panel *x)
     for (int i = 0; i < x->active; i++) {
         const row_column *c = x->columns+i;
         const encoding *e = c->levels;
-        uintptr_t map = (uintptr_t)e, value = (uintptr_t)c->value;
+        uintptr_t axis = e ? (uintptr_t)e->axis : 0, value = (uintptr_t)c->value;
         *key++ = c->full + 2*(c->signs != NULL);
         *key++ = e ? e->width : 0;
-        *key++ = e ? 1+xtx_keyset_id(ids,&map,1) : 0;
+        *key++ = e ? 1+xtx_keyset_id(ids,&axis,1) : 0;
         *key++ = c->value ? 1+xtx_keyset_id(ids,&value,1) : 0;
     }
     return key;
@@ -505,7 +514,7 @@ typedef struct {
     const int *list;
 } support;
 
-static support select_levels(const row_column *a, int j, int group)
+static support select_levels(const moment *m, const row_column *a, int j, int group)
 {
     const sign_table *s = a->signs;
     if (s) {
@@ -521,7 +530,10 @@ static support select_levels(const row_column *a, int j, int group)
         return (support){a->col+(k >= 0 ? k : 0),k >= 0,1,NULL};
     }
     if (a->full && !j) return (support){0,cell_width(a),1,NULL};
-    return (support){a->col+(j-a->full),1,j+1,NULL};
+    /* A reduced map starts at the second bucket of a full axis.
+       A margin already occupies its first position when a->full. */
+    int skip = m->diagonal && a->levels != m->factor && !a->full;
+    return (support){a->col+(j-a->full),1,j+1+skip,NULL};
 }
 
 static inline int level_at(support a, int i)
@@ -570,7 +582,7 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
     moment m = first_moment(x,y,slots);
     while (next_moment(&m,x,y)) {
         const row_column *a = m.a, *b = m.b;
-        if (m.diagonal && !a->signs && !b->signs) {
+        if (m.diagonal && a->levels == b->levels && !a->signs && !b->signs) {
             if (m.full) out[0] = merge_cells(totals,m.offset,m.size,1);
             for (int i = 0; i < m.factor->width; i++) {
                 double z = merge_cells(totals,m.offset+m.full+i,1,1);
@@ -583,9 +595,9 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
         int rows = a->signs ? a->signs->width : cell_width(a);
         int cols = b->signs ? b->signs->width : cell_width(b);
         for (int j = 0; j < cols; j++) {
-            support right = select_levels(b,j,group);
+            support right = select_levels(&m,b,j,group);
             for (int i = 0; i < rows && (a != b || i <= j); i++) {
-                support left = select_levels(a,i,group);
+                support left = select_levels(&m,a,i,group);
                 scatter(out,width,x == y,left.out,right.out,gather_levels(totals,&m,left,right));
             }
         }
@@ -652,7 +664,8 @@ static void column_product(const row_panel *x, const row_panel *y,
         const double *s = w;
         xtx_dot_operands(&s,&u,&v);
         if (cell.factor || (!a->levels && !b->levels)) {
-            const int *index = a->levels ? a->index : b->levels ? b->index : NULL;
+            const int *index = NULL;
+            if (cell.factor) index = cell.factor == a->levels ? a->index : b->index;
             for (int i = 0; i < m; i++) {
                 int k = index ? index[i]+cell.full : 0;
                 if (k >= 0) add_cell(dst,k,s,u,v,i,by,first+i,stride);
