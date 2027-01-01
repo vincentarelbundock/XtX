@@ -396,6 +396,8 @@ class Design(_LocalMatrix):
         # the same token, without retaining an entire parent matrix.
         self._row_origin = uuid4().bytes
         self._row_selection = structure.kept if structure is not None else None
+        self._row_source = structure is not None and structure.data is not None
+        self._other_orders = ()
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
         # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
@@ -426,7 +428,8 @@ class Design(_LocalMatrix):
 
     def __setstate__(self, state):
         origin = state.get("_row_origin")
-        if type(origin) is not bytes or len(origin) != 16 or "_row_selection" not in state:
+        if (type(origin) is not bytes or len(origin) != 16
+                or not {"_row_selection", "_row_source", "_other_orders"} <= state.keys()):
             raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
         self.__dict__.update(state)
         if self._dense is not None and not self._shared:
@@ -438,6 +441,36 @@ class Design(_LocalMatrix):
             self._row_selection = kept if kept is not None else _immutable(self._row_selection)
             if self._src is not None:
                 self._src = (self._src[0], self._row_selection, self._src[2])
+
+        if self._other_orders:
+            if any(type(o.origin) is not bytes or len(o.origin) != 16 for o in self._other_orders):
+                raise ValueError("Unsupported XtX design layout. Rebuild the design before saving it again.")
+            self._other_orders = tuple(o.snapshot() for o in self._other_orders)
+
+    def _inherit_orders(self, orders, rows=None):
+        """Preserve every checked source position without retaining parent designs."""
+        from ._groups import _RowOrder, _snapshot_index
+
+        # The inputs have already passed the pairwise alignment check.
+        # Their labels agree. Keep one detached index and the positions
+        # for every distinct origin, including raw matrices without labels.
+        index = next((o.index for o in orders if o.index is not None), None)
+        if index is not None:
+            self.index = _snapshot_index(index if rows is None else index.take(rows))
+            self._structure.index = self.index
+
+        sources = {}
+        for order in orders:
+            if order.origin is None or order.origin in sources:
+                continue
+            selection = order.selection
+            if rows is not None:
+                selection = rows if selection is None else selection[rows]
+            sources[order.origin] = _RowOrder(order.origin, _snapshot_index(selection), None, order.source)
+        if sources:
+            main, *others = sources.values()
+            self._row_origin, self._row_selection, self._row_source = main.origin, main.selection, main.source
+            self._other_orders = tuple(others)
 
     def _owns_storage(self) -> bool:
         """Is the unscaled matrix independent of caller-supplied arrays?"""
@@ -785,6 +818,13 @@ class Design(_LocalMatrix):
                                                               kept=selected))
         out._row_origin = base._row_origin
         out._row_selection = selected
+        out._row_source = base._row_source
+        if base._other_orders:
+            from ._groups import _RowOrder
+
+            out._other_orders = tuple(_RowOrder(o.origin, selected if o.selection is source else
+                                                 _immutable(rows if o.selection is None else o.selection[rows]),
+                                                 None, o.source) for o in base._other_orders)
         if base._src is not None:
             out._src = (base._src[0], selected, base._src[2])
         return out

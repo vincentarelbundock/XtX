@@ -509,6 +509,7 @@ class FormulaicMaterializer(FormulaMaterializer):
                                 spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
                                 dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
         D._src = (self.source, self.kept(drop_rows), self.kept_context())
+        D._row_source = True
         return D
 
 

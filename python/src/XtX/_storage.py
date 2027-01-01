@@ -55,6 +55,8 @@ def freeze_design(x, *, copies=None):
             lambda b: capture(b.array) if b.borrowed else b.array, data=None, kept=None, context=None))
         out._row_origin = x._row_origin
         out._row_selection = x._row_selection
+        out._row_source = x._row_source
+        out._other_orders = x._other_orders
     else:
         out = x._unscaled()
         out._dense = capture(x._dense)
