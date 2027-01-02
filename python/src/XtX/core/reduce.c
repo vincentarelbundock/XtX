@@ -1187,7 +1187,8 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
 /* Visit only strips containing a requested cell. A bounded strip of
    ordinary sums handles products wider than the worker budget. The
    same traversal resolves marked cells exactly from original inputs. */
-static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size, enum strip_mode mode)
+static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size,
+                       enum strip_mode mode, xtx_len mirror)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
     if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,1,r)) return 0;
@@ -1245,6 +1246,13 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
             else if (strip.slot[j-first] >= 0) {
                 out[j] = xtx_exact_value(strip.exact+strip.slot[j-first]);
                 if (isinf(out[j])) p->status = XTX_ROW_OVERFLOW;
+                if (mirror) {
+                    /* Each mark is upper triangular. Its transpose precedes
+                       it within the same group, even across strip boundaries. */
+                    if (isnan(out[j])) { ok = 0; break; }
+                    xtx_len pos = j % (mirror*mirror);
+                    out[j-pos+(pos%mirror)*mirror+pos/mirror] = out[j];
+                }
             }
         }
         xtx_release(scratch);
@@ -1889,11 +1897,15 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
         xtx_len size = rows*cols*G;
-        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,STRIP_CHECKED))
+        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,STRIP_CHECKED,0))
             return XTX_ROW_DECLINED;
+        /* Finite mapped Grams are already complete. For the others,
+           only the marked upper cells and their transposes need work. */
+        xtx_len mirror = p.route[k] == MAPPED && a >= 0 && a == b ? rows : 0;
         int status = XTX_ROW_OK;
-        if (!xtx_core_all_finite(out[k],size)) {
-            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_EXACT)) return XTX_ROW_DECLINED;
+        if (mirror || !xtx_core_all_finite(out[k],size)) {
+            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_EXACT,mirror)) return XTX_ROW_DECLINED;
+            if (mirror) continue;
             status = result_status(out[k],size);
         }
         if (a >= 0 && a == b)
@@ -1902,7 +1914,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             /* After exact finite evaluation only cells with a nonfinite
                operand remain marked. They need the full host operation
                on their own rows, after symmetry has copied the marks. */
-            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_HOST)) return XTX_ROW_DECLINED;
+            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_HOST,0)) return XTX_ROW_DECLINED;
         } else if (!completed(&p,status)) return XTX_ROW_DECLINED;
     }
     return p.status;

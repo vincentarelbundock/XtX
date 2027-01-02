@@ -299,10 +299,12 @@ of z needs an allowance.
 For finite operands, a cell outside the structural support is exactly
 zero. Clear the dense Gram once and check each merged value as it is
 written, including intercept margins. Store finite symmetric pairs
-together. A doubtful pair needs only an upper-triangle mark. If any
-group has a mark, retain the existing exact replay and mirror after
-repair. Nonfinite operands still require the ordinary evaluation order
-because multiplication by zero can yield NaN.
+together. A doubtful pair needs only an upper-triangle mark. The bounded replay
+pass finds these marks and recomputes them from the original operands.
+Copy each repaired value to its transpose in the same group. Every
+other pair has already been checked, so no additional scan or full
+mirror is needed. Nonfinite operands still require the ordinary
+evaluation order because multiplication by zero can yield NaN.
 
 ### Signed contrasts
 
