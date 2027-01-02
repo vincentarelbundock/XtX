@@ -1432,9 +1432,27 @@ static double row_bound(const product_plan *q, const row_job *job)
     return (job->rounded ? 4*DBL_EPSILON : 0) + depth*depth;
 }
 
+/* What a product can lose by underflow is then multiplied by at most one
+   more factor. Ranges that were not recorded are below 1e50. */
 static double underflow(const product_plan *q)
 {
-    return q->states->irregular ? (double)q->total*DBL_MIN*fmax(q->states->most,q->states->weight.most) : 0;
+    const product_state *s = q->states;
+    return s->irregular ? (double)q->total*DBL_MIN*fmax(1e50,fmax(s->most,s->weight.most)) : 0;
+}
+
+/* The squares of a norm underflow too, and can all be lost where products
+   with a larger column are not. */
+static void widen_norms(const product_plan *q)
+{
+    const product_state *s = q->states;
+    double lost = sqrt(underflow(q));
+    if (lost == 0) return;
+    for (int k = 0; k < (q->same ? 1 : 2); k++)
+        for (int c = 0; c < q->side[k]->dense; c++) s->norms[k][c] += lost;
+    for (int j = 0; j < q->njobs; j++) {
+        const row_job *job = q->jobs+j;
+        for (xtx_len r = 0; r < job->buckets*(q->groups+q->excluded); r++) s->cells[job->mass+r] += lost;
+    }
 }
 
 static estimate wide_cell(const product_plan *q, const xtx_wide *d)
@@ -3155,12 +3173,14 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     if (q->lazy && a >= 0) inspect_columns(p,q,workers->panels+a,a,block);
     if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
     if (!q->in_place) xtx_zero(p->out[k],p->width[k]*p->by.domain);
+    widen_norms(q);
     derive_sets(q);
     int doubts = assemble(q,p->out[k],width,ESTIMATE,T);
     if (doubts && (q->deferred[0] || q->deferred[1])) {
         observe_deferred(q,p->threads);
         if (q->states->irregular) {
             /* All bounds now count the loss by underflow. */
+            widen_norms(q);
             derive_sets(q);
             if (q->in_place) for (xtx_len j = 0; j < p->width[k]; j++) p->out[k][j] = NAN;
             else assemble(q,p->out[k],width,ESTIMATE,T);
