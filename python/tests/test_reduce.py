@@ -1,5 +1,7 @@
 """design_reduce(): sums over batches from a function, Arrow, DuckDB and Parquet, and groups of identical rows."""
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -163,6 +165,30 @@ def test_compress_batches_preserves_shared_encodings_and_numeric_order():
     assert out["x"]._owns_storage()
     np.testing.assert_array_equal(np.asarray(out["x"]), expected)
     np.testing.assert_array_equal(out["counts"], [3, 3, 2])
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_compress_keeps_small_terms(seed):
+    """The sums survive large terms that cancel, in any order, within a batch and between batches."""
+    rng = np.random.default_rng(seed)
+    far = rng.normal(size=400) * 2.0**60
+    d = pd.DataFrame({"k": np.tile(np.arange(4.0), 300), "y": np.concatenate([far, rng.normal(size=400), -far])})
+    if seed:
+        d = d.iloc[rng.permutation(1200)].reset_index(drop=True)
+    want = [math.fsum(d["y"][d["k"] == k]) for k in d["k"].unique()]
+    D = design_matrix("~ k", d)
+    batches = XtX.from_batches(design_matrix("~ k", d[:7]), lambda i: d[7 * i:7 * i + 7], n_chunks=172)
+    for z in (XtX.design_reduce(D, y=d["y"], compress=True), XtX.design_reduce(batches, y="y", compress=True)):
+        assert z["counts"].tolist() == [300] * 4
+        np.testing.assert_allclose(z["sums"]["y"], want, rtol=0, atol=1e-9)  # (the terms: 2^60)
+
+
+def test_compress_sums_beside_moments_and_overflow():
+    ones, big = np.ones((4, 1)), np.finfo(float).max
+    assert XtX.design_reduce(ones, y=[2.0**60, 1, 0, -(2.0**60)], compress=True)["sums"]["y"] == 1
+    assert XtX.design_reduce(ones, y=[big, 1, 0, -big], compress=True)["sums"]["y"] == 1
+    z = XtX.design_reduce(ones, y=[2.0**60, 1, 3, -(2.0**60)], w=np.ones(4), compress={"moments": ["y", "w"]})
+    assert z["sums"]["y"] == 4 and z["sums"]["w"] == 4
 
 
 def test_compress_gives_up_without_a_second_pass(data):

@@ -106,3 +106,25 @@ m <- design_reduce(A, y = 1e12 + c(1, 1, 2, 2, 3, 3), w = rep(c(2, 0), 3L),
 expect_equal(m$moments$mean, c(1e12 + 2, 0))
 expect_equal(m$moments$ss, c(4, 0))
 expect_error(design_reduce(A, y = 1:6, w = -(1:6), compress = list(moments = c("y","w"))))
+
+## The small terms of a sum survive large ones that cancel, in any order, within a batch and between batches.
+set.seed(12)
+far <- round(rnorm(400) * 2^60)
+near <- rep(1:3, length.out = 400)
+h <- data.frame(k = rep(1:4, 300), y = c(far, near, -far))
+orders <- c(list(seq_len(1200)), replicate(3, sample(1200), simplify = FALSE))
+for (o in orders) {
+    e <- h[o, ]
+    want <- as.vector(tapply(rep(c(0, 1, 0), each = 400)[o] * e$y, factor(e$k, unique(e$k)), sum))
+    expect_identical(design_reduce(design_matrix(~ k, e), y = e$y, compress = TRUE)$sums$y, want)
+    b <- design_matrix(~ k, function(i) e[seq(7 * i - 6, min(7 * i, 1200)), ], n_chunks = 172, prototype = h)
+    z <- design_reduce(b, y = "y", compress = TRUE)
+    expect_identical(z$sums$y, want)
+    expect_identical(z$counts, rep(300, 4))
+}
+expect_identical(design_reduce(matrix(1, 3), y = c(2^60, 1, -2^60), compress = TRUE)$sums$y, 1)
+## (also beside the cells of the moments, and next to the largest number)
+m <- design_reduce(matrix(1, 4), y = c(2^60, 1, 3, -2^60), w = rep(1, 4), compress = list(moments = c("y", "w")))
+expect_identical(m$sums, list(y = 4, w = 4))
+big <- .Machine$double.xmax
+expect_identical(design_reduce(matrix(1, 3), y = c(big, 1, -big), compress = TRUE)$sums$y, 1)

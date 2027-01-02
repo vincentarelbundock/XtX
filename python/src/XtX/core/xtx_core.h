@@ -1053,7 +1053,7 @@ xtx_len xtx_code_groups(int k, const xtx_partition *axes, int n, int cap,
    value. Add returns zero on reaching either limit with a new key; then
    discard the table. The host must free the table even after an unwind.
    first() writes size-old one-based batch indices. totals() writes a
-   column-major size x (ns+1) matrix of counts and sums. */
+   column-major size x (ns+1) matrix of counts and compensated sums. */
 typedef struct xtx_patterns xtx_patterns;
 xtx_patterns *xtx_patterns_new(int ni, int nd, int ns, int limit, double bytes);
 void xtx_patterns_free(xtx_patterns *a);

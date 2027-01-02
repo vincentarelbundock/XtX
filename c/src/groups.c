@@ -722,7 +722,9 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
 /* Exact row patterns across batches. Unlike xtx_group_rows there is no
    row map and the source rows may disappear after each call. Store keys
    inline with counts and sums. The first index is local to the batch in
-   which the pattern was inserted. */
+   which the pattern was inserted. Each sum has its rounding error in a
+   cell of its own, after the sums: once the rows are gone, a small term
+   lost beside large ones that cancel could not be recovered. */
 struct xtx_patterns {
     size_t width, slots, capacity;
     int ni, nd, ns, limit, used;
@@ -737,7 +739,7 @@ xtx_patterns *xtx_patterns_new(int ni, int nd, int ns, int limit, double bytes)
     a->ni = ni;
     a->nd = nd;
     a->ns = ns;
-    a->width = (size_t) ni + nd + ns + 2;
+    a->width = (size_t) ni + nd + 2*(size_t) ns + 2;
     /* A power-of-two table at most half full needs at most four
        slots per cell of capacity. Bound the retained native storage. */
     double per = (double) a->width * sizeof(double) + 4 * sizeof(int);
@@ -826,7 +828,7 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic,
             for (int j = 0; j < ni; j++) key[j] = ic[j][i];
             for (int j = 0; j < nd; j++) key[ni+j] = dc[j][i];
             key[ni+nd] = i+1;
-            xtx_zero(key+ni+nd+1, ns+1);
+            xtx_zero(key+ni+nd+1, 2*(xtx_len)ns+1);
             a->slot[s] = ++a->used;
         }
         double *totals = a->cells + (a->slot[s]-1)*a->width + ni+nd+1;
@@ -845,7 +847,12 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic,
                 }
             }
         }
-        for (int j = 0; j < sums; j++) totals[j+1] += values[j][i];
+        double *errors = totals+ns+1;
+        for (int j = 0; j < sums; j++) {
+            double residual;
+            totals[j+1] = xtx_two_sum(totals[j+1],values[j][i],&residual);
+            errors[j] += residual;
+        }
     }
     return 1;
 }
@@ -862,7 +869,12 @@ void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out)
 {
     if (ns != a->ns) xtx_error("wrong number of pattern sums");
     for (int i = 0; i < a->used; i++) {
-        const double *t = a->cells+i*a->width+a->ni+a->nd+1;
-        for (int j = 0; j <= ns; j++) out[i+(xtx_len)j*a->used] = t[j];
+        const double *t = a->cells+i*a->width+a->ni+a->nd+1, *errors = t+ns+1;
+        out[i] = t[0];
+        for (int j = 1; j <= ns; j++) {
+            /* An overflow has no error to add: leave it as it is. */
+            double z = t[j]+errors[j-1];
+            out[i+(xtx_len)j*a->used] = isfinite(z) ? z : t[j];
+        }
     }
 }
