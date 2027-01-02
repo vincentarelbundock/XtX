@@ -582,7 +582,6 @@ const double *xtx_numeric_column(const sterm *T, int u, xtx_len n, int order, xt
 int xtx_packed_design(const xtx_row_design *d, int gram);
 void xtx_pack_numeric(const sctx *S, int order, xtx_len at, int m, double *out);
 void xtx_mirror_upper(double *a, xtx_len p);
-int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out, xtx_len *depth);
 
 typedef struct {
     const double *real;

@@ -107,14 +107,12 @@ typedef struct {
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     double *direct[XTX_EXPR_MAX];       /* the output that holds the values of a node */
     unsigned char weight[XTX_EXPR_MAX]; /* inputs and ones that only multiply mapped products, which check them */
-    enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
-    double *weights[XTX_EXPR_MAX];
+    enum { COMPLETE, COPY_ROWS, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     xtx_len width[XTX_EXPR_MAX]; /* output cells per group, independent of compact scratch */
     xtx_len offset[XTX_EXPR_MAX+1];
     struct product_plan *plan[XTX_EXPR_MAX];  /* of a MAPPED result */
     struct linear *linear[XTX_EXPR_MAX];      /* of a projection */
     struct quadratic *quadratic[XTX_EXPR_MAX];
-    int split;          /* threads that share the columns of a wide product, or 0 */
 } row_pass;
 
 /* A mapped term selects one level per row. The encoding determines
@@ -529,6 +527,7 @@ typedef struct {
 /* What one worker adds up for a result. */
 typedef struct {
     double *cells;
+    double *sum, *error;   /* of the pairs of numeric columns, by tile */
     double *norms[2];      /* sum of |w| x^2 of the numeric columns */
     int mixed;             /* the norms are added up, not read from a diagonal */
     int tiled;             /* the sums of tiles have started */
@@ -562,6 +561,8 @@ typedef struct product_plan {
     operand (*terms)[2];
     int *uses;             /* by term, the sets that add it */
     cell_ref *level[2], *plain;
+    int in_place;            /* the sums of tiles are in the result */
+    int split;               /* threads that share the columns of each tile, and not the rows */
     xtx_len tile_base, period, rows, total;  /* rows of a worker, and all of them */
     double size;
     product_state *states;
@@ -648,11 +649,20 @@ static void place_cells(product_plan *q, cell_set *c)
     }
 }
 
+/* Does the block of numeric columns have the cells of the result? */
+static int in_order(const row_panel *x)
+{
+    if (x->active != x->dense) return 0;
+    for (int i = 0; i < x->active; i++) if (x->columns[i].col != i) return 0;
+    return 1;
+}
+
 static void place_block(product_plan *q, int kind, double cells)
 {
     q->block_kind = kind;
     q->tile_base = (xtx_len)fmin(q->size,(double)PTRDIFF_MAX/2);
-    q->size += cells*(kind == DOTS ? sizeof(xtx_wide)/sizeof(double) : 2);
+    q->in_place = kind == TILES && !q->grouped && in_order(q->side[0]) && in_order(q->side[1]);
+    q->size += cells*(kind == DOTS ? sizeof(xtx_wide)/sizeof(double) : q->in_place ? 1 : 2);
 }
 
 /* The factors whose levels decide the buckets of an encoding. Returns their
@@ -926,7 +936,9 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
         place_sets(q);
     }
     defer_ranges(q);
-    return q->size*sizeof(double) > capacity ? NULL : q;
+    /* A single worker needs no more than another copy of the result. */
+    if (q->in_place && workers == 1) return q;
+    return (q->size+(q->in_place ? numeric : 0))*sizeof(double) > capacity ? NULL : q;
 }
 
 static int log2_above(double x)
@@ -935,7 +947,7 @@ static int log2_above(double x)
     return frexp(x,&e) == 0.5 ? e-1 : e;
 }
 
-static void start_product(product_plan *q, const row_pass *p, int workers, int block)
+static void start_product(product_plan *q, const row_pass *p, int workers, int block, double *out)
 {
     xtx_len n = p->by.n;
     q->logn = log2_above((double)n);
@@ -947,13 +959,19 @@ static void start_product(product_plan *q, const row_pass *p, int workers, int b
     int nx = q->side[0]->dense, ny = q->side[1]->dense;
     size_t doubles = (size_t)q->size+2*(size_t)q->nsets+nx+ny;
     for (int t = 0; t < workers; t++) {
-        double *at = xtx_alloc(doubles+1,sizeof(double));
+        /* The first worker adds in the result itself. */
+        size_t copy = q->in_place && t ? (size_t)nx*ny : 0;
+        double *at = xtx_alloc(doubles+copy+1,sizeof(double));
         product_state *s = q->states+t;
         *s = (product_state){.cells=at,.weight={INFINITY,0,0,0,1},.most=1e50};
         s->lost = at+(size_t)q->size;
         s->bound = s->lost+q->nsets;
         s->norms[0] = s->bound+q->nsets;
         s->norms[1] = q->same ? s->norms[0] : s->norms[0]+nx;
+        if (q->block_kind == TILES) {
+            s->error = at+q->tile_base+(q->in_place ? 0 : (size_t)nx*ny);
+            s->sum = !q->in_place ? at+q->tile_base : t ? at+doubles : out;
+        }
         grid_range *grid = xtx_alloc((size_t)nx+ny+q->njobs+1,sizeof(*grid));
         memset(grid,0,((size_t)nx+ny+q->njobs)*sizeof(*grid));
         s->grid[0] = grid;
@@ -1098,9 +1116,8 @@ static void add_tiles(const product_plan *q, product_state *s, row_panel *const 
         if (s->mixed) for (int k = 0; k < (q->same ? 1 : 2); k++)
             if (pack[k]) xtx_block_norms(s->norms[k],pack[k]+at,(int)side[k]->lead,side[k]->dense,h,rows);
         if (q->block_kind != TILES) continue;
-        double *cells = s->cells+q->tile_base;
         xtx_tile_product(pack[0]+at,nx,(int)side[0]->lead,q->same ? NULL : pack[1]+at,ny,(int)side[1]->lead,h,rows,
-                         !s->tiled,p->split,z->tile,cells,cells+(xtx_len)nx*ny);
+                         !s->tiled,q->split,z->tile,s->sum,s->error);
         s->tiled = 1;
     }
     double scale[XTX_TILE_ROWS], size[XTX_TILE_ROWS];
@@ -1176,8 +1193,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         if (!s->mixed && s->weight.positive && s->weight.negative) {
             /* So far the diagonal is the sum of squares. */
             xtx_len d = q->side[0]->dense;
-            const double *cells = s->cells+q->tile_base;
-            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = fabs(cells[k+k*d]+cells[k+k*d+d*d]);
+            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = s->tiled ? fabs(s->sum[k+k*d]+s->error[k+k*d]) : 0;
             s->mixed = 1;
         }
     }
@@ -1323,14 +1339,13 @@ static int cell_threads(const product_plan *q, int threads, int reads)
 static void join_tiles(product_plan *q, int workers)
 {
     xtx_len d = q->side[0]->dense, e = q->side[1]->dense;
-    double *sum = q->states->cells+q->tile_base;
+    product_state *s = q->states;
     int j, T = cell_threads(q,workers,workers);
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static,8)
 #endif
     for (j = 0; j < (int)e; j++) for (int t = 1; t < workers; t++) {
-        const double *more = q->states[t].cells+q->tile_base;
-        xtx_join_cells(sum+j*d,sum+(e+j)*d,more+j*d,more+(e+j)*d,q->same ? j+1 : d);
+        xtx_join_cells(s->sum+j*d,s->error+j*d,s[t].sum+j*d,s[t].error+j*d,q->same ? j+1 : d);
     }
 }
 
@@ -1342,8 +1357,7 @@ static void finish_states(product_plan *q, int workers, int block)
         product_state *v = q->states+t;
         flush_product(q,v);
         if (!v->mixed) {
-            const double *cells = v->cells+q->tile_base;
-            for (xtx_len k = 0; k < d; k++) v->norms[0][k] = fabs(cells[k+k*d]+cells[k+k*d+d*d]);
+            for (xtx_len k = 0; k < d; k++) v->norms[0][k] = fabs(v->sum[k+k*d]+v->error[k+k*d]);
         }
         if (!t) continue;
         join_sets(q,s,v);
@@ -1387,7 +1401,6 @@ static void finish_states(product_plan *q, int workers, int block)
         const row_job *job = q->jobs+j;
         for (xtx_len r = 0; r < job->buckets*groups; r++) s->cells[job->mass+r] = sqrt(s->cells[job->mass+r]);
     }
-    q->workers = workers;
     q->block = block;
 }
 
@@ -1424,10 +1437,9 @@ static estimate wide_cell(const product_plan *q, const xtx_wide *d)
 static estimate block_cell(const product_plan *q, xtx_len i, xtx_len j)
 {
     const product_state *s = q->states;
-    xtx_len d = q->side[0]->dense, e = q->side[1]->dense;
+    xtx_len d = q->side[0]->dense;
     if (q->block_kind == DOTS) return wide_cell(q,(const xtx_wide *)(s->cells+q->tile_base)+i+j*d);
-    const double *cells = s->cells+q->tile_base+i+j*d;
-    estimate v = {cells[0],cells[d*e],0};
+    estimate v = {s->sum[i+j*d],s->error[i+j*d],0};
     if (!exact_range3(q,s->grid[0]+i,s->grid[1]+j))
         /* Each term meets at most one rounding per row of its tile and two
            in the product, of half an epsilon. The rest covers the norms
@@ -1675,8 +1687,9 @@ static int assemble_tile(product_plan *q, double *out, xtx_len width, int thread
     for (j = 0; j < y->dense; j++) for (int i = 0; i < (q->same ? j+1 : x->dense); i++) {
         estimate v = block_cell(q,i,j);
         int row = x->columns[x->plain[i]].col, col = y->columns[y->plain[j]].col;
-        left += !scatter(out,width,q->same,row,col,finish_estimate(&v));
+        left += !scatter(out,width,q->same && !q->in_place,row,col,finish_estimate(&v));
     }
+    if (q->in_place && q->same) xtx_mirror_upper(out,width);
     return left;
 }
 
@@ -1903,12 +1916,6 @@ static int dense_operand(const xtx_row_design *d, int gram)
 
 /* Two operands for a BLAS product. With packing, the sums of a worker and
    its panel must fit the reduction budget. Wider results use strips. */
-static int dense_pair(const xtx_row_design *a, const xtx_row_design *b)
-{
-    if (!dense_operand(a,a == b) || !dense_operand(b,a == b)) return 0;
-    return (a->matrix && b->matrix) || 2.*a->p*b->p*sizeof(double) <= XTX_RED_MAX_BYTES;
-}
-
 /* Rows at .. at+m-1 of a numeric column, of which a matrix has all in
    place. Products are computed for at most COLUMN_ROWS rows, in buf. */
 enum { COLUMN_ROWS = 1024 };
@@ -2644,8 +2651,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
             int a = r[1], b = r[2];
             const double *w = v[r[3]];
             if (p->route[k] == COPY_ROWS) {
-                double *target = p->weights[k] ? p->weights[k] : p->out[k];
-                if (w != target+at) memcpy(target+at,w,m*sizeof(double));
+                if (w != p->out[k]+at) memcpy(p->out[k]+at,w,m*sizeof(double));
                 continue;
             }
             xtx_dot *dst = worker->part+(p->offset[k]-p->offset[batch->begin]);
@@ -2654,18 +2660,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
             const int *op = p->ops+3*r[3];
             int ones = op[0] == XTX_EXPR_ONE ||
                        (op[0] == XTX_EXPR_INPUT && p->columns[op[1]].length == 1 && w[0] == 1);
-            if (p->route[k] == DENSE_SCORE) {
-                const xtx_row_design *d = p->design+a;
-                for (int j = 0; j < d->p; j++) {
-                    const double *col = d->matrix+at+j*d->n;
-                    xtx_dot *cells = dst+(xtx_len)j*p->by.domain;
-                    if (p->by.codes) {
-                        group_column(cells,p->by,at,m,col,ones ? NULL : w);
-                    } else {
-                        xtx_dot_block(cells,ones ? NULL : w,col,p->diagonal ? col : NULL,m);
-                    }
-                }
-            } else if (p->route[k] == MAPPED) {
+            if (p->route[k] == MAPPED) {
                 add_product(p,p->plan[k],p->plan[k]->states+t,panels,a,b,ones ? NULL : w,at,m,
                             (size_t)t*block,&worker->scratch);
             } else {
@@ -2920,152 +2915,6 @@ static int product_bounds(const xtx_row_design *d, int threads, long double *bou
     return flags;
 }
 
-/* Upper bound for the absolute weighted sum of squares.
-   Return zero to request the original wide reconstruction. */
-static long double mixed_square_bound(const xtx_row_design *d, const double *w, int j)
-{
-#if FLT_EVAL_METHOD == 0
-    /* See Dense contractions in ARITHMETIC.md for the rounding bound. */
-    xtx_len n = d->n;
-    long double cost = (n+2.L)*DBL_EPSILON;
-    if (cost >= 1) return 0;
-    double total = 0, buf[COLUMN_ROWS];
-    for (xtx_len at = 0, m; at < n; at += m) {
-        m = column_rows(d,at);
-        const double *x = dense_column(d,j,at,m,buf);
-#if defined(_OPENMP) && _OPENMP >= 201307
-#pragma omp simd reduction(+:total)
-#endif
-        for (xtx_len i = 0; i < m; i++)
-            total += fabs((w[at+i]*x[i])*x[i]);
-    }
-    if (isfinite(total) && total >= n*DBL_MIN)
-        return ((long double)total + 2.L*n*DBL_MIN)/(1-cost);
-#endif
-    return 0;
-}
-
-/* BLAS rounds a scaled column before it adds the products. When
-   cancellation can erase the entire result, redo just that entry.
-   Cauchy-Schwarz bounds the sum of absolute terms by the product
-   of the column norms under |w|. For weights of either uniform sign
-   the absolute diagonal supplies those norms. A diagonal formed from
-   subnormal products can round to zero even for a nonzero column.
-   Reconstruct its norm before screening incident off-diagonals. */
-static long double squared_norm(const xtx_row_design *d, const double *w, int j)
-{
-    long double scale = 0;
-    double buf[COLUMN_ROWS];
-    for (xtx_len at = 0, m; at < d->n; at += m) {
-        m = column_rows(d,at);
-        const double *x = dense_column(d,j,at,m,buf);
-        for (xtx_len i = 0; i < m; i++) {
-            double weight = fabs(w[at+i]);
-            long double term = xtx_weighted_product(weight,x[i],x[i]);
-            /* A zero norm may skip a dot only for a genuine zero
-               column on the weight support. */
-            if (term < LDBL_MIN && x[i] && weight) return INFINITY;
-            scale += term;
-        }
-    }
-    return scale;
-}
-
-static long double *column_norms(const xtx_row_design *d, const double *w, const double *gram)
-{
-    xtx_len n = d->n, p = d->p;
-    if (w) {
-        int positive = 0, negative = 0;
-        for (xtx_len i = 0; i < n; i++) {
-            positive |= w[i] > 0;
-            negative |= w[i] < 0;
-            if (positive && negative) { gram = NULL; break; }
-        }
-    }
-    long double *norm = xtx_alloc(p,sizeof(*norm));
-    for (xtx_len j = 0; j < p; j++) {
-        long double scale = gram ? fabs(gram[j+j*p]) : mixed_square_bound(d,w,(int)j);
-        if (w && !(scale >= n * DBL_MIN)) scale = squared_norm(d,w,(int)j);
-        norm[j] = sqrtl(scale);
-    }
-    return norm;
-}
-
-/* A dot with enough cancellation to defeat a BLAS error estimate can
-   still be well resolved by compensation. Independent cells may run in
-   parallel. Always read original operands, never a scaled BLAS panel. */
-typedef struct {
-    const xtx_row_design *a, *b;
-    const double *w;
-    double *out;
-    long double scale;
-    xtx_len *cell;
-} dense_repairs;
-
-static void repair_cells(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
-{
-    (void)worker; (void)first; (void)last;
-    dense_repairs *r = ctx;
-    xtx_len n = r->a->n, p = r->a->p;
-    for (xtx_len k = start; k < end; k++) {
-        xtx_len pos = r->cell[k], i = pos%p, j = pos/p;
-        xtx_dot sum = {0};
-        xtx_exact exact;
-        double z = 0, left[COLUMN_ROWS], right[COLUMN_ROWS];
-        for (int replay = 0; replay < 2; replay++) {
-            if (replay) memset(&exact,0,sizeof(exact));
-            for (xtx_len at = 0, m; at < n; at += m) {
-                m = column_rows(r->a,at);
-                if (column_rows(r->b,at) < m) m = column_rows(r->b,at);
-                const double *w = r->w ? r->w+at : NULL;
-                const double *x = dense_column(r->a,(int)i,at,m,left);
-                const double *y = dense_column(r->b,(int)j,at,m,right);
-                if (!replay) xtx_dot_block(&sum,w,x,y,m);
-                else for (xtx_len u = 0; u < m; u++) xtx_exact_add(&exact,w ? w[u] : 1,x[u],y[u]);
-            }
-            z = replay ? xtx_exact_value(&exact) : xtx_dot_value(&sum,r->scale);
-            if (!isnan(z)) break;
-        }
-        r->out[pos] = z;
-        if (r->a == r->b) r->out[j+i*p] = z;
-    }
-}
-
-static void repair_batch(dense_repairs *r, int count, int threads)
-{
-    int T = xtx_reduce_threads(threads,count,(double)r->a->n*count,0);
-    xtx_reduce_batches(count,T,1,1,r->a->n,repair_cells,r);
-}
-
-static void check_product(const xtx_row_design *a, const xtx_row_design *b, const double *w, double *out,
-                          const long double *left, const long double *right, int ready, int threads,
-                          xtx_len depth)
-{
-    xtx_len n = a->n;
-    if (ready && a == b) left = right = column_norms(a,w,out);
-    long double tol = ((long double)depth+2)*DBL_EPSILON;
-    if (a != b) tol *= n; /* sum |x y| <= n max|x| max|y| */
-    /* A sum of n individually underflowing products may be representable. */
-    double tiny = w ? n * DBL_MIN : 0;
-    xtx_len cells[EXPR_VALUES];
-    dense_repairs batch = {a,b,w,out,xtx_dot_error_scale(n),cells};
-    int count = 0;
-    for (xtx_len j = 0; j < b->p; j++) for (xtx_len k = 0; k < (a == b ? j+1 : a->p); k++) {
-        xtx_len pos = k+j*a->p;
-        if (ready) {
-            if ((!left[k] || !right[j]) && out[pos] == 0) continue;
-            if (xtx_dot_accepted(out[pos],tol*left[k]*right[j]+tiny)) continue;
-        }
-        cells[count++] = pos;
-        if (count == EXPR_VALUES) {
-            repair_batch(&batch,count,threads);
-            if (xtx_check_interrupt) xtx_check_interrupt();
-            count = 0;
-        }
-    }
-    if (count) repair_batch(&batch,count,threads);
-}
-
 /* A finite-input result may overflow when rounded. Keep all its other
    cells in ordinary algebra. NaN still requires host exceptional semantics. */
 static int result_status(const double *out, xtx_len size)
@@ -3083,13 +2932,6 @@ static int completed(row_pass *p, int status)
     return status != XTX_ROW_DECLINED;
 }
 
-typedef struct {
-    const xtx_row_design *a, *b;
-    int rows;
-    double **sum, *partial, *pack;  /* pack: of one worker, rows*width */
-    xtx_len width;
-} rectangle;
-
 /* Rows at .. at+m-1 as BLAS reads them, and their leading dimension. */
 static const double *dense_rows(const xtx_row_design *d, xtx_len at, int m, double *pack, int *ld)
 {
@@ -3097,106 +2939,6 @@ static const double *dense_rows(const xtx_row_design *d, xtx_len at, int m, doub
     if (d->matrix) return d->matrix+at;
     xtx_pack_numeric(d->S,d->order,at,m,pack);
     return pack;
-}
-
-static xtx_len packed_width(const xtx_row_design *d)
-{
-    return d->matrix ? 0 : d->p;
-}
-
-static void product_tile(const xtx_row_design *a, const xtx_row_design *b,
-                         xtx_len at, int m, double *pack, double *out)
-{
-    int p = a->p, lda, ldb;
-    const double *x = dense_rows(a,at,m,pack,&lda);
-    if (a == b) xtx_dsyrk("U","T",p,m,1,x,lda,0,out,p);
-    else {
-        const double *y = dense_rows(b,at,m,pack+packed_width(a)*m,&ldb);
-        xtx_dgemm("T","N",p,b->p,m,1,x,lda,y,ldb,0,out,p);
-    }
-}
-
-static void rectangle_tiles(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
-{
-    rectangle *r = ctx;
-    xtx_len p = r->a->p, q = r->b->p;
-    double *sum = r->sum[worker], *part = r->partial+worker*p*q;
-    double *pack = r->pack+worker*r->width*r->rows;
-    for (xtx_len i = start; i < end; i += r->rows) {
-        int m = end-i < r->rows ? (int)(end-i) : r->rows;
-        product_tile(r->a,r->b,i,m,pack,first ? sum : part);
-        if (!first) for (xtx_len j = 0; j < q; j++) {
-            xtx_len count = r->a == r->b ? j+1 : p;
-            for (xtx_len k = j*p; k < j*p+count; k++) sum[k] += part[k];
-        }
-        first = 0;
-    }
-    /* SYRK writes only the upper triangle. The worker merge reads both. */
-    if (last && r->a == r->b) xtx_mirror_upper(sum,p);
-}
-
-/* Start each tile from zero. With beta = 1 the previous sum could
-   participate in every row. For a Gram, use at least p rows so that
-   a tile reads at least as many entries as its output has cells.
-   Columns to pack are only ever packed one tile at a time. */
-static xtx_len rectangular_product(const xtx_row_design *a, const xtx_row_design *b,
-                                   int threads, double *out)
-{
-    int n = (int)a->n, p = a->p, q = b->p;
-    xtx_len cells = (xtx_len)p*q;
-    int rows = xtx_block_rows(a == b ? p : (xtx_len)p+q,XTX_BLAS_PANEL);
-    if (a == b && rows < p) rows = p;
-    /* T partials and T-1 extra sums share the reduction budget.
-       A rectangle also keeps its existing single-panel cell limit. */
-    xtx_len panels = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(double))/cells;
-    xtx_len width = packed_width(a)+(a == b ? 0 : packed_width(b));
-    if (rows >= n || (!width && (!panels || (a != b && cells > XTX_BLAS_PANEL)))) {
-        product_tile(a,b,0,n,xtx_alloc(width*n+1,sizeof(double)),out);
-        if (a == b) xtx_mirror_upper(out,p);
-        return n;
-    }
-    xtx_len blocks = xtx_block_count(n,rows);
-    int T = xtx_reduce_threads(threads,blocks,(double)n*cells,2*cells);
-    int each = width ? 3 : 2;  /* a packed panel can be as large as a partial */
-    if (T > (panels+1)/each) T = (int)((panels+1)/each);
-    double *pack = xtx_alloc((size_t)T*width*rows+1,sizeof(double));
-    rectangle r = {a,b,rows,xtx_chunk_acc(out,T,cells),xtx_alloc(T*cells,sizeof(double)),pack,width};
-    xtx_reduce_batches(n,T,rows,rows,cells,rectangle_tiles,&r);
-    xtx_combine(r.sum,T,cells);
-    return (rows-1) + blocks;
-}
-
-/* Column pairs that cannot start with BLAS start with compensation.
-   Their row order is independent of other products in the program. */
-static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const double *w,
-                         int threads, double *out)
-{
-    void *mark = xtx_mark();
-    long double *left = NULL, *right = NULL;
-    int ready = 1;
-    xtx_len depth = a->n;
-    if (w) {
-        if (a != b || !xtx_tile_gram(a,w,threads,out,&depth)) {
-            xtx_release(mark);
-            return XTX_ROW_DECLINED;
-        }
-    } else {
-        if (a != b) {
-            left = xtx_alloc(a->p,sizeof(*left));
-            right = xtx_alloc(b->p,sizeof(*right));
-        }
-        int flags = product_bounds(a,threads,left);
-        if (a != b && !(flags & PRODUCT_NONFINITE)) flags |= product_bounds(b,threads,right);
-        if (flags & PRODUCT_NONFINITE) {
-            xtx_release(mark);
-            return XTX_ROW_DECLINED;
-        }
-        ready = flags == PRODUCT_READY;
-        if (ready) depth = rectangular_product(a,b,threads,out);
-    }
-    check_product(a,b,w,out,left,right,ready,threads,depth);
-    xtx_release(mark);
-    return result_status(out,(xtx_len)a->p*b->p);
 }
 
 typedef struct {
@@ -3288,6 +3030,27 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
     return xtx_core_all_finite(out,G*d->p);
 }
 
+/* Workers that share the rows each need a copy of the result. With few
+   rows for each, or copies that do not fit, they share the columns of a
+   wide product instead. This depends on the product alone: the numbers
+   do not change with the other results of the pass. */
+static void share_work(const row_pass *p, product_plan *q, const row_panel *x, const row_panel *y, int threads)
+{
+    q->workers = threads;
+    q->split = 0;
+    if (threads < 2 || p->by.codes || !y || x->active != x->dense || y->active != y->dense) return;
+    double fits = XTX_RED_MAX_BYTES/(2*sizeof(double)*x->dense*y->dense);
+    if (y->dense >= 2*threads*xtx_strip(x->dense) && (p->by.n/threads < 4*XTX_TILE_MOST || fits < threads)) {
+        q->workers = 1;
+        q->split = threads;
+    } else if (fits < threads) q->workers = fits < 1 ? 1 : (int)fits;
+}
+
+static int row_workers(const row_pass *p, int k, int threads)
+{
+    return p->plan[k] ? p->plan[k]->workers : threads;
+}
+
 /* A primitive is a program with a single result. Select its kernel from
    the same operand, weight and grouping descriptors used by every other
    program. Finish direct dense products here. Stage only row expressions
@@ -3305,6 +3068,14 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     p->width[k] = shape.width;
     p->route[k] = GENERAL;
     xtx_len size = shape.width*G;
+    /* One row of sums per group leaves the caches if there are many groups.
+       The sums of a single column can still fit. */
+    if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal && size > 4*XTX_BLAS_PANEL &&
+        grouped_score(p,d+a,root,budget,p->out[k])) {
+        p->route[k] = COMPLETE;
+        p->offset[k+1] = p->offset[k];
+        return XTX_ROW_OK;
+    }
     if (a != XTX_ROW_OUTPUT && mapped_product(a < 0 ? NULL : base+a,b < 0 ? NULL : base+b,G,budget->workers,n)) {
         const row_panel *x = a < 0 ? &unit_panel : base+a, *y = b < 0 ? NULL : base+b;
         /* X'1 is a sum. A scalar one multiplies exactly, including
@@ -3313,9 +3084,13 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
         const xtx_row_input *w = op[0] == XTX_EXPR_INPUT ? p->columns+op[1] : NULL;
         int ones = op[0] == XTX_EXPR_ONE ||
                    (w && w->length == 1 && (w->real ? *w->real : *w->integer) == 1);
-        product_plan *q = plan_product(x,y,p->diagonal,!ones,p->by,budget->workers,
-                                       (double)budget->capacity*sizeof(xtx_dot));
+        product_plan shared;
+        share_work(p,&shared,x,y,budget->workers);
+        product_plan *q = plan_product(x,y,p->diagonal,!ones,p->by,shared.workers,
+                                       XTX_RED_MAX_BYTES/shared.workers);
         if (q) {
+            q->workers = shared.workers;
+            q->split = shared.split;
             /* The mapped loop skips structural zeros. Its weights must
                be finite or the ordinary caller will use raw rows. */
             if (!x->matrix || (y && !y->matrix)) p->propagate = 0;
@@ -3332,37 +3107,9 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
         }
         size = budget->capacity+1;
     }
-    /* A result too wide for sums by worker. */
-    if (!p->by.codes && a >= 0 && b >= 0 && dense_pair(d+a,d+b)) {
-        /* A failed range scan for a raw product can leave just one
-           invalid column. Keep the original descriptors and scale side
-           for the general row loop, including same-design identity. */
-        int op = ops[3*root];
-        const xtx_row_input *w = op == XTX_EXPR_INPUT ? p->columns+ops[3*root+1] : NULL;
-        if ((op == XTX_EXPR_ONE && n <= INT_MAX) ||
-            (a == b && w && w->real && w->length == n)) {
-            int status = dense_product(d+a,d+b,w ? w->real : NULL,p->threads,p->out[k]);
-            if (completed(p,status)) p->route[k] = COMPLETE;
-            else if (!p->propagate) return XTX_ROW_DECLINED;
-        } else if (a == b && op != XTX_EXPR_ONE && !p->propagate &&
-                   (double)n*sizeof(double) <= XTX_RED_MAX_BYTES) {
-            /* Computed weights arrive as a contiguous vector after
-               evaluating the active row instructions. */
-            p->route[k] = COPY_ROWS;
-        }
-    }
-    if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal &&
-        grouped_score(p,d+a,root,budget,p->out[k])) p->route[k] = COMPLETE;
-    if (p->route[k] == COMPLETE) {
-        p->offset[k+1] = p->offset[k];
-        return XTX_ROW_OK;
-    }
-    if (a == XTX_ROW_OUTPUT || p->route[k] == COPY_ROWS) {
+    if (a == XTX_ROW_OUTPUT) {
         p->route[k] = COPY_ROWS;
         size = 0;
-    } else if (a >= 0 && b < 0 && d[a].matrix) {
-        p->route[k] = DENSE_SCORE;
-        size = shape.width*G;
     }
     if (size > budget->capacity) {
         p->route[k] = STRIPED;
@@ -3434,7 +3181,7 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     product_plan *q = p->plan[k];
     int a = p->results[XTX_RESULT_WORDS*k+1];
     xtx_len width = a < 0 ? 1 : p->design[a].p;
-    finish_states(q,p->split ? 1 : T,block);
+    finish_states(q,q->workers,block);
     if (!vouched(q)) observe_deferred(q,p->threads);
     /* A level skips the zeros of a row, which must meet such a value. */
     if (q->states->nonfinite && !(q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix)))
@@ -3442,7 +3189,7 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     q->width = (int)(p->width[k]/width);
     if (q->lazy && a >= 0) inspect_columns(p,q,workers->panels+a,a,block);
     if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
-    xtx_zero(p->out[k],p->width[k]*p->by.domain);
+    if (!q->in_place) xtx_zero(p->out[k],p->width[k]*p->by.domain);
     derive_sets(q);
     int doubts = assemble(q,p->out[k],width,ESTIMATE,T);
     if (doubts && (q->deferred[0] || q->deferred[1])) {
@@ -3450,7 +3197,8 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
         if (q->states->irregular) {
             /* All bounds now count the loss by underflow. */
             derive_sets(q);
-            assemble(q,p->out[k],width,ESTIMATE,T);
+            if (q->in_place) for (xtx_len j = 0; j < p->width[k]; j++) p->out[k][j] = NAN;
+            else assemble(q,p->out[k],width,ESTIMATE,T);
         }
     }
     if (doubts) {
@@ -3472,13 +3220,7 @@ static void merge_product(row_pass *p, int k, row_totals totals)
     int a = p->results[XTX_RESULT_WORDS*k+1], G = p->by.domain;
     xtx_len size = p->offset[k+1]-p->offset[k];
     double *out = p->out[k];
-    if (p->by.codes && p->route[k] == DENSE_SCORE) {
-        xtx_len width = p->design[a].p;
-        for (xtx_len j = 0; j < width; j++)
-            for (xtx_len g = 0; g < G; g++) out[j+g*width] = merge_cells(&totals,g+j*G);
-    } else {
-        for (xtx_len j = 0; j < size; j++) out[j] = merge_cells(&totals,j);
-    }
+    for (xtx_len j = 0; j < size; j++) out[j] = merge_cells(&totals,j);
 }
 
 /* Split only at result boundaries. Additional outputs can change when
@@ -3493,7 +3235,6 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         if (p->route[k] == COMPLETE || p->route[k] == STRIPED) continue;
         const int *r = p->results+XTX_RESULT_WORDS*k;
         memcpy(records+XTX_RESULT_WORDS*nr++,r,XTX_RESULT_WORDS*sizeof(int));
-        if (p->route[k] == COPY_ROWS && r[1] >= 0) p->weights[k] = xtx_alloc(n,sizeof(double));
     }
     if (!nr) return XTX_ROW_OK;
     if (!xtx_row_dependencies(&p->use,p->nd,p->nc,p->nodes,p->ops,nr,records))
@@ -3502,8 +3243,8 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         workers[t].part = xtx_alloc(length ? length : 1,sizeof(xtx_dot));
         memset(workers[t].part,0,(size_t)length*sizeof(xtx_dot));
     }
-    int rows = p->split ? 1 : T;   /* workers that share the rows */
-    for (int k = begin; k < limit; k++) if (p->plan[k]) start_product(p->plan[k],p,rows,block);
+    int rows = row_workers(p,begin,T);
+    for (int k = begin; k < limit; k++) if (p->plan[k]) start_product(p->plan[k],p,rows,block,p->out[k]);
     /* The work of a mapped product is not in the size of its output. */
     for (int k = begin; k < limit; k++) if (p->plan[k]) {
         const product_plan *q = p->plan[k];
@@ -3513,11 +3254,7 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
     xtx_reduce_batches(n,rows,1,block,work,accumulate_rows,&batch);
     for (int t = 0; t < rows; t++) if (!workers[t].valid) return XTX_ROW_DECLINED;
     for (int k = begin; k < limit; k++) {
-        if (p->weights[k]) {
-            int a = p->results[XTX_RESULT_WORDS*k+1];
-            int status = dense_product(p->design+a,p->design+a,p->weights[k],p->threads,p->out[k]);
-            if (!completed(p,status)) return XTX_ROW_DECLINED;
-        } else if (p->plan[k]) {
+        if (p->plan[k]) {
             int status = finish_product(p,k,workers,T,block,work);
             if (status != XTX_ROW_OK) return status;
         } else if (p->offset[k] != p->offset[k+1]) {
@@ -3528,14 +3265,18 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
     return XTX_ROW_OK;
 }
 
-/* Workers that share the rows each need a copy of the result. With few
-   rows for each and many columns, they share its columns instead. */
-static int split_columns(const row_pass *p, const row_panel *base, int nr, int threads)
+/* Of one worker. This does not depend on the use of the design. */
+static double scratch_bytes(const xtx_row_design *d, int mapped, int block)
 {
-    const int *r = p->results;
-    if (threads < 2 || nr != 1 || p->by.codes || r[1] < 0 || r[2] < 0 || p->by.n/threads >= 4*XTX_TILE_MOST) return 0;
-    const row_panel *x = base+r[1], *y = base+r[2];
-    return x->active == x->dense && y->active == y->dense && y->dense >= 2*threads*XTX_STRIP ? threads : 0;
+    if (!d->S || (d->matrix && d->n <= INT_MAX)) return 0;
+    if (!mapped) return (double)block*d->p*(sizeof(int)+sizeof(double));
+    double row = 0;
+    for (int j = 0; j < d->S->nt; j++) {
+        const sterm *t = d->S->t+j;
+        if (t->nf) row += sizeof(int);
+        if (t->nn > 1 || (t->nn && d->scales)) row += (double)t->ns*sizeof(double);
+    }
+    return row*block;
 }
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
@@ -3598,12 +3339,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     row_panel base[XTX_EXPR_MAX] = {0};
     const sctx *mapped_terms[XTX_EXPR_MAX] = {0};
     xtx_len width = 0;
+    int mapped[XTX_EXPR_MAX], actives[XTX_EXPR_MAX];
     for (int j = 0; j < nd; j++) {
         int active = d[j].p;
+        mapped[j] = 0;
         if (d[j].S && !d[j].raw && !(d[j].matrix && n <= INT_MAX)) {
             void *mark = xtx_mark();
             const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
-            int fits = terms && panel_columns(&p,base+j,terms);
+            int fits = mapped[j] = terms && panel_columns(&p,base+j,terms);
             if (fits) active = base[j].active;
             if (fits && p.use.design[j]) mapped_terms[j] = terms;
             else {
@@ -3612,6 +3355,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
         }
         width += active;
+        actives[j] = active;
     }
     int block = stream ? EXPR_VALUES : xtx_block_rows(1+width,XTX_BLAS_PANEL);
     int tall = width < XTX_TILE_MOST ? (int)width : XTX_TILE_MOST;
@@ -3636,23 +3380,20 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     p.block = block;
     /* A worker keeps the indices of factors and its own products. Other
-       columns are read in place. BLAS multiplies several pairs at once. */
+       columns are read in place. BLAS multiplies several pairs at once.
+       A program counts all pairs of designs, for the same reason. */
     double panel_bytes = 0, pairs = 0;
-    for (int j = 0; j < nd; j++) if (p.use.design[j] && !base[j].matrix) {
-        const row_panel *x = base+j;
-        panel_bytes += x->columns ? x->active*sizeof(row_column)+
-            (double)block*((x->active-x->plains)*sizeof(int)+x->width*sizeof(double)) :
-            (double)block*d[j].p*(sizeof(int)+sizeof(double));
-    }
-    for (int k = 0; k < nr; k++) {
+    for (int j = 0; j < nd; j++) panel_bytes += scratch_bytes(d+j,mapped[j],block);
+    if (ordinary == XTX_ROW_STRICT) {
+        for (int j = 0; j < nd; j++) for (int k = j; k < nd; k++) pairs += (double)actives[j]*actives[k]/8;
+    } else for (int k = 0; k < nr; k++) {
         const int *r = results+XTX_RESULT_WORDS*k;
-        if (r[1] >= 0 && r[2] >= 0) pairs += (double)base[r[1]].active*base[r[2]].active/8;
+        if (r[1] >= 0 && r[2] >= 0) pairs += (double)actives[r[1]]*actives[r[2]]/8;
     }
     int T = xtx_reduce_threads(threads,n,(double)n*(work+pairs),stream ? 0 : panel_bytes/sizeof(double));
     p.error_scale = xtx_dot_error_scale(n);
-    p.split = split_columns(&p,base,nr,T);
-    row_budget budget = {.workers=p.split ? 1 : T,
-                         .capacity=(xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot)/(p.split ? 1 : T))};
+    row_budget budget = {.workers=T,
+                         .capacity=(xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot)/T)};
     int serial = 1, complete = 0;
     for (int k = 0; k < nr; k++) {
         int status = route_product(&p,k,base,&budget);
@@ -3692,14 +3433,15 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     /* Columns are never a power of two apart, which would map a row of
        them to a few sets of the cache. */
-    xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, row = 0;
-    int mapped = 0;
+    xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, own = 0, row = 0;
+    int plans = 0;
     for (int k = 0; k < nr; k++) if (p.plan[k]) {
         const product_plan *q = p.plan[k];
         xtx_len nx = q->side[0]->dense, ny = q->side[1]->dense;
-        mapped = 1;
-        xtx_len size = p.split ? p.split*XTX_STRIP_WORK(nx) : XTX_TILE_WORK(nx,ny);
-        if (q->block_kind == TILES && size > tile) tile = size;
+        plans = 1;
+        xtx_len size = q->block_kind != TILES ? 0 : q->split ? q->split*xtx_strip_work((int)nx) : xtx_tile_work((int)nx);
+        if (size > tile) tile = size;
+        if (!q->split && size > own) own = size;
         if (q->njobs) row = nx > ny ? (nx > row ? nx : row) : (ny > row ? ny : row);
     }
     row_worker *workers = xtx_alloc(T,sizeof(*workers));
@@ -3708,13 +3450,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         memcpy(panels,base,nd*sizeof(*panels));
         workers[t] = (row_worker){.panels=panels};
         row_scratch *z = &workers[t].scratch;
-        if (mapped) {
+        if (plans) {
             double *buf = xtx_alloc(4*(size_t)block,sizeof(double));
             z->terms = (xtx_terms){.value=buf,.low=buf+block,.split=(xtx_split *)(buf+2*(size_t)block)};
             z->group = xtx_alloc(3*(size_t)block,sizeof(int));
             z->index = z->group+block;
             z->slot = z->index+block;
-            if (tile && !(t && p.split)) z->tile = xtx_alloc(tile,sizeof(double));
+            /* The first worker calls the threads that share a tile. */
+            if (t ? own : tile) z->tile = xtx_alloc(t ? own : tile,sizeof(double));
             /* A block of columns is padded to whole vectors. */
             if (row) z->rows = xtx_alloc((XTX_TILE_ROWS+1)*((size_t)row+2*XTX_BLOCK_LANES),sizeof(double));
         }
@@ -3762,9 +3505,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         for (; limit < nr; limit++) {
             double next = (double)(p.offset[limit+1]-p.offset[limit])*T*sizeof(xtx_dot);
             if (p.plan[limit]) next = p.plan[limit]->size*T*sizeof(double);
-            if (p.route[limit] == COPY_ROWS && results[XTX_RESULT_WORDS*limit+1] >= 0)
-                next = (double)n*sizeof(double);
-            if (limit > begin && bytes+next > XTX_RED_MAX_BYTES) break;
+            if (limit > begin && (bytes+next > XTX_RED_MAX_BYTES ||
+                                  row_workers(&p,limit,T) != row_workers(&p,begin,T))) break;
             bytes += next;
         }
         void *mark = xtx_mark();

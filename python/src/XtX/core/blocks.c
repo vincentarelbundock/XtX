@@ -58,6 +58,15 @@ typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
     for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = fabs(a_[i_]); \
     (out) = a_; } while (0)
 #define SPLAT(out,v) do { for (int i_ = 0; i_ < WIDTH; i_++) (out)[i_] = (v); } while (0)
+/* Four columns of four rows, and back. */
+#define SWAP_SIDES(a,b,c,d) do { \
+    vec p_ = PICK(a,b,0,4,2,6), q_ = PICK(a,b,1,5,3,7), r_ = PICK(c,d,0,4,2,6), s_ = PICK(c,d,1,5,3,7); \
+    a = PICK(p_,r_,0,1,4,5); b = PICK(q_,s_,0,1,4,5); c = PICK(p_,r_,2,3,6,7); d = PICK(q_,s_,2,3,6,7); } while (0)
+#if defined(__clang__)
+#define PICK(a,b,i,j,k,l) __builtin_shufflevector(a,b,i,j,k,l)
+#else
+#define PICK(a,b,i,j,k,l) __builtin_shuffle(a,b,(bits){i,j,k,l})
+#endif
 #define PREFETCH(p) __builtin_prefetch(p)
 #define UNROLL _Pragma("GCC unroll 4")
 #else
@@ -184,10 +193,15 @@ int xtx_on_grid(const double *x, int m, int grid, int top)
 {
     if (grid+52 > DBL_MAX_EXP-3 || grid < DBL_MIN_EXP || top >= DBL_MAX_EXP) return 0;
     double sigma = ldexp(1.5,grid+52), limit = ldexp(1,top), off = 0;
-    SIMD_SUM(off)
-    for (int i = 0; i < m; i++) {
-        double q = (sigma+x[i])-sigma;
-        off += (q == x[i]) & (fabs(x[i]) < limit) ? 0. : 1.;
+    for (int at = 0; at < m; at += LANES) {
+        int end = m-at < LANES ? m : at+LANES;
+        PREFETCH(x+at+AHEAD);
+        PREFETCH(x+at+AHEAD+LANES/2);
+        SIMD_SUM(off)
+        for (int i = at; i < end; i++) {
+            double q = (sigma+x[i])-sigma;
+            off += (q == x[i]) & (fabs(x[i]) < limit) ? 0. : 1.;
+        }
     }
     return off == 0;
 }
@@ -195,16 +209,32 @@ int xtx_on_grid(const double *x, int m, int grid, int top)
 CLONES
 void xtx_block_norms(double *norms, const double *x, int ld, int p, const double *w, int m)
 {
+    enum { PARTS = LANES/WIDTH };
     for (int j = 0; j < p; j++) {
         const double *col = x+(xtx_len)j*ld;
-        double s = 0;
-        if (w) {
-            SIMD_SUM(s)
-            for (int i = 0; i < m; i++) s += fabs(w[i])*(col[i]*col[i]);
-        } else {
-            SIMD_SUM(s)
-            for (int i = 0; i < m; i++) s += col[i]*col[i];
+        vec sum[PARTS];
+        for (int k = 0; k < PARTS; k++) SPLAT(sum[k],0);
+        int i = 0;
+        for (; m-i >= LANES; i += LANES) {
+            PREFETCH(col+i+AHEAD);
+            PREFETCH(col+i+AHEAD+LANES/2);
+            UNROLL
+            for (int k = 0; k < PARTS; k++) {
+                vec a, h;
+                memcpy(&a,col+i+k*WIDTH,sizeof a);
+                a *= a;
+                if (w) {
+                    memcpy(&h,w+i+k*WIDTH,sizeof h);
+                    SIZE(h,h);
+                    a *= h;
+                }
+                sum[k] += a;
+            }
         }
+        double part[LANES], s = 0;
+        memcpy(part,sum,sizeof sum);
+        for (int k = 0; k < LANES; k++) s += part[k];
+        for (; i < m; i++) s += (w ? fabs(w[i]) : 1)*(col[i]*col[i]);
         norms[j] += s;
     }
 }
@@ -479,8 +509,9 @@ typedef struct {
 /* Some columns of the product of a tile. */
 static void tile_strip(const tile_job *t, int j, double *work)
 {
-    int p = t->p, m = t->m, width = t->q-j < XTX_STRIP ? t->q-j : XTX_STRIP, rows = t->same ? j+width : p;
-    double *tile = work+(xtx_len)XTX_STRIP*XTX_TILE_MOST;
+    int p = t->p, m = t->m, step = xtx_strip(p), width = t->q-j < step ? t->q-j : step;
+    int rows = t->same ? j+width : p;
+    double *tile = work+(xtx_len)step*XTX_TILE_MOST;
     const double *right = t->y+(xtx_len)j*t->ldy;
     if (t->w) for (int k = 0; k < width; k++)
         xtx_block_scale(work+(xtx_len)k*m,right+(xtx_len)k*t->ldy,t->w,m);
@@ -496,10 +527,10 @@ static void tile_strip(const tile_job *t, int j, double *work)
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
                       int m, int first, int threads, double *work, double *sum, double *error)
 {
-    int same = !y;
+    int same = !y, step = xtx_strip(p);
     tile_job job = {x,same ? x : y,w,p,q,ldx,same ? ldx : ldy,m,same,first,sum,error};
     if (threads > 1) {
-        int s, strips = (q+XTX_STRIP-1)/XTX_STRIP, blas = xtx_blas_begin();
+        int s, strips = (q+step-1)/step, blas = xtx_blas_begin();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(threads) schedule(dynamic,1)
 #endif
@@ -509,17 +540,17 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
 #else
             int t = 0;
 #endif
-            tile_strip(&job,s*XTX_STRIP,work+t*XTX_STRIP_WORK(p));
+            tile_strip(&job,s*step,work+t*xtx_strip_work(p));
         }
         xtx_blas_end(blas);
-    } else if (same && !w) {
+    } else if (same && !w && p <= XTX_SQUARE) {
         double *tile = first ? sum : work;
         xtx_dsyrk("U","T",p,m,1,x,ldx,0,tile,p);
         if (!first) for (int j = 0; j < p; j++) {
             xtx_len at = (xtx_len)j*p;
             add_cells(sum+at,error+at,tile+at,j+1);
         }
-    } else for (int j = 0; j < q; j += XTX_STRIP) tile_strip(&job,j,work);
+    } else for (int j = 0; j < q; j += step) tile_strip(&job,j,work);
 }
 
 /* ------------------------------------------------------------------------
@@ -529,16 +560,31 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
 CLONES
 void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows)
 {
-    for (int first = 0; first < m; first += 8) {
-        int count = m-first < 8 ? m-first : 8;
+    int first = 0;
+#if defined(__GNUC__)
+    for (; m-first >= 8; first += 8) {
         double *to = rows+(xtx_len)first*stride;
-        for (int j = 0; j < p; j++) {
-            const double *from = x+(xtx_len)j*ld+first;
-            for (int i = 0; i < count; i++) to[(xtx_len)i*stride+j] = from[i];
+        int j = 0;
+        for (; p-j >= 4; j += 4) for (int half = 0; half < 8; half += 4) {
+            const double *from = x+(xtx_len)j*ld+first+half;
+            double *out = to+(xtx_len)half*stride+j;
+            vec a, b, c, d;
+            memcpy(&a,from,sizeof a);
+            memcpy(&b,from+ld,sizeof b);
+            memcpy(&c,from+2*(xtx_len)ld,sizeof c);
+            memcpy(&d,from+3*(xtx_len)ld,sizeof d);
+            SWAP_SIDES(a,b,c,d);
+            memcpy(out,&a,sizeof a);
+            memcpy(out+stride,&b,sizeof b);
+            memcpy(out+2*(xtx_len)stride,&c,sizeof c);
+            memcpy(out+3*(xtx_len)stride,&d,sizeof d);
         }
-        for (int j = p; j < stride; j++)
-            for (int i = 0; i < count; i++) to[(xtx_len)i*stride+j] = 0;
+        for (; j < stride; j++) for (int i = 0; i < 8; i++)
+            to[(xtx_len)i*stride+j] = j < p ? x[(xtx_len)j*ld+first+i] : 0;
     }
+#endif
+    for (int i = first; i < m; i++) for (int j = 0; j < stride; j++)
+        rows[(xtx_len)i*stride+j] = j < p ? x[(xtx_len)j*ld+i] : 0;
 }
 
 INLINE void scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,

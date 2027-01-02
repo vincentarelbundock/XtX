@@ -52,13 +52,27 @@ void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
 
 /* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
    Without y it is X' diag(w) X, and only the upper triangle counts. The
-   `first` tile overwrites the cells. `work` has room for XTX_TILE_WORK()
-   doubles, or for XTX_STRIP_WORK() of them for each of several threads. */
+   `first` tile overwrites the cells. `work` has room for xtx_tile_work()
+   doubles, or for xtx_strip_work() of them for each of several threads. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
                       int m, int first, int threads, double *work, double *sum, double *error);
-enum { XTX_STRIP = 32 };   /* columns of a tile for one call of BLAS */
-#define XTX_STRIP_WORK(p) ((xtx_len)XTX_STRIP*(XTX_TILE_MOST+(xtx_len)(p)))
-#define XTX_TILE_WORK(p, q) (XTX_STRIP_WORK(p)+(xtx_len)(p)*(q))
+/* Columns of a tile for one call of BLAS. The work below the diagonal
+   stays small, and so does the scratch of a wide product. */
+static inline int xtx_strip(int p)
+{
+    return p <= 512 ? 32 : p >= 4096 ? 256 : p/128*8;
+}
+static inline xtx_len xtx_strip_work(int p)
+{
+    return (xtx_len)xtx_strip(p)*(XTX_TILE_MOST+(xtx_len)p);
+}
+/* A Gram of fewer columns takes one call. */
+enum { XTX_SQUARE = 1024 };
+static inline xtx_len xtx_tile_work(int p)
+{
+    xtx_len strip = xtx_strip_work(p);
+    return p <= XTX_SQUARE && (xtx_len)p*p > strip ? (xtx_len)p*p : strip;
+}
 
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
 void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows);

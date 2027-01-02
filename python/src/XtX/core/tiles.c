@@ -692,8 +692,13 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
 
 void xtx_mirror_upper(double *A, xtx_len p)
 {
-    if (A) for (xtx_len j = 0; j < p; j++)
-        for (xtx_len i = 0; i < j; i++) A[i*p+j] = A[j*p+i];
+    /* In squares, since one of the sides is not contiguous. */
+    enum { SIDE = 32 };
+    if (A) for (xtx_len right = 0; right < p; right += SIDE) for (xtx_len low = 0; low <= right; low += SIDE) {
+        xtx_len end = p-right < SIDE ? p : right+SIDE;
+        for (xtx_len j = right; j < end; j++)
+            for (xtx_len i = low; i < (low+SIDE < j ? low+SIDE : j); i++) A[i*p+j] = A[j*p+i];
+    }
 }
 
 double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const double *offset,
@@ -869,21 +874,4 @@ const sctx *xtx_mapped_terms(const sctx *s, int *active)
     if (!layout(&q,s,1)) return NULL;
     *active = q.active;
     return q.design;
-}
-
-int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out, xtx_len *depth)
-{
-    plan *a = xtx_alloc(1,sizeof(plan));
-    *a = (plan){.n=d->n,.p=d->p,.order=2,.matrix=d->matrix,.weights=w,
-                .dense_validated=d->matrix && d->validated};
-    if (!d->matrix) {
-        a->design = d->S;
-        a->packed = 1;
-        a->entries = d->order;
-    }
-    size_panel(a);
-    /* At most one rounding per additional nonempty tile, including
-       merges between workers. Adding the first sum to zero is exact. */
-    *depth = (a->rows-1) + xtx_block_count(a->n,a->rows);
-    return isfinite(xtx_tiles_collect(a,NULL,NULL,threads,NULL,NULL,NULL,NULL,out,NULL));
 }

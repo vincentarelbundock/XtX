@@ -32,3 +32,19 @@ def test_products_by_columns_and_by_rows_agree_with_numpy(n, threads):
     close_to(H, X.T @ (w[:, None] * X), X, X, w)
     np.testing.assert_array_equal(H, H.T)
     close_to(K, X.T @ Y, X, Y, one)
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_many_groups_add_each_column_in_its_own_table(threads):
+    rng = np.random.default_rng(7)
+    n = 30_000
+    X, w = rng.standard_normal((n, 20)), rng.standard_normal(n)
+    levels, codes = np.unique(rng.integers(100_000, size=n), return_inverse=True)
+    expected = np.zeros((len(levels), 20))
+    np.add.at(expected, codes, w[:, None] * X)
+    old = XtX.options(threads=threads)
+    try:
+        out = XtX.design_statistic(XtX.from_array(X), "sum", by=codes, weights=w).values
+    finally:
+        XtX.options(**old)
+    np.testing.assert_allclose(out, expected, rtol=1e-10, atol=1e-14)

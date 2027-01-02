@@ -32,4 +32,38 @@ for (n in c(700L, 3000L)) {
     options(xtx.threads = 2L)
     expect_identical(unname(is.na(crossprod(design_matrix(X)))), unname(is.na(base::crossprod(X))))
 }
+
+## The numbers of one output do not depend on the others, nor on what the
+## memory of the result held before.
+n <- 900L
+X <- matrix(rnorm(n * 140), n)
+step <- design_prepare(function(X, w) {
+    list(score = crossprod(X, w), gram = crossprod(X, X * w), plain = crossprod(X))
+}, X, rows = "w", coefficients = NULL)
+w <- rnorm(n)
+for (threads in 1:2) {
+    options(xtx.threads = threads)
+    all <- step(w = w)
+    for (i in 1:5) expect_identical(step(w = w), all)
+    for (key in names(all)) expect_identical(step(w = w, outputs = key), all[key])
+}
+
+## Many groups: each column has its own table of sums.
+n <- 30000L
+X <- matrix(rnorm(20 * n), n)
+g <- sample.int(1e5L, n, TRUE)
+g[1:2] <- c(1L, 1e5L)
+g[3:4] <- g[5]
+X[3:5, 2] <- c(2^60, 1, -2^60)
+f <- factor(g, levels = seq_len(1e5L))
+reference <- base::rowsum(X, g)
+for (threads in 1:2) {
+    options(xtx.threads = threads)
+    S <- rowsum(design_matrix(X), f)
+    at <- match(rownames(reference), rownames(S))
+    expect_false(anyNA(at))
+    keep <- rownames(reference) != as.character(g[5])
+    expect_equal(unname(S[at, ][keep, ]), unname(reference[keep, ]), tolerance = 1e-15)
+    expect_identical(unname(S[as.character(g[5]), 2]), 1 + sum(X[setdiff(which(g == g[5]), 3:5), 2]))
+}
 options(old)
