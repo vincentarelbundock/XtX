@@ -741,13 +741,21 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
     q->njobs++;
 }
 
-static int find_source(const product_plan *q, const cell_set *c)
+/* Is it less work to add up the cells of a table than the rows again? A
+   cell has a bound and takes as long as some sixteen rows. */
+static int small_table(const product_plan *q, double cells)
 {
-    for (int id = q->last[c->pair]; id >= 0; id = q->sets[id].next) {
+    return 16*cells*(q->groups+q->excluded) <= q->rows;
+}
+
+/* A set with the values of a pair and all of these factors. */
+static int find_source(const product_plan *q, int pair, partition *const *part, int parts)
+{
+    for (int id = q->last[pair]; id >= 0; id = q->sets[id].next) {
         const cell_set *s = q->sets+id;
         int found = 0;
-        for (int i = 0; i < c->parts; i++) for (int k = 0; k < s->parts; k++) found += c->part[i] == s->part[k];
-        if (found == c->parts) return id;
+        for (int i = 0; i < parts; i++) for (int k = 0; k < s->parts; k++) found += part[i] == s->part[k];
+        if (found == parts && small_table(q,(double)s->cells)) return id;
     }
     return -1;
 }
@@ -766,7 +774,7 @@ static void place_sets(product_plan *q)
     for (int parts = most; parts >= -1; parts--) for (int i = 0; i < count; i++) {
         cell_set *c = q->sets+i;
         if (c->kind != UNPLACED || c->parts != parts) continue;
-        int source = parts < 0 ? -1 : find_source(q,c), raw = parts >= 0, crossed = 0;
+        int source = parts < 0 ? -1 : find_source(q,c->pair,c->part,parts), raw = parts >= 0, crossed = 0;
         for (int k = 0; k < 2; k++) if (c->axis[k]) {
             raw &= c->axis[k]->shift >= 0;
             crossed |= c->axis[k]->of->crossed != NULL;
@@ -774,7 +782,7 @@ static void place_sets(product_plan *q)
         if (source < 0 && parts >= 0 && crossed) {
             double cells = 1;
             for (int k = 0; k < parts; k++) cells *= c->part[k]->rows.domain;
-            if (4*cells*(q->groups+q->excluded) <= q->rows) {
+            if (small_table(q,cells)) {
                 uintptr_t key[] = {(uintptr_t)c,1,0};
                 source = xtx_keyset_id(&q->keys,key,3);
                 q->sets[source] = (cell_set){.value={c->value[0],c->value[1]},.cells=(xtx_len)cells,
@@ -919,7 +927,7 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
         int found = few;
         if (found || grouped) q->plain = xtx_alloc((size_t)numeric,sizeof(cell_ref));
         for (int j = 0; j < y->dense && found; j++) for (int i = 0; i < (same ? j+1 : x->dense) && found; i++)
-            found = q->last[value_pair(q,(operand){0,x->plain[i]},(operand){1,y->plain[j]})] >= 0;
+            found = find_source(q,value_pair(q,(operand){0,x->plain[i]},(operand){1,y->plain[j]}),NULL,0) >= 0;
         for (int j = 0; j < y->dense && found; j++) for (int i = 0; i < (same ? j+1 : x->dense); i++) {
             int id = cell_key(q,NULL,NULL,(operand){0,x->plain[i]},(operand){1,y->plain[j]});
             q->plain[i+(xtx_len)x->dense*j] = (cell_ref){.id=id};
@@ -1299,10 +1307,10 @@ static void add_estimate(estimate *s, estimate v, int negative)
 }
 
 /* The value, or NaN if its relative error can exceed the target. */
-static double finish_estimate(const estimate *s)
+static inline double finish_estimate(const estimate *s)
 {
     double z = s->sum+s->error;
-    if (s->bound == 0 && s->error == 0) return isfinite(z) ? z : NAN;
+    if (s->bound == 0 && s->error == 0) return fabs(z) <= DBL_MAX ? z : NAN;
     return xtx_dot_accepted(z,(long double)s->bound+DBL_EPSILON*fabs(z)) ? z : NAN;
 }
 
@@ -1474,6 +1482,33 @@ static estimate block_cell(const product_plan *q, xtx_len i, xtx_len j)
     return v;
 }
 
+/* The bound of sums that were split: a part that all cells of a set share,
+   and another relative to the cell, if its terms have one sign. */
+typedef struct { double shared, relative; } split_bound;
+
+static split_bound bound_split(const product_plan *q, int id)
+{
+    const cell_set *c = q->sets+id;
+    const product_state *s = q->states;
+    if (c->kind == COUNT) return (split_bound){0,0};
+    const term_state *t = s->terms+c->term;
+    split_bound b = {0,INFINITY};
+    if (!(t->most <= DBL_MAX)) return (split_bound){INFINITY,INFINITY};
+    if (t->tails+s->lost[id] > 0) {
+        b.shared = s->bound[id]+2*DBL_EPSILON*q->workers*(t->tails+s->lost[id]);
+        if (!(t->positive && t->negative)) b.relative = DBL_EPSILON*(double)(q->period+q->block+s->flushes+q->workers+8);
+    }
+    return b;
+}
+
+static estimate read_split(const xtx_split *d, split_bound b, double lost)
+{
+    estimate v = {d->high,d->low,b.shared};
+    if (b.relative < INFINITY) v.bound = fmin(v.bound,b.relative*fabs(d->high+d->low));
+    v.bound += lost;
+    return v;
+}
+
 static estimate read_cell(const product_plan *q, int id, xtx_len cell)
 {
     const cell_set *c = q->sets+id;
@@ -1493,18 +1528,7 @@ static estimate read_cell(const product_plan *q, int id, xtx_len cell)
         if (!exact_range3(q,s->scales+c->job,s->grid[k]+job->first+c->at))
             v.bound = row_bound(q,job)*s->cells[job->mass+row]*s->norms[k][job->first+c->at]+underflow(q);
     } else {
-        const xtx_split *d = (const xtx_split *)at+cell;
-        v = (estimate){d->high,d->low,0};
-        if (c->kind == COUNT) return v;
-        const term_state *t = s->terms+c->term;
-        if (t->tails+s->lost[id] > 0) {
-            v.bound = s->bound[id]+2*DBL_EPSILON*q->workers*(t->tails+s->lost[id]);
-            /* Without cancellation the sums have a small relative error. */
-            double relative = DBL_EPSILON*(double)(q->period+q->block+s->flushes+q->workers+8)*fabs(d->high+d->low);
-            if (!(t->positive && t->negative) && relative < v.bound) v.bound = relative;
-        }
-        v.bound += underflow(q);
-        if (!(t->most <= DBL_MAX)) v.bound = INFINITY;
+        v = read_split((const xtx_split *)at+cell,bound_split(q,id),c->kind == COUNT ? 0 : underflow(q));
     }
     return v;
 }
@@ -1513,24 +1537,27 @@ static estimate read_cell(const product_plan *q, int id, xtx_len cell)
 static void source_buckets(const cell_set *s, const encoding *e, int step, int *bucket)
 {
     const partition *q = e->of;
-    int count = q->crossed ? q->crossed->nf : 1, *stride = xtx_alloc(count,sizeof(int));
-    for (int f = 0; f < count; f++) {
-        const partition *one = q->crossed ? q->part[f] : q;
-        stride[f] = 1;
-        for (int k = 0; s->part[k] != one; k++) stride[f] *= s->part[k]->rows.domain;
-    }
-    for (int i = 0; i < s->cells; i++) {
-        int level = 0;
-        for (int f = 0, size = 1; f < count; f++) {
-            int domain = (q->crossed ? q->part[f] : q)->rows.domain;
-            level += i/stride[f]%domain*size;
-            size *= domain;
+    void *mark = xtx_mark();
+    int *level = xtx_alloc(s->cells,sizeof(int)), count = 1;
+    level[0] = 0;
+    /* The levels of the first factor vary fastest. */
+    for (int k = 0; k < s->parts; k++) {
+        int weight = 0, domain = s->part[k]->rows.domain;
+        for (int f = 0, size = 1; f < (q->crossed ? q->crossed->nf : 1); f++) {
+            const partition *one = q->crossed ? q->part[f] : q;
+            if (one == s->part[k]) weight = size;
+            size *= one->rows.domain;
         }
-        int k = level;
-        if (q->table) k = q->table[level];
-        else if (e->shift < 0) k = e->map[level] < 0 ? 0 : e->map[level]+1;
+        for (int d = 1; d < domain; d++) for (int i = 0; i < count; i++) level[d*count+i] = level[i]+d*weight;
+        count *= domain;
+    }
+    for (int i = 0; i < count; i++) {
+        int k = level[i];
+        if (q->table) k = q->table[k];
+        else if (e->shift < 0) k = e->map[k] < 0 ? 0 : e->map[k]+1;
         bucket[i] += k*step;
     }
+    xtx_release(mark);
 }
 
 /* Sums by fewer levels, from those by more. */
@@ -1547,9 +1574,17 @@ static void derive_sets(product_plan *q)
         for (int k = 0; k < 2; k++) if (c->axis[k]) source_buckets(from,c->axis[k],k ? c->axis[0]->buckets : 1,bucket);
         double *to = s->cells+c->base;
         xtx_zero(to,3*c->cells*(q->groups+q->excluded));
+        int split = from->kind == SPLIT || from->kind == COUNT;
+        split_bound bound = split ? bound_split(q,c->source) : (split_bound){0,0};
+        double lost = from->kind == SPLIT ? underflow(q) : 0;
+        const xtx_split *cells = (const xtx_split *)(s->cells+from->base);
         for (int g = 0; g < q->groups+q->excluded; g++, to += 3*c->cells) for (xtx_len i = 0; i < from->cells; i++) {
-            estimate v = read_cell(q,c->source,i+g*from->cells), sum;
             double *cell = to+3*(xtx_len)bucket[i];
+            if (from->kind == COUNT) {
+                cell[0] += cells[i+g*from->cells].high;
+                continue;
+            }
+            estimate v = split ? read_split(cells+i+g*from->cells,bound,lost) : read_cell(q,c->source,i+g*from->cells), sum;
             sum = (estimate){cell[0],cell[1],cell[2]};
             add_estimate(&sum,v,0);
             cell[0] = sum.sum;
@@ -1777,6 +1812,11 @@ static int assemble_levels(product_plan *q, const row_column *a, const row_colum
 {
     int rows = a->levels ? a->levels->width : 1, cols = b->levels ? b->levels->width : 1, left = 0;
     int skip = a->levels ? a->levels->skip : 0, other = b->levels ? b->levels->skip : 0;
+    const cell_set *c = q->sets+ref.id;
+    int split = c->kind == SPLIT || c->kind == COUNT;
+    split_bound bound = split ? bound_split(q,ref.id) : (split_bound){0,0};
+    double lost = c->kind == SPLIT ? underflow(q) : 0;
+    const xtx_split *cells = (const xtx_split *)(q->states->cells+c->base);
     for (int v = 0; v < cols; v++) {
         int lo = 0, hi = upper ? v+1 : rows, col = b->col+v*b->step;
         if (ref.diagonal) {
@@ -1785,7 +1825,19 @@ static int assemble_levels(product_plan *q, const row_column *a, const row_colum
             hi = lo+1;
         }
         for (int u = lo; u < hi; u++) {
-            estimate e = read_cell(q,ref.id,offset+ref.step[0]*(u+skip)+(ref.diagonal ? 0 : ref.step[1]*(v+other)));
+            xtx_len cell = offset+ref.step[0]*(u+skip)+(ref.diagonal ? 0 : ref.step[1]*(v+other));
+            if (split) {
+                /* The same decision, in binary64 with some slack. */
+                double z = cells[cell].high+cells[cell].low, size = fabs(z), most = 0.99*XTX_DOT_RELATIVE*size;
+                double error = bound.relative*size < bound.shared ? bound.relative*size : bound.shared;
+                if (error+lost <= most && size < 0.5*DBL_MAX) {
+                    xtx_len row = a->col+u*a->step;
+                    out[row+width*col] = z;
+                    if (q->same) out[col+width*row] = z;
+                    continue;
+                }
+            }
+            estimate e = split ? read_split(cells+cell,bound,lost) : read_cell(q,ref.id,cell);
             left += !scatter(out,width,q->same,a->col+u*a->step,col,finish_estimate(&e));
         }
     }

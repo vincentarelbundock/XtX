@@ -374,7 +374,7 @@ n 2^Σt. If that range has at most 53 bits, no partial sum rounds and B = 0
 (`exact_range3()`). This certifies zeros of integers and indicators.
 
 **Derived cells.** Sums by fewer levels add the cells of a finer table,
-with their bounds. Contrasts change signs exactly.
+with their bounds, if it has fewer than one cell per 16 rows. Contrasts change signs exactly.
 
 **Underflow.** A product of two factors loses at most u DBL_MIN, times one more factor
 at most. If a value is outside 10⁻⁵⁰ to 10⁵⁰, or a weight outside
