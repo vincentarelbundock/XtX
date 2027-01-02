@@ -61,3 +61,17 @@ local({
     expect_identical(crossprod(S, y), cold)
     expect_true(all(abs(cold - 1) <= .Machine$double.eps))
 })
+
+## The product a:b has no values in place. The projection of a row needs it
+## before the score does.
+local({
+    n <- 4096L
+    d <- data.frame(a = 2, b = as.numeric(seq_len(n)))
+    D <- design_matrix(~ 0 + a:b, d)
+    score <- function(X, b) {
+        eta <- as.vector(X %*% b)
+        list(s = crossprod(X, eta))
+    }
+    got <- design_prepare(score, D, coefficients = "b")(b = 1)
+    expect_equal(as.vector(got$s), sum((d$a * d$b)^2), tolerance = 1e-12)
+})

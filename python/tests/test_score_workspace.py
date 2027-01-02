@@ -100,3 +100,18 @@ def test_full_validation_does_not_change_score_rounding():
     assert np.max(cold) >= 1.
     X.T @ np.ones(8)
     assert_array_equal(S.T @ u, cold)
+
+
+def test_score_of_a_projection_computes_the_shared_products_first():
+    # The product a:b has no values in place. The projection of a row needs it before the score does.
+    n = 4096
+    d = pd.DataFrame(dict(a=np.full(n, 2.), b=1. + np.arange(n)))
+    X = design_matrix("~ 0 + a:b", d)
+    A = (d.a * d.b).to_numpy()[:, None]
+    b = np.ones(1)
+
+    def score(X, b):
+        return {"s": X.T @ (X @ b)}
+
+    alone = XtX.design_prepare(score, X, coefficients="b")
+    assert_array_equal(alone(b=b)["s"], A.T @ (A @ b))

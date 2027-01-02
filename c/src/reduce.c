@@ -3914,7 +3914,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         for (int j = 0; j < nd; j++) if (base[j].columns || p.unpack[j]) {
             row_panel *x = panels+j;
             if (x->columns) {
+                /* A projection of the same rows reads all products at once. */
                 x->late = nr == 1 && p.plan[0] && p.plan[0]->lazy;
+                for (int i = 0; i < nodes; i++)
+                    if ((p.linear[i] || p.quadratic[i]) && ops[3*i+1] == j) x->late = 0;
                 if (x->lead && x->matrix) x->lead = n;
                 else if (x->lead) {
                     x->lead = lead;
