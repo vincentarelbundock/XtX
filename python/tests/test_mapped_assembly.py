@@ -48,3 +48,22 @@ def test_repaired_pair_keeps_group_and_column_offsets():
     for k, value in enumerate((6., big)):
         expected[k][np.ix_([0, p - 1], [0, p - 1])] = value
     assert_array_equal(gram, expected)
+
+
+def test_replay_skips_checked_columns_between_marks():
+    # The two large weights cancel in columns a and c. Column b has
+    # disjoint support and its checked diagonal must survive replay.
+    X = XtX.from_blocks([
+        dict(names=["a"], values=[np.array([1., 1., 1., 0.])]),
+        dict(names=["b"], values=[np.array([0., 0., 0., 1.])]),
+        dict(names=["c"], values=[np.array([1., 2., 1., 0.])]),
+    ], n=4)
+    w = np.array([2.**100, 1., -2.**100, 3.])
+    expected = np.array([[1., 0., 2.], [0., 3., 0.], [2., 0., 4.]])
+    assert_array_equal(X.T @ (w[:, None] * X), expected)
+
+    def gram(X, w):
+        return dict(H=X.T @ (w[:, None] * X))
+
+    step = XtX.design_prepare(gram, X, coefficients=None, rows="w")
+    assert_array_equal(step(w=w)["H"], expected)

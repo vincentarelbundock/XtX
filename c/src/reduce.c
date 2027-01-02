@@ -1128,7 +1128,7 @@ typedef struct {
     enum strip_mode mode;
     xtx_dot *fast;
     xtx_exact *exact;
-    const int *slot;
+    const int *slot; /* number of marked cells before each position, including end */
 } row_strip;
 
 static inline int read_entries(const row_panel *x, xtx_len row, int force, xtx_len pos)
@@ -1172,7 +1172,11 @@ static int row_product(const row_pass *p, const row_panel *panels, int k,
         }
         for (int j = 0; j < ny; j++) {
             xtx_len col = start + (y ? width*y->index[yi+j] : 0);
-            if (col >= strip.end || col+width <= strip.first) continue;
+            xtx_len lo = col < strip.first ? strip.first : col;
+            xtx_len hi = col+width > strip.end ? strip.end : col+width;
+            if (lo >= hi) continue;
+            /* Equal prefix counts mean no cell in this column needs replay. */
+            if (strip.slot && strip.slot[lo-strip.first] == strip.slot[hi-strip.first]) continue;
             double v = y ? y->value[yi+j] : 1;
             for (int t = 0; t < nx; t++) {
                 int row = x ? x->index[xi+t] : 0;
@@ -1190,7 +1194,7 @@ static int row_product(const row_pass *p, const row_panel *panels, int k,
                     else if (!y && !p->diagonal) xtx_dot_pair(s,weights[i],u);
                     else if (p->ops[3*r[3]] == XTX_EXPR_ONE) xtx_dot_pair(s,u,v);
                     else xtx_dot_add(s,weights[i],u,v);
-                } else if (strip.slot[cell] >= 0) {
+                } else if (strip.slot[cell] != strip.slot[cell+1]) {
                     if (strip.exact) xtx_exact_add(strip.exact+strip.slot[cell],weights[i],u,v);
                     else {
                         /* A finite input can itself overflow during
@@ -1382,7 +1386,8 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
     xtx_len n = p->design->n;
     int replay = mode != STRIP_CHECKED;
     size_t bytes = mode == STRIP_EXACT ? sizeof(xtx_exact) : replay ? 0 : sizeof(xtx_dot);
-    xtx_len capacity = (xtx_len)(XTX_RED_MAX_BYTES/(bytes+(replay ? sizeof(int) : 0)));
+    xtx_len capacity = replay ? (xtx_len)((XTX_RED_MAX_BYTES-sizeof(int))/(bytes+sizeof(int)))
+                              : (xtx_len)(XTX_RED_MAX_BYTES/bytes);
     int ok = 1;
     for (xtx_len first = 0; ok && first < size; ) {
         if (replay) while (first < size && !isnan(out[first])) first++;
@@ -1395,12 +1400,16 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
         if (replay) {
             /* Bound the index space as well as the exact cells. Two
                distant marks need only two large accumulators. */
-            int *slot = xtx_alloc(count,sizeof(int));
+            int *slot = xtx_alloc(count+1,sizeof(int));
             count = 0;
             for (xtx_len j = first; j < end; j++) {
-                slot[j-first] = isnan(out[j]) ? (int)count++ : -1;
-                if (slot[j-first] >= 0) out[j] = 0;
+                slot[j-first] = (int)count;
+                if (isnan(out[j])) {
+                    count++;
+                    out[j] = 0;
+                }
             }
+            slot[end-first] = (int)count;
             strip.slot = slot;
         }
         if (bytes) {
@@ -1428,7 +1437,7 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
         }
         if (ok && bytes) for (xtx_len j = first; j < end; j++) {
             if (strip.fast) out[j] = xtx_dot_value(strip.fast+(j-first),p->error_scale);
-            else if (strip.slot[j-first] >= 0) {
+            else if (strip.slot[j-first] != strip.slot[j-first+1]) {
                 out[j] = xtx_exact_value(strip.exact+strip.slot[j-first]);
                 if (isinf(out[j])) p->status = XTX_ROW_OVERFLOW;
                 if (mirror) {
