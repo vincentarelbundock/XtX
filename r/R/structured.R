@@ -30,9 +30,18 @@ xtx_struct_ok <- function(d, sums = FALSE) {
     if (sums) r[[2L]] else r[[1L]]
 }
 
-## Row programs check their own workspaces. They need safe individual
-## terms even when a full table for every pair of terms would not fit.
-xtx_row_layout_ok <- function(x) xtx_struct_ok(x, sums = TRUE)
+## A table verdict can prove row safety, but exceeding a table budget
+## says nothing about the rows. Row programs bound their own workspace.
+xtx_row_layout_ok <- function(x) {
+    if (!isTRUE(getOption("xtx.structured", TRUE)) || xtx_is_comb(x)) return(FALSE)
+    cache <- xtx_data_cache(x)
+    if (isTRUE(cache$struct_sums)) return(TRUE)
+    if (!is.null(cache$rows_ok)) return(cache$rows_ok)
+    if (!kernel_ok(x)) return(FALSE)
+    ok <- .Call(C_xtx_struct_ok, x, NULL, TRUE)
+    if (!is.null(cache)) cache$rows_ok <- ok
+    ok
+}
 
 ## A contrast of the set-up is a matrix, or an index map (xtx#1qr7): for
 ## the contrasts of stats::contr.treatment() and contrasts(x, FALSE), an

@@ -102,3 +102,27 @@ def test_implicit_width_requires_selector_mode_and_matches_description(con):
     for width, select in [(1, False), (True, True), (0, True), (-1, True), (2, True), (2**31, True)]:
         with pytest.raises((ValueError, OverflowError)):
             _core.sql_predict(*args, width, select)
+
+
+def test_single_grouping_set_needs_no_integer_mask():
+    # The joint term covers the marginal. Only the first factor has
+    # multiple levels, so all 31 keys fit the cell budget together.
+    keys = list(range(1, 32))
+    desc = ("SELECT * FROM data", "TRUE", [1]*31, [f"f{i}" for i in keys],
+            [2]*31, [2] + [1]*30, [None]*31, [keys, [1]], [[], []],
+            [[1.] + [2.]*30, [1.]], [2, 2])
+    _, sql, masks, *_ = _core.sql_request(desc, "colsums", (None, None), "duckdb")
+    assert len(sql) == 1
+    assert masks == [[]]
+
+
+def test_large_enum_needs_no_remapping_when_levels_match():
+    n = 65537
+    desc = ("SELECT * FROM data", "TRUE", [1], ["f"], [2], [n], [None],
+            [[1]], [[]], [[1.]], [1])
+    terms = [(0, 1, [0], [0], [n], [1], [np.arange(n, dtype=float).reshape(n, 1)], None)]
+    levels = list(map(str, range(n)))
+    for dictionary in (levels, levels[::-1]):
+        _, joins = _core.sql_predict(desc, [levels], [True], [dictionary], terms, 1, True)
+        assert ("enum_code(" in joins) == (dictionary == levels)
+        assert "list_extract(" not in joins

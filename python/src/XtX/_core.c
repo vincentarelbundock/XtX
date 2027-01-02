@@ -424,8 +424,12 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
     return out;
 }
 
-typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
-static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
+typedef struct { const sctx *S; const double *cap; xtx_scan *scans; int ok; } ok_job;
+static void do_ok(void *v)
+{
+    ok_job *a = v;
+    a->ok = a->cap ? xtx_core_struct_ok(a->S, *a->cap, a->scans) : xtx_core_rows_ok(a->S, a->scans);
+}
 
 /* ------------------------------------------------------------------------
    The design of the kernels, _core.Design(n, p, terms): an sctx from a list
@@ -509,7 +513,7 @@ typedef struct {
     int nvar;         /* the variables are 0 .. nvar - 1 */
     /* Default-cap verdict for these terms and buffers. Negative for
        borrowed storage, zero until successfully checked. */
-    int verdict;
+    int verdict, rows_ok;
 } design;
 
 static void design_free(design *D)
@@ -991,9 +995,11 @@ fail_py:
     return NULL;
 }
 
-static int structural_verdict(design *D, double cap)
+/* A NULL cap requests row validation without admitting any tables. */
+static int structural_verdict(design *D, const double *cap)
 {
-    if (cap == XTX_TABLE_CAP && D->verdict > 0) return D->verdict;
+    if (!cap && (D->verdict > 0 || D->rows_ok)) return 1;
+    if (cap && *cap == XTX_TABLE_CAP && D->verdict > 0) return D->verdict;
     xtx_scan *scans = PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
     if (!scans) { PyErr_NoMemory(); return -1; }
     /* Keep the shared cache under the GIL. The kernel only writes to
@@ -1005,7 +1011,10 @@ static int structural_verdict(design *D, double cap)
     if (status == 0) for (int i = 0; i < D->nvar; i++)
         if (D->buffers[i].scan && scans[i].state) D->buffers[i].scan->facts = scans[i];
     PyMem_Free(scans);
-    if (status == 0 && cap == XTX_TABLE_CAP && !D->verdict) D->verdict = job.ok;
+    if (status == 0 && !D->verdict) {
+        if (!cap) D->rows_ok = job.ok;
+        else if (*cap == XTX_TABLE_CAP) D->verdict = job.ok;
+    }
     return status < 0 ? -1 : job.ok;
 }
 
@@ -1014,8 +1023,16 @@ static PyObject *py_struct_ok(PyObject *self, PyObject *args)
     double cap;
     design *D;
     if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
-    int ok = structural_verdict(D, cap);
+    int ok = structural_verdict(D, &cap);
     return ok < 0 ? NULL : PyLong_FromLong(ok);
+}
+
+static PyObject *py_rows_ok(PyObject *self, PyObject *arg)
+{
+    design *D;
+    if (!a_design(arg, &D)) return NULL;
+    int ok = structural_verdict(D, NULL);
+    return ok < 0 ? NULL : PyBool_FromLong(ok);
 }
 
 static PyObject *py_all_finite(PyObject *self, PyObject *args)
@@ -1155,11 +1172,11 @@ static int jspec_build(jspec *J, PyObject *spec)
    a caller's flag. The two sides may share one call-local verdict. */
 static int product_base(jspec *x, const jspec *other)
 {
-    if (!x->n || !x->p || x->D2 || x->cols || xtx_matrix_view(&x->D->S)) return 0;
+    if (!x->n || !x->p || x->D2 || x->cols || !xtx_product_range_needed(&x->D->S)) return 0;
     if (other && !other->cols && !other->D2 && other->D == x->D)
         x->validated = other->validated;
     else {
-        int ok = structural_verdict(x->D, XTX_TABLE_CAP);
+        int ok = structural_verdict(x->D, NULL);
         if (ok < 0) return -1;
         x->validated = ok > 0;
     }
@@ -3225,7 +3242,7 @@ static PyObject *py_plan(PyObject *self, PyObject *args)
     int size = xtx_plan(m,ops,k,inputs,0,out,slots);
     if (PyErr_Occurred()) return NULL;
     if (!size) return PyErr_Format(PyExc_ValueError,"Invalid graph");
-    int n = XTX_GRAPH_MAX;
+    int n = xtx_plan_slots(m);
     while (n && slots[n-1] < 0) n--;
     PyObject *packet = plan_ints(out,size);
     if (!packet) return NULL;
@@ -3615,7 +3632,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             d->n = D->S.n;
             d->p = D->S.p;
             if (use.design[i]) {
-                if (structural_verdict(D, XTX_TABLE_CAP) <= 0) goto done;
+                if (structural_verdict(D, NULL) <= 0) goto done;
                 d->validated = 1;
             }
         }
@@ -4030,8 +4047,7 @@ static PyObject *py_stat_width(PyObject *self, PyObject *args)
     int op = xtx_stat_code(name);
     if (op < 0 || G < 0 || n < 0 || p < 0 || (n && !G))
         return PyErr_Format(PyExc_ValueError, "Invalid statistic or dimensions");
-    return PyLong_FromLong(xtx_stat_size(op, G, p) <= XTX_RED_MAX_BYTES ? p
-                           : xtx_stat_width(op, G, n, p, threads_of(threads)));
+    return PyLong_FromLong(xtx_stat_width(op, G, p));
 }
 
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
@@ -4119,6 +4135,7 @@ static PyObject *py_stat_next(PyObject *self, PyObject *cap)
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
+    {"rows_ok", py_rows_ok, METH_O, "Are the term dimensions, codes and magnitudes safe for row programs?"},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Are the row scales finite and within the allowed magnitude range?"},

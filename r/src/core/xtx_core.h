@@ -369,6 +369,20 @@ static inline const double *xtx_matrix_view(const sctx *s)
     return t->num[0];
 }
 
+/* Ordinary products check codes while reading rows. A preliminary
+   range proof can save value scans only for numeric columns or contrasts.
+   An untransformed matrix already uses the dense checks. */
+static inline int xtx_product_range_needed(const sctx *s)
+{
+    if (xtx_matrix_view(s)) return 0;
+    for (int j = 0; j < s->nt; j++) {
+        const sterm *t = s->t+j;
+        if (t->nn) return 1;
+        for (int f = 0; f < t->nf; f++) if (t->cm[f]) return 1;
+    }
+    return 0;
+}
+
 /* Building an sctx, term by term: xtx_core_term_begin() starts term t at
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts
@@ -449,6 +463,9 @@ typedef struct {
        implies a numerical constant, with the signs of zero unspecified. */
     double lower, upper;
 } xtx_scan;
+
+/* Check term dimensions, codes and magnitudes without admitting a table. */
+int xtx_core_rows_ok(const sctx *S, xtx_scan *scans);
 
 /* Can the structured kernels handle this design?  0: no; 1: yes; 2: only
    its products with vectors, column sums and diagonals, which need the
@@ -930,9 +947,9 @@ enum { XTX_STAT_MIN, XTX_STAT_MAX, XTX_STAT_VARYING, XTX_STAT_NOBS, XTX_STAT_VAR
 typedef struct xtx_stat xtx_stat;
 int xtx_stat_code(const char *name);  /* the op of a name, or -1 */
 size_t xtx_stat_size(int op, int G, int p);
-/* Simultaneous columns allowed by worker and workspace limits, or zero
+/* Simultaneous columns allowed by accumulator storage, or zero
    if one column alone needs more than the reduction budget. */
-int xtx_stat_width(int op, int G, xtx_len n, int p, int threads);
+int xtx_stat_width(int op, int G, int p);
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
 void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads);
 int xtx_stat_next(xtx_stat *A);
@@ -1362,9 +1379,14 @@ enum { XTX_VALUE_DESIGN = 1, XTX_VALUE_VECTOR, XTX_VALUE_SCALAR };
 /* Three counts, two input lists, four words per result and triples of instructions. */
 #define XTX_PROGRAM_SIZE (3 + (5 + XTX_RESULT_WORDS) * XTX_EXPR_MAX)
 const char *xtx_plan_name(int table, int k);
+/* Even a unary node occupies two words. */
+static inline int xtx_plan_slots(int words)
+{
+    return words / 2 < XTX_GRAPH_MAX ? words / 2 : XTX_GRAPH_MAX;
+}
 /* Return the number of words written to out[XTX_PROGRAM_SIZE], zero on failure.
    R recycles a vector across columns. NumPy requires an explicit column.
-   If supplied, slot_by_node[XTX_GRAPH_MAX] maps each reduction to its
+   If supplied, slot_by_node[xtx_plan_slots(size)] maps each reduction to its
    zero-based output slot, with -1 for other nodes. */
 int xtx_plan(int size, const int *graph, int count, const int *types, int recycle, int *out,
              int *slot_by_node);

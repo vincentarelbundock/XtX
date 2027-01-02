@@ -57,10 +57,11 @@ threads for the numeric columns in products such as \code{crossprod()} and
 in \code{qr()}, which helps wide designs, but not in the variances of
 predictions (\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}). To run everything on one thread, also set the
 environment variable \code{OMP_NUM_THREADS=1} or \code{OPENBLAS_NUM_THREADS=1}.
-\item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
-group of rows whose inputs are identical: \code{"auto"} when the work saved
-certainly pays for hashing every row, \code{TRUE} always, \code{FALSE} never. See
-the section Repeated rows of \link{design_methods}.
+\item \code{xtx.dedup} controls reuse of identical rows. The default \code{"auto"}
+estimates the benefit for combinations of designs. Use \code{TRUE} to
+request grouping for full predictions and quadratic diagonals on
+structured designs, or \code{FALSE} to bypass it. See the section Repeated
+rows of \link{design_methods}.
 \item \code{xtx.structured} (default \code{TRUE}): \code{FALSE} turns off the
 column-structured kernels of the products with finite designs; the
 kernels that compute row by row are used instead.

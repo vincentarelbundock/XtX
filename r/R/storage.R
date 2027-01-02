@@ -229,6 +229,7 @@ xtx_own_design <- function(X, active = TRUE) {
         if (!is.null(source)) {
             cache$struct_ok <- source$struct_ok
             cache$struct_sums <- source$struct_sums
+            cache$rows_ok <- source$rows_ok
         }
         X <- bound
     } else {

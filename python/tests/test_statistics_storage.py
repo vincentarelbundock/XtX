@@ -132,7 +132,9 @@ def test_conversion_stays_panel_bounded(monkeypatch, kind, raw):
 def test_streamed_state_respects_column_budget(monkeypatch, width, expected):
     # Exercise the real budget calculation without allocating the large result.
     assert _core.stat_width("var", 6_000_000, 6_000_000, 8, 1) == 0
-    assert _core.stat_width("var", 1_000_000, 1_000_000, 8, 1) == 1
+    # Six columns fit (8 bytes of shared counts and 41 per column per group).
+    for workers in (1, 2, 8):
+        assert _core.stat_width("var", 1_000_000, 1_000_000, 8, workers) == 6
     a = np.asfortranarray(np.arange(60.).reshape(12, 5) ** 2)
     by = np.arange(12) % 3
     w = np.arange(12) % 4

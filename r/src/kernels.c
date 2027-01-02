@@ -131,7 +131,7 @@ static SEXP bind_jac(rjac *R, int product, const rjac *previous, const rjac *nex
    after resolving scales. Dense matrices need no structured checks. */
 static int product_layout_ok(const rjac *R)
 {
-    return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
+    return R->J.nd == 1 && R->J.p && xtx_product_range_needed(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
 }
 
 /* 0-based columns of p from R's. */

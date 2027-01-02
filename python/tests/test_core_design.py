@@ -159,3 +159,23 @@ def test_a_copy_is_the_design_that_was_checked():
     assert len(D.terms) == 3
     for E in (D, copy.copy(D), copy.deepcopy(D), pickle.loads(pickle.dumps(D)), _core.Design(N, 6, D.terms)):
         np.testing.assert_array_equal(_core.fill(E, 1), want)
+
+
+@pytest.mark.parametrize("levels", [4095, 4096, 4097])
+def test_row_program_does_not_require_joint_level_table(levels):
+    # One active interaction column, even when the joint domain exceeds
+    # the table budget. Only the first observation has both factors active.
+    def factor(j, codes, size):
+        mapping = np.full(size, -1, dtype=np.int32)
+        mapping[0] = 0
+        return ("f", j, np.array(codes, dtype=np.int32), (mapping, 1))
+
+    terms = [factor(0, [1, 2, 1, 2], 2048), factor(1, [1, 1, 2, 2], levels)]
+    design = _core.Design(4, 1, [(0, 1, terms)])
+    assert _core.struct_ok(design, _core.TABLE_CAP) == int(levels <= 4096)
+    assert _core.rows_ok(design)
+    ops = np.array([[2, 0, -1]], dtype=np.intc)
+    results = np.array([[0, 0, -1, 0]], dtype=np.intc)
+    score, = _core.tile_expr((design,), (np.arange(3., 7.),), ops, results, 1)
+    np.testing.assert_array_equal(score, [3.])
+    assert _core.struct_ok(design, _core.TABLE_CAP) == int(levels <= 4096)

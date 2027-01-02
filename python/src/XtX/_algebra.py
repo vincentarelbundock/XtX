@@ -57,7 +57,7 @@ def _bounded(x: Any) -> bool:
     if isinstance(x._scale, tuple) or (x._scale is not None and not _core.safe_scale(x._scale)):
         return False
     if x._structure is not None:
-        return bool(x._verdict())
+        return _core.rows_ok(x._core_design())
     return x._owned_cache("bounded", _core.safe_product, x._dense)
 
 

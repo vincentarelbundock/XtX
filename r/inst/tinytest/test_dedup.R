@@ -165,3 +165,24 @@ expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
 expect_identical(cnt(as.double(1:100), 10), 11)
 expect_equal(cnt(factor(c("a", NA), levels = c("a", "b", "c")), Inf, nlevs = 3L), 4)
 
+
+# Explicit grouping can discover correlated repeats that a product of
+# marginal cardinalities misses. Keep the partition for the next call.
+local({
+    old <- options(xtx.dedup = TRUE)
+    on.exit(options(old))
+    for (copies in 1:2) {
+        i <- rep(seq_len(64L), copies)
+        D <- XtX:::xtx_freeze(design_matrix(~ x + y, data.frame(x = i, y = 2 * i)))
+        J <- D + D
+        b <- seq_len(ncol(J))
+        ref <- with_mode(FALSE, function() J %*% b)
+        expect_identical(J %*% b, ref)
+        expect_equal(length(J$cache$groups$first), 64L)
+        g <- XtX:::xtx_projection_groups(J, NULL, Inf)
+        expect_identical(is.null(g), copies == 1L)
+        expect_identical(with_mode("auto", function() J %*% b), ref)
+        expect_identical(quadratic_diagonal(J, diag(ncol(J))),
+                         with_mode(FALSE, function() quadratic_diagonal(J, diag(ncol(J)))))
+    }
+})

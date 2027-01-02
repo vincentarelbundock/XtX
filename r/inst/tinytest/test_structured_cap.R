@@ -26,3 +26,11 @@ check_cap(design_matrix(~ 0 + x + z, d), c(1, 1), c(1, 1), c(0, 0))
 check_cap(design_matrix(~ 0 + f + x + f:x, d), c(3, 1, 3), c(1, 1, 1), c(0, 0, 0))
 check_cap(design_matrix(~ 0 + f + u + f:u, d), c(3, 1, 3), c(1, 2, 2), c(0, 0, 0))
 check_cap(design_matrix(~ f + x, d, contrasts.arg = list(f = "contr.sum")), c(1, 3, 1), c(1, 1, 1), c(0, 2, 0))
+
+# An over-budget table cannot disqualify a row program or vice versa.
+D <- design_matrix(~ x + f, d)
+expect_true(.Call(XtX:::C_xtx_struct_ok, D, NULL, TRUE))
+expect_false(any(.Call(XtX:::C_xtx_struct_ok, D, 0, TRUE)))
+expect_true(XtX:::xtx_row_layout_ok(D))
+bad <- design_matrix(~ x + f, transform(d, x = c(Inf, 2:6)))
+expect_false(XtX:::xtx_row_layout_ok(bad))

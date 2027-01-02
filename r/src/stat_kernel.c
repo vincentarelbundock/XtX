@@ -46,11 +46,14 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SE
         UNPROTECT(1);
         return ans;
     }
-    /* Typed conversions use the same column budget as native buffers.
-       A single column is the minimum workspace even above the budget. */
-    int k = xtx_stat_width(op, G, n, p, nt);
+    /* Bound conversion separately from accumulator state. Borrow double
+       columns directly, even when the weights need conversion. */
+    int convert = TYPEOF(x) != REALSXP;
+    int k = xtx_stat_width(op, G, p);
+    if (convert && k > XTX_DENSE_BLOCK / ROWS) k = XTX_DENSE_BLOCK / ROWS;
     if (!k) k = 1;
-    double *buf = (double *) R_alloc(((size_t) k + 1) * ROWS, sizeof(double));
+    size_t values = convert ? (size_t)k * ROWS : 0;
+    double *buf = (double *) R_alloc(values + ROWS, sizeof(double));
     double *memory = (double *) R_alloc(xtx_stat_size(op, G, k) / sizeof(double) + 1, sizeof(double));
     xtx_stat *A = NULL;
     for (int j = 0; j < p; j += k) {
@@ -71,7 +74,7 @@ SEXP xtx_group_stat(SEXP x, SEXP codes, SEXP groups, SEXP stat, SEXP weights, SE
                 }
                 const double *w = NULL;
                 if (weighted && TYPEOF(weights) == REALSXP) w = REAL_RO(weights) + i;
-                else if (weighted) { to_double(weights, i, m, buf + (R_xlen_t) k * ROWS); w = buf + (R_xlen_t) k * ROWS; }
+                else if (weighted) { to_double(weights, i, m, buf + values); w = buf + values; }
                 xtx_stat_add(A, isNull(codes) ? NULL : INTEGER_RO(codes) + i, m, X, ld, w, nt);
             }
         } while (xtx_stat_next(A));

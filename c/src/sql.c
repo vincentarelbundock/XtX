@@ -642,8 +642,8 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     if (ntop > 1 && (one <= ctop || (one <= XTX_FEW_CELLS && one * nue <= few))) {
 	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = one;
     }
-    /* (GROUPING() is read as an integer) */
-    if (ctop * nue <= cap && nall <= 30
+    /* Only multiple sets encode missing keys in an integer GROUPING mask. */
+    if (ctop * nue <= cap && (ntop == 1 || nall <= 30)
         && nue <= sc->max_columns - sc->nby - nall - (ntop > 1)) {
 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;
@@ -1088,9 +1088,11 @@ static const char *pred_code(predctx *c, int j)
     if (v->kind == XTX_SQL_LOGICAL) {
 	if (v->coltype == XTX_SQL_COL_LOGICAL) sb_printf(&b, "(CAST(%s AS INTEGER) + 1)", ref);
 	else sb_puts(&b, ref);
-    } else if (pv->is_enum && pv->dict && pv->ndict <= PRED_MAX_INLINE) {
+    } else if (pv->is_enum && pv->dict) {
 	if (pred_same_levels(pv)) {
 	    sb_printf(&b, "(enum_code(%s) + 1)", ref);
+	} else if (pv->ndict > PRED_MAX_INLINE) {
+	    return NULL; /* Only a reordered dictionary needs an inline list. */
 	} else {
 	    /* the position of each value of the type among the levels (NULL: none; the first, if repeated) */
 	    strpos *sorted = (strpos *) malloc((size_t) (pv->nlev > 0 ? pv->nlev : 1) * sizeof *sorted);

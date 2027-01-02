@@ -111,7 +111,7 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 	    }
 	}
     }
-    int ok = xtx_core_struct_ok(&S, asReal(cap_), scans);
+    int ok = isNull(cap_) ? xtx_core_rows_ok(&S, scans) : xtx_core_struct_ok(&S, asReal(cap_), scans);
     if (!isNull(slots)) for (int i = 0; i < nVar; i++) {
 	SEXP slot = VECTOR_ELT(slots, i);
 	if (isNull(slot) || !isNull(VECTOR_ELT(slot, XTX_SLOT_SCAN))) continue;
@@ -129,6 +129,10 @@ SEXP xtx_struct_ok(SEXP x, SEXP cap_, SEXP reuse)
 	    }
 	} else continue;
 	SET_VECTOR_ELT(slot, XTX_SLOT_SCAN, r);
+    }
+    if (isNull(cap_)) {
+        UNPROTECT(1);
+        return ScalarLogical(ok);
     }
     SEXP out = PROTECT(allocVector(LGLSXP, 2));
     LOGICAL(out)[0] = ok == 1;

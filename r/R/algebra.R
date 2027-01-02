@@ -233,7 +233,10 @@ xtx_mult <- function(x, beta) {
 ## just their active terms, so a full-row search could read unused inputs.
 xtx_projection_groups <- function(x, cols, cost) {
     if (is.null(cols) && (xtx_is_comb(x) || isTRUE(getOption("xtx.dedup"))) && jac_kernel_ok(x)) {
-        xtx_dedup_groups(as_jac(x), cost)
+        g <- xtx_dedup_groups(as_jac(x), cost)
+        ## Keep the cached search result, but skip gathering and expanding
+        ## an identity partition.
+        if (!is.null(g) && length(g$first) < nrow(x)) g
     }
 }
 

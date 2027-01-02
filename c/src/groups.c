@@ -280,14 +280,14 @@ int xtx_stat_next(xtx_stat *A)
     return 0;
 }
 
-int xtx_stat_width(int op, int G, xtx_len n, int p, int threads)
+int xtx_stat_width(int op, int G, int p)
 {
     if (!p) return 0;
     size_t shared = xtx_stat_size(op,G,0);
     size_t one = xtx_stat_size(op,G,1);
     if (one > XTX_RED_MAX_BYTES) return 0;
     size_t extra = one - shared;
-    int width = xtx_reduce_threads(threads,p,(double)n*p,0);
+    int width = p;
     if (extra && width > (XTX_RED_MAX_BYTES-shared)/extra)
         width = (int)((XTX_RED_MAX_BYTES-shared)/extra);
     return width;
@@ -300,7 +300,11 @@ int xtx_stat_dense(int op, const double *x, xtx_len n, int p, const int *codes,
 {
     if (G < 0 || p < 0 || n < 0 || (n && !G)) xtx_error("Invalid statistic dimensions.");
     if (!p || !G) return 1;
-    int width = xtx_stat_width(op,G,n,p,threads);
+    /* Variance and SD revisit their accumulators across passes. Reuse
+       one column of state per worker, so a retry cannot replay an entire
+       wide matrix. Single-pass statistics can batch all columns. */
+    int cols_per_pass = op >= XTX_STAT_VAR ? xtx_worker_count(threads,p) : p;
+    int width = xtx_stat_width(op,G,cols_per_pass);
     if (!width) return 0;
     if (n && (codes ? !xtx_codes_in_range(codes,n,G,0) : G != 1))
         xtx_error("Invalid group index.");
@@ -314,7 +318,7 @@ int xtx_stat_dense(int op, const double *x, xtx_len n, int p, const int *codes,
             for (xtx_len i = 0; i < n;) {
                 xtx_len m = n-i;
                 if (xtx_check_interrupt && m > XTX_OUTPUT_CHUNK) m = XTX_OUTPUT_CHUNK;
-                stat_add(state,codes ? codes+i : NULL,m,x+n*j+i,n,w ? w+i : NULL,cols);
+                stat_add(state,codes ? codes+i : NULL,m,x+n*j+i,n,w ? w+i : NULL,threads);
                 i += m;
                 if (xtx_check_interrupt) xtx_check_interrupt();
             }

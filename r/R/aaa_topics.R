@@ -161,6 +161,10 @@
 #' For some predictions and [quadratic_diagonal()] calls, XtX can
 #' compute once per distinct row and expand the answers to the original
 #' order. The `xtx.dedup` option controls this reuse. See [XtX-package].
+#' When several inputs repeat together, automatic grouping can miss the
+#' repetition. With `options(xtx.dedup = TRUE)`, the first eligible call
+#' finds the groups. An unscaled design that owns its inputs can reuse them
+#' on later calls. Unique rows still cost a search, but skip expansion.
 #' Scores and Gram products keep each response and weight with its row.
 #'
 #' @section QR decomposition:

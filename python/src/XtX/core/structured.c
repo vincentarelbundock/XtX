@@ -549,12 +549,9 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 {
     double total = 0.0, previous = 0.0, sums = 0.0;
     if (cap < 0) return 0;
-    int ok = 1;
-    size_t cap_cm = 0;
     for (int t = 0; t < S->nt; t++) {
         const sterm *T = &S->t[t];
-        if (T->L < 1 || T->count < 1 || T->kc < 1) return 0;
-        cap_cm += T->nf;
+        if (T->L < 1) return 0;
         /* Off-diagonal blocks have size (L*ns) times each preceding
            width. The diagonal shares one factor index. These integer
            sums are exact through 2^53, above every cap. */
@@ -569,6 +566,19 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
         /* a product with a vector needs the cells of each term alone */
         sums += width + contrasts;
         if (sums > cap) return 0;
+    }
+    if (!xtx_core_rows_ok(S, scans)) return 0;
+    return total > cap ? 2 : 1;
+}
+
+int xtx_core_rows_ok(const sctx *S, xtx_scan *scans)
+{
+    int ok = 1;
+    size_t cap_cm = 0;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *T = &S->t[t];
+        if (T->L < 1 || T->count < 1 || T->kc < 1) return 0;
+        cap_cm += T->nf;
     }
     /* the contrasts' ranges, once per matrix */
     int ncm = 0;
@@ -603,7 +613,7 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 	if (!ok) break;
 	if (!(clo >= MAG_LO && chi <= MAG_HI && nlo >= MAG_LO && nhi <= MAG_HI)) ok = 0;
     }
-    return !ok ? 0 : total > cap ? 2 : 1;
+    return ok;
 }
 
 /* Term descriptions: colmap is the ns x kc matrix of 0-based column

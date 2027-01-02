@@ -356,7 +356,7 @@ SEXP xtx_graph_plan(SEXP graph, SEXP types)
     int code[XTX_PROGRAM_SIZE];
     if (!isInteger(graph) || !isInteger(types)) error("Invalid graph");
     SEXP out = PROTECT(allocVector(VECSXP,2));
-    SEXP slots = SET_VECTOR_ELT(out,1,allocVector(INTSXP,XTX_GRAPH_MAX));
+    SEXP slots = SET_VECTOR_ELT(out,1,allocVector(INTSXP,xtx_plan_slots(LENGTH(graph))));
     int size = xtx_plan(LENGTH(graph),INTEGER_RO(graph),LENGTH(types),INTEGER_RO(types),1,code,INTEGER(slots));
     if (!size) error("Invalid graph");
     SEXP packet = SET_VECTOR_ELT(out,0,allocVector(INTSXP,size));

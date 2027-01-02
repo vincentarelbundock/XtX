@@ -152,7 +152,6 @@ static int reduction(program *p, int i)
    lower to the same axes and instruction (e.g. w * X and X * w). */
 static void share_results(program *p, int *slots)
 {
-    if (slots) for (int i = 0; i < XTX_GRAPH_MAX; i++) slots[i] = -1;
     int kept = 0;
     for (int i = 0; i < p->nr; i++) {
         const int *r = p->results[i];
@@ -178,7 +177,12 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
     for (int i = 0; i < count; i++)
         if (types[i] != XTX_VALUE_DESIGN && types[i] != XTX_VALUE_VECTOR && types[i] != XTX_VALUE_SCALAR) return 0;
 
-    program p = {.types=types, .recycle=recycle};
+    /* Only the initialized prefixes are read. Each node initializes its
+       own memo entry before a later node can refer to it. */
+    program p;
+    p.types = types;
+    p.recycle = recycle;
+    p.nd = p.nc = p.nr = p.nodes = 0;
     int pos = 0;
     for (int i = 0; pos < size; i++) {
         int op = graph[pos], n = arity(op);
@@ -191,6 +195,7 @@ int xtx_plan(int size, const int *graph, int count, const int *types, int recycl
         pos += 1+n;
     }
     if (!p.nr) return 0;
+    if (slot_by_node) for (int i = 0; i < xtx_plan_slots(size); i++) slot_by_node[i] = -1;
     share_results(&p,slot_by_node);
     if (!p.nd) p.designs[p.nd++] = -1; /* raw sums still need a row count */
     out[0] = p.nd;

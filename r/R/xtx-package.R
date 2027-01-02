@@ -81,10 +81,11 @@
 #'   in `qr()`, which helps wide designs, but not in the variances of
 #'   predictions ([quadratic_diagonal()]). To run everything on one thread, also set the
 #'   environment variable `OMP_NUM_THREADS=1` or `OPENBLAS_NUM_THREADS=1`.
-#' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
-#'   group of rows whose inputs are identical: `"auto"` when the work saved
-#'   certainly pays for hashing every row, `TRUE` always, `FALSE` never. See
-#'   the section Repeated rows of [design_methods].
+#' * `xtx.dedup` controls reuse of identical rows. The default `"auto"`
+#'   estimates the benefit for combinations of designs. Use `TRUE` to
+#'   request grouping for full predictions and quadratic diagonals on
+#'   structured designs, or `FALSE` to bypass it. See the section Repeated
+#'   rows of [design_methods].
 #' * `xtx.structured` (default `TRUE`): `FALSE` turns off the
 #'   column-structured kernels of the products with finite designs; the
 #'   kernels that compute row by row are used instead.
