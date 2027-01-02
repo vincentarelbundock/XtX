@@ -531,7 +531,7 @@ typedef struct {
     double *sum, *error;   /* of the pairs of numeric columns, by tile */
     double *norms[2];      /* sum of |w| x^2 of the numeric columns */
     int mixed;             /* the norms are added up, not read from a diagonal */
-    int tiled;             /* the sums of tiles have started */
+    int tallest;           /* largest BLAS tile so far, zero before the first */
     int irregular;         /* a product can have underflowed, */
     double most;           /* .. and then this multiplied the loss at most */
     int nonfinite;
@@ -548,7 +548,7 @@ typedef struct product_plan {
     /* Numeric columns by numeric columns: tiles for BLAS, or one dot product
        for each pair where they are vectors. */
     enum { NO_BLOCK, TILES, DOTS } block_kind;
-    int tile;              /* rows */
+    int tile;              /* row limit */
     int lazy;              /* look at the range of a column only if its dot is doubtful */
     int lazy_weight;       /* and at that of the weight, which has no other use */
     enum xtx_effort effort; /* of dot products */
@@ -1159,16 +1159,25 @@ static void add_tiles(const product_plan *q, product_state *s, row_panel *const 
         if (!w && !u && !job->first && job->width == side[job->side]->dense) sweep[q->same ? 0 : job->side] = j;
     }
     double scale[XTX_BLOCK_ROWS], size[XTX_BLOCK_ROWS];
-    for (int at = 0; at < m; at += q->tile) {
-        int rows = m-at < q->tile ? m-at : q->tile;
+    /* With the same number of BLAS calls, minimize the longest dot in
+       this panel. Give the first tiles one extra row for the remainder. */
+    int step = q->tile, extra = 0;
+    if (q->block_kind == TILES && m > step) {
+        int count = 1+(m-1)/step;
+        step = m/count;
+        extra = m%count;
+    }
+    for (int at = 0, rows; at < m; at += rows) {
+        rows = m-at < step ? m-at : step;
+        if (extra) { rows++; extra--; }
         const double *h = w ? w+at : NULL;
         if (s->mixed) for (int k = 0; k < (q->same ? 1 : 2); k++)
             if (pack[k] && sweep[k] < 0)
                 xtx_block_norms(s->norms[k],pack[k]+at,(int)side[k]->lead,side[k]->dense,h,rows);
         if (q->block_kind == TILES) {
             xtx_tile_product(pack[0]+at,nx,(int)side[0]->lead,q->same ? NULL : pack[1]+at,ny,(int)side[1]->lead,h,
-                             rows,!s->tiled,q->split,z->tile,s->sum,s->error);
-            s->tiled = 1;
+                             rows,!s->tallest,q->split,z->tile,s->sum,s->error);
+            if (rows > s->tallest) s->tallest = rows;
         }
         for (int j = 0; j < q->njobs; j++) {
             const row_job *job = q->jobs+j;
@@ -1272,7 +1281,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         xtx_zero(s->cells,(xtx_len)doubles);
         for (int i = 0; i < q->nsets; i++) if (q->sets[i].kind == SPLIT) xtx_empty_split(split_cells(q,s,i),all_cells(q,i));
         s->mixed = !(q->block_kind == TILES && q->same);
-        s->tiled = 0;
+        s->tallest = 0;
     }
     s->rows += m;
     /* The coordinates of a validated column are within 1e50 of one. */
@@ -1287,7 +1296,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         if (!s->mixed && s->weight.positive && s->weight.negative) {
             /* So far the diagonal is the sum of squares. */
             xtx_len d = q->side[0]->dense;
-            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = s->tiled ? fabs(s->sum[k+k*d]+s->error[k+k*d]) : 0;
+            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = s->tallest ? fabs(s->sum[k+k*d]+s->error[k+k*d]) : 0;
             s->mixed = 1;
         }
     }
@@ -1435,6 +1444,7 @@ static void finish_states(product_plan *q, int workers, int block)
         s->irregular |= v->irregular;
         s->nonfinite |= v->nonfinite;
         if (v->most > s->most) s->most = v->most;
+        if (v->tallest > s->tallest) s->tallest = v->tallest;
         if (v->rows > s->rows) s->rows = v->rows;
     }
     /* After the diagonal of each worker was read. */
@@ -1505,7 +1515,7 @@ static estimate block_cell(const product_plan *q, xtx_len i, xtx_len j)
         /* Each term meets at most one rounding per row of its tile and two
            in the product, of half an epsilon. The rest covers the norms
            and the sums of tiles, which keep their errors. */
-        v.bound = (q->tile+16)*(DBL_EPSILON/2)*s->norms[0][i]*s->norms[1][j]+underflow(q);
+        v.bound = (s->tallest+16)*(DBL_EPSILON/2)*s->norms[0][i]*s->norms[1][j]+underflow(q);
     return v;
 }
 

@@ -10,7 +10,7 @@
 
 /* Columns of a packed row are padded to whole vectors of four. */
 enum { XTX_BLOCK_LANES = 4 };
-/* Rows of a tile for BLAS, out of n. For each pair of columns, tiles of t
+/* Row limit for a BLAS tile, out of n. For each pair of columns, tiles of t
    rows take n/t compensated additions. They also widen the bound of the
    result to some t 2^-53 |x||y|. At a target of 2^-26, two unrelated columns
    are then in doubt with probability 0.8 t 2^-27 sqrt(n), and take another
@@ -18,6 +18,7 @@ enum { XTX_BLOCK_LANES = 4 };
 static inline int xtx_tile_height(xtx_len n)
 {
     double rows = sqrt(0x1p27/(0.8*sqrt((double)(n > 0 ? n : 1))));
+    if (rows < 1) return 1;
     return rows < XTX_BLOCK_ROWS ? (int)rows : XTX_BLOCK_ROWS;
 }
 static inline int xtx_padded(int width)

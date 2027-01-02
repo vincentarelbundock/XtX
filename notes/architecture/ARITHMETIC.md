@@ -359,9 +359,12 @@ then gets one bound, from norms of its two columns. By Cauchy–Schwarz
 return a sum in two parts H + L and a bound B of its error. The value
 z = fl(H + L) is accepted if `B + DBL_EPSILON |z|` passes the common decision.
 
-**Numeric by numeric, many columns.** BLAS multiplies a tile of at most
-h rows (`xtx_tile_height()`): as many as the accuracy target allows for
-the length of the data, and no more than 1,024. Each term meets at
+**Numeric by numeric, many columns.** The row limit L from
+`xtx_tile_height()` is between 1 and 1,024. Divide each panel of m rows
+into ceil(m/L) tiles whose lengths differ by at most one. This minimizes
+the longest dot for that number of BLAS calls. Let h be the longest
+tile actually used across all panels and workers. A short final panel
+can itself be the longest tile. Each term meets at
 most h − 1 additions and two roundings of its product. The sums of tiles are added by
 TwoSum, and the residuals beside them. These residuals are at most u M
 each. With b tiles their own additions cost at most (b u)² M, which
