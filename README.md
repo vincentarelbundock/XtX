@@ -131,7 +131,10 @@ A prepared local function can run row calculations such as `exp()` and
 `log()` in C alongside the products. With ordinary algebra, those steps
 run in R or NumPy and do not use XtX's thread setting. If the solver
 also calls BLAS for small systems, benchmark with one BLAS thread while
-keeping XtX parallel.
+keeping XtX parallel. For example, with NumPy linked to OpenBLAS,
+set `OPENBLAS_NUM_THREADS=1` before starting Python and call
+`XtX.options(threads=4)` in Python. On a small set of cores, idle
+BLAS workers can compete with XtX between linear solves.
 
 For one-off calculations, use ordinary algebra. To inspect a prepared
 function without running it, call `design_explain(evaluate)` in R or

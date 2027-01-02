@@ -98,3 +98,5 @@ for b in 4 1 1 4; do
         --method prepared --threads 4 --blas "$b" --n 200000 --factors 2
 done
 ```
+
+See [ordinary fit and product profiles](costs.md) for the remaining costs.
