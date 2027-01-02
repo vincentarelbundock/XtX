@@ -2669,7 +2669,8 @@ static int repair_product(row_pass *p, product_plan *q, row_worker *workers, int
                 q->fixes[i] = xtx_alloc(T,sizeof(*q->fixes[i]));
                 for (int t = 0; t < T; t++) q->fixes[i][t] = xtx_alloc((size_t)q->marked[i]+1,fix_size(q,i));
             }
-            xtx_reduce_batches(p->by.n,T,1,block,work,repair_rows,&job);
+            /* A careful or exact sum takes several times the work. */
+            xtx_reduce_batches(p->by.n,T,1,block,8*work,repair_rows,&job);
             for (int t = 0; t < T; t++) if (!workers[t].valid) return XTX_ROW_DECLINED;
             join_fixes(q,T);
             left = assemble(q,out,width,tier);
@@ -3280,7 +3281,7 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     if (q->states->nonfinite && !(q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix)))
         return XTX_ROW_DECLINED;
     q->width = (int)(p->width[k]/width);
-    if (q->lazy && p->design[a].n) inspect_columns(p,q,workers->panels+a,a,block);
+    if (q->lazy && a >= 0) inspect_columns(p,q,workers->panels+a,a,block);
     if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
     xtx_zero(p->out[k],p->width[k]*p->by.domain);
     derive_sets(q);
@@ -3334,6 +3335,11 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         memset(workers[t].part,0,(size_t)length*sizeof(xtx_dot));
     }
     for (int k = begin; k < limit; k++) if (p->plan[k]) start_product(p->plan[k],p,T,block);
+    /* The work of a mapped product is not in the size of its output. */
+    for (int k = begin; k < limit; k++) if (p->plan[k]) {
+        const product_plan *q = p->plan[k];
+        work += (double)q->side[0]->active*q->side[1]->active/(q->same ? 2 : 1);
+    }
     row_batch batch = {p,workers,block,begin,limit};
     xtx_reduce_batches(n,T,1,block,work,accumulate_rows,&batch);
     for (int t = 0; t < T; t++) if (!workers[t].valid) return XTX_ROW_DECLINED;

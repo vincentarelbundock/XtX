@@ -154,9 +154,9 @@ def test_repeated_columns_and_swapped_weighted_rectangles():
     same(G[0], G[2])
     same(G[0, 1], .75)
     rect = A.T @ wB
-    same(rect, G[:, [1, 0]])
-    same(rect, (B.T @ wA).T)
-    same(rect, (wB.T @ A).T)
+    # Another pair of designs can take the products in another order.
+    for other in (G[:, [1, 0]], (B.T @ wA).T, (wB.T @ A).T):
+        np.testing.assert_allclose(rect, other, rtol=2*np.finfo(float).eps, atol=0)
     by = np.arange(2)
     grouped = A.crossprod(weights=w, by=by)
     same(grouped[:, 0], grouped[:, 2])
