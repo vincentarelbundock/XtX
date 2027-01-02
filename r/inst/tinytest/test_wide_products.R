@@ -114,4 +114,38 @@ for (threads in 1:2) {
     expect_equal(unname(S[at, ][keep, ]), unname(reference[keep, ]), tolerance = 1e-15)
     expect_identical(unname(S[as.character(g[5]), 2]), 1 + sum(X[setdiff(which(g == g[5]), 3:5), 2]))
 }
+
+## Columns of one sign that hardly overlap, and groups where a column has
+## only zeros. Cells far below the norms of their columns stay accurate.
+n <- 6000L
+at <- outer(runif(n), seq(0, 1, length.out = 10L), "-")
+B <- pmax(1 - abs(at) * 8, 0)^12
+D <- matrix(as.numeric(runif(6L * n) < 0.05), n)
+g <- sample.int(1500L, n, TRUE)
+u <- rnorm(n)
+long <- function(x, y) sum(sort(x * y))
+exact <- outer(1:10, 1:10, Vectorize(function(i, j) long(B[, i], B[, j])))
+expect_true(min(exact[exact > 0]) < 1e-16 * max(exact))
+d <- data.frame(u = u)
+d$B <- B
+d$D <- D
+for (threads in c(1L, 4L)) {
+    options(xtx.threads = threads)
+    for (X in list(design_matrix(B), design_matrix(~ 0 + B, d))) {
+        G <- unname(crossprod(X))
+        expect_true(all(abs(G - exact) <= 1e-12 * exact))
+        expect_identical(G, t(G))
+        W <- unname(crossprod(X, abs(u) * X))
+        W2 <- outer(1:10, 1:10, Vectorize(function(i, j) long(B[, i] * B[, j], abs(u))))
+        expect_true(all(abs(W - W2) <= 1e-12 * W2))
+    }
+    for (X in list(design_matrix(unname(cbind(D, u))), design_matrix(~ 0 + D + u, d))) {
+        expect_equal(unname(rowsum(X, g)), unname(base::rowsum(cbind(D, u), g)), tolerance = 1e-14)
+        S <- unname(rowsum(u * X, g))
+        R <- unname(base::rowsum(u * cbind(D, u), g))
+        expect_equal(S, R, tolerance = 1e-14)
+        ## Only a sum without any term is zero.
+        expect_identical(S == 0, unname(base::rowsum(1 * (cbind(D, u) != 0), g)) == 0)
+    }
+}
 options(old)

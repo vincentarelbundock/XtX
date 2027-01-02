@@ -1,5 +1,7 @@
 """Few rows and many columns: threads share the columns of one result."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -48,3 +50,28 @@ def test_many_groups_add_each_column_in_its_own_table(threads):
     finally:
         XtX.options(**old)
     np.testing.assert_allclose(out, expected, rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_columns_of_one_sign_and_groups_without_terms(threads):
+    rng = np.random.default_rng(11)
+    n = 6000
+    B = np.maximum(0, 1 - np.abs(rng.random(n)[:, None] - np.linspace(0, 1, 10)) * 8) ** 12
+    exact = np.array([[math.fsum(B[:, i] * B[:, j]) for j in range(10)] for i in range(10)])
+    assert exact[exact > 0].min() < 1e-16 * exact.max()
+    D = (rng.random((n, 6)) < 0.05).astype(float)
+    u = rng.standard_normal(n)
+    _, codes = np.unique(rng.integers(1500, size=n), return_inverse=True)
+    sums, terms = np.zeros((codes.max() + 1, 6)), np.zeros((codes.max() + 1, 6))
+    np.add.at(sums, codes, u[:, None] * D)
+    np.add.at(terms, codes, D)
+    old = XtX.options(threads=threads)
+    try:
+        G = np.asarray(XtX.from_array(B).crossprod())
+        S = XtX.design_statistic(u[:, None] * XtX.from_array(D), "sum", by=codes).values
+    finally:
+        XtX.options(**old)
+    np.testing.assert_allclose(G, exact, rtol=1e-12, atol=0)
+    np.testing.assert_array_equal(G, G.T)
+    np.testing.assert_allclose(S, sums, rtol=1e-12, atol=1e-14)
+    np.testing.assert_array_equal(S == 0, terms == 0)

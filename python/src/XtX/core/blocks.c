@@ -734,18 +734,32 @@ void xtx_scatter_columns(double *table, double *mass, const int *index, const do
 }
 
 CLONES
-int xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
+void xtx_nonzero_rows(uint64_t *restrict mask, const double *restrict x, int bit, int m)
+{
+    const uint64_t one = (uint64_t)1 << bit;
+    SIMD
+    for (int i = 0; i < m; i++) mask[i] |= x[i] != 0 ? one : 0;
+}
+
+CLONES
+xtx_len xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
                      const double *bound, xtx_len rows)
 {
     /* Slack for the rounding of this comparison. */
     const double relative = 0.99*XTX_DOT_RELATIVE;
-    int ok = 1;
-    for (xtx_len r = 0; r < rows; r++) for (int j = 0; j < p; j++) {
-        double z = table[2*stride*r+j]+table[2*stride*r+stride+j], most = relative*fabs(z);
-        out[r*step+j] = z;
-        ok &= (bound[j]*size[r] <= most) & (most < relative*DBL_MAX);
+    double left = 0;
+    for (xtx_len r = 0; r < rows; r++) {
+        const double *sum = table+2*stride*r, *error = sum+stride;
+        double *to = out+r*step, scale = size[r];
+        SIMD_SUM(left)
+        for (int j = 0; j < p; j++) {
+            double z = sum[j]+error[j], most = relative*fabs(z);
+            int sure = ((bound[j]*scale <= most) & (most < relative*DBL_MAX)) | xtx_blank_cell(sum[j],error[j]);
+            to[j] = sure ? z : NAN;
+            left += sure ? 0 : 1;
+        }
     }
-    return ok;
+    return (xtx_len)left;
 }
 
 /* ------------------------------------------------------------------------

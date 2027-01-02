@@ -396,7 +396,18 @@ For finite operands, a cell outside the structural support is exactly
 zero. Each accepted value is stored with its transpose. A doubtful
 cell is marked by NaN in the upper triangle. Repairs recompute marked
 cells only, from the original operands. The first pass uses compensated
-sums with a closer bound, and the second one exact arithmetic. Both visit the same
+sums with a closer bound, and the second one exact arithmetic.
+
+Two kinds of marks need no repair. Without cancellation the error of a sum
+is relative to the sum itself, so a doubtful product of two columns of one
+sign, with weights of one sign, keeps its estimate if no product can
+underflow (`settle_signs()`). Splines have many such cells, where two
+functions hardly overlap. And a cell of a table of levels by columns that
+met only zeros is zero. One pass over the rows finds these cells
+(`settle_blanks()`, `blank_strip()`) and gives them a correction of minus
+zero, which a sum cannot leave there. Dummy variables by cluster have many.
+
+Both passes of a repair visit the same
 blocks as the initial evaluation. This keeps regenerated
 weights in the same expression loops and tail positions under the
 assumed common floating-point environment. Nonfinite operands still

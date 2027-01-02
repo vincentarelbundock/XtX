@@ -96,9 +96,19 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
    can get the sum of squares of each column of x. */
 void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
                          const double *x, int ld, int p, int stride, int m, int residual, double *norms);
-/* The sums of such a table, `step` apart for each row. Returns zero if a
-   relative error can exceed the target, when it is below bound[j]*size[row]. */
-int xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
+/* Sets a bit of mask[i], for x[i] not zero. */
+void xtx_nonzero_rows(uint64_t *mask, const double *x, int bit, int m);
+/* A sum and a correction of zero can also come from a cancellation. A cell
+   without any nonzero term gets minus zero for a correction, which no sum
+   from a cleared table can leave there. */
+static inline int xtx_blank_cell(double sum, double error)
+{
+    return sum == 0 && error == 0 && signbit(error);
+}
+/* The sums of such a table, `step` apart for each row, or NaN where a
+   relative error can exceed the target, when it is below bound[j]*size[row].
+   Returns the number of these marks. */
+xtx_len xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
                      const double *bound, xtx_len rows);
 
 /* Sums by level of products w*x*y whose magnitudes are below 2^exponent.

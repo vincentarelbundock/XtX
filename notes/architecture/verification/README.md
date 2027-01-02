@@ -83,7 +83,7 @@ overflowing intermediates. No website changes are included in this review.
 The kernels of products changed after this assessment. `split.c` checks the
 bounds of split sums against exact ones. `extremes.py SEED REPS` and
 `extremes-formula.py SEED REPS` compare products with fractions, and
-`extremes-groups.py SEED REPS` and `extremes-scores.py SEED REPS` compare
+`extremes-groups.py SEED REPS`, `extremes-signs.py SEED REPS` and `extremes-scores.py SEED REPS` compare
 sums by group and X'u, when
 cancellation meets columns from 1e-300 to 1e155. They found a zero norm
 where the squares of a column underflow, now covered by
