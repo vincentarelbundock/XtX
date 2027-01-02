@@ -118,3 +118,48 @@ local({
         expect_identical(unname(crossprod(g, w * X)), rounded)
     }
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    chunk <- XtX:::xtx_min_chunk_rows(1L)
+    on.exit({
+        XtX:::xtx_min_chunk_rows(chunk)
+        options(old)
+    })
+
+    ## A singleton partition is a permutation, including when group order
+    ## differs from row order. Exercise a partial byte of group membership.
+    i <- seq_len(2051L)
+    M <- outer(i, 1:5, function(i, j) (i + 3 * j) %% 23 - 11)
+    M[1L, 1:2] <- c(0.5, 1.5)
+    X <- design_matrix(M)
+    w <- (i %% 7L - 3) / 2
+    tiny <- .Machine$double.xmin * .Machine$double.eps
+    for (key in list(i, c(i[i %% 2L == 0L], i[i %% 2L == 1L]))) {
+        g <- design_groups(M, data.frame(key), levels = data.frame(key = i))
+        step <- design_prepare(function(X, y) list(score = crossprod(X, y)),
+                               M, coefficients = NULL, rows = "y", by = g)
+        rows <- order(key)
+        for (nt in c(1L, 4L)) {
+            options(xtx.threads = nt)
+            expect_identical(unname(step(y = w)$score), (M * w)[rows, ])
+            expect_identical(unname(crossprod(g, M)), M[rows, ])
+            expect_identical(unname(crossprod(g, w * X)), (M * w)[rows, ])
+        }
+        small <- replace(w, 1L, tiny)
+        expect_identical(unname(step(y = small)$score), (M * small)[rows, ])
+        expect_error(step(y = replace(w, 1L, Inf)), "non-finite|domain|range")
+        expect_error(step(y = replace(w, 1L, .Machine$double.xmax)), "non-finite|domain|range")
+    }
+
+    ## G == n also permits a duplicate and an empty group. The product of the
+    ## entry and the weight is rounded before the sum.
+    d <- 2^-27
+    A <- matrix(c(1 + d, 2, -1), 3L, 1L)
+    u <- c(1 - d, 2, 1)
+    g <- design_groups(A, data.frame(key = c(1L, 2L, 1L)), levels = data.frame(key = 1:3))
+    got <- unname(design_statistic(A, "sum", by = g, weights = u))
+    expect_true(within_contract(got, matrix(c(-d * d, 4, 0)), c(2, 4, 0), 2))
+    expect_identical(got[2:3, ], c(4, 0))
+    expect_identical(unname(crossprod(g, u * design_matrix(A))), matrix(c(0, 4, 0)))
+})

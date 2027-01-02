@@ -96,6 +96,7 @@ typedef struct partition {
    One immutable dependency closure feeds every worker. */
 typedef struct {
     int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked, block;
+    enum { UNTESTED, NOT_SINGLETONS, SINGLETONS } singletons;
     const xtx_row_design *design;
     const xtx_row_input *columns;
     const int *ops, *results;
@@ -2403,6 +2404,52 @@ typedef struct {
     double *out, **table;     /* a table for each worker */
 } column_task;
 
+/* With as many groups as rows, distinct positive codes prove that every
+   output row has exactly one writer. A checked partition can still have
+   duplicates, omitted rows or empty groups. Test it once per pass. */
+static int singleton_groups(row_pass *p)
+{
+    if (p->singletons == UNTESTED) {
+        const int *codes = p->by.codes;
+        xtx_len n = p->by.n, i = 0;
+        while (i < n && codes[i] == i+1) i++;
+        if (i < n) {
+            /* The identity prefix already owns groups 1 through i. */
+            xtx_len first = i;
+            size_t bytes = ((size_t)(n-first)+7)/8;
+            void *mark = xtx_mark();
+            unsigned char *seen = xtx_alloc(bytes,1);
+            memset(seen,0,bytes);
+            for (; i < n; i++) {
+                if (codes[i] <= first || codes[i] > n) break;
+                xtx_len g = codes[i]-1-first;
+                unsigned bit = 1u << (g%8);
+                if (seen[g/8] & bit) break;
+                seen[g/8] |= bit;
+            }
+            xtx_release(mark);
+        }
+        p->singletons = i == n ? SINGLETONS : NOT_SINGLETONS;
+        if (i == n) p->groups_checked = 1;
+    }
+    return p->singletons == SINGLETONS;
+}
+
+/* A single contribution needs just one binary64 rounding, both for
+   ordinary weights and for the entries of a scaled matrix. */
+static void singleton_scores(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
+{
+    (void)t; (void)first; (void)last;
+    const column_task *job = ctx;
+    xtx_len n = job->d->n, width = job->d->p;
+    for (xtx_len i = at; i < end; i++) {
+        double *out = job->out+width*(job->pass->by.codes[i]-1);
+        double w = job->w ? job->w[i] : 1;
+        for (xtx_len j = 0; j < width; j++)
+            out[j] = 0.0 + xtx_rounded_product(job->d->matrix[n*j+i],w);
+    }
+}
+
 /* Assign strips of columns. A worker reuses one table for all of its
    strips, even when an interrupt check splits a strip into chunks. */
 static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
@@ -2464,6 +2511,12 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
     } else if (op[0] != XTX_EXPR_ONE) return 0;
     if (n > INT_MAX || (w && scale)) return 0;
     if (scale) w = scale;
+    column_task job = {.pass=p,.d=d,.w=w,.out=out};
+    if (n == G && singleton_groups(p)) {
+        int T = xtx_reduce_threads(p->threads,n,(double)n*d->p,0);
+        xtx_reduce_batches(n,T,1,1,d->p,singleton_scores,&job);
+        return xtx_core_all_finite(out,n*d->p);
+    }
     size_t cells = 2*XTX_BLOCK_LANES*((size_t)G+1);
     xtx_len cap = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(double)/cells);
     if (!cap) return 0;
@@ -2483,7 +2536,7 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
         p->groups_checked = 1;
     }
     void *mark = xtx_mark();
-    column_task job = {p,d,w,out,xtx_alloc(T,sizeof(*job.table))};
+    job.table = xtx_alloc(T,sizeof(*job.table));
     for (int t = 0; t < T; t++) {
         /* A row of the table is a line of the cache. */
         job.table[t] = xtx_alloc(cells+8,sizeof(double));

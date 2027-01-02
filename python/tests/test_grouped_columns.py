@@ -8,19 +8,68 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 import XtX
 from _sums import LEVEL, assert_sums
+from XtX import _core
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
 def threads(request):
     old = XtX.options(threads=request.param)
     try:
-        yield
+        yield request.param
     finally:
         XtX.options(**old)
 
 
 def _scores(X, u, w):
     return dict(score=X.T @ u, counts=X.T @ w, combined=X.T @ (u + w))
+
+
+def test_native_singleton_scores_and_late_duplicate(threads):
+    n = 8193
+    i = np.arange(n)
+    x = np.asfortranarray((i[:, None] % 29 + np.arange(5)).astype(float))
+    w = (i % 11 - 5).astype(float)
+    ops = np.array([[2, 0, -1], [2, 1, -1]], dtype=np.intc)
+    records = np.array([[0, 0, -1, 0], [0, 0, -1, 1]], dtype=np.intc)
+
+    def scores(codes):
+        return _core.tile_expr((x,), (1., w), ops, records, threads, codes, n)
+
+    codes = np.arange(1, n + 1, dtype=np.intc)
+    for order in (codes, np.random.default_rng(41).permutation(codes)):
+        unit, weighted = scores(order)
+        assert_array_equal(unit[order - 1], x)
+        assert_array_equal(weighted[order - 1], x * w[:, None])
+
+    # Equal input and output sizes can hide a duplicate and an empty group.
+    codes[-1] = codes[0]
+    unit, weighted = scores(codes)
+    for got, expected in ((unit, x.copy()), (weighted, x * w[:, None])):
+        expected[0] += expected[-1]
+        expected[-1] = 0.
+        assert_array_equal(got, expected)
+
+    # The native Python entry point requires complete, one-based membership.
+    for invalid in (0, -1, n + 1):
+        codes[-1] = invalid
+        assert scores(codes) is None
+
+    # A duplicate within the shuffled suffix must also fail the permutation check.
+    codes[-2:] = n
+    unit, weighted = scores(codes)
+    for got, expected in ((unit, x), (weighted, x * w[:, None])):
+        assert_array_equal(got[-2], 0.)
+        assert_array_equal(got[-1], expected[-2] + expected[-1])
+
+
+def test_singleton_subnormal_ties_round_once(threads):
+    tiny = math.ulp(0.)
+    x = np.asfortranarray([[.5, 1.5, 2.5], [-.5, -1.5, -2.5]])
+    ops = np.array([[2, 0, -1]], dtype=np.intc)
+    records = np.array([[0, 0, -1, 0]], dtype=np.intc)
+    codes = np.array([2, 1], dtype=np.intc)
+    score, = _core.tile_expr((x,), (np.full(2, tiny),), ops, records, threads, codes, 2)
+    assert_array_equal(score, [[0., -2*tiny, -2*tiny], [0., 2*tiny, 2*tiny]])
 
 
 @pytest.mark.parametrize("p", [2, 8])

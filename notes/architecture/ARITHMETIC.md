@@ -53,6 +53,8 @@ pairs merge with TwoSum, across blocks, workers, levels and contrasts.
   for a single response use 16 lanes of 1024 rows, which is less.
 - **Rows of a table** (level by numeric). One compensated addition per entry, of a
   product with one or two roundings.
+- **One row per group.** If the group codes are a permutation of the rows, each cell of a grouped
+  score is one product, rounded once and written directly.
 - **Split products** (levels). `q = (σ + v) − σ` keeps the bits of a term above a
   fixed position. The position leaves room for the sum of all rows, so these parts
   add exactly. The low parts are below `16 n u m` each, and their ordinary sum gives
