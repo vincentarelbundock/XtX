@@ -11,8 +11,6 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import expit
 
-from . import _core
-from ._core import Design as _CoreDesign
 from ._numpy import unwrap
 from ._options import n_threads
 from ._plan import KIND, FixedColumn, GraphBuilder, RowProgram
@@ -332,7 +330,7 @@ def _finish(inner, fun):
     return slots, program._replace(designs=sources)
 
 
-class _CompiledFields(NamedTuple):
+class _CompiledRows(NamedTuple):
     designs: tuple
     coefficients: tuple
     fixed: tuple
@@ -340,19 +338,6 @@ class _CompiledFields(NamedTuple):
     slots: dict
     literals: tuple
     program: RowProgram
-
-
-class _CompiledRows(_CompiledFields):
-    def __reduce__(self):
-        # Only the mathematical program survives serialization.
-        return type(self), tuple(self)
-
-    def _layout_cache(self):
-        # Publish one process-local capsule even if first bindings race.
-        state = vars(self)
-        if "_layout" not in state:
-            state.setdefault("_layout", _core.layout_cache())
-        return state["_layout"]
 
     def bind(self, X, fixed=None, *, by=None, then=None):
         """Bind by name. A grouping vector or DuckDB column name adds sorted
@@ -546,7 +531,6 @@ class _OwnedRows(_LiveBinding):
 
             _check_orders(self.__orders, n)
         # Only a native term layout can have shared offsets.
-        structural = any(isinstance(d, _CoreDesign) for d in selected_designs)
         keys = ("keys",) if grouped and finish is None else ()
 
         def select(outputs):
@@ -566,8 +550,7 @@ class _OwnedRows(_LiveBinding):
             # All declared row owners must agree, including unused inputs.
             sources = () if anchor is None else matrices + tuple(x._design for x in frozen + inputs)
             result = program.execute(selected_designs, lambda i: outside[-1 - i], n_threads(),
-                                     unique, groups, finish, sources=sources,
-                                     layout_cache=plan._layout_cache() if structural else None)
+                                     unique, groups, finish, sources=sources)
             if result is None:
                 raise ValueError("Prepared evaluation failed: non-finite value, arithmetic domain error "
                                  "or unsupported product range.")

@@ -3419,34 +3419,10 @@ static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
     return cap;
 }
 
-/* The GIL protects only the borrow flag. A simultaneous evaluation
-   gets ordinary scratch storage and makes the same layout decisions. */
-typedef struct { xtx_layouts layouts; int busy; } row_cache;
-
-static void free_row_cache(PyObject *capsule)
-{
-    row_cache *cache = PyCapsule_GetPointer(capsule,"XtX.layouts");
-    if (cache) {
-        xtx_free_layouts(&cache->layouts);
-        PyMem_Free(cache);
-    }
-}
-
-static PyObject *py_layout_cache(PyObject *self, PyObject *ignored)
-{
-    (void)self; (void)ignored;
-    row_cache *cache = PyMem_Calloc(1,sizeof(*cache));
-    if (!cache) return PyErr_NoMemory();
-    PyObject *out = PyCapsule_New(cache,"XtX.layouts",free_row_cache);
-    if (!out) PyMem_Free(cache);
-    return out;
-}
-
 /* Pin numeric buffers for the call. Copy the instructions and result
    shapes before allocating outputs and releasing the GIL. */
 typedef struct {
     int nd, nc, nodes, nr, threads, status, G;
-    xtx_layouts *layouts;
     const int *codes;
     xtx_row_design designs[XTX_EXPR_MAX];
     xtx_row_input columns[XTX_EXPR_MAX];
@@ -3460,7 +3436,7 @@ static void do_rows(void *v)
     a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
                                 a->nr, a->results, a->out, a->threads,
                                 xtx_group_membership(a->codes,a->designs[0].n,a->G,0),
-                                XTX_ROW_STRICT, a->layouts);
+                                XTX_ROW_STRICT);
 }
 
 /* Does the array hold C ints? On Windows int32 is a long of the same size
@@ -3584,15 +3560,15 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     PyObject *designs, *columns, *out = NULL, *results = NULL;
     PyArrayObject *ops, *records, *codes = NULL;
-    PyObject *groups = Py_None, *capsule = Py_None;
+    PyObject *groups = Py_None;
     int threads;
     held refs = {0};
     rows_job job = {.G = 1};
     double sums[XTX_EXPR_MAX];
     (void)self;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!i|OiO", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oi", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
                           &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
-                          &groups, &job.G, &capsule)) return NULL;
+                          &groups, &job.G)) return NULL;
     if (groups != Py_None) {
         if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
         codes = (PyArrayObject *)groups;
@@ -3679,17 +3655,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
             job.out[i] = PyArray_DATA((PyArrayObject *)a);
         }
     }
-    row_cache *cache = NULL;
-    if (capsule != Py_None) {
-        cache = PyCapsule_GetPointer(capsule,"XtX.layouts");
-        if (!cache) goto done;
-        if (!cache->busy) {
-            cache->busy = 1;
-            job.layouts = &cache->layouts;
-        }
-    }
     int status = run_core(do_rows, &job);
-    if (job.layouts) cache->busy = 0;
     if (status < 0 || job.status != XTX_ROW_OK) goto done;
     for (int i = 0; i < job.nr; i++)
         if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
@@ -4168,7 +4134,6 @@ static PyMethodDef methods[] = {
     {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
     {"row_dependencies", py_row_dependencies, METH_VARARGS, "Design and input masks for selected reductions."},
     {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
-    {"layout_cache", py_layout_cache, METH_NOARGS, "Hold structural offsets for a compiled function."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},
     {"gop_plan", py_gop_plan, METH_VARARGS, "gram_operator(): what depends on the design alone."},

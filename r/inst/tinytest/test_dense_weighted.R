@@ -127,7 +127,7 @@ local({
     M[, 3L] <- 0
     run <- function(M, w = 1) {
         .Call(XtX:::C_xtx_graph_tiles, list(M), list(w), c(2L, 0L, -1L),
-              c(0L, 0L, 0L, 0L), 4L, NULL, 1L, NULL)
+              c(0L, 0L, 0L, 0L), 4L, NULL, 1L)
     }
     for (x in c(NaN, Inf, 1e300)) {
         M[nrow(M), 3L] <- x

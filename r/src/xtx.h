@@ -124,7 +124,6 @@ SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_graph_names(void);
 SEXP xtx_graph_plan(SEXP, SEXP);
-SEXP xtx_new_layouts(void);
 SEXP xtx_graph_dependencies(SEXP, SEXP, SEXP, SEXP);
 
 /* Check the host vectors before passing a row program to the core. */

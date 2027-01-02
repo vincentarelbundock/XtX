@@ -628,15 +628,9 @@ static inline int xtx_result_shape(xtx_row_shape *shape, const int *r, int nd,
 enum { XTX_ROW_STRICT, XTX_ROW_ORDINARY, XTX_ROW_SCALE_LEFT };
 /* A completed product can have overflowing cells alongside finite ones. */
 enum { XTX_ROW_DECLINED, XTX_ROW_OK, XTX_ROW_OVERFLOW };
-/* Zero-initialized, optional, owned by the compiled function. Entries
-   are immutable and contain only structural IDs, sizes and offsets.
-   Calls sharing a cache must be serialized. A concurrent call can pass
-   NULL without changing any layout or arithmetic decision. */
-typedef struct { struct xtx_moment_layout *first; size_t bytes; } xtx_layouts;
-void xtx_free_layouts(xtx_layouts *layouts);
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary, xtx_layouts *layouts);
+                    xtx_partition by, int ordinary);
 void xtx_reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
                         xtx_partition by, int threads, double *out);
 /* Return the number of complete leading columns. Only the remaining

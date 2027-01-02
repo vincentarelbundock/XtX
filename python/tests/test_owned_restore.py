@@ -45,15 +45,12 @@ def test_rebind_saved_program_and_inputs(storage):
                 pickle.dumps(item, protocol=protocol)
 
     restored, matrix, target = pickle.loads(pickle.dumps((plan, X, y)))
-    assert "_layout" not in vars(restored)
     if storage == "indicators":
         assert not matrix._cache
         assert all(buf.scan is None for buf in matrix._structure.buffers.values())
     rebound = restored.bind(XtX.design_own(matrix, {"y": target}))
     target[:] = np.nan
     np.testing.assert_array_equal(rebound()["score"], [7., -2.])
-    if storage == "indicators":
-        assert restored._layout is not plan._layout
 
 
 def test_old_structured_snapshot_cannot_bypass_capture(monkeypatch):

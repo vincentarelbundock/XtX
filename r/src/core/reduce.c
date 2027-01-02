@@ -104,7 +104,6 @@ typedef struct {
     double **out;
     xtx_row_selection use;
     partition *partitions;
-    xtx_layouts *layouts;
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     double *direct[XTX_EXPR_MAX];       /* the output that holds the values of a node */
     unsigned char weight[XTX_EXPR_MAX]; /* inputs and ones that only multiply mapped products, which check them */
@@ -467,9 +466,6 @@ static int decode_levels(const partition *q, xtx_len at, int m, size_t start, in
     }
     return 1;
 }
-
-/* TEMPORARY: the hosts still own a cache of layouts that nothing fills. */
-void xtx_free_layouts(xtx_layouts *layouts) { layouts->first = NULL; layouts->bytes = 0; }
 
 /* ------------------------------------------------------------------------
    Products of mapped designs
@@ -3544,11 +3540,11 @@ static int split_columns(const row_pass *p, const row_panel *base, int nr, int t
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary, int diagonal, xtx_layouts *layouts)
+                    xtx_partition by, int ordinary, int diagonal)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
                   .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal,
-                  .groups_checked=by.checked,.layouts=layouts};
+                  .groups_checked=by.checked};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;
@@ -3809,7 +3805,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
 
 int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
-                    xtx_partition by, int ordinary, xtx_layouts *layouts)
+                    xtx_partition by, int ordinary)
 {
     /* A formula consisting of one untransformed real variable already
        contains the whole column-major matrix. Borrow it for this call.
@@ -3830,7 +3826,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
             views[j].validated = 0;
         }
     }
-    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0,layouts);
+    return reduce_rows(nd,d,nc,columns,nodes,ops,nr,results,out,threads,by,ordinary,0);
 }
 
 /* GEMM reads X in its original layout. For every row the sum of
@@ -3928,7 +3924,7 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
         }
         void *mark = xtx_mark();
         int status = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
-                                     xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
+                                     xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY);
         xtx_release(mark);
         if (status == XTX_ROW_DECLINED) return first;
         first += nr;
@@ -3944,7 +3940,7 @@ int xtx_reduce_quadratic(const xtx_row_design *d, const double *V, int threads, 
     int op[] = {XTX_EXPR_QUAD,0,0}, record[] = {0,XTX_ROW_OUTPUT,-1,0};
     int blas = xtx_blas_begin();
     int status = reduce_rows(1,d,1,&input,1,op,1,record,&out,threads,
-                             xtx_group_membership(NULL,d->n,1,0),0,0,NULL);
+                             xtx_group_membership(NULL,d->n,1,0),0,0);
     xtx_blas_end(blas);
     xtx_release(mark);
     return status == XTX_ROW_OK && xtx_core_all_finite(out,d->n);
@@ -3961,7 +3957,7 @@ static void ordinary_product(xtx_row_design *d, int right, xtx_row_input w, int 
     int count = right == 1 ? 2 : 1;
     for (;;) {
         void *mark = xtx_mark();
-        int status = reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,diagonal,NULL);
+        int status = reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,diagonal);
         xtx_release(mark);
         if (status != XTX_ROW_DECLINED) return;
         /* Mapped terms skip structural zeros. Replay nonfinite operands

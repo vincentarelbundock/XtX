@@ -277,43 +277,12 @@ SEXP xtx_snapshot(SEXP x)
     return snapshot_value(x, 2);
 }
 
-/* One handle per compiled function, shared by its bindings. The core
-   validates the layout keys on each use and retains no input buffers. */
-SEXP xtx_new_layouts(void)
-{
-    return R_MakeExternalPtr(NULL, install("xtx_row_layouts"), R_NilValue);
-}
-
-static void finalize_layouts(SEXP ptr)
-{
-    xtx_layouts *layouts = R_ExternalPtrAddr(ptr);
-    if (!layouts) return;
-    R_ClearExternalPtr(ptr);
-    xtx_free_layouts(layouts);
-    free(layouts);
-}
-
-static xtx_layouts *row_layouts(SEXP ptr)
-{
-    if (TYPEOF(ptr) != EXTPTRSXP || R_ExternalPtrTag(ptr) != install("xtx_row_layouts"))
-        error("Invalid row layout cache");
-    xtx_layouts *layouts = R_ExternalPtrAddr(ptr);
-    /* Serialization resets the address. Register before allocating so
-       a failed registration cannot strand a native allocation. */
-    if (!layouts) {
-        R_RegisterCFinalizerEx(ptr, finalize_layouts, TRUE);
-        layouts = calloc(1, sizeof(*layouts));
-        R_SetExternalPtrAddr(ptr, layouts);
-    }
-    return layouts;
-}
-
 /* The host supplies instruction triples and four integers per result:
    output node, left and right designs and root.
    A missing design is -1. XTX_ROW_OUTPUT on the left keeps each row.
    Keep the requested order and allocate only the requested outputs. */
 SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP threads,
-                     SEXP codes, SEXP groups, SEXP cache)
+                     SEXP codes, SEXP groups)
 {
     if (!xtx_row_packet(designs,columns,ops,results)) return R_NilValue;
     int nd = length(designs), nc = length(columns), nodes = length(ops)/3, nr = length(results)/XTX_RESULT_WORDS;
@@ -359,9 +328,8 @@ SEXP xtx_graph_tiles(SEXP designs, SEXP columns, SEXP ops, SEXP results, SEXP th
         buffers[i] = REAL(SET_VECTOR_ELT(out,i,value));
     }
     xtx_partition partition = xtx_group_membership(by,d[0].n,G,0);
-    xtx_layouts *layouts = isNull(cache) ? NULL : row_layouts(cache);
     int status = xtx_reduce_rows(nd,d,nc,inputs,nodes,INTEGER_RO(ops),nr,r,buffers,asInteger(threads),
-                                 partition,XTX_ROW_STRICT,layouts);
+                                 partition,XTX_ROW_STRICT);
     if (status != XTX_ROW_OK) goto decline;
     /* Prepared results present groups as rows of a G x (p*q) matrix. */
     if (by && G > 1) for (int i = 0; i < nr; i++) {

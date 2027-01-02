@@ -103,16 +103,11 @@ local({
     check(separate, M, N, w, "mixed")
     check(bind(list(X = C, Z = A)), P, M, -w)
     check(shared, M, M, -w, "gram")
-    cache <- environment(shared)$code$layouts
-    expect_identical(typeof(cache), "externalptr")
-    expect_true(identical(cache, environment(separate)$code$layouts, extptr.as.ref = TRUE))
 
-    ## Restoring clears the native address, but preserves sharing.
+    ## A restored program and its bindings evaluate as before.
     saved <- unserialize(serialize(list(bind = bind, step = separate), NULL))
     check(saved$step, M, N, w)
     again <- saved$bind(list(X = B, Z = B))
-    expect_true(identical(environment(again)$code$layouts, environment(saved$step)$code$layouts,
-                          extptr.as.ref = TRUE))
     check(again, N, N, -w)
     check(saved$step, M, N, -w, "mixed")
 })
