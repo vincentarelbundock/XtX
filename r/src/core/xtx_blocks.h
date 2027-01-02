@@ -54,8 +54,12 @@ static inline void xtx_extent_join(xtx_extent *a, xtx_extent b)
    was not finite. It leaves out the underflow of products, below DBL_MIN for
    each row. `base` belongs to the kernel. Operands that are ones are NULL. */
 typedef struct { double sum, error, bound, base; } xtx_wide;
-/* `careful` bounds the error some fifty times closer, at twice the cost. */
-void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, int careful);
+/* A light sum of products takes half the time, if the operands are in the
+   cache, and its bound is a multiple of an epsilon of the sum of |w x y|. The
+   usual bound is a multiple of its square, and a careful one is thousands of
+   times closer at twice the cost. */
+enum xtx_effort { XTX_LIGHT, XTX_USUAL, XTX_CAREFUL };
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, enum xtx_effort effort);
 void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
 
 /* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
@@ -93,7 +97,7 @@ void xtx_scatter_columns(double *table, double *mass, const int *index, const do
                          const double *x, int ld, int p, int stride, int m, int residual, double *norms);
 /* The sums of such a table, `step` apart for each row. Returns zero if a
    relative error can exceed the target, when it is below bound[j]*size[row]. */
-int xtx_table_totals(double *out, int step, const double *table, int p, int stride, const double *size,
+int xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
                      const double *bound, xtx_len rows);
 
 /* Sums by level of products w*x*y whose magnitudes are below 2^exponent.
@@ -109,8 +113,6 @@ typedef struct {
 } xtx_terms;
 void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const double *y, int m);
 void xtx_block_split(xtx_terms *t, int exponent, int m);
-/* The two steps in one, for a term that goes to a single set. */
-void xtx_add_split(xtx_split *cells, const int *index, xtx_terms *t, int exponent, int m);
 void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m);
 void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m);
 /* A compensated addition per row, where a flush would cost too much. Negative

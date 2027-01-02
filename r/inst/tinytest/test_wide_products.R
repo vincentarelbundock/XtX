@@ -68,6 +68,34 @@ for (p in c(1L, 4L, 5L, 11L)) for (G in c(3L, 2500L)) for (threads in 1:2) {
     expect_identical(unname(is.infinite(S)), unname(is.infinite(base::rowsum(X, g))))
 }
 
+## Sorted rows of one level add up in registers first. The order of the rows
+## must not matter beyond rounding, nor at all for whole numbers.
+n <- 3001L
+d <- data.frame(x = rnorm(n), z = rnorm(n), f = factor(sample.int(40L, n, TRUE)), g = factor(sample.int(300L, n, TRUE)))
+w <- runif(n)
+u <- rnorm(n)
+for (key in c("f", "g")) {
+    o <- order(d[[key]])
+    form <- reformulate(c("x", "z", key))
+    A <- design_matrix(form, d)
+    B <- design_matrix(form, d[o, ])
+    M <- model.matrix(form, d)
+    expect_equal(crossprod(A), crossprod(B), tolerance = 1e-12)
+    expect_equal(unname(crossprod(B, w[o] * B)), unname(crossprod(M, w * M)), tolerance = 1e-12)
+    expect_equal(unname(crossprod(B, u[o])), unname(crossprod(M, u)), tolerance = 1e-11)
+    expect_equal(unname(rowsum(design_matrix(~ x + z, d[o, ]), d[[key]][o])),
+                 unname(base::rowsum(M[, 1:3], as.integer(d[[key]]))), tolerance = 1e-11)
+    expect_identical(unname(crossprod(B, round(9 * u[o]))[-(2:3), ]), unname(crossprod(M, round(9 * u))[-(2:3), ]))
+}
+
+## A score near zero leaves the light sums for careful ones. It is the exact
+## sum: the same after an exchange of rows, and one from a large cancellation.
+X <- matrix(rnorm(4000L * 3L), 4000L)
+u <- qr.resid(qr(X), rnorm(4000L))
+o <- sample.int(4000L)
+expect_equal(crossprod(design_matrix(X), u), crossprod(design_matrix(X[o, ]), u[o]), tolerance = 1e-7)
+expect_equal(drop(crossprod(design_matrix(cbind(c(2^60, rep(0, 97), 1, -2^60), 1)), rep(1, 100)))[[1L]], 1)
+
 ## Many groups: each column has its own table of sums.
 n <- 30000L
 X <- matrix(rnorm(20 * n), n)

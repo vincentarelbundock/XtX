@@ -248,7 +248,7 @@ xtx_project <- function(x, B) {
         g <- xtx_projection_groups(P, cols, xtx_row_cost(P) * NCOL(B))
         out <- .Call(C_xtx_jac_project, P, cols, B, g$first, design_threads())
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
-        if (.Call(C_xtx_missing_cells, out)) rows <- which(rowSums(is.na(out)) > 0)
+        if (.Call(C_xtx_missing_cells, out, FALSE)) rows <- which(rowSums(is.na(out)) > 0)
     } else if (is.null(cols)) {
         out <- unname(as.matrix(P) %*% B)
     } else {
@@ -361,7 +361,7 @@ xtx_crossprod <- function(x, w, reverse = FALSE) {
     }
     host <- is.matrix(operand)
     out <- if (host) base::crossprod(operand, w) else xtx_crossprod_kernel(operand, w)
-    if ((!host || reverse) && .Call(C_xtx_missing_cells, out)) {
+    if ((!host || reverse) && .Call(C_xtx_missing_cells, out, FALSE)) {
         out <- xtx_missing_reductions(out, x, as.matrix(w), reverse = reverse)
     }
     dimnames(out) <- list(colnames(x), colnames(w))
@@ -1197,7 +1197,7 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
 xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
     out <- xtx_gram_sel(xtx_unsub(x), xtx_unsub(y), xtx_sub_cols(x), xtx_sub_cols(y %||% x),
                         codes, G, weights)
-    if (.Call(C_xtx_missing_cells, out)) out <- xtx_missing_reductions(out, x, y %||% x, weights, codes = codes)
+    if (.Call(C_xtx_missing_cells, out, is.null(y))) out <- xtx_missing_reductions(out, x, y %||% x, weights, codes = codes)
     if (is.null(codes)) dimnames(out) <- list(colnames(x), colnames(y %||% x))
     out
 }

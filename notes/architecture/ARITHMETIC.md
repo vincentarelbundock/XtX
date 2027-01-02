@@ -333,14 +333,30 @@ q = t − s are exact multiples of U, and r = fma(x, y, −q) is what rounding
 lost, at most U/2. The high sums are exact. A change in the sign or
 exponent of any partial sum shows that C was too small, and the block starts
 again. Only sums of the small parts r round. For d = m/16 + 1 parts in a
-lane they cost less than `DBL_EPSILON² C d (4d + 140)`. A careful variant
-uses TwoSum on these parts as well. If no r is nonzero the sum is exact.
+lane they cost less than `DBL_EPSILON² C d (4d + 140)`. If no r is nonzero
+the sum is exact.
+
+Repairs use a careful variant, with TwoSum on the small parts as well. Each
+r then rounds at most twice, and their total once, so the cost for m rows is below
+`DBL_EPSILON² C (m/2 + 16)`. These sums are close to zero, so that C starts
+with room for √m terms rather than m. A wrong guess shows as above.
+
+**Scores.** Most entries of X'u are far from zero. For columns in place
+the first pass is an ordinary sum in 16 lanes, with A = Σ |xᵢ uᵢ| beside it.
+Each term of a block of m rows meets at most m/16 + 17 roundings, and
+
+    B = (m/16 + 18) DBL_EPSILON A.
+
+An entry in doubt goes straight to the careful sums. With no levels in the product, the
+range of u is read only if an entry is in doubt, infinite or below 10⁻²⁹⁰.
 
 **Level by numeric.** Rows are added to the row of a table selected by
 the level, with a correction per cell. A product by a scale keeps its
 residual, so that only second-order terms remain. For n rows B is
 `((n + R + 2) DBL_EPSILON)² M` with R workers, plus `4 DBL_EPSILON M` if the scale
-is itself a rounded product. The first norm belongs to the level.
+is itself a rounded product. The first norm belongs to the level. Four
+successive rows of the same level, as in sorted data, first add up by TwoSum
+outside the table. That adds no rounding, and the bound is the same.
 
 **Level by level.** Each product is split at a fixed bit as above, with
 q = fl(fl(C + v) − C). The high parts are multiples of U. Flushes are

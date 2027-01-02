@@ -550,6 +550,7 @@ typedef struct product_plan {
     enum { NO_BLOCK, TILES, DOTS } block_kind;
     int tile;              /* rows */
     int lazy;              /* look at the range of a column only if its dot is doubtful */
+    enum xtx_effort effort; /* of dot products */
     int deferred[2];       /* or if the norms of the columns of a side do not vouch for it */
     int factors;           /* of a product: columns and the weight */
     int width, workers, block, overflow;
@@ -841,7 +842,7 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     product_plan *q = xtx_alloc(1,sizeof(*q));
     *q = (product_plan){.side={x,y},.tile=xtx_tile_height(same ? x->dense : x->dense+y->dense),.same=same,.unit=unit,.diagonal=diagonal,.weighted=weighted,.grouped=grouped,
                         .groups=by.domain,.excluded=by.omit_zero != 0,.period=1,.rows=n/workers,.total=n,
-                        .factors=weighted+(unit && !diagonal ? 1 : 2),.width=1};
+                        .factors=weighted+(unit && !diagonal ? 1 : 2),.width=1,.effort=XTX_USUAL};
     /* Pairs with a level, then those of numeric columns by group. */
     double pairs = (double)fx*(y->dense+fy) + (same ? 0 : (double)fy*x->dense);
     double numeric = diagonal ? x->dense : (double)x->dense*y->dense;
@@ -1022,6 +1023,12 @@ static void observe_range(product_state *s, xtx_extent e, double least, double m
     s->nonfinite |= !e.finite;
 }
 
+/* The same for a weight that only dot products use. */
+static int lazy_weight(const product_plan *q)
+{
+    return q->effort == XTX_LIGHT && !q->nsets;
+}
+
 /* Buffers of a worker for one block of rows. */
 typedef struct {
     int *group, *index, *slot;
@@ -1182,7 +1189,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         for (int c = 0; c < (q->lazy || q->deferred[k] ? side[k]->levelled_values : side[k]->values); c++)
         observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->value_of[c],first),m),1e-50,1e50);
     xtx_extent scale = {INFINITY,0,0,0,1};
-    if (w) {
+    if (w && !lazy_weight(q)) {
         xtx_extent e = scale = xtx_block_extent(w,m);
         xtx_extent_join(&s->weight,e);
         observe_range(s,e,1e-150,1e150);
@@ -1205,7 +1212,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
                 int rows = m-r < run ? m-r : run;
                 const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,r,rows,p->block)
                                           : column_values(x->columns+x->plain[i],first);
-                xtx_wide_dot(cells,w ? w+r : NULL,u,v ? v+r : NULL,rows,0);
+                xtx_wide_dot(cells,w ? w+r : NULL,u,v ? v+r : NULL,rows,q->effort);
             }
             cells++;
         }
@@ -1247,18 +1254,8 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
             if (state->exponent < DBL_MIN_EXP+2*DBL_MANT_DIG) state->exponent = DBL_MIN_EXP+2*DBL_MANT_DIG;
         }
         if (state->exponent == INT_MIN) continue;  /* only zeros */
-        /* Small tables alternate between copies, which need the split. */
-        int alone = 0;
-        if (q->uses[t] == 1) for (int i = 0; i < q->nsets; i++) {
-            const cell_set *c = q->sets+i;
-            xtx_len cells = c->cells*(q->groups+q->excluded);
-            if (c->kind != SPLIT || c->term != t || cells <= 16) continue;
-            xtx_add_split((xtx_split *)(s->cells+c->base)+cells,set_index(p,c,start,m,z),&v,state->exponent,m);
-            alone = 1;
-        }
-        if (!alone) xtx_block_split(&v,state->exponent,m);
+        xtx_block_split(&v,state->exponent,m);
         state->tail += v.tail;
-        if (alone) continue;
         for (int i = 0; i < q->nsets; i++) {
             const cell_set *c = q->sets+i;
             if (c->kind != SPLIT || c->term != t) continue;
@@ -1736,6 +1733,37 @@ static int assemble_rows(product_plan *q, const row_column *a, cell_ref ref, xtx
     return left;
 }
 
+/* The sums of numeric columns by group: one row of cells for each group.
+   Columns that are side by side in a table are read together. */
+static int assemble_groups(product_plan *q, double *out, xtx_len width)
+{
+    enum { RUN = 64 };
+    const row_panel *x = q->side[0];
+    const product_state *s = q->states;
+    int left = 0, regular = underflow(q) == 0;
+    for (int i = 0, next; i < x->dense; i = next) {
+        const cell_set *c = q->sets+q->plain[i].id;
+        int col = x->columns[x->plain[i]].col;
+        next = i+1;
+        if (c->kind == ROWS && regular) {
+            const row_job *job = q->jobs+c->job;
+            double bound[RUN];
+            for (int k = i; k < x->dense && k-i < RUN; next = ++k) {
+                const cell_set *d = q->sets+q->plain[k].id;
+                if (d->kind != ROWS || d->job != c->job || d->at != c->at+k-i || x->columns[x->plain[k]].col != col+k-i) break;
+                int exact = exact_range3(q,s->scales+d->job,s->grid[job->side]+job->first+d->at);
+                bound[k-i] = exact ? 0 : row_bound(q,job)*s->norms[job->side][job->first+d->at];
+            }
+            if (xtx_table_totals(out+col,width,s->cells+job->base+c->at,next-i,job->stride,s->cells+job->mass,bound,q->groups)) continue;
+        }
+        for (int k = i; k < next; k++, col++) for (int g = 0; g < q->groups; g++) {
+            estimate e = read_cell(q,q->plain[k].id,g);
+            left += !scatter(out+width*g,width,0,col,0,finish_estimate(&e));
+        }
+    }
+    return left;
+}
+
 /* Maps alone: each output is one cell. */
 static int assemble_levels(product_plan *q, const row_column *a, const row_column *b, cell_ref ref,
                            xtx_len offset, double *out, xtx_len width, int upper)
@@ -1766,6 +1794,11 @@ static int assemble(product_plan *q, double *out, xtx_len width, int mode, int t
     xtx_exact exact;
     reading r = {.mode=mode,.exact=&exact};
     int left = 0;
+    if (mode == ESTIMATE && q->grouped && q->unit && !q->diagonal && q->plain && x->active == x->dense) {
+        int simple = 1;
+        for (int i = 0; i < x->active; i++) simple &= !x->columns[i].fixed && !x->columns[i].signs;
+        if (simple) return assemble_groups(q,out,width);
+    }
     for (int g = 0; g < q->groups; g++, out += length) {
         int tiled = mode == ESTIMATE && !q->plain && q->block_kind != NO_BLOCK;
         if (tiled) left += assemble_tile(q,out,width,threads);
@@ -2010,7 +2043,7 @@ static double careful_projection(const double *entry, const double *coef, int co
 {
     if (!count) return 0;
     xtx_wide s = {0};
-    xtx_wide_dot(&s,entry,coef,NULL,count,0);
+    xtx_wide_dot(&s,entry,coef,NULL,count,XTX_USUAL);
     double z = s.sum+s.error;
     if (xtx_dot_accepted(z,s.bound+count*DBL_MIN+DBL_EPSILON*fabs(z))) return z;
     xtx_exact e = {0};
@@ -2720,7 +2753,7 @@ static void repair_rows(void *ctx, int t, xtx_len start, xtx_len end, int first,
             const double *x = column_values(side[0]->columns+side[0]->plain[i],at);
             const double *y = q->diagonal ? x : column_values(side[1]->columns+side[1]->plain[j],at);
             if (exact) xtx_exact_block((xtx_exact *)q->fixes[1][t]+k,NULL,w,x,y,m);
-            else xtx_wide_dot((xtx_wide *)q->fixes[1][t]+k,w,x,y,m,1);
+            else xtx_wide_dot((xtx_wide *)q->fixes[1][t]+k,w,x,y,m,XTX_CAREFUL);
         }
         at += m;
     }
@@ -3136,6 +3169,11 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
         if (q) {
             q->workers = shared.workers;
             q->split = shared.split;
+            /* Most scores are far from zero, and the others need another
+               pass. That one should not compute any operand again. */
+            int ready = q->unit && w && w->real && w->length != 1;
+            for (int i = 0; i < x->dense; i++) ready &= !x->columns[x->plain[i]].local;
+            if (ready) q->effort = XTX_LIGHT;
             /* The mapped loop skips structural zeros. Its weights must
                be finite or the ordinary caller will use raw rows. */
             if (!x->matrix || (y && !y->matrix)) p->propagate = 0;
@@ -3167,17 +3205,30 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     return XTX_ROW_OK;
 }
 
+static xtx_extent column_extent(const double *v, xtx_len n)
+{
+    xtx_extent e = {INFINITY,0,0,0,1};
+    for (xtx_len at = 0; at < n; at += 65536) xtx_extent_join(&e,xtx_block_extent(v+at,n-at < 65536 ? (int)(n-at) : 65536));
+    return e;
+}
+
 /* The dot product of a column and the weight shows its own overflow. It can
    lose terms by underflow only if it is tiny. Then look at the range. */
-static void inspect_columns(const row_pass *p, product_plan *q, const row_panel *x, int a, int block)
+static void inspect_columns(const row_pass *p, product_plan *q, const row_panel *x, int a, int block,
+                            const double *weight)
 {
     product_state *s = q->states;
     const xtx_wide *cells = (const xtx_wide *)(s->cells+q->tile_base);
     for (int i = 0; i < x->dense; i++) {
         const row_column *c = x->columns+x->plain[i];
         int tiny = q->weighted && cells[i].base != 0 && !(fabs(cells[i].sum+cells[i].error) >= 1e-290);
-        if (!c->value || (isfinite(cells[i].bound) && !tiny)) continue;
-        for (xtx_len at = 0; at < p->by.n; at += block) {
+        if (isfinite(cells[i].bound) && !tiny) continue;
+        if (weight) {
+            s->weight = column_extent(weight,p->by.n);
+            observe_range(s,s->weight,1e-150,1e150);
+            weight = NULL;
+        }
+        if (c->value) for (xtx_len at = 0; at < p->by.n; at += block) {
             int m = p->by.n-at < block ? (int)(p->by.n-at) : block;
             observe_range(s,xtx_block_extent(late_values(p->design+a,x,x->plain[i],at,0,m,block),m),1e-50,1e50);
         }
@@ -3211,10 +3262,7 @@ static void observe_deferred(product_plan *q, int threads)
         (void)threads;
 #endif
         for (c = 0; c < count; c++) {
-            const double *v = x->columns[x->value_of[first+c]].value;
-            e[c] = (xtx_extent){INFINITY,0,0,0,1};
-            for (xtx_len at = 0; at < q->total; at += 65536)
-                xtx_extent_join(e+c,xtx_block_extent(v+at,q->total-at < 65536 ? (int)(q->total-at) : 65536));
+            e[c] = column_extent(x->columns[x->value_of[first+c]].value,q->total);
         }
         for (c = 0; c < count; c++) observe_range(q->states,e[c],1e-50,1e50);
         q->deferred[k] = 0;
@@ -3232,7 +3280,10 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     if (q->states->nonfinite && !(q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix)))
         return XTX_ROW_DECLINED;
     q->width = (int)(p->width[k]/width);
-    if (q->lazy && a >= 0) inspect_columns(p,q,workers->panels+a,a,block);
+    if (q->lazy && a >= 0) {
+        const int *op = p->ops+3*p->results[XTX_RESULT_WORDS*k+3];
+        inspect_columns(p,q,workers->panels+a,a,block,lazy_weight(q) ? p->columns[op[1]].real : NULL);
+    }
     if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
     if (!q->in_place) xtx_zero(p->out[k],p->width[k]*p->by.domain);
     widen_norms(q);

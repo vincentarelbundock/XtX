@@ -17,9 +17,9 @@ int main(int argc, char **v)
     double worst = 0;
     for (int rep = 0; rep < 3000; rep++) {
         int n = 1+rand()%(rep%3 ? 2000 : N), K = rep%2 ? 17+rand()%(CELLS-17) : 1+rand()%16, kind = rep%8, form = 1+rand()%2+rand()%2;
-        int wide = kind == 1 ? 300 : kind == 2 ? 40 : kind == 3 ? 10 : 0, alone = rand()%2, block = 1+rand()%1024;
+        int wide = kind == 1 ? 300 : kind == 2 ? 40 : kind == 3 ? 10 : 0, sorted = rand()%2, block = 1+rand()%1024;
         for (int i = 0; i < n; i++) {
-            index_[i] = rand()%K;
+            index_[i] = sorted ? (int)((long)i*K/n) : rand()%K;
             x[i] = kind == 4 ? rand()%9-4 : r(); y[i] = kind == 4 ? rand()%5-2 : r(); w[i] = kind == 4 ? rand()%3 : r();
             if (wide) { x[i] *= ldexp(1,rand()%wide-wide/2); y[i] *= ldexp(1,rand()%wide-wide/2); w[i] *= ldexp(1,rand()%wide-wide/2); }
             if (kind == 5) x[i] *= ldexp(1,i/100%60);                       /* growing terms */
@@ -51,8 +51,8 @@ int main(int argc, char **v)
                 if (exponent < DBL_MIN_EXP+2*DBL_MANT_DIG) exponent = DBL_MIN_EXP+2*DBL_MANT_DIG;
             }
             if (exponent == INT_MIN) continue;
-            if (alone && K > 16) xtx_add_split(total+K,index_+at,&t,exponent,m);
-            else { xtx_block_split(&t,exponent,m); xtx_scatter_split(total+K,K,index_+at,split,m); }
+            xtx_block_split(&t,exponent,m);
+            xtx_scatter_split(total+K,K,index_+at,split,m);
             tail += t.tail; since += m;
             if (since >= period) { FLUSH; since = 0; flushes++; }
         }
@@ -69,7 +69,7 @@ int main(int argc, char **v)
             xtx_exact_add(s+k,-1,total[k].high,1); xtx_exact_add(s+k,-1,total[k].low,1);
             double err = fabs(xtx_exact_value(s+k));
             cells++; sure += own == 0;
-            if (!(err <= own+(one ? 0 : n*DBL_MIN))) { if (bad++ < 6) printf("BAD rep %d kind %d form %d n %d K %d alone %d err %g bound %g z %g\n",rep,kind,form,n,K,alone,err,own,z); }
+            if (!(err <= own+(one ? 0 : n*DBL_MIN))) { if (bad++ < 6) printf("BAD rep %d kind %d form %d n %d K %d sorted %d err %g bound %g z %g\n",rep,kind,form,n,K,sorted,err,own,z); }
             if (own > 0 && err/own > worst) worst = err/own;
         }
         free(s); free(total);

@@ -50,13 +50,11 @@ typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
 #define LARGER(out,a,b) do { vec a_ = (a), b_ = (b); \
     for (int i_ = 0; i_ < WIDTH; i_++) b_[i_] = a_[i_] > b_[i_] ? a_[i_] : b_[i_]; \
     (out) = b_; } while (0)
-/* -|a|, or minus infinity for zero */
+/* -|a|, or minus infinity for zero. These two work on the bits: gcc -O3
+   takes some loops over a vector apart. */
 #define SMALL_SIZE(out,a) do { vec a_ = (a); \
-    for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = a_[i_] == 0 ? -INFINITY : -fabs(a_[i_]); \
-    (out) = a_; } while (0)
-#define SIZE(out,a) do { vec a_ = (a); \
-    for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = fabs(a_[i_]); \
-    (out) = a_; } while (0)
+    (out) = (vec)((bits)a_ | INT64_MIN | ((bits)(a_ == 0) & (int64_t)0x7FF0000000000000)); } while (0)
+#define SIZE(out,a) do { vec a_ = (a); (out) = (vec)((bits)a_ & INT64_MAX); } while (0)
 #define SPLAT(out,v) do { for (int i_ = 0; i_ < WIDTH; i_++) (out)[i_] = (v); } while (0)
 /* Four columns of four rows, and back. */
 #define SWAP_SIDES(a,b,c,d) do { \
@@ -249,7 +247,8 @@ void xtx_wide_merge(xtx_wide *s, const xtx_wide *v)
     if (v->base > s->base) s->base = v->base;
     s->sum = xtx_two_sum(s->sum,v->sum,&residual);
     s->error += v->error+residual;
-    s->bound += v->bound + (v->error != 0 || residual != 0 ? 2*DBL_EPSILON*(fabs(s->error)+fabs(v->error)) : 0);
+    s->bound += v->bound + (v->error != 0 || residual != 0 ?
+                            DBL_EPSILON*(fabs(s->error)+fabs(v->error)+fabs(residual)) : 0);
 }
 
 /* A rounded product and what rounding lost, to second order with three
@@ -378,12 +377,13 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
 }
 
 /* The constant for m terms of at most the size seen in some rows, or zero if
-   those are zeros. NaN if it is out of range. */
-static double wide_base(const double *const *f, int m, int seen)
+   those are zeros. NaN if it is out of range. Terms of both signs add up to
+   some sqrt(m) times their size. */
+static double wide_base(const double *const *f, int m, int seen, int mixed)
 {
     int exponent = 2, e;
     frexp(m,&e);
-    exponent += e;
+    exponent += mixed ? e/2 : e;
     for (int k = 0; k < 3; k++) if (f[k]) {
         double most = xtx_block_most(f[k],seen);
         if (most == 0) return 0;
@@ -402,10 +402,11 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
     double high, low;
     int lost;
     /* The constant of the last block is usually large enough, and one from a
-       few rows too: it has room for m equal signs. */
-    if (!(s->base > 0)) s->base = wide_base(f,m,m < 4*LANES ? m : 4*LANES);
+       few rows too: it has room for m equal signs. The sum is close to zero
+       if it has to be careful. */
+    if (!(s->base > 0)) s->base = wide_base(f,m,careful || m < 4*LANES ? m : 4*LANES,careful);
     if (!(s->base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost,careful)) {
-        double base = wide_base(f,m,m);
+        double base = wide_base(f,m,m,0);
         if (!(s->base >= base)) s->base = base;
         if (base == 0) {
             for (int i = 0; i < m; i++) for (int k = 0; k < 3; k++)
@@ -422,9 +423,10 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
         /* A lane adds L parts below half a unit, each time rounding a sum
            below L/2 units. Then the lanes add up. Twice that is ample. */
         double depth = m/LANES+1;
-        /* A careful sum only rounds each part once, and the last total. With
-           two products a part rounds twice. */
-        v.bound = DBL_EPSILON*DBL_EPSILON*s->base*(careful ? 2.*m+64 : depth*(4*depth+140));
+        /* A careful sum only rounds each part once, or twice with two
+           products, and the last total: each time 2^-53 of half a unit per
+           row. */
+        v.bound = DBL_EPSILON*DBL_EPSILON*s->base*(careful ? 0.5*m+16 : depth*(4*depth+140));
     }
     xtx_wide_merge(s,&v);
 }
@@ -445,7 +447,48 @@ static void careful_rows(xtx_wide *s, const double *w, const double *x, const do
     else wide_dot(s,NULL,x,NULL,m,1);
 }
 
-void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, int careful)
+/* A plain sum of products, and the sum of their sizes. */
+CLONES
+static void light_rows(xtx_wide *s, const double *x, const double *y, int m)
+{
+    vec h[VECTORS], l[VECTORS];
+    double high[LANES], size[LANES], sum = 0, total = 0;
+    int whole = m-m%LANES;
+    memset(h,0,sizeof h);
+    memset(l,0,sizeof l);
+    for (int i = 0; i < whole; i += LANES) {
+        PREFETCH(x+i+AHEAD);
+        PREFETCH(x+i+AHEAD+LANES/2);
+        UNROLL
+        for (int k = 0; k < VECTORS; k++) {
+            vec a, b, z;
+            memcpy(&a,x+i+k*WIDTH,sizeof a);
+            memcpy(&b,y+i+k*WIDTH,sizeof b);
+            a *= b;
+            SIZE(z,a);
+            h[k] += a;
+            l[k] += z;
+        }
+    }
+    memcpy(high,h,sizeof high);
+    memcpy(size,l,sizeof size);
+    for (int i = whole; i < m; i++) {
+        double z = x[i]*y[i];
+        high[i-whole] += z;
+        size[i-whole] += fabs(z);
+    }
+    for (int k = 0; k < LANES; k++) {
+        sum += high[k];
+        total += size[k];
+    }
+    /* Each term rounds as a product, in its lane, and with the lanes: half
+       an epsilon each time. Twice that covers the rounding of `total`. */
+    xtx_wide v = {sum,0,total < DBL_MAX ? (m/LANES+LANES+2)*DBL_EPSILON*total : INFINITY,1};
+    if (!(total < DBL_MAX)) v.sum = 0;
+    xtx_wide_merge(s,&v);
+}
+
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, enum xtx_effort effort)
 {
     xtx_dot_operands(&x,&y,&w);
     if (!x) {
@@ -453,8 +496,11 @@ void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y
         xtx_wide_merge(s,&ones);
         return;
     }
-    for (int i = 0; i < m; i += WIDE_ROWS)
-        (careful ? careful_rows : wide_rows)(s,w ? w+i : NULL,x+i,y ? y+i : NULL,m-i < WIDE_ROWS ? m-i : WIDE_ROWS);
+    for (int i = 0; i < m; i += WIDE_ROWS) {
+        int rows = m-i < WIDE_ROWS ? m-i : WIDE_ROWS;
+        if (effort == XTX_LIGHT && y && !w) light_rows(s,x+i,y+i,rows);
+        else (effort == XTX_CAREFUL ? careful_rows : wide_rows)(s,w ? w+i : NULL,x+i,y ? y+i : NULL,rows);
+    }
 }
 
 /* ------------------------------------------------------------------------
@@ -584,6 +630,17 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
 
 /* Four columns of the table at a time, straight from the columns. A
    compensated addition keeps the residual of the sum, and of the product. */
+/* Rows are often sorted, and the next one then needs the sum that is just
+   being written. Four rows of one cell first add up in registers. */
+INLINE int one_cell(const int *index)
+{
+    return !((index[0]^index[1]) | (index[0]^index[2]) | (index[0]^index[3]));
+}
+
+/* s = a+b exactly with e, which gets the rounding. Reads a and b first. */
+#define ADD_EXACTLY(s,e,a,b) do { vec a_ = (a), b_ = (b), t_ = a_+b_, z_ = t_-a_; \
+    (e) += (a_-(t_-z_))+(b_-z_); (s) = t_; } while (0)
+
 INLINE void scatter_columns(double *table, const int *index, const double *a, const double *x, int ld, int p,
                             int stride, int m, int residual, double *norms)
 {
@@ -607,23 +664,37 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
                 PREFETCH(next);
                 PREFETCH(next+stride);
             }
+            vec low[XTX_BLOCK_LANES] = {{0}}, s, e;
+            UNROLL
+            for (int k = 0; k < XTX_BLOCK_LANES; k++) if (a) {
+                vec scale, v;
+                SPLAT(scale,a[i+k]);
+                v = scale*row[k];
+                if (residual) FUSED(low[k],scale,row[k],-v);
+                row[k] = v;
+            }
+            if (one_cell(index+i)) {
+                double *sum = table+(xtx_len)index[i]*2*stride+j;
+                memcpy(&s,sum,sizeof s);
+                memcpy(&e,sum+stride,sizeof e);
+                vec lost = low[0]+low[1]+low[2]+low[3];
+                ADD_EXACTLY(row[0],lost,row[0],row[1]);
+                ADD_EXACTLY(row[2],lost,row[2],row[3]);
+                ADD_EXACTLY(row[0],lost,row[0],row[2]);
+                ADD_EXACTLY(s,lost,s,row[0]);
+                e += lost;
+                memcpy(sum,&s,sizeof s);
+                memcpy(sum+stride,&e,sizeof e);
+                continue;
+            }
             UNROLL
             for (int k = 0; k < XTX_BLOCK_LANES; k++) {
                 double *sum = table+(xtx_len)index[i+k]*2*stride+j;
-                vec s, e, v = row[k], low = {0}, t, z;
                 memcpy(&s,sum,sizeof s);
                 memcpy(&e,sum+stride,sizeof e);
-                if (a) {
-                    vec scale;
-                    SPLAT(scale,a[i+k]);
-                    v = scale*row[k];
-                    if (residual) FUSED(low,scale,row[k],-v);
-                }
-                t = s+v;
-                z = t-s;
-                e += (s-(t-z))+(v-z);
-                if (residual) e += low;
-                memcpy(sum,&t,sizeof t);
+                ADD_EXACTLY(s,e,s,row[k]);
+                if (residual) e += low[k];
+                memcpy(sum,&s,sizeof s);
                 memcpy(sum+stride,&e,sizeof e);
             }
         }
@@ -647,11 +718,17 @@ void xtx_scatter_columns(double *table, double *mass, const int *index, const do
     if (!a) scatter_columns(table,index,NULL,x,ld,p,stride,m,0,norms);
     else if (residual) scatter_columns(table,index,a,x,ld,p,stride,m,1,norms);
     else scatter_columns(table,index,a,x,ld,p,stride,m,0,norms);
-    if (mass) for (int i = 0; i < m; i++) mass[index[i]] += h ? h[i] : 1;
+    if (!mass) return;
+    int i = 0;
+    for (; m-i >= 4; i += 4) {
+        if (one_cell(index+i)) mass[index[i]] += h ? (h[i]+h[i+1])+(h[i+2]+h[i+3]) : 4;
+        else for (int k = i; k < i+4; k++) mass[index[k]] += h ? h[k] : 1;
+    }
+    for (; i < m; i++) mass[index[i]] += h ? h[i] : 1;
 }
 
 CLONES
-int xtx_table_totals(double *out, int step, const double *table, int p, int stride, const double *size,
+int xtx_table_totals(double *out, xtx_len step, const double *table, int p, int stride, const double *size,
                      const double *bound, xtx_len rows)
 {
     /* Slack for the rounding of this comparison. */
@@ -732,11 +809,17 @@ static inline void add_split(xtx_split *cell, const xtx_split *v)
 
 /* With few cells the next row often needs the sum that is just being
    written. Rows then take turns between copies of the table. */
+enum { COPIES = 4, SMALL = 64 };
+
+static int few_cells(xtx_len count, int m)
+{
+    return count <= SMALL && m >= 8*SMALL;
+}
+
 void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m)
 {
-    enum { COPIES = 4, SMALL = 16 };
     int i = 0;
-    if (count <= SMALL && m >= 8*SMALL) {
+    if (few_cells(count,m)) {
         xtx_split copy[COPIES][SMALL] = {{{0,0}}};
         for (; i+COPIES <= m; i += COPIES) {
             UNROLL
@@ -744,58 +827,33 @@ void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const 
         }
         for (int k = 0; k < COPIES; k++) for (int c = 0; c < count; c++) add_split(cells+c,copy[k]+c);
     }
+    for (; m-i >= COPIES; i += COPIES) {
+        if (one_cell(index+i)) {
+            xtx_split a = v[i], b = v[i+2];
+            add_split(&a,v+i+1);
+            add_split(&b,v+i+3);
+            add_split(&a,&b);
+            add_split(cells+index[i],&a);
+        } else for (int k = i; k < i+COPIES; k++) add_split(cells+index[k],v+k);
+    }
     for (; i < m; i++) add_split(cells+index[i],v+i);
-}
-
-/* Split a term and add its parts at once. Returns whether any small part
-   is not zero. */
-INLINE int split_add(xtx_split *cells, const int *index, const double *value, const double *low,
-                     double sigma, int m)
-{
-    double copy = sigma;
-#ifdef __SSE2__
-    __m128d any = _mm_setzero_pd(), s = _mm_set_sd(copy);
-    for (int i = 0; i < m; i++) {
-        __m128d x = _mm_load_sd(value+i), q = _mm_sub_sd(_mm_add_sd(s,x),s), r = _mm_sub_sd(x,q);
-        if (low) r = _mm_add_sd(r,_mm_load_sd(low+i));
-        any = _mm_or_pd(any,r);
-        double *cell = &cells[index[i]].high;
-        _mm_storeu_pd(cell,_mm_add_pd(_mm_loadu_pd(cell),_mm_unpacklo_pd(q,r)));
-    }
-    return _mm_cvtsd_f64(_mm_andnot_pd(_mm_set_sd(-0.0),any)) != 0;
-#else
-    int any = 0;
-    for (int i = 0; i < m; i++) {
-        double q = (copy+value[i])-copy, r = value[i]-q;
-        if (low) r += low[i];
-        any |= r != 0;
-        cells[index[i]].high += q;
-        cells[index[i]].low += r;
-    }
-    return any;
-#endif
-}
-
-void xtx_add_split(xtx_split *cells, const int *index, xtx_terms *t, int exponent, int m)
-{
-    double sigma = ldexp(1.5,exponent);
-    int any = t->low ? split_add(cells,index,t->value,t->low,sigma,m) : split_add(cells,index,t->value,NULL,sigma,m);
-    /* A part is at most half a unit, and the low part of a product far less. */
-    t->tail = any ? m*ldexp(1,exponent-DBL_MANT_DIG+1) : 0;
-    t->exponent = exponent;
 }
 
 void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m)
 {
-    enum { COPIES = 4, SMALL = 128 };
+    enum { MANY = 128 };
     int i = 0;
-    if (count <= SMALL && m >= 4*SMALL) {
-        int copy[COPIES][SMALL] = {{0}};
+    if (count <= MANY && m >= 4*MANY) {
+        int copy[COPIES][MANY] = {{0}};
         for (; i+COPIES <= m; i += COPIES) {
             UNROLL
             for (int k = 0; k < COPIES; k++) copy[k][index[i+k]]++;
         }
         for (int c = 0; c < count; c++) cells[c].high += copy[0][c]+copy[1][c]+copy[2][c]+copy[3][c];
+    }
+    for (; m-i >= COPIES; i += COPIES) {
+        if (one_cell(index+i)) cells[index[i]].high += COPIES;
+        else for (int k = i; k < i+COPIES; k++) cells[index[k]].high += 1;
     }
     for (; i < m; i++) cells[index[i]].high += 1;
 }

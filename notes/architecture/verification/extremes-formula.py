@@ -29,7 +29,9 @@ for rep in range(int(sys.argv[2])):
     for k in "xzu":
         d[k][rng.integers(n)] *= 1+1e-9
         if rng.random() < .15: d[k] = np.round(mirror(rng.normal(size=n))*3)
-    f = mirror(rng.integers(0, 4, n)); g = mirror(rng.integers(0, 3, n)); f[:4] = f[h:h+4] = range(4); g[4:7] = g[h+4:h+7] = range(3)
+    f, g = rng.integers(0, 4, n), rng.integers(0, 3, n)
+    if rng.random() < .5: f.sort(); g[:h].sort()
+    f = mirror(f); g = mirror(g); f[:4] = f[h:h+4] = range(4); g[4:7] = g[h+4:h+7] = range(3)
     D = pd.DataFrame(dict(d, f=pd.Categorical([f"a{k}" for k in f]), g=pd.Categorical([f"b{k}" for k in g])))
     X = dm(forms[rng.integers(len(forms))], D); Y = dm(forms[rng.integers(len(forms))], D)
     A, B = np.asarray(X.to_numpy()), np.asarray(Y.to_numpy())

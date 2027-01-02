@@ -249,12 +249,18 @@ SEXP xtx_transpose(SEXP x)
     return ans;
 }
 
-/* anyNA() of a result, which is nearly always finite. */
-SEXP xtx_missing_cells(SEXP x)
+/* anyNA() of a result, which is nearly always finite. A value that is not
+   finite also shows on the diagonal of a Gram matrix, or of one per group. */
+SEXP xtx_missing_cells(SEXP x, SEXP gram)
 {
     if (!isReal(x)) error("internal error: results are double");
     const double *v = REAL_RO(x);
     R_xlen_t n = XLENGTH(x);
+    if (asLogical(gram) == TRUE && n) {
+        R_xlen_t p = nrows(x), at = 0;
+        for (R_xlen_t k = 0; at < n && R_FINITE(v[at]); k++) at = (k+1)/p*p*p+(k+1)%p*(p+1);
+        if (at >= n) return ScalarLogical(0);
+    }
     if (xtx_core_all_finite(v, n)) return ScalarLogical(0);
     for (R_xlen_t i = 0; i < n; i++) if (ISNAN(v[i])) return ScalarLogical(1);
     return ScalarLogical(0);

@@ -9,6 +9,7 @@ for rep in range(int(sys.argv[2])):
     if kind == 2: A[rng.random((n, p)) < .9] = 0
     if kind == 3: A = np.round(A*3)
     h = n//2; g = rng.integers(0, G, n)
+    if rng.random() < .5: g[:h].sort(); g[h:].sort()
     if kind in (4, 5): A[h:2*h] = -A[:h]; g[h:2*h] = g[:h]; A[rng.integers(n), :] *= 1+1e-10
     if kind == 5: A *= 10.**rng.choice([-165, -60, 0, 60], size=p)
     if kind == 6: A[rng.integers(n), rng.integers(p)] = rng.choice([np.nan, np.inf, -np.inf, 1e308])
