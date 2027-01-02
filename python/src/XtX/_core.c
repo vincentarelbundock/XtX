@@ -1702,6 +1702,157 @@ static void grp_do_key_groups(void *v)
     }
 }
 
+/* The distinct texts of a key. Equal strings are often different objects, so
+   the table compares what they hold, and the core orders the distinct ones by
+   their UTF-8 bytes: the order of the code points, as Python compares them. */
+typedef struct { uint64_t hash; int level; } text_slot;   /* level + 1, 0 empty */
+
+static text_slot *text_table(text_slot *from, size_t *cap)
+{
+    size_t size = from ? *cap * 4 : 1024;
+    text_slot *to = (text_slot *) calloc(size, sizeof(text_slot));
+    if (!to) { PyErr_NoMemory(); return NULL; }
+    if (from) for (size_t i = 0; i < *cap; i++) {
+	if (!from[i].level) continue;
+	size_t at = (size_t) from[i].hash & (size - 1);
+	while (to[at].level) at = (at + 1) & (size - 1);
+	to[at] = from[i];
+    }
+    free(from);
+    *cap = size;
+    return to;
+}
+
+/* A cell of a fixed-width array, up to its first empty eight bytes. */
+static uint64_t cell_hash(const char *x, npy_intp size)
+{
+    uint64_t h = 0;
+    while (size > 0) {
+	uint64_t u = 0;
+	memcpy(&u, x, size < 8 ? (size_t) size : 8);
+	if (!u) break;
+	h = (h ^ u) * 0x9e3779b97f4a7c15ULL;
+	h ^= h >> 32;
+	x += 8;
+	size -= 8;
+    }
+    return h;
+}
+
+/* (an exact str holds its characters in the smallest kind that has them all) */
+static int same_text(PyObject *a, PyObject *b)
+{
+    Py_ssize_t n = PyUnicode_GET_LENGTH(a);
+    return a == b || (n == PyUnicode_GET_LENGTH(b) && PyUnicode_KIND(a) == PyUnicode_KIND(b) &&
+		      !memcmp(PyUnicode_DATA(a), PyUnicode_DATA(b), (size_t) n * PyUnicode_KIND(a)));
+}
+
+typedef struct { int G; const void **text; int *rank; xtx_len *order; } text_order_job;
+static const char *text_itself(const void *s) { return (const char *) s; }
+static void grp_do_texts(void *v)
+{
+    text_order_job *s = v;
+    xtx_groups g;
+    xtx_key key = {XTX_KEY_TEXT, s->text, 0, 0, NULL, text_itself};
+    if (xtx_key_groups(1, &key, s->G, s->rank, &g) || g.G != s->G) xtx_error("internal error: texts that are not distinct");
+    memcpy(s->order, g.levels[0], sizeof(xtx_len) * (size_t) s->G);
+}
+
+/* text_codes(x): the values of a vector of strings (objects, or of a fixed width) as codes, int32, 1..K, and the list
+   of the K distinct strings in order, each the first of its value. None when an element is not a str itself, or when a
+   string has a NUL or half a surrogate pair, which the core cannot order. */
+static PyObject *py_text_codes(PyObject *self, PyObject *arg)
+{
+    PyArrayObject *x = (PyArrayObject *) arg;
+    if (!PyArray_Check(arg) || PyArray_NDIM(x) != 1 || (PyArray_TYPE(x) != NPY_OBJECT && PyArray_TYPE(x) != NPY_UNICODE)) {
+	PyErr_SetString(PyExc_TypeError, "expected a vector of strings");
+	return NULL;
+    }
+    int object = PyArray_TYPE(x) == NPY_OBJECT, last = 0, room = 0, declined = 0;
+    npy_intp n = PyArray_DIM(x, 0), stride = PyArray_STRIDE(x, 0), size = PyArray_ITEMSIZE(x), *first = NULL;
+    const char *data = PyArray_BYTES(x);
+    size_t cap = 0;
+    text_slot *table = NULL;
+    text_order_job job = {0};
+    PyObject *before = NULL, *res = NULL, *sorted = NULL, *levels = PyList_New(0), *codes = grp_new_array(1, &n, NPY_INT32, 0);
+    if (!levels || !codes || !(table = text_table(NULL, &cap))) goto done;
+    int *code = (int *) grp_ARR_DATA(codes);
+    for (npy_intp i = 0; i < n; i++) {
+	const char *cell = data + i * stride;
+	PyObject *s = NULL;
+	uint64_t hash;
+	if (object) {
+	    memcpy(&s, cell, sizeof s);
+	    if (s && s == before) { code[i] = last; continue; }
+	    if (!s || !PyUnicode_CheckExact(s)) { declined = 1; goto done; }
+	    Py_hash_t h = PyObject_Hash(s);
+	    if (h == -1) goto done;
+	    hash = (uint64_t) h;
+	    before = s;
+	} else {
+	    hash = cell_hash(cell, size);
+	}
+	size_t at = (size_t) hash & (cap - 1);
+	for (; table[at].level; at = (at + 1) & (cap - 1)) {
+	    int k = table[at].level - 1;
+	    if (table[at].hash == hash && (object ? same_text(PyList_GET_ITEM(levels, k), s) :
+					   !memcmp(data + first[k] * stride, cell, (size_t) size))) break;
+	}
+	if (!table[at].level) {
+	    int G = (int) PyList_GET_SIZE(levels);
+	    if (G >= INT_MAX / 8) { PyErr_SetString(PyExc_ValueError, "too many groups"); goto done; }
+	    if (G == room) {
+		npy_intp *more = (npy_intp *) realloc(first, sizeof(npy_intp) * (size_t) (room = room ? 4 * room : 512));
+		if (!more) { PyErr_NoMemory(); goto done; }
+		first = more;
+	    }
+	    first[G] = i;
+	    if (object) Py_INCREF(s);
+	    else if (!(s = PyArray_GETITEM(x, cell))) goto done;
+	    int kept = PyList_Append(levels, s);
+	    Py_DECREF(s);
+	    if (kept < 0) goto done;
+	    table[at].hash = hash;
+	    table[at].level = last = G + 1;
+	    if ((size_t) last * 2 > cap) {
+		text_slot *more = text_table(table, &cap);
+		table = more;
+		if (!table) goto done;
+	    }
+	} else {
+	    last = table[at].level;
+	}
+	code[i] = last;
+    }
+    job.G = (int) PyList_GET_SIZE(levels);
+    job.text = (const void **) malloc(sizeof(void *) * ((size_t) job.G + 1));
+    job.rank = (int *) malloc(sizeof(int) * ((size_t) job.G + 1));
+    job.order = (xtx_len *) malloc(sizeof(xtx_len) * ((size_t) job.G + 1));
+    if (!job.text || !job.rank || !job.order) { PyErr_NoMemory(); goto done; }
+    for (int k = 0; k < job.G; k++) {
+	Py_ssize_t bytes;
+	const char *s = PyUnicode_AsUTF8AndSize(PyList_GET_ITEM(levels, k), &bytes);
+	if (!s && !PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) goto done;
+	if (!s || strlen(s) != (size_t) bytes) { PyErr_Clear(); declined = 1; goto done; }
+	job.text[k] = s;
+    }
+    if (run_core(grp_do_texts, &job) < 0 || !(sorted = PyList_New(job.G))) goto done;
+    int moved = 0;
+    for (int k = 0; k < job.G; k++) {
+	PyObject *s = PyList_GET_ITEM(levels, job.order[k]);
+	Py_INCREF(s);
+	PyList_SET_ITEM(sorted, k, s);
+	moved |= job.order[k] != k;
+    }
+    if (moved) for (npy_intp i = 0; i < n; i++) code[i] = job.rank[code[i] - 1];
+    res = Py_BuildValue("(OO)", codes, sorted);
+done:
+    free(table); free(first); free(job.text); free(job.rank); free(job.order);
+    Py_XDECREF(levels); Py_XDECREF(codes); Py_XDECREF(sorted);
+    if (declined) Py_RETURN_NONE;
+    return res;
+}
+
 /* key_groups(key): the groups of the rows from the variables of a key, (codes, G, levels, counts), with the values
    of each variable in each group (their positions 1..G for codes, integers for times); or the number, from 1, of the
    first variable with a missing value. */
@@ -4036,6 +4187,7 @@ static PyMethodDef methods[] = {
     {"group_lookup", py_group_lookup, METH_VARARGS, "values[codes], NaN outside 1..G."},
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},
     {"key_groups", py_key_groups, METH_O, "The groups of the rows, from the variables of a key."},
+    {"text_codes", py_text_codes, METH_O, "The strings of a vector as codes, and its distinct strings in order."},
     {"key_match", py_key_match, METH_VARARGS, "The rows of new data among the levels of a key."},
     {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
     {"accelerate_state", py_accelerate_state, METH_NOARGS, "Whether Accelerate is on one thread here, and whether a kernel has kept it to one since the last call (None: not controlled)."},

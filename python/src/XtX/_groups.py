@@ -111,15 +111,19 @@ def _key_variable(v: Any, name: str) -> tuple[Any, Any]:
         raise ValueError(f"`key`: variable `{name}` must be a vector.")
     if a.dtype.kind in "biufmM":  # (booleans give integer levels)
         return a, lambda k: k if a.dtype.kind == "b" else k.astype(a.dtype, copy=False)
-    # Other values: equal and in order as Python has them, a missing one with the code 0.
-    values = a.tolist()
-    at = dict.fromkeys(values, 0)
-    try:
-        levels = _sorted([u for u in at if not _is_missing(u)])
-    except TypeError as e:
-        raise ValueError(f"`key`: variable `{name}` has values that cannot be ordered.") from e
-    at.update(zip(levels, range(1, len(levels) + 1)))
-    codes = np.fromiter(map(at.__getitem__, values), dtype=np.int32, count=len(values))
+    coded = _core.text_codes(a) if a.dtype.kind in "OU" else None
+    if coded is not None:
+        codes, levels = coded
+    else:
+        # Other values: equal and in order as Python has them, a missing one with the code 0.
+        values = a.tolist()
+        at = dict.fromkeys(values, 0)
+        try:
+            levels = _sorted([u for u in at if not _is_missing(u)])
+        except TypeError as e:
+            raise ValueError(f"`key`: variable `{name}` has values that cannot be ordered.") from e
+        at.update(zip(levels, range(1, len(levels) + 1)))
+        codes = np.fromiter(map(at.__getitem__, values), dtype=np.int32, count=len(values))
     levels = _objects(levels) if a.dtype.kind == "O" else np.asarray(levels, dtype=a.dtype)
     return (codes, len(levels)), lambda k: levels[k - 1]
 
@@ -284,8 +288,8 @@ def _key_parts(key: Any, n: int, orders=None):
 
 def _copy_labels(labels):
     """Return detached results, including the objects inside composite keys."""
-    if not labels.dtype.hasobject:
-        return labels.copy()
+    if not labels.dtype.hasobject or set(map(type, labels.ravel().tolist())) <= {str}:
+        return labels.copy()  # (numbers, or strings, which never change)
     # Keys must still find the same dictionary entry after a snapshot.
     error = ("Group labels and row indexes must preserve equality and hashes when copied. "
              "Use stable values such as strings or numbers.")

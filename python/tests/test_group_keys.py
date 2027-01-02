@@ -92,6 +92,67 @@ def test_many_levels():
         np.testing.assert_array_equal(order[at - 1], inverse)
 
 
+def _objects(x):
+    out = np.empty(len(x), dtype=object)
+    out[:] = x
+    return out
+
+
+def _as_python(a):
+    """The codes and the levels of strings by their definition."""
+    levels = sorted(set(a.tolist()))
+    at = {v: k for k, v in enumerate(levels, 1)}
+    return [at[v] for v in a.tolist()], levels
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 40, 5000])
+@pytest.mark.parametrize("chars", ["ab", "0123456789", "aé\u0101", "x\U0001f600\uffff\ue000"])
+def test_codes_of_strings(n, chars):
+    rng = np.random.default_rng(n)
+    x = ["".join(rng.choice(list(chars), size=k)) for k in rng.integers(0, 12, n)]
+    objects, fixed = _objects(x), np.array(x, dtype="U12")
+    record = np.zeros(n, dtype=[("skew", "i1"), ("o", object), ("u", "U12")])
+    record["o"], record["u"] = objects, fixed
+    for a in (objects, fixed, fixed.astype(fixed.dtype.newbyteorder()), objects[::-2], fixed[::-2], record["o"], record["u"]):
+        codes, levels = _core.text_codes(a)
+        assert codes.dtype == np.int32 and (codes.tolist(), levels) == _as_python(a)
+        assert all(type(v) is str for v in levels)
+    if n:
+        g = XtX.design_groups(XtX.from_array(np.ones((n, 1))), {"k": objects})
+        assert (g.codes.tolist(), g.levels["k"].tolist()) == _as_python(objects)
+        s = XtX.design_statistic(np.ones((n, 1)), "sum", by=fixed)
+        assert s.index.tolist() == _as_python(fixed)[1]
+        assert np.asarray(s)[:, 0].tolist() == np.bincount(_as_python(fixed)[0])[1:].tolist()
+
+
+class _Text(str):
+    pass
+
+
+@pytest.mark.parametrize("x", [["b", "a\0b", "a", "b"], ["\ud800", "a", "\ud800", "b"], [np.str_("b"), "a", "b", "b"],
+                               [_Text("b"), "a", "b", "b"], [2, "a", 1, "b"]], ids=["nul", "surrogate", "numpy", "subclass", "mixed"])
+def test_strings_that_the_core_cannot_order(x):
+    a = _objects(x)
+    assert _core.text_codes(a) is None
+    levels = sorted(set(x), key=lambda v: (isinstance(v, str), v))
+    g = XtX.design_groups(XtX.from_array(np.ones((4, 1))), {"k": a})
+    assert g.levels["k"].tolist() == levels and g.codes.tolist() == [levels.index(v) + 1 for v in x]
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), pd.NA, pd.NaT])
+def test_a_missing_string_is_an_error(missing):
+    a = _objects(["b", missing, "a"])
+    assert _core.text_codes(a) is None
+    with pytest.raises(ValueError, match="missing values"):
+        XtX.design_groups(XtX.from_array(np.ones((3, 1))), {"k": a})
+
+
+def test_text_codes_takes_vectors_of_strings():
+    for bad in (np.zeros(3), np.array([["a"]]), ["a"], np.array(["a"], dtype="S1")):
+        with pytest.raises(TypeError, match="vector of strings"):
+            _core.text_codes(bad)
+
+
 def test_whole_numbers_of_any_type_are_compared_exactly():
     big = [2**63 - 1, 2**63, 2**63 + 2048, 2**53 + 1, 5]
     known = [np.array([float(2**63), 5.0, float(2**53)])]
