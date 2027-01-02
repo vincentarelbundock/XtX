@@ -1749,44 +1749,221 @@ static void row_tables(xtx_jrows *x)
     }
 }
 
-/* Narrow the input once. Drop entire unrequested terms, and point
-   directly to the source columns when no row decoding is required. */
-static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k)
+const xtx_jrows *xtx_jrows_ready(const xtx_jrows *x)
 {
-    /* Full ordinary products can use exactly the same base as a
-       prepared program. Build sparse row tables only when we need a
-       reader. A validated base retains no proof through another scale. */
-    int plain = !cols && !x->gather && x->nd == 1 && !x->scale[0].count && !x->outer.count;
-    xtx_row_design d = {.n=x->n,.p=cols ? k : x->p};
-    if (plain) {
+    for (int j = 0; j < x->nd; j++) if (!x->d[j]->term) {
+        xtx_jrows *z = xtx_alloc(1,sizeof(*z));
+        *z = *x;
+        row_tables(z);
+        return z;
+    }
+    return x;
+}
+
+static int component_size(const sterm *t, int c)
+{
+    return t->ckind[c] ? t->nnc[t->cidx[c]] : t->fnc[t->cidx[c]];
+}
+
+/* The columns lo .. hi of a term of numbers alone. */
+static sterm numeric_part(const sterm *t, int lo, int hi, xtx_len n)
+{
+    sterm z = *t;
+    z.num = xtx_alloc(1,sizeof(*z.num));
+    z.nnc = xtx_alloc(1,sizeof(int));
+    z.num[0] = t->num[0]+lo*n;
+    z.nnc[0] = z.ns = z.count = hi-lo+1;
+    return z;
+}
+
+/* A term is a product of components, so its columns are all combinations of
+   theirs. Keep the columns of each component that a request uses. */
+static sterm narrow_term(const sterm *t, int order, const int *start, xtx_len n, int **map)
+{
+    sterm z = *t;
+    int nc = t->nf+t->nn, contrasts = 0;
+    for (int f = 0; f < t->nf; f++) contrasts |= t->cm[f] != NULL;
+    for (int c = 0, step = 1; c < nc; step *= component_size(t,c++)) {
+        int size = component_size(t,c);
+        map[c] = xtx_alloc(size,sizeof(int));
+        memset(map[c],0,(size_t)size*sizeof(int));
+        for (int j = 0; j < t->count; j++)
+            if (start[t->off+j] < start[t->off+j+1]) map[c][j/step%size] = 1;
+        /* Formulaic multiplies variables with several columns first. A
+           value must not depend on which of them are selected. */
+        int whole = t->ckind[c] ? order == XTX_ROWS_FORMULAIC && (t->nn > 1 || contrasts)
+                                : t->cm[t->cidx[c]] && nc > 1;
+        if (whole) for (int j = 0; j < size; j++) map[c][j] = 1;
+        else if (t->ckind[c]) {
+            /* Columns of a matrix stay adjacent. */
+            int lo = 0, hi = size-1;
+            while (!map[c][lo]) lo++;
+            while (!map[c][hi]) hi--;
+            for (int j = lo; j <= hi; j++) map[c][j] = 1;
+        }
+        int width = 0;
+        for (int j = 0; j < size; j++) map[c][j] = map[c][j] ? width++ : -1;
+    }
+    z.fnc = xtx_alloc((size_t)t->nf+1,sizeof(int));
+    z.fstride = xtx_alloc((size_t)t->nf+1,sizeof(int));
+    z.cm = xtx_alloc((size_t)t->nf+1,sizeof(*z.cm));
+    z.cmap = xtx_alloc((size_t)t->nf+1,sizeof(*z.cmap));
+    z.nnc = xtx_alloc((size_t)t->nn+1,sizeof(int));
+    z.nstride = xtx_alloc((size_t)t->nn+1,sizeof(int));
+    z.num = xtx_alloc((size_t)t->nn+1,sizeof(*z.num));
+    z.kc = z.ns = z.count = 1;
+    for (int c = 0; c < nc; c++) {
+        int k = t->cidx[c], size = component_size(t,c), width = 0, lo = -1;
+        const int *to = map[c];
+        for (int j = 0; j < size; j++) if (to[j] >= 0) {
+            if (lo < 0) lo = j;
+            width++;
+        }
+        if (t->ckind[c]) {
+            z.num[k] = t->num[k]+lo*n;
+            z.nnc[k] = width;
+            z.nstride[k] = z.count;
+            z.ns *= width;
+        } else {
+            int levels = t->nrc[k];
+            z.cm[k] = NULL;
+            z.cmap[k] = NULL;
+            if (t->cmap[k]) {
+                int *level = xtx_alloc(levels,sizeof(int));
+                for (int l = 0; l < levels; l++)
+                    level[l] = t->cmap[k][l] < 0 ? -1 : to[t->cmap[k][l]];
+                z.cmap[k] = level;
+            } else if (width == size) z.cm[k] = t->cm[k];
+            else {
+                double *cm = xtx_alloc((size_t)levels*width,sizeof(double));
+                for (int j = 0; j < size; j++) if (to[j] >= 0)
+                    memcpy(cm+(xtx_len)to[j]*levels,t->cm[k]+(xtx_len)j*levels,levels*sizeof(double));
+                z.cm[k] = cm;
+            }
+            z.fnc[k] = width;
+            z.fstride[k] = z.count;
+            z.kc *= width;
+        }
+        z.count *= width;
+    }
+    return z;
+}
+
+/* A selection is a design of its own: the requested terms, with as few
+   other columns as their components allow. at[j] is the position there of
+   requested column j. NULL if it would be much wider than the request. */
+static const sctx *narrow_design(const sctx *s, int order, const int *cols, int k, int *at)
+{
+    colsel want = make_colsel(s->p,cols,k);
+    sctx *z = xtx_alloc(1,sizeof(*z));
+    *z = (sctx){.n=s->n,.t=xtx_alloc((size_t)s->nt+k,sizeof(sterm))};
+    xtx_len width = 0;
+    for (int i = 0; i < s->nt; i++) {
+        const sterm *t = s->t+i;
+        const int *start = want.start+t->off;
+        if (start[0] == start[t->count]) continue;
+        if (t->L < 1 || t->dummy) return NULL;
+        int used = 0, nc = t->nf+t->nn;
+        for (int j = 0; j < t->count; j++) used += start[j] < start[j+1];
+        int **map = NULL, lo = 0;
+        do {
+            sterm part = *t;
+            if (used < t->count && !t->nf && t->nn == 1) {
+                /* Runs of columns of a matrix. */
+                while (start[lo] == start[lo+1]) lo++;
+                int hi = lo;
+                while (hi+1 < t->count && start[hi+1] < start[hi+2]) hi++;
+                part = numeric_part(t,lo,hi,s->n);
+                used -= hi-lo+1;
+            } else if (used < t->count) {
+                map = xtx_alloc(nc,sizeof(*map));
+                part = narrow_term(t,order,want.start,s->n,map);
+                used = 0;
+            } else used = 0;
+            for (int j = lo, last = map ? t->count : lo+part.count; j < last; j++) {
+                int to = map ? 0 : j-lo;
+                if (map) for (int c = 0, from = 1, step = 1; c < nc; c++) {
+                    int size = component_size(t,c), m = map[c][j/from%size];
+                    if (m < 0) { to = -1; break; }
+                    to += m*step;
+                    from *= size;
+                    step *= component_size(&part,c);
+                }
+                for (int e = start[j]; e < start[j+1]; e++) at[want.pos[e]] = (int)width+to;
+            }
+            lo += part.count;
+            part.off = (int)width;
+            width += part.count;
+            if (width > 2*(xtx_len)k+8) return NULL;
+            z->t[z->nt++] = part;
+        } while (used);
+    }
+    z->p = (int)width;
+    return z;
+}
+
+/* What the reducer reads for a side of a product. A selection of one design
+   is a narrower design, and its scales are part of its columns. Requested
+   column j is then column (*at)[j] of the product, or j if *at is NULL.
+   Two designs, and gathered rows, have a reader of their own rows. */
+static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k, int **at)
+{
+    *at = NULL;
+    if (x->nd == 1 && !x->gather && !x->outer.count) {
         const xtx_rows *r = x->d[0];
-        d.matrix = xtx_matrix_view(&r->design);
-        if (d.matrix) return d;
-        if (x->validated) {
-            d.S = &r->design;
-            d.order = r->order;
-            d.validated = 1;
+        const sctx *s = &r->design;
+        int *to = cols ? xtx_alloc(k,sizeof(int)) : NULL;
+        if (!cols || (s = narrow_design(s,r->order,cols,k,to))) {
+            if (cols) {
+                x->d[0] = xtx_rows_for_product(s,r->order,r->na);
+                x->p = s->p;
+                int same = s->p == k;
+                for (int j = 0; j < k && same; j++) same = to[j] == j;
+                if (!same) *at = to;
+            }
+            xtx_row_design d = {.n=x->n,.p=s->p,.order=r->order};
+            if (!x->scale[0].count && (d.matrix = xtx_matrix_view(s))) return d;
+            d.S = s;
+            d.composite = x;
+            d.validated = x->validated;
+            d.scale = x->scale[0].items;
+            d.scales = x->scale[0].count;
             return d;
         }
     }
+    xtx_row_design d = {.n=x->n,.p=cols ? k : x->p,.composite=x,.raw=1};
     if (cols) {
         const double **src = numeric_sources(x,cols,k,&d.matrix);
         if (src) {
             *selection = (colsel){.width=k,.sources=src};
             x->selection = selection;
-            if (!d.matrix) d.composite = x;
+            if (d.matrix) { d.composite = NULL; d.raw = 0; }
             return d;
         }
-    }
-    row_tables(x);
-    if (cols) {
+        row_tables(x);
         *selection = make_colsel(x->p,cols,k);
         *x = *needed_terms(x,NULL,x->n,selection,INFINITY,1);
         x->selection = selection;
     }
-    if (plain) d.entries = x->d[0];
-    else d.composite = x;
     return d;
+}
+
+/* The requested cells of a product of wider designs. */
+static void copy_cells(const double *from, xtx_len p, const int *row, int na,
+                       const int *col, int nb, xtx_len q, int G, double *out)
+{
+    for (int g = 0; g < G; g++, from += p*q) for (int j = 0; j < nb; j++, out += na) {
+        const double *x = from+p*(col ? col[j] : j);
+        if (!row) memcpy(out,x,na*sizeof(double));
+        else for (int i = 0; i < na; i++) out[i] = x[row[i]];
+    }
+}
+
+static double *wide_result(double *out, int wide, double p, double q, double G)
+{
+    if (!wide) return out;
+    if (p*q*G > (double)PTRDIFF_MAX/sizeof(double)) xtx_error("the product is too large");
+    return xtx_alloc((size_t)(p*q*G),sizeof(double));
 }
 
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
@@ -1803,10 +1980,32 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     void *mark = xtx_mark();
     xtx_jrows x = *J;
     colsel selection;
-    int done = 0;
+    int done = 0, *at = NULL;
     if (!rows) {
-        xtx_row_design d = select_view(&x,&selection,cols,k);
-        if (d.S || d.matrix) done = xtx_reduce_columns(&d,0,B,K,threads,out);
+        xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+        if (at || d.p != k) {
+            /* A column that nobody asked for would need a coefficient. */
+            char *used = xtx_alloc(d.p,1);
+            int distinct = d.p == k;
+            memset(used,0,d.p);
+            for (int j = 0; j < k && distinct; j++) {
+                distinct = !used[at[j]];
+                used[at[j]] = 1;
+            }
+            if (!distinct) {
+                x = *J;
+                row_tables(&x);
+                selection = make_colsel(x.p,cols,k);
+                x = *needed_terms(&x,NULL,x.n,&selection,INFINITY,1);
+                x.selection = &selection;
+                d = (xtx_row_design){.raw=1};
+            } else {
+                double *b = xtx_alloc((size_t)k*K,sizeof(double));
+                for (int j = 0; j < K; j++) for (int i = 0; i < k; i++) b[at[i]+(xtx_len)j*k] = B[i+(xtx_len)j*k];
+                B = b;
+            }
+        }
+        if (!d.raw || d.matrix) done = xtx_reduce_columns(&d,0,B,K,threads,out);
     }
     if (done < K) {
         if (!x.selection) row_tables(&x);
@@ -1815,36 +2014,12 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     xtx_release(mark);
 }
 
-/* An indicator contributes one bucket per row even when only some
-   levels are requested. Keep all its buckets if initialization and
-   merging cost at most a row pass, and both the worker sums and one
-   parent-width vector fit the reduction budget. Do not bind an unused
-   input or read discarded numeric columns to obtain this shortcut. */
-static const sctx *score_parent(const xtx_jrows *x, int threads)
+static void cross_response(xtx_row_design d[2], const double *w, xtx_len n, int K,
+                           xtx_partition by, int threads, double *out)
 {
-    if (!x->score_inputs || x->nd != 1 || x->scale[0].count || x->outer.count ||
-        x->gather || !x->selection || x->selection->sources) return NULL;
-    int workers = xtx_worker_count(threads,x->n);
-    if (x->p > x->n/workers ||
-        x->p > XTX_RED_MAX_BYTES/(sizeof(double)+(double)workers*sizeof(xtx_dot))) return NULL;
-    const sctx *s = &x->d[0]->design;
-    const int *start = x->selection->start;
-    for (int i = 0; i < s->nt; i++) {
-        const sterm *t = s->t+i;
-        if (!t->nf && !t->nn) continue;
-        if (start[t->off] == start[t->off+t->count] || t->dummy ||
-            t->nf > 1 || (t->nf && !t->cmap[0]) || t->nn > 1 ||
-            (t->nn && (!t->num[0] || t->nnc[0] != 1))) return NULL;
-    }
-    /* Every active entry is one number or an indicator times one
-       number. The reducer checks codes as it decodes them. A cold
-       selection must take the same arithmetic path as a warm one.
-       Check only the numeric vectors the selection already reads. */
-    if (x->score_inputs != XTX_SCORE_FINITE) for (int i = 0; i < s->nt; i++) {
-        const sterm *t = s->t+i;
-        if (t->nn && !xtx_core_all_finite(t->num[0],s->n)) return NULL;
-    }
-    return s;
+    d[1] = (xtx_row_design){.matrix=w,.n=n,.p=K};
+    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
+    xtx_reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
 }
 
 /* A column sum is a transpose product with the implicit unit column.
@@ -1871,26 +2046,23 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
            including during replay. No copy of the gathered matrix. */
         x.gather = gather;
     }
-    xtx_row_design d[2] = {select_view(&x,&selection,cols,k)};
+    int *at;
+    xtx_row_design d[2] = {select_view(&x,&selection,cols,k,&at)};
     x.n = d[0].n = n;
-    if (cols && !grp && K == 1 && w && d[0].composite) {
-        d[0].score_parent = score_parent(&x,threads);
-        d[0].score_cols = cols;
-    }
+    double *final = out;
+    int groups = K*G;
+    out = wide_result(out,at != NULL,d[0].p,K,G);
     if (!w && K != 1) xtx_error("a unit response has one column");
     if (!grp && K > 1 && d[0].S && !xtx_packed_design(&d[0],0)) {
         /* A declined batch needs the complete row reader. Keep completed
            columns, including their checked cancellation and overflow. */
         int done = xtx_reduce_columns(d,1,w,K,threads,out);
         w += n*done;
-        out += (xtx_len)k*done;
         K -= done;
-    }
-    if (K) {
-        d[1] = (xtx_row_design){.matrix=w,.n=n,.p=K};
-        xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
-        xtx_reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
-    }
+        double *rest = out+(xtx_len)d[0].p*done;
+        if (K) cross_response(d,w,n,K,by,threads,rest);
+    } else cross_response(d,w,n,K,by,threads,out);
+    if (at) copy_cells(out,d[0].p,at,k,NULL,groups,groups,1,final);
     xtx_release(mark);
 }
 
@@ -1901,7 +2073,11 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *cols, int k, const double
     void *mark = xtx_mark();
     xtx_jrows x = *J;
     colsel selection;
-    xtx_reduce_diagonal(select_view(&x,&selection,cols,k),w,threads,out);
+    int *at;
+    xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+    double *z = wide_result(out,at != NULL,d.p,1,1);
+    xtx_reduce_diagonal(d,w,threads,z);
+    if (at) copy_cells(z,d.p,at,k,NULL,1,1,1,out);
     xtx_release(mark);
 }
 
@@ -1970,8 +2146,13 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     xtx_row_input weight = product_weight(&x,&y,w,&order);
     int same = na == nb && same_parent(&x,&y) && same_selection(ca,cb,na);
     colsel left, right;
-    xtx_row_design d[2] = {select_view(&x,&left,ca,na)};
-    if (!same) d[1] = select_view(&y,&right,cb,nb);
-    xtx_reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,out);
+    int *row, *col;
+    xtx_row_design d[2] = {select_view(&x,&left,ca,na,&row)};
+    if (!same) d[1] = select_view(&y,&right,cb,nb,&col);
+    else col = row;
+    xtx_len q = d[!same].p;
+    double *z = wide_result(out,row || col,d[0].p,(double)q,G);
+    xtx_reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,z);
+    if (row || col) copy_cells(z,d[0].p,row,na,col,nb,q,G,out);
     xtx_release(mark);
 }

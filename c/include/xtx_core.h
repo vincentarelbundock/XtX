@@ -570,10 +570,10 @@ typedef struct {
     int p, order, validated; /* same ownership and range contract as xtx_tiles_new */
     const xtx_rows *entries; /* already resolved rows outside the structured range */
     const struct xtx_jrows *composite; /* scale or combine before reducing */
-    /* Optional workspace for one selected score. The composite remains
-       the source of truth for every selected entry and exact replay. */
-    const sctx *score_parent;
-    const int *score_cols;
+    /* Row scales of S, one rounding each. A composite describes the same
+       entries for a reader of rows, and is the only source with `raw`. */
+    const struct xtx_operand *scale;
+    int scales, raw;
 } xtx_row_design;
 
 const sctx *xtx_mapped_terms(const sctx *s, int *active);
@@ -790,12 +790,8 @@ int xtx_row_entries(const xtx_rows *, xtx_len i, int force, int *cols, double *v
 /* Scales reference pinned scalar or row vectors in application order.
    An entry rounds after each multiplication. Such a sequence cannot
    in general be replaced by a single vector of multiplied scales. */
-typedef struct { const double *v; xtx_len n; } xtx_operand;
+typedef struct xtx_operand { const double *v; xtx_len n; } xtx_operand;
 typedef struct { const xtx_operand *items; int count; } xtx_scales;
-
-/* The proof for a selected score is narrower than full validation.
-   Codes are still checked on every read. */
-enum { XTX_SCORE_GENERAL, XTX_SCORE_OWNED, XTX_SCORE_FINITE };
 
 /* One or two scaled rows, then optional scales on the result of their
    addition. All operands and descriptors outlive the call. */
@@ -807,7 +803,6 @@ typedef struct xtx_jrows {
     int nd, p;
     xtx_len n;
     int validated; /* single base passed structured checks for this call */
-    int score_inputs; /* availability of finite numeric inputs on this selection */
 } xtx_jrows;
 void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
                     const xtx_rows *d2, xtx_scales s2, xtx_scales outer);
@@ -864,6 +859,8 @@ void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int
 /* A worker-local reader for a scaled design or a sum of two designs. */
 typedef struct xtx_jwork xtx_jwork;
 xtx_jwork *xtx_jwork_new(const xtx_jrows *J);
+/* J with the tables that a reader needs, which a product may never use. */
+const xtx_jrows *xtx_jrows_ready(const xtx_jrows *J);
 int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals);
 int xtx_jrows_width(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */

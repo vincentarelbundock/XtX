@@ -280,7 +280,7 @@ enum { PACK_COLUMNS = 8 };
 
 int xtx_packed_design(const xtx_row_design *d, int gram)
 {
-    if (d->matrix || !d->S || !d->validated || d->score_parent) return 0;
+    if (d->matrix || !d->S || !d->validated || d->scales) return 0;
     int products = gram && d->p >= PACK_COLUMNS;
     for (int t = 0; t < d->S->nt; t++) {
         const sterm *T = d->S->t + t;

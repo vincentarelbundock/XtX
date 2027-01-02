@@ -189,29 +189,6 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
     return out;
 }
 
-/* A selection may read the active buffers' private finite scans. It
-   must never trigger validation or conversion of an inactive buffer. */
-static int score_inputs(const rjac *R)
-{
-    SEXP opt = GetOption1(install("xtx.structured"));
-    if (!isNull(opt) && (!isLogical(opt) || XLENGTH(opt) != 1 || asLogical(opt) != TRUE))
-        return XTX_SCORE_GENERAL;
-    SEXP frame = xtx_field(R->base[0], "vars");
-    if (!xtx_owned_frame(frame)) return XTX_SCORE_GENERAL;
-    SEXP slots = xtx_frame_slots(frame);
-    if (isNull(slots)) return XTX_SCORE_OWNED;
-    const sctx *s = R->S;
-    for (int i = 0; i < s->nt; i++) {
-        const sterm *t = s->t+i;
-        for (int j = 0; j < t->nn; j++) {
-            SEXP slot = VECTOR_ELT(slots,t->nvar[j]);
-            SEXP scan = isNull(slot) ? R_NilValue : VECTOR_ELT(slot,XTX_SLOT_SCAN);
-            if (!isReal(scan) || XLENGTH(scan) != XTX_SLOT_BOUNDS) return XTX_SCORE_OWNED;
-        }
-    }
-    return XTX_SCORE_FINITE;
-}
-
 /* t(J[rows,cols]) %*% W for a matrix, a vector or NULL (a column of ones).
    Within groups returns k x (K * G), with k = length(cols) or p for NULL.
    A non-finite weight lists every column (0 * NA is NA in the dense product). */
@@ -222,9 +199,6 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
     R_xlen_t n = nrows_of(rows, R.J.n);
     int K = isMatrix(W) ? ncols(W) : 1;
-    if (!isNull(cols) && isNull(rows) && isNull(group) && !isNull(W) && K == 1 &&
-        R.J.nd == 1 && !R.J.scale[0].count && !R.J.outer.count && TYPEOF(R.base[0]) == VECSXP)
-        R.J.score_inputs = score_inputs(&R);
     if (!isNull(W) && (!isReal(W) || (isArray(W) && (!isMatrix(W) || nrows(W) != n)) ||
                        K < 0 || (K && n > R_XLEN_T_MAX / K) || XLENGTH(W) != n * K))
         error("non-conformable arguments");

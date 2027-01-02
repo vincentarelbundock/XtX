@@ -1094,7 +1094,7 @@ static void scales_free(py_scales *s)
 typedef struct {
     design *D, *D2;
     Py_ssize_t n;
-    int p, validated, score_inputs;
+    int p, validated;
     PyArrayObject *cols;
     py_scales left, right, outer;
 } jspec;
@@ -1174,7 +1174,6 @@ static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
     xtx_rows *R2 = A->D2 ? make(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
     xtx_jrows_init(J, R, A->left.data, R2, A->right.data, A->outer.data);
     J->validated = A->validated;
-    J->score_inputs = A->score_inputs;
 }
 
 /* rows(op, spec, ...) keeps formulaic's order of products and reads
@@ -1318,10 +1317,6 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     int product = op == 0 || op == 1 || op == 6;
     if (product && (op != 1 || G) && K && !X.left.data.count && !X.outer.data.count &&
         product_base(&X, NULL) < 0) goto fail;
-    /* A selection may reuse a positive verdict from this pinned design,
-       never trigger a check of inactive buffers. Read it under the GIL. */
-    if (op == 1 && X.cols && !X.D2 && X.D->verdict >= 0)
-        X.score_inputs = X.D->verdict ? XTX_SCORE_FINITE : XTX_SCORE_OWNED;
     if (p || (op != 1 && op != 6)) {
 	rows_op_job job = {&X, op, product, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,

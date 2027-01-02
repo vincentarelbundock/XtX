@@ -130,7 +130,8 @@ static inline const double *column_values(const row_column *c, xtx_len first)
     return c->local ? c->local : c->value ? c->value+first : NULL;
 }
 
-/* The numeric part of a term, shared by the terms with the same one. */
+/* Values to compute by block: products of variables, and scaled columns.
+   Terms with the same numeric part share them. */
 typedef struct {
     const sterm *term;
     int at;     /* its first column in the buffer of the panel */
@@ -146,7 +147,8 @@ typedef struct {
     double *pack;       /* lead x dense values, from row `packed` */
     xtx_len lead, packed;
     const double *matrix;  /* all columns in place, `lead` apart */
-    int unchecked;         /* values of any range, or not finite */
+    int unchecked;         /* values of any range, or not finite, */
+    int *value_of, values; /* .. and the columns that hold them all */
     int score_width;
     double support;  /* largest mean support of a signed column, zero for plain maps */
     const shared_product *products;
@@ -154,6 +156,7 @@ typedef struct {
     double *local;
     double *gather;     /* entries and coefficients of one row */
     const xtx_rows *terms;
+    const xtx_jrows *view;
     xtx_jwork *composite;
     int *index, *count;
     double *value;
@@ -250,6 +253,16 @@ static void index_columns(row_panel *x)
         x->slot[i] = x->dense++;
     }
     for (int k = 0; k < levels; k++) x->slot[x->levelled[k]] = x->dense+k;
+    if (!x->unchecked) return;
+    x->value_of = xtx_alloc((size_t)x->active,sizeof(int));
+    for (int i = 0; i < x->active; i++) {
+        const double *v = x->columns[i].value;
+        int seen = !v;
+        /* Slopes often repeat the value of another column. */
+        if (x->columns[i].levels || levels) for (int k = 0; k < x->values && !seen; k++)
+            seen = x->columns[x->value_of[k]].value == v;
+        if (!seen) x->value_of[x->values++] = i;
+    }
 }
 
 /* A matrix is a design of numeric columns. The caller owns its values. */
@@ -264,8 +277,17 @@ static void matrix_panel(row_panel *x, const xtx_row_design *d)
     index_columns(x);
 }
 
+/* A scale of its own needs no product: an indicator takes its values. */
+static const double *scale_vector(const xtx_row_design *d)
+{
+    return d->scales == 1 && d->scale->n == d->n ? d->scale->v : NULL;
+}
+
 static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, int block)
 {
+    const xtx_row_design *d = p->design+id;
+    const double *scale = scale_vector(d);
+    x->unchecked = !d->validated || d->scales;
     x->columns = xtx_alloc(x->active,sizeof(row_column));
     /* Check the whole encoding before publishing any shared membership.
        Never build a level expansion larger than the row domain. */
@@ -293,7 +315,7 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
     for (int j = 0; j < design->nt; j++) {
         const sterm *t = design->t+j;
         shared[j] = -1;
-        if (t->nn < 2) continue;
+        if (t->nn < 2 && (!d->scales || (!t->nn && scale))) continue;
         int k = 0;
         while (k < count && !same_product(products[k].term,t)) k++;
         if (k == count) {
@@ -322,7 +344,7 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
             const double *local = shared[j] < 0 ? NULL : x->local+(size_t)(shared[j]+u)*block;
             *c++ = (row_column){.levels=levels,.fixed=fixed,.signs=table,.col=t->off+num_offset(t,u),
                                 .step=t->nf ? t->fstride[0] : 1,.local=local,
-                                .value=local ? local : t->nn ? t->num[0]+design->n*u : NULL};
+                                .value=local ? local : t->nn ? t->num[0]+design->n*u : scale};
         }
     }
     index_columns(x);
@@ -884,9 +906,8 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
     }
     s->rows += m;
     /* The coordinates of a validated column are within 1e50 of one. */
-    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++) if (side[k]->unchecked)
-        for (int c = 0; c < side[k]->dense; c++)
-            observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->plain[c],first),m),1e-50,1e50);
+    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++) for (int c = 0; c < side[k]->values; c++)
+        observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->value_of[c],first),m),1e-50,1e50);
     xtx_extent scale = {INFINITY,0,0,0,1};
     if (w) {
         xtx_extent e = scale = xtx_block_extent(w,m);
@@ -1691,6 +1712,18 @@ static int included_nonfinite(xtx_partition by, const double *x, xtx_len at, int
     return 0;
 }
 
+static void scale_rows(double *z, const double *v, xtx_operand s, xtx_len at, int m)
+{
+    if (s.n == 1) {
+        double a = *s.v;
+        for (int i = 0; i < m; i++) z[i] = v ? v[i]*a : a;
+        return;
+    }
+    const double *a = s.v+at;
+    if (v) for (int i = 0; i < m; i++) z[i] = v[i]*a[i];
+    else memcpy(z,a,(size_t)m*sizeof(double));
+}
+
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
                           double *tmp, const double **v)
 {
@@ -1714,6 +1747,9 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 continue;
             }
             if (x->columns || d->matrix) {
+                /* A level skips the zeros that must meet such a value. */
+                if (x->active > x->plains) for (int k = 0; k < x->values; k++)
+                    if (!xtx_core_all_finite(column_values(x->columns+x->value_of[k],first),m)) return 0;
                 project_rows(d,x,coef,p->linear[j],first,m,z,x->gather);
             } else for (int i = 0; i < m; i++) {
                 xtx_len start = (xtx_len)i*p->design[a].p;
@@ -1872,8 +1908,10 @@ static int row_product(const row_pass *p, const row_panel *panels, int k,
 static void row_storage(row_panel *x, const xtx_row_design *d, int block)
 {
     if (x->count) return;
-    if (d->composite) x->composite = xtx_jwork_new(d->composite);
-    else if (!x->terms) x->terms = d->entries ? d->entries : d->S ? xtx_rows_new(d->S,d->order,NAN) : NULL;
+    if (d->composite) {
+        if (!x->view) x->view = xtx_jrows_ready(d->composite);
+        x->composite = xtx_jwork_new(x->view);
+    } else if (!x->terms) x->terms = d->entries ? d->entries : d->S ? xtx_rows_new(d->S,d->order,NAN) : NULL;
     /* With no panel the product reads one row on demand, after the
        column-based evaluator has regenerated the block of weights. */
     if (block) x->count = xtx_alloc(block,sizeof(int));
@@ -1913,7 +1951,8 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m, in
             const sterm *t = x->products[k].term;
             for (int u = 0; u < t->ns; u++) {
                 double *z = x->local+(size_t)(x->products[k].at+u)*block;
-                xtx_numeric_column(t,u,d->n,d->order,at,m,z);
+                const double *v = t->nn ? xtx_numeric_column(t,u,d->n,d->order,at,m,z) : NULL;
+                for (int j = 0; j < d->scales; j++, v = z) scale_rows(z,v,d->scale[j],at,m);
                 if (included_nonfinite(p->by,z,at,m)) return 0;
             }
         }
@@ -2648,7 +2687,7 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
         if (q) {
             /* The mapped loop skips structural zeros. Its weights must
                be finite or the ordinary caller will use raw rows. */
-            if (!x->unchecked || (y && !y->unchecked)) p->propagate = 0;
+            if (!x->matrix || (y && !y->matrix)) p->propagate = 0;
             p->route[k] = MAPPED;
             p->plan[k] = q;
             for (int side = 0; side < 2; side++) {
@@ -2705,42 +2744,25 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     return XTX_ROW_OK;
 }
 
-/* Where the sums of a mapped product are written. A selected score has
-   room for the whole parent, and keeps the columns it asked for. */
 static int finish_product(row_pass *p, int k, row_worker *workers, int T, int block, double work)
 {
     product_plan *q = p->plan[k];
-    const int *r = p->results+XTX_RESULT_WORDS*k;
-    int a = r[1];
-    const xtx_row_design *d = a < 0 ? NULL : p->design+a;
-    const sctx *parent = d ? d->score_parent : NULL;
-    xtx_len width = parent ? parent->p : d ? d->p : 1;
-    double *out = parent ? xtx_alloc(width,sizeof(double)) : p->out[k];
+    int a = p->results[XTX_RESULT_WORDS*k+1];
+    xtx_len width = a < 0 ? 1 : p->design[a].p;
     finish_states(q,T,block);
-    q->width = (int)(p->width[k]/(d ? d->p : 1));
-    xtx_zero(out,parent ? width : p->width[k]*p->by.domain);
-    int left = assemble(q,out,width,ESTIMATE);
-    if (parent) {
-        /* An unrequested bucket may overflow or need exact work without
-           affecting the score. */
-        char *keep = xtx_alloc(width,1);
-        memset(keep,0,(size_t)width);
-        for (int i = 0; i < d->p; i++) keep[d->score_cols[i]] = 1;
-        left = 0;
-        for (xtx_len i = 0; i < width; i++) {
-            if (!keep[i]) out[i] = 0;
-            left += isnan(out[i]) != 0;
-        }
-    }
-    if (left) {
+    /* A level skips the zeros of a row, which must meet such a value. */
+    if (q->states->nonfinite && !(q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix)))
+        return XTX_ROW_DECLINED;
+    q->width = (int)(p->width[k]/width);
+    xtx_zero(p->out[k],p->width[k]*p->by.domain);
+    if (assemble(q,p->out[k],width,ESTIMATE)) {
         int status = q->states->nonfinite ? XTX_ROW_DECLINED :
-            repair_product(p,q,workers,T,block,work,k,out,width);
+            repair_product(p,q,workers,T,block,work,k,p->out[k],width);
         /* The marks stay for the host's own arithmetic. */
         if (status == XTX_ROW_DECLINED && p->propagate) return XTX_ROW_OK;
         if (status != XTX_ROW_OK) return status;
         if (q->overflow) p->status = XTX_ROW_OVERFLOW;
     }
-    if (parent) for (int i = 0; i < d->p; i++) p->out[k][i] = out[d->score_cols[i]];
     p->route[k] = COMPLETE;
     return XTX_ROW_OK;
 }
@@ -2864,8 +2886,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             matrix_panel(base+j,d+j);
             continue;
         }
-        const sctx *s = d[j].score_parent ? d[j].score_parent : d[j].validated ? d[j].S : NULL;
-        if (!s) continue;
+        const sctx *s = d[j].S;
+        if (!s || d[j].raw) continue;
         void *mark = xtx_mark();
         const sctx *terms = xtx_mapped_terms(s,&base[j].active);
         if (!terms || !column_panel(&p,base+j,terms,j,block)) {
@@ -2954,7 +2976,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 }
                 if (!p.unpack[j]) continue;
             }
-            if (t) x->terms = workers->panels[j].terms;
+            if (t) {
+                x->terms = workers->panels[j].terms;
+                x->view = workers->panels[j].view;
+            }
             row_storage(x,d+j,block);
         }
     }
@@ -3018,7 +3043,7 @@ int xtx_reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input
         for (int j = 0; j < nd; j++) {
             const sctx *s = d[j].S;
             const double *matrix = xtx_matrix_view(s);
-            if (!matrix || s->n != d[j].n || s->p != d[j].p) continue;
+            if (!matrix || d[j].scales || d[j].raw || s->n != d[j].n || s->p != d[j].p) continue;
             if (d != views) {
                 memcpy(views,d,nd*sizeof(*d));
                 d = views;
@@ -3151,10 +3176,13 @@ static void ordinary_product(xtx_row_design *d, int right, xtx_row_input w, int 
         if (status != XTX_ROW_DECLINED) return;
         /* Mapped terms skip structural zeros. Replay nonfinite operands
            with all entries present and the original scale order. */
-        if (!d[0].score_parent && !d[0].validated && (count == 1 || !d[1].validated))
-            xtx_error("invalid row product");
-        d[0].score_parent = NULL;
-        for (int j = 0; j < count; j++) d[j].validated = 0;
+        int raw = 1;
+        for (int j = 0; j < count; j++) {
+            raw &= d[j].raw || d[j].matrix;
+            d[j].raw = 1;
+            d[j].validated = 0;
+        }
+        if (raw) xtx_error("invalid row product");
     }
 }
 
