@@ -66,6 +66,9 @@ for t in 4 1; do
     XTX_PROFILE_THREADS=$t "$py" "$src/study/compare.py" candidate --rounds 2 --reps 4
     "$py" "$src/metadata/fits.py" candidate --threads "$t" --rounds 2 --reps 3
 done
+# Isolate XtX scaling from the small dense Newton solves.
+"$py" "$src/metadata/fits.py" candidate --threads 4 --blas 1 --rounds 2 --reps 3
+cp "$root"/factor-fits-candidate-t4-nboth-fboth-blas1{,.medians}.tsv "$out/"
 cp "$root"/comparison-candidate{,-t1}{,.medians}.tsv "$out/"
 cp "$root"/factor-fits-candidate-t{1,4}-nboth-fboth{,.medians}.tsv "$out/"
 echo "Complete. Results are in $out."

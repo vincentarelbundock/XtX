@@ -126,6 +126,13 @@ and copies borrowed values. To share one snapshot across functions, run
 `owned <- design_own(X)` in R or `owned = XtX.design_own(X)` in Python
 once and pass `owned` to each binding.
 
+For large iterative fits, try `design_prepare()` once before the solver loop.
+A prepared local function can run row calculations such as `exp()` and
+`log()` in C alongside the products. With ordinary algebra, those steps
+run in R or NumPy and do not use XtX's thread setting. If the solver
+also calls BLAS for small systems, benchmark with one BLAS thread while
+keeping XtX parallel.
+
 For one-off calculations, use ordinary algebra. To inspect a prepared
 function without running it, call `design_explain(evaluate)` in R or
 `XtX.design_explain(evaluate)` in Python. See

@@ -14,20 +14,24 @@ from launch import PY, ROOT, run
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build", nargs="+")
 parser.add_argument("--threads", type=int, choices=(1, 4), required=True)
+parser.add_argument("--blas", type=int, choices=(1, 4), help="BLAS threads (default: match XtX)")
 parser.add_argument("--reps", type=int, default=3)
 parser.add_argument("--rounds", type=int, default=1)
 parser.add_argument("--rows", type=int, choices=(200_000, 5_000_000))
 parser.add_argument("--factors", type=int, choices=(1, 2))
 args = parser.parse_args()
 t = args.threads
+blas = args.blas or t
 if min(args.reps, args.rounds) < 1 or any(not b.replace("-", "").replace("_", "").isalnum() for b in args.build):
     parser.error("Supply study build names and positive counts")
 revs = {b: (ROOT / b / "rev").read_text().strip() for b in ["main", *args.build]}
 if not revs["main"].startswith("4f94fb5e") or len(revs) != len(args.build) + 1:
     parser.error("Require archived main at 4f94fb5e and distinct study builds")
-arms = [("main", "block")] + [(b, m) for b in args.build for m in ("ordinary", "prepared")]
+arms = [("main", "block"), ("main", "ordinary")] + [(b, m) for b in args.build for m in ("ordinary", "prepared")]
 stem = ROOT / f"factor-fits-{'-'.join(args.build)}-t{t}-n{args.rows or 'both'}-f{args.factors or 'both'}"
-labels = "language build revision mode threads n p steps rejected".split()
+if blas != t:
+    stem = stem.with_name(f"{stem.name}-blas{blas}")
+labels = "language build revision mode threads blas_threads n p steps rejected".split()
 metrics = "build_ms setup_ms solve_ms total_ms peak_rss_kib max_coef_gap relative_loss_gap".split()
 samples = {}
 
@@ -41,7 +45,7 @@ def measure(n, factors, dest):
                 for build, mode in (reversed(arms) if i % 2 else arms):
                     env = dict(XTX_FIT_MODE=mode, OMP_DYNAMIC="FALSE", MKL_DYNAMIC="FALSE",
                                OMP_WAIT_POLICY="PASSIVE", OMP_THREAD_LIMIT=str(t),
-                               OPENBLAS_DEFAULT_NUM_THREADS=str(t), NUMEXPR_NUM_THREADS=str(t))
+                               OPENBLAS_DEFAULT_NUM_THREADS=str(blas), NUMEXPR_NUM_THREADS=str(t))
                     if reference is None:
                         env["XTX_WRITE_FIXTURE"] = tmp
                     if language == "Python":
@@ -49,10 +53,10 @@ def measure(n, factors, dest):
                         # XTX_FIT_MODE also lets the worker select ordinary calls.
                         cmd = [PY, HERE / "fit_worker.py", "--n", n, "--factors", factors,
                                "--method", "block" if build == "main" else "prepared",
-                               "--threads", t, "--reps", args.reps]
+                               "--threads", t, "--blas", blas, "--reps", args.reps]
                     else:
                         cmd = ["Rscript", "--vanilla", HERE / "fit_worker.R", n, factors, args.reps, t, tmp]
-                    rows = run(build, cmd, t, t, extra=env).splitlines()
+                    rows = run(build, cmd, t, blas, extra=env).splitlines()
                     if len(rows) != args.reps:
                         raise ValueError(f"Incomplete worker output for {language} {build} {mode}")
                     for rep, row in enumerate(rows, 1):
@@ -67,7 +71,7 @@ def measure(n, factors, dest):
                         relative = abs(loss - value) / (1 + abs(value))
                         if "r" not in path or path != first or max(relative, gap) >= 1e-9:
                             raise ValueError(f"{language} {build} {mode} n={n} p={p} {first=} {path=} {gap=} {relative=}")
-                        key = language, build, revs[build], mode, t, n, p, path.count("a"), path.count("r")
+                        key = language, build, revs[build], mode, t, blas, n, p, path.count("a"), path.count("r")
                         create, setup, total = map(float, (build_ms, setup_ms, total_ms))
                         values = create, setup, total - create - setup, total, int(float(peak)), gap, relative
                         dest.writerow((*key, i + 1, rep, path, loss, *values))

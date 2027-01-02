@@ -4,7 +4,8 @@
 removes the old capture machinery and improves the hardest fit in this
 sample. The measurements also show real losses. The
 [validation run](results/validation/README.md) passed every correctness check
-and confirmed mixed speed, including little gain from threads in Python. The
+and confirmed mixed speed. A [local follow-up](results/threading/README.md)
+tests how the BLAS thread limit affects Python fits. The
 [freeze](CLOSEOUT.md) ends here. The items at the end of this page are backlog.
 
 ## Run on the validation machine
@@ -49,7 +50,11 @@ following before lifting the hold.
    `factor-fits-*.medians.tsv` at 200,000 and five million rows, one and
    two factors, R and Python, one and four threads. Total time includes
    construction, binding, line searches and convergence. Report losses
-   alongside gains. The fit harness checks coefficients and trajectories.
+   alongside gains. Compare ordinary with ordinary, and prepared with
+   main's block. For XtX scaling, compare `t1` with `t4` ending in
+   `-blas1` (one BLAS thread requested in both). Compare the two `t4`
+   runs to see the effect of requesting four BLAS threads instead.
+   The fit harness checks coefficients and trajectories within each run.
 4. Use `selection.tsv` to check selected Gram and SQL projection memory
    against the earlier architecture revision `694750c2`. This is a
    separate comparison from main. Investigate changes in peak resident
