@@ -1873,7 +1873,7 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
         d[0].score_cols = cols;
     }
     if (!w && K != 1) xtx_error("a unit response has one column");
-    if (!grp && K > 1 && d[0].S) {
+    if (!grp && K > 1 && d[0].S && !xtx_packed_design(&d[0],0)) {
         /* A declined batch needs the complete row reader. Keep completed
            columns, including their checked cancellation and overflow. */
         int done = xtx_reduce_columns(d,1,w,K,threads,out);

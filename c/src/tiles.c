@@ -10,6 +10,8 @@
 struct xtx_tiles {
     xtx_len n;
     int p, order, rows, indexed, active;
+    int packed;  /* numeric terms, multiplied in the row order `entries` */
+    int entries;
     xtx_len scratch;
     const double *matrix;
     xtx_tile_buffer buffer;
@@ -51,9 +53,13 @@ static int layout(plan *a, const sctx *s, int reductions)
     int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (t->L < 1 || t->count < 1 || (!reductions && t->nf > 1) || t->nn > 1) return 0;
+        if (t->L < 1 || t->count < 1 || (!reductions && (t->nf > 1 || t->nn > 1))) return 0;
         if (t->nf) {
-            if (t->count != t->kc) return 0;
+            if (t->count != t->kc*(reductions ? t->ns : 1)) return 0;
+            /* The levels of a numeric column are a constant step apart,
+               except around a numeric component between two factors. */
+            for (int f = 0, step = t->fstride[0]; f < t->nf; step *= t->fnc[f++])
+                if (t->fstride[f] != step) return 0;
             /* An explicit indicator matrix and its compact map must
                select the same arithmetic, even under cancellation.
                Only copy the term descriptors when a conversion is needed. */
@@ -87,15 +93,15 @@ static int layout(plan *a, const sctx *s, int reductions)
                 t->cmap[f] = col;
             }
             if (t->nn) {
-                if (t->nnc[0] != 1) return 0;
-                slopes++;
+                if (!reductions && t->nnc[0] != 1) return 0;
+                slopes += t->ns;
                 a->interaction = t;
             } else {
                 factors++;
                 a->group = t;
             }
         } else if (t->nn) {
-            if (t->nnc[0] != t->count) return 0;
+            if (t->ns != t->count) return 0;
             numeric += t->count;
             a->slope = t->num[0];
             a->slope_col = t->off;
@@ -380,7 +386,8 @@ static double evaluate(const plan *a, xtx_len first, int m, double *e, double *g
 
 static void pack_numeric(const plan *a, xtx_len first, int m, double *X)
 {
-    if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
+    if (a->packed) xtx_pack_numeric(a->design,a->entries,first,m,X);
+    else if (a->design) xtx_core_numeric_block(a->design,first,m,m,X);
     else for (int j = 0; j < a->p; j++)
         memcpy(X+(xtx_len)j*m, a->matrix+(xtx_len)j*a->n+first,m*sizeof(double));
 }
@@ -866,8 +873,15 @@ const sctx *xtx_mapped_terms(const sctx *s, int *active)
 
 int xtx_tile_gram(const xtx_row_design *d, const double *w, int threads, double *out, xtx_len *depth)
 {
-    xtx_tiles *a = xtx_tiles_new(NULL,d->matrix,d->n,d->p,2,d->validated);
-    a->weights = w;
+    plan *a = xtx_alloc(1,sizeof(plan));
+    *a = (plan){.n=d->n,.p=d->p,.order=2,.matrix=d->matrix,.weights=w,
+                .dense_validated=d->matrix && d->validated};
+    if (!d->matrix) {
+        a->design = d->S;
+        a->packed = 1;
+        a->entries = d->order;
+    }
+    size_panel(a);
     /* At most one rounding per additional nonempty tile, including
        merges between workers. Adding the first sum to zero is exact. */
     *depth = (a->rows-1) + xtx_block_count(a->n,a->rows);

@@ -242,6 +242,63 @@ void term_block(const sterm *T, xtx_len n, xtx_len i0, int nb, int *F, double *N
     numeric_products(T, n, i0, nb, BLOCK, N);
 }
 
+/* Numeric column u of a term in rows at .. at + m - 1: one variable in
+   place, a product in buf. It rounds as the entries of xtx_row_entries():
+   formulaic multiplies the variables with several columns, then those with
+   one, and last the two products. */
+const double *xtx_numeric_column(const sterm *T, int u, xtx_len n, int order, xtx_len at, int m, double *buf)
+{
+    const double *src[SMAXC];
+    int several = 0;
+    for (int c = 0; c < T->nn; c++) {
+        src[c] = T->num[c] + (xtx_len) (u % T->nnc[c]) * n + at;
+        u /= T->nnc[c];
+        several += T->nnc[c] > 1;
+    }
+    if (T->nn == 1) return src[0];
+    if (order == XTX_ROWS_FORMULAIC && T->nn > 2 && several && several < T->nn) {
+        for (int r = 0; r < m; r++) {
+            double product[2] = {1.0, 1.0};
+            for (int c = 0; c < T->nn; c++) product[T->nnc[c] == 1] *= src[c][r];
+            buf[r] = product[0] * product[1];
+        }
+        return buf;
+    }
+    if (!T->nn) for (int r = 0; r < m; r++) buf[r] = 1.0;
+    else for (int r = 0; r < m; r++) buf[r] = src[0][r] * src[1][r];
+    for (int c = 2; c < T->nn; c++)
+        for (int r = 0; r < m; r++) buf[r] *= src[c][r];
+    return buf;
+}
+
+/* A design of numeric columns to pack for BLAS, a block of rows at a time.
+   Products of variables are, in every operation. Plain columns can be
+   summed where they are: packing them pays in a cross-product with
+   themselves (`gram`) of more than a few columns (at 100,000 rows, equal
+   near 5 columns, 3 times faster with 21 and 6 times with 61). */
+enum { PACK_COLUMNS = 8 };
+
+int xtx_packed_design(const xtx_row_design *d, int gram)
+{
+    if (d->matrix || !d->S || !d->validated || d->score_parent) return 0;
+    int products = gram && d->p >= PACK_COLUMNS;
+    for (int t = 0; t < d->S->nt; t++) {
+        const sterm *T = d->S->t + t;
+        if (T->nf || T->dummy || T->L != 1 || T->count != T->ns) return 0;
+        products |= T->nn > 1;
+    }
+    return products;
+}
+
+void xtx_pack_numeric(const sctx *S, int order, xtx_len at, int m, double *out)
+{
+    for (int t = 0; t < S->nt; t++) for (int u = 0; u < S->t[t].ns; u++) {
+        double *to = out + (xtx_len) m * (S->t[t].off + u);
+        const double *x = xtx_numeric_column(S->t + t, u, S->n, order, at, m, to);
+        if (x != to) memcpy(to, x, m * sizeof(double));
+    }
+}
+
 /* With no factor contrasts, the numeric term products occupy consecutive
    columns in model-matrix order. Pack a pair of designs one block at a
    time and accumulate their rectangular cross-product. */

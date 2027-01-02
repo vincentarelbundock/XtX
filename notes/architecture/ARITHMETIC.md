@@ -438,6 +438,15 @@ many rows as columns unless the last tile is shorter. Extra worker
 sums and partials must fit the reduction budget. When even one partial
 would exceed it, use a single DSYRK with the full length estimate.
 
+The numeric columns of a formula reach the same tiles without a dense
+matrix. Each worker packs one tile of rows, in which a product such as
+`x:y` is rounded as in the dense matrix, and the same bounds, checks and
+repairs follow. Designs with products of variables use this path for
+Gram and cross products and for several directions of a projection. Plain
+columns use it for a Gram of eight or more columns, and otherwise stay in
+the compensated column loop. Beside factors, that loop computes the
+products a block at a time.
+
 This bound is **conditional on the BLAS implementation**. It assumes
 ordinary binary64 dot products or fused multiply-adds with no more
 rounding depth than a conventional sum within each call. A BLAS that
