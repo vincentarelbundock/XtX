@@ -208,16 +208,18 @@ INLINE double product_term(const double *w, const double *x, const double *y, in
    The loop keeps its four vectors in registers. */
 enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048, AHEAD = 512 };
 
-/* Returns zero if a partial sum left the binade of `base`. */
+/* Returns zero if a partial sum left the binade of `base`. With `careful`
+   the small parts keep their own rounding errors. */
 INLINE int wide_block(const double *w, const double *x, const double *y, int m, double base,
-                      double *high, double *low, int *lost)
+                      double *high, double *low, int *lost, int careful)
 {
-    vec h[VECTORS], l[VECTORS];
+    vec h[VECTORS], l[VECTORS], c[VECTORS];
     bits moved, rounded, start;   /* for all vectors, to spare registers */
     SPLAT(h[0],base);
     memcpy(&start,h,sizeof start);
     for (int k = 0; k < VECTORS; k++) h[k] = h[0];
     memset(l,0,sizeof l);
+    memset(c,0,sizeof c);
     memset(&moved,0,sizeof moved);
     memset(&rounded,0,sizeof rounded);
     double rest[3][LANES];
@@ -260,7 +262,11 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
                 q = t-h[k];
                 r = a-q;
             }
-            l[k] += r;
+            if (careful) {
+                vec s = l[k]+r, z = s-l[k];
+                c[k] += (l[k]-(s-z))+(r-z);
+                l[k] = s;
+            } else l[k] += r;
             h[k] = t;
             memcpy(&b,&t,sizeof b);
             moved |= b^start;
@@ -284,6 +290,16 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
     for (int k = 0; k < WIDTH; k++) {
         any |= left[k];
         parts |= some[k];
+    }
+    if (careful) {
+        double more[LANES], sum = 0, rest = 0;
+        memcpy(more,c,sizeof more);
+        for (int k = 0; k < LANES; k++) {
+            double residual;
+            sum = xtx_two_sum(sum,tail[k],&residual);
+            rest += residual+more[k];
+        }
+        *low = sum+rest;
     }
     *lost = (parts & INT64_MAX) != 0;
     /* All but the 52 bits of the fraction agree. The sum of the lanes is
@@ -310,7 +326,7 @@ static double wide_base(const double *const *f, int m, int seen)
     return ldexp(1.5,exponent < DBL_MIN_EXP+4*DBL_MANT_DIG ? DBL_MIN_EXP+4*DBL_MANT_DIG : exponent);
 }
 
-INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, int careful)
 {
     const double *f[3] = {x,y,w};
     double high, low;
@@ -318,7 +334,7 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
     /* The constant of the last block is usually large enough, and one from a
        few rows too: it has room for m equal signs. */
     if (!(s->base > 0)) s->base = wide_base(f,m,m < 4*LANES ? m : 4*LANES);
-    if (!(s->base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost)) {
+    if (!(s->base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost,careful)) {
         double base = wide_base(f,m,m);
         if (!(s->base >= base)) s->base = base;
         if (base == 0) {
@@ -326,7 +342,7 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
                 if (f[k] && !isfinite(f[k][i])) s->bound = INFINITY;
             return;
         }
-        if (!(base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost)) {
+        if (!(base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost,careful)) {
             s->bound = INFINITY;
             return;
         }
@@ -336,7 +352,9 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
         /* A lane adds L parts below half a unit, each time rounding a sum
            below L/2 units. Then the lanes add up. Twice that is ample. */
         double depth = m/LANES+1;
-        v.bound = DBL_EPSILON*DBL_EPSILON*s->base*depth*(4*depth+140);
+        /* A careful sum only rounds each part once, and the last total. With
+           two products a part rounds twice. */
+        v.bound = DBL_EPSILON*DBL_EPSILON*s->base*(careful ? 2.*m+64 : depth*(4*depth+140));
     }
     xtx_wide_merge(s,&v);
 }
@@ -344,12 +362,20 @@ INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double
 CLONES
 static void wide_rows(xtx_wide *s, const double *w, const double *x, const double *y, int m)
 {
-    if (w) wide_dot(s,w,x,y,m);
-    else if (y) wide_dot(s,NULL,x,y,m);
-    else wide_dot(s,NULL,x,NULL,m);
+    if (w) wide_dot(s,w,x,y,m,0);
+    else if (y) wide_dot(s,NULL,x,y,m,0);
+    else wide_dot(s,NULL,x,NULL,m,0);
 }
 
-void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+CLONES
+static void careful_rows(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+{
+    if (w) wide_dot(s,w,x,y,m,1);
+    else if (y) wide_dot(s,NULL,x,y,m,1);
+    else wide_dot(s,NULL,x,NULL,m,1);
+}
+
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, int careful)
 {
     xtx_dot_operands(&x,&y,&w);
     if (!x) {
@@ -358,7 +384,7 @@ void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y
         return;
     }
     for (int i = 0; i < m; i += WIDE_ROWS)
-        wide_rows(s,w ? w+i : NULL,x+i,y ? y+i : NULL,m-i < WIDE_ROWS ? m-i : WIDE_ROWS);
+        (careful ? careful_rows : wide_rows)(s,w ? w+i : NULL,x+i,y ? y+i : NULL,m-i < WIDE_ROWS ? m-i : WIDE_ROWS);
 }
 
 /* ------------------------------------------------------------------------
@@ -410,7 +436,7 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
 {
     int same = !y;
     if (same) { y = x; ldy = ldx; }
-    double *scaled = work, *tile = work+(xtx_len)STRIP*XTX_TILE_ROWS;
+    double *scaled = work, *tile = work+(xtx_len)STRIP*1024;
     if (same && !w) {
         xtx_dsyrk("U","T",p,m,1,x,ldx,0,tile,p);
         for (int j = 0; j < p; j++) {

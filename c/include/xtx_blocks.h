@@ -10,6 +10,12 @@
 
 /* Columns of a packed row are padded to whole vectors of four. */
 enum { XTX_BLOCK_LANES = 4, XTX_TILE_ROWS = 256 };
+/* Rows of a tile for BLAS. Few columns need more of them to repay a call. */
+static inline int xtx_tile_height(int columns)
+{
+    int rows = 8192/(columns > 0 ? columns : 1);
+    return rows < 256 ? 256 : rows > 1024 ? 1024 : rows;
+}
 static inline int xtx_padded(int width)
 {
     return (width+XTX_BLOCK_LANES-1)/XTX_BLOCK_LANES*XTX_BLOCK_LANES;
@@ -36,7 +42,8 @@ static inline void xtx_extent_join(xtx_extent *a, xtx_extent b)
    was not finite. It leaves out the underflow of products, below DBL_MIN for
    each row. `base` belongs to the kernel. Operands that are ones are NULL. */
 typedef struct { double sum, error, bound, base; } xtx_wide;
-void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m);
+/* `careful` bounds the error some fifty times closer, at twice the cost. */
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m, int careful);
 void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
 
 /* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
@@ -44,7 +51,7 @@ void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
    for 32*m + p*max(q,32) doubles. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
                       int m, double *work, double *sum, double *error);
-#define XTX_TILE_WORK(p, q) ((xtx_len)32*XTX_TILE_ROWS + (xtx_len)(p)*((q) > 32 ? (q) : 32))
+#define XTX_TILE_WORK(p, q) ((xtx_len)32*1024 + (xtx_len)(p)*((q) > 32 ? (q) : 32))
 
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
 void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows);
