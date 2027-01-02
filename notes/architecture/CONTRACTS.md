@@ -69,6 +69,11 @@ name of a model or a caller gives no such guarantee.
   `n × n` matrix. Grouping must avoid a dense indicator. A selection
   must avoid the full parent result, including a full Gram matrix or
   group table. Keep unused inputs inactive and limit SQL transfer.
+  This remains an open requirement for ordinary R remote subsets.
+  [Materialization and cross-products](../../r/R/subcols.R),
+  [weighted or grouped sums and means](../../r/R/statistic.R) and
+  [Gram diagonals](../../r/R/diagonals.R) can still select from a
+  completed parent result.
 * One bounded exception applies to a selected score with a single response.
   For an owned, unscaled design with no grouping or row selection, XtX
   may use all level buckets of active indicators and one parent-width

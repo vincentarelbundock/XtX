@@ -184,13 +184,8 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @method crossprod xtx_sub
 #' @export
 crossprod.xtx_sub <- xtx_crossprod_method(function(x, y) {
-    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
-    if (is_mem(x)) {
-        if (is.null(y) || is_mem(y)) return(xtx_gram(x, y))
-        if (is.numeric(y) || is.logical(y)) return(xtx_crossprod(x, y))
-    } else if (is_mem(y) && (is.numeric(x) || is.logical(x))) {
-        return(t(xtx_crossprod(y, x, reverse = TRUE)))
-    }
+    if (!xtx_is_remote(x) && !xtx_is_remote(y)) return(xtx_local_crossprod(x, y))
+    ## Remote products select from the parent's result.
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)
         X <- xtx_sub_of(x)

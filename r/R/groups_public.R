@@ -385,7 +385,7 @@ xtx_group_sums <- function(x, g, mean = FALSE, weights = NULL) {
 
 ## Bare keys are positional, but the design itself can contain conflicting
 ## selections of the same rows. Check before extracting a dense matrix.
-xtx_vector_groups <- function(x, by) {
+xtx_vector_groups <- function(x, by, y = NULL) {
     if (!is.atomic(by) || !is.null(dim(by))) {
         stop("`by` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
     }
@@ -393,7 +393,7 @@ xtx_vector_groups <- function(x, by) {
     if (length(by) != n) {
         stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
     }
-    if (xtx_is_any_design(x)) xtx_groups_design(xtx_unsub(x), NULL)
+    if (xtx_is_any_design(x)) xtx_groups_design(xtx_unsub(x), NULL, xtx_unsub(y))
     xtx_vector_codes(by)
 }
 

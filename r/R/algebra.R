@@ -427,7 +427,7 @@ setMethod("rowMeans", "xtx_matrix", xtx_summary_method("rowMeans"))
 #' quadratic_diagonal(X, diag(2))
 #' @export
 quadratic_diagonal <- function(x, V) {
-    if (!inherits(x, c("xtx_matrix", "xtx_remote", "xtx_sub"))) {
+    if (!xtx_is_any_design(x)) {
         checkmate::assert_matrix(x, mode = "numeric")
     }
     p <- ncol(x)
@@ -729,16 +729,15 @@ xtx_crossprod_method <- function(product, columns = FALSE) {
     }
 }
 
-#' @rdname design_methods
-#' @method crossprod xtx_matrix
-#' @export
-crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
-    if (!inherits(x, "xtx_matrix")) {
+## Full and selected designs have the same products. Keep the original
+## operands until the row reader binds their ordered column selections.
+xtx_local_crossprod <- function(x, y) {
+    if (!inherits(xtx_unsub(x), "xtx_matrix")) {
         ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
         ## is the form of a Jacobian pulled back through a linear map (a
         ## contrast matrix W with one row per row of the design).
         x <- xtx_as_number(x)
-        if (!inherits(y, "xtx_matrix") || !is.numeric(x)) {
+        if (!inherits(xtx_unsub(y), "xtx_matrix") || !is.numeric(x)) {
             stop(
                 "Only `crossprod(design, w)`, `crossprod(w, design)` and `crossprod(design, design)` are supported.",
                 call. = FALSE
@@ -746,7 +745,7 @@ crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
         }
         return(t(xtx_crossprod(y, x, reverse = TRUE)))
     }
-    if (is.null(y) || inherits(y, "xtx_matrix")) {
+    if (is.null(y) || inherits(xtx_unsub(y), "xtx_matrix")) {
         return(xtx_gram(x, y))
     }
     if (is.character(y) || xtx_is_column(y)) {
@@ -756,7 +755,12 @@ crossprod.xtx_matrix <- xtx_crossprod_method(function(x, y) {
         )
     }
     xtx_crossprod(x, y)
-})
+}
+
+#' @rdname design_methods
+#' @method crossprod xtx_matrix
+#' @export
+crossprod.xtx_matrix <- xtx_crossprod_method(xtx_local_crossprod)
 
 ## R dispatches both product primitives positionally. Recover argument
 ## names from the call and the caller's dots without constructing a new
@@ -811,36 +815,45 @@ xtx_product_args <- function(call, args, env, method = "crossprod") {
     args
 }
 
-## crossprod(x, y, by = g): the Gram matrices t(X_g) %*% Y_g of the groups
-## of g, from one pass over the rows (see the topic design_methods); with
-## `weights`, t(X_g) %*% diag(w_g) %*% Y_g. A call without `by` (names
-## only) is the ordinary product, or the weighted one.
+## Only Gram products accept weights or a grouping. Bind the local weights
+## before resolving group membership.
 xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, weights = NULL) {
-    if (is.null(by)) {
-        if (!is.null(weights)) {
-            return(xtx_crossprod_weights(x, y, weights))
-        }
-        return(if (is.null(y)) crossprod(x) else crossprod(x, y))
-    }
-    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
-    if (
-        xtx_is_remote(x) || (!is.null(y) && xtx_is_remote(y)) || inherits(by, "xtx_groups") && xtx_is_column(xtx_membership(by, native = TRUE))
-    ) {
+    ## Resolving names may change which operand supplies the method,
+    ## e.g. crossprod(y = D[, j], x = g) belongs to the grouping.
+    if (is.null(by) && is.null(weights)) return(if (is.null(y)) crossprod(x) else crossprod(x, y))
+    rhs <- y %||% x
+    left_remote <- xtx_is_remote(x)
+    right_remote <- xtx_is_remote(rhs)
+    if (!is.null(by) && (left_remote || right_remote ||
+        inherits(by, "xtx_groups") && xtx_is_column(xtx_membership(by, native = TRUE)))) {
         stop(
             "`crossprod(x, y, by = g)` is not available for remote designs: compute the Gram matrix of each group's rows, `crossprod(D[DBI::SQL(\"g = 1\"), ])`.",
             call. = FALSE
         )
     }
-    if (!is_mem(x) || !(is.null(y) || is_mem(y))) {
-        stop("With `by`, `x` and `y` must be designs in memory (or columns of them, `D[, j]`).", call. = FALSE)
+    if (!xtx_is_any_design(x) || !xtx_is_any_design(rhs)) {
+        if (!is.null(by)) {
+            stop("With `by`, `x` and `y` must be designs in memory (or columns of them, `D[, j]`).", call. = FALSE)
+        }
+        if (inherits(x, "xtx_groups")) {
+            stop("`weights` goes with designs; a grouping carries its own weights: `crossprod(w * g, x)`.", call. = FALSE)
+        }
+        stop(
+            "`weights` goes with the Gram matrix of designs, `crossprod(D, weights = w)` or `crossprod(D, D2, weights = w)`; in another product, scale the rows of the design: `crossprod(w * D, y)`.",
+            call. = FALSE
+        )
     }
+    if (left_remote != right_remote) {
+        stop("`crossprod(x, y)` needs two designs in memory, or one remote design.", call. = FALSE)
+    }
+    if (left_remote) return(crossprod(x, xtx_remote_weighted(rhs, weights)))
     n <- nrow(x)
-    if (!is.null(y) && nrow(y) != n) {
+    if (nrow(rhs) != n) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
-    if (!is.null(weights)) {
-        weights <- xtx_crossprod_weights_memory(weights, n)
-    }
+    if (!is.null(weights)) weights <- xtx_crossprod_weights_memory(weights, n)
+    if (is.null(by)) return(xtx_gram(x, y, weights))
+
     checkmate::assert_number(max_size, lower = 0)
     w <- NULL
     if (inherits(by, "xtx_groups")) {
@@ -851,14 +864,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
         w <- by$weights
         lv <- if (ncol(by$levels) == 1L) as.character(by$levels[[1L]])
     } else if (is.atomic(by) && is.null(dim(by))) {
-        if (length(by) != n) {
-            stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
-        }
-        if (anyNA(by)) {
-            stop(xtx_groups_na_msg("by"), call. = FALSE)
-        }
-        xtx_groups_aligned(NULL, n, c(xtx_group_views(xtx_unsub(x)), xtx_group_views(xtx_unsub(y))))
-        gc <- xtx_vector_codes(by)
+        gc <- xtx_vector_groups(x, by, y)
         codes <- gc$codes
         G <- length(gc$levels)
         lv <- as.character(gc$levels)
@@ -884,7 +890,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     }
     m <- length(groups)
     p <- ncol(x)
-    q <- ncol(y %||% x)
+    q <- ncol(rhs)
     size <- .Call(C_xtx_group_values, m, p, q)
     if (size > max_size) {
         stop(
@@ -907,32 +913,8 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
         cg <- if (identical(groups, seq_len(G))) codes else match(xtx_plain_codes(codes), groups, nomatch = 0L)
         out <- xtx_gram(x, y, weights, cg, m)
     }
-    dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
+    dimnames(out) <- list(colnames(x), colnames(rhs), if (!is.null(lv)) lv[groups])
     out
-}
-
-## crossprod(x, y, weights = w): the Gram matrix t(X) %*% diag(w) %*% Y of
-## designs (y NULL: x), as Python's D.crossprod(other, weights=). The
-## other products of crossprod() take no weights (nor do Python's
-## D.T @ y and g.T @ D): the rows of the design are scaled instead.
-xtx_crossprod_weights <- function(x, y, weights) {
-    is_design <- function(d) inherits(d, c("xtx_matrix", "xtx_sub", "xtx_remote"))
-    if (inherits(x, "xtx_groups")) {
-        stop("`weights` goes with designs; a grouping carries its own weights: `crossprod(w * g, x)`.", call. = FALSE)
-    }
-    if (!is_design(x) || !(is.null(y) || is_design(y))) {
-        stop(
-            "`weights` goes with the Gram matrix of designs, `crossprod(D, weights = w)` or `crossprod(D, D2, weights = w)`; in another product, scale the rows of the design: `crossprod(w * D, y)`.",
-            call. = FALSE
-        )
-    }
-    if (!is.null(y) && xtx_is_remote(x) != xtx_is_remote(y)) {
-        stop("`crossprod(x, y)` needs two designs in memory, or one remote design.", call. = FALSE)
-    }
-    if (xtx_is_remote(x)) {
-        return(crossprod(x, xtx_remote_weighted(y %||% x, weights)))
-    }
-    xtx_gram(x, y, xtx_crossprod_weights_memory(weights, nrow(x)))
 }
 
 ## The weights of crossprod(x, y, weights = w) of designs in memory: one

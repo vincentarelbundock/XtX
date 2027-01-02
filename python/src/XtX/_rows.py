@@ -33,57 +33,49 @@ def dense_core(X):
     return _core.Design(n, p, [(0, p, [("n", 0, column_major(X))])] if p else [])
 
 
-def call(D, op, a=None, grp=None, G=1):
-    from ._algebra import _jspec, _unsub
-
-    parent, cols = _unsub(D)
-    return _core.rows(op, _jspec(parent, cols), a, grp, G, n_threads())
-
-
 def mult(x, B):
     """X B with a separate coefficient for every selected column, including repeats."""
-    return _product(x, _MULT, column_major(B))
+    return call(x, _MULT, column_major(B))
 
 
 def crossprod(x, W, codes=None, G=1):
     """X' W. A unit response is implicit. Each group occupies successive columns."""
-    return _product(x, _CROSSPROD, None if W is None else column_major(W), codes, G)
+    return call(x, _CROSSPROD, None if W is None else column_major(W), codes, G)
 
 
-def _product(x, op, W, codes=None, G=1):
-    from ._algebra import _bind_product, _column_positions, _jspec, _needs_conversion, _unsub
+def call(x, op, a=None, grp=None, G=1):
+    """Bind the ordinary row request once, splitting only conversion-bound products."""
+    from ._algebra import _bind_product, _jspec, _needs_conversion, _unsub
 
     parent, cols = _unsub(x)
-    if op == _GRAM_DIAG and cols is not None:
-        # Direct DesignColumns construction can supply negative or wide indices.
-        cols = _column_positions(cols, parent.columns)
     threads = n_threads()
-    if not _needs_conversion(parent):
-        return _core.rows(op, _jspec(parent, cols), W, codes, G, threads)
+
+    def run(spec):
+        return _core.rows(op, spec, a, grp, G, threads)
+
+    if op in (_DENSE, _FINITE) or not _needs_conversion(parent):
+        return run(_jspec(parent, cols))
     if not x.n or not x.p:
         # An empty selection need not convert its nonempty parent.
-        return _core.rows(op, dense_core(np.empty(x.shape)), W, codes, G, threads)
+        return run(dense_core(np.empty(x.shape)))
 
     # Every panel contains complete dot products. Slice scales only for row panels.
     by_row = op in (_MULT, _QUAD)
     size = x.n if by_row else x.p
     width = _core.block_rows(max(parent.p, x.p) if by_row else x.n)
 
-    def panel(window):
-        spec = _bind_product(parent, cols, [], rows=window if by_row else None,
-                             columns=None if by_row else window)
-        return _core.rows(op, spec, W, codes, G, threads)
-
-    if size <= width:
-        return panel(slice(0, size))
-    if op in (_QUAD, _GRAM_DIAG):
-        out = np.empty(size)
-    else:
-        k = 1 if W is None or W.ndim == 1 else W.shape[1]
-        out = np.empty((size, G * k), order="F")
     for i in range(0, size, width):
         window = slice(i, min(i + width, size))
-        out[window] = panel(window)
+        spec = _bind_product(parent, cols, [], rows=window if by_row else None,
+                             columns=None if by_row else window)
+        panel = run(spec)
+        if not i:
+            if size <= width:
+                return panel
+            # Native rank and trailing dimensions include all grouped responses.
+            out = np.empty((size, *panel.shape[1:]), order="F")
+        out[window] = panel
+        del spec, panel
     return out
 
 
@@ -130,7 +122,7 @@ def quad(D, V):
         raise ValueError("`V` must be finite.")
     if not D.n or not D.p:
         return np.zeros(D.n)
-    return _product(D, _QUAD, V)
+    return call(D, _QUAD, V)
 
 
 def finite(D):

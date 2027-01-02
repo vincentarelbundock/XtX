@@ -48,9 +48,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
             raise ValueError("`x` must be a design or a matrix.")
         x = Design(dense=X)
     w = _as_weights(weights, x.n, x)
-    if x.p == 0:
-        return np.zeros(0)
-    return _rows._product(x, _rows._GRAM_DIAG, w)
+    return _rows.call(x, _rows._GRAM_DIAG, w)
 
 
 def _remote_gram_diag(D: Any, w: Any, scale: Any) -> np.ndarray:

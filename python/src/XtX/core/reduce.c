@@ -97,6 +97,7 @@ typedef struct {
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
+    xtx_len width[XTX_EXPR_MAX]; /* output cells per group, independent of compact scratch */
     xtx_len offset[XTX_EXPR_MAX+1];
     const xtx_len *slots[XTX_EXPR_MAX];
 } row_pass;
@@ -1017,8 +1018,8 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
     for (int i = 0; i < m; i++) {
         if (p->by.omit_zero && !p->by.codes[at+i]) continue;
         xtx_len g = p->by.codes ? xtx_group_at(p->by,at+i) : 0;
-        xtx_len start = width*cols*g;
-        if (start >= strip.end || start+width*cols <= strip.first) continue;
+        xtx_len start = p->width[k]*g;
+        if (start >= strip.end || start+p->width[k] <= strip.first) continue;
         int nx = x ? x->count[i] : 1, ny = y ? y->count[i] : 1;
         xtx_len xi = i*width, yi = i*cols;
         /* A missing or infinite operand also multiplies the implicit
@@ -1521,7 +1522,6 @@ typedef struct {
     double metadata;
     int workers;
     xtx_len capacity;         /* maximum ordinary cells per worker */
-    int complete;
 } row_budget;
 
 /* The full bucket rectangle bounds every compact layout, including
@@ -1621,9 +1621,10 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     xtx_len n = d->n;
     int G = p->by.domain;
     int a = r[1], b = r[2], root = r[3];
-    xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
-    if (!p->out[k] || (p->by.codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
-    if (rows > PTRDIFF_MAX/(xtx_len)sizeof(double)/cols/G) return XTX_ROW_DECLINED;
+    xtx_row_shape shape;
+    if (!p->out[k] || !xtx_result_shape(&shape,r,p->nd,d,p->nodes,p->by.codes ? G : 0) ||
+        shape.width > PTRDIFF_MAX/(xtx_len)sizeof(double)/G) return XTX_ROW_DECLINED;
+    p->width[k] = shape.width;
     p->route[k] = GENERAL;
     if (!p->by.codes && a >= 0 && b >= 0 && d[a].matrix && d[b].matrix) {
         /* A failed range scan for a raw product can leave just one
@@ -1647,10 +1648,9 @@ static int route_product(row_pass *p, int k, const row_panel *base,
         grouped_score(p,d+a,root,budget,p->out[k])) p->route[k] = COMPLETE;
     if (p->route[k] == COMPLETE) {
         p->offset[k+1] = p->offset[k];
-        budget->complete++;
         return XTX_ROW_OK;
     }
-    xtx_len size = rows*cols*G;
+    xtx_len size = shape.width*G;
     if (a == XTX_ROW_OUTPUT || p->route[k] == COPY_ROWS) {
         p->route[k] = COPY_ROWS;
         size = 0;
@@ -1701,7 +1701,7 @@ static void merge_product(row_pass *p, int k, const row_panel *base, row_totals 
             return;
         }
         xtx_len width = d->p;
-        xtx_len length = width*(b < 0 ? 1 : p->design[b].p);
+        xtx_len length = p->width[k];
         int valid = 1;
         if (b >= 0 || p->by.codes) xtx_zero(out,length*G);
         for (int g = 0; g < G; g++, out += length, totals.offset += size/G) {
@@ -1782,26 +1782,31 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         p.propagate = ordinary;
     xtx_len n = d[0].n, width = 0;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
+    /* Size panels from the whole program to keep row boundaries stable
+       across output selections. Only live inputs require data checks. */
     for (int j = 0; j < nd; j++) {
-        if (d[j].n != n || d[j].p <= 0 ||
+        if (d[j].n != n || d[j].p <= 0 || d[j].p >= PTRDIFF_MAX-width ||
             (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries && !d[j].composite) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].composite && (d[j].composite->n != n || xtx_jrows_width(d[j].composite) != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
+        width += d[j].p;
     }
-    for (int j = 0; j < nodes; j++) if (p.use.live[j]) {
+    int slots = nodes;
+    for (int j = 0; j < nodes; j++) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
-        if (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT) continue;
+        if (op == XTX_EXPR_ETA) slots = nodes+1; /* shared absolute sums */
+        if (!p.use.live[j] || (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT)) continue;
         const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;
         if (op == XTX_EXPR_INPUT) {
             if (x->length != 1 && x->length != n) return 0;
         } else {
-            int width = d[a].p;
-            if (x->length != width) return 0;
+            p.unpack[a] = !d[a].matrix;
+            if (x->length != d[a].p) return 0;
             if (x->real) {
                 double lo, hi;
-                if (!xtx_core_range_scan(x->real,width,&lo,&hi)) return 0;
+                if (!xtx_core_range_scan(x->real,d[a].p,&lo,&hi)) return 0;
                 p.zero[j] = hi == 0;
             } else {
                 p.zero[j] = 1;
@@ -1812,19 +1817,10 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             }
         }
     }
-    /* Divide the same scratch space among the program's instructions.
-       Use the full program shape so selecting outputs keeps row boundaries. */
-    for (int j = 0; j < nd; j++) {
-        if (d[j].p >= PTRDIFF_MAX-width) return 0;
-        width += d[j].p;
-    }
     /* A lone dense projection streams its columns. No row panel is stored. */
     int stream = !codes && nr == 1 && results[1] == XTX_ROW_OUTPUT &&
                  nodes == 1 && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix;
     int block = stream ? EXPR_VALUES : xtx_block_rows(1+width,XTX_BLAS_PANEL);
-    /* All projections can reuse a single vector of absolute sums. */
-    int slots = nodes;
-    for (int j = 0; j < nodes; j++) if (ops[3*j] == XTX_EXPR_ETA) { slots++; break; }
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
     for (int j = 0; j < nd; j++) {
@@ -1838,12 +1834,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             base[j] = (row_panel){0};
             continue;
         }
+        p.unpack[j] = 0; /* the mapped panel also serves projections */
         partition_intercept(base+j,terms,threads,G);
-    }
-
-    for (int j = 0; j < nodes; j++) if (p.use.live[j] && ops[3*j] == XTX_EXPR_ETA) {
-        int a = ops[3*j+1];
-        if (!d[a].matrix && !base[a].columns) p.unpack[a] = 1;
     }
     /* The full program determines the row partition, even when the
        caller selects only a score or only an objective. */
@@ -1853,14 +1845,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     p.error_scale = xtx_dot_error_scale(n);
     row_budget budget = {.metadata=XTX_RED_MAX_BYTES-p.sign_bytes,.workers=T,
                          .capacity=(xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot)/T)};
+    int serial = 1, complete = 0;
     for (int k = 0; k < nr; k++) {
         int status = route_product(&p,k,base,&budget);
         if (status != XTX_ROW_OK) return status;
+        if (p.route[k] == COMPLETE) complete++;
+        else if (p.route[k] != STRIPED) serial = 0;
     }
-    if (budget.complete == nr) return p.status;
-    int serial = 1;
-    for (int k = 0; k < nr; k++)
-        if (p.route[k] != STRIPED && p.route[k] != COMPLETE) serial = 0;
+    if (complete == nr) return p.status;
     if (serial) T = 1;
     if ((size_t)T > SIZE_MAX/sizeof(row_panel)/nd ||
         (p.partitions && (size_t)T > SIZE_MAX/sizeof(int)/block)) return XTX_ROW_DECLINED;
@@ -1915,21 +1907,21 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                 !completed(&p,result_status(out[k],n))) return XTX_ROW_DECLINED;
             continue;
         }
-        xtx_len rows = a < 0 ? 1 : d[a].p, cols = b < 0 ? 1 : d[b].p;
-        xtx_len size = rows*cols*G;
+        xtx_len size = p.width[k]*G;
+        xtx_len symmetric = a >= 0 && a == b ? d[a].p : 0;
         if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,STRIP_CHECKED,0))
             return XTX_ROW_DECLINED;
         /* Finite mapped Grams are already complete. For the others,
            only the marked upper cells and their transposes need work. */
-        xtx_len mirror = p.route[k] == MAPPED && a >= 0 && a == b ? rows : 0;
+        xtx_len mirror = p.route[k] == MAPPED ? symmetric : 0;
         int status = XTX_ROW_OK;
         if (mirror || !xtx_core_all_finite(out[k],size)) {
             if (!scan_strips(&p,workers->panels,block,k,size,STRIP_EXACT,mirror)) return XTX_ROW_DECLINED;
             if (mirror) continue;
             status = result_status(out[k],size);
         }
-        if (a >= 0 && a == b)
-            for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*rows*cols,rows);
+        if (symmetric)
+            for (int g = 0; g < G; g++) xtx_mirror_upper(out[k]+g*p.width[k],symmetric);
         if (p.propagate && status == XTX_ROW_DECLINED) {
             /* After exact finite evaluation only cells with a nonfinite
                operand remain marked. They need the full host operation

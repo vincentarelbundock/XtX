@@ -1183,7 +1183,7 @@ static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
    Ops 4 row finiteness and 5 dense expansion take all columns. */
 typedef struct {
     const jspec *X;
-    int op, K, G, T;
+    int op, product, K, G, T;
     const double *A;
     const int *grp;
     void *out;
@@ -1215,37 +1215,46 @@ static xtx_len factor_groups(const sctx *S, int **ids, int **first)
     return xtx_code_groups(k,axes,(int)S->n,size,ids,first,NULL);
 }
 
-static void quad_rows(const jspec *X, const xtx_jrows *J, const double *V, int threads, double *q)
-{
-    int *ids = NULL, *first = NULL;
-    xtx_len m = J->outer.count || J->scale[0].count || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
-    xtx_rows_quad(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q);
-    /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
-    if (m > 0) for (xtx_len i = X->n; i-- > 0;) q[i] = q[ids[i] - 1];
-}
-
 static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->X, &J, a->op == 0 || a->op == 1 || a->op == 6);
+    jspec_rows(a->X, &J, a->product);
     const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
     int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
     case 0:
-        xtx_rows_project(&J, cols, k, a->A, a->K, a->T, (double *)a->out);
+        xtx_rows_project(&J, cols, k, NULL, J.n, a->A, a->K, a->T, (double *)a->out);
         break;
     case 1:
         xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
         break;
-    case 3:
-        if (cols) xtx_rows_quad_sel(&J, cols, k, a->A, a->T, a->out);
-        else quad_rows(a->X, &J, a->A, a->T, a->out);
+    case 3: {
+        int *ids = NULL, *first = NULL;
+        xtx_len m = cols || J.outer.count || J.scale[0].count || J.nd != 1 ? 0 :
+            factor_groups(&a->X->D->S, &ids, &first);
+        double *q = a->out;
+        xtx_rows_quad(&J, cols, k, m > 0 ? first : NULL, m > 0 ? m : J.n, a->A, a->T, q);
+        /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
+        if (m > 0) for (xtx_len i = J.n; i-- > 0;) q[i] = q[ids[i] - 1];
         break;
+    }
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     case 6: xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
+}
+
+/* Transpose products accept a column of codes as well as a vector.
+   Gram products require a vector. Both borrow the same pinned format. */
+static int product_groups(PyObject *codes, int maxdim, Py_ssize_t n, int *G, PyArrayObject **grp)
+{
+    if (codes == Py_None) { *G = 1; return 0; }
+    *grp = index_buffer(codes, maxdim);
+    if (!*grp) return -1;
+    if (PyArray_SIZE(*grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); return -1; }
+    if (*G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); return -1; }
+    return 0;
 }
 
 static PyObject *py_rows(PyObject *self, PyObject *args)
@@ -1280,12 +1289,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
         }
 	if (op == 0) { dims[0] = n; dims[1] = K; }
 	else {
-	    if (grp_o != Py_None) {
-		grp = index_buffer(grp_o, 2);
-		if (!grp) goto fail;
-		if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
-		if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
-	    } else G = 1;
+	    if (product_groups(grp_o, 2, n, &G, &grp) < 0) goto fail;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
     } else if (op == 6) {
@@ -1311,14 +1315,15 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
-    if ((op == 0 || (op == 1 && G) || op == 6) && K && !X.left.data.count && !X.outer.data.count &&
+    int product = op == 0 || op == 1 || op == 6;
+    if (product && (op != 1 || G) && K && !X.left.data.count && !X.outer.data.count &&
         product_base(&X, NULL) < 0) goto fail;
     /* A selection may reuse a positive verdict from this pinned design,
        never trigger a check of inactive buffers. Read it under the GIL. */
     if (op == 1 && X.cols && !X.D2 && X.D->verdict >= 0)
         X.score_inputs = X.D->verdict ? XTX_SCORE_FINITE : XTX_SCORE_OWNED;
     if (p || (op != 1 && op != 6)) {
-	rows_op_job job = {&X, op, K, G, threads_of(nthreads),
+	rows_op_job job = {&X, op, product, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
 			   grp ? (const int *) PyArray_DATA(grp) : NULL,
 			   PyArray_DATA((PyArrayObject *) out)};
@@ -1410,12 +1415,7 @@ static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 	if (!w) goto fail;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
-    if (grp_o != Py_None) {
-	grp = index_buffer(grp_o, 1);
-	if (!grp) goto fail;
-	if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
-	if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
-    } else G = 1;
+    if (product_groups(grp_o, 1, n, &G, &grp) < 0) goto fail;
     {
 	int na = A.cols ? (int) PyArray_SIZE(A.cols) : A.p;
 	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : na;

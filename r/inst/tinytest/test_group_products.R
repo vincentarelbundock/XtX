@@ -27,6 +27,10 @@ local({
                                       dims = c(length(key), g$G))
     expect_identical(unname(crossprod(indicator, X)), unname(ref))
     expect_error(crossprod(g, X[6:1, ][, j]), "row selections")
+    ## R dispatches before resolving names, including selected operands.
+    expect_identical(crossprod(y = X[, j], x = g), ref[, j])
+    expect_identical(crossprod(y = X[, j], x = X, weights = w, by = key), crossprod(X, w * X[, j], by = key))
+    expect_error(crossprod(X, X[6:1, ][, j], by = key), "row selections")
     for (D in list(M, design_matrix(M), X)) {
         expect_identical(design_statistic(D, by = g), ref)
         expect_identical(design_statistic(D, "mean", by = g), ref / c(3, 0, 3))

@@ -822,13 +822,11 @@ void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
 #define XTX_ROWS_ALONE -1.0
 int xtx_rows_needed(const xtx_jrows *J, double times, char *need);
 
-/* o = J B (n x K); B is p x K, any values (a non-finite one makes every
-   column of every row count). */
-void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *B, int K,
-		   int nthreads, double *o);
-/* J[,cols] B. Positions are zero-based and may repeat. */
+/* Projection and quadratic forms take either k zero-based columns
+   (repeats allowed) or n one-based representative rows. NULL means
+   the whole axis. The transpose product below uses zero-based gathers. */
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
-                      const double *B, int K, int threads, double *out);
+                      const int *rows, xtx_len n, const double *B, int K, int threads, double *out);
 /* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. Non-NULL
    cols narrows p to k zero-based positions, including repetitions.
@@ -847,9 +845,9 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V,
                         int threads, double *out);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          double vmax, int *cols, double *vals, double *out);
-/* out = diag(J V J') (n) for a finite p x p V. */
-void xtx_rows_quad(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
-                      int nthreads, double *out);
+/* out = diag(J V J') for a finite k x k V. */
+void xtx_rows_quad(const xtx_jrows *J, const int *cols, int k,
+                   const int *rows, xtx_len n, const double *V, int threads, double *out);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_reduce_diagonal(xtx_row_design d, const double *w, int nthreads, double *o);
@@ -866,9 +864,6 @@ int xtx_jrows_width(const xtx_jrows *J);
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* Read each selected column in its requested position. */
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never

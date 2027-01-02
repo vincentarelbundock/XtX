@@ -55,26 +55,41 @@ to be compiled at the call site.
 
 ## What ordinary calls share
 
-The small table at the end of [plan.c](../../c/src/plan.c) builds common
-single-operation programs with the same compiler. The bindings load them
-once. For example, a weighted sum of a local design within one grouping
-can execute the transpose program with group codes. The prepared score
-and the ordinary score then use the same compensated arithmetic. This is
-why the regression test for a unit residual belongs in both interfaces.
+Only prepared functions call [xtx_plan](../../c/src/plan.c). An ordinary
+call already identifies the operation. For example, a grouped column sum
+binds the design, group codes and an implicit unit response. A prepared
+score with the same inputs reaches the same local reduction.
 
-Ordinary products enter through [xtx_gram_sel](../../r/R/algebra.R)
-or [_gram_sel](../../python/src/XtX/_algebra.py). A [row view](../../c/src/rows.c)
-retains selections, scale order and grouping. Python packs selected
-columns before conversion, restoring their order and multiplicity in the
-view. Completed batches of response columns survive a later decline.
+| Decision | Owner |
+| --- | --- |
+| Resolve argument order, row alignment, groups, labels and requested columns | [R algebra](../../r/R/algebra.R) and [Python algebra](../../python/src/XtX/_algebra.py) |
+| Bind host buffers, keep them alive and allocate the host result | [R binding](../../r/src/kernels.c) and [Python binding](../../python/src/XtX/_core.c) |
+| Retain selection order and repeats, resolve scale order and determine symmetry | [Row views](../../c/src/rows.c) |
+| Determine the result dimensions from a reduction record | [xtx_result_shape](../../c/include/xtx_core.h) |
+| Choose a kernel, size its temporary storage, accumulate and retry uncertain cells | [Local reducer](../../c/src/reduce.c) |
 
-The [reducer](../../c/src/reduce.c) builds the same input and result
-records for scores, Grams and Gram diagonals. A diagonal has one result
-per column and multiplies the original entry twice. For signed unit
-contrasts it uses the positive support of each column. Nonfinite weights
-can require a retry with all structural zeros present. A completed
-overflow preserves finite neighboring cells in ordinary algebra.
-Prepared calculations require finite results.
+For Grams, follow `xtx_gram_sel` in R or `_gram_sel` in Python to
+`xtx_rows_gram_sel`. For projections and quadratic forms, each operation
+has one C entry point for full columns, selected columns or representative
+rows. Both hosts preserve repeated columns as distinct coefficient positions.
+[Python](../../python/src/XtX/_rows.py) can convert borrowed data in panels.
+The first panel supplies the output rank and trailing dimensions.
+
+Two ordinary adapters construct reduction records directly. They differ
+in what to do when the reducer declines work.
+
+* `xtx_reduce_columns` returns the number of completed response columns.
+  The row reader handles the remaining columns.
+* `ordinary_product` describes a score, Gram or Gram diagonal with one
+  record. If a nonfinite operand makes omitted zeros significant, it
+  retries with explicit entries in the original scale order. A diagonal
+  uses the storage of a score and multiplies each entry twice.
+
+The reducer keeps the number of output cells per group separate from
+the number of temporary accumulators. For example, an indicator’s sum
+and its sum of squares can share one moment in a Gram with an intercept.
+Ordinary products preserve finite neighbors of an overflow. Prepared
+calculations require finite results.
 
 A prepared binding can also reuse [structural offsets](SPEC-design_matrix_metadata.md)
 for an eligible pair of inputs. Optional offsets contain no numeric answers.

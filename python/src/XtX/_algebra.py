@@ -385,7 +385,7 @@ class DesignColumns(_LocalMatrix):
 
     def __init__(self, parent: Any, cols: np.ndarray):
         self._parent = parent
-        self._cols = np.array(cols, dtype=np.intp, order="C", copy=True)
+        self._cols = _column_positions(cols, parent.columns)
         self.n, self.p = parent.n, len(self._cols)
         self.columns = [parent.columns[c] for c in self._cols]
         if "index" in vars(parent):
@@ -439,7 +439,9 @@ def _unsub(x: Any) -> tuple:
     """A design, a combination or a column subset as (parent, columns or None)."""
     x = unwrap(x)
     if isinstance(x, DesignColumns):
-        return x._parent, x._cols
+        # The stored array can be replaced. Check it before narrowing
+        # positions to native indices or packing selected columns.
+        return x._parent, _column_positions(x._cols, x._parent.columns)
     return x, None
 
 
@@ -474,13 +476,9 @@ def _bind_product(parent, cols, bases, *, rows=None, columns=None):
     Select before converting. The column map restores repeats and request order
     in the kernel, including separate coefficient positions for a projection.
     """
-    take = None
-    if columns is not None and cols is None:
-        take = columns
-    elif cols is not None and (rows is not None or columns is not None or _needs_conversion(parent)):
+    take = columns
+    if cols is not None and (rows is not None or columns is not None or _needs_conversion(parent)):
         take, cols = np.unique(cols if columns is None else cols[columns], return_inverse=True)
-        if take.size and (take[0] < 0 or take[-1] >= parent.p):
-            raise IndexError("column index out of range")
         if len(take) == parent.p:
             take = None
 
@@ -492,15 +490,10 @@ def _bind_product(parent, cols, bases, *, rows=None, columns=None):
             handle = _core_design(d)
         else:
             raw = d if d._scale is None else d._unscaled()
-            matrix = raw._matrix_view()
-            j = slice(None) if take is None else take
-            if matrix is not None:
-                data = matrix[slice(None) if rows is None else rows, j]
-            elif rows is not None:
-                data = raw._fill_rows(rows.start, rows.stop)[:, j]
-            else:
-                data = np.asarray(raw[:, j])
-            handle = _rows.dense_core(data)
+            block = raw._fill_rows(rows.start, rows.stop) if rows is not None else raw._matrix_view()
+            if take is not None:
+                block = np.asarray((raw if block is None else block)[:, take])
+            handle = _rows.dense_core(block)
         bases.append((d, take, handle))
         return handle
 
@@ -517,23 +510,6 @@ def _gram_sel(x: Any, cx: Any, y: Any, cy: Any, w: Any = None, codes: Any = None
     return out.swapaxes(-2, -1)
 
 
-def _group_codes(by: Any, x: Any, other: Any, weights: Any) -> tuple:
-    """(codes int32 1..G, G) of a Groups, of one label per row or of a variable of the data (the sorted labels)."""
-    from ._groups import Groups, _by_codes, _row_orders
-    from ._remote_groups import RemoteGroups
-
-    if isinstance(by, RemoteGroups):
-        raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
-    orders = _row_orders(x) + _row_orders(weights)
-    if other is not None and other is not x:
-        orders += _row_orders(other)
-    if isinstance(by, Groups):
-        by._check_rows(x.n, orders)
-        return by._sum_codes(), by.G
-    codes, G, _ = _by_codes(by, x, orders)
-    return codes, G
-
-
 def crossprod(x, other, weights, by, groups, max_size):
     """Dispatch all local Gram, rectangular and grouped products."""
     from ._remote import _RemoteRows
@@ -548,18 +524,29 @@ def crossprod(x, other, weights, by, groups, max_size):
         _check_rows(x, other)
         if other is not None and other is not x and weights is not None:
             _check_labels(other, weights)
-    elif other is not None and other.n != x.n:
+        if groups is not None:
+            raise ValueError("`groups` goes with `by`.")
+        codes, G, w = None, 1, _as_weights(weights, x.n, x)
+    else:
+        codes, G, w = _group_batch(x, other, weights, by, groups, max_size)
+    return _gram_sel(*_unsub(x), *_unsub(other), w, codes, G)
+
+
+def _group_batch(x, other, weights, by, groups, max_size):
+    """Bind a local partition and restrict it to the requested output blocks."""
+    from ._groups import _local_partition, _row_orders
+    from ._remote_groups import RemoteGroups
+
+    if other is not None and other.n != x.n:
         raise ValueError(f"The designs must have the same rows: {x.n} and {other.n}.")
-    if by is None and (groups is not None):
-        raise ValueError("`groups` goes with `by`.")
-    if by is not None:
-        codes, G = _group_codes(by, x, other, weights)
-    w = _as_weights(weights, x.n, x if by is None else None)
-    X, cx = _unsub(x)
-    Y, cy = (None, None) if other is None else _unsub(other)
-    if by is None:
-        return _gram_sel(X, cx, Y, cy, w)
-    nx, ny = x.p, (x.p if other is None else other.p)
+    if isinstance(by, RemoteGroups):
+        raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
+    orders = _row_orders(x) + _row_orders(weights)
+    if other is not None and other is not x:
+        orders += _row_orders(other)
+    codes, G, _, _ = _local_partition(by, x, orders)
+    w = _as_weights(weights, x.n)
+    nx, ny = x.p, x.p if other is None else other.p
     if groups is None:
         m = G
     else:
@@ -581,4 +568,4 @@ def crossprod(x, other, weights, by, groups, max_size):
         # Widen before adding one at the upper limit of a narrow integer dtype.
         recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
-    return _gram_sel(X, cx, Y, cy, w, codes, m)
+    return codes, m, w

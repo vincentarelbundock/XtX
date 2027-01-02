@@ -1147,15 +1147,10 @@ static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
     }
 }
 
-void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *b, int K,
+static void project_rows(const xtx_jrows *J, const int *rows, xtx_len n, const double *b, int K,
 		   int nthreads_req, double *o)
 {
-    check_rows(rows, n, J->n);
     int p = xtx_jrows_width(J);
-    if (!p || !n || !K) {
-        xtx_clear_output(o,n*K);
-        return;
-    }
     /* An infinite coefficient also multiplies the implicit zeros.
        Keep all other rows and right-hand sides on checked arithmetic. */
     int force = !xtx_core_all_finite(b,(xtx_len)p*K);
@@ -1618,9 +1613,12 @@ static const double **numeric_sources(const xtx_jrows *J, const int *cols, int k
 /* Plain matrices, numeric terms and selected columns share one packed
    panel. Factors stay sparse. A row is always evaluated in its requested
    positions, so repeated columns retain distinct coefficients of V. */
-static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
-                      const int *cols, int p, const double *V, int threads, double *out)
+void xtx_rows_quad(const xtx_jrows *parent, const int *cols, int p,
+                   const int *rows, xtx_len n, const double *V, int threads, double *out)
 {
+    if (rows && cols) xtx_error("invalid quadratic selection");
+    if (!cols) p = parent->p;
+    if (!rows) n = parent->n;
     if (!n || !p) { xtx_zero(out,n); return; }
     check_rows(rows,n,parent->n);
     double vmax = abs_max(V,(xtx_len)p*p);
@@ -1710,20 +1708,8 @@ int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int 
     colsel columns = {.width=p,.sources=xtx_alloc(p,sizeof(*columns.sources))};
     for (int j = 0; j < p; j++) columns.sources[j] = X+j*n;
     xtx_jrows view = {.n=n,.p=p,.selection=&columns};
-    quadratic(&view,NULL,n,NULL,p,V,threads,out);
+    xtx_rows_quad(&view,NULL,p,NULL,n,V,threads,out);
     return 1;
-}
-
-void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
-                   int threads, double *out)
-{
-    quadratic(J,rows,n,NULL,J->p,V,threads,out);
-}
-
-void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int p,
-                       const double *V, int threads, double *out)
-{
-    quadratic(J,NULL,J->n,cols,p,V,threads,out);
 }
 
 /* Native grouped row readers historically also accept an unmatched
@@ -1797,21 +1783,27 @@ static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *co
 }
 
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
-                      const double *B, int K, int threads, double *out)
+                      const int *rows, xtx_len n, const double *B, int K, int threads, double *out)
 {
+    if (rows && cols) xtx_error("invalid projection selection");
     if (!cols) k = J->p;
-    if (!k || !K || !J->n) {
-        xtx_clear_output(out,J->n*K);
+    if (!rows) n = J->n;
+    check_rows(rows,n,J->n);
+    if (!k || !K || !n) {
+        xtx_clear_output(out,n*K);
         return;
     }
     void *mark = xtx_mark();
     xtx_jrows x = *J;
     colsel selection;
-    xtx_row_design d = select_view(&x,&selection,cols,k);
-    int done = d.S || d.matrix ? xtx_reduce_columns(&d,0,B,K,threads,out) : 0;
+    int done = 0;
+    if (!rows) {
+        xtx_row_design d = select_view(&x,&selection,cols,k);
+        if (d.S || d.matrix) done = xtx_reduce_columns(&d,0,B,K,threads,out);
+    }
     if (done < K) {
         if (!x.selection) row_tables(&x);
-        xtx_rows_mult(&x,NULL,x.n,B+(xtx_len)done*k,K-done,threads,out+x.n*done);
+        project_rows(&x,rows,n,B+(xtx_len)done*k,K-done,threads,out+n*done);
     }
     xtx_release(mark);
 }

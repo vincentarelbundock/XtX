@@ -125,3 +125,17 @@ def test_late_nonfinite_column_preserves_completed_products(k):
     with np.errstate(invalid="ignore"):
         assert_array_equal(d.T @ y, x.T @ y)
         assert_array_equal(d @ b, x @ b)
+
+
+def test_direct_selection_is_checked_before_narrowing():
+    a = np.arange(12.).reshape(4, 3)
+    x = XtX.from_array(a)
+    selected = XtX.DesignColumns(x, [-1, 0, -1])
+    expected = a[:, [-1, 0, -1]]
+    assert_array_equal(selected @ np.ones(3), expected.sum(1))
+    assert_array_equal(selected.crossprod(), expected.T @ expected)
+    with pytest.raises(IndexError, match="Column"):
+        XtX.DesignColumns(x, np.array([2**64 - 1], dtype=np.uint64))
+    selected._cols = np.array([2**32, 0, 1], dtype=np.uint64)
+    with pytest.raises(IndexError, match="Column"):
+        selected.crossprod()

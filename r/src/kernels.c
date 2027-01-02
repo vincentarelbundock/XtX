@@ -29,6 +29,8 @@ typedef struct {
     sctx S[2];
     SEXP x, cols, base[2];
     xtx_jrows J;
+    int k;
+    const int *selected;
 } rjac;
 
 /* R keeps one scale as a plain vector and several as a list in
@@ -132,10 +134,26 @@ static int product_layout_ok(const rjac *R)
     return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
 }
 
+/* 0-based columns of p from R's. */
+static int *selected_cols(SEXP cols, int p)
+{
+    if (TYPEOF(cols) != INTSXP) error("Expected integer column indices.");
+    int k = LENGTH(cols);
+    const int *src = INTEGER_RO(cols);
+    int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
+    for (int j = 0; j < k; j++) {
+        if (src[j] <= 0 || src[j] > p) error("column index out of bounds");
+        c[j] = src[j] - 1;
+    }
+    return c;
+}
+
 static SEXP build_jac(rjac *R, SEXP x, SEXP cols, int product)
 {
     jac_input(R, x, cols);
     SEXP keep = PROTECT(bind_jac(R, product, NULL, NULL));
+    R->k = isNull(cols) ? R->J.p : LENGTH(cols);
+    R->selected = isNull(cols) ? NULL : selected_cols(cols, R->J.p);
     if (product && isNull(cols) && !R->J.scale[0].count && !R->J.outer.count)
         R->J.validated = product_layout_ok(R);
     UNPROTECT(1);
@@ -152,30 +170,13 @@ static R_xlen_t nrows_of(SEXP rows, R_xlen_t n)
     return isNull(rows) ? n : XLENGTH(rows);
 }
 
-/* 0-based columns of p from R's. */
-static int *selected_cols(SEXP cols, int p)
-{
-    if (TYPEOF(cols) != INTSXP) error("Expected integer column indices.");
-    int k = LENGTH(cols);
-    const int *src = INTEGER_RO(cols);
-    int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        if (src[j] <= 0 || src[j] > p) error("column index out of bounds");
-        c[j] = src[j] - 1;
-    }
-    return c;
-}
-
-/* Project a whole design or the given columns. Only a gather of
-   representative rows needs the full row reader at binding time. */
 SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
 {
     int gather = !isNull(rows);
     if (gather && (TYPEOF(rows) != INTSXP || !isNull(cols))) error("Invalid projection rows.");
     rjac R;
     PROTECT(build_jac(&R, x, cols, !gather));
-    int k = isNull(cols) ? R.J.p : LENGTH(cols);
-    const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
+    int k = R.k;
     int K = isMatrix(B) ? ncols(B) : 1;
     if (!isReal(B) || (isArray(B) && (!isMatrix(B) || nrows(B) != k)) ||
         K < 0 || XLENGTH(B) != (R_xlen_t)k * K) error("non-conformable arguments");
@@ -183,8 +184,7 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
     if (n > INT_MAX) error("Too many rows for a matrix.");
     int threads = asInteger(nthreads_);
     SEXP out = PROTECT(allocMatrix(REALSXP, (int)n, K));
-    if (gather) xtx_rows_mult(&R.J, INTEGER_RO(rows), n, REAL_RO(B), K, threads, REAL(out));
-    else xtx_rows_project(&R.J, selected, k, REAL_RO(B), K, threads, REAL(out));
+    xtx_rows_project(&R.J, R.selected, k, rows_ptr(rows), n, REAL_RO(B), K, threads, REAL(out));
     UNPROTECT(2);
     return out;
 }
@@ -231,11 +231,10 @@ SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows
     if (!isNull(group) && (TYPEOF(group) != INTSXP || XLENGTH(group) != n))
         error("'group' must have one integer per row");
     const int *grp = isNull(group) ? NULL : INTEGER_RO(group);
-    int k = isNull(cols) ? R.J.p : LENGTH(cols), G = grp ? asInteger(G_) : 1;
-    const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
+    int G = grp ? asInteger(G_) : 1;
     if (G < 0 || (K && G > INT_MAX / K)) error("invalid grouped output width");
-    SEXP out = PROTECT(allocMatrix(REALSXP, k, K * G));
-    xtx_rows_crossprod(&R.J, selected, k, rows_ptr(rows), n, isNull(W) ? NULL : REAL_RO(W), K, grp, G,
+    SEXP out = PROTECT(allocMatrix(REALSXP, R.k, K * G));
+    xtx_rows_crossprod(&R.J, R.selected, R.k, rows_ptr(rows), n, isNull(W) ? NULL : REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
@@ -277,10 +276,9 @@ SEXP xtx_jac_gram_diag(SEXP x, SEXP cols, SEXP W, SEXP nthreads_)
         error("Invalid dense matrix.");
     if (!isNull(W) && (!isReal(W) || XLENGTH(W) != n)) error("internal error: one weight per row");
     const double *w = isNull(W) ? NULL : REAL_RO(W);
-    int k = isNull(cols) ? p : LENGTH(cols), nt = asInteger(nthreads_);
-    const int *selected = isNull(cols) ? NULL : selected_cols(cols, p);
+    int k = dense ? p : R.k, nt = asInteger(nthreads_);
     SEXP out = PROTECT(allocVector(REALSXP, k));
-    if (!dense) xtx_rows_gram_diag(&R.J, selected, k, w, nt, REAL(out));
+    if (!dense) xtx_rows_gram_diag(&R.J, R.selected, k, w, nt, REAL(out));
     else if (isReal(x)) xtx_dense_gram_diag(REAL_RO(x), n, p, w, nt, REAL(out));
     else integer_gram_diag(x, n, p, w, nt, REAL(out));
     UNPROTECT(2);
@@ -381,15 +379,12 @@ SEXP xtx_jac_quad(SEXP x, SEXP cols, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
     PROTECT(build_jac(&R, x, cols, 0));
-    int p = isNull(cols) ? R.J.p : LENGTH(cols);
+    int p = R.k;
     if ((!isNull(cols) && !isNull(rows_)) || !isReal(V) || !isMatrix(V) || nrows(V) != p || ncols(V) != p)
         error("Invalid quadratic form arguments");
     R_xlen_t n = nrows_of(rows_, R.J.n);
     SEXP out = PROTECT(allocVector(REALSXP, n));
-    if (isNull(cols))
-        xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
-    else
-        xtx_rows_quad_sel(&R.J, selected_cols(cols, R.J.p), p, REAL_RO(V), asInteger(nthreads_), REAL(out));
+    xtx_rows_quad(&R.J, R.selected, p, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
     UNPROTECT(2);
     return out;
 }
